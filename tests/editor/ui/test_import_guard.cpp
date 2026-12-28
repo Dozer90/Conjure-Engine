@@ -105,6 +105,31 @@ namespace {
             return *settings;
         }
 
+        // The title of the question that is up, or nothing.
+        std::string asked() {
+            const auto &record = uiKit.kit().record();
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::DIALOG) {
+                    return std::string(record.text_of(item));
+                }
+            }
+            return {};
+        }
+
+        std::string button(std::string_view key) {
+            const auto &record = uiKit.kit().record();
+            const auto *found = record.find(key);
+            return found == nullptr ? std::string{} : std::string(record.text_of(*found));
+        }
+
+        // A key goes down and up again.
+        void tap(ImGuiKey key) {
+            ImGui::GetIO().AddKeyEvent(key, true);
+            frame();
+            ImGui::GetIO().AddKeyEvent(key, false);
+            frame();
+        }
+
         bool shows(std::string_view text) {
             const auto &record = uiKit.kit().record();
             for (const auto &item : record.items()) {
@@ -130,10 +155,11 @@ namespace {
             REQUIRE(workspace.import_question_pending());
             frame();
             frame();
+            REQUIRE(asked() == "Unsaved Settings");
             REQUIRE(shows("Apply the import settings for assets://brick.png?"));
-            REQUIRE(shows("Apply"));
-            REQUIRE(shows("Discard"));
-            REQUIRE(shows("Cancel"));
+            REQUIRE(button("confirm") == "Apply");
+            REQUIRE(button("alternative") == "Discard");
+            REQUIRE(button("cancel") == "Cancel");
             press(key);
         }
 
@@ -268,6 +294,32 @@ TEST_SUITE("editor/ui/import_guard") {
         CHECK(panel.close_question(context).empty());
     }
 
+    TEST_CASE("editor_workspace - Escape keeps waiting import settings and Enter applies them before the quit") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        const auto meta = view.editor.project_directory() / "assets/brick.png.meta";
+        const auto original = editor_test::read_text_file(meta);
+        view.workspace.request_quit(context);
+        view.frame();
+        view.frame();
+        REQUIRE(view.asked() == "Unsaved Settings");
+        bool applies = false;
+        SUBCASE("Escape") {
+            view.tap(ImGuiKey_Escape);
+        }
+        SUBCASE("Enter") {
+            applies = true;
+            view.tap(ImGuiKey_Enter);
+            view.frame();
+        }
+        CHECK_FALSE(view.workspace.import_question_pending());
+        CHECK(view.asked().empty());
+        CHECK(view.editor.application().is_quit_requested() == applies);
+        CHECK(panel.close_question(context).empty() == applies);
+        CHECK((editor_test::read_text_file(meta) != original) == applies);
+    }
+
     TEST_CASE("editor_workspace - quit names the draft and both pending imports in one question") {
         import_guard_view view = {};
         auto &properties = view.stage();
@@ -294,6 +346,7 @@ TEST_SUITE("editor/ui/import_guard") {
         REQUIRE(view.workspace.import_question_pending());
         view.frame();
         view.frame();
+        CHECK(view.asked() == "Unsaved Settings");
         CHECK(view.shows("Apply changes to Object Layers?"));
         CHECK(view.shows("Import Settings"));
         CHECK(view.shows("assets://brick.png, assets://slate.png"));
@@ -317,8 +370,11 @@ TEST_SUITE("editor/ui/import_guard") {
         SUBCASE("Apply saves both before quitting") {
             view.press("confirm");
             view.frame();
-            REQUIRE(view.shows("Applying Project Settings..."));
+            REQUIRE(view.asked() == "Applying Settings");
             CHECK(view.shows("Importing brick.png, slate.png..."));
+            CHECK(view.uiKit.kit().record().count(kit::widget_kind::PROGRESS) == 1);
+            // Nothing can stop the import any more.
+            CHECK(view.button("cancel").empty());
             CHECK_FALSE(view.editor.application().is_quit_requested());
             view.frame();
             saved = true;
@@ -363,7 +419,8 @@ TEST_SUITE("editor/ui/import_guard") {
             CONJURE_REQUIRE_OK(view.workspace.request_open_project(context, other.generic_string()));
             view.frame();
             view.frame();
-            REQUIRE(view.shows("Do You Trust This Project?"));
+            REQUIRE(view.asked() == "Trust This Project");
+            REQUIRE(view.button("alternative") == "Trust and Open");
             view.press("alternative");
             CHECK_FALSE(context.trust_prompt().has_value());
         }
@@ -387,7 +444,7 @@ TEST_SUITE("editor/ui/import_guard") {
             REQUIRE(view.editor.fail("project.open", args) == protocol_error_code::PROJECT_NOT_TRUSTED);
             REQUIRE(context.trust_prompt().has_value());
         };
-        constexpr std::string_view TRUST = "Do You Trust This Project?";
+        constexpr std::string_view TRUST = "Trust This Project";
         SUBCASE("during the import question") {
             view.workspace.request_quit(context);
             view.frame();

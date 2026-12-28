@@ -32,6 +32,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_id.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
@@ -421,6 +422,64 @@ namespace {
     }
 
     /// <summary>
+    /// A control on a line of a prompt, by its key ("dropdown", "check", "##field"); nullptr when the prompt has none.
+    /// Its id is the key's under the id of its line, and a prompt counts its lines in the order they were added.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *find_prompt_item(const char *dialog, std::string_view key) {
+        const kit::frame_record &record = kit::current()->record();
+        const ImGuiID window = dialog_window(dialog)->ID;
+        for (u64 line = 0; line < 16; ++line) {
+            const ImGuiID id = ImHashStr(key.data(), key.size(), ImHashData(&line, sizeof(line), window));
+            if (const kit::record_item *item = record.find_id(id); item != nullptr) {
+                return item;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] ImGuiID prompt_item(const char *dialog, std::string_view key) {
+        return CONJURE_REQUIRE_NOT_NULL(find_prompt_item(dialog, key)).id;
+    }
+
+    /// <summary>
+    /// The texts in the content box of the prompt that is up, in the order drawn. A line that is scrolled out of the
+    /// box is not drawn.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> content_texts() {
+        const kit::frame_record &record = kit::current()->record();
+        const kit::rect box = CONJURE_REQUIRE_NOT_NULL(record.find("content")).bounds;
+        std::vector<std::string> texts = {};
+        for (const kit::record_item &item : record.items()) {
+            if (item.kind == kit::widget_kind::LABEL && record.key_of(item) == "text" &&
+                box.contains(item.bounds.min)) {
+                texts.emplace_back(record.text_of(item));
+            }
+        }
+        return texts;
+    }
+
+    /// <summary>
+    /// What a prompt shows beside a label of its ("Build"), on the same row; "" when it shows nothing there.
+    /// </summary>
+    [[nodiscard]] std::string value_beside(std::string_view label) {
+        const kit::frame_record &record = kit::current()->record();
+        const kit::record_item *name = nullptr;
+        for (const kit::record_item &item : record.items()) {
+            if (item.kind != kit::widget_kind::LABEL || record.key_of(item) != "text") {
+                continue;
+            }
+            if (name != nullptr) {
+                const bool beside = item.bounds.min.y == name->bounds.min.y && item.bounds.min.x > name->bounds.min.x;
+                return beside ? std::string(record.text_of(item)) : std::string();
+            }
+            if (record.text_of(item) == label) {
+                name = &item;
+            }
+        }
+        return {};
+    }
+
+    /// <summary>
     /// Presses and releases Enter over two frames: in a dialog's field being edited it commits the field and confirms
     /// the dialog.
     /// </summary>
@@ -489,21 +548,19 @@ namespace {
     }
 
     /// <summary>
-    /// Replaces the text of a dialog's field (by its key, "path") with 'text', and presses Enter in it when 'enter'
-    /// (which commits the field and confirms the dialog), drawing the frames that takes. Without Enter the field is
-    /// still being edited: its text is written when the edit ends.
+    /// Replaces the text of a dialog's field with 'text', and presses Enter in it when 'enter' (which commits the
+    /// field and confirms the dialog), drawing the frames that takes. Without Enter the field is still being edited:
+    /// its text is written when the edit ends.
     /// </summary>
-    void type_into_dialog(
+    void type_into_field(
       editor_test::headless_editor &editor,
       editor_workspace &workspace,
       imgui_frame_scope &scope,
-      const char *dialog,
-      const char *field,
+      ImGuiID id,
       const char *text,
       bool enter
     ) {
         ImGuiIO &io = ImGui::GetIO();
-        const ImGuiID id = dialog_item(dialog, std::string("##") + field);
         ImGui::ActivateItemByID(id);
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
@@ -520,6 +577,22 @@ namespace {
         if (enter) {
             press_enter(editor, workspace, scope);
         }
+    }
+
+    /// <summary>
+    /// type_into_field for a dialog's own field, by its key ("path").
+    /// </summary>
+    void type_into_dialog(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      const char *dialog,
+      const char *field,
+      const char *text,
+      bool enter
+    ) {
+        const ImGuiID id = dialog_item(dialog, std::string("##") + field);
+        type_into_field(editor, workspace, scope, id, text, enter);
     }
 
     /// <summary>
@@ -703,9 +776,10 @@ namespace {
         REQUIRE(workspace.unsaved_prompt_pending());
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Unsaved Changes") != nullptr);
         CHECK(find_text(kit::widget_kind::LABEL, question) != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Save") != nullptr);
-        CHECK(find_text(kit::widget_kind::BUTTON, "Discard") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Don't Save") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Cancel") != nullptr);
     }
 
@@ -1105,9 +1179,8 @@ namespace {
     }
 
     [[nodiscard]] bool unasked_checked() {
-        const auto *box = kit::current()->record().find_id(dialog_item(UNRECORDED_DIALOG, "unasked"));
-        REQUIRE(box != nullptr);
-        return box->fill == box->line;
+        const auto &box = CONJURE_REQUIRE_NOT_NULL(find_prompt_item(UNRECORDED_DIALOG, "check"));
+        return box.fill == box.line;
     }
 
     constexpr const char *SCRIPT_MOVE_DIALOG = "move_scripts";
@@ -1140,13 +1213,12 @@ namespace {
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
-    /// The value the last frame showed in a workspace dialog's dropdown, by its key ("script").
+    /// The value the last frame showed in the dropdown of a workspace dialog.
     /// </summary>
-    [[nodiscard]] std::string dropdown_text(const char *dialog, std::string_view key) {
-        const kit::record_item *item = kit::current()->record().find_id(dialog_item(dialog, key));
-        REQUIRE(item != nullptr);
-        CHECK(item->kind == kit::widget_kind::DROPDOWN);
-        return std::string(kit::current()->record().text_of(*item));
+    [[nodiscard]] std::string dropdown_text(const char *dialog) {
+        const kit::record_item &item = CONJURE_REQUIRE_NOT_NULL(find_prompt_item(dialog, "dropdown"));
+        CHECK(item.kind == kit::widget_kind::DROPDOWN);
+        return std::string(kit::current()->record().text_of(item));
     }
 
     /// <summary>
@@ -2247,7 +2319,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         frames();
         click("layout");
         click("layout.save");
-        type_into_dialog(editor, workspace, scope, "own_layout", "name", "Coding", true);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Save Layout") != nullptr);
+        type_into_field(editor, workspace, scope, prompt_item("own_layout", "##field"), "Coding", true);
         frames();
         REQUIRE(label() == "Layout: Coding");
         const auto *view = CONJURE_REQUIRE_NOT_NULL(panel_window("viewport")).DockNode;
@@ -2272,10 +2345,14 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click("layout.0");
         CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("history")).is_open());
         act("layout.rename");
-        type_into_dialog(editor, workspace, scope, "own_layout", "name", "Animation", true);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Rename Layout") != nullptr);
+        type_into_field(editor, workspace, scope, prompt_item("own_layout", "##field"), "Animation", true);
         frames();
         CHECK(label() == "Layout: Animation");
         act("layout.remove");
+        CHECK(find_text(kit::widget_kind::DIALOG, "Delete Layout") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Delete Animation?") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Your panels stay where they are now.") != nullptr);
         click_dialog_button(editor, workspace, scope, "own_layout", "cancel");
         frames();
         CHECK(label() == "Layout: Animation");
@@ -4124,7 +4201,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "File", "Open scene...");
         REQUIRE(popup_open(editor, workspace, scope, "open_scene"));
         const auto &imgui = *ImGui::GetCurrentContext();
-        REQUIRE(imgui.NavId == dialog_item("open_scene", "scene"));
+        REQUIRE(imgui.NavId == prompt_item("open_scene", "dropdown"));
         const auto revision = editor.context().revision();
         SUBCASE("Enter with the cursor hidden opens the displayed scene") {
             REQUIRE_FALSE(imgui.NavCursorVisible);
@@ -4136,7 +4213,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             if (!imgui.NavCursorVisible) {
                 press_key(editor, workspace, scope, ImGuiKey_Tab);
             }
-            REQUIRE(imgui.NavId == dialog_item("open_scene", "scene"));
+            REQUIRE(imgui.NavId == prompt_item("open_scene", "dropdown"));
             press_key(editor, workspace, scope, ImGuiKey_Space);
             draw_frame(editor, workspace, scope);
             REQUIRE(list_rows().size() == 2);
@@ -4147,8 +4224,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 press_key(editor, workspace, scope, ImGuiKey_DownArrow);
                 press_enter(editor, workspace, scope);
                 REQUIRE(popup_open(editor, workspace, scope, "open_scene"));
-                const auto id = dialog_item("open_scene", "scene");
-                const auto &field = CONJURE_REQUIRE_NOT_NULL(kit::current()->record().find_id(id));
+                const auto &field = CONJURE_REQUIRE_NOT_NULL(find_prompt_item("open_scene", "dropdown"));
                 const auto path = scenes[1].as_string();
                 std::string_view leaf = path.substr(path.rfind('/') + 1);
                 leaf.remove_suffix(std::string_view(".scene.json").size());
@@ -4513,8 +4589,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, "message"));
-        CHECK(find_text(kit::widget_kind::DIALOG, "Other Can't Be Opened") != nullptr);
-        CHECK(label_contains("There is no project in this folder anymore."));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Project Not Found") != nullptr);
+        constexpr std::string_view MISSING = "There is no project called Other in this folder anymore:";
+        CHECK(find_text(kit::widget_kind::LABEL, MISSING) != nullptr);
+        CHECK(content_texts() == std::vector<std::string>{support::native_path_text(other.path())});
         CHECK(find_text(kit::widget_kind::BUTTON, "Remove from List") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Close") != nullptr);
         SUBCASE("Escape") {
@@ -4539,10 +4617,18 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Help", "About Conjure...");
         REQUIRE(popup_open(editor, workspace, scope, "about"));
         // A single inset, with its labelled rows arranged in reading order.
-        const auto blocks = all_recorded("facts", kit::widget_kind::CONTAINER);
-        const auto rows = all_recorded("fact", kit::widget_kind::CONTAINER);
+        const auto blocks = all_recorded("content", kit::widget_kind::CONTAINER);
         REQUIRE(blocks.size() == 1);
-        REQUIRE(rows.size() == 3);
+        std::vector<const kit::record_item *> rows = {};
+        for (const std::string_view name : {"Build", "Graphics Card", "AI Port"}) {
+            CAPTURE(name);
+            const kit::record_item *row = find_text(kit::widget_kind::LABEL, name);
+            REQUIRE(row != nullptr);
+            CHECK(blocks[0]->bounds.contains(row->bounds.min));
+            rows.push_back(row);
+        }
+        CHECK(content_texts().size() == 6);
+        CHECK(rows[0]->bounds.min.x == rows[1]->bounds.min.x);
         CHECK(rows[0]->bounds.min.x == rows[2]->bounds.min.x);
         CHECK(rows[0]->bounds.min.y >= blocks[0]->bounds.min.y);
         CHECK(rows[1]->bounds.min.y >= rows[0]->bounds.max.y);
@@ -4555,17 +4641,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(title != nullptr);
         CHECK(title->text == kit::colour_token::STRONG);
         CHECK(about->Rect().Contains(ImVec2(title->bounds.min.x, title->bounds.min.y)));
-        CHECK(find_text(
-          kit::widget_kind::CONTAINER,
-          std::format("Build {}", CONJURE_CONFIGURATION_NAME)
-        ) != nullptr);
-        bool gpu = false;
-        for (const kit::record_item &item : kit::current()->record().items()) {
-            gpu = gpu || kit::current()->record().text_of(item).starts_with("Graphics card ");
-        }
-        CHECK(gpu);
+        CHECK(value_beside("Build") == CONJURE_CONFIGURATION_NAME);
+        const std::string adapter = support::gpu_adapter_name(editor.context());
+        CHECK(value_beside("Graphics Card") == (adapter.empty() ? std::string("None") : adapter));
         // The test editor runs no protocol server.
-        CHECK(find_text(kit::widget_kind::CONTAINER, "AI port off") != nullptr);
+        CHECK(value_beside("AI Port") == "Off");
         // Close (the default button, so Enter too) closes it.
         click_dialog_button(editor, workspace, scope, "about", "cancel");
         CHECK_FALSE(popup_open(editor, workspace, scope, "about"));
@@ -5122,7 +5202,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(assets / "steps.wav"));
         create("Create > Audio > Sound...", "new_sound", picture);
-        CHECK(workspace.dialog_problem() == "Choose an audio file: .wav, .ogg, .mp3 or .flac.");
+        CHECK(workspace.dialog_problem() == "Choose an audio file: .wav, .ogg, .mp3, or .flac.");
         CHECK(popup_open(editor, workspace, scope, "new_sound"));
         CHECK_FALSE(std::filesystem::exists(assets / "hero.png"));
     }
@@ -5499,7 +5579,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         };
         const std::string_view first = sceneName(scenes[0].as_string());
         const std::string_view label = sceneName(chosen);
-        const kit::record_item *field = kit::current()->record().find_id(dialog_item(SCENE_DIALOG, "scene"));
+        const kit::record_item *field = find_prompt_item(SCENE_DIALOG, "dropdown");
         REQUIRE(field != nullptr);
         CHECK(field->kind == kit::widget_kind::DROPDOWN);
         CHECK(kit::current()->record().text_of(*field) == first);
@@ -5515,7 +5595,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         CHECK(list_rows().empty());
         REQUIRE(popup_open(editor, workspace, scope, SCENE_DIALOG));
-        field = kit::current()->record().find_id(dialog_item(SCENE_DIALOG, "scene"));
+        field = find_prompt_item(SCENE_DIALOG, "dropdown");
         REQUIRE(field != nullptr);
         CHECK(kit::current()->record().text_of(*field) == label);
         click_dialog_button(editor, workspace, scope, SCENE_DIALOG, "confirm");
@@ -5536,7 +5616,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         click_menu(editor, workspace, scope, "File", "Open scene...");
         REQUIRE(popup_open(editor, workspace, scope, "open_scene"));
-        constexpr std::string_view NO_SCENE = "This project has no scene yet: File > New scene makes one.";
+        constexpr std::string_view NO_SCENE = "This project has no scene yet. File > New Scene makes one.";
         CHECK(find_text(kit::widget_kind::LABEL, NO_SCENE) != nullptr);
         const kit::record_item *open = kit::current()->record().find_id(dialog_item("open_scene", "confirm"));
         REQUIRE(open != nullptr);
@@ -6085,6 +6165,14 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
         usize checked = 0;
+        const std::string about = std::format("Conjure {}", engine::engine_release_version_string());
+        const std::map<std::string_view, std::string_view> titles = {
+          {"open_project", "Open Project"}, {"new_project", "New Project"}, {"open_scene", "Open Scene"},
+          {"import_asset", "Import Asset"}, {"new_folder", "New Folder"}, {"new_material", "New Material"},
+          {"new_music", "New Music"}, {"new_sound", "New Sound"}, {"new_script", "New Script"},
+          {"script_errors", "Script Errors"}, {"attach_script", "Attach Script"}, {"create_prefab", "Create Prefab"},
+          {"unsaved_changes", "Unsaved Changes"}, {"about", about},
+        };
         const auto check_open_menus = [&]() {
             const kit::frame_record &record = kit::current()->record();
             for (const kit::record_item &item : record.items()) {
@@ -6098,21 +6186,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 CAPTURE(text);
                 const std::string_view key = record.key_of(item);
                 if (item.kind == kit::widget_kind::DIALOG) {
-                    if (key == "script_errors") {
-                        CHECK(text == "1 Error in Your Scripts");
-                    } else if (key == "about") {
-                        CHECK(text == std::format("Conjure {}", engine::engine_release_version_string()));
-                    } else if (key == "attach_script") {
-                        CHECK(text.starts_with("Attach a Script to "));
-                    } else if (key == "create_prefab") {
-                        CHECK(text.starts_with("Create a Prefab from "));
-                    } else {
-                        constexpr std::array<std::string_view, 9> titles = {
-                            "Open Project", "New Project", "Open a Scene", "Import an Asset", "New Folder",
-                            "New Material", "New Music", "New Sound", "New Script"
-                        };
-                        CHECK(std::find(titles.begin(), titles.end(), text) != titles.end());
-                    }
+                    const auto title = titles.find(key);
+                    REQUIRE(title != titles.end());
+                    CHECK(text == title->second);
                 } else if (key == "Create entity") {
                     CHECK(text == "Create Entity");
                 } else if (key == "Delete selection") {
@@ -6579,15 +6655,17 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, "message"));
         REQUIRE(popup_open(editor, workspace, scope, "message"));
         CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
-        // The same text as without a wait.
+        CHECK(find_text(kit::widget_kind::DIALOG, "Something Went Wrong") != nullptr);
+        // The same text as without a wait, as a sentence that names the scene and not its path.
         const core::result<void> direct = workspace.request_open_scene(editor.context(), "scenes/broken.scene.json");
         REQUIRE_FALSE(direct.has_value());
-        bool isSaid = false;
-        for (const kit::record_item &item : kit::current()->record().items()) {
-            isSaid = isSaid || (item.kind == kit::widget_kind::LABEL &&
-                                kit::current()->record().text_of(item) == direct.get_error().message());
-        }
-        CHECK(isSaid);
+        const std::string_view refusal = direct.get_error().message();
+        constexpr std::string_view PATH = "cannot load 'assets://scenes/broken.scene.json': ";
+        REQUIRE(refusal.starts_with(PATH));
+        const std::string said = std::format("Cannot load broken: {}.", refusal.substr(PATH.size()));
+        CAPTURE(said);
+        CHECK(find_text(kit::widget_kind::LABEL, said) != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Close") != nullptr);
         click_dialog_button(editor, workspace, scope, "message", "confirm");
         CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
     }
@@ -7386,8 +7464,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.application().has_pending_project_open());
         CHECK(popup_open(editor, workspace, scope, "trust_project"));
         draw_frame(editor, workspace, scope);
-        CHECK(find_text(kit::widget_kind::DIALOG, "Do You Trust This Project?") != nullptr);
-        CHECK(label_contains("It can run any code on your computer."));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Trust This Project") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, std::format(
+          "The project in {} can run any code on your computer.",
+          support::native_path_text(*editor.context().trust_prompt())
+        )) != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Only open it if you know where it comes from.") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Open in Safe Mode") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Trust and Open") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Cancel") != nullptr);
         SUBCASE("Enter never grants trust") {
@@ -7886,7 +7969,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         );
         REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
         REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
-        CHECK(find_text(kit::widget_kind::DIALOG, "Cancel Export?") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Cancel Export") != nullptr);
         CHECK(label_contains("You will need to start a new export later."));
         CHECK(find_text(kit::widget_kind::BUTTON, "Cancel Export") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Keep Going") != nullptr);
@@ -7905,6 +7988,27 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.application().is_quit_requested());
         CHECK_FALSE(editor.application().has_pending_project_open());
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "Fresh"));
+    }
+
+    TEST_CASE("editor_workspace - the question about an export over an earlier one says the earlier one stays") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const std::shared_ptr<bool> running = std::make_shared<bool>(false);
+        editor.context().set_export_cancel_flag(running, true);
+        workspace.request_quit(editor.context());
+        REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
+        REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
+        CHECK(find_text(kit::widget_kind::LABEL, "Your previously exported game remains unchanged.") != nullptr);
+        CHECK_FALSE(label_contains("You will need to start a new export later."));
+        click_dialog_button(editor, workspace, scope, "stop_export", "cancel");
+        CHECK_FALSE(workspace.export_question_pending());
+        CHECK_FALSE(*running);
+        CHECK_FALSE(editor.application().is_quit_requested());
     }
 
     TEST_CASE("editor_workspace - Stop export goes on to the unsaved-changes question, or to the quit") {
@@ -8278,8 +8382,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // A dialog's first frame is measured, not shown: the second shows it.
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
-        // The question names the scene and what asked (the owner's wording of 2026-12-10), and the row is Save (the
-        // default), Discard, Cancel, right-aligned.
+        // The question names the scene, and the row is Save (the default), Don't Save, Cancel, right-aligned.
         const kit::frame_record &record = kit::current()->record();
         const kit::record_item *save = record.find_id(dialog_item("unsaved_changes", "confirm"));
         const kit::record_item *discard = record.find_id(dialog_item("unsaved_changes", "alternative"));
@@ -8288,6 +8391,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(discard != nullptr);
         REQUIRE(cancel != nullptr);
         CHECK(kit::current()->record().text_of(*save) == "Save");
+        CHECK(kit::current()->record().text_of(*discard) == "Don't Save");
         CHECK(save->fill == kit::colour_token::ACCENT_FILL);
         CHECK(save->bounds.max.x < discard->bounds.min.x);
         CHECK(discard->bounds.max.x < cancel->bounds.min.x);
@@ -8959,7 +9063,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 // Open scene's list open over its dialog.
                 click_menu(editor, workspace, scope, "File", "Open scene...");
                 REQUIRE(popup_open(editor, workspace, scope, "open_scene"));
-                ImGui::ActivateItemByID(dialog_item("open_scene", "scene"));
+                ImGui::ActivateItemByID(prompt_item("open_scene", "dropdown"));
                 draw_frame(editor, workspace, scope);
                 draw_frame(editor, workspace, scope);
                 CHECK(list_rows().size() == 1);
@@ -9276,7 +9380,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
         }
         REQUIRE(ImGui::GetCurrentContext()->NavId == dialog_item(SCRIPT_MOVE_DIALOG, "confirm"));
-        CHECK(find_text(kit::widget_kind::BUTTON, "Show the 2 Scripts") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Move Scripts") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Move") != nullptr);
+        CHECK(content_texts() == std::vector<std::string>{"One.cs", "Two.cs"});
         SUBCASE("Escape from the initial offer") {}
         SUBCASE("Enter retries on the same conflict then Escape dismisses") {
             for (int attempt = 0; attempt < 2; ++attempt) {
@@ -9284,9 +9390,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
                 REQUIRE(ImGui::GetCurrentContext()->NavId == dialog_item(SCRIPT_MOVE_DIALOG, "confirm"));
                 CHECK(find_text(kit::widget_kind::BUTTON, "Try Again") != nullptr);
-                CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Two.cs") != nullptr);
-                CHECK(find_text(kit::widget_kind::TREE_ROW, "assets/scripts/Two.cs") != nullptr);
-                CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/One.cs") == nullptr);
+                CHECK(label_contains("These two are in each other's way. Rename or delete one, then try again:"));
+                const std::vector<std::string> both = {"Two.cs   scripts", "Two.cs   assets/scripts"};
+                CHECK(content_texts() == both);
             }
         }
         press_escape(editor, workspace, scope);
@@ -9319,15 +9425,16 @@ TEST_SUITE("editor/ui/editor_workspace") {
         for (int frame = 0; frame < 3; ++frame) {
             REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
         }
-        CHECK(find_text(kit::widget_kind::DIALOG, "Move 12 Scripts into assets?") != nullptr);
-        CHECK(label_contains("Only scripts in assets are used."));
-        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover00.cs") == nullptr);
-        click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "files");
-        draw_frame(editor, workspace, scope);
-        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover00.cs") != nullptr);
-        // Ten rows and half of the next, then it scrolls.
-        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover04.cs") != nullptr);
-        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover11.cs") == nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Move Scripts") != nullptr);
+        CHECK(find_text(
+          kit::widget_kind::LABEL,
+          "Conjure only uses scripts in assets. The following files will be moved there:"
+        ) != nullptr);
+        // Eight rows and half of the next, then it scrolls.
+        const std::vector<std::string> files = content_texts();
+        REQUIRE(files.size() == 9);
+        CHECK(files.front() == "Mover00.cs");
+        CHECK(files.back() == "Mover08.cs");
 
         SUBCASE("Not now leaves them, and the question goes") {
             click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "cancel");
@@ -9359,10 +9466,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             write("assets/scripts/Mover03.cs", "// another");
             click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
             REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
-            CHECK(label_contains("Rename or delete one of these two, then try again:"));
-            CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover03.cs") != nullptr);
-            CHECK(find_text(kit::widget_kind::TREE_ROW, "assets/scripts/Mover03.cs") != nullptr);
-            CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover00.cs") == nullptr);
+            CHECK(label_contains("These two are in each other's way. Rename or delete one, then try again:"));
+            const std::vector<std::string> both = {"Mover03.cs   scripts", "Mover03.cs   assets/scripts"};
+            CHECK(content_texts() == both);
             CHECK(std::filesystem::exists(root / "scripts" / "Mover00.cs"));
             std::filesystem::remove(root / "assets" / "scripts" / "Mover03.cs");
             click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
@@ -9523,7 +9629,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
         const auto template_shown = [&]() {
-            const kit::record_item *field = kit::current()->record().find_id(dialog_item(SCRIPT_DIALOG, "template"));
+            const kit::record_item *field = find_prompt_item(SCRIPT_DIALOG, "dropdown");
             REQUIRE(field != nullptr);
             CHECK(field->kind == kit::widget_kind::DROPDOWN);
             return std::string(kit::current()->record().text_of(*field));
@@ -9581,7 +9687,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Assets", "Create > Script...");
         REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
         CHECK(workspace.dialog_problem().empty());
-        ImGui::ActivateItemByID(dialog_item(SCRIPT_DIALOG, "template"));
+        ImGui::ActivateItemByID(prompt_item(SCRIPT_DIALOG, "dropdown"));
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         std::vector<const kit::record_item *> rows = list_rows();
@@ -9714,7 +9820,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
         REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
         CHECK(workspace.script_error_count() == 1);
-        CHECK(find_text(kit::widget_kind::DIALOG, "1 Error in Your Scripts") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Script Errors") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Your scripts have 1 error:") != nullptr);
         // One LOG row: the file relative to the project with its line and column, then the compiler's message, in the
         // error colour.
         const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
@@ -9892,7 +9999,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         clock.advance(0.5);
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
-        CHECK(find_text(kit::widget_kind::DIALOG, "Compiling 2 Scripts") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Compiling Scripts") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "2 scripts") != nullptr);
         CHECK(kit::current()->record().count(kit::widget_kind::PROGRESS) >= 1);
         if (!works) {
             pump_answer(editor, workspace, scope);
@@ -9975,7 +10083,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         clock.advance(0.5);
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, "script_wait"));
-        CHECK(find_text(kit::widget_kind::DIALOG, "Compiling 2 Scripts") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Compiling Scripts") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "2 scripts") != nullptr);
         editor.context().scripts()->cancel_play();
         editor.context().scripts()->set_clock(nullptr);
     }
@@ -10284,7 +10393,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
         REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
         CHECK(workspace.script_error_count() == 11);
-        CHECK(find_text(kit::widget_kind::DIALOG, "11 Errors in Your Scripts") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Script Errors") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Your scripts have 11 errors:") != nullptr);
         const kit::frame_record &record = kit::current()->record();
         const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
         // Twelve diagnostics, ten rows high: the rows past the tenth wait below, for the list to scroll to them.
@@ -10346,7 +10456,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
                   core::json::object({{"diagnostics", diagnostics}})
                 );
                 opened = "script_errors";
-                shown = "1 Error in Your Scripts";
+                shown = "Your scripts have 1 error:";
                 errors = 1;
             }
             SUBCASE("a failed build without a diagnostic") {
@@ -10356,7 +10466,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
                   core::json::object({{"diagnostics", core::json::document::array()}})
                 );
                 opened = "message";
-                shown = "dotnet build exited with 1 (0 error(s))";
+                shown = "Dotnet build exited with 1 (0 error(s)).";
             }
             SUBCASE("a failed build whose diagnostics are warnings alone") {
                 // The failure is one no diagnostic names: the message says the build failed, the warnings would not.
@@ -10368,12 +10478,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
                   core::json::object({{"diagnostics", diagnostics}})
                 );
                 opened = "message";
-                shown = "dotnet build exited with 1 (0 error(s))";
+                shown = "Dotnet build exited with 1 (0 error(s)).";
             }
             SUBCASE("a build that timed out") {
                 parked.fail(protocol_error_code::TIMEOUT, "script.compile timed out after 54 s");
                 opened = "message";
-                shown = "script.compile timed out after 54 s";
+                shown = "Script.compile timed out after 54 s.";
             }
             SUBCASE("a build that succeeded, whose assembly is not there to reload") {
                 const testing::log_capture logs;
@@ -10419,11 +10529,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 return;
             }
             REQUIRE(popup_open(editor, workspace, scope, opened));
-            if (openedKey == "script_errors") {
-                CHECK(find_text(kit::widget_kind::DIALOG, shown) != nullptr);
-            } else {
-                CHECK(label_contains(shown));
-            }
+            const bool lists = openedKey == "script_errors";
+            CHECK(find_text(kit::widget_kind::DIALOG, lists ? "Script Errors" : "Something Went Wrong") != nullptr);
+            CHECK(label_contains(shown));
             press_escape(editor, workspace, scope);
             CHECK_FALSE(popup_open(editor, workspace, scope, opened));
         };
@@ -10821,28 +10929,29 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
 
-        // Selected, in a project without a script: the dialog names the entity, says how to make a script, and
-        // Attach is disabled.
+        // Selected, in a project without a script: the dialog says how to make a script, and Attach is disabled.
         select_only(editor, target);
         CHECK(menu_item_enabled(editor, workspace, scope, "Entity", "Attach script..."));
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        CHECK(find_text(kit::widget_kind::DIALOG, "Attach a Script to Target") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Attach Script") != nullptr);
         CHECK(find_text(kit::widget_kind::LABEL, NO_SCRIPT_YET) != nullptr);
-        CHECK(kit::current()->record().find_id(dialog_item(ATTACH_DIALOG, "script")) == nullptr);
+        CHECK(find_prompt_item(ATTACH_DIALOG, "dropdown") == nullptr);
         CHECK_FALSE(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
         press_escape(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
 
-        // Two scripts, made Timer first: the list holds both by full name, sorted, the first chosen.
+        // Two scripts, made Timer first: the dialog names the entity, and the list holds both by full name, sorted,
+        // the first chosen.
         (void) editor.ok("script.create", core::json::object({{"name", "Timer"}}));
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
         CHECK(find_text(kit::widget_kind::LABEL, NO_SCRIPT_YET) == nullptr);
+        CHECK(value_beside("Entity") == "Target");
         CHECK(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
-        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Mover");
-        ImGui::ActivateItemByID(dialog_item(ATTACH_DIALOG, "script"));
+        CHECK(dropdown_text(ATTACH_DIALOG) == "Mover");
+        ImGui::ActivateItemByID(prompt_item(ATTACH_DIALOG, "dropdown"));
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         const std::vector<const kit::record_item *> rows = list_rows();
@@ -10853,7 +10962,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Timer");
+        CHECK(dropdown_text(ATTACH_DIALOG) == "Timer");
 
         // Attach: the entity's script component holds Game.Timer (by its name's hash: no build loaded it yet).
         const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
@@ -11091,10 +11200,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        const std::string heading = std::format("Attach a Script to {}", display::short_guid(guid->to_string()));
-        CAPTURE(heading);
-        CHECK(find_text(kit::widget_kind::DIALOG, heading) != nullptr);
-        ImGui::ActivateItemByID(dialog_item(ATTACH_DIALOG, "script"));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Attach Script") != nullptr);
+        CHECK(value_beside("Entity") == display::short_guid(guid->to_string()));
+        ImGui::ActivateItemByID(prompt_item(ATTACH_DIALOG, "dropdown"));
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         const std::vector<const kit::record_item *> rows = list_rows();
@@ -11168,7 +11276,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        ImGui::ActivateItemByID(dialog_item(ATTACH_DIALOG, "script"));
+        ImGui::ActivateItemByID(prompt_item(ATTACH_DIALOG, "dropdown"));
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         const std::vector<const kit::record_item *> rows = list_rows();
@@ -11212,7 +11320,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(problem != nullptr);
         CHECK(problem->text == kit::colour_token::ERR);
         CHECK(find_text(kit::widget_kind::LABEL, NO_SCRIPT_YET) == nullptr);
-        CHECK(kit::current()->record().find_id(dialog_item(ATTACH_DIALOG, "script")) == nullptr);
+        CHECK(find_prompt_item(ATTACH_DIALOG, "dropdown") == nullptr);
         CHECK_FALSE(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
         // A click on the disabled Attach sends nothing.
         click_dialog_button(editor, workspace, scope, ATTACH_DIALOG, "confirm");
@@ -11266,8 +11374,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // chose the menu item): Enter goes to the dialog's default button and attaches the class shown.
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "script"));
-        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Mover");
+        CHECK(imgui.NavId == prompt_item(ATTACH_DIALOG, "dropdown"));
+        CHECK(dropdown_text(ATTACH_DIALOG) == "Mover");
         press_enter(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
         CHECK(workspace.dialog_problem().empty());
@@ -11288,7 +11396,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(imgui.NavCursorVisible);
         press_key(editor, workspace, scope, ImGuiKey_Tab);
         CHECK(imgui.NavCursorVisible);
-        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "script"));
+        CHECK(imgui.NavId == prompt_item(ATTACH_DIALOG, "dropdown"));
         press_key(editor, workspace, scope, ImGuiKey_Tab);
         CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "confirm"));
         press_key(editor, workspace, scope, ImGuiKey_Tab);
@@ -11302,7 +11410,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
         CHECK(imgui.NavCursorVisible);
-        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "script"));
+        CHECK(imgui.NavId == prompt_item(ATTACH_DIALOG, "dropdown"));
         press_key(editor, workspace, scope, ImGuiKey_Space);
         // The list opens as the key goes up, and is drawn from the frame after.
         draw_frame(editor, workspace, scope);
@@ -11320,14 +11428,14 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
         press_key(editor, workspace, scope, ImGuiKey_Tab);
         shift_tab();
-        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "script"));
+        CHECK(imgui.NavId == prompt_item(ATTACH_DIALOG, "dropdown"));
         press_enter(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         CHECK(list_rows().size() == 2);
         press_key(editor, workspace, scope, ImGuiKey_DownArrow);
         press_enter(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Timer");
+        CHECK(dropdown_text(ATTACH_DIALOG) == "Timer");
         CHECK(editor.context().revision() == revision);
         press_key(editor, workspace, scope, ImGuiKey_Tab);
         CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "confirm"));
@@ -11888,9 +11996,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
         show_unrecorded_question(editor, workspace, scope);
         const std::string label = editor.context().unrecorded_prompt()->label;
         const auto &offer = *editor.context().unrecorded_prompt();
-        CHECK(find_text(kit::widget_kind::DIALOG, label + " Without Undo?") != nullptr);
-        CHECK(label_contains("This also clears your undo history."));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Continue Without Undo") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, std::format(
+          "The change {} can't be undone. It also clears your undo history.", label
+        )) != nullptr);
+        CHECK(value_beside("Needs") == core::str::format_short_bytes(offer.neededBytes));
+        CHECK(value_beside("Your Limit") == "64 KB");
+        CHECK(content_texts().size() == 4);
         CHECK(offer.neededSizeMib == 1);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Continue") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Change Limit...") != nullptr);
         CHECK_FALSE(unasked_checked());
 
@@ -11921,8 +12035,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(editor.context().user_settings().warnUnrecorded);
             CHECK(editor.log().contains(core::log_level::WARN, "not recorded for undo."));
         }
-        SUBCASE("Continue with Don't show this again ticked") {
-            click_dialog_item(editor, workspace, scope, dialog_item(UNRECORDED_DIALOG, "unasked"));
+        SUBCASE("Continue with Don't Ask Again ticked") {
+            click_dialog_item(editor, workspace, scope, prompt_item(UNRECORDED_DIALOG, "check"));
             CHECK(unasked_checked());
             // Not before the button is pressed.
             CHECK(editor.context().user_settings().warnUnrecorded);
@@ -11933,7 +12047,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
         SUBCASE("Cancel with the box ticked leaves no trace") {
             editor.context().set_scene_dirty(false);
-            click_dialog_item(editor, workspace, scope, dialog_item(UNRECORDED_DIALOG, "unasked"));
+            click_dialog_item(editor, workspace, scope, prompt_item(UNRECORDED_DIALOG, "check"));
             click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "cancel");
             CHECK(metallic_of_large_asset(editor) == 0.5);
             CHECK_FALSE(std::filesystem::exists(editor.project_directory() / ".conjure" / "undo"));
@@ -11990,12 +12104,14 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor.context().undo().set_size_limit(64);
         editor.context().set_unrecorded_prompt_enabled(true);
         std::string_view cause = "";
+        std::string change = {};
         SUBCASE("another scene was opened") {
             cause = "The scene or what it was about changed meanwhile, or Play started or stopped.";
             CHECK_FALSE(support::run_status(
               editor.context(), "entity.destroy", core::json::object({{"entity", guid}})
             ).has_value());
             show_unrecorded_question(editor, workspace, scope);
+            change = editor.context().unrecorded_prompt()->label;
             (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
         }
         SUBCASE("a client changed the open scene that goes") {
@@ -12004,14 +12120,18 @@ TEST_SUITE("editor/ui/editor_workspace") {
               {"asset", std::string_view(scene)}, {"closeOpenScene", true},
             })).has_value());
             show_unrecorded_question(editor, workspace, scope);
+            // The message names the scene, not its path.
+            CHECK(editor.context().unrecorded_prompt()->label == std::format("Delete '{}'", scene));
+            change = "Delete test";
             editor.context().undo().set_size_limit(4 * u64{MIB});
             (void) editor.create_entity("Meanwhile");
         }
-        const std::string label = editor.context().unrecorded_prompt()->label;
         click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, "message"));
-        CHECK(label_contains(std::format("{} was not carried out. {}", label, cause)));
+        CHECK(find_text(
+          kit::widget_kind::LABEL, std::format("{} was not carried out. {}", change, cause)
+        ) != nullptr);
         CHECK(editor.context().filesystem().exists(scene));
         CHECK_FALSE(editor.context().unrecorded_prompt().has_value());
         click_dialog_button(editor, workspace, scope, "message", "confirm");
@@ -12044,7 +12164,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         if (isTicked) {
             CHECK_FALSE(change_large_asset(editor).has_value());
             show_unrecorded_question(editor, workspace, scope);
-            click_dialog_item(editor, workspace, scope, dialog_item(UNRECORDED_DIALOG, "unasked"));
+            click_dialog_item(editor, workspace, scope, prompt_item(UNRECORDED_DIALOG, "check"));
             CHECK(workspace.request_close(editor.context()));
         } else {
             CHECK(workspace.request_close(editor.context()));
@@ -12211,8 +12331,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
         panel->request_delete(editor.context(), id->to_string(), LARGE_ASSET);
         CHECK(std::filesystem::exists(file));
         show_unrecorded_question(editor, workspace, scope);
-        CHECK(find_text(kit::widget_kind::BUTTON, "Permanently Delete") != nullptr);
-        CHECK(kit::current()->record().find_id(dialog_item(UNRECORDED_DIALOG, "unasked")) == nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Permanently Delete") != nullptr);
+        CHECK(find_text(
+          kit::widget_kind::LABEL, "Deleting large.cmat can't be undone. It also clears your undo history."
+        ) != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Delete") != nullptr);
+        CHECK(find_prompt_item(UNRECORDED_DIALOG, "check") == nullptr);
         CHECK(logs.count(core::log_level::WARN) == 0);
         bool stays = true;
         SUBCASE("Cancel") {
