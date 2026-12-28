@@ -1983,7 +1983,8 @@ TEST_SUITE("editor/ui/editor_panel") {
         bench.frames(3);
         std::vector<std::string> names = {};
         for (const panel_descriptor &descriptor : bench.workspace().panels().descriptors()) {
-            if (descriptor.name != "export") {      // a prompt has no tab: its Cancel closes it
+            // A prompt has no tab (its Cancel closes it), and neither has a window of its own (#492).
+            if (descriptor.name != "export" && !descriptor.window) {
                 names.push_back(descriptor.name);
             }
         }
@@ -2202,7 +2203,10 @@ TEST_SUITE("editor/ui/editor_panel") {
             bench.frames(4);
             // The default layout has docked nodes of several tabs and the Hierarchy's single-panel header. Added: a
             // decorated panel (icon, badge, both dots and a header action) as a tab beside Persist, the Console
-            // floating in a node of its own, and the Inspector's column narrowed until its tabs shrink.
+            // floating in a node of its own, and the Inspector's column, with Properties as its second tab, narrowed
+            // until its tabs shrink.
+            REQUIRE(bench.workspace().open_panel("asset_properties"));
+            bench.frames(2);
             decorated_panel &decorated = bench.decorated();
             decorated.set_icon("entity.scene");
             decorated.set_badge("12");

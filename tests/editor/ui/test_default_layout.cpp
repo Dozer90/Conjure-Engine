@@ -15,6 +15,7 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/record.h"
@@ -1534,14 +1535,16 @@ TEST_SUITE("editor/ui/default_layout") {
         REQUIRE(tab.GetWidth() > 0.0f);
         pointer(math::vec2(tab.GetCenter().x, tab.GetCenter().y), false, 4);
         away();
-        // A scrolling body's overlay scrollbar: the Physics page of Project Settings, its grab (at the top) under the
-        // pointer, then held.
+        // A scrolling body's overlay scrollbar: the Project page of Project Settings, whose window (#492) is dragged to
+        // its least size, its grab (at the top) under the pointer, then held.
         REQUIRE(workspace.show_panel("project_settings"));
         auto *pages = dynamic_cast<project_settings_panel *>(workspace.find_panel("project_settings"));
         REQUIRE(pages != nullptr);
-        pages->show_page("physics");
+        pages->show_page(project_settings_panel::PROJECT_SECTION_KEY);
         frames(3);
         const ImGuiWindow *settings = window_of("project_settings");
+        ImGui::SetWindowSize(settings->Name, ImVec2(kit::OWN_WINDOW_LEAST.x, kit::OWN_WINDOW_LEAST.y));
+        frames(3);
         const ImGuiWindow *body = nullptr;
         for (const ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
             const bool content = std::string_view(window->Name).find("##panel_content") != std::string_view::npos;
