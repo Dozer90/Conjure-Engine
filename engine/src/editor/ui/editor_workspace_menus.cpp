@@ -209,13 +209,14 @@ namespace conjure::editor::ui {
         /// <summary>
         /// What Play does in a play state, one rule for F5 and the Play menu's Play, which the toolbar's Play toggle
         /// follows (it also pauses while playing; 04b 3.16.12): it starts the scene while editing and resumes a paused
-        /// game. nullptr while playing, and while editing without a scene.
+        /// game. nullptr while playing, and while editing without a scene or in Safe Mode, where the game can't play.
         /// </summary>
-        [[nodiscard]] const menu_command *play_action(play_state state, bool hasScene) noexcept {
+        [[nodiscard]] const menu_command *play_action(const editor_context &context) noexcept {
+            const play_state state = context.play().state();
             if (state == play_state::PAUSED) {
                 return &RESUME_ITEM;
             }
-            if (state == play_state::EDITING && hasScene) {
+            if (state == play_state::EDITING && context.has_scene() && !context.safe_mode()) {
                 return &PLAY_ITEM;
             }
             return nullptr;
@@ -876,9 +877,16 @@ namespace conjure::editor::ui {
                     if (context.host() == nullptr) {
                         return core::make_error(core::error_code::INVALID_STATE, "The editor cannot switch projects.");
                     }
-                    return context.host()->request_project_rename(action.rename);
+                    return context.host()->request_project_rename(action.rename, action.mode);
                 }
-                return project_flow::open_project(context, support::path_from_utf8(action.path));
+                if (action.trustsFirst) {
+                    CONJURE_TRY(support::run_status(
+                      context,
+                      "project.trust",
+                      core::json::object({{"path", action.path}})
+                    ));
+                }
+                return project_flow::open_project(context, support::path_from_utf8(action.path), action.mode);
             case pending_kind::CREATE_PROJECT:
                 return project_flow::create_project(
                   context, support::path_from_utf8(action.path), action.name, action.emptyScene
@@ -964,7 +972,7 @@ namespace conjure::editor::ui {
         if (savePressed && hasScene) {
             request_save_scene(context);
         }
-        const menu_command *play = play_action(state, hasScene);
+        const menu_command *play = play_action(context);
         if (playPressed && play != nullptr) {
             fire_menu_item(context, *play);
         }
@@ -1132,7 +1140,7 @@ namespace conjure::editor::ui {
             fire_menu_item(context, SAVE_PROJECT_ITEM);
         }
         kit::menu_separator();
-        if (item("Export...", {}, hasProject)) {
+        if (item("Export...", {}, hasProject && !context.safe_mode())) {
             (void) open_panel("export");
         }
         kit::menu_separator();
@@ -1325,8 +1333,9 @@ namespace conjure::editor::ui {
 
     void editor_workspace::draw_play_menu(editor_context &context) {
         const play_state state = context.play().state();
-        // Play is disabled while it has nothing to do; without a scene to play, every item is, and so the title.
-        const menu_command *play = play_action(state, context.has_scene());
+        // Play is disabled while it has nothing to do; without a scene to play, every item is, and so the title. So it
+        // is in Safe Mode.
+        const menu_command *play = play_action(context);
         const bool playing = state == play_state::PLAYING;
         const bool paused = state == play_state::PAUSED;
         const bool stoppable = state != play_state::EDITING;

@@ -74,6 +74,7 @@ ui/                    editor_layer, editor_workspace (+ editor_workspace_layout
                        theme_applier, editor_icon (+ generated
                        editor_icon_data.cpp, see docs/handbook/brand.md); private: ui_common (helpers without
                        ImGui), ui_forms (the kit forms of dialogs), project_flow (typed project paths),
+                       safe_mode_bar (the line under the toolbar in Safe Mode),
                        scene_picture and scene_overlays (the Scene and Game pictures), module_compat (COMPAT for
                        legacy module panels), display_text.h, path_text.h
 ui/panels/             one file per panel; toolbar_panel is the fixed strip under the menu bar, not a dock panel;
@@ -614,6 +615,11 @@ has to know about it:
   sends it. `script_build` takes no part (`mCanRun`), and `play_controller::start_checked` refuses too.
 A new command that runs a script, a native module, or a build of the project gets that flag, and its name goes into the
 list in `tests/editor/test_builtin_commands.cpp`. A command that only reads or edits the project's files does not.
+
+In the window, the trust question offers Open in Safe Mode first (`answer_trust_prompt_in_safe_mode`). While the project
+is open that way, `safe_mode_bar` lies under the toolbar; its Trust and Reload (`trust_and_reload`) trusts the project
+and opens it again. Play, F5, Export, Compile Scripts, and Attach Script are disabled, so that nobody presses what would
+only be refused.
 
 ## User configuration
 

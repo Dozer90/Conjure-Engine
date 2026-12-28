@@ -177,6 +177,8 @@ namespace conjure::editor::ui {
                 std::string path = "";                  // project folder (UTF-8) or scene path
                 std::string name = "";                  // CREATE_PROJECT: the project's name
                 std::shared_ptr<const project_rename> rename = {};
+                project_open_mode mode = project_open_mode::TRUSTED;    // OPEN_PROJECT: with or without its code
+                bool trustsFirst = false;               // OPEN_PROJECT: Trust and Reload, which trusts it on the way
                 bool emptyScene = false;                // retained across the unsaved scene and export prompts
                 bool mayStopExport = false;             // the person chose Stop export
                 import_step imports = import_step::ASK;
@@ -764,6 +766,22 @@ namespace conjure::editor::ui {
             bool answer_trust_prompt(editor_context &context, bool trust);
 
             /// <summary>
+            /// Answers the same question with "Open in Safe Mode": the project opens without running its scripts or
+            /// loading its modules (editor_context::safe_mode), and no trust is recorded. The open goes through the
+            /// same questions as File > Open project, and waits for a held action as Trust and Open does: false, with
+            /// trust_prompt_error() saying what to answer first. False too when nothing is asked, or when the open is
+            /// refused, which a message shows.
+            /// </summary>
+            bool answer_trust_prompt_in_safe_mode(editor_context &context);
+
+            /// <summary>
+            /// The Safe Mode bar's "Trust and Reload": trusts the open project and opens it again with its scripts
+            /// and modules, after the same questions as File > Open project. Cancelling one of them leaves the
+            /// project untrusted and in Safe Mode. Nothing outside Safe Mode, or while another question is up.
+            /// </summary>
+            void trust_and_reload(editor_context &context);
+
+            /// <summary>
             /// The error of the last "Trust and open" whose project.trust failed, or that was refused while the
             /// workspace held an action for a question or Save scene as ("" otherwise).
             /// </summary>
@@ -777,6 +795,12 @@ namespace conjure::editor::ui {
             void draw_panel(editor_context &context, panel_instance &entry);
             void draw_tab_menu(editor_context &context);
             void draw_trust_prompt(editor_context &context);
+
+            /// <summary>
+            /// True, with trust_prompt_error() saying what to answer first, while a question or Save scene as holds an
+            /// action that opening a project would drop.
+            /// </summary>
+            [[nodiscard]] bool trust_answer_waits();
             void draw_recovery(editor_context &context);
             void draw_prompts();
 

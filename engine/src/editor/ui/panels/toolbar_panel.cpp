@@ -229,8 +229,8 @@ namespace conjure::editor::ui {
         const kit::toolbar_group play(strip, kit::group_look::SEGMENTED);
         {
             // One toggle: Play in Edit mode (as F5 and the Play menu's Play), Pause while playing, lit while paused,
-            // when it resumes the game.
-            const kit::disabled_scope off(editing && !context.has_scene());
+            // when it resumes the game. In Safe Mode the game can't play.
+            const kit::disabled_scope off(editing && (!context.has_scene() || context.safe_mode()));
             const kit::toggle_props props = {
               .icon = editing ? "play.play" : "play.pause",
               .label = editing ? "Play (F5)" : "Pause",

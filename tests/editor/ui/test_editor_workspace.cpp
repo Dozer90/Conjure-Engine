@@ -12,6 +12,7 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/own_layouts.h"
+#include "editor/ui/safe_mode_bar.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 #include "kit/golden/kit_golden.h"
@@ -7199,6 +7200,152 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
         CHECK(editor.application().is_quit_requested());
         CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
+    TEST_CASE("editor_workspace - Open in Safe Mode opens the project the window asks about without trusting it") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        editor.context().set_trust_prompt_enabled(true);
+        // Nothing is asked yet.
+        CHECK_FALSE(workspace.answer_trust_prompt_in_safe_mode(editor.context()));
+        bool unsaved = false;
+        SUBCASE("nothing to save") {}
+        SUBCASE("unsaved changes are asked about first") {
+            unsaved = true;
+            (void) editor.create_entity("Unsaved");
+        }
+        CONJURE_REQUIRE_OK(workspace.request_open_project(editor.context(), other.generic_string()));
+        REQUIRE(editor.context().trust_prompt().has_value());
+        CHECK(workspace.answer_trust_prompt_in_safe_mode(editor.context()));
+        CHECK_FALSE(editor.context().trust_prompt().has_value());
+        CHECK(workspace.unsaved_prompt_pending() == unsaved);
+        CHECK(editor.application().has_pending_project_open() == !unsaved);
+        if (unsaved) {
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        }
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "downloaded");
+        CHECK(editor.context().safe_mode());
+        CHECK_FALSE(editor.application().trust().is_trusted(other));
+        // The question is answered: opening it did not ask again.
+        CHECK_FALSE(editor.context().trust_prompt().has_value());
+    }
+
+    TEST_CASE("editor_workspace - Open in Safe Mode does not take the place of a Quit waiting for its answer") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        editor.context().set_trust_prompt_enabled(true);
+        (void) editor.create_entity("Unsaved");
+        workspace.request_quit(editor.context());
+        REQUIRE(workspace.unsaved_prompt_pending());
+        REQUIRE(editor.context().raise_trust_prompt(other));
+        CHECK_FALSE(workspace.answer_trust_prompt_in_safe_mode(editor.context()));
+        CHECK_FALSE(workspace.trust_prompt_error().empty());
+        CHECK(editor.context().trust_prompt().has_value());
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        CHECK(editor.application().is_quit_requested());
+    }
+
+    TEST_CASE("editor_workspace - Trust and Reload opens the project of a Safe Mode session with its code") {
+        editor_test::headless_editor_options options = {};
+        options.safeMode = true;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path project = editor.project_directory();
+        const auto trusted = [&editor, &project]() {
+            return editor.application().trust().is_trusted(project);
+        };
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(editor.context().safe_mode());
+        const kit::record_item *button = kit::current()->record().find(safe_mode_bar::TRUST_KEY);
+        REQUIRE(button != nullptr);
+        const ImGuiID trust = button->id;
+
+        SUBCASE("the scene is saved") {
+            (void) editor.ok("scene.save");
+            click_dialog_item(editor, workspace, scope, trust);
+            CHECK(trusted());
+        }
+        SUBCASE("Discard goes on") {
+            (void) editor.create_entity("Unsaved");
+            click_dialog_item(editor, workspace, scope, trust);
+            REQUIRE(workspace.unsaved_prompt_pending());
+            // Trust is recorded with the reload, not before the question about the scene is answered.
+            CHECK_FALSE(trusted());
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+            CHECK(trusted());
+        }
+        SUBCASE("Cancel leaves the project untrusted and in Safe Mode") {
+            (void) editor.create_entity("Unsaved");
+            click_dialog_item(editor, workspace, scope, trust);
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            editor.pump(1);
+            CHECK_FALSE(trusted());
+            CHECK(editor.context().safe_mode());
+            CHECK(editor.context().scene_dirty());
+            return;
+        }
+        CHECK(editor.application().has_pending_project_open());
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "editor_test");
+        CHECK_FALSE(editor.context().safe_mode());
+        (void) editor.ok("scene.new", core::json::object({{"name", "played"}}));
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - what runs the project's code is off in Safe Mode, where the bar says so") {
+        editor_test::headless_editor_options options = {};
+        SUBCASE("Safe Mode") {
+            options.safeMode = true;
+        }
+        SUBCASE("a trusted project") {}
+        options.beforeStart = [](const std::filesystem::path &project) {
+            editor_test::write_file_with_folders(project / "assets" / "scripts" / "Mover.cs", "// a script\n");
+        };
+        editor_test::headless_editor editor(options);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const bool runs = !options.safeMode;
+        const auto shown = [](std::string_view key) {
+            return kit::current()->record().find(key);
+        };
+        CHECK((shown(safe_mode_bar::BAR_KEY) == nullptr) == runs);
+        CHECK((shown(safe_mode_bar::TRUST_KEY) == nullptr) == runs);
+        REQUIRE(shown(toolbar_panel::PLAY_KEY) != nullptr);
+        CHECK(shown(toolbar_panel::PLAY_KEY)->has(kit::item_state_flags::DISABLED) == !runs);
+        const kit::record_item *menu = find_text(kit::widget_kind::MENU, "Play");
+        REQUIRE(menu != nullptr);
+        CHECK(menu->has(kit::item_state_flags::DISABLED) == !runs);
+        CHECK(menu_item_enabled(editor, workspace, scope, "File", "Export...") == runs);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        CHECK(menu_item_enabled(editor, workspace, scope, "Assets", "Compile scripts") == runs);
+#endif
+        if (!runs) {
+            // F5 sends nothing at all: a play.start that the dispatcher refuses would log a warning.
+            const testing::log_capture logs;
+            press_key(editor, workspace, scope, ImGuiKey_F5);
+            CHECK(editor.context().play().is_editing());
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
     }
 
     TEST_CASE("regression - code sweep F103 the workspace's own New scene, Open scene and Quit pass the guard after "

@@ -283,8 +283,8 @@ namespace conjure::editor::ui {
             // One build at a time, the editor's or a protocol client's. The list of scripts is read last, and only
             // while this menu is open.
             const bool waiting = mCompileRequest != nullptr && mCompileRequest->waiting();
-            const bool canCompile = hasProject && !context.script_compile_pending() && !waiting &&
-              has_scripts(context);
+            const bool canCompile = hasProject && !context.safe_mode() && !context.script_compile_pending() &&
+              !waiting && has_scripts(context);
             if (kit::menu_item("Compile scripts", {.label = "Compile scripts", .enabled = canCompile})) {
                 start_script_compile(context);
             }

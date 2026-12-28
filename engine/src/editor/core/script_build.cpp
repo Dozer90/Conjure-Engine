@@ -1115,6 +1115,11 @@ namespace conjure::editor {
                 );
                 break;
             case state_type::NO_RUNTIME:
+                if (mContext != nullptr && mContext->safe_mode()) {
+                    result.lines = {"Scripts can't run:", "Safe Mode"};
+                    result.tooltip = "Trust and Reload turns them on.";
+                    break;
+                }
                 result.lines = {"Scripts can't run:", "no .NET found"};
                 result.tooltip = "Install the .NET 10 SDK and start Conjure again.";
                 break;

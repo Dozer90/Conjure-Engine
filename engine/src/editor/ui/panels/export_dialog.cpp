@@ -806,6 +806,7 @@ namespace conjure::editor::ui {
         struct choice {
             std::string_view key = {};
             kit::button_props props = {};
+            bool off = false;
         };
         constexpr auto MAIN = kit::button_look::PRIMARY;
         const bool keeps = asks_to_keep();
@@ -817,7 +818,8 @@ namespace conjure::editor::ui {
         } else if (keeps) {
             choices.push_back({KEEP_KEY, {.label = "Keep", .look = MAIN}});
         } else if (!mRunning && !mShowsSteps) {
-            choices.push_back({EXPORT_KEY, {.label = "Export", .look = MAIN}});
+            // An export builds the project's scripts, so there is none in Safe Mode.
+            choices.push_back({EXPORT_KEY, {.label = "Export", .look = MAIN}, context.safe_mode()});
         } else if (!mRunning && (mFailed || mStopped)) {
             choices.push_back({BACK_KEY, {.label = "Back"}});
         }
@@ -841,6 +843,7 @@ namespace conjure::editor::ui {
             if (i != 0) {
                 guard.emplace();
             }
+            const kit::disabled_scope off(item.off);
             if (kit::button(item.key, item.props, place)) {
                 pressed = item.key;
             }
@@ -925,7 +928,7 @@ namespace conjure::editor::ui {
     void export_dialog::start_export(editor_context &context) {
         const auto *project = context.project();
         const auto directory = support::trim_path_text(mDirectory);
-        if (mRunning || asks_to_replace() || project == nullptr || directory.empty()) {
+        if (mRunning || asks_to_replace() || project == nullptr || context.safe_mode() || directory.empty()) {
             return;
         }
         const auto backend = mBackend ? static_cast<engine::rhi_backend_choice>(*mBackend)

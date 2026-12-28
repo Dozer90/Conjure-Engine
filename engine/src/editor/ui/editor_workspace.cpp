@@ -7,6 +7,7 @@
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/own_layouts.h"
+#include "editor/ui/safe_mode_bar.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -362,6 +363,9 @@ namespace conjure::editor::ui {
         // The bars after the dockspace: each side bar reserves its strip of the work area from the next frame on.
         draw_menu_bar(context);
         mToolbar.draw(context, scene_gizmo());
+        if (context.safe_mode() && safe_mode_bar::draw()) {
+            trust_and_reload(context);
+        }
         mStatusBar.draw(context);
         const bool playing = !context.play().is_editing();
         mRevealGame = playing && (!mInPlay || mRevealGame) && context.user_settings().showOnPlay &&
@@ -555,16 +559,8 @@ namespace conjure::editor::ui {
             mTrustPromptError.clear();
             return true;
         }
-        if (mPending.has_value() || mSaveAsPending) {
-            // A question (or Save scene as) holds another action, such as a Quit: the open would
-            // take its place and drop it without a word. Nothing is recorded; the trust question stays up.
-            if (export_question_pending()) {
-                mTrustPromptError = "Answer the question about the export first, or choose Cancel.";
-            } else if (import_question_pending()) {
-                mTrustPromptError = "Answer the question about import settings first, or choose Cancel.";
-            } else {
-                mTrustPromptError = "Answer the question about the open scene first, or choose Cancel.";
-            }
+        if (trust_answer_waits()) {
+            // Nothing is recorded; the trust question stays up.
             return false;
         }
         if (const auto rename = context.rename_prompt()) {
@@ -625,9 +621,68 @@ namespace conjure::editor::ui {
         return guard_action(context, std::move(action)).has_value();
     }
 
+    bool editor_workspace::answer_trust_prompt_in_safe_mode(editor_context &context) {
+        if (!context.trust_prompt().has_value() || trust_answer_waits()) {
+            return false;
+        }
+        const auto rename = context.rename_prompt();
+        if (rename != nullptr && rename != mConfirmedRename.lock()) {
+            // The new file name is agreed to first, as for Trust and Open.
+            return false;
+        }
+        pending_action action(pending_kind::OPEN_PROJECT);
+        action.path = support::utf8_from_path(rename != nullptr ? rename->target : *context.trust_prompt());
+        action.rename = rename;
+        action.mode = project_open_mode::SAFE_MODE;
+        const core::result<void> checked = rename != nullptr ? rename->verify() : core::result<void>::success();
+        context.dismiss_trust_prompt();
+        mConfirmedRename.reset();
+        mTrustPromptError.clear();
+        if (!checked.has_value() || !context.play().is_editing()) {
+            show_message(checked.has_value() ? "Open the project again in Edit mode." : checked.get_error().message());
+            return false;
+        }
+        // Any scene with unsaved changes is asked about first, as for Trust and Open.
+        const core::result<void> opened = guard_action(context, std::move(action));
+        if (!opened.has_value()) {
+            show_message(opened.get_error().message());
+        }
+        return opened.has_value();
+    }
+
+    void editor_workspace::trust_and_reload(editor_context &context) {
+        const engine::project *project = context.project();
+        if (project == nullptr || !context.safe_mode() || mPending.has_value() || mSaveAsPending) {
+            return;
+        }
+        pending_action action(pending_kind::OPEN_PROJECT);
+        action.path = support::utf8_from_path(project->file_path());
+        action.trustsFirst = true;
+        const core::result<void> opened = guard_action(context, std::move(action));
+        if (!opened.has_value()) {
+            show_message(opened.get_error().message());
+        }
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // Private methods
+
+    bool editor_workspace::trust_answer_waits() {
+        if (!mPending.has_value() && !mSaveAsPending) {
+            return false;
+        }
+        // A question (or Save scene as) holds another action, such as a Quit: the open would take its place and drop
+        // it without a word.
+        if (export_question_pending()) {
+            mTrustPromptError = "Answer the question about the export first, or choose Cancel.";
+        } else if (import_question_pending()) {
+            mTrustPromptError = "Answer the question about import settings first, or choose Cancel.";
+        } else {
+            mTrustPromptError = "Answer the question about the open scene first, or choose Cancel.";
+        }
+        return true;
+    }
 
     void editor_workspace::paint_dock_chrome() {
         // Every panel's chrome, closed ones too: the chrome paints those begun this frame, a panel the tab's context
@@ -947,7 +1002,10 @@ namespace conjure::editor::ui {
         question.add_text_line("Only open it if you know where it comes from.");
         question.add_problem(mTrustPromptError);
         question.set_enter_presses(false);
-        question.add_button("Trust and Open", button_look::PRIMARY, [&] { (void) answer_trust_prompt(context, true); });
+        question.add_button("Open in Safe Mode", button_look::PRIMARY, [&] {
+            (void) answer_trust_prompt_in_safe_mode(context);
+        });
+        question.add_button("Trust and Open", button_look::PLAIN, [&] { (void) answer_trust_prompt(context, true); });
         question.add_button("Cancel", button_look::PLAIN, [&] { (void) answer_trust_prompt(context, false); });
         (void) question.draw(dialog);
         if (!context.trust_prompt().has_value()) {

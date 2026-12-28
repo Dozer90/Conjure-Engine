@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/project_trust.h"
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/core/result.h"
@@ -45,9 +46,14 @@ namespace conjure::editor::ui::project_flow {
     /// and Trust and open completes the open. The command's error otherwise (WRONG_PLAY_STATE while playing,
     /// NOT_AVAILABLE without a host, PROJECT_NOT_TRUSTED where nobody can be asked). It sends discard: true, because
     /// every caller settles the open scene first (the workspace's unsaved-changes prompt, or the start screen, where
-    /// no scene is open; code sweep F103).
+    /// no scene is open; code sweep F103). With SAFE_MODE the project opens without its scripts and modules, trusted
+    /// or not, so there is no trust question.
     /// </summary>
-    [[nodiscard]] core::result<void> open_project(editor_context &context, const std::filesystem::path &folder);
+    [[nodiscard]] core::result<void> open_project(
+      editor_context &context,
+      const std::filesystem::path &folder,
+      project_open_mode mode = project_open_mode::TRUSTED
+    );
 
     // Shared by the start screen and File > New project. Empty is the fallback in a stripped editor.
     void choose_scene(bool &empty);
