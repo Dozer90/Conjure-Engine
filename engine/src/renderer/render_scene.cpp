@@ -57,6 +57,8 @@ void conjure::renderer::render_scene::clear() noexcept {
     meshes.clear();
     lights.clear();
     sprites.clear();
+    particles.clear();
+    particleGroups.clear();
     environment = environment_settings();
     postProcess = post_process_settings();
     shadows = shadow_settings();

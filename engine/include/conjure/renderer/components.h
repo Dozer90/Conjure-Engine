@@ -29,7 +29,7 @@
 
 // Component data for the ECS (docs/design/02_renderer.md 4.2, R7). Plain reflected structs; this module
 // never includes ecs. The engine's renderer_subsystem registers the mesh renderer, sprite, camera, light,
-// environment, render_settings, post_process, and sprite_animation. Extraction maps the first five 1:1 onto
+// environment, render_settings, post_process, sprite_animation, and particle_emitter. It maps the first five onto
 // the render_scene structs, resolving asset references through renderer::find_*, and resolves the two
 // rendering-settings components through the pure functions below (choose_scene_settings, resolve_scene_settings,
 // make_camera_view), which any other caller with ECS access can use; the editor and the bindings call
@@ -196,6 +196,31 @@ namespace conjure::renderer {
     static_assert(std::is_trivially_copyable_v<sprite_animation_component>);
     static_assert(sizeof(sprite_animation_component) == 24);
 
+    /// <summary>
+    /// Settings for a spray of camera-facing particles. Only these settings travel with a scene or prefab.
+    /// </summary>
+    struct particle_emitter_component {
+        assets::asset_ref<texture_asset> texture = {};
+        math::vec4 startColour = math::vec4(1.0f);
+        math::vec4 endColour = math::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+        math::vec3 gravity = math::vec3(0.0f, -3.0f, 0.0f);
+        f32 rate = 20.0f;
+        u32 burstCount = 0;
+        f32 burstInterval = 0.0f;
+        f32 lifetime = 1.0f;
+        f32 lifetimeVariation = 0.25f;
+        f32 speed = 2.0f;
+        f32 speedVariation = 0.25f;
+        f32 spreadRadians = 0.5235988f;
+        f32 startSize = 0.15f;
+        f32 endSize = 0.0f;
+        u32 seed = 1;
+        u32 maxParticles = 256;
+        bool additive = true;
+
+        [[nodiscard]] bool operator==(const particle_emitter_component &other) const noexcept = default;
+    };
+
     static_assert(std::is_trivially_copyable_v<mesh_renderer_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<sprite_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<camera_component>, "components are memcpy relocated");
@@ -203,6 +228,7 @@ namespace conjure::renderer {
     static_assert(std::is_trivially_copyable_v<environment_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<render_settings_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<post_process_component>, "components are memcpy relocated");
+    static_assert(std::is_trivially_copyable_v<particle_emitter_component>, "components are memcpy relocated");
 
     inline constexpr std::string_view MESH_RENDERER_COMPONENT_TYPE_NAME = "conjure.renderer.mesh_renderer";
     inline constexpr std::string_view SPRITE_COMPONENT_TYPE_NAME = "conjure.renderer.sprite";
@@ -212,6 +238,7 @@ namespace conjure::renderer {
     inline constexpr std::string_view RENDER_SETTINGS_COMPONENT_TYPE_NAME = "conjure.renderer.render_settings";
     inline constexpr std::string_view POST_PROCESS_COMPONENT_TYPE_NAME = "conjure.renderer.post_process";
     inline constexpr std::string_view SPRITE_ANIMATION_COMPONENT_TYPE_NAME = "conjure.renderer.sprite_animation";
+    inline constexpr std::string_view PARTICLE_EMITTER_COMPONENT_TYPE_NAME = "conjure.renderer.particle_emitter";
 
     /// <summary>
     /// The layer a resolved group came from.
@@ -323,7 +350,7 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Registers the enums, the nested camera, light and settings structs (the four groups, and render_settings as
-    /// conjure.renderer.render_settings_data) and the seven components with a reflection registry, nested
+    /// conjure.renderer.render_settings_data) and the eight components with a reflection registry, nested
     /// types first. Registering twice is harmless (ALREADY_EXISTS is skipped); any other registry error is
     /// returned.
     /// </summary>
@@ -373,3 +400,22 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_component, "conjure.rende
     CONJURE_FIELD(postProcess), CONJURE_FIELD(ssao));
 CONJURE_REFLECT_STRUCT(conjure::renderer::sprite_animation_component, "conjure.renderer.sprite_animation",
     CONJURE_FIELD(frame), CONJURE_FIELD(clip), CONJURE_FIELD(speed, .min = 0.0, .max = 16.0), CONJURE_FIELD(loop));
+CONJURE_REFLECT_STRUCT(conjure::renderer::particle_emitter_component, "conjure.renderer.particle_emitter",
+    CONJURE_FIELD(texture),
+    CONJURE_FIELD(startColour, .min = 0.0, .max = 1.0),
+    CONJURE_FIELD(endColour, .min = 0.0, .max = 1.0),
+    CONJURE_FIELD(gravity, .min = -1000.0, .max = 1000.0),
+    CONJURE_FIELD(rate, .min = 0.0, .max = 10000.0),
+    CONJURE_FIELD(burstCount, .min = 0.0, .max = 4096.0),
+    CONJURE_FIELD(burstInterval, .min = 0.0, .max = 600.0),
+    CONJURE_FIELD(lifetime, .min = 0.01, .max = 600.0),
+    CONJURE_FIELD(lifetimeVariation, .min = 0.0, .max = 1.0),
+    CONJURE_FIELD(speed, .min = 0.0, .max = 1000.0),
+    CONJURE_FIELD(speedVariation, .min = 0.0, .max = 1.0),
+    CONJURE_FIELD(spreadRadians, .min = 0.0, .max = 3.141592653589793,
+      .unit = conjure::core::reflect::field_unit::RADIANS),
+    CONJURE_FIELD(startSize, .min = 0.0, .max = 100.0),
+    CONJURE_FIELD(endSize, .min = 0.0, .max = 100.0),
+    CONJURE_FIELD(seed, .min = 0.0, .max = 4294967295.0),
+    CONJURE_FIELD(maxParticles, .min = 1.0, .max = 4096.0),
+    CONJURE_FIELD(additive));

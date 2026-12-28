@@ -104,6 +104,7 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
 
     // 1. Time.
     const bool fixedStepsForced = app.mFixedStepsPending;
+    mServices->forcedFixedSteps = fixedStepsForced;
     const u32 forcedSteps = app.mPendingFixedSteps;
     app.mFixedStepsPending = false;
     app.mPendingFixedSteps = 0;

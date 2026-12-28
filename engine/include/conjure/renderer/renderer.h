@@ -121,6 +121,9 @@ namespace conjure::renderer {
         // however many views render it, plus each override group of a drawn view (render_view::settingsOverride)
         u32 settingsClamped = 0;
         u32 spritesDrawn = 0;
+        // Per-view particle work: whole sprays rejected before individual tests and distinct texture bindings.
+        u32 particleGroupsCulled = 0;
+        u32 particleBindings = 0;
         // sprites of the scene beyond MAX_SPRITES_PER_FRAME (both spaces, counted once per frame, not per view)
         u32 spritesDropped = 0;
         u32 debugVerticesDrawn = 0;

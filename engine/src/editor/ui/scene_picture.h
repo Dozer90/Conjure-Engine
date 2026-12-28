@@ -70,6 +70,7 @@ namespace conjure::editor::ui {
             math::vec2 mSize = math::vec2(0.0f);
             math::uvec2 mPixels = math::uvec2(0, 0);
             bool mHasRectangle = false;
+            bool mPremultiplied = false;
             bool mFailureLogged = false;                    // one WARN per run of failures to make the target
 
         public:
@@ -109,9 +110,9 @@ namespace conjure::editor::ui {
             /// <summary>
             /// render() without a view: keeps the target and its registered texture so something else can draw into
             /// it (the game UI of a game with no camera, docs/design/19_ui_system.md 13.18). False when render()
-            /// would be.
+            /// would be. Pass premultiplied for a view that keeps its coverage as alpha.
             /// </summary>
-            bool prepare(renderer::renderer *instance);
+            bool prepare(renderer::renderer *instance, bool premultiplied = false);
 
             /// <summary>
             /// The ImGui texture id to draw the picture with in this frame (an ImTextureID): texture_id() while a

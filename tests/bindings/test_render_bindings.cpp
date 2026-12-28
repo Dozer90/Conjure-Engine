@@ -22,6 +22,8 @@
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/scene/scene_manager.h"
+    #include "conjure/scene/transform_system.h"
     #include "conjure/scene/components.h"
     #include "conjure/scene/scene.h"
     #include "engine/subsystems/renderer_components.h"
@@ -937,6 +939,56 @@ TEST_SUITE("bindings/render_bindings") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("render_particles_emit - validates the count and live emitter through the installed table") {
+        headless_engine_options options = {};
+        options.fixedDeltaSeconds = 1.0 / 60.0;
+        options.jobThreadCount = 0;
+        options.enablePhysics = false;
+        options.enableAudio = false;
+        headless_engine engine(options);
+        conjure_native_api api = scripting::make_native_api(nullptr);
+        CONJURE_REQUIRE_OK(fill_native_table(api, binding_context::from(engine.context())));
+        ecs::world &world = *engine.context().world;
+        const auto made = world.create_entity();
+        CONJURE_REQUIRE_OK(made);
+        const auto owner = made.value();
+        const auto id = owner.to_u64();
+        CHECK(api.render_particles_emit(id, 1) == to_status(bindings_error::COMPONENT_MISSING));
+        renderer::particle_emitter_component effect = {};
+        effect.rate = 0.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owner, effect));
+        CHECK(api.render_particles_emit(id, -1) == INVALID_ARGUMENT);
+        CHECK(api.render_particles_emit(id, 0) == INVALID_ARGUMENT);
+        CHECK(api.render_particles_emit(id, 4097) == INVALID_ARGUMENT);
+        clear_last_error();
+        REQUIRE(engine.renderer_enabled());
+        renderer::renderer &instance = *engine.context().renderer;
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(32, 32);
+        const auto target = instance.create_render_target(targetDesc);
+        CONJURE_REQUIRE_OK(target);
+        // Keep the origin in front of the near plane. Draw one fixed step behind the simulation so the
+        // first picture precedes the birth and the next shows the entire burst at its original pose.
+        engine.context().scenes->transforms().set_interpolation_enabled(true);
+        renderer::render_view view = {};
+        view.target = target.value();
+        view.cameraPosition.z = 3.0f;
+        view.viewFromWorld[3].z = -3.0f;
+        instance.submit_view(view);
+        REQUIRE(api.render_particles_emit(id, 7) == 0);
+        engine.step_frames(1);
+        CHECK(instance.stats().spritesDrawn == 0);
+        instance.submit_view(view);
+        engine.step_frames(1);
+        CHECK(instance.stats().spritesDrawn == 7);
+        instance.destroy_render_target(target.value());
+        CHECK(api.render_particles_emit(id, 4096) == 0);
+        CONJURE_REQUIRE_OK(world.destroy_entity(owner));
+        CHECK(api.render_particles_emit(id, 1) == to_status(bindings_error::ENTITY_NOT_ALIVE));
+        clear_last_error();
+        clear_active_context();
+    }
+
     TEST_CASE("rendering_* - an engine's renderer takes a set value into its next frame and get reports it") {
         headless_engine_options options = {};
         options.jobThreadCount = 0;

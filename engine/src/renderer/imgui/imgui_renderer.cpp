@@ -61,6 +61,8 @@ namespace {
         nvrhi::BindingSetHandle bindingSet = nullptr;
         sampler_filter filter = sampler_filter::LINEAR;     // the filter the binding set was built for
         bool linear = false;                        // 'bound' samples as linear values (*_SRGB or float format)
+        bool premultiplied = false;
+        bool fallback = false;
         u32 width = 0;
         u32 height = 0;
     };
@@ -104,7 +106,8 @@ struct imgui_renderer::impl {
             current = resolved.texture;
             filter = resolved.filter;
         }
-        if (current == nullptr) {
+        texture.fallback = current == nullptr;
+        if (texture.fallback) {
             imgui_texture *font = textures.find(fontTexture);
             current = font != nullptr ? font->owned.Get() : nullptr;
             filter = sampler_filter::LINEAR;
@@ -132,7 +135,8 @@ struct imgui_renderer::impl {
     /// The imgui.hlsl flags of one draw with a texture whose binding set is current.
     /// </summary>
     [[nodiscard]] u32 draw_flags(const imgui_texture &texture) const noexcept {
-        return imgui_encodes_texture(targetFormat, texture.linear) ? gpu::IMGUI_FLAG_ENCODE_SRGB : 0u;
+        const u32 encode = imgui_encodes_texture(targetFormat, texture.linear) ? gpu::IMGUI_FLAG_ENCODE_SRGB : 0u;
+        return encode | (texture.premultiplied && !texture.fallback ? gpu::IMGUI_FLAG_PREMULTIPLIED : 0u);
     }
 
     [[nodiscard]] nvrhi::TextureHandle create_rgba8(u32 width, u32 height, const char *name) {
@@ -572,7 +576,7 @@ void imgui_renderer::render(ImDrawData *drawData, nvrhi::IFramebuffer *target, n
             arguments.startVertexLocation = command.VtxOffset;
             commandList.drawIndexed(arguments);
             ++state.stats.drawCalls;
-            if (constants.flags != 0) {
+            if ((constants.flags & gpu::IMGUI_FLAG_ENCODE_SRGB) != 0) {
                 ++state.stats.srgbEncodedDraws;
             }
             if (texture->filter == sampler_filter::POINT) {
@@ -593,9 +597,10 @@ void imgui_renderer::attach_to_current_context() noexcept {
     io.BackendFlags |= backend_flags();
 }
 
-u64 imgui_renderer::register_texture(gpu_texture_id texture) {
+u64 imgui_renderer::register_texture(gpu_texture_id texture, bool premultiplied) {
     imgui_texture record = {};
     record.external = texture;
+    record.premultiplied = premultiplied;
     return mImpl->textures.emplace(std::move(record)).to_u64();
 }
 

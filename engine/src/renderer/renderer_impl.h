@@ -7,6 +7,7 @@
 #include "renderer/framebuffer_cache.h"
 #include "renderer/gpu_resource_cache.h"
 #include "renderer/gpu_types.h"
+#include "renderer/particle_batch.h"
 #include "renderer/passes/passes.h"
 #include "renderer/pipeline_cache.h"
 #include "renderer/render_graph.h"
@@ -92,6 +93,7 @@ namespace conjure::renderer {
         // The sprite indices of a frame with a view that draws only some of the world sprites (prepare_world_sprites):
         // the batcher's, then each such view's own. Empty in every other frame, which uploads the batcher's.
         std::vector<u32> spriteIndices = {};
+        particle_batch particles = {};
         shadow_atlas_allocator atlas;
         std::vector<gpu::instance> instanceData = {};
         std::vector<frame_view_state> views = {};                 // pool; the first preparedViewCount are this frame's

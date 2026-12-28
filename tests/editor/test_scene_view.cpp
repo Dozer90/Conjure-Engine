@@ -45,6 +45,7 @@
     #include "conjure/renderer/renderer.h"
     #include "conjure/rhi/texture_format.h"
     #include "conjure/scene/components.h"
+    #include "editor/core/box_select.h"
     #include "editor/core/scene_view_items.h"
     #include "engine/subsystems/renderer_components.h"
 #endif
@@ -316,6 +317,130 @@ TEST_SUITE("editor/scene_view") {
         camera.set_look_at(math::vec3(0.0f), math::vec3(0.0f, 0.0f, 1.0f));
         items.collect(editor.context());
         CHECK(camera.far_plane() == 1000.0f);
+    }
+
+    TEST_CASE("scene_view_items - a particle emitter has a selectable mark and a frame at its origin") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Fountain");
+        auto &context = editor.context();
+        auto &camera = context.camera();
+        camera.set_look_at(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f));
+        const auto component = [&](std::string_view type) {
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", type}}));
+        };
+        component("particle_emitter");
+        editor.pump(2);
+        scene_view_items items = {};
+        context.debug_draw().bounds = true;
+        items.collect(context);
+        REQUIRE(items.icons().size() == 1);
+        const auto id = core::uuid::parse(guid).value();
+        CHECK(items.icons().front().name == "entity.particles");
+        CHECK(items.icons().front().active);
+        struct frame_sink final : overlay_line_sink {
+            bool line(const math::vec3 &, const math::vec3 &, overlay_mark) override {
+                return true;
+            }
+
+            bool sees(const math::aabb &) const override {
+                return true;
+            }
+        };
+        frame_sink sink = {};
+        CHECK(items.draw_bounds(context.selection(), sink).shapes == 1);
+        items.project(camera.projection_matrix(1.0f) * camera.view_matrix(), true);
+        CHECK(items.hit(math::vec2(0.5f), math::vec2(800.0f), 24.0f) == id);
+        const auto clicks = gather_pick_candidates(editor.scene());
+        REQUIRE(clicks.size() == 1);
+        CHECK(clicks.front().guid == id);
+        const auto boxes = gather_box_candidates(editor.scene());
+        REQUIRE(boxes.size() == 1);
+        CHECK(boxes.front().guid == id);
+        CHECK_FALSE(boxes.front().drawn);
+
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", guid}, {"type", "particle_emitter"}, {"enabled", false},
+        }));
+        items.collect(context);
+        REQUIRE(items.icons().size() == 1);
+        CHECK_FALSE(items.icons().front().active);
+        component("camera");
+        items.collect(context);
+        REQUIRE(items.icons().size() == 1);
+        CHECK(items.icons().front().name == "entity.camera");
+    }
+
+    TEST_CASE("scene_view_items - particle travel extends fitted Far and a hidden emitter misses a click") {
+        editor_test::headless_editor editor = {};
+        auto &camera = editor.context().camera();
+        const auto owner = editor.scene().create_entity(core::string_id("Jet"));
+        CONJURE_REQUIRE_OK(owner);
+        math::transform place = {};
+        place.position = math::vec3(3000.0f, 0.0f, -4000.0f);
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(owner.value(), place));
+        renderer::particle_emitter_component spray = {};
+        spray.speed = 50.0f;
+        spray.speedVariation = 0.0f;
+        spray.lifetime = 2.0f;
+        spray.lifetimeVariation = 0.0f;
+        spray.gravity = math::vec3(0.0f);
+        spray.startSize = 1.0f;
+        spray.endSize = 1.0f;
+        CONJURE_REQUIRE_OK(editor.scene().world().add<renderer::particle_emitter_component>(owner.value(), spray));
+        camera.set_look_at(math::vec3(0.0f), math::vec3(0.0f, 0.0f, -1.0f));
+        fit_editor_view(editor.context());
+        CHECK(camera.far_plane() == doctest::Approx(5101.0f * 1.01f));
+        camera.set_look_at(math::vec3(0.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        fit_editor_view(editor.context());
+        CHECK(camera.far_plane() == doctest::Approx(5101.0f * 1.01f));
+        camera.set_look_at(math::vec3(0.0f), place.position);
+        REQUIRE(editor.ok("view.pick").root()["hit"].as_bool());
+        camera.set_planes(0.1f, 4999.9f);
+        CHECK_FALSE(editor.ok("view.pick").root()["hit"].as_bool());
+        CHECK(editor.ok("view.pick", core::json::object({
+          {"origin", core::json::array({0, 0, 0})}, {"direction", core::json::array({3, 0, -4})},
+        })).root()["hit"].as_bool());
+        camera.set_planes(0.1f, 5001.0f);
+        CHECK(editor.ok("view.pick").root()["hit"].as_bool());
+    }
+
+    TEST_CASE("scene_view_items - auto far counts enabled particle travel with a ten kilometre ceiling") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Smoke");
+        auto &context = editor.context();
+        auto &camera = context.camera();
+        camera.set_look_at(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid}, {"position", core::json::array({0, 0, -1500})},
+        }));
+        auto &world = editor.scene().world();
+        const auto owner = editor.scene().find_guid(core::uuid::parse(guid).value());
+        renderer::particle_emitter_component spray = {};
+        spray.speed = 10.0f;
+        spray.speedVariation = 0.5f;
+        spray.lifetime = 2.0f;
+        spray.lifetimeVariation = 0.5f;
+        spray.gravity = math::vec3(0.0f, -10.0f, 0.0f);
+        spray.startSize = 0.5f;
+        spray.endSize = 2.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owner, spray));
+        scene_view_items items = {};
+        items.collect(context, false);
+        CHECK(camera.far_plane() == doctest::Approx((1510.0f + 45.0f + 45.0f + 2.0f) * 1.01f));
+        CONJURE_REQUIRE_NOT_NULL(world.get<renderer::particle_emitter_component>(owner)).lifetime = 600.0f;
+        items.collect(context);
+        CHECK(camera.far_plane() == doctest::Approx(11510.0f * 1.01f));
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", guid}, {"type", "particle_emitter"}, {"enabled", false},
+        }));
+        items.collect(context);
+        CHECK(camera.far_plane() < 1530.0f);
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", guid}, {"type", "particle_emitter"}, {"enabled", true},
+        }));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", false}}));
+        items.collect(context);
+        CHECK(camera.far_plane() < 1530.0f);
     }
 
     TEST_CASE("scene_view_items - the icon and shape share the first enabled source and dim together") {

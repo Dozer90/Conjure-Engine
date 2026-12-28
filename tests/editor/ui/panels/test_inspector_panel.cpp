@@ -31,6 +31,7 @@
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
@@ -7033,6 +7034,54 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
         (void) editor.ok("play.stop");
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("inspector_panel - Add Component and the section both say Particle Emitter") {
+        constexpr std::string_view EMITTER = "conjure.renderer.particle_emitter";
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Spray");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &add = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ADD_COMPONENT_KEY));
+        activate(editor, panel, scope, add.id);
+        kit_test::type_text("Particle");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &item = CONJURE_REQUIRE_NOT_NULL(menu_item(EMITTER));
+        CHECK(text_of(item) == "Particle Emitter Rendering");
+        activate(editor, panel, scope, item.id);
+        REQUIRE(has_component(editor, guid, EMITTER));
+        draw(editor, panel, scope);
+        const auto &section = CONJURE_REQUIRE_NOT_NULL(section_of(EMITTER));
+        CHECK(text_of(section) == "Particle Emitter");
+    }
+
+    TEST_CASE("inspector_panel - Particle Emitter labels Spread in degrees and stores radians") {
+        constexpr std::string_view EMITTER = "conjure.renderer.particle_emitter";
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Spray");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", EMITTER}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(EMITTER, "/spreadRadians"));
+        CHECK(text_of(row) == "Spread");
+        const auto &field = number_in(EMITTER, "/spreadRadians", 0);
+        CHECK(text_of(field).ends_with(kit::ANGLE_UNIT));
+        type_into(editor, panel, scope, field.id, "90");
+        const auto stored = value_of(editor, guid, "particle_emitter.spreadRadians");
+        CHECK(stored.root().as_f32() == doctest::Approx(1.5707963f));
+    }
+#endif
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     TEST_CASE("inspector_panel - a deleted joint partner shows Missing Object until Undo restores the link") {

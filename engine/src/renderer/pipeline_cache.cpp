@@ -94,6 +94,7 @@ namespace {
             case graphics_variant::SKYBOX:
                 return {"skybox", "", ""};
             case graphics_variant::WORLD_SPRITES:
+            case graphics_variant::WORLD_PARTICLES_ADDITIVE:
             case graphics_variant::SCREEN_SPRITES:
                 return {"sprite", "", ""};
             case graphics_variant::DEBUG_DEPTH_TESTED:
@@ -182,6 +183,8 @@ const char *conjure::renderer::to_string(graphics_variant variant) noexcept {
             return "SKYBOX";
         case graphics_variant::WORLD_SPRITES:
             return "WORLD_SPRITES";
+        case graphics_variant::WORLD_PARTICLES_ADDITIVE:
+            return "WORLD_PARTICLES_ADDITIVE";
         case graphics_variant::SCREEN_SPRITES:
             return "SCREEN_SPRITES";
         case graphics_variant::DEBUG_DEPTH_TESTED:
@@ -266,6 +269,7 @@ nvrhi::FramebufferInfo pipeline_cache::framebuffer_info(graphics_variant variant
         case graphics_variant::FORWARD_BLEND:
         case graphics_variant::SKYBOX:
         case graphics_variant::WORLD_SPRITES:
+        case graphics_variant::WORLD_PARTICLES_ADDITIVE:
         case graphics_variant::DEBUG_DEPTH_TESTED:
         case graphics_variant::DEBUG_OVERLAY: {
             info.addColorFormat(nvrhi::Format::RGBA16_FLOAT);
@@ -630,11 +634,18 @@ core::result<void> pipeline_cache::create_graphics(
             desc.renderState.depthStencilState = depth_state(true, false, nvrhi::ComparisonFunc::GreaterOrEqual);
             break;
         }
-        case graphics_variant::WORLD_SPRITES: {
+        case graphics_variant::WORLD_SPRITES:
+        case graphics_variant::WORLD_PARTICLES_ADDITIVE: {
             desc.inputLayout = mSpriteLayout;
             desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
             desc.renderState.depthStencilState = depth_state(true, false, nvrhi::ComparisonFunc::GreaterOrEqual);
             desc.renderState.blendState.targets[0] = premultiplied_blend();
+            if (variant == graphics_variant::WORLD_PARTICLES_ADDITIVE) {
+                desc.renderState.blendState.targets[0].destBlend = nvrhi::BlendFactor::One;
+                // Light adds to HDR, never to the surface weight used by metering and the Scene backdrop.
+                desc.renderState.blendState.targets[0].srcBlendAlpha = nvrhi::BlendFactor::Zero;
+                desc.renderState.blendState.targets[0].destBlendAlpha = nvrhi::BlendFactor::One;
+            }
             break;
         }
         case graphics_variant::SCREEN_SPRITES: {

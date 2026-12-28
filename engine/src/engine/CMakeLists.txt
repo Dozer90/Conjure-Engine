@@ -133,6 +133,8 @@ if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
         subsystems/model_prefab_converter.cpp
         subsystems/model_prefab_converter.h
         subsystems/renderer_components.h
+        subsystems/particle_system.cpp
+        subsystems/particle_system.h
         subsystems/renderer_subsystem.cpp
         subsystems/renderer_subsystem.h
     )

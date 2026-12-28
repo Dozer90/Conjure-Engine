@@ -12,6 +12,7 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/components.h"
+    #include "conjure/renderer/particles.h"
 #endif
 
 #include <algorithm>
@@ -62,7 +63,7 @@ namespace conjure::editor {
           ecs::component_id sound
         ) {
             icon_source first = {};
-            for (const auto id : std::array{ids.light, ids.camera, sound}) {
+            for (const auto id : std::array{ids.light, ids.camera, sound, ids.emitter}) {
                 if (!id.is_valid() || !mask.test(id)) {
                     continue;
                 }
@@ -100,6 +101,10 @@ namespace conjure::editor {
                     }
                     icon.tint = lamp->lightData.colour;
                 }
+                return icon;
+            }
+            if (source == ids.emitter) {
+                icon.name = "entity.particles";
                 return icon;
             }
             if (source == ids.camera) {
@@ -151,10 +156,26 @@ namespace conjure::editor {
             };
             const bool renderable = (has(ids.mesh) && world.is_component_enabled(entity, ids.mesh)) ||
               (has(ids.sprite) && world.is_component_enabled(entity, ids.sprite));
-            const bool shown = renderable || has(ids.camera) || has(ids.light);
+            const bool shown = renderable || has(ids.camera) || has(ids.light) || has(ids.emitter);
             math::aabb local = {};
             if (fit) {
-                reach = std::max(reach, far_for(math::vec3(pose[3]), camera, forward));
+                const auto originReach = far_for(math::vec3(pose[3]), camera, forward);
+                reach = std::max(reach, originReach);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+                if (has(ids.emitter) && world.is_component_enabled(entity, ids.emitter) && scene.is_active(entity)) {
+                    // Don't sacrifice depth precision across the scene to one unusually long-lived effect.
+                    constexpr f32 MAX_TRAVEL = 10000.0f;
+                    const auto *settings =
+                      static_cast<const renderer::particle_emitter_component *>(world.get_raw(entity, ids.emitter));
+                    if (settings != nullptr) {
+                        const f64 travel = std::min(MAX_TRAVEL, renderer::particle_reach(*settings));
+                        // A spray can enter the picture from behind the eye.
+                        const f64 start = originReach <= 0.0 && originReach + travel > 0.0 && !camera.is_orthographic()
+                          ? glm::distance(glm::dvec3(pose[3]), glm::dvec3(eye)) : originReach;
+                        reach = std::max(reach, start + travel);
+                    }
+                }
+#endif
                 // The Bounds overlay works the box out itself, so only an object it leaves out is asked here.
                 if ((renderable && !bounds) || (!shown && has(scene.ids().localBounds))) {
                     local = drawn_box(world, ids, mask, entity);
@@ -250,7 +271,8 @@ namespace conjure::editor {
                 }
                 const bool mesh = ids.mesh.is_valid() && group->is_enabled(ids.mesh);
                 const bool sprite = ids.sprite.is_valid() && group->is_enabled(ids.sprite);
-                if (!mesh && !sprite) {
+                const bool emitter = ids.emitter.is_valid() && group->is_enabled(ids.emitter);
+                if (!mesh && !sprite && !emitter) {
                     continue;
                 }
                 for (u32 chunk = 0; chunk < group->chunk_count(); ++chunk) {

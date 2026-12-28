@@ -252,6 +252,7 @@ CONJURE_NATIVE_FN(camera,    world_to_screen,      int32_t,  (uint64_t camera, c
 // render_*  (wave 3 GAP-RENDER-SETTINGS): the project, scene and camera layers of the rendering settings as one
 // renderer::render_settings_component image, with each group's source and ambiguity in outSources
 CONJURE_NATIVE_FN(render,    resolve_settings,     int32_t,  (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources))
+CONJURE_NATIVE_FN(render, particles_emit, int32_t, (uint64_t entity, int32_t count))
 
 // rendering_*  (wave 3 anti-aliasing): get reads the value in effect; set holds a run-time override above the project
 // and scene layers until renderer::clear_anti_aliasing_override
@@ -366,9 +367,9 @@ STRING_ID, `AssetId` UUID, `AssetRef<T>` ASSET_REF (24 bytes), enums ENUM (size 
 and nested renderer records STRUCT. Empty tag structs have a one-byte placeholder in C# and zero bytes of
 component data in the ECS. The lookup passes size and layout hash 0 for a tag.
 
-The table lists the 27 component mirrors in `Conjure.Components`. Sizes are native bytes. Registered names
-omit the common `conjure.` prefix here. The engine's `renderer_subsystem` registers the renderer components
-even when rendering is disabled at run time. A build without the renderer leaves those five types unregistered.
+The table includes the six renderer mirrors in `Conjure.Components`. Sizes are native bytes. Registered
+names omit the common `conjure.` prefix here. The engine's `renderer_subsystem` registers its components
+even when rendering is disabled at run time. A build without the renderer leaves those six types unregistered.
 
 | Mirror | Native type (registering module) | Fields (declaration order) | Size |
 |---|---|---|---|
@@ -398,6 +399,14 @@ even when rendering is disabled at run time. A build without the renderer leaves
 | `Light` | `renderer.light` | `LightData LightData` | 80 |
 | `RenderSettingsData` | `renderer.render_settings` | `int Priority`, `NativeBool OverridePostProcess`, `NativeBool OverrideShadows`, `NativeBool OverrideSsao`, `NativeBool OverrideAntiAliasing`, `PostProcessSettings PostProcess`, `ShadowSettings Shadows`, `SsaoSettings Ssao`, `AntiAliasingSettings AntiAliasing` | 100 |
 | `PostProcessData` | `renderer.post_process` | `NativeBool OverridePostProcess`, `NativeBool OverrideSsao`, `byte Pad0`, `byte Pad1`, `PostProcessSettings PostProcess`, `SsaoSettings Ssao` | 56 |
+| `ParticleEmitter` | `renderer.particle_emitter` | `AssetRef<TextureAsset> Texture`, `Vector4 StartColour, EndColour`, `Vector3 Gravity`, `float Rate`, `uint BurstCount`, `float BurstInterval, Lifetime, LifetimeVariation, Speed, SpeedVariation, SpreadRadians, StartSize, EndSize`, `uint Seed, MaxParticles`, and `NativeBool Additive` | 120 |
+
+**Particle bursts.** `ParticleEmitter.Default` supplies the native authoring defaults. The mirror holds
+no live particles. `Particles.Emit(Entity emitter, int count)` calls `render_particles_emit` on the main
+thread. Counts outside 1 to 4,096 throw `ArgumentOutOfRangeException`. A dead entity or a missing component
+fails the call. A disabled emitter, an inactive object, or a pending time scale of zero ignores a valid
+request. Otherwise the engine records the call's world pose for the next fixed step. Success acknowledges
+the request without promising capacity. See [Particle Simulation And Drawing](02_renderer.md#particle-simulation-and-drawing).
 
 The proposed `ScriptComponentHandle` has no managed mirror. The native `script_component` uses a custom
 serialiser and has no reflection description.

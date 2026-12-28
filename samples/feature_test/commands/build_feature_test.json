@@ -2522,6 +2522,9 @@
       "name": "ParticleRoot",
       "guid": "8052a59e-2498-57af-ae97-db56b560410a",
       "components": {
+        "conjure.renderer.particle_emitter": {
+          "rate": 0.0
+        },
         "conjure.scene.local_transform": {
           "position": [
             0.0,

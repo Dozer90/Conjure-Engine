@@ -181,7 +181,7 @@ namespace {
     // editor UX round 2, UPDATE and items 2, 3, 7 and 12: the owner's three icons (space.global, space.local,
     // snap.magnet) and the house icons of the Scene view's options strip and the Inspector's settings button; the
     // owner's review note on item 12: view.shading.occlusion, the Shaded menu's icon while it shows ambient occlusion.
-    constexpr std::array<std::string_view, 68> SPEC_NAMES = {
+    constexpr std::array<std::string_view, 69> SPEC_NAMES = {
         "window.minimise", "window.maximise", "window.close", "tool.select", "tool.move", "tool.rotate", "tool.scale",
         "tool.rect", "snap.grid", "play.play", "play.pause", "play.step", "play.stop", "persist.pin",
         "persist.pin.outline", "history.undo", "history.redo", "chevron.down", "action.add", "action.remove", "search",
@@ -196,6 +196,7 @@ namespace {
         "tile.music", "tile.font", "tile.ui", "tile.script", "tile.file", "tile.folder", "tile.folder.empty",
         // Conjure's own (#469): the mark a project shows, and the wordmark with its flame apart, for its gradient.
         "brand.mark", "brand.wordmark", "brand.flame",
+        "entity.particles",
     };
 
     // The owner's icons (editor UX round 2, UPDATE), shipped as his path data until the icon pass of #350.

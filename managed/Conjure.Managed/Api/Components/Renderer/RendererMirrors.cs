@@ -271,3 +271,68 @@ public struct SpriteAnimationData : IComponent
     /// <summary>Show the first frame and play clips on repeat at their normal speed.</summary>
     public static SpriteAnimationData Default => new SpriteAnimationData { Speed = 1.0f, Loop = NativeBool.True };
 }
+
+/// <summary>
+/// Sprays particles around the object's local up axis. Once born, they move in world space.
+/// Changing the seed or scheduled bursts restarts the spray.
+/// For an even trail, move the object in OnFixedUpdate or use physics. OnUpdate may span several fixed steps.
+/// </summary>
+[NativeComponent("conjure.renderer.particle_emitter")]
+[StructLayout(LayoutKind.Sequential)]
+public struct ParticleEmitter : IComponent
+{
+    /// <summary>Draws this whole image on each particle. Leave it empty for a white square.</summary>
+    public AssetRef<TextureAsset> Texture;
+    /// <summary>Tints the image at birth. Lower the alpha to start transparent.</summary>
+    public Vector4 StartColour;
+    /// <summary>The tint particles fade towards. Zero alpha fades them out.</summary>
+    public Vector4 EndColour;
+    /// <summary>Accelerates living particles along world axes in metres per second squared.</summary>
+    public Vector3 Gravity;
+    /// <summary>Particles per second, in addition to bursts. Zero leaves only bursts and script calls.</summary>
+    public float Rate;
+    /// <summary>Particles to emit at the start and on each repeat. Zero turns scheduled bursts off.</summary>
+    public uint BurstCount;
+    /// <summary>Seconds between bursts. Zero fires only at the start.</summary>
+    public float BurstInterval;
+    /// <summary>How many seconds a new particle lives, before variation.</summary>
+    public float Lifetime;
+    /// <summary>Randomises each lifetime. At 0.25 it can be up to 25% shorter or longer.</summary>
+    public float LifetimeVariation;
+    /// <summary>Initial speed in metres per second, before variation.</summary>
+    public float Speed;
+    /// <summary>Randomises each speed. At 0.25 it can be up to 25% slower or faster.</summary>
+    public float SpeedVariation;
+    /// <summary>Cone half-angle in radians, from zero to pi.</summary>
+    public float SpreadRadians;
+    /// <summary>Width and height in metres at birth.</summary>
+    public float StartSize;
+    /// <summary>Width and height in metres at the end of life. Zero shrinks particles to a point.</summary>
+    public float EndSize;
+    /// <summary>Repeat the same spray with the same seed. Changing it restarts this emitter.</summary>
+    public uint Seed;
+    /// <summary>Maximum live particles here. New ones drop when this or the shared limit of 16,384 fills.</summary>
+    public uint MaxParticles;
+    /// <summary>Add light where particles overlap. Turn off for ordinary alpha blending.</summary>
+    public NativeBool Additive;
+
+    /// <summary>
+    /// The engine's defaults, a small upward spray of fading white squares.
+    /// </summary>
+    public static ParticleEmitter Default => new ParticleEmitter
+    {
+        StartColour = Vector4.One,
+        EndColour = new Vector4(1.0f, 1.0f, 1.0f, 0.0f),
+        Gravity = new Vector3(0.0f, -3.0f, 0.0f),
+        Rate = 20.0f,
+        Lifetime = 1.0f,
+        LifetimeVariation = 0.25f,
+        Speed = 2.0f,
+        SpeedVariation = 0.25f,
+        SpreadRadians = 0.5235988f,
+        StartSize = 0.15f,
+        Seed = 1,
+        MaxParticles = 256,
+        Additive = true,
+    };
+}

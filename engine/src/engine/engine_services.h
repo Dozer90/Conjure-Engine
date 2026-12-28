@@ -75,6 +75,7 @@ namespace conjure::engine {
         core::vfs::mount_table mounts = {};
         bool cooked = false;
         bool holdsFreetype = false;     // this application holds conjure_freetype, so its glyph pool may draw with it
+        bool forcedFixedSteps = false;  // explicit Step can run many ticks without presenting a picture
 
         /*---------------------------------------------------------------*/
         // Platform (step 6)

@@ -105,6 +105,7 @@ if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
         renderer.null_frame_10k_aa
         renderer.null_frame_10k_two_views
         renderer.null_frame_10k_isolated
+        renderer.particle_overlap_4k
         engine.full_frame_10k_transform_render
         engine.render_extract_8_views
     )

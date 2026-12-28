@@ -80,7 +80,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 185> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 202> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -551,6 +551,41 @@ namespace conjure::editor::help {
           "A multiplier for the clip's frames per second, from 0 (paused) to 16."},
         {"conjure.renderer.sprite_animation", "loop",
           "Start again after the last frame. Turn off to hold the last frame."},
+        {"conjure.renderer.particle_emitter", "texture",
+          "Draws this whole image on each particle. Leave it empty for a white square."},
+        {"conjure.renderer.particle_emitter", "startColour",
+          "Tints the image at birth. Lower the alpha to start transparent."},
+        {"conjure.renderer.particle_emitter", "endColour",
+          "The tint particles fade towards. Zero alpha fades them out."},
+        {"conjure.renderer.particle_emitter", "gravity",
+          "Accelerates living particles along world axes in metres per second squared."},
+        {"conjure.renderer.particle_emitter", "rate",
+          "Particles per second, in addition to bursts. Zero leaves only bursts and script calls. "
+          "For an even trail, move the object with physics or in a script's fixed update."},
+        {"conjure.renderer.particle_emitter", "burstCount",
+          "Particles to emit at the start and on each repeat. Zero turns scheduled bursts off."},
+        {"conjure.renderer.particle_emitter", "burstInterval",
+          "Seconds between bursts. Zero fires only at the start."},
+        {"conjure.renderer.particle_emitter", "lifetime",
+          "How many seconds a new particle lives, before variation."},
+        {"conjure.renderer.particle_emitter", "lifetimeVariation",
+          "Randomises each lifetime. At 0.25 it can be up to 25% shorter or longer."},
+        {"conjure.renderer.particle_emitter", "speed",
+          "Initial speed in metres per second, before variation."},
+        {"conjure.renderer.particle_emitter", "speedVariation",
+          "Randomises each speed. At 0.25 it can be up to 25% slower or faster."},
+        {"conjure.renderer.particle_emitter", "spreadRadians",
+          "Angle from local up to the edge of the spray. Use 180 degrees to emit in all directions."},
+        {"conjure.renderer.particle_emitter", "startSize",
+          "Width and height in metres at birth."},
+        {"conjure.renderer.particle_emitter", "endSize",
+          "Width and height in metres at the end of life. Zero shrinks particles to a point."},
+        {"conjure.renderer.particle_emitter", "seed",
+          "Repeat the same spray with the same seed. Changing it restarts this emitter."},
+        {"conjure.renderer.particle_emitter", "maxParticles",
+          "Maximum live particles here. New ones drop when this or the shared limit of 16,384 fills."},
+        {"conjure.renderer.particle_emitter", "additive",
+          "Add light where particles overlap. Turn off for ordinary alpha blending."},
     }};
 
     // Project settings, by section ("" for the project's own members) and key ("" for every entry of a list).

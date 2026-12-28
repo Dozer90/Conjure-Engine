@@ -358,6 +358,19 @@ TEST_SUITE("editor/property_help") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("property_help - a particle trail explains which movement keeps births evenly spaced") {
+        editor_test::headless_editor editor = {};
+        bool found = false;
+        for (const auto &[name, text] : component_texts(editor)) {
+            if (name == "conjure.renderer.particle_emitter.rate") {
+                found = true;
+                CHECK(text.find("fixed update") != std::string::npos);
+                CHECK(text.find("physics") != std::string::npos);
+            }
+        }
+        CHECK(found);
+    }
+
     TEST_CASE("property_help - the rendering fields whose texts left the renderer's headers are among those checked") {
         // They carried a tooltip beside their reflection until #328, held by "render_settings - every numeric field
         // carries its range".

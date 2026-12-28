@@ -412,6 +412,7 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     CONJURE_TRY(components.register_component<renderer::render_settings_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::post_process_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::sprite_animation_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::particle_emitter_component>(SWITCHABLE, "Rendering"));
     renderer::gltf_collision_cooker cooker = nullptr;
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     cooker = &cook_model_collision;
@@ -612,6 +613,24 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
     );
     sprites.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
     CONJURE_TRY(scheduler.add_system(std::move(sprites)));
+    ecs::system_desc particles = ecs::make_system<
+      const renderer::particle_emitter_component,
+      const scene::local_transform,
+      const scene::parent,
+      const scene::name,
+      const scene::disabled,
+      const scene::inactive>(
+      core::string_id::intern("engine.particles"),
+      ecs::system_phase::FIXED_END,
+      [this](ecs::system_context &step) {
+          const bool presenting = mServices->renderer != nullptr && !mServices->forcedFixedSteps &&
+            mApplication != nullptr && mApplication->current_simulation_mode() == simulation_mode::RUNNING;
+          mParticles.step(step, mServices->scenes->active(), presenting);
+      }
+    );
+    particles.flags = ecs::system_flags::MAIN_THREAD;
+    CONJURE_TRY(scheduler.add_system(std::move(particles)));
+    mParticles.connect(*mServices->world);
     if (mServices->renderer == nullptr) {
         return core::result<void>::success();
     }
@@ -641,6 +660,9 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mPlaybacks.entries.clear();
     mSwitch = {};
     context.spritePlaybacks = nullptr;
+    if (mServices->world != nullptr) {
+        mParticles.disconnect(*mServices->world);
+    }
     context.renderer = nullptr;
     context.renderDefaults = nullptr;
     context.debugDraw = nullptr;
@@ -698,6 +720,9 @@ ecs::system_desc renderer_subsystem::describe_extract() {
       const renderer::environment_component,
       const renderer::render_settings_component,
       const renderer::post_process_component,
+      const renderer::particle_emitter_component,
+      const scene::disabled,
+      const scene::inactive,
       const scene::render_world_transform,
       const scene::local_bounds,
       const scene::guid>(
@@ -973,6 +998,12 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           target.sprites.push_back(item);
           ++mStats.sprites;
       });
+
+    const auto *time = mApplication != nullptr ? mApplication->context().time : nullptr;
+    const bool interpolate = time != nullptr && mApplication->current_simulation_mode() == simulation_mode::RUNNING &&
+      mServices->scenes->transforms().interpolation_enabled(time->fixedStepIndex);
+    const f32 lag = interpolate ? (1.0f - time->interpolationAlpha) * time->fixedDeltaTime : 0.0f;
+    mParticles.extract(world, instance, target, lag);
 
     // Environment: the first enabled component wins.
     context.view<const renderer::environment_component>()

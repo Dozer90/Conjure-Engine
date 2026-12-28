@@ -533,6 +533,7 @@ public sealed class BindingMirrorProbe : ScriptBehaviour
         Check<RenderSettingsData>();
         Check<PostProcessData>();
         Check<SpriteAnimationData>();
+        Check<ParticleEmitter>();
         LocalTransformRead = HasComponent<LocalTransform>() && GetComponent<LocalTransform>().Scale == Vector3.One ? 1 : 0;
         RigidBodyData body = RigidBodyData.Default;
         body.MotionType = MotionType.Static;
@@ -581,14 +582,14 @@ public sealed class BindingMirrorProbe : ScriptBehaviour
 }
 
 /// <summary>
-/// Adds Sprite.Default, CameraSettings.Default and Light.Default to the three entities the native test passes in,
-/// which then compares each with its default-constructed native component.
+/// Adds the renderer defaults to the entities the native test passes in for comparison with native components.
 /// </summary>
 public sealed class MirrorDefaultsProbe : ScriptBehaviour
 {
     public Entity SpriteEntity;
     public Entity CameraEntity;
     public Entity LightEntity;
+    public Entity EmitterEntity;
     public string Errors = "";
     public int Ran;
 
@@ -604,10 +605,39 @@ public sealed class MirrorDefaultsProbe : ScriptBehaviour
             SpriteEntity.AddComponent(Sprite.Default);
             CameraEntity.AddComponent(CameraSettings.Default);
             LightEntity.AddComponent(Light.Default);
+            EmitterEntity.AddComponent(ParticleEmitter.Default);
         }
         catch (Exception exception)
         {
             Errors += exception.GetType().Name + ": " + exception.Message + "\n";
+        }
+    }
+}
+
+/// <summary>Record each result, including the stale object after its destruction has settled.</summary>
+public sealed class ParticleEmitProbe : ScriptBehaviour
+{
+    public string Zero = "";
+    public string TooMany = "";
+    public string Missing = "";
+    public string Gone = "";
+    public string Sent = "";
+    private Entity _bare;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (Sent.Length == 0)
+        {
+            _bare = Conjure.Entity.Create("NoEmitter");
+            Zero = ProbeSupport.Catch(() => Particles.Emit(Entity, 0));
+            TooMany = ProbeSupport.Catch(() => Particles.Emit(Entity, 4097));
+            Missing = ProbeSupport.Catch(() => Particles.Emit(_bare, 1));
+            _bare.Destroy();
+            Sent = ProbeSupport.Catch(() => Particles.Emit(Entity, 7));
+        }
+        else if (Gone.Length == 0)
+        {
+            Gone = ProbeSupport.Catch(() => Particles.Emit(_bare, 1));
         }
     }
 }
@@ -778,7 +808,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         PublicRaycastHit = Unsafe.SizeOf<Conjure.RaycastHit>();
         NativeFunctionCount = Enum.GetValues(typeof(NativeFunction)).Length;
         EntryCount = NativeApi.EntryCount;
-        LastFunction = (int)NativeFunction.RenderMeshSetColour;
+        LastFunction = (int)NativeFunction.RenderParticlesEmit;
     }
 
     // Field names are string literals, not nameof: several are pointers or fixed buffers, which this project

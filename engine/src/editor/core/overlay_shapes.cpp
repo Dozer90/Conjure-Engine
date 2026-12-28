@@ -124,6 +124,7 @@ namespace conjure::editor {
         constexpr core::string_id SPRITE_ID(renderer::SPRITE_COMPONENT_TYPE_NAME);
         constexpr core::string_id CAMERA_ID(renderer::CAMERA_COMPONENT_TYPE_NAME);
         constexpr core::string_id LIGHT_ID(renderer::LIGHT_COMPONENT_TYPE_NAME);
+        constexpr core::string_id EMITTER_ID(renderer::PARTICLE_EMITTER_COMPONENT_TYPE_NAME);
 #endif
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
@@ -772,6 +773,7 @@ namespace conjure::editor {
         ids.sprite = registry.find(SPRITE_ID);
         ids.camera = registry.find(CAMERA_ID);
         ids.light = registry.find(LIGHT_ID);
+        ids.emitter = registry.find(EMITTER_ID);
 #else
         (void) scene;
 #endif
@@ -781,11 +783,12 @@ namespace conjure::editor {
     overlay_walk emit_bounds(scene::scene &scene, const selection_set &selection, overlay_line_sink &sink) {
         overlay_walk walk = {};
         const pick_components pickable = overlay_pick_components(scene);
-        const std::array<ecs::component_id, 4> kinds = {
+        const std::array<ecs::component_id, 5> kinds = {
             pickable.mesh,
             pickable.sprite,
             pickable.camera,
             pickable.light,
+            pickable.emitter,
         };
         walk.complete = for_each_entity_with(scene, kinds, walk, [&](ecs::entity entity) {
             const std::optional<math::aabb> bounds = pick_bounds(scene, pickable, entity);

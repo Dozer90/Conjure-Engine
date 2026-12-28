@@ -21,6 +21,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/types.h"
+#include "conjure/ecs/entity.h"
 #include "conjure/modules/module_service.h"
 #include "conjure/modules/module_types.h"
 
@@ -287,6 +288,13 @@ namespace conjure::engine {
             /// and changes nothing, for a negative or non-finite scale. Main thread only.
             /// </summary>
             [[nodiscard]] core::result<void> request_time_scale(f32 timeScale);
+
+            /// <summary>
+            /// Queue 1 to 4096 births at the current pose for the next fixed step.
+            /// A disabled emitter or a time scale of zero ignores the request.
+            /// A dead entity or a missing component is an error. Main thread only.
+            /// </summary>
+            [[nodiscard]] core::result<void> emit_particles(ecs::entity owner, u32 count);
 
             /// <summary>
             /// Requests the configured scale (engine_config::time.timeScale) for the frames from the next one on,

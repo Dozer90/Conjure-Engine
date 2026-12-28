@@ -520,7 +520,7 @@ TEST_SUITE("renderer/components") {
         CHECK_FALSE(clock.is_playing(data));
     }
 
-    TEST_CASE("register_components - registers the enums, the nested structs and the eight components once") {
+    TEST_CASE("register_components - registers the enums, the nested structs and the nine components once") {
         core::reflect::type_registry registry = {};
         CONJURE_REQUIRE_OK(register_components(registry));
         CHECK(registry.find(MESH_RENDERER_COMPONENT_TYPE_NAME) != nullptr);
@@ -537,12 +537,13 @@ TEST_SUITE("renderer/components") {
         CHECK(registry.find_enum("conjure.renderer.sprite_space") != nullptr);
         CHECK(registry.find(RENDER_SETTINGS_COMPONENT_TYPE_NAME) != nullptr);
         CHECK(registry.find(POST_PROCESS_COMPONENT_TYPE_NAME) != nullptr);
-        // Two nested camera and light structs, five settings structs (the four groups and render_settings) and eight
+        // Two nested camera and light structs, five settings structs (the four groups and render_settings) and nine
         // components and nine enums.
         const usize types = registry.type_count();
         const usize enums = registry.enum_count();
         CHECK(registry.find(SPRITE_ANIMATION_COMPONENT_TYPE_NAME) != nullptr);
-        CHECK(types == 15);
+        CHECK(registry.find(PARTICLE_EMITTER_COMPONENT_TYPE_NAME) != nullptr);
+        CHECK(types == 16);
         CHECK(enums == 9);
         // Registering again is harmless and adds nothing.
         CONJURE_REQUIRE_OK(register_components(registry));
@@ -714,6 +715,56 @@ TEST_SUITE("renderer/components") {
         CHECK(description.size == 56);
     }
 
+    TEST_CASE("particle_emitter_component - authoring defaults and asset links survive reflection") {
+        particle_emitter_component effect = {};
+        CHECK(effect.texture.id() == core::uuid());
+        CHECK(effect.rate == 20.0f);
+        CHECK(effect.lifetime == 1.0f);
+        CHECK(effect.lifetimeVariation == 0.25f);
+        CHECK(effect.speed == 2.0f);
+        CHECK(effect.speedVariation == 0.25f);
+        CHECK(effect.spreadRadians == doctest::Approx(0.5235988));
+        CHECK(effect.burstCount == 0);
+        CHECK(effect.burstInterval == 0.0f);
+        CHECK(effect.gravity == math::vec3(0.0f, -3.0f, 0.0f));
+        CHECK(effect.startSize == 0.15f);
+        CHECK(effect.endSize == 0.0f);
+        CHECK(effect.startColour == math::vec4(1.0f));
+        CHECK(effect.endColour == math::vec4(1.0f, 1.0f, 1.0f, 0.0f));
+        CHECK(effect.seed == 1);
+        CHECK(effect.maxParticles == 256);
+        CHECK(effect.additive);
+        effect.texture = assets::asset_ref<texture_asset>(core::uuid(7, 10));
+        effect.rate = 0.0f;
+        effect.burstCount = 42;
+        effect.burstInterval = 0.5f;
+        effect.lifetime = 3.5f;
+        effect.lifetimeVariation = 0.75f;
+        effect.speed = 8.0f;
+        effect.speedVariation = 0.0f;
+        effect.spreadRadians = 0.0f;
+        effect.gravity.x = -1.0f;
+        effect.startSize = 0.5f;
+        effect.endSize = 1.0f;
+        effect.startColour.y = 0.25f;
+        effect.endColour.z = 0.0f;
+        effect.seed = 4294967295u;
+        effect.maxParticles = 4096;
+        effect.additive = false;
+        const auto description = core::reflect::describe_struct<particle_emitter_component>();
+        std::vector<std::string> names = {};
+        for (const auto &field : description.fields) {
+            names.push_back(field.name);
+        }
+        const std::vector<std::string> expected = {
+            "texture", "startColour", "endColour", "gravity", "rate", "burstCount", "burstInterval", "lifetime",
+            "lifetimeVariation", "speed", "speedVariation", "spreadRadians", "startSize", "endSize", "seed",
+            "maxParticles", "additive"
+        };
+        CHECK(names == expected);
+        CHECK(from_json_text<particle_emitter_component>(to_json_text(effect)) == effect);
+    }
+
     TEST_CASE("register_components - every settings and component name resolves to its own type and none repeats") {
         core::reflect::type_registry registry = {};
         CONJURE_REQUIRE_OK(register_components(registry));
@@ -729,6 +780,7 @@ TEST_SUITE("renderer/components") {
           {"conjure.renderer.render_settings_data", sizeof(render_settings)},
           {RENDER_SETTINGS_COMPONENT_TYPE_NAME, sizeof(render_settings_component)},
           {POST_PROCESS_COMPONENT_TYPE_NAME, sizeof(post_process_component)},
+          {PARTICLE_EMITTER_COMPONENT_TYPE_NAME, sizeof(particle_emitter_component)},
         };
         for (const named_size &entry : structs) {
             CAPTURE(entry.name);

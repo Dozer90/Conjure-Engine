@@ -11,6 +11,22 @@
 using namespace conjure;
 using namespace conjure::renderer;
 
+namespace {
+    [[nodiscard]] sprite_binding prepare_sprite_binding(
+      const pass_shared &shared, const sprite_run &run, nvrhi::ITexture *sceneDepth
+    ) {
+        const gpu_texture &texture = shared.resources->resolve_texture(run.texture);
+        nvrhi::IBindingSet *set = shared.fullscreen_set(
+          texture.texture,
+          sceneDepth,
+          nullptr,
+          shared.resources->sampler(sampler_filter::LINEAR, texture.wrap),
+          shared.resources->sampler(sampler_filter::POINT, texture.wrap)
+        );
+        return {set, texture.filter == sampler_filter::POINT};
+    }
+}
+
 sprite_pass::sprite_pass(pass_shared &shared, sprite_space space) :
     mShared(shared),
     mSpace(space) {}
@@ -59,6 +75,26 @@ void sprite_pass::execute(pass_context &context) {
             continue;
         }
         draw_sprite_run(context, mShared, framebuffer, pipeline, viewport, run, 0, nullptr);
+    }
+    if (mSpace == sprite_space::WORLD) {
+        // Bindings reference this view's constants. Never reuse them after switching cameras.
+        mParticleBindings.clear();
+        for (const particle_draw &draw : mShared.view->particleDraws) {
+            auto *effect = draw.additive
+              ? mShared.graphics_pipeline(graphics_variant::WORLD_PARTICLES_ADDITIVE, false, sampleCount)
+              : pipeline;
+            if (effect != nullptr) {
+                auto [slot, first] = mParticleBindings.try_emplace(draw.run.texture.to_u64());
+                if (first) {
+                    slot->second = prepare_sprite_binding(mShared, draw.run, nullptr);
+                    ++context.stats().particleBindings;
+                }
+                draw_sprite_run(
+                  context, mShared, framebuffer, effect, viewport, draw.run, 0, nullptr, draw.firstVertex,
+                  &slot->second
+                );
+            }
+        }
     }
 }
 
@@ -134,24 +170,19 @@ void conjure::renderer::draw_sprite_run(
   const nvrhi::ViewportState &viewport,
   const sprite_run &run,
   u32 group,
-  nvrhi::ITexture *sceneDepth
+  nvrhi::ITexture *sceneDepth,
+  u32 firstVertex,
+  const sprite_binding *prepared
 ) {
-    const gpu_texture &texture = shared.resources->resolve_texture(run.texture);
-    nvrhi::IBindingSet *set = shared.fullscreen_set(
-      texture.texture,
-      sceneDepth,
-      nullptr,
-      shared.resources->sampler(sampler_filter::LINEAR, texture.wrap),
-      shared.resources->sampler(sampler_filter::POINT, texture.wrap)
-    );
-    if (set == nullptr) {
+    const auto binding = prepared != nullptr ? *prepared : prepare_sprite_binding(shared, run, sceneDepth);
+    if (binding.set == nullptr) {
         return;
     }
     nvrhi::GraphicsState state = {};
     state.pipeline = pipeline;
     state.framebuffer = framebuffer;
     state.viewport = viewport;
-    state.addBindingSet(set);
+    state.addBindingSet(binding.set);
     state.addVertexBuffer(
       nvrhi::VertexBufferBinding().setBuffer(shared.frame->sprite_vertices()).setSlot(0).setOffset(0)
     );
@@ -162,7 +193,7 @@ void conjure::renderer::draw_sprite_run(
 
     gpu::draw_constants constants = {};
     constants.flags = (run.space == sprite_space::SCREEN ? gpu::DRAW_FLAG_SCREEN_SPACE : 0u) |
-      (texture.filter == sampler_filter::POINT ? gpu::DRAW_FLAG_POINT_SAMPLER : 0u);
+      (binding.point ? gpu::DRAW_FLAG_POINT_SAMPLER : 0u);
     if (group != 0) {
         constants.firstInstance = group;
         constants.param0 = static_cast<f32>(shared.view->selection.samplesPerAxis);
@@ -174,6 +205,7 @@ void conjure::renderer::draw_sprite_run(
     arguments.vertexCount = run.indexCount;
     arguments.instanceCount = 1;
     arguments.startIndexLocation = run.firstIndex;
+    arguments.startVertexLocation = firstVertex;
     context.command_list().drawIndexed(arguments);
     ++context.stats().drawCalls;
     if (group == 0) {

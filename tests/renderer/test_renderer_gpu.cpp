@@ -3333,6 +3333,120 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("particle - additive light leaves coverage untouched after opacity [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        render_scene scene = exposure_scene(target, exposure_mode::MANUAL);
+        scene.views[0].flags = view_flags::NO_POST_PROCESS | view_flags::KEEP_COVERAGE_ALPHA;
+        particle &spark = scene.particles.emplace_back();
+        spark.size = 1.0f;
+        spark.colour = math::vec4(0.25f, 0.5f, 0.125f, 0.5f);
+        i32 expected = 0;
+        SUBCASE("additive light contributes no coverage") {}
+        SUBCASE("ordinary alpha still covers half") {
+            spark.additive = false;
+            expected = 128;
+        }
+        const core::image image = render_and_read(*fixture, scene, target);
+        const core::rgba8 centre = image.pixel(TARGET_SIZE.x / 2, TARGET_SIZE.y / 2);
+        CHECK(centre.g > centre.r);
+        CHECK(std::abs(static_cast<i32>(centre.a) - expected) <= 1);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("particle - dim additive dust preserves Game and Scene coverage beside a metered surface [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        render_scene scene = exposure_scene(target, exposure_mode::AUTOMATIC);
+        scene.views[0].background = core::rgba8{30, 31, 36, 255};
+        bool panel = false;
+        bool sky = false;
+        SUBCASE("Game without sky") {}
+        SUBCASE("Game with sky") {
+            sky = true;
+        }
+        SUBCASE("Scene without sky") {
+            panel = true;
+        }
+        SUBCASE("Scene with sky") {
+            panel = true;
+            sky = true;
+        }
+        if (panel) {
+            scene.views[0].flags = view_flags::KEEP_COVERAGE_ALPHA;
+        }
+        if (sky) {
+            scene.environment.environment = fixture->upload_environment(
+              test_asset_id(4), environment_asset::uniform(math::vec3(EXPOSURE_SURFACE_LUMINANCE), 4)
+            );
+        }
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id material = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), EXPOSURE_SURFACE_LUMINANCE)
+        );
+        scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(60.0f), math::vec2(68.0f)));
+        // Cover a patch on the left, clear of the centre. If a dim texel contributes its own
+        // brightness as coverage, the exposure meter sees it as white over an empty backdrop.
+        particle &dust = scene.particles.emplace_back();
+        dust.position.x = -0.22f;
+        dust.size = 0.32f;
+        dust.texture = fixture->upload_texture(
+          test_asset_id(3),
+          texture_asset::solid_colour(core::rgba8{13, 13, 13, 255}, texture_colour_space::LINEAR, 4, 4)
+        );
+        dust.textureKey = 3;
+        const core::image picture = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().executed("exposure_adapt"));
+        CHECK(fixture->stats().particleBindings == 1);
+        const auto lit = picture.pixel(32, 64);
+        const auto bare = picture.pixel(96, 64);
+        CHECK(lit.r > bare.r);
+        CHECK(lit.a == bare.a);
+        CHECK(lit.a == (panel && !sky ? 0 : 255));
+        const f32 brightness = linear_luminance(picture.pixel(64, 64));
+        CHECK(brightness / METERED_BRIGHTNESS == doctest::Approx(1.0f).epsilon(0.05));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("particle - black additive texels leave the backdrop and automatic exposure alone [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        render_scene scene = exposure_scene(target, exposure_mode::AUTOMATIC);
+        scene.views[0].background = core::rgba8{30, 31, 36, 255};
+        SUBCASE("Game") {}
+        SUBCASE("Scene") {
+            scene.views[0].flags = view_flags::KEEP_COVERAGE_ALPHA;
+        }
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id material = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), EXPOSURE_SURFACE_LUMINANCE)
+        );
+        scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(60.0f), math::vec2(68.0f)));
+        const core::image before = render_and_read(*fixture, scene, target);
+        particle &spark = scene.particles.emplace_back();
+        spark.size = 8.0f;
+        spark.texture = fixture->upload_texture(
+          test_asset_id(3),
+          texture_asset::solid_colour(core::rgba8{0, 0, 0, 255}, texture_colour_space::LINEAR, 4, 4)
+        );
+        spark.textureKey = 3;
+        const core::image after = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().executed("exposure_adapt"));
+        CHECK(fixture->stats().particleBindings == 1);
+        CHECK(after.pixel(4, 4) == before.pixel(4, 4));
+        const f32 brightness = linear_luminance(after.pixel(TARGET_SIZE.x / 2, TARGET_SIZE.y / 2));
+        CHECK(brightness / METERED_BRIGHTNESS == doctest::Approx(1.0f).epsilon(0.05));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("render_view - KEEP_COVERAGE_ALPHA leaves the image transparent where nothing drew, without the "
               "background [gpu]") {
         // The editor's Scene panel paints its themed backdrop and grid under its picture (04_editor.md 3.15): its

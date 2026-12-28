@@ -44,6 +44,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/engine_time.h"
 #include "conjure/engine/frame_stats.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/input.h"
@@ -52,12 +53,14 @@
 #include "conjure/platform/window.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/transform_system.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/assets/asset_types.h"
     #include "conjure/renderer/camera.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/mesh_asset.h"
+    #include "conjure/renderer/particles.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/renderer.h"
 #endif
@@ -210,6 +213,92 @@ namespace conjure::editor::ui {
         ) const noexcept {
             return glm::length(mouse - origin - area.from * size) >= kit::mouse_drag_threshold();
         }
+    };
+
+    // The preview belongs to this panel. Nothing enters the world's fixed-step simulation or Undo.
+    class viewport_particles {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        private:
+            using picture = std::vector<renderer::particle>;
+            std::array<std::shared_ptr<picture>, 3> mPictures = {};
+            std::unique_ptr<renderer::particle_simulation> mSpray = {};
+            scene_moment mMoment = {};
+            ecs::entity mOwner = {};
+            f64 mCarry = 0.0;
+            f64 mIdle = 0.0;
+
+        public:
+            void prepare(editor_context &context, renderer::render_view &view) {
+                const auto *time = context.engine_context().time;
+                const auto *instance = context.renderer();
+                if (time == nullptr || instance == nullptr || !context.play().is_editing() ||
+                    !context.has_scene() || context.selection().empty() || !(time->fixedDeltaTime > 0.0f)) {
+                    mOwner = {};
+                    return;
+                }
+                const scene::scene &scene = context.scene();
+                const ecs::world &world = scene.world();
+                const auto selected = scene.find_guid(context.selection().primary());
+                const core::string_id name(renderer::PARTICLE_EMITTER_COMPONENT_TYPE_NAME);
+                const auto type = world.registry().find(name);
+                if (!type.is_valid() || !scene.is_active(selected) || !world.is_component_enabled(selected, type)) {
+                    mOwner = {};
+                    return;
+                }
+                using emitter = renderer::particle_emitter_component;
+                const auto *settings = static_cast<const emitter *>(world.get_raw(selected, type));
+                if (settings == nullptr) {
+                    mOwner = {};
+                    return;
+                }
+
+                const f64 step = static_cast<f64>(time->fixedDeltaTime);
+                if (selected != mOwner || context.moment() != mMoment) {
+                    mOwner = selected;
+                    mMoment = context.moment();
+                    mCarry = step;
+                    mIdle = 0.0;
+                    mSpray = std::make_unique<renderer::particle_simulation>();
+                } else {
+                    // Limit catch-up after a long import or a background window.
+                    mCarry = std::min(mCarry + static_cast<f64>(time->unscaledDeltaTime), 8.0 * step);
+                }
+                const auto origin = scene::compute_world_transform(scene, selected);
+                const auto *named = world.get<scene::name>(selected);
+                const bool oneShot = settings->burstCount > 0 && settings->burstInterval == 0.0f &&
+                  settings->rate == 0.0f;
+                while (mCarry >= step) {
+                    mCarry -= step;
+                    mSpray->advance(*settings, time->fixedDeltaTime);
+                    mSpray->emit(
+                      origin, renderer::MAX_WORLD_PARTICLES, 0, selected.index, {},
+                      named != nullptr ? named->value : core::string_id{}, oneShot
+                    );
+                    mIdle = oneShot && mSpray->count() == 0 ? mIdle + step : 0.0;
+                    if (mIdle >= 1.0) {
+                        mSpray->rewind();
+                        mIdle = 0.0;
+                    }
+                }
+
+                // Submitted views keep an immutable snapshot. Reuse a buffer only after all readers let go.
+                auto slot = std::ranges::find_if(mPictures, [](const auto &p) { return p.use_count() == 1; });
+                if (slot == mPictures.end()) {
+                    slot = std::ranges::find_if(mPictures, [](const auto &p) { return !p; });
+                    if (slot == mPictures.end()) {
+                        slot = mPictures.begin();
+                    }
+                    *slot = std::make_shared<picture>();
+                }
+                picture &output = **slot;
+                output.clear();
+                const auto &id = settings->texture.id();
+                const u64 hash = id.hash();
+                const u32 key = static_cast<u32>(hash ^ (hash >> 32)) & 0x7FFF'FFFFu;
+                view.particlePreviewBounds = mSpray->append(output, instance->find_texture(id), key, settings);
+                view.particlePreview = *slot;
+            }
+#endif
     };
 
     /// <summary>
@@ -1005,6 +1094,7 @@ namespace conjure::editor::ui {
             mGizmo.end_drag(context);
         }
         if (!mShown || !is_open()) {
+            mParticles.reset();
             mBox.reset();       // nobody sees the box either, nor where it is let go
             end_navigation(context);
             mRightPress.reset();
@@ -1026,6 +1116,12 @@ namespace conjure::editor::ui {
             preview = mouse.has_value() && mBox->past_threshold(*mouse, mRectMin, mRectSize);
         }
         mSelection->prepare(context, view, preview);
+        if (mShown) {
+            if (!mParticles) {
+                mParticles = std::make_unique<viewport_particles>();
+            }
+            mParticles->prepare(context, view);
+        }
         mPicture->render(context.renderer(), view);
 #endif
     }

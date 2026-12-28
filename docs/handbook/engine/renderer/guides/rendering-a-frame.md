@@ -77,6 +77,7 @@ rendered and the frame being extracted never share a buffer.
 | React to window events | `resize_swapchain(size)`, also when `render_stats::swapchainOutOfDate` is set ([Frames in flight and window resizes](#frames-in-flight-and-window-resizes)); `on_device_lost()` |
 | Know what happened | `stats()` (`render_stats`), `frame_count()`, `pending_upload_count()`, `is_lost()` |
 | Draw sprites | push `sprite` values into `render_scene::sprites` (world or screen space) |
+| Draw a spray | add a `particle_emitter_component` or supply `render_scene::particles` |
 | Draw debug lines | `render_scene::debugDraw.line(...)`, `box`, `sphere`, `frustum`, `axes`, `grid`; `debug_draw` for timed shapes |
 | Draw game UI over a view's picture | `render_scene::add_ui_list()` into an `RGBA8_UNORM` target or the swapchain; `upload_glyph_page` for text ([The game UI's draw path](#the-game-uis-draw-path)) |
 | Show the game's UI when no camera draws the picture (a title or menu scene) | set `ui_draw_list::gamePicture`: the renderer gives the target a UI-only view ([The game picture and the UI-only view](#the-game-picture-and-the-ui-only-view)) |
@@ -148,6 +149,7 @@ fails to load. Draws of the default material batch apart from every real materia
 | `meshes` | `mesh_instance`: `mesh`, `materials[MAX_MATERIAL_SLOTS]`, `worldFromLocal`, `worldBounds` (used for culling: fill it), `entityId` (the id debug views show, and the tie between blended parts at the same depth), `layerMask`, `castsShadows`, `receivesShadows`; `allocate_meshes(count)` sizes the array once so jobs can fill ranges |
 | `lights` | `light`: `type` (`DIRECTIONAL`, `POINT`, `SPOT`), `position`, `direction`, `colour`, `intensity` (lux or candela), `range`, cone angles, `sourceRadius`, `castsShadows`, `filter`, `shadowResolution` (256, 512 or 1024) |
 | `sprites` | `sprite` values in `WORLD` or `SCREEN` space; sorted and batched by the renderer |
+| `particles` and `particleGroups` | World-space samples and optional bounds for culling consecutive groups |
 | `environment` | `environment_settings`: the environment id, intensity and rotation |
 | `postProcess`, `shadows`, `ssao` | `post_process_settings` (`exposure_mode::AUTOMATIC`, the default, or `MANUAL` at `manualEv100`, 0 by default ([Light units and exposure](#light-units-and-exposure)), EV limits, bloom, `tonemap_operator::ACES_FITTED`, `REINHARD_EXTENDED`, `AGX` or `NONE`), `shadow_settings` (cascades, filtering), `ssao_settings` |
 | `debugDraw` | a `debug_draw_buffer` of lines for this frame |
@@ -417,6 +419,24 @@ back as the UI on opaque black ([The game picture and the UI-only view](#the-gam
 > An `RGBA8_UNORM` target holds display values (see [Display encoding](#display-encoding)). `read_back` and ImGui
 > show it right, but a sprite, or anything else that samples it as colour, takes those values as linear and the
 > picture comes out washed out. For a target you draw as a sprite, use `RGBA8_SRGB` or a float format.
+
+## Particle Emitters
+
+Use `particle_emitter_component` for an effect that follows a scene object. The engine keeps the live
+particles separately. Only the settings travel with the scene or prefab. See
+[Particle Emitter](../../../../api/particle-emitter.md) for the controls and burst limits.
+
+For a custom frame, supply `particle` values in `render_scene::particles`. Each carries its world position,
+side length, colour, texture, texture key, and blend choice. Keep the list within `MAX_WORLD_PARTICLES`
+in `conjure/renderer/particles.h`. The renderer takes the first 16,384 entries before culling.
+A `particle_group` can save per-particle checks for a whole spray outside a view. Give it a conservative
+world bound including the corners of the quads and an exclusive end index. Each group starts where the
+previous one ended. The renderer tests any remaining particles individually.
+
+The renderer faces the quads towards each camera and draws them in the world sprite pass, after all
+world sprites. Ordinary alpha draws back to front, with input order breaking ties. Additive runs follow
+and preserve the target's coverage alpha. Both test depth without writing it. A view can supply its own
+`render_view::particlePreview` and `particlePreviewBounds` to replace the world list for that view alone.
 
 ## Sprites and debug drawing
 

@@ -18,6 +18,7 @@ endif()
 set(CONJURE_RENDERER_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/camera.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/components.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/particles.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/debug_draw.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/environment_asset.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/gltf_importer.h
@@ -48,6 +49,8 @@ set(CONJURE_RENDERER_SOURCES
     camera.cpp
     components.cpp
     sprite_animation.cpp
+    particles.cpp
+    particle_batch.h
     culling.cpp
     culling.h
     debug_draw.cpp

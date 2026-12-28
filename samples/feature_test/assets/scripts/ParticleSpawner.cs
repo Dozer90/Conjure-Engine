@@ -40,6 +40,7 @@ public sealed class ParticleSpawner : FeatureScript
         Prefab particle = new Prefab(Particle);
         if (frame == 1)
         {
+            Particles.Emit(Entity, 1);
             FeatureCheck.Run("ParticleSpawner.prefab_reference", () =>
                 FeatureCheck.That(particle.IsValid, "Particle holds no prefab"));
             if (particle.IsValid)

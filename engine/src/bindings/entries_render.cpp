@@ -3,6 +3,7 @@
 #include "conjure/bindings/marshal.h"
 
 #include "conjure/core/platform_detect.h"
+#include "conjure/engine/application.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/core/reflect/type_info.h"
@@ -436,4 +437,21 @@ int32_t conjure::bindings::entries::sprite_animation_stop(uint64_t entity) {
     CONJURE_UNUSED(entity);
     return unavailable(ID, "renderer");
 #endif
+}
+
+int32_t conjure::bindings::entries::render_particles_emit(uint64_t entity, int32_t count) {
+    constexpr native_function_id ID = native_function_id::render_particles_emit;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    const binding_context &context = active_context();
+    if (context.app == nullptr) {
+        return unavailable(ID, "application");
+    }
+    if (count < 1 || count > 4096) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "emit between 1 and 4096 particles");
+    }
+    const auto result = context.app->emit_particles(ecs::entity::from_u64(entity), static_cast<u32>(count));
+    if (!result.has_value()) {
+        return fail_entry(ID, result.get_error());
+    }
+    return 0;
 }

@@ -20,5 +20,6 @@ CONJURE_COMPONENT(conjure::renderer::environment_component, "conjure.renderer.en
 CONJURE_COMPONENT(conjure::renderer::render_settings_component, "conjure.renderer.render_settings");
 CONJURE_COMPONENT(conjure::renderer::post_process_component, "conjure.renderer.post_process");
 CONJURE_COMPONENT(conjure::renderer::sprite_animation_component, "conjure.renderer.sprite_animation");
+CONJURE_COMPONENT(conjure::renderer::particle_emitter_component, "conjure.renderer.particle_emitter");
 
 #endif

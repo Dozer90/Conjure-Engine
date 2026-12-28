@@ -693,6 +693,22 @@ core::result<void> application::request_time_scale(f32 timeScale) {
     return core::result<void>::success();
 }
 
+core::result<void> application::emit_particles(ecs::entity owner, u32 count) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "emit_particles() off the main thread");
+    if (count == 0 || count > 4096) {
+        return core::make_error(core::error_code::INVALID_ARGUMENT, "emit between 1 and 4096 particles");
+    }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    auto *subsystem = renderer_subsystem::find(mSubsystems);
+    if (subsystem != nullptr && mContext.world != nullptr && mContext.scenes != nullptr) {
+        return subsystem->emit_particles(owner, count, pending_time_scale() > 0.0f);
+    }
+#else
+    CONJURE_UNUSED(owner);
+#endif
+    return core::make_error(core::error_code::UNSUPPORTED, "no particle renderer is available");
+}
+
 void application::restore_configured_time_scale() noexcept {
     // As initialise() sets it; engine_config::validate and set_time_scale keep the configured scale finite.
     mPendingTimeScale = std::max(mDesc.config.time.timeScale, 0.0f);

@@ -56,6 +56,7 @@ namespace conjure::renderer::gpu {
     // it cannot include gpu_types.hlsli, whose draw_constants block sits at the same register.
     inline constexpr u32 IMGUI_CONSTANTS_SIZE = 32;
     inline constexpr u32 IMGUI_FLAG_ENCODE_SRGB = 1;
+    inline constexpr u32 IMGUI_FLAG_PREMULTIPLIED = 2;
 
     // ui.hlsl declares its own push-constant block for the same reason (CONJURE_UI_CONSTANTS_SIZE,
     // CONJURE_UI_MATERIAL_*, CONJURE_UI_FLAG_*). The material values are those of renderer::ui_material.
@@ -146,7 +147,7 @@ namespace conjure::renderer::gpu {
 
     /// <summary>
     /// The push constants of imgui.hlsl: the display rectangle the vertices are projected from and the
-    /// per-draw flags (IMGUI_FLAG_ENCODE_SRGB). Scalars only, so the D3D12 and Vulkan layouts agree.
+    /// per-draw flags (IMGUI_FLAG_*). Scalars only, so the D3D12 and Vulkan layouts agree.
     /// </summary>
     struct imgui_constants {
         f32 displayX = 0.0f;

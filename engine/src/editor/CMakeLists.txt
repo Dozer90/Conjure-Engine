@@ -608,6 +608,7 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/window.close.svg
     ${CONJURE_EDITOR_ICON_DIR}/window.maximise.svg
     ${CONJURE_EDITOR_ICON_DIR}/window.minimise.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.particles.svg
 )
 set(CONJURE_EDITOR_ICON_SCRIPT "${CONJURE_EDITOR_ICON_DIR}/embed_builtin_icons.cmake")
 set(CONJURE_EDITOR_ICON_DATA "${CMAKE_CURRENT_BINARY_DIR}/generated/builtin_icon_data.cpp")

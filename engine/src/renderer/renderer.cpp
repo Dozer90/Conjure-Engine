@@ -1,6 +1,7 @@
 #include "conjure/renderer/renderer.h"
 #include "conjure/renderer/camera.h"
 #include "conjure/renderer/log_category.h"
+#include "conjure/renderer/particles.h"
 #include "conjure/renderer/renderer_error.h"
 #include "renderer/culling.h"
 #include "renderer/display_encoding.h"
@@ -1082,6 +1083,64 @@ void report_view_settings_clamp(
     return settings;
 }
 
+// Prepare all cameras first. The shared sprite vertices stay at zero, but each view can add
+// a list of indices for the world sprites it draws. Particle indices follow all of those lists.
+void upload_sprites(renderer_state &state, const render_scene &scene) {
+    const auto points_for = [&](const render_view &view) {
+        const std::span<const particle> points = view.particlePreview ? *view.particlePreview : scene.particles;
+        return points.first(std::min<usize>(points.size(), MAX_WORLD_PARTICLES));
+    };
+    u32 particleCount = 0;
+    for (const auto &prepared : state.prepared_views()) {
+        particleCount += static_cast<u32>(points_for(*prepared.view).size());
+    }
+    const auto vertices = state.sprites.vertices();
+    const auto indices = state.spriteIndices.empty() ? state.sprites.indices()
+      : std::span<const u32>(state.spriteIndices);
+    const u32 vertexCount = static_cast<u32>(vertices.size());
+    const u32 indexCount = static_cast<u32>(indices.size());
+    const bool ready = particleCount > 0 &&
+      state.frame.ensure_sprite_capacity(vertexCount + particleCount * 4, indexCount + particleCount * 6);
+    if (vertexCount > 0 && (ready || state.frame.ensure_sprite_capacity(vertexCount, indexCount))) {
+        state.commandList->writeBuffer(state.frame.sprite_vertices(), vertices.data(), vertices.size_bytes());
+        state.commandList->writeBuffer(state.frame.sprite_indices(), indices.data(), indices.size_bytes());
+    }
+    if (!ready) {
+        return;
+    }
+    u32 firstQuad = state.sprites.sprite_count();
+    const u32 extraIndices = indexCount - firstQuad * 6;
+    for (auto &stateOfView : state.prepared_views()) {
+        const render_view &view = *stateOfView.view;
+        const auto points = points_for(view);
+        if (!points.empty()) {
+            const particle_group preview = {view.particlePreviewBounds, static_cast<u32>(points.size())};
+            const std::span<const particle_group> groups = view.particlePreview ?
+              std::span<const particle_group>(&preview, 1) : std::span<const particle_group>(scene.particleGroups);
+            for (const bool additive : {false, true}) {
+                const auto &batch = state.particles.build(
+                  points, view.viewFromWorld, additive, &stateOfView.frustum, groups, stateOfView.farLimit
+                );
+                if (batch.sprite_count() != 0) {
+                    state.commandList->writeBuffer(
+                      state.frame.sprite_vertices(), batch.vertices().data(), batch.vertices().size_bytes(),
+                      firstQuad * 4 * sizeof(sprite_vertex)
+                    );
+                    state.commandList->writeBuffer(
+                      state.frame.sprite_indices(), batch.indices().data(), batch.indices().size_bytes(),
+                      (firstQuad * 6 + extraIndices) * sizeof(u32)
+                    );
+                    state.particles.append_runs(stateOfView.particleDraws, firstQuad, additive, extraIndices);
+                    firstQuad += batch.sprite_count();
+                    stateOfView.worldSprites = true;
+                }
+            }
+            // Both blend passes use the same group bounds.
+            state.stats.particleGroupsCulled += state.particles.groups_culled();
+        }
+    }
+}
+
 void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITexture *backBuffer) {
     state.preparedViewCount = 0;
     state.instanceData.clear();
@@ -1351,23 +1410,12 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
         viewport.width = std::min(viewport.width, stateOfView.targetSize.x - viewport.x);
         viewport.height = std::min(viewport.height, stateOfView.targetSize.y - viewport.y);
         stateOfView.viewport = viewport;
-
         prepare_view(state, stateOfView, scene);
         ++state.preparedViewCount;
     }
+    upload_sprites(state, scene);
     prepare_ui_only_views(state, scene, backBuffer);
     prepare_ui_lists(state, scene);
-
-    // One sprite upload: the shared indices, and those of the views with world sprites out of range.
-    if (state.sprites.sprite_count() > 0) {
-        const std::span<const sprite_vertex> vertices = state.sprites.vertices();
-        const std::span<const u32> indices = state.spriteIndices.empty() ? state.sprites.indices()
-          : std::span<const u32>(state.spriteIndices);
-        if (state.frame.ensure_sprite_capacity(static_cast<u32>(vertices.size()), static_cast<u32>(indices.size()))) {
-            state.commandList->writeBuffer(state.frame.sprite_vertices(), vertices.data(), vertices.size_bytes());
-            state.commandList->writeBuffer(state.frame.sprite_indices(), indices.data(), indices.size_bytes());
-        }
-    }
 
     // One instance upload for every region of every view.
     const u32 instanceCount = static_cast<u32>(state.instanceData.size());

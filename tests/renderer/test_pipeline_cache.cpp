@@ -212,9 +212,9 @@ TEST_SUITE("renderer/pipeline_cache") {
     TEST_CASE("pipeline_cache - create defers only the Scene selection variants until requested") {
         cache_fixture fixture = {};
         CHECK(fixture.pipelines->pipeline_count() == pipeline_cache::expected_pipeline_count());
-        // 16 graphics variants, the 7 mesh ones again double-sided, 10 compute variants.
-        CHECK(pipeline_cache::expected_pipeline_count() == 16 + 7 + 10);
-        CHECK(fixture.device->null_stats()->graphicsPipelinesCreated == 23);
+        // 17 graphics variants, the 7 mesh ones again double-sided, 10 compute variants.
+        CHECK(pipeline_cache::expected_pipeline_count() == 17 + 7 + 10);
+        CHECK(fixture.device->null_stats()->graphicsPipelinesCreated == 24);
         for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
             const graphics_variant variant = static_cast<graphics_variant>(index);
             CAPTURE(to_string(variant));
@@ -227,13 +227,13 @@ TEST_SUITE("renderer/pipeline_cache") {
         const usize loaded = fixture.shaders->loaded_blob_count();
         CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
         CHECK(pipeline_cache::selection_pipeline_count() == 3);
-        CHECK(fixture.pipelines->pipeline_count() == 19 + 7 + 10);
+        CHECK(fixture.pipelines->pipeline_count() == 20 + 7 + 10);
         // Two full programs and the sprite pixel shader. The sprite vertex shader is already loaded.
         CHECK(fixture.shaders->loaded_blob_count() == loaded + 5);
         const u32 shadersCreated = fixture.device->null_stats()->shadersCreated;
         CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
         CHECK(fixture.device->null_stats()->shadersCreated == shadersCreated);
-        CHECK(fixture.pipelines->pipeline_count() == 19 + 7 + 10);
+        CHECK(fixture.pipelines->pipeline_count() == 20 + 7 + 10);
         for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
             const graphics_variant variant = static_cast<graphics_variant>(index);
             CAPTURE(to_string(variant));
@@ -266,7 +266,7 @@ TEST_SUITE("renderer/pipeline_cache") {
         CHECK(fixture.pipelines->compute(compute_variant::COUNT) == nullptr);
         const std::optional<rhi::null_device_stats> stats = fixture.device->null_stats();
         REQUIRE(stats.has_value());
-        CHECK(stats->graphicsPipelinesCreated == 26);
+        CHECK(stats->graphicsPipelinesCreated == 27);
         CHECK(stats->computePipelinesCreated == 10);
         // The mesh, position, sprite and debug layouts, and the game UI's (ui pipelines are built per target format,
         // not by create).
@@ -694,9 +694,28 @@ TEST_SUITE("renderer/pipeline_cache") {
         CHECK(hdr.bindingLayouts[0] == fixture.layouts.msaaResolve);
     }
 
+    TEST_CASE("pipeline_cache - additive particles test depth and preserve coverage alpha") {
+        cache_fixture fixture = {};
+        const auto *pipeline = fixture.pipelines->graphics(graphics_variant::WORLD_PARTICLES_ADDITIVE);
+        REQUIRE(pipeline != nullptr);
+        const auto &state = pipeline->getDesc().renderState;
+        CHECK(state.depthStencilState.depthTestEnable);
+        CHECK_FALSE(state.depthStencilState.depthWriteEnable);
+        CHECK(state.depthStencilState.depthFunc == nvrhi::ComparisonFunc::GreaterOrEqual);
+        const auto &blend = state.blendState.targets[0];
+        CHECK(blend.blendEnable);
+        CHECK(blend.srcBlend == nvrhi::BlendFactor::One);
+        CHECK(blend.destBlend == nvrhi::BlendFactor::One);
+        CHECK(blend.srcBlendAlpha == nvrhi::BlendFactor::Zero);
+        CHECK(blend.destBlendAlpha == nvrhi::BlendFactor::One);
+        const auto *alpha = fixture.pipelines->graphics(graphics_variant::WORLD_SPRITES);
+        REQUIRE(alpha != nullptr);
+        CHECK(alpha->getDesc().renderState.blendState.targets[0].destBlend == nvrhi::BlendFactor::InvSrcAlpha);
+    }
+
     TEST_CASE("pipeline_cache - is_multisampled_variant names the variants that draw into the MSAA targets") {
-        static_assert(pipeline_cache::multisampled_pipeline_count() == 14);
-        const std::array<graphics_variant, 9> multisampled = {{
+        static_assert(pipeline_cache::multisampled_pipeline_count() == 15);
+        const std::array<graphics_variant, 10> multisampled = {{
           graphics_variant::DEPTH_PREPASS,
           graphics_variant::DEPTH_PREPASS_MASKED,
           graphics_variant::FORWARD_OPAQUE,
@@ -704,6 +723,7 @@ TEST_SUITE("renderer/pipeline_cache") {
           graphics_variant::FORWARD_BLEND,
           graphics_variant::SKYBOX,
           graphics_variant::WORLD_SPRITES,
+          graphics_variant::WORLD_PARTICLES_ADDITIVE,
           graphics_variant::DEBUG_DEPTH_TESTED,
           graphics_variant::DEBUG_OVERLAY,
         }};

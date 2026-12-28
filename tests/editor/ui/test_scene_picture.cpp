@@ -122,6 +122,34 @@ TEST_SUITE("editor/ui/scene_picture") {
         CHECK(instance.imgui()->texture_count() == texturesBefore);
     }
 
+    TEST_CASE("scene_picture - changing coverage renews the ImGui registration without replacing the target") {
+        editor_test::picture_editor fixture = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        renderer::renderer &instance = fixture.window_renderer();
+        scene_picture picture("test");
+        const auto draw = [&](renderer::view_flags flags) {
+            scope.begin_frame();
+            picture.set_rectangle(math::vec2(40.0f, 30.0f), math::vec2(160.0f, 90.0f));
+            renderer::render_view view = any_view();
+            view.flags = flags;
+            REQUIRE(picture.render(&instance, view));
+            scope.end_frame();
+            fixture.end_frame();
+            return picture.shown_texture();
+        };
+        const u64 opaque = draw(renderer::view_flags::NONE);
+        REQUIRE(opaque != 0);
+        const u64 target = picture.target_id();
+        const u32 registered = instance.imgui()->texture_count();
+        const u64 transparent = draw(renderer::view_flags::KEEP_COVERAGE_ALPHA);
+        REQUIRE(transparent != 0);
+        CHECK(transparent != opaque);
+        CHECK(draw(renderer::view_flags::KEEP_COVERAGE_ALPHA) == transparent);
+        CHECK(draw(renderer::view_flags::NONE) != transparent);
+        CHECK(picture.target_id() == target);
+        CHECK(instance.imgui()->texture_count() == registered);
+    }
+
     TEST_CASE("scene_picture - prepare keeps the target and its texture and queues no view") {
         editor_test::picture_editor fixture = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));

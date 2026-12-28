@@ -6,6 +6,7 @@
 #include "renderer/frame_resources.h"
 #include "renderer/gpu_resource_cache.h"
 #include "renderer/gpu_types.h"
+#include "renderer/particle_batch.h"
 #include "renderer/pipeline_cache.h"
 #include "renderer/render_graph.h"
 
@@ -14,6 +15,7 @@
 #include "conjure/renderer/sprite_batch.h"
 #include "conjure/renderer/ui_draw_list.h"
 
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/types.h"
 
 #include <nvrhi/nvrhi.h>
@@ -167,6 +169,7 @@ namespace conjure::renderer {
         u32 localLightCount = 0;
         bool worldSprites = false;
         bool screenSprites = false;
+        std::vector<particle_draw> particleDraws = {};
         u32 debugDepthTestedVertices = 0;
         u32 debugOverlayVertices = 0;
         // Anti-aliasing, the same for every view of a frame (renderer::render step 0): the MSAA sample count the HDR,
@@ -263,6 +266,7 @@ namespace conjure::renderer {
             localLightCount = 0;
             worldSprites = false;
             screenSprites = false;
+            particleDraws.clear();
             debugDepthTestedVertices = 0;
             debugOverlayVertices = 0;
             msaaSampleCount = 1;
@@ -643,10 +647,16 @@ namespace conjure::renderer {
             void execute(pass_context &context) override;
     };
 
+    struct sprite_binding {
+        nvrhi::IBindingSet *set = nullptr;
+        bool point = false;
+    };
+
     class sprite_pass final : public render_pass {
         private:
             pass_shared &mShared;
             sprite_space mSpace = sprite_space::WORLD;
+            core::flat_hash_map<u64, sprite_binding> mParticleBindings = {};
 
         public:
             sprite_pass(pass_shared &shared, sprite_space space);
@@ -669,7 +679,9 @@ namespace conjure::renderer {
       const nvrhi::ViewportState &viewport,
       const sprite_run &run,
       u32 group,
-      nvrhi::ITexture *sceneDepth
+      nvrhi::ITexture *sceneDepth,
+      u32 firstVertex = 0,
+      const sprite_binding *prepared = nullptr
     );
 
     /// <summary>

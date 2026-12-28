@@ -390,6 +390,7 @@ TEST_SUITE("renderer/gpu_types") {
         CHECK(value_of(defines, "CONJURE_IMGUI_CONSTANTS_SIZE") == gpu::IMGUI_CONSTANTS_SIZE);
         CHECK(value_of(defines, "CONJURE_IMGUI_CONSTANTS_SIZE") == sizeof(gpu::imgui_constants));
         CHECK(value_of(defines, "CONJURE_IMGUI_FLAG_ENCODE_SRGB") == gpu::IMGUI_FLAG_ENCODE_SRGB);
+        CHECK(value_of(defines, "CONJURE_IMGUI_FLAG_PREMULTIPLIED") == gpu::IMGUI_FLAG_PREMULTIPLIED);
         CHECK(offsetof(gpu::imgui_constants, flags) == 16);
         CHECK(std::is_trivially_copyable_v<gpu::imgui_constants>);
     }

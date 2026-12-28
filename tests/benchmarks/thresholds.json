@@ -107,6 +107,9 @@
             "ci": { "p50_ms": 7.80 },
             "allocs": 0
         },
+        "renderer.particle_overlap_4k": {
+            "allocs": 0
+        },
         "scripting.update_10k": {
             "desktop": { "p50_ms": 2.50 },
             "ci": { "p50_ms": 7.50 },

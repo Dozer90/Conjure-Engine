@@ -296,6 +296,9 @@ namespace conjure::editor::ui::display {
         if (registered == "conjure.physics.moving_platform") {
             return "Moving Platform";
         }
+        if (registered == "conjure.renderer.particle_emitter") {
+            return "Particle Emitter";
+        }
         std::string_view name = component_name(registered);
         if (name == "local_transform") {
             return "Transform";

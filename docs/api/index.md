@@ -16,6 +16,7 @@ the engine itself.
 - **Your first C# script**: from an empty project to something moving on screen.
 - [Sprite Sheets And Clips](sprite-sheets.md) shows how to name poses and play a clip from C#.
 - **Make it yours**: themes, layouts and the settings you can change.
+- [Particle Emitter](particle-emitter.md) covers trails, sprays, and bursts triggered from C#.
 - **Game UI** covers documents, elements, fonts, the UI registry, generated C# code, screen and button scripts,
   [making game menus](game-menus.md), UI in a scene with no camera, and building UI with an AI agent.
 - **Project Settings**, and **Exporting**: the settings your project keeps, and turning it into a game other people

@@ -82,6 +82,7 @@ namespace conjure::editor::ui {
     class light_handles;
     class scene_picture;
     class viewport_outlines;
+    class viewport_particles;
 
     class CONJURE_API viewport_panel final : public editor_panel {
         friend class editor_workspace;
@@ -153,6 +154,7 @@ namespace conjure::editor::ui {
             std::unique_ptr<scene_picture> mPicture{};
             // The Scene picture's selection and the marks still to draw over it (viewport_panel.cpp).
             std::unique_ptr<viewport_outlines> mSelection{};
+            std::unique_ptr<viewport_particles> mParticles{};
             // The convex colliders' hulls the Physics overlay draws (engine/src/editor/core/overlay_shapes.h), built
             // once each.
             std::unique_ptr<convex_hull_cache> mHulls{};

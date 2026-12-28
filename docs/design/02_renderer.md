@@ -392,7 +392,7 @@ so casters behind the camera still cast. Layer masks are tested first.
 | `forward_opaque` | GFX | shadows, lists, AO, IBL, materials | `hdr` RGBA16F (depth loaded, `Equal` test) | opaque then masked |
 | `skybox` | GFX | env cubemap | `hdr` | depth `GreaterOrEqual` against far; culled without environment |
 | `forward_blend` | GFX | as opaque, list B | `hdr` | back-to-front, depth test on, write off |
-| `world_sprites` | GFX | sprite vertices | `hdr` | premultiplied alpha, depth test on |
+| `world_sprites` | GFX | world sprite and particle vertices | `hdr` | depth test without writes, sprites then alpha and additive particles |
 | `debug_draw` | GFX | debug vertices | `hdr` | depth-tested lines then overlay lines |
 | `exposure_histogram` | COMP | `hdr` | `histogram` 256 uint | pixels something drew into only (3.8); culled when manual exposure or `NO_POST_PROCESS`, or with neither a mesh nor a sky in the view |
 | `exposure_adapt` | COMP | `histogram`, `exposure_state` (imported, persistent) | `exposure_state` | one frame of latency, accepted |
@@ -620,6 +620,35 @@ the sprites in range, in run order, are appended to the frame's index list befor
 follows the preparation of the views. A view with every sprite in range draws the batcher's runs, and a frame in which
 all of them do uploads the batcher's indices without a copy. The index buffer grows with the views that need a list, at
 most `MAX_SPRITES_PER_FRAME` sprites for each of them.
+
+#### Particle Simulation And Drawing
+
+A switchable `particle_emitter_component` holds the authored settings. The engine's `particle_system`
+owns one `particle_simulation` per tracked emitter and a shared `particle_history`. At `FIXED_END` on
+the main thread it advances live particles before admitting births. It divides free places up to an
+equal allowance per emitter, rotating the first claim on remaining places each tick. The first pass
+shares space for script requests and scheduled bursts, the second for rate births. An emitter takes
+requests in order before its scheduled bursts. The world limit is 16,384 live particles and the local
+limit is at most 4,096. Overflows discard births. The emitter warns once until it has gone at least
+one second and one configured lifetime without dropping another birth in game time.
+
+Each admitted birth takes four draws from its emitter's random stream for inclination, azimuth, speed,
+and lifetime. Rate births interpolate between fixed poses. A displacement greater than 343 metres
+per second times the step duration resets the path and redirects pending calls to the current pose.
+Removing or disabling the emitter, deactivating its object, or destroying the object drops its state.
+
+With interpolation active during play, extraction samples at a lag of
+`(1 - interpolationAlpha) * fixedDeltaTime`. An expired particle can still contribute at that sample
+time without occupying a live slot. When a burst or script particle expires before its first eligible
+sample in a running, rendered game, it can instead contribute at birth once. Rate particles and
+forced steps do not get this exception. Live samples take priority. Tails and missed flashes share
+remaining places in birth order up to the same frame limit, with no warning for skipped extras.
+
+Each view culls groups and individual particles before building camera-facing quads. `world_sprites`
+runs after the blended meshes and draws particles after all world sprites. Alpha particles sort by view
+depth, far to near, then input index. Additive particles can group by texture. Their blend adds RGB
+and preserves destination alpha, so they add no surface weight for metering. Screen sprites follow
+tone mapping.
 
 ### 3.10 Debug draw
 `debug_draw_buffer` (in the write scene) collects `line/box/sphere/frustum/axes/grid` as
@@ -1053,8 +1082,9 @@ next compiled backend and finally `NULL_DEVICE` in headless mode.
 | `shader_asset.h` | `struct shader_program_desc { std::string name, vertexEntry, pixelEntry, computeEntry, pixelDefines, vertexDefines; }`, `class shader_asset` (v1: built-in programs only: `built_in_programs()` is the list the renderer loads (R18), `find_built_in(name, pixelDefines, vertexDefines)`, `validate(rhi::shader_library&)`) |
 | `model_asset.h` | `struct model_node`, `class model_asset` (glTF node tree that `scene` turns into a prefab) |
 | `gltf_importer.h` | `struct gltf_import_options`, `struct gltf_import_result`, `class gltf_importer` |
-| `components.h` | `mesh_renderer_component`, `sprite_component`, `camera_component`, `light_component`, `environment_component`, `render_settings_component`, `post_process_component`, `sprite_animation_component`, `sprite_playback`, `sprite_playbacks`, and `register_components()` |
+| `components.h` | `mesh_renderer_component`, `sprite_component`, `camera_component`, `light_component`, `environment_component`, `render_settings_component`, `post_process_component`, `sprite_animation_component`, `sprite_playback`, `sprite_playbacks`, `particle_emitter_component`, and `register_components()` |
 | `sprite_sheet.h` | `sprite_grid`, `sprite_clip`, and `sprite_sheet` |
+| `particles.h` | `particle_request`, `particle_history`, `particle_simulation`, `particle_reach()`, and `MAX_WORLD_PARTICLES` |
 | `debug_draw.h` | `struct debug_vertex`, `class debug_draw_buffer`, `class debug_draw` (facade with timed entries) |
 | `sprite_batch.h` | `struct sprite_vertex`, `struct sprite_run`, `class sprite_batcher` |
 | `ui_draw_list.h` | as built (U0, 19_ui_system.md 13.1-13.3): `enum class ui_material`, `struct ui_vertex`, `struct ui_draw_command`, `struct ui_draw_list`, `UI_MAX_EDGE_GAIN`, `ui_target_is_display_referred`, `ui_command_scissor` (`render_scene::add_ui_list` / `ui_lists` fill and read the scene's lists); since U1 `ui_material::COVERAGE_TEXT` and `ui_draw_list::gamePicture` (19_ui_system.md 13.1, 13.4) |

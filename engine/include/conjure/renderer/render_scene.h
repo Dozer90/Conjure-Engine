@@ -29,6 +29,26 @@
 
 namespace conjure::renderer {
 
+    /// <summary>
+    /// A world-space centre and full width. Each camera builds its own billboard and alpha order.
+    /// </summary>
+    struct particle {
+        math::vec3 position = math::vec3(0.0f);
+        f32 size = 0.0f;
+        math::vec4 colour = math::vec4(1.0f);
+        gpu_texture_id texture = {};
+        u32 textureKey = 0;
+        bool additive = true;
+
+        [[nodiscard]] bool operator==(const particle &other) const noexcept = default;
+    };
+
+    /// <summary>Conservative world bounds covering the particles from the previous end up to this end.</summary>
+    struct particle_group {
+        math::aabb bounds = {};
+        u32 end = 0;
+    };
+
     struct mesh_instance {
         gpu_mesh_id mesh = {};
         std::array<gpu_material_id, MAX_MATERIAL_SLOTS> materials = {};
@@ -130,6 +150,9 @@ namespace conjure::renderer {
         core::rgba8 background = {};
         // Kept alive through extraction and rendering. Null or empty submits no mask or edge pass.
         std::shared_ptr<const selection_outline> outline = {};
+        // A Scene preview replaces this view's particles only, leaving Game and other cameras untouched.
+        std::shared_ptr<const std::vector<particle>> particlePreview = {};
+        math::aabb particlePreviewBounds = {};
     };
 
     /// <summary>
@@ -160,6 +183,8 @@ namespace conjure::renderer {
         std::vector<mesh_instance> meshes = {};
         std::vector<light> lights = {};
         std::vector<sprite> sprites = {};
+        std::vector<particle> particles = {};
+        std::vector<particle_group> particleGroups = {};
         environment_settings environment = {};
         // The scene-wide post-process, shadow, SSAO and anti-aliasing groups, shared by every view
         // (engine.render_extract writes them every frame: project.json rendering.defaults with each group that a

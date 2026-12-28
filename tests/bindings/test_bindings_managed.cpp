@@ -68,6 +68,7 @@
     #include "conjure/renderer/mesh_asset.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_settings.h"
+    #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
     #include "conjure/renderer/sprite_sheet.h"
     #include "conjure/renderer/texture_asset.h"
@@ -1517,9 +1518,8 @@ TEST_SUITE("bindings/bindings_managed") {
         const ecs::entity entity = fixture.create("probe");
         const scripting::script_entry_id probe = fixture.attach(entity, MIRROR_PROBE);
         const i64 total = fixture.field_i64(probe, "Total");
-        // 21 scene, physics and audio mirrors, then Inactive, Sprite, CameraSettings, Light, RenderSettingsData and
-        // PostProcessData, plus SpriteAnimationData.
-        CHECK(total >= 28);
+        // 23 scene, physics, and audio mirrors, then Inactive and seven renderer mirrors.
+        CHECK(total == 31);
         CHECK(fixture.field_i64(probe, "LocalTransformRead") == 1);
         CHECK(fixture.field_i64(probe, "RigidBodyAdded") == 1);
         CHECK(fixture.field_i64(probe, "PlatformDefaults") == 1);
@@ -1527,13 +1527,13 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "CameraExists") == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
 #if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
-        // Without the renderer its components are never registered: the six mirrors resolve to 0, the Sprite
+        // Without the renderer its components are never registered: the seven mirrors resolve to 0, the Sprite
         // round trip throws, Camera.Exists stays false instead of throwing and the camera entries are stubs.
         MESSAGE("this build has no renderer: its mirrors must stay unresolved; the Sprite round trip is skipped");
-        CHECK(fixture.field_i64(probe, "Resolved") == total - 6);
+        CHECK(fixture.field_i64(probe, "Resolved") == total - 7);
         CHECK(
           fixture.field_string(probe, "Unresolved") ==
-          "Sprite CameraSettings Light RenderSettingsData PostProcessData SpriteAnimationData "
+          "Sprite CameraSettings Light RenderSettingsData PostProcessData SpriteAnimationData ParticleEmitter "
         );
         CHECK(fixture.field_string(probe, "Errors").starts_with("InvalidOperationException"));
         CHECK(fixture.field_string(probe, "MainRay") == "NotSupportedException");
@@ -1573,11 +1573,13 @@ TEST_SUITE("bindings/bindings_managed") {
         const ecs::entity sprite = fixture.create("sprite");
         const ecs::entity camera = fixture.create("camera");
         const ecs::entity light = fixture.create("light");
+        const ecs::entity emitter = fixture.create("emitter");
         const std::string entities = std::format(
-          R"({{"SpriteEntity":{},"CameraEntity":{},"LightEntity":{}}})",
+          R"({{"SpriteEntity":{},"CameraEntity":{},"LightEntity":{},"EmitterEntity":{}}})",
           sprite.to_u64(),
           camera.to_u64(),
-          light.to_u64()
+          light.to_u64(),
+          emitter.to_u64()
         );
         const scripting::script_entry_id probe =
           fixture.attach(fixture.create("probe"), MIRROR_DEFAULTS_PROBE, 2, entities);
@@ -1593,6 +1595,9 @@ TEST_SUITE("bindings/bindings_managed") {
         const renderer::light_component *lightComponent = world.get<renderer::light_component>(light);
         REQUIRE(lightComponent != nullptr);
         CHECK(*lightComponent == renderer::light_component{});
+        const auto *effect = world.get<renderer::particle_emitter_component>(emitter);
+        REQUIRE(effect != nullptr);
+        CHECK(*effect == renderer::particle_emitter_component{});
         CHECK(logs.count(core::log_level::ERR) == 0);
 #endif
     }
@@ -1902,6 +1907,62 @@ TEST_SUITE("bindings/bindings_managed") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE(
+      "bindings_managed - Particles.Emit preserves the burst size and maps invalid calls [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        const std::filesystem::path assembly = test_scripts_assembly();
+        REQUIRE(std::filesystem::is_regular_file(assembly));
+        headless_engine_options options = {};
+        options.jobThreadCount = 0;
+        options.enablePhysics = false;
+        options.enableAudio = false;
+        options.enableScripting = true;
+        options.gameAssembly = &assembly;
+        options.addSubsystems = &add_bindings;
+        headless_engine engine(options);
+        // Every build with the renderer has the shader index the null device needs: a renderer that did not start
+        // is a failure, never a silent pass.
+        REQUIRE(engine.renderer_enabled());
+        scripting::script_runtime *runtime = engine.context().scripting;
+        REQUIRE(runtime != nullptr);
+        REQUIRE(runtime->is_assembly_loaded());
+        const auto made = engine.active_scene().create_entity(core::string_id("Emitter"));
+        CONJURE_REQUIRE_OK(made);
+        renderer::particle_emitter_component settings = {};
+        settings.rate = 0.0f;
+        CONJURE_REQUIRE_OK(engine.context().world->add<renderer::particle_emitter_component>(made.value(), settings));
+        const auto probe = runtime->add_script(
+          made.value(),
+          scripting::script_name_hash("Conjure.TestScripts.ParticleEmitProbe"),
+          core::json::document::object().root()
+        );
+        REQUIRE(probe.is_valid());
+        engine.step_frames(2);
+        auto &instance = *engine.context().renderer;
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(32, 32);
+        const auto target = instance.create_render_target(targetDesc);
+        CONJURE_REQUIRE_OK(target);
+        renderer::render_view view = {};
+        view.target = target.value();
+        view.cameraPosition.z = 3.0f;
+        view.viewFromWorld[3].z = -3.0f;
+        instance.submit_view(view);
+        engine.step_frames(1);
+        CHECK(instance.stats().spritesDrawn == 7);
+        instance.destroy_render_target(target.value());
+        const auto collected = runtime->collect_entry_fields(probe);
+        CONJURE_REQUIRE_OK(collected);
+        const auto fields = collected.value().root();
+        CHECK(fields["Zero"].as_string() == "ArgumentOutOfRangeException");
+        CHECK(fields["TooMany"].as_string() == "ArgumentOutOfRangeException");
+        CHECK(fields["Missing"].as_string() == "ConjureNativeException");
+        CHECK(fields["Gone"].as_string() == "EntityNotAliveException");
+        CHECK(fields["Sent"].as_string() == "none");
+    }
+
     TEST_CASE(
       "bindings_managed - Rendering.AntiAliasing round-trips, refuses bad values and reports the counts [dotnet]" *
       doctest::timeout(120)

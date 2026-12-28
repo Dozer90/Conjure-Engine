@@ -62,7 +62,7 @@ namespace conjure::editor::ui {
 
     bool scene_picture::render(renderer::renderer *instance, const renderer::render_view &view) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        if (!prepare(instance)) {
+        if (!prepare(instance, has_flag(view.flags, renderer::view_flags::KEEP_COVERAGE_ALPHA))) {
             return false;
         }
         mView->submit(view);
@@ -75,7 +75,7 @@ namespace conjure::editor::ui {
 #endif
     }
 
-    bool scene_picture::prepare(renderer::renderer *instance) {
+    bool scene_picture::prepare(renderer::renderer *instance, bool premultiplied) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (instance == nullptr || !mHasRectangle) {
             return false;
@@ -99,20 +99,23 @@ namespace conjure::editor::ui {
         }
         mFailureLogged = false;
         // The colour texture's id survives a resize, so one registration lasts until the target is made again or
-        // the ImGui renderer changes.
+        // the ImGui renderer or the way the view stores alpha changes.
         renderer::imgui_renderer *backend = instance->imgui();
         const u64 colour = mView->colour_texture().to_u64();
-        if (backend != nullptr && (mTexture == 0 || mTextureOwner != backend || mRegisteredColour != colour)) {
+        const bool changed = mTextureOwner != backend || mRegisteredColour != colour || mPremultiplied != premultiplied;
+        if (backend != nullptr && (mTexture == 0 || changed)) {
             if (mTexture != 0 && mTextureOwner == backend) {
                 backend->unregister_texture(mTexture);
             }
-            mTexture = backend->register_texture(mView->colour_texture());
+            mTexture = backend->register_texture(mView->colour_texture(), premultiplied);
+            mPremultiplied = premultiplied;
             mTextureOwner = backend;
             mRegisteredColour = colour;
         }
         return true;
 #else
         (void) instance;
+        (void) premultiplied;
         return false;
 #endif
     }

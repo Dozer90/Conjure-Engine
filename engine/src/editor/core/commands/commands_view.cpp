@@ -1,5 +1,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/core/scene_view_items.h"
+#include "editor/core/view_range.h"
 
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/entity_ref.h"
@@ -8,10 +10,12 @@
 #include "conjure/editor/screenshot_service.h"
 
 #include "conjure/core/math/ray.h"
+#include "conjure/ecs/world.h"
 
 #include <format>
 #include <optional>
 #include <utility>
+#include <vector>
 
 // view.* (docs/design/04_editor.md 3.8, 3.10, 4.4, 7): the editor camera lives in core, so set_camera, focus
 // and pick work headless; screenshots need a device (NOT_AVAILABLE on the null rhi) and are PNG or lossless JPEG
@@ -187,7 +191,29 @@ namespace conjure::editor::support {
                     return not_available("mode \"physics\" needs the physics world");
                 }
             }
-            const std::vector<pick_candidate> candidates = gather_pick_candidates(scene);
+            auto candidates = gather_pick_candidates(scene);
+            // A screen click can fall through the icon pass to an emitter's framing box.
+            // Match the mark's range there too. Explicit world rays have their own distance.
+            if (!args.contains("origin") && mode != pick_mode::PHYSICS && !context.camera().is_orthographic()) {
+                const auto ids = pick_component_ids(scene);
+                std::optional<view_range> range = {};
+                if (ids.emitter.is_valid()) {
+                    std::erase_if(candidates, [&](const pick_candidate &candidate) {
+                        if (!scene.world().mask_of(candidate.entity).test(ids.emitter)) {
+                            return false;
+                        }
+                        const auto box = find_pick_box(scene, ids, candidate.entity);
+                        if (!box || box->drawn) {
+                            return false;
+                        }
+                        if (!range) {
+                            fit_editor_view(context);
+                            range = view_range_of(context.camera());
+                        }
+                        return !range->reaches(box->origin);
+                    });
+                }
+            }
             const pick_result picked = pick(ray, candidates, mode, pickContext);
             core::json::document result = picked.to_json();
             result.set("mode", to_string(mode));

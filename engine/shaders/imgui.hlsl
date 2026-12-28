@@ -16,6 +16,7 @@
 // compares them). Scalars only, so the D3D12 and Vulkan layouts of the block agree.
 #define CONJURE_IMGUI_CONSTANTS_SIZE 32
 #define CONJURE_IMGUI_FLAG_ENCODE_SRGB 1
+#define CONJURE_IMGUI_FLAG_PREMULTIPLIED 2
 
 CONJURE_PUSH_CONSTANTS(imgui_constants, b1) {
     float2 gDisplayPosition;
@@ -56,5 +57,7 @@ float4 ps_main(imgui_output input) : SV_Target0 {
         texel.rgb = linear_to_srgb(texel.rgb);
     }
     float4 colour = input.colour * texel;
-    return float4(colour.rgb * colour.a, colour.a);
+    // A Scene target already includes surface coverage. Only the vertex tint needs premultiplying.
+    float opacity = (gImGuiFlags & CONJURE_IMGUI_FLAG_PREMULTIPLIED) != 0 ? input.colour.a : colour.a;
+    return float4(colour.rgb * opacity, colour.a);
 }

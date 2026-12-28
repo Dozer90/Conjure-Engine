@@ -23,6 +23,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/ecs/scheduler.h"
@@ -60,6 +61,7 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/scene/transform_system.h"
 #include "conjure/text/glyph_pool.h"
 #include "engine/engine_services.h"
 #include "engine/subsystems/model_prefab_converter.h"
@@ -451,6 +453,7 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(registry.find(core::string_id(renderer::ENVIRONMENT_COMPONENT_TYPE_NAME)).is_valid());
         CHECK(registry.find(core::string_id(renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME)).is_valid());
         CHECK(registry.find(core::string_id(renderer::POST_PROCESS_COMPONENT_TYPE_NAME)).is_valid());
+        CHECK(registry.find(core::string_id(renderer::PARTICLE_EMITTER_COMPONENT_TYPE_NAME)).is_valid());
         CHECK(app.context().assets->types().find(renderer::MESH_ASSET_TYPE_NAME) != nullptr);
         CHECK(app.context().renderer == nullptr);
         app.shutdown();
@@ -460,7 +463,7 @@ TEST_SUITE("engine/renderer_subsystem") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());
         const ecs::component_registry &registry = *app.context().components;
-        constexpr std::array<std::string_view, 8> TYPES = {
+        constexpr std::array<std::string_view, 9> TYPES = {
             renderer::MESH_RENDERER_COMPONENT_TYPE_NAME,
             renderer::SPRITE_COMPONENT_TYPE_NAME,
             renderer::CAMERA_COMPONENT_TYPE_NAME,
@@ -468,7 +471,8 @@ TEST_SUITE("engine/renderer_subsystem") {
             renderer::ENVIRONMENT_COMPONENT_TYPE_NAME,
             renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME,
             renderer::POST_PROCESS_COMPONENT_TYPE_NAME,
-            renderer::SPRITE_ANIMATION_COMPONENT_TYPE_NAME
+            renderer::SPRITE_ANIMATION_COMPONENT_TYPE_NAME,
+            renderer::PARTICLE_EMITTER_COMPONENT_TYPE_NAME
         };
         for (const std::string_view type : TYPES) {
             CAPTURE(type);
@@ -1848,6 +1852,623 @@ TEST_SUITE("engine/renderer_subsystem") {
         meshRenderer->mesh = {};
         CONJURE_REQUIRE_OK(fixture.app.step_frame());
         CHECK_FALSE(fixture.bounds_of(cube).has_value());
+    }
+
+    TEST_CASE("renderer_subsystem - particle textures follow the component into the picture") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        auto &app = fixture.app;
+        auto &instance = *app.context().renderer;
+        auto *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        const auto made = app.context().scenes->active().create_entity(core::string_id("Embers"));
+        CONJURE_REQUIRE_OK(made);
+        const core::uuid id(4, 37);
+        const auto texture = instance.upload_texture(
+          id, renderer::texture_asset::checker(core::rgba8{}, core::rgba8{255, 255, 255, 255}, 8, 2)
+        );
+        REQUIRE(texture.is_valid());
+        renderer::particle_emitter_component effect = {};
+        effect.texture = assets::asset_ref<renderer::texture_asset>(id);
+        effect.burstCount = 1;
+        effect.rate = 0.0f;
+        CONJURE_REQUIRE_OK(app.context().world->add<renderer::particle_emitter_component>(made.value(), effect));
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 1);
+        CHECK(extracted.particles.front().texture == texture);
+        CHECK(extracted.particles.front().textureKey != 0);
+        REQUIRE(extracted.particleGroups.size() == 1);
+        CHECK(extracted.particleGroups.front().end == 1);
+        const auto &box = extracted.particleGroups.front().bounds;
+        CHECK(box.is_valid());
+        CHECK(box.extents().x >= effect.startSize * 0.707f);
+    }
+
+    TEST_CASE("renderer_subsystem - particles respect Pause Step component removal and an off parent") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        const auto parent = active.create_entity(core::string_id("parent"));
+        CONJURE_REQUIRE_OK(parent);
+        const auto child = active.create_entity(core::string_id("spray"), parent.value());
+        CONJURE_REQUIRE_OK(child);
+        const ecs::entity emitter = child.value();
+        world.get<scene::local_transform>(parent.value())->position.x = 3.0f;
+        renderer::particle_emitter_component settings = {};
+        settings.rate = 0.0f;
+        settings.burstCount = 2;
+        settings.speedVariation = 0.0f;
+        settings.spreadRadians = 0.0f;
+        settings.gravity = math::vec3(0.0f);
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(emitter, settings));
+        const auto picture = [&] {
+            render_extract_runner extraction(app.context(), *subsystem);
+            renderer::render_scene extracted = {};
+            extraction.run(extracted);
+            return extracted.particles;
+        };
+        const auto tick = [&] {
+            app.step_fixed(1);
+            CONJURE_REQUIRE_OK(app.step_frame());
+        };
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        tick();
+        const auto first = picture();
+        REQUIRE(first.size() == 2);
+        CHECK(first.front().position == math::vec3(3.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(app.step_frame(0.125));
+        CHECK(picture() == first);
+        tick();
+        const auto later = picture();
+        REQUIRE(later.size() == 2);
+        CHECK(later.front().position.y > first.front().position.y);
+        SUBCASE("component") {
+            const auto id = world.registry().id_of<renderer::particle_emitter_component>();
+            CONJURE_REQUIRE_OK(world.set_component_enabled(emitter, id, false));
+            CHECK(picture().empty());
+            CONJURE_REQUIRE_OK(world.set_component_enabled(emitter, id, true));
+        }
+        SUBCASE("ancestor") {
+            CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+            tick();
+            CHECK(picture().empty());
+            CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), true));
+        }
+        SUBCASE("object") {
+            CONJURE_REQUIRE_OK(active.set_enabled(emitter, false));
+            CONJURE_REQUIRE_OK(active.set_enabled(emitter, true));
+        }
+        SUBCASE("removed and replaced before another step") {
+            CONJURE_REQUIRE_OK(world.remove<renderer::particle_emitter_component>(emitter));
+            CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(emitter, settings));
+        }
+        SUBCASE("paused look changes without restarting or ageing the burst") {
+            auto &live = CONJURE_REQUIRE_NOT_NULL(world.get<renderer::particle_emitter_component>(emitter));
+            live.startColour = math::vec4(0.2f);
+            live.endColour = math::vec4(0.2f);
+            live.startSize = 3.0f;
+            live.endSize = 3.0f;
+            live.additive = false;
+            live.seed += 1;
+            live.burstCount = 7;
+            const auto edited = picture();
+            REQUIRE(edited.size() == 2);
+            CHECK(edited.front().position == later.front().position);
+            CHECK(edited.front().size == doctest::Approx(3.0f));
+            CONJURE_CHECK_APPROX(edited.front().colour, math::vec4(0.2f));
+            CHECK_FALSE(edited.front().additive);
+            tick();
+            CHECK(picture().size() == 7);
+            return;
+        }
+        CHECK(picture().empty());
+        tick();
+        CHECK(picture() == first);
+    }
+
+    TEST_CASE("renderer_subsystem - explicit bursts accumulate until one tick and never outlive a switch") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        const auto object = active.create_entity(core::string_id("sparks"));
+        CONJURE_REQUIRE_OK(object);
+        const auto owner = object.value();
+        CONJURE_CHECK_ERROR(app.emit_particles(owner, 1), ecs::ecs_error::COMPONENT_NOT_PRESENT);
+        renderer::particle_emitter_component settings = {};
+        settings.rate = 0.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owner, settings));
+        CONJURE_CHECK_ERROR(app.emit_particles(owner, 0), core::error_code::INVALID_ARGUMENT);
+        CONJURE_CHECK_ERROR(app.emit_particles(owner, 4097), core::error_code::INVALID_ARGUMENT);
+        const auto count = [&] {
+            render_extract_runner runner(app.context(), *subsystem);
+            renderer::render_scene target = {};
+            runner.run(target);
+            return target.particles.size();
+        };
+        const auto tick = [&] {
+            app.step_fixed(1);
+            CONJURE_REQUIRE_OK(app.step_frame());
+        };
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        CONJURE_REQUIRE_OK(app.emit_particles(owner, 5));
+        CONJURE_REQUIRE_OK(app.emit_particles(owner, 7));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(count() == 0);
+        tick();
+        CHECK(count() == 12);
+        tick();
+        CHECK(count() == 12);
+        CONJURE_REQUIRE_OK(app.emit_particles(owner, 1));
+        CONJURE_REQUIRE_OK(active.set_enabled(owner, false));
+        CONJURE_REQUIRE_OK(app.emit_particles(owner, 2));
+        CONJURE_REQUIRE_OK(active.set_enabled(owner, true));
+        tick();
+        CHECK(count() == 0);
+        const auto id = world.registry().id_of<renderer::particle_emitter_component>();
+        CONJURE_REQUIRE_OK(world.set_component_enabled(owner, id, false));
+        CONJURE_REQUIRE_OK(app.emit_particles(owner, 3));
+        CONJURE_REQUIRE_OK(world.set_component_enabled(owner, id, true));
+        tick();
+        CHECK(count() == 0);
+        CONJURE_REQUIRE_OK(world.destroy_entity(owner));
+        CONJURE_CHECK_ERROR(app.emit_particles(owner, 1), ecs::ecs_error::ENTITY_NOT_ALIVE);
+    }
+
+    TEST_CASE("renderer_subsystem - calls remember their world poses and ignore time scale zero") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        const auto object = active.create_entity(core::string_id("sparks"));
+        CONJURE_REQUIRE_OK(object);
+        const auto owner = object.value();
+        renderer::particle_emitter_component settings = {};
+        settings.spreadRadians = 0.0f;
+        settings.speedVariation = 0.0f;
+        settings.gravity = math::vec3(0.0f);
+        settings.rate = 0.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owner, settings));
+        app.set_time_scale(0.0f);
+        CONJURE_REQUIRE_OK(app.emit_particles(owner, 100));
+        app.set_time_scale(1.0f);
+        for (int i = 0; i < 8; ++i) {
+            auto &pose = CONJURE_REQUIRE_NOT_NULL(world.get<scene::local_transform>(owner));
+            pose.position.x = static_cast<f32>(i);
+            pose.rotation = i % 2 == 0 ? math::quat(1.0f, 0.0f, 0.0f, 0.0f) : math::quat(0.0f, 0.0f, 0.0f, 1.0f);
+            CONJURE_REQUIRE_OK(app.emit_particles(owner, 10));
+        }
+        world.get<scene::local_transform>(owner)->position.x = 99.0f;
+        app.step_fixed(2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 80);
+        for (usize i = 0; i < 80; ++i) {
+            const auto &position = extracted.particles[i].position;
+            CHECK(position.x == static_cast<f32>(i / 10));
+            CHECK((position.y > 0.0f) == ((i / 10) % 2 == 0));
+        }
+    }
+
+    TEST_CASE("renderer_subsystem - a burst and Emit shorter than a fixed step both show in Play") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        app.step_fixed(0);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.set_simulation_mode(simulation_mode::RUNNING);
+        app.context().scenes->transforms().set_interpolation_enabled(true);
+        const auto object = active.create_entity(core::string_id("sparks"));
+        CONJURE_REQUIRE_OK(object);
+        const auto owner = object.value();
+        renderer::particle_emitter_component settings = {};
+        settings.rate = 0.0f;
+        settings.maxParticles = 2;
+        settings.burstCount = 1;
+        settings.lifetime = 0.015f;
+        settings.lifetimeVariation = 0.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owner, settings));
+        CONJURE_REQUIRE_OK(app.emit_particles(owner, 1));
+
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        const f64 step = static_cast<f64>(app.context().time->fixedDeltaTime);
+        REQUIRE(step > static_cast<f64>(settings.lifetime));
+        CONJURE_REQUIRE_OK(app.step_frame(step));
+        extraction.run(extracted);
+        CHECK(extracted.particles.empty());
+        CONJURE_REQUIRE_OK(app.step_frame(step));
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 2);
+        CHECK(extracted.particles.front().size == settings.startSize);
+        CONJURE_REQUIRE_OK(app.step_frame(step));
+        extraction.run(extracted);
+        CHECK(extracted.particles.empty());
+    }
+
+    TEST_CASE("renderer_subsystem - only unseen bursts get one picture across a gap in Play") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        app.step_fixed(0);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.set_simulation_mode(simulation_mode::RUNNING);
+        app.context().scenes->transforms().set_interpolation_enabled(true);
+        const auto object = active.create_entity(core::string_id("sparks"));
+        CONJURE_REQUIRE_OK(object);
+        const auto owner = object.value();
+        renderer::particle_emitter_component settings = {};
+        settings.rate = 60.0f;
+        settings.burstCount = 1;
+        settings.lifetime = 0.01f;
+        settings.lifetimeVariation = 0.0f;
+        settings.speed = 0.0f;
+        settings.gravity = math::vec3(0.0f);
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owner, settings));
+        CONJURE_REQUIRE_OK(app.emit_particles(owner, 1));
+
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        const f64 step = static_cast<f64>(app.context().time->fixedDeltaTime);
+        SUBCASE("first eligible sample after death keeps the burst and Emit but not rate births") {
+            CONJURE_REQUIRE_OK(app.step_frame(1.75 * step));
+            extraction.run(extracted);
+            CHECK(extracted.particles.empty());
+            CONJURE_REQUIRE_OK(app.step_frame(step));
+            extraction.run(extracted);
+            CHECK(extracted.particles.size() == 2);
+            CONJURE_REQUIRE_OK(app.step_frame(0.125 * step));
+            extraction.run(extracted);
+            CHECK(extracted.particles.empty());
+        }
+        SUBCASE("several fixed updates before one picture") {
+            CONJURE_REQUIRE_OK(app.step_frame(3.75 * step));
+            extraction.run(extracted);
+            REQUIRE(extracted.particles.size() == 2);
+            CHECK(extracted.particles.front().size == settings.startSize);
+            CONJURE_REQUIRE_OK(app.step_frame(step));
+            extraction.run(extracted);
+            CHECK(extracted.particles.empty());
+        }
+        SUBCASE("a forced Step has no catch-up flashes") {
+            app.step_fixed(4);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            extraction.run(extracted);
+            // Only the last rate birth survives at the end of the forced step.
+            CHECK(extracted.particles.size() == 1);
+            app.set_simulation_mode(simulation_mode::RUNNING);
+            CONJURE_REQUIRE_OK(app.step_frame(1.75 * step));
+            extraction.run(extracted);
+            CHECK(extracted.particles.empty());
+        }
+    }
+
+    TEST_CASE("renderer_subsystem - Emit reads a time scale request in the calling frame") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        const auto object = active.create_entity(core::string_id("sparks"));
+        CONJURE_REQUIRE_OK(object);
+        const auto owner = object.value();
+        renderer::particle_emitter_component settings = {};
+        settings.rate = 0.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owner, settings));
+
+        SUBCASE("hit stop ends before the burst") {
+            app.set_time_scale(0.0f);
+            CONJURE_REQUIRE_OK(app.request_time_scale(1.0f));
+            CONJURE_REQUIRE_OK(app.emit_particles(owner, 3));
+        }
+        SUBCASE("hit stop starts before a discarded burst") {
+            CONJURE_REQUIRE_OK(app.request_time_scale(0.0f));
+            CONJURE_REQUIRE_OK(app.emit_particles(owner, 4));
+            CONJURE_REQUIRE_OK(app.request_time_scale(1.0f));
+            CONJURE_REQUIRE_OK(app.emit_particles(owner, 3));
+        }
+
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 3);
+    }
+
+    TEST_CASE("renderer_subsystem - a frozen clock keeps spray lag and disabling interpolation removes it") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        const auto object = active.create_entity(core::string_id("sparks"));
+        CONJURE_REQUIRE_OK(object);
+        const auto owner = object.value();
+        renderer::particle_emitter_component settings = {};
+        settings.burstCount = 1;
+        settings.rate = 0.0f;
+        settings.speedVariation = 0.0f;
+        settings.spreadRadians = 0.0f;
+        settings.gravity = math::vec3(0.0f);
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owner, settings));
+        app.context().scenes->transforms().set_interpolation_enabled(true);
+        app.step_fixed(2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 1);
+        const f32 height = extracted.particles.front().position.y;
+        REQUIRE(height > 0.0f);
+        app.set_simulation_mode(simulation_mode::RUNNING);
+        CONJURE_REQUIRE_OK(app.step_frame(1.0 / 120.0));
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 1);
+        CHECK(extracted.particles.front().position.y == doctest::Approx(0.5f * height));
+        const auto moving = extracted.particles;
+        app.set_time_scale(0.0f);
+        CONJURE_REQUIRE_OK(app.step_frame(1.0 / 60.0));
+        REQUIRE(app.current_simulation_mode() == simulation_mode::RUNNING);
+        extraction.run(extracted);
+        CHECK(extracted.particles == moving);
+        app.set_time_scale(1.0f);
+        CONJURE_REQUIRE_OK(app.step_frame(0.0));
+        extraction.run(extracted);
+        CHECK(extracted.particles == moving);
+
+        app.context().scenes->transforms().set_interpolation_enabled(false);
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 1);
+        CHECK(extracted.particles.front().position.y == height);
+    }
+
+    TEST_CASE("renderer_subsystem - a drawing frame lags the particle step except while paused") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        const auto object = active.create_entity(core::string_id("sparks"));
+        CONJURE_REQUIRE_OK(object);
+        const auto owner = object.value();
+        renderer::particle_emitter_component settings = {};
+        settings.burstCount = 1;
+        settings.rate = 0.0f;
+        settings.speedVariation = 0.0f;
+        settings.spreadRadians = 0.0f;
+        settings.gravity = math::vec3(0.0f);
+        CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owner, settings));
+        app.context().scenes->transforms().set_interpolation_enabled(true);
+        app.step_fixed(2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 1);
+        const f32 height = extracted.particles.front().position.y;
+        REQUIRE(height > 0.0f);
+        app.set_simulation_mode(simulation_mode::RUNNING);
+        CONJURE_REQUIRE_OK(app.step_frame(1.0 / 120.0));
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 1);
+        CHECK(extracted.particles.front().position.y == doctest::Approx(0.5f * height));
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 1);
+        CHECK(extracted.particles.front().position.y == height);
+    }
+
+    TEST_CASE("renderer_subsystem - equal birth times share a world cap in emitter creation order") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        renderer::particle_emitter_component settings = {};
+        settings.burstCount = 4096;
+        settings.maxParticles = 4096;
+        settings.rate = 0.0f;
+        for (u32 i = 5; i > 0; --i) {
+            const auto created = active.create_entity(core::string_id("sparks"));
+            CONJURE_REQUIRE_OK(created);
+            CONJURE_REQUIRE_OK(active.set_guid(created.value(), core::uuid(0, i)));
+            world.get<scene::local_transform>(created.value())->position.x = static_cast<f32>(i);
+            CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(created.value(), settings));
+        }
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 16384);
+        CHECK(extracted.particles.front().position.x == 5.0f);
+        CHECK(extracted.particles.back().position.x == 1.0f);
+        for (u32 i = 1; i <= 5; ++i) {
+            const auto amount = std::ranges::count_if(extracted.particles, [i](const auto &point) {
+                return point.position.x == static_cast<f32>(i);
+            });
+            CHECK(amount == (i == 1 ? 3276 : 3277));
+        }
+        const auto warnings = logs.messages(core::log_level::WARN);
+        CHECK(std::ranges::count_if(warnings, [](const auto &line) {
+            return line.find("sparks") != std::string::npos && line.find("world limit") != std::string::npos;
+        }) == 5);
+        extracted.clear();
+        CHECK(extracted.particles.empty());
+    }
+
+    TEST_CASE("renderer_subsystem - a quiet tick in a full world does not restart the emitter warning") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer::particle_emitter_component effect = {};
+        effect.maxParticles = 4096;
+        effect.rate = 0.0f;
+        effect.lifetime = 10.0f;
+        std::array<ecs::entity, 5> owners = {};
+        for (usize i = 0; i < owners.size(); ++i) {
+            const auto made = active.create_entity(core::string_id("Flare"));
+            CONJURE_REQUIRE_OK(made);
+            owners[i] = made.value();
+            effect.burstCount = i < 4 ? 4096u : 0u;
+            CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owners[i], effect));
+        }
+        const auto tick = [&] {
+            app.step_fixed(1);
+            CONJURE_REQUIRE_OK(app.step_frame());
+        };
+        tick();
+        CONJURE_REQUIRE_OK(app.emit_particles(owners.back(), 1));
+        tick();
+        tick();
+        CONJURE_REQUIRE_OK(app.emit_particles(owners.back(), 1));
+        tick();
+        CHECK(count_warnings(logs, "on Flare reached the world limit") == 1);
+        CONJURE_REQUIRE_OK(world.destroy_entity(owners[0]));
+        tick();
+        // Freeing the pool for two ticks falls well short of the emitter's ten-second lifetime.
+        CONJURE_REQUIRE_OK(app.emit_particles(owners.back(), 4096));
+        tick();
+        CONJURE_REQUIRE_OK(app.emit_particles(owners.back(), 1));
+        tick();
+        CHECK(count_warnings(logs, "on Flare reached the") == 1);
+    }
+
+    TEST_CASE("renderer_subsystem - four free slots rotate through eight steady sprays under pressure") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        // Four long-lived bursts leave four slots per tick. Each of the eight sprays wants one.
+        renderer::particle_emitter_component settings = {};
+        settings.speed = 0.0f;
+        settings.gravity = math::vec3(0.0f);
+        settings.lifetimeVariation = 0.0f;
+        settings.maxParticles = 4096;
+        for (int i = 0; i < 12; ++i) {
+            const auto made = active.create_entity(core::string_id("torch"));
+            CONJURE_REQUIRE_OK(made);
+            world.get<scene::local_transform>(made.value())->position.x = static_cast<f32>(i);
+            settings.burstCount = i < 4 ? 4095u : 0u;
+            settings.rate = i < 4 ? 0.0f : 60.0f;
+            settings.lifetime = i < 4 ? 10.0f : 0.01f;
+            CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(made.value(), settings));
+        }
+
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        std::array<int, 8> seen = {};
+        for (usize step = 0; step < 120; ++step) {
+            app.step_fixed(1);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            extraction.run(extracted);
+            REQUIRE(extracted.particles.size() == 16384);
+            for (usize i = 16380; i < 16384; ++i) {
+                const f32 x = extracted.particles[i].position.x;
+                REQUIRE(x >= 4.0f);
+                REQUIRE(x < 12.0f);
+                const usize recipient = static_cast<usize>(x) - 4;
+                const usize first = std::max<usize>(4, step % 12) - 4;
+                CHECK((recipient + 8 - first) % 8 < 4);
+                ++seen[recipient];
+            }
+        }
+        for (const int ticks : seen) {
+            CHECK(ticks > 0);
+        }
+    }
+
+    TEST_CASE("renderer_subsystem - script and burst demand takes precedence over continuous rate") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        renderer::particle_emitter_component settings = {};
+        settings.maxParticles = 4096;
+        settings.burstCount = 4095;
+        settings.rate = 0.0f;
+        settings.speed = 0.0f;
+        settings.gravity = math::vec3(0.0f);
+        std::array<ecs::entity, 6> owners = {};
+        for (usize i = 0; i < owners.size(); ++i) {
+            const auto made = active.create_entity(core::string_id("Smoke"));
+            CONJURE_REQUIRE_OK(made);
+            owners[i] = made.value();
+            world.get<scene::local_transform>(owners[i])->position.x = static_cast<f32>(i);
+            auto effect = settings;
+            effect.burstCount = i < 4 ? 4095u : 0u;
+            CONJURE_REQUIRE_OK(world.add<renderer::particle_emitter_component>(owners[i], effect));
+        }
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        for (usize i = 0; i < 4; ++i) {
+            world.get<renderer::particle_emitter_component>(owners[i])->rate = 120.0f;
+        }
+        world.get<renderer::particle_emitter_component>(owners[4])->burstCount = 1;
+        CONJURE_REQUIRE_OK(app.emit_particles(owners[5], 10));
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        REQUIRE(extracted.particles.size() == 16384);
+        CHECK(extracted.particles[16380].position.x == 4.0f);
+        CHECK(extracted.particles[16381].position.x == 5.0f);
+        CHECK(extracted.particles.back().position.x == 5.0f);
     }
 
     TEST_CASE("renderer_subsystem - a component that is switched off puts nothing into the picture") {

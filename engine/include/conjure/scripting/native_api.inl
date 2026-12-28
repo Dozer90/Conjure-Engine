@@ -307,3 +307,5 @@ CONJURE_NATIVE_FN(scene, keep, int32_t, (uint64_t root, int32_t keep))
 CONJURE_NATIVE_FN(sprite_animation, play, int32_t, (uint64_t entity, const char *utf8, int32_t length, int32_t restart))
 CONJURE_NATIVE_FN(sprite_animation, stop, int32_t, (uint64_t entity))
 CONJURE_NATIVE_FN(sprite_animation, is_playing, int32_t, (uint64_t entity))
+// Particle Emitter. Queue one burst at the next fixed step.
+CONJURE_NATIVE_FN(render, particles_emit, int32_t, (uint64_t entity, int32_t count))

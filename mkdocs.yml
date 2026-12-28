@@ -81,6 +81,7 @@ nav:
       - api/first-csharp-script.md
       - api/sprite-sheets.md
       - api/make-it-yours.md
+      - api/particle-emitter.md
       - Game UI:
           - api/ui-documents.md
           - api/ui-elements.md

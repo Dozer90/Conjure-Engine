@@ -19,6 +19,7 @@
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/bench/benchmark.h"
+#include "conjure/core/image.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/math.h"
 #include "conjure/core/result.h"
@@ -31,6 +32,7 @@
 #include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
+#include "conjure/renderer/texture_asset.h"
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/shader_library.h"
 #include "renderer/culling.h"
@@ -462,4 +464,61 @@ CONJURE_BENCHMARK(renderer.null_frame_10k_two_views) {
 
 CONJURE_BENCHMARK(renderer.null_frame_10k_isolated) {
     measure_two_view_frame(context, true);
+}
+
+// Two extracted alpha sprays whose depth order changes texture on every quad, in two views.
+CONJURE_BENCHMARK(renderer.particle_overlap_4k) {
+    headless_renderer fixture = {};
+    if (!fixture.create(context.jobs())) {
+        context.skip(fixture.failure);
+        return;
+    }
+    auto &instance = *fixture.instance;
+    renderer::render_scene scene = {};
+    renderer::render_target_desc targetDesc = {};
+    targetDesc.size = math::uvec2(TARGET_WIDTH, TARGET_HEIGHT);
+    for (u32 i = 0; i < 2; ++i) {
+        const auto target = instance.create_render_target(targetDesc);
+        if (!target.has_value()) {
+            context.skip("render target: " + target.get_error().to_string());
+            return;
+        }
+        const math::vec3 eye(0.0f, 0.0f, i == 0 ? 6.0f : -6.0f);
+        scene.views.push_back(make_view(eye, math::vec3(0.0f), target.value()));
+    }
+    constexpr u32 PER_EMITTER = 2000;
+    for (u32 i = 0; i < 2; ++i) {
+        const core::rgba8 ink = i == 0 ? core::rgba8{255, 128, 24, 128} : core::rgba8{64, 128, 255, 128};
+        const auto texture = instance.upload_texture(
+          bench_asset_id(i + 1), renderer::texture_asset::checker(ink, core::rgba8{}, 8, 2)
+        );
+        if (!texture.is_valid()) {
+            context.fail("could not upload the particle texture");
+        }
+        renderer::particle_group group = {};
+        for (u32 j = 0; j < PER_EMITTER; ++j) {
+            auto &point = scene.particles.emplace_back();
+            point.position.z = static_cast<f32>(j * 2 + i) * 0.001f - 2.0f;
+            point.size = 0.5f;
+            point.texture = texture;
+            point.textureKey = i + 1;
+            point.additive = false;
+            group.bounds.expand(point.position - math::vec3(0.36f));
+            group.bounds.expand(point.position + math::vec3(0.36f));
+        }
+        group.end = static_cast<u32>(scene.particles.size());
+        scene.particleGroups.push_back(group);
+    }
+    u32 failedFrames = 0;
+    context.set_items(PER_EMITTER * 2);
+    context.measure([&] {
+        ++scene.frameIndex;
+        if (!instance.render(scene).has_value() || instance.stats().spritesDrawn != 4 * PER_EMITTER ||
+            instance.stats().drawCalls < 4 * PER_EMITTER || instance.stats().particleBindings != 4) {
+            ++failedFrames;
+        }
+    });
+    if (failedFrames != 0) {
+        context.fail(std::format("{} frame(s) failed to draw the interleaved sprays in both views", failedFrames));
+    }
 }

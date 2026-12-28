@@ -1971,6 +1971,9 @@ namespace conjure::editor::ui {
             if (light && field.name == "innerRange") {
                 context.label = "Inner Range";
             }
+            if (type.name == "conjure.renderer.particle_emitter" && field.name == "spreadRadians") {
+                context.label = "Spread";
+            }
             if (type.name == "conjure.physics.character_controller") {
                 if (field.name == "rideMovingGround") {
                     context.label = "Ride Moving Ground";

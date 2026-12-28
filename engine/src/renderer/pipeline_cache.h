@@ -52,6 +52,7 @@ namespace conjure::renderer {
         FORWARD_BLEND,
         SKYBOX,
         WORLD_SPRITES,
+        WORLD_PARTICLES_ADDITIVE,
         SCREEN_SPRITES,
         DEBUG_DEPTH_TESTED,
         DEBUG_OVERLAY,
@@ -115,6 +116,7 @@ namespace conjure::renderer {
             case graphics_variant::FORWARD_BLEND:
             case graphics_variant::SKYBOX:
             case graphics_variant::WORLD_SPRITES:
+            case graphics_variant::WORLD_PARTICLES_ADDITIVE:
             case graphics_variant::DEBUG_DEPTH_TESTED:
             case graphics_variant::DEBUG_OVERLAY: {
                 return true;
@@ -379,6 +381,6 @@ namespace conjure::renderer {
             [[nodiscard]] static usize sample_count_slot(u32 sampleCount) noexcept;
     };
 
-    // The anti-aliasing design counts 14 pipelines per MSAA sample count: 9 multisampled variants, 5 of them mesh.
-    static_assert(pipeline_cache::multisampled_pipeline_count() == 14, "pipelines per MSAA sample count");
+    // Ten multisampled variants, five of them also double-sided.
+    static_assert(pipeline_cache::multisampled_pipeline_count() == 15, "pipelines per MSAA sample count");
 }

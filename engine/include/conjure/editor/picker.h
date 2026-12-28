@@ -90,14 +90,15 @@ namespace conjure::editor {
     [[nodiscard]] CONJURE_API std::optional<math::aabb> pick_bounds(const scene::scene &scene, ecs::entity entity);
 
     /// <summary>
-    /// The components that make an entity pickable (a mesh renderer, a sprite, a camera, a light), by id in a scene's
-    /// registry; an invalid id for one whose module is not loaded.
+    /// Ids of the mesh, sprite, camera, light, and particle emitter that make an entity pickable.
+    /// Each id is invalid if its module is unavailable.
     /// </summary>
     struct pick_components {
         ecs::component_id mesh = {};
         ecs::component_id sprite = {};
         ecs::component_id camera = {};
         ecs::component_id light = {};
+        ecs::component_id emitter = {};
     };
 
     /// <summary>

@@ -209,7 +209,7 @@ namespace conjure::editor {
             const bool meshShown = has(ids.mesh) && world.is_component_enabled(entity, ids.mesh);
             const bool spriteShown = has(ids.sprite) && world.is_component_enabled(entity, ids.sprite);
             const bool renderable = meshShown || spriteShown;
-            const bool framed = has(ids.camera) || has(ids.light);
+            const bool framed = has(ids.camera) || has(ids.light) || has(ids.emitter);
             if (!renderable && !framed) {
                 return std::nullopt;
             }
@@ -340,6 +340,7 @@ namespace conjure::editor {
         ids.sprite = registry.find(core::string_id(SPRITE_NAME));
         ids.camera = registry.find(core::string_id(CAMERA_NAME));
         ids.light = registry.find(core::string_id(LIGHT_NAME));
+        ids.emitter = registry.find(core::string_id("conjure.renderer.particle_emitter"));
         return ids;
     }
 

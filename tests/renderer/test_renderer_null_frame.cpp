@@ -7,6 +7,7 @@
 
 #include "renderer/culling.h"
 #include "renderer/frame_resources.h"
+#include "renderer/particle_batch.h"
 #include "renderer/passes/passes.h"
 
 #include "conjure/renderer/camera.h"
@@ -1242,6 +1243,196 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(logs.count(core::log_level::WARN) == warnings);   // the overflows last: not logged again
         // A view into the target counts frames once per view.
         CHECK(fixture->get_render_target(target)->frames_rendered() == 2 * MAX_VIEWS);
+    }
+
+    TEST_CASE("particle_batch - each camera gets its own alpha order facing and buffer range") {
+        std::vector<particle> points(3);
+        points[0].position = math::vec3(0.0f, 0.0f, -1.0f);
+        points[1].position = math::vec3(0.0f, 0.0f, -4.0f);
+        for (auto &item : points) {
+            item.size = 2.0f;
+        }
+        points[0].additive = false;
+        points[1].additive = false;
+        particle_batch batch = {};
+        math::mat4 view(1.0f);
+        const auto &first = batch.build(points, view, false);
+        REQUIRE(first.vertices().size() == 8);
+        CHECK(first.vertices()[0].position == math::vec3(-1.0f, 1.0f, -4.0f));
+        CHECK(first.vertices()[4].position == math::vec3(-1.0f, 1.0f, -1.0f));
+        std::vector<particle_draw> draws = {};
+        batch.append_runs(draws, 3, false);
+        view[0][0] = -1.0f;
+        view[2][2] = -1.0f;
+        view[3][2] = -7.0f;
+        const auto &second = batch.build(points, view, false);
+        REQUIRE(second.vertices().size() == 8);
+        CHECK(second.vertices()[0].position == math::vec3(1.0f, 1.0f, -1.0f));
+        batch.append_runs(draws, 5, false);
+        CHECK(batch.build(points, view, true).sprite_count() == 1);
+        batch.append_runs(draws, 7, true);
+        REQUIRE(draws.size() == 3);
+        CHECK(draws[0].run.firstIndex == 18);
+        CHECK(draws[1].firstVertex == 20);
+        CHECK(draws[2].run.firstIndex == 42);
+        CHECK(draws[2].firstVertex == 28);
+        CHECK_FALSE(draws[1].additive);
+        CHECK(draws[2].additive);
+    }
+
+    TEST_CASE("particle_batch - private world sprite indices move only the start of particle indices") {
+        particle_batch batch = {};
+        particle point = {};
+        point.size = 1.0f;
+        const auto &quads = batch.build(std::span<const particle>(&point, 1), math::mat4(1.0f), true);
+        REQUIRE(quads.sprite_count() == 1);
+        std::vector<particle_draw> draws = {};
+        batch.append_runs(draws, 3, true, 12);
+        REQUIRE(draws.size() == 1);
+        CHECK(draws.front().firstVertex == 12);
+        CHECK(draws.front().run.firstIndex == 30);
+        CHECK(draws.front().run.indexCount == 6);
+    }
+
+    TEST_CASE("null_frame - a radial Far tests both particle groups and individual billboards") {
+        headless_renderer fixture = make_headless_renderer();
+        const auto target = make_target(*fixture, math::uvec2(128, 64));
+        render_scene scene = {};
+        auto eye = look_at_view(math::vec3(0.0f), math::vec3(0.0f, 0.0f, -1.0f), target);
+        eye.cameraData.farPlane = 50.0f;
+        eye.cameraData.verticalFovRadians = 1.5f;
+        scene.views.push_back(eye);
+        // At depth 40, x = 35 is 53 m away. Only the large billboard reaches into the view.
+        particle point = {};
+        point.position = math::vec3(35.0f, 0.0f, -40.0f);
+        point.size = 1.0f;
+        scene.particles.push_back(point);
+        particle_group outside = {};
+        outside.end = 1;
+        outside.bounds.expand(point.position - math::vec3(1.0f));
+        outside.bounds.expand(point.position + math::vec3(1.0f));
+        scene.particleGroups.push_back(outside);
+        scene.particles.push_back(point);
+        point.size = 8.0f;
+        point.additive = false;
+        scene.particles.push_back(point);
+        scene.sprites.push_back(world_sprite_at(point.position));
+        scene.sprites.push_back(world_sprite_at(math::vec3(0.0f, 0.0f, -5.0f)));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().particleGroupsCulled == 1);
+        CHECK(fixture->stats().spritesDrawn == 2);
+        eye.cameraData.farPlane = 60.0f;
+        scene.views.push_back(eye);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().particleGroupsCulled == 1);
+        CHECK(fixture->stats().spritesDrawn == 7);
+    }
+
+    TEST_CASE("null_frame - reject hidden sprays then cull by billboard extent in each camera") {
+        headless_renderer fixture = make_headless_renderer();
+        const auto target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        auto eye = look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target);
+        eye.cameraData.projection = projection_type::ORTHOGRAPHIC;
+        eye.cameraData.orthographicHeight = 10.0f;
+        eye.cameraData.farPlane = 20.0f;
+        scene.views.push_back(eye);
+        const auto add = [&](f32 x, f32 z) {
+            particle point = {};
+            point.position = math::vec3(x, 0.0f, z);
+            point.size = 1.0f;
+            scene.particles.push_back(point);
+        };
+        add(20.0f, 0.0f);
+        add(21.0f, 0.0f);
+        particle_group outside = {};
+        outside.end = 2;
+        outside.bounds.expand(math::vec3(19.0f, -1.0f, -1.0f));
+        outside.bounds.expand(math::vec3(22.0f, 1.0f, 1.0f));
+        scene.particleGroups.push_back(outside);
+        add(5.25f, 0.0f);
+        add(7.0f, 0.0f);
+        add(0.0f, 9.0f);
+        add(0.0f, -30.0f);
+        add(0.0f, 0.0f);
+        scene.particles.back().additive = false;
+        particle_group across = {};
+        across.end = 7;
+        across.bounds.expand(math::vec3(-1.0f, -1.0f, -31.0f));
+        across.bounds.expand(math::vec3(8.0f, 1.0f, 10.0f));
+        scene.particleGroups.push_back(across);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().spritesDrawn == 2);
+        CHECK(fixture->stats().particleGroupsCulled == 1);
+
+        eye.viewFromWorld[3].x = -20.0f;
+        eye.cameraPosition.x = 20.0f;
+        scene.views.push_back(eye);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().spritesDrawn == 4);
+        CHECK(fixture->stats().particleGroupsCulled == 2);
+        scene.clear();
+        CHECK(scene.particleGroups.empty());
+    }
+
+    TEST_CASE("null_frame - interleaved alpha textures retain depth order and reuse bindings per view") {
+        headless_renderer fixture = make_headless_renderer();
+        const auto assets = upload_assets(*fixture);
+        const auto target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const auto baseline = fixture->stats().drawCalls;
+        for (u32 group = 0; group < 2; ++group) {
+            for (u32 i = 0; i < 10; ++i) {
+                particle point = {};
+                point.position.z = -static_cast<f32>(i * 2 + group);
+                point.size = 1.0f;
+                point.additive = false;
+                point.texture = group == 0 ? assets.texture : gpu_texture_id{};
+                point.textureKey = group + 1;
+                scene.particles.push_back(point);
+            }
+        }
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().spritesDrawn == 20);
+        CHECK(fixture->stats().drawCalls == baseline + 20);
+        CHECK(fixture->stats().particleBindings == 2);
+        scene.views.push_back(scene.views.front());
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().particleBindings == 4);
+    }
+
+    TEST_CASE("null_frame - particle runs stay separate from world sprites and a second camera preview") {
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(96, 64));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target));
+        scene.views.push_back(look_at_view(math::vec3(6.0f, 0.0f, 0.0f), math::vec3(0.0f), target));
+        scene.sprites.emplace_back();
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const auto baseline = fixture->stats().drawCalls;
+        particle point = {};
+        point.size = 0.5f;
+        point.texture = assets.texture;
+        point.textureKey = 1;
+        scene.particles.push_back(point);
+        scene.particles.emplace_back().size = 1.0f;
+        scene.particles.push_back(point);
+        point.additive = false;
+        scene.particles.push_back(point);
+        scene.views[1].particlePreview = std::make_shared<std::vector<particle>>(2, point);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().spritesDrawn == 8);
+        CHECK(fixture->stats().drawCalls == baseline + 4);
+        CHECK(fixture->stats().spritesDropped == 0);
+        scene.sprites.clear();
+        scene.particles.clear();
+        scene.views[1].particlePreview.reset();
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK_FALSE(fixture->stats().executed("world_sprites"));
+        CHECK(fixture->stats().spritesDrawn == 0);
     }
 
     TEST_CASE("null_frame - sprites, debug lines, blended meshes and the environment add their passes") {

@@ -11,6 +11,8 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
+#include "engine/subsystems/particle_system.h"
+
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/image.h"
 #include "conjure/core/math.h"
@@ -109,6 +111,7 @@ namespace conjure::engine {
             std::vector<ecs::observer_id> mClockObservers = {};
             clock_transfer mSwitch = {};
             render_extract_stats mStats = {};
+            particle_system mParticles = {};
             renderer::render_defaults mDefaults = {};       // project.json "rendering.defaults" (renderDefaults)
             // Emptied after every extraction so it never holds a component pointer across frames.
             std::vector<renderer::scene_settings_candidate> mSettingsCandidates = {};
@@ -135,6 +138,11 @@ namespace conjure::engine {
             ) override;
             void begin_frame(engine_context &context) override;
             void shutdown(engine_context &context) override;
+
+            /// <summary>Queue the game's explicit burst without editing the emitter component.</summary>
+            [[nodiscard]] core::result<void> emit_particles(ecs::entity owner, u32 count, bool running) {
+                return mParticles.request(mServices->scenes->active(), owner, count, running);
+            }
 
             /// <summary>
             /// Counters of the last extraction and of the asset events handled so far.

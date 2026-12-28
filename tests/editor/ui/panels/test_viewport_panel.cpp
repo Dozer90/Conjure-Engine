@@ -60,6 +60,7 @@
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/engine_time.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 #include "conjure/scene/components.h"
@@ -82,6 +83,7 @@
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
     #include "conjure/renderer/sprite_batch.h"
+    #include "conjure/renderer/texture_asset.h"
     #include "conjure/rhi/device.h"
     #include "engine/subsystems/renderer_components.h"
 #endif
@@ -6984,6 +6986,217 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         context.selection().clear();
         test.frame();
         CHECK(test.request() == nullptr);
+    }
+
+    TEST_CASE("viewport_panel - a textured burst repeats and restarts after a hidden or closed panel") {
+        selection_pictures test = {};
+        const std::string owner = test.add("Parent", "");
+        const std::string spray = test.add("Sparks", "particle_emitter", owner);
+        auto &context = test.editor.context();
+        context.selection().set(guids_of(spray));
+        const core::uuid id(4, 37);
+        const auto texture = test.editor.window_renderer().upload_texture(
+          id, renderer::texture_asset::checker(core::rgba8{}, core::rgba8{255, 255, 255, 255}, 8, 2)
+        );
+        REQUIRE(texture.is_valid());
+        auto &effect = CONJURE_REQUIRE_NOT_NULL(
+          context.world().get<renderer::particle_emitter_component>(test.entity_of(spray))
+        );
+        effect.texture = assets::asset_ref<renderer::texture_asset>(id);
+        effect.burstCount = 2;
+        effect.rate = 0.0f;
+        effect.speedVariation = 0.0f;
+        effect.lifetimeVariation = 0.0f;
+        effect.spreadRadians = 0.0f;
+        effect.gravity = math::vec3(0.0f);
+        const auto preview = [&] {
+            test.frame();
+            const auto *scene = test.editor.last_window_scene();
+            REQUIRE(scene != nullptr);
+            REQUIRE(scene->views.size() == 2);
+            CHECK(scene->views[1].particlePreview == nullptr);
+            return scene->views[0].particlePreview;
+        };
+        const auto initial = preview();
+        REQUIRE(initial != nullptr);
+        REQUIRE(initial->size() == 2);
+        CHECK(initial->front().texture == texture);
+        CHECK(initial->front().textureKey != 0);
+        const auto &bounds = test.editor.last_window_scene()->views[0].particlePreviewBounds;
+        CHECK(bounds.is_valid());
+        CHECK(bounds.extents().x >= effect.startSize * 0.707f);
+        const auto moving = preview();
+        REQUIRE(moving != nullptr);
+        REQUIRE(moving->size() == 2);
+        CHECK(moving->front().position.y > 0.0f);
+        SUBCASE("repeat after an idle second") {
+            int frames = 0;
+            int empty = 0;
+            for (; frames < 130; ++frames) {
+                const auto picture = preview();
+                REQUIRE(picture != nullptr);
+                if (picture->empty()) {
+                    ++empty;
+                } else if (empty > 0) {
+                    CHECK(*picture == *initial);
+                    break;
+                }
+            }
+            CHECK(frames < 130);
+            CHECK(empty == 60);
+        }
+        SUBCASE("hidden") {
+            auto hide = [&] {
+                test.panel.update(context);
+                test.scope.begin_frame();
+                {
+                    const editor_test::kit_frame frame(context);
+                }
+                test.scope.end_frame();
+            };
+            hide();
+            hide();
+            const auto picture = preview();
+            REQUIRE(picture != nullptr);
+            CHECK(*picture == *initial);
+        }
+        SUBCASE("closed") {
+            test.panel.set_open(false);
+            test.panel.update(context);
+            test.panel.set_open(true);
+            const auto picture = preview();
+            REQUIRE(picture != nullptr);
+            CHECK(*picture == *initial);
+        }
+        SUBCASE("component off") {
+            (void) test.editor.ok("component.set_enabled", core::json::object({
+              {"entity", spray}, {"type", "particle_emitter"}, {"enabled", false},
+            }));
+            CHECK(preview() == nullptr);
+        }
+        SUBCASE("object or parent off") {
+            std::string target = spray;
+            SUBCASE("parent") {
+                target = owner;
+            }
+            SUBCASE("object") {
+                target = spray;
+            }
+            (void) test.editor.ok("entity.set_enabled", core::json::object({{"entity", target}, {"enabled", false}}));
+            CHECK(preview() == nullptr);
+        }
+        SUBCASE("at most eight ticks of catch up") {
+            auto &engine = context.engine_context();
+            const auto *clock = engine.time;
+            REQUIRE(clock != nullptr);
+            auto late = *clock;
+            late.unscaledDeltaTime = 20.0f * late.fixedDeltaTime;
+            engine.time = &late;
+            test.draw();
+            engine.time = clock;
+            test.editor.end_frame();
+            const auto *scene = test.editor.last_window_scene();
+            REQUIRE(scene != nullptr);
+            REQUIRE(scene->views.size() == 2);
+            const auto picture = scene->views[0].particlePreview;
+            REQUIRE(picture != nullptr);
+            REQUIRE(picture->size() == 2);
+            CHECK(picture->front().position.y == doctest::Approx(9.0f * moving->front().position.y));
+        }
+    }
+
+    TEST_CASE("viewport_panel - repeating a one-shot preview never repeats the limit warning") {
+        selection_pictures test = {};
+        const std::string spray = test.add("Sparks", "particle_emitter");
+        auto &context = test.editor.context();
+        context.selection().set(guids_of(spray));
+        auto &effect = CONJURE_REQUIRE_NOT_NULL(
+          context.world().get<renderer::particle_emitter_component>(test.entity_of(spray))
+        );
+        effect.burstCount = 3;
+        effect.maxParticles = 2;
+        effect.rate = 0.0f;
+        effect.lifetime = 0.125f;
+        effect.lifetimeVariation = 0.0f;
+        int bursts = 0;
+        bool empty = true;
+        for (int frame = 0; frame < 160; ++frame) {
+            test.frame();
+            const auto *scene = test.editor.last_window_scene();
+            REQUIRE(scene != nullptr);
+            REQUIRE_FALSE(scene->views.empty());
+            const auto picture = scene->views[0].particlePreview;
+            REQUIRE(picture != nullptr);
+            if (empty && !picture->empty()) {
+                ++bursts;
+                CHECK(picture->size() == 2);
+            }
+            empty = picture->empty();
+        }
+        REQUIRE(bursts >= 3);
+        const auto warnings = test.editor.log().messages(core::log_level::WARN);
+        CHECK(std::ranges::count_if(warnings, [](const auto &line) {
+            return line.find("Sparks reached the emitter limit") != std::string::npos;
+        }) == 1);
+    }
+
+    TEST_CASE("viewport_panel - particle preview survives live edits and never reaches Game") {
+        selection_pictures test = {};
+        const std::string spray = test.add("Spray", "particle_emitter");
+        editor_context &context = test.editor.context();
+        context.selection().set(guids_of(spray));
+        const auto set = [&](std::string_view key, auto value) {
+            (void) test.editor.ok("component.set", core::json::object({
+              {"entity", spray}, {"path", std::string("particle_emitter.") + std::string(key)}, {"value", value},
+            }));
+        };
+        set("rate", 0.0);
+        set("burstCount", 2);
+        set("spreadRadians", 0.0);
+        set("speedVariation", 0.0);
+        const auto preview = [&] {
+            test.frame();
+            const auto *scene = test.editor.last_window_scene();
+            REQUIRE(scene != nullptr);
+            REQUIRE(scene->views.size() == 2);
+            CHECK(scene->views[1].particlePreview == nullptr);
+            return scene->views[0].particlePreview;
+        };
+        const auto initial = preview();
+        REQUIRE(initial != nullptr);
+        REQUIRE(initial->size() == 2);
+        const auto moved = preview();
+        REQUIRE(moved != nullptr);
+        REQUIRE(moved->size() == 2);
+        CHECK(moved->front().position.y > 0.0f);
+        set("speed", 0.0);
+        set("speedVariation", 0.75);
+        set("lifetimeVariation", 0.5);
+        set("startSize", 4.0);
+        const auto changed = preview();
+        REQUIRE(changed != nullptr);
+        REQUIRE(changed->size() == 2);
+        CHECK(changed->front().position.y > moved->front().position.y);
+        CHECK(changed->front().size > 3.0f);
+        CHECK(initial->front().position.y == 0.0f);
+        set("seed", 5);
+        const auto reseeded = preview();
+        REQUIRE(reseeded != nullptr);
+        REQUIRE(reseeded->size() == 2);
+        CHECK(reseeded->front().position.y == 0.0f);
+        set("burstCount", 5);
+        const auto burst = preview();
+        REQUIRE(burst != nullptr);
+        REQUIRE(burst->size() == 5);
+        CHECK(burst->front().position.y == 0.0f);
+        context.selection().set(guids_of(test.camera));
+        CHECK(preview() == nullptr);
+        context.selection().set(guids_of(spray));
+        const auto again = preview();
+        REQUIRE(again != nullptr);
+        CHECK(*again == *burst);
+        (void) test.editor.ok("play.start");
+        CHECK(preview() == nullptr);
     }
 
     TEST_CASE("regression - #435 the submitted Scene view follows an exposure edit on the very next frame") {

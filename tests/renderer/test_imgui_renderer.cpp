@@ -21,6 +21,7 @@
 
 #include "conjure/renderer/gpu_ids.h"
 #include "conjure/renderer/mesh_asset.h"
+#include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/renderer.h"
 #include "conjure/renderer/renderer_error.h"
 #include "conjure/renderer/texture_asset.h"
@@ -668,6 +669,91 @@ TEST_SUITE("renderer/imgui_renderer") {
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
         created.value().reset();
+    }
+
+    TEST_CASE("imgui_renderer - [gpu] half-transparent sprites and particles match in Scene and Game without sky") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        imgui_scope imgui = {};
+        backend_fixture fixture = make_device_fixture(true);
+        auto created = renderer_type::create(headless_desc(*fixture.device, *fixture.shaders));
+        CONJURE_REQUIRE_OK(created);
+        renderer_type &instance = *created.value();
+        render_scene scene = {};
+        const math::vec4 halfRed = math::vec4(1.0f, 0.0f, 0.0f, 0.5f);
+        SUBCASE("sprite") {
+            scene.sprites.emplace_back().colour = halfRed;
+        }
+        SUBCASE("particle") {
+            particle &spark = scene.particles.emplace_back();
+            spark.size = 1.0f;
+            spark.colour = halfRed;
+            spark.additive = false;
+        }
+        // Use both panels' real formats. Sample their centres, then present these through the editor's
+        // ImGui pass over black. Without the coverage flag the Scene centre takes a second factor of 0.5.
+        const math::uvec2 size = math::uvec2(64);
+        const render_target_id game = make_target(instance, size, true, rhi::texture_format::RGBA8_UNORM);
+        const render_target_id panel = make_target(instance, size);
+        render_view view = look_at_view(math::vec3(0.0f, 0.0f, 2.0f), math::vec3(0.0f), game);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        view.target = panel;
+        view.flags |= view_flags::KEEP_COVERAGE_ALPHA;
+        scene.views.push_back(view);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        auto gameImage = instance.read_back(game);
+        auto panelImage = instance.read_back(panel);
+        CONJURE_REQUIRE_OK(gameImage);
+        CONJURE_REQUIRE_OK(panelImage);
+        const core::rgba8 gamePixel = gameImage.value().pixel(32, 32);
+        const core::rgba8 panelPixel = panelImage.value().pixel(32, 32);
+        CHECK(gamePixel.a == 255);
+        CHECK(std::abs(static_cast<i32>(panelPixel.a) - 128) <= 1);
+        nvrhi::ITexture *gameTexture = add_sampled_texture(fixture, nvrhi::Format::RGBA8_UNORM);
+        nvrhi::ITexture *panelTexture = add_sampled_texture(fixture, nvrhi::Format::SRGBA8_UNORM);
+        gpu_texture_id gameId = {};
+        gameId.index = 1;
+        gameId.generation = 1;
+        gpu_texture_id panelId = gameId;
+        panelId.index = 2;
+        attach_backend(
+          fixture,
+          [=](gpu_texture_id id) { return id == gameId ? gameTexture : panelTexture; },
+          rhi::texture_format::RGBA8_UNORM
+        );
+        std::array<core::rgba8, 16> pixels = {};
+        fixture.frame.commandList->open();
+        pixels.fill(gamePixel);
+        fixture.frame.commandList->writeTexture(gameTexture, 0, 0, pixels.data(), 16);
+        pixels.fill(panelPixel);
+        fixture.frame.commandList->writeTexture(panelTexture, 0, 0, pixels.data(), 16);
+        fixture.frame.commandList->close();
+        nvrhi::ICommandList *list = fixture.frame.commandList.Get();
+        fixture.device->native_device()->executeCommandLists(&list, 1);
+
+        const u64 normal = fixture.backend->register_texture(gameId);
+        const u64 covered = fixture.backend->register_texture(panelId, true);
+        const u64 straight = fixture.backend->register_texture(panelId);
+        ImGui::NewFrame();
+        ImDrawList *draw = ImGui::GetBackgroundDrawList();
+        draw->AddImage(static_cast<ImTextureID>(normal), ImVec2(0, 0), ImVec2(16, 32));
+        draw->AddImage(static_cast<ImTextureID>(covered), ImVec2(16, 0), ImVec2(32, 32));
+        draw->AddImage(static_cast<ImTextureID>(straight), ImVec2(32, 0), ImVec2(48, 32));
+        draw->AddImage(
+          static_cast<ImTextureID>(covered), ImVec2(48, 0), ImVec2(64, 32),
+          ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 128)
+        );
+        ImGui::Render();
+        const std::vector<u8> reds = draw_and_read_red(
+          fixture, ImGui::GetDrawData(), {{8, 16}, {24, 16}, {40, 16}, {56, 16}}
+        );
+        REQUIRE(reds.size() == 4);
+        CHECK(std::abs(static_cast<i32>(reds[0]) - 188) <= 2);
+        CHECK(std::abs(static_cast<i32>(reds[1]) - reds[0]) <= 1);
+        CHECK(std::abs(static_cast<i32>(reds[2]) - 94) <= 2);
+        CHECK(std::abs(static_cast<i32>(reds[3]) - 94) <= 2);
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("regression - code sweep F400 [gpu] ImGui writes authored colours and sRGB textures to a UNORM target") {

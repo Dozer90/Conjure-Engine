@@ -106,6 +106,7 @@
     <Compile Include="Api/UI/UiInstances.cs" />
     <Compile Include="Api/UI/UiSubscription.cs" />
     <Compile Include="Api/SpriteAnimation.cs" />
+    <Compile Include="Api/Particles.cs" />
     <Compile Include="Interop/TypeForwards.cs" />
   </ItemGroup>
   <ItemGroup>

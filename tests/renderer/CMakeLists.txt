@@ -31,6 +31,7 @@ set(CONJURE_RENDERER_TEST_SOURCES
     test_camera.cpp
     test_cascade_builder.cpp
     test_components.cpp
+    test_particles.cpp
     test_culling.cpp
     test_debug_draw.cpp
     test_debug_font.cpp
