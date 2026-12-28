@@ -2057,7 +2057,7 @@ for length; its sections are numbered 3.16.1 to 3.16.15, so a reference reads th
 - **Tokens (3.16.2).** 3.15's roles plus five new optional roles (`prefabSoft`, `prefabLine`, `overlay`, `statusDim`,
   `frame`) with the mockup's values in the six original built-in themes (the nine added on 2026-12-09 author their
   own, 3.15) and derived values for user themes; derived hover, focus
-  and disabled states; fixed axis colours. Ten type roles: Inter for the UI, and Fira Code as the default for `MONO`,
+  and disabled states; fixed axis colours. Twelve type roles: Inter for the UI, and Fira Code as the default for `MONO`,
   `MONO_SMALL` and `LOG`, with JetBrains Mono selectable. All three fonts are pinned build-time downloads. Metrics and
   radii are the mockup's, scaled by `fonts.size / 13 × uiScale × content_scale()`.
 - **Code ligatures (3.16.2).** ImGui has no text shaping, so the kit reads the `calt` rules of the code font's `GSUB`
