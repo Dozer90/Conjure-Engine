@@ -21,12 +21,12 @@ of the Jolt 5.3 headers.
 | P2 | **Jolt jobs run on `core::jobs`.** `jolt_job_system : JPH::JobSystemWithBarrier` with `GetMaxConcurrency() = worker_count() + 1`, a fixed-size job pool, `QueueJob` -> `job_system::schedule`. With 0 workers every Jolt job executes inline inside `QueueJob`, exactly like Jolt's own `JobSystemSingleThreaded`. Amended 2026-12-22 (#298): `QueueJob` pushes to a fixed ring that the helper ranges of `parallel_for_slots` drain while the caller runs the step (3.6); the adapter no longer calls `job_system::schedule`. Amended 2026-12-23 (code sweep F418): the job pool is the adapter's own blocks of slots with a free list, and it grows inside a step (P15). `GetMaxConcurrency()` reports the smaller of `worker_count() + 1` and the world's limit: the most jobs of a kind whose `jolt_job_system::built_jobs()` for `collisionSteps` stay within `BUILT_JOBS_LIMIT` (1,024, half of Jolt's `cMaxPhysicsJobs`), because `PhysicsSystem::Update` holds every job it builds before the step runs until it returns. Up to 3 collision steps that limit is 32, the most Jolt uses; from 4 on a step is split into fewer jobs of a kind (4 steps: 31, 8: 15, 16: 7), with a WARN when the world is built on more threads than fit, and the result is the same bit for bit. The limit depends on the steps alone, so workers that start after the world was built are used. | One thread pool per process (ARCHITECTURE 3); headless tests and the engine share the same code path (C7). |
 | P3 | **Jolt memory goes through `core::memory`.** `JPH::Allocate/Reallocate/Free/AlignedAllocate/AlignedFree` are set to hooks that call `core::memory::tracked_allocate/tracked_free` with a 16-byte size header, so every Jolt allocation bumps `allocation_counters()` and is visible to `conjure::testing::allocation_scope` and `memory_guard`. | The allocation gates of `08_testing.md` 7.1 must see Jolt. `JPH_DISABLE_CUSTOM_ALLOCATOR` is never defined. |
 | P4 | **Process-wide Jolt state is reference counted.** `jolt_runtime::acquire()` installs the hooks, `JPH::Trace`, `JPH::AssertFailed`, creates `JPH::Factory::sInstance` and calls `JPH::RegisterTypes()` on the first call; `release()` runs `UnregisterTypes()` and deletes the factory on the last. Guarded by a mutex. | Several `physics_world`s may coexist (tests, editor). `new Factory()` is the one sanctioned `new`: `Factory` carries `JPH_OVERRIDE_NEW_DELETE`, so it still routes through P3. |
-| P5 | **Units and axes:** metres, kilograms, seconds, radians in code (inspector fields that are angles end in `Degrees`), right-handed, Y up (`10_core.md` 2.2 and Jolt agree). `math::quat` is constructed `(w, x, y, z)` but stored `x, y, z, w` (core defines `GLM_FORCE_QUAT_DATA_XYZW`, R58), the same storage as `JPH::Quat`; conversions live only in `jolt_conversions.h` and go through named components, never positional constructors. | One place to get conversions wrong. |
+| P5 | **Units and axes:** metres, kilograms, seconds, radians in code (an angle field holds radians and carries `field_unit::RADIANS`, so the Inspector shows degrees), right-handed, Y up (`10_core.md` 2.2 and Jolt agree). `math::quat` is constructed `(w, x, y, z)` but stored `x, y, z, w` (core defines `GLM_FORCE_QUAT_DATA_XYZW`, R58), the same storage as `JPH::Quat`; conversions live only in `jolt_conversions.h` and go through named components, never positional constructors. | One place to get conversions wrong. |
 | P6 | **The engine owns time.** `physics.step` reads `frame_info.fixedDeltaTime` and calls `PhysicsSystem::Update(fixedDeltaTime, settings.collisionSteps, &tempAllocator, &jobSystem)` once per fixed step. Physics never accumulates time and never interpolates; `scene.propagate_transforms` interpolates `interpolated_transform` (R3, `06_engine_loop.md` 3.2). | Fixed-step semantics stay in one module (D3 of 06). |
-| P7 | **Components are plain reflected structs; Jolt ids live only in the world.** `rigid_body`, the five colliders, `physics_material` and `character_controller` carry authored data plus mirrored runtime fields (velocities, ground state). The `entity <-> JPH::BodyID` map is a `body_record` table owned by `physics_world`. | Components serialise, copy into prefabs and archives, and hash (`world_hash`) without Jolt knowledge; a copied entity gets its own body because no handle is copied. |
-| P8 | **Bodies are created and destroyed by observers, applied at the next `push_transforms`.** `observe(ADDED)` on `rigid_body` / any collider / `character_controller` enqueues the entity in the world's pending list; `observe(REMOVED)` of the last body-defining component removes and destroys the body at once and synthesises EXIT events. A collider without `rigid_body` is an implicit `STATIC` body. Amended 2026-12-22 (code sweep F061, F058): an entity without a body waits or is parked. It waits in the pending list, tried every push, while the next push may build it (it is new, an asset its colliders name is loading, or a limit refused it). It is parked, and not tried, when its components cannot make a body as they are: a `rigid_body` without a collider, or colliders none of which makes a shape. What it failed with brings it back: a body component added or removed, a collider field or the motion type written with a new value, or the reload of an asset its colliders name. A live body whose rebuild finds nothing to build is destroyed and its entity parked (3.3). | Components added in one command-buffer flush arrive in arbitrary order with payloads applied after observers fire (`01_ecs.md` 3.4); deferring creation to the step start sees the complete, initialised entity. |
+| P7 | **Components are plain reflected structs; Jolt ids live only in the world.** `rigid_body`, the five colliders, `physics_material`, `joint`, `moving_platform`, and `character_controller` carry authored data plus mirrored runtime fields (velocities, ground state). The `entity <-> JPH::BodyID` map is a `body_record` table owned by `physics_world`. | Components serialise, copy into prefabs and archives, and hash (`world_hash`) without Jolt knowledge; a copied entity gets its own body because no handle is copied. |
+| P8 | **Bodies are created and destroyed by observers, applied at the next `push_transforms`.** `observe(ADDED)` on `rigid_body` / any collider / `character_controller` enqueues the entity in the world's pending list; `observe(REMOVED)` of the last body-defining component removes and destroys the body at once and synthesises EXIT events. A collider without `rigid_body` is an implicit `STATIC` body, unless a parent's body takes it (P24). Amended 2026-12-22 (code sweep F061, F058): an entity without a body waits or is parked. It waits in the pending list, tried every push, while the next push may build it (it is new, an asset its colliders name is loading, or a limit refused it). It is parked, and not tried, when its components cannot make a body as they are: a `rigid_body` without a collider, or colliders none of which makes a shape. What it failed with brings it back: a body component added or removed, a collider field or the motion type written with a new value, or the reload of an asset its colliders name. A live body whose rebuild finds nothing to build is destroyed and its entity parked (3.3). | Components added in one command-buffer flush arrive in arbitrary order with payloads applied after observers fire (`01_ecs.md` 3.4); deferring creation to the step start sees the complete, initialised entity. |
 | P9 | **Every body mutation from gameplay is a queued command**, recorded by `physics_world::add_force/add_impulse/set_linear_velocity/teleport/...` into a pre-reserved vector and applied in call order inside `push_transforms`, after pending creations. Reads come from the component mirrors. | Deterministic order independent of which system called; works for bodies that do not exist yet in this step; the step itself never sees half-applied state. |
-| P10 | **Layers: up to 32 named physics layers, a symmetric collision matrix, two Jolt broad-phase layers.** `JPH::ObjectLayer = (moving ? 32 : 0) + layerIndex` (64 object layers), broad phase `NON_MOVING` / `MOVING`; the pair table is `JPH::ObjectLayerPairFilterTable(64)`. Names and ignored pairs come from `project.json` `extensions.physics_layers`; a missing section yields one layer `default`. Query masks are `u32` bit sets over layer indices. | Static-static pairs are never tested, moving bodies broad-phase against everything; the data-driven tables Jolt ships are exactly a matrix. 32 layers fit a `u32` mask for scripts. |
+| P10 | **Layers: up to 32 named physics layers, a symmetric collision matrix, two Jolt broad-phase layers.** `JPH::ObjectLayer = (moving ? 32 : 0) + layerIndex` (64 object layers), broad phase `NON_MOVING` / `MOVING`; the pair table is `JPH::ObjectLayerPairFilterTable(64)`. Names and ignored pairs come from the project file's `extensions.physics_layers`; a missing section yields one layer `default`. Query masks are `u32` bit sets over layer indices. Amended 2026-12-27 (#456): a layer that goes leaves its slot `retired`, so the other indices keep their meaning (2.2), and `physics_world::replace_layers` changes the table of an attached world between two sessions. | Static-static pairs are never tested, moving bodies broad-phase against everything; the data-driven tables Jolt ships are exactly a matrix. 32 layers fit a `u32` mask for scripts. |
 | P11 | **Contacts: lock-free per-thread collection, one sorted span per step, exactly-once semantics.** The `JPH::ContactListener` appends raw records to the buffer of `job_system::thread_index()`; `physics.contact_events` merges, sorts by `(bodyIdA, bodyIdB)` (`BodyID::GetIndexAndSequenceNumber()`, A < B as Jolt guarantees), collapses sub-shape manifolds through a persistent pair table and emits `ENTER`/`STAY`/`EXIT` or `TRIGGER_ENTER`/`TRIGGER_EXIT`. The span is cleared at the next `PHYSICS_STEP` (R6). Amended 2026-12-22 (#298): the buffers are per participant slot, `job_system::current_parallel_slot()` inside the step's `parallel_for_slots` dispatch (3.6), not per `thread_index()`, which a thread outside the pool shares with the caller; with N workers the caller and the N helper ranges need N + 1 buffers, outside waiters included, and the global limit `maxContactEventsPerStep` is unchanged. Amended 2026-12-22 (code sweep F063, F416, F608): exactly once holds while a step stays within its budget. `maxContactEventsPerStep` limits the records and events of one step, and the pair table has `max(maxBodyPairs, maxContactEventsPerStep)` entries. A step over the budget keeps the records that rank first, ENTER and EXIT before STAY, so an ENTER or EXIT can come a step or more late but never out of order, and the table is repaired from Jolt after a step that dropped the start or end of a contact; a short budget can still leave whole contacts unreported (3.6). The pairs of destroyed bodies are ended in one pass at the next step or collect (3.3). | Jolt calls listeners from many threads with bodies locked; sorting restores a thread-count-independent order; the pair table makes ENTER/EXIT exact even when a body is destroyed between steps. |
 | P12 | **Queries return entities and are allocation-free.** `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast` run on `JPH::NarrowPhaseQuery` with embedded (stack) shapes and caller-provided output spans; a `query_filter` carries a layer mask, trigger inclusion and an ignored entity. Allowed from any thread while no step is running. | Scripts, the editor and AI commands need cheap queries; Jolt's locking narrow-phase query is thread-safe outside `Update`. |
 | P13 | **Character controller = `JPH::CharacterVirtual` with an inner body.** Updated sequentially on the main thread inside `physics.step` before `PhysicsSystem::Update` with `ExtendedUpdate` (stick to floor, walk stairs); the inner body (`mInnerBodyShape`) gives it a `BodyID`, so raycasts, triggers and `body_record` treat it like any other body. | Virtual characters have the best stepping behaviour; the inner body avoids a second entity mapping. |
@@ -36,8 +36,12 @@ of the Jolt 5.3 headers.
 | P17 | **Debug drawing is a sink interface.** `physics_debug_draw { line, triangle, text }` is implemented by the engine over `renderer` debug draw; `physics_world::debug_draw(sink, flags)` wraps the sink in a `JPH::DebugRendererSimple` (compiled only when `JPH_DEBUG_RENDERER`, i.e. not in Distribution). | Physics stays renderer-agnostic; tests use a counting sink. |
 | P18 | **A body command is refused at the call when the kind of body is known and cannot take it** (code sweep F413). `physics_error::WRONG_BODY_KIND` when the entity has a body and the command does not apply: forces, impulses and torques on anything but a `DYNAMIC` body; velocities on a static body; `move_kinematic` on anything but a `KINEMATIC` body without `KINEMATIC_MOVES_WITH_TRANSFORM`; every one of these on a character. `teleport` applies to every kind; `wake` and `sleep` succeed on every kind and do nothing on a static body (never awake: `is_sleeping` is true for it) and on a character (never asleep); `character_move` keeps `NOT_A_CHARACTER`. The kind is read from the entity's components (`character_controller`, else `rigid_body::motionType` and flags, else colliders alone = static), never from the row; a system that sends body commands therefore declares `rigid_body` and `character_controller` as reads (or is `EXCLUSIVE`). An entity still pending at the call has no kind: its command is queued and the push that creates the body drops it, counted in `droppedCommands`, when the new body cannot take it (a command whose entity still has no body at the second push after the call is dropped and counted as before); the same late drop meets a command whose target changed kind between the call and the push. One table (`command_applies`, `physics_world_internal.h`) decides the refusal and the late drop. | A command that returned success and then vanished hid the caller's mistake; `CONJURE_TRY` users and C# (`INVALID_ARGUMENT`, `ArgumentException`) now see it at once. The push applies component changes (a motion type written this frame, a `rigid_body` added to or removed from colliders) before the commands, so the row of the last push would refuse a force sent in the frame that makes a body dynamic. |
 | P19 | **Rotations are compared per quaternion component** (code sweep F213). `math::same_rotation(a, b, epsilon)` aligns the sign and then is `nearly_equal`; physics passes it `TELEPORT_EPSILON` (1e-4) for teleport detection and the default 1e-6 for a collider's identity placement. A rotation written into `local_transform` is a teleport above 2e-4 to 4e-4 rad (0.011 to 0.023 degrees, depending on the axis); a lone collider keeps a rotation above 2e-6 to 4e-6 rad (below that it is used as the body's shape without a compound). | The former test, `|dot| >= 1 - epsilon`, was a cosine tolerance: 1e-4 hid turns below 1.6 degrees from the push, which the next pull then overwrote, and 1e-6 dropped collider rotations below 0.16 degrees. The round trip of a pulled rotation (bit-exact for root rows, a few 1e-7 for parented ones) stays far below the new threshold. |
-| P20 | **The engine carries a grounded character with its ground; `character_controller::velocity` is the character's own** (code sweep F421, option A). A step that starts with the character `ON_GROUND` refreshes the ground velocity (`CharacterVirtual::UpdateGroundVelocity`, as Jolt's `CharacterVirtualTest` does) and adds its horizontal part to the velocity it gives Jolt; the pull subtracts the same vector before it writes `velocity`, so nothing compounds and the field, `character_move` and the C# `CharacterController.Velocity` mean "without what the ground adds": relative to the ground while grounded. The vector is kept in the row (`carriedVelocity`) while the character is `IN_AIR`, so **a jump off a moving platform keeps the platform's speed** until the character touches ground again: `ON_GROUND` it takes that ground's velocity (zero on static ground), and a step that starts `ON_STEEP_GROUND` or `NOT_SUPPORTED` clears the vector (ground that does not carry the character must not push it along a slope, and where `CancelVelocityTowardsSteepSlopes` cancels the push the pull would still subtract it). A teleport to a new position (the command, or a position written into `local_transform`, which is also how a character parented to a moving entity follows its parent) clears the vector, and the step after it adds no horizontal ground velocity; a rotation alone written into `local_transform`, which is how gameplay turns a character, is applied with `SetRotation` and leaves the carrying alone. Only the horizontal part is carried; the vertical rule (`APPLY_GRAVITY`: follow the ground unless the script jumps) is unchanged except that it reads the refreshed ground velocity, and rotating ground moves the character without turning it. Limits of the vertical rule, which is not part of the carrying: the step after a teleport still reads the ground state and the ground's vertical velocity of the place the character left, so a character teleported off a rising lift keeps the lift's vertical velocity, and one parented to a rising platform under its feet gets that velocity on top of its parent's motion (it hops; a parent that moves sideways or sinks moves it once); a grounded character whose ground sinks faster than 0.1 m/s is by the rule's own test jumping, so it is followed by `STICK_TO_FLOOR` one step behind, not by the rule. The render scale of a character follows the entity's scale at every push that sees its transform change (the capsule itself is never scaled). | A platform slid away under a character that stood on it, and no script could repair that: the velocity of a `KINEMATIC_MOVES_WITH_TRANSFORM` platform is never pulled into a component. Adding the ground velocity without taking it out again would compound, because the pull writes the velocity back and the next step reads it. Keeping the vector in the air is what the jump test settled: dropping it at take-off makes a character fall behind the platform it jumped from (2 m/s for a second is two metres). Skipping the step after a teleport keeps a character from being moved twice when it is parented to the platform under its feet, and keeps one teleported off a platform from drifting with it: the ground state it has until its next update still describes the place it left. |
-| P21 | **A static trigger is an active kinematic sensor in Jolt; solid contacts keep their `EXIT` at sleep** (code sweep F408, option C plus the documentation of A). A body with `motion == STATIC` whose colliders are all triggers is created with `EMotionType::Kinematic`, `mIsSensor`, zero velocities, and is added active whatever `START_ASLEEP` says; it stays in the static object layer (`object_layer(layer, STATIC)`) and does not get `mCollideKinematicVsNonDynamic`. Jolt documents that an active kinematic sensor also detects sleeping bodies and never falls asleep (`Body::SetIsSensor`, its test `TestDynamicSleepingVsKinematicSensor`), so a body that falls asleep inside the trigger stays inside, and one that is asleep when the trigger meets it is reported. The static layer keeps it from static bodies and from other static triggers (3.2 never enables a static-static pair). Everything else about it stays static to the engine: `row.motion`, commands (P18), `is_sleeping` (true), `active_body_count()` (not counted), queries with `includeStatic` off, no pull, no `interpolated_transform`. `sync_jolt_motion(row)` is the one place that maps `(motion, isTrigger)` to Jolt's motion type, sensor flag and `mCollideKinematicVsNonDynamic` after creation, so a trigger whose motion type changes meets static geometry as its new kind does (a static trigger turned kinematic enters the static bodies it overlaps). Kinematic and dynamic triggers are otherwise unchanged: awake they are active sensors already. Solid pairs still report `EXIT` when their last awake body falls asleep and `ENTER` at wake. | `TRIGGER_EXIT` for a crate still standing on a pressure plate is a gameplay trap, and the former justification ("Unity behaves the same") was wrong: Unity sends neither `OnTriggerExit` nor `OnCollisionExit` at sleep. Suppressing the exits of solid pairs (option B) needs a sweep at wake for pairs that were not re-added and was left out. Cost: every static trigger is an active body in every step, and every body inside one keeps its body pair and its cached manifold while it sleeps (they count against `maxBodyPairs` and `maxContactConstraints`) and its entry in the pair table (`maxContactEventsPerStep` entries, as for every pair in contact). Jolt also reports such a pair as persisted in every step; the listener does not record persisted contacts of sensor pairs (3.6), which nothing reads, so a full trigger volume does not use up the step's raw-contact budget; `physics.step_10k_sleeping_1k_triggers` (`tests/benchmarks/bench_physics.cpp`, `08_testing.md` 7.1) measures the step. |
+| P20 | **The engine carries a grounded character with its ground; `character_controller::velocity` is the character's own** (code sweep F421, option A). A step that starts with the character `ON_GROUND` refreshes the ground velocity (`CharacterVirtual::UpdateGroundVelocity`, as Jolt's `CharacterVirtualTest` does) and adds its horizontal part to the velocity it gives Jolt; the pull subtracts the same vector before it writes `velocity`, so nothing compounds and the field, `character_move` and the C# `CharacterController.Velocity` mean "without what the ground adds": relative to the ground while grounded. The vector is kept in the row (`carriedVelocity`) while the character is `IN_AIR`, so **a jump off a moving platform keeps the platform's speed** until the character touches ground again: `ON_GROUND` it takes that ground's velocity (zero on static ground), and a step that starts `ON_STEEP_GROUND` or `NOT_SUPPORTED` clears the vector (ground that does not carry the character must not push it along a slope, and where `CancelVelocityTowardsSteepSlopes` cancels the push the pull would still subtract it). A teleport to a new position (the command, or a position written into `local_transform`, which is also how a character parented to a moving entity follows its parent) clears the vector, and the step after it adds no horizontal ground velocity; a rotation alone written into `local_transform`, which is how gameplay turns a character, is applied with `SetRotation` and leaves the carrying alone. Only the horizontal part is carried; the vertical rule (`APPLY_GRAVITY`: follow the ground unless the script jumps) is unchanged except that it reads the refreshed ground velocity, and rotating ground moves the character without turning it. Amended 2026-12-27 (#478): two settings change this. Without `rideMovingGround` the character stands still while the ground moves away under it: `carriedVelocity` stays zero and the vertical rule takes the ground as still. `whenLeavingAPlatform` picks what a jump or a step off the edge keeps; `KEEP_SIDEWAYS_SPEED`, the default, is the rule of this row (3.5). Limits of the vertical rule, which is not part of the carrying: the step after a teleport still reads the ground state and the ground's vertical velocity of the place the character left, so a character teleported off a rising lift keeps the lift's vertical velocity, and one parented to a rising platform under its feet gets that velocity on top of its parent's motion (it hops; a parent that moves sideways or sinks moves it once); a grounded character whose ground sinks faster than 0.1 m/s is by the rule's own test jumping, so it is followed by `STICK_TO_FLOOR` one step behind, not by the rule. The render scale of a character follows the entity's scale at every push that sees its transform change (the capsule itself is never scaled). | A platform slid away under a character that stood on it, and no script could repair that: the velocity of a `KINEMATIC_MOVES_WITH_TRANSFORM` platform is never pulled into a component. Adding the ground velocity without taking it out again would compound, because the pull writes the velocity back and the next step reads it. Keeping the vector in the air is what the jump test settled: dropping it at take-off makes a character fall behind the platform it jumped from (2 m/s for a second is two metres). Skipping the step after a teleport keeps a character from being moved twice when it is parented to the platform under its feet, and keeps one teleported off a platform from drifting with it: the ground state it has until its next update still describes the place it left. |
+| P21 | **A static trigger is an active kinematic sensor in Jolt; solid contacts keep their `EXIT` at sleep** (code sweep F408, option C plus the documentation of A). A body with `motion == STATIC` whose colliders are all triggers is created with `EMotionType::Kinematic`, `mIsSensor`, zero velocities, and is added active whatever `START_ASLEEP` says; it stays in the static object layer (`object_layer(layer, STATIC)`) and does not get `mCollideKinematicVsNonDynamic`. Jolt documents that an active kinematic sensor also detects sleeping bodies and never falls asleep (`Body::SetIsSensor`, its test `TestDynamicSleepingVsKinematicSensor`), so a body that falls asleep inside the trigger stays inside, and one that is asleep when the trigger meets it is reported. The static layer keeps it from static bodies and from other static triggers (3.2 never enables a static-static pair). Everything else about it stays static to the engine: `row.motion`, commands (P18), `is_sleeping` (true), `active_body_count()` (not counted), queries with `includeStatic` off, no pull, no `interpolated_transform`. `sync_jolt_motion(row)` is the one place that maps `(motion, isTrigger)` to Jolt's motion type, sensor flag and `mCollideKinematicVsNonDynamic` after creation, so a trigger whose motion type changes meets static geometry as its new kind does (a static trigger turned kinematic enters the static bodies it overlaps). Kinematic and dynamic triggers are otherwise unchanged: awake they are active sensors already. Solid pairs still report `EXIT` when their last awake body falls asleep and `ENTER` at wake. | `TRIGGER_EXIT` for a crate still standing on a pressure plate is a gameplay trap, and the former justification ("Unity behaves the same") was wrong: Unity sends neither `OnTriggerExit` nor `OnCollisionExit` at sleep. Suppressing the exits of solid pairs (option B) needs a sweep at wake for pairs that were not re-added and was left out. Cost: every static trigger is an active body in every step, and every body inside one keeps its body pair and its cached manifold while it sleeps (they count against `maxBodyPairs` and `maxContactConstraints`) and its entry in the pair table (as for every pair in contact). Jolt also reports such a pair as persisted in every step; the listener does not record persisted contacts of sensor pairs (3.6), which nothing reads, so a full trigger volume does not use up the step's raw-contact budget; `physics.step_10k_sleeping_1k_triggers` (`tests/benchmarks/bench_physics.cpp`, `08_testing.md` 7.1) measures the step. |
+| P22 | **A joint is a component on the object it holds** (#447, 2026-12-26). `joint` connects the body of its entity, or of the parent's (`joint_body::PARENT`), to the world or to a second entity (`other`) as a `HINGE`, `SLIDER`, `FIXED`, or `DISTANCE` joint; one per entity, so a second joint sits on a child. `push_joints` makes the Jolt constraint at the end of the push from the poses of that moment and keeps that frame as the neutral position. It waits, with one WARN, while the settings are invalid or an end has no solid body, and `toWorld = false` with an empty `other` waits too: a lost partner never turns into the world. Connected bodies ignore each other unless `collideConnected`. | Authored data only, like every component (P7): a joint copies, saves, and switches off with its object. Welding a door to the world because its frame was deleted would hide the mistake. |
+| P23 | **Moving Platform gives its loads the change of its velocity, and nothing else** (#478, 2026-12-27). `moving_platform` on a kinematic or dynamic body or on a character gives every solid dynamic body that stands on it, directly or on another load, one impulse per step: its mass times the change of the platform's velocity at the contact since the last step. A dynamic platform takes the opposite impulse. No pose is written, and a load that slides, is thrown, or is pushed off goes its own way. Without the component friction alone moves a load. | A crate on a fast lift or ferry slides off by friction alone, and no fixed rule may hold a simulated body in place. An impulse keeps mass, friction, and momentum in charge, and a component is a choice the game makes per platform. |
+| P24 | **Solid colliders of children join the body of the nearest parent** (#448, 2026-12-27). A collider on an entity without a `rigid_body` or `character_controller` of its own becomes part of the nearest entity above it with a `rigid_body`, which supplies mass, layer, and surface; a character on the way up ends the search. A trigger on a child stays a sensor of its own and never reports its owner. Queries name both: `entity` is the body's owner, `part` the object of the collider that was hit; contact events name the owner. | A table with four legs is one body. Before, each leg was an implicit static body, and the table hung on them. |
+| P25 | **A rotation is used as a direction, never rewritten** (#482, 2026-12-27). Physics takes a rotation that `JPH::Quat::IsNormalized` accepts as it is, uses the nearest unit rotation for any other finite value, and leaves the numbers in the component as they were typed until the simulation turns the body. All zeros and non-finite values have no direction: `INVALID_ROTATION`, one WARN until it is repaired, and the body waits, or stays where the simulation has it, until the value is repaired. | A scene file holds rounded rotations (`0.707`), which Jolt refuses with an assert. Rewriting them would mark scenes as changed on load. |
 
 Rejected: a body handle component (copies alias, archives leak ids); synchronous body creation inside observers (P8);
 an ECS event queue for contacts (R6); `JPH::Character` for v1 (stepping quality); double precision Jolt; a third
@@ -75,25 +79,29 @@ namespace conjure::physics {
         u32 numVelocitySteps = 10;
         u32 numPositionSteps = 2;
         f32 speculativeContactDistance = 0.02f;
+        f32 penetrationSlop = 0.005f;           // how deep resting bodies may sink in; Jolt's own default is 0.02 m
         bool estimateContactImpulses = true;    // JPH::EstimateCollisionResponse on ENTER events
         physics_layer_table layers = {};        // section 2.2; default: one layer "default"
 
         [[nodiscard]] core::result<void> validate() const;          // ranges below; INVALID_SETTINGS
         [[nodiscard]] static core::result<physics_settings> from_json(
-          const core::json::value &physicsSection,                 // project.json "physics"
+          const core::json::value &physicsSection,                 // project file, "physics"
           const core::json::value &layersSection                   // "extensions.physics_layers"; may be missing
         );
     };
 }
 ```
 
-`validate()` rejects: `maxBodies == 0` or `> 1 << 23` (Jolt body index limit), `collisionSteps == 0`,
-`tempAllocatorBytes < 1 MiB`, `maxJobs < 64`, `maxContactEventsPerStep == 0`, `numVelocitySteps == 0`,
-`numPositionSteps == 0`, `timeBeforeSleepSeconds < 0`, and whatever `layers.validate()` rejects. The world lowers a
+`validate()` rejects: `maxBodies == 0` or `> 1 << 23` (Jolt body index limit), a `maxBodyPairs` or
+`maxContactConstraints` outside `4 .. 1 << 24` (Jolt's caches assert below four entries), `tempAllocatorBytes < 1 MiB`,
+`maxJobs < 64`, a zero `collisionSteps`, `maxBarriers`, `maxContactEventsPerStep`, `maxQueuedCommands`, `maxCharacters`,
+`numVelocitySteps`, or `numPositionSteps`, a negative `timeBeforeSleepSeconds`, `pointVelocitySleepThreshold`,
+`speculativeContactDistance`, or `penetrationSlop`, a `gravity` that is not finite or longer than 1,000 m/s^2
+(`MAX_GRAVITY_MAGNITUDE`), and whatever `layers.validate()` rejects. The world lowers a
 `maxJobs` above 2,048 and a `collisionSteps` above 53, which builds more than the 1,024 jobs the world allows one update
 (P2) even with one job of a kind, each with a WARN instead of refusing the settings (P2, P15; amended 2026-12-23). The
 engine's `engine::physics_config {enabled, gravity, maxBodies}` (`06_engine_loop.md` 2.3) stays the small
-engine-side struct; `physics_subsystem` calls `physics::physics_settings::from_json` on the raw `project.json`
+engine-side struct; `physics_subsystem` calls `physics::physics_settings::from_json` on the raw project file
 sections so every field above is authorable without the engine knowing it (section 8).
 
 ### 2.2 Layers (`physics_layers.h`)
@@ -127,7 +135,7 @@ class physics_layer_table {        // value type; small_vector<string_id, 8> mNa
 };
 ```
 
-`project.json` section (snake_case keys; everything collides unless listed in `ignore`):
+The project file gives the layer settings in snake_case. All layers collide unless listed in `ignore`.
 
 ```json
 "extensions": { "physics_layers": {
@@ -138,8 +146,17 @@ class physics_layer_table {        // value type; small_vector<string_id, 8> mNa
 
 `from_json` errors: `names` missing or empty -> `LAYER_CONFIG_INVALID`; more than 32 -> `LAYER_LIMIT_REACHED`;
 duplicate -> `DUPLICATE_LAYER`; unknown name in `ignore` -> `UNKNOWN_LAYER`. Layer indices are positions in `names`
-(renaming keeps `rigid_body.layer` valid, reordering is a content change). The table is immutable once a
-`physics_world` is constructed from it.
+(renaming keeps `rigid_body.layer` valid, reordering is a content change). So that removing one does not shift the rest,
+a removed layer stays in `names` and its slot goes into an optional third key, `"retired": [2]` (from 1 to the last
+name; amended 2026-12-27, #456): `name()` is null for it, `find()` skips it, `count()` includes it, and its pairs stay
+in the file. A body on a retired slot is put on layer 0 (3.2).
+
+A world keeps its table while the game runs. `replace_layers(table, fixedDeltaTime)` changes it between two sessions
+(the editor calls it before Play): `NOT_ATTACHED`, `WRONG_THREAD`, or `STEP_IN_PROGRESS`, or what `validate()` finds.
+Jolt keeps references to its filters, so a table that differs in which slots exist or collide makes a new
+`PhysicsSystem` with new bodies behind the same `physics_world`, pushes once, and wakes the dynamic bodies whose layer
+collides differently now; queued commands and old contacts are dropped. A table with only other names is taken over
+without that.
 
 ### 2.3 Components (`components.h`, `character_controller.h`)
 
@@ -200,6 +217,25 @@ struct convex_collider {
 };
 struct mesh_collider { assets::asset_ref<collision_mesh_asset> mesh = {}; bool isTrigger = false; };   // not DYNAMIC
 struct physics_material { f32 friction = 0.5f; f32 restitution = 0.0f; };   // optional; combined sqrt(f1 f2) / max
+
+enum class joint_kind : u8 { HINGE, SLIDER, FIXED, DISTANCE };
+enum class joint_drive : u8 { OFF, SPRING, SPEED };                // hinges and sliders
+enum class joint_body : u8 { SELF, PARENT };                       // whose body carries the pivot
+struct joint {                                                     // P22; the fields a kind does not use are ignored
+    ecs::entity other = ecs::NULL_ENTITY; joint_body body = joint_body::SELF;
+    bool toWorld = true; bool collideConnected = false; joint_kind kind = joint_kind::HINGE;
+    math::vec3 anchor = ZERO; math::vec3 axis = math::vec3(0.0f, 1.0f, 0.0f);        // in the space of that body
+    bool limits = false; joint_drive drive = joint_drive::OFF;
+    bool spring = false;                                                             // makes a DISTANCE rod elastic
+    f32 minimumAngle = -1.57079633f; f32 maximumAngle = 1.57079633f;                 // HINGE, radians
+    f32 minimumTravel = 0.0f; f32 maximumTravel = 1.0f;                              // SLIDER, metres
+    f32 angularSpeed = 0.0f; f32 speed = 0.0f;                                       // SPEED: radians/s, metres/s
+    f32 frequency = 2.0f; f32 damping = 0.8f;                                        // SPRING and spring
+    f32 maxForce = 0.0f;                                                             // N or N m; 0 = no limit
+    f32 minimumLength = 0.0f; f32 maximumLength = 1.0f;                              // DISTANCE, metres
+    math::vec3 otherAnchor = ZERO; math::vec3 worldOffset = math::vec3(0.0f, 1.0f, 0.0f);   // DISTANCE: the far end
+};
+struct moving_platform { u8 reserved = 0; };                       // P23; no settings, but a switch needs a byte
 ```
 
 Rules enforced at body (re)build (3.3): several colliders form a compound shape; all must agree on `isTrigger`
@@ -212,7 +248,8 @@ trigger is a kinematic sensor to Jolt, kept active in the static object layer (P
 bodies and characters, awake or asleep, and neither static geometry nor another static trigger. A kinematic trigger also
 detects static geometry (`mCollideKinematicVsNonDynamic`). A kinematic or dynamic trigger detects sleeping bodies while
 it is active itself, which it stays once it is (a sensor never falls asleep on its own); created with `START_ASLEEP` or
-put to sleep it detects active bodies only.
+put to sleep it detects active bodies only. The solid colliders of a child without a body of its own join the parent's
+compound, while its triggers stay a sensor of their own (P24, 3.3), so a child may have both.
 
 ```cpp
 enum class ground_state : u8 { ON_GROUND, ON_STEEP_GROUND, NOT_SUPPORTED, IN_AIR };   // CharacterBase::EGroundState
@@ -226,6 +263,8 @@ enum class character_flags : u8 {
 };
 CONJURE_ENUM_FLAGS(character_flags);
 
+enum class platform_leave : u8 { KEEP_SIDEWAYS_SPEED, KEEP_ALL_SPEED, KEEP_ALL_BUT_DOWNWARD_SPEED, DROP_SPEED };
+
 struct character_controller {                         // "conjure.physics.character_controller"
     f32 radius = 0.3f;
     f32 height = 1.8f;                                // total capsule height, feet at the entity origin
@@ -237,6 +276,8 @@ struct character_controller {                         // "conjure.physics.charac
     u8 layer = 0;
     character_flags flags = character_flags::STICK_TO_FLOOR | character_flags::WALK_STAIRS
       | character_flags::APPLY_GRAVITY | character_flags::WALK_UNDER_OBJECTS;
+    bool rideMovingGround = true;                     // off: the ground moves away under it (P20)
+    platform_leave whenLeavingAPlatform = platform_leave::KEEP_SIDEWAYS_SPEED;   // P20, 3.5
     math::vec3 velocity = math::vec3(0.0f);           // input: desired velocity for the step; output: achieved velocity;
                                                       // the character's own, without what its ground adds (P20)
     ground_state ground = ground_state::IN_AIR;       // [runtime]
@@ -283,13 +324,16 @@ struct query_filter {
     physics_layer_mask layers = physics_layer_mask::all();
     bool includeTriggers = false;
     bool includeStatic = true;
-    ecs::entity ignore = ecs::NULL_ENTITY;            // typically the caster
+    ecs::entity ignore = ecs::NULL_ENTITY;            // typically the caster: its whole body, or, for a child
+                                                      // that joined a body (P24), its colliders alone
 };
-struct raycast_hit {                 // all fields value-initialised in the header
+struct raycast_hit {                 // all fields value-initialised in the header; part: the collider's object (P24)
     ecs::entity entity; math::vec3 point; math::vec3 normal; f32 distance; f32 fraction; u8 layer; bool isTrigger;
+    ecs::entity part;
 };
 struct shape_cast_hit {
     ecs::entity entity; math::vec3 point; math::vec3 normal; f32 distance; f32 fraction; f32 penetrationDepth; u8 layer;
+    bool isTrigger; ecs::entity part;
 };
 
 struct sphere_shape_desc { f32 radius = 0.5f; };
@@ -322,6 +366,7 @@ struct body_record {                 // indexed by JPH::BodyID::GetIndex(); grow
     bool skipGroundCarry = false;                // CHARACTER rows: moved by a teleport since the last step (P20)
     math::vec3 stepVelocity = math::vec3(0.0f);  // queued move, then achieved horizontal velocity for friction (3.5)
     math::vec3 carriedVelocity = math::vec3(0.0f);   // CHARACTER rows: the ground velocity step adds and pull removes (P20)
+    JPH::BodyID carrier = {};                        // CHARACTER rows: the body carriedVelocity came from
     JPH::Ref<JPH::CharacterVirtual> character;   // CHARACTER rows only
 };
 ```
@@ -332,9 +377,11 @@ Other private state of `physics_world`: `std::vector<body_record> mRecords`; `co
 the workers (amended 2026-12-22), and the merged `mRawMerged`); `flat_hash_map<u64, contact_pair_state> mActivePairs`
 (`{u16 subShapePairs; bool trigger;}`); `std::vector<contact_event> mEvents`; radix-sort scratch; the Jolt objects
 (`PhysicsSystem`, `TempAllocatorImpl`, `jolt_job_system`, `BroadPhaseLayerInterfaceTable(64, 2)`,
-`ObjectVsBroadPhaseLayerFilterTable`, `ObjectLayerPairFilterTable(64)`, contact and activation listeners); `ecs::world
-*mWorld` + observer ids; `physics_stats mStats`; `std::atomic<bool> mStepping`; `std::thread::id mOwnerThread`. Every
-container is reserved from `physics_settings` at construction (P15).
+`ObjectVsBroadPhaseLayerFilterTable`, `ObjectLayerPairFilterTable(64)`, contact and activation listeners); the compounds
+of bodies with child colliders by owner, the joints and the platforms by the full id of their holder (P22 to P24);
+`ecs::world *mWorld` + observer ids; `physics_stats mStats`; `std::atomic<bool> mStepping`; `std::thread::id
+mOwnerThread`. Every container is reserved from `physics_settings` at construction (P15), except the records of
+child colliders, joints, platforms, and parked or switched-off objects, which grow with the scene.
 
 ```cpp
 struct physics_stats {
@@ -360,7 +407,10 @@ collision geometry when its `.meta` names this importer (`asset_database::set_im
 `asset.reimport` with `importer`). Both importers once claimed the glTF extensions and the one registered first,
 this one, took every model (code sweep F137); `importer_registry` now warns when an extension is claimed twice. The Jolt shape
 is built at load time on the asset job, not cooked: `JPH::MeshShape` binary state is version-bound and a 100k triangle
-build is ~20 ms, inside the async budget of `05_assets.md`.
+build is ~20 ms, inside the async budget of `05_assets.md`. Jolt drops a triangle whose area in mesh units is too small,
+before any scale. When that costs a mesh triangles, the build is tried again with the mesh enlarged by a power of two,
+and kept at its own size through a `ScaledShape` if more survive; `retained_triangle_count()` tells an importer how many
+do (amended 2026-12-27, #451). A render model can bring this asset too (`02_renderer.md`, Model collision).
 
 ---
 
@@ -387,7 +437,8 @@ physics_world::physics_world(settings, jobs)
   physicsSystem->SetGravity; SetPhysicsSettings (deterministic, sleeping, steps, speculative distance)
   SetContactListener(&mContactListener); SetBodyActivationListener(&mActivationListener)
   reserve every container of 2.6 (P15)
-physics_world::attach(ecs::world &)   observers: rigid_body / colliders / character_controller ADDED + REMOVED
+physics_world::attach(ecs::world &)   observers: the ten physics components, scene::parent, scene::local_transform and
+                                      the off tags scene::disabled / scene::inactive, ADDED + REMOVED
 physics_world::detach()               unobserve; destroy every body (scene unload reaches this through REMOVED anyway)
 ~physics_world                        detach if attached; Jolt system, allocator, job system; jolt_runtime::release()
 ```
@@ -400,7 +451,8 @@ physics_world::detach()               unobserve; destroy every body (scene unloa
 `0..31 -> NON_MOVING(0)`, `32..63 -> MOVING(1)`. `ObjectLayerPairFilterTable(64)`: for every `(a, b)` with
 `layers.collides(a, b)` enable `(a+32, b)`, `(a, b+32)`, `(a+32, b+32)`; static-static stays disabled.
 `ObjectVsBroadPhaseLayerFilterTable(broadPhaseInterface, 2, pairFilter, 64)` derives the rest. `layer >= layers.count()`
--> layer 0 + one WARN per entity (`UNKNOWN_LAYER`). Query masks become `layer_mask_object_filter : JPH::ObjectLayerFilter`
+or a retired slot (2.2) -> layer 0 + a WARN (`UNKNOWN_LAYER`). Query masks become
+`layer_mask_object_filter : JPH::ObjectLayerFilter`
 (`ShouldCollide = mask.includes(objectLayer % 32) && (includeStatic || objectLayer >= 32)`) plus a
 `JPH::BroadPhaseLayerFilter` dropping `NON_MOVING` when `!includeStatic`. A static trigger takes
 `object_layer(layer, STATIC)` like every static body although Jolt holds it as a kinematic body (P21): the disabled
@@ -439,7 +491,10 @@ Observer callbacks (owner thread, inside the structural call; they touch physics
 deferred add / remove of `scene::interpolated_transform` described in step 6 and `destroy_body`, R47):
 
 - `ADDED` of `rigid_body`, any collider or `character_controller`: `mark_pending_create(entity)`, or
-  `mark_rebuild(entity, SHAPE | PROPERTIES)` when a row already exists.
+  `mark_rebuild(entity, SHAPE | PROPERTIES)` when a row already exists. A collider on an entity with a parent
+  queues that child for `resolve_children` (3.4), and so does a body component, a `scene::parent` or a
+  `scene::local_transform` that comes or goes on its way up. `joint` and `moving_platform` add or remove a record in
+  their own list; removing a joint, or either of its bodies, takes the constraint down at once.
 - `REMOVED` of a collider: `mark_rebuild(SHAPE)`, or `destroy_body(row)` when no body-defining component remains
   (`world.mask_of(entity)` minus the removed id). `REMOVED` of `rigid_body`: colliders remain -> rebuild as implicit
   STATIC, else destroy. `REMOVED` of `character_controller`: destroy the character and its inner body. Entity
@@ -579,10 +634,33 @@ while another collider's asset still loads. Changing the type back brings the bo
 F058): it runs before the `rigid_body` diff of 3.4, so a whole copy would hide a velocity or motion type written in the
 same frame as a collider or material edit.
 
+**Colliders on child objects** (P24, #448; `physics_world_parts.cpp`). `plan_child_colliders` walks at most 64 parents
+up from an entity that has colliders but no `rigid_body` or `character_controller` that is on. The nearest parent with
+a `rigid_body` that is on is the owner; a character on the way ends the search, and without an owner the entity is an
+implicit static body. The local transforms on the way, with the owner's world scale, give the piece its
+place and size in the owner's frame. Sheared axes or a zero scale give the piece its own size with
+`INVALID_SHAPE_SCALE`; a rotation without a direction leaves it out (P25). `assemble` builds one `StaticCompoundShape`
+per owner with one entry per object, the owner's own colliders first, so an entry's user data names the object a query
+hit. The owner supplies mass, layer, and surface: a child's different `physics_material` gets one WARN and is not used,
+and a `mesh_collider` piece is left out while the owner is DYNAMIC. Triggers on a child make a sensor body of their
+own, and a collision group keeps it from the owner. A body whose own colliders are all triggers takes no solid child:
+the child stays separate, with one WARN (`TRIGGER_PARENT`). A piece that is removed or switched off is out of
+every query at once. The next push, or the next step if it comes first, rebuilds the compound without it and wakes what
+rested on it.
+
+**Rotations** (P25, #482). Every rotation that reaches a body or a shape goes through `checked_rotation`: a value that
+Jolt calls normalised passes unchanged, any other finite one with a squared length above 1e-12 becomes the nearest
+unit rotation, and the rest has no direction. Each local rotation on the way to the root is checked before it is
+composed, and `collider_rotation` / `collider_pose` give the editor's overlay the same result. The component keeps
+what was typed: a pull that finds the pose unchanged does not write it. An entity whose pose has no direction gets no
+body, or its live body stays where the simulation has it, with one WARN (`INVALID_ROTATION`) until the value is good
+again; a collider's own rotation without a direction leaves out that collider.
+
 ### 3.4 `physics.push_transforms` (PHYSICS_STEP, `MAIN_THREAD`, `before("physics.step")`)
 
 ```
 clear mEvents (R6: the previous step's span dies here); mStats.contactEvents = 0
+resolve_children(since)                         // which body each child collider belongs to (3.3, P24)
 push_collider_changes(since)                    // collider, physics_material, local_transform chunks (3.3, F058)
 apply_rebuilds (3.3); flush_pending_creates()   // rebuilds first: a body they replace is created in this push
 for each chunk of view<const rigid_body, const scene::local_transform, maybe<const scene::parent>>
@@ -611,13 +689,13 @@ characters (changed character_controller or local_transform; parented ones every
     skipGroundCarry = true (P20); only the rotation differs -> SetRotation, the carrying stays;
     row.lastScale = pose.scale (no rebuild: the capsule is not scaled, the pull writes the scale into the
     render pose)
-push_hierarchy_rows(): the rows of hierarchyRows (a scene::parent, or KINEMATIC_MOVES_WITH_TRANSFORM), every push;
-    the list is rebuilt only when such a row comes or goes (code sweep F417)
 expire_kinematic_moves(): for each row the last push's MOVE_KINEMATIC moved, still KINEMATIC:
     the linear / angular velocity the move gave it -> 0, each unless a velocity of that kind was set since
     (written into rigid_body and seen by the component pass above, or a set_*_velocity queued after the move in
     that push); a row made dynamic since keeps its velocity; then the list is cleared. The commands below run
     after it, so a velocity or a new move queued for this push wins over the zero
+push_hierarchy_rows(): the rows of hierarchyRows (a scene::parent, or KINEMATIC_MOVES_WITH_TRANSFORM), every push;
+    the list is rebuilt only when such a row comes or goes (code sweep F417)
 for each queued body_command in order (P9): AddForce / AddImpulse / AddTorque / SetLinearVelocity / ActivateBody /
     DeactivateBody / SetPositionAndRotation (+ interpolated reset; a static body, or one that moves with its
     transform, also gets the pose in local_transform, F414) / MoveKinematic(pose, fixedDeltaTime) (R49;
@@ -630,6 +708,8 @@ for each queued body_command in order (P9): AddForce / AddImpulse / AddTorque / 
 mCommands.clear(); a push whose set_gravity commands leave another gravity than the one before them wakes every
     DYNAMIC body in order of body id (3.9)
 settle_ended_moves(): a row whose move ended and that got no new move and no velocity clears its moving flags (3.9)
+connect_sensors(): the sensor of a child and its owner stop seeing each other, once both have a body (P24)
+push_joints(): connects, tunes, or takes down the joints, now that every body is where the step finds it (below)
 wake_resting_bodies(): the bodies resting where a changed body was or now is are woken, once (3.9)
 ```
 
@@ -644,8 +724,21 @@ read as a change to push back, and the pull after the next step writes the zero 
 dynamic before that push is no longer being moved and keeps the velocity its component showed at release
 (amended 2026-12-11, code sweep L-hands-1).
 
+**Joints** (P22, #447; `physics_world_joints.cpp`). `push_joints` goes through the joints in order of their holder's
+id. A joint connects when its settings are valid, both ends have a solid body that is no character, the two are
+different and one of them is DYNAMIC; a joint to the world has Jolt's fixed body as its second end. The poses of that
+push are the neutral frame that limits and springs count from. The frame survives a new shape and a new centre of
+mass, and, except for a `DISTANCE` joint, a switch off and on while the ends still fit within 1 cm and 1 degree (a hinge
+may have turned, a slider have moved along its axis); a change of the ends, the kind, the axis, or an anchor takes a new
+one. Limits, drives, springs, and forces are changed on the live constraint and wake both bodies. A `SPEED` drive keeps
+its bodies awake until its stop, and a fast hinge raises the angular speed limit of its bodies while it is connected.
+Connected bodies share a collision group, `joint_filter`, which drops their pair before the narrow phase until the last
+joint that asks for it is gone; queries still find both. When one end loses its body, the joint is taken down before the
+body, the other end wakes, and the joint waits.
+
 The call side of P18 (`physics_world::state::queue`): `WRONG_THREAD`, then `INVALID_ARGUMENT` for a non-finite
-value, then `NO_BODY` when there is neither a row nor a pending entry, then, when a row exists,
+value or a pose whose rotation has no direction (P25), then `NO_BODY` when there is neither a row nor a pending
+entry, then, when a row exists,
 `command_applies(command, target_of_components(entity))` or `WRONG_BODY_KIND` (`NOT_A_CHARACTER` for
 `character_move` in both places), then `COMMAND_QUEUE_FULL`.
 
@@ -671,18 +764,21 @@ detection is chunk-granular (`01_ecs.md` D5); the field diff makes it exact per 
 ```
 CONJURE_ASSERT(core::jobs::is_main_thread()); mStepping = true
 dt = context.frame().fixedDeltaTime
+if there are platforms: gather_riders()                                // which loads stand on which (P23)
 for each CHARACTER row (table order = creation order, deterministic):
     settings = ExtendedUpdateSettings{ stickToFloor ? (0, -stepHeight, 0) : 0, walkStairs ? (0, stepHeight, 0) : 0 }
     velocity = queued character_move, else component.velocity          // the character's own (P20)
     grounded = character->GetGroundState() == OnGround                 // as the last update left it
     repositioned = row.skipGroundCarry
     if repositioned: row.skipGroundCarry = false                       // teleported: carriedVelocity is zero
+    else if not rideMovingGround: row.carriedVelocity = 0              // the ground's vertical speed counts as 0 too
     else if grounded: character->UpdateGroundVelocity()
                       row.carriedVelocity = horizontal part of character->GetGroundVelocity()
     else if ground state is OnSteepGround or NotSupported: row.carriedVelocity = 0   // ground that does not carry
     if APPLY_GRAVITY: grounded ? (vertical follows the ground's unless 0.1 m/s faster upwards: a jump)
                                : velocity += gravity * dt              // 'grounded' is stale after a teleport
     velocity += row.carriedVelocity                                    // kept while InAir: a jump keeps it
+    a jump, or a step off found after ExtendedUpdate: whenLeavingAPlatform decides what it keeps (below)
     velocity = character->CancelVelocityTowardsSteepSlopes(velocity); character->SetLinearVelocity(velocity)
     if not repositioned and velocity.dot(up) <= 0: filter resting loads and skip stairs if carrying one
     start = character->GetPosition()
@@ -690,6 +786,7 @@ for each CHARACTER row (table order = creation order, deterministic):
                               ignoreInnerBody, {}, *tempAllocator)
     character->SetListener(nullptr)
     row.stepVelocity = horizontal part of (character->GetPosition() - start) / dt
+if there are platforms: carry_riders(dt)                               // the impulses, before Jolt solves (P23)
 error = physicsSystem->Update(dt, settings.collisionSteps, tempAllocator.get(), &mJobSystem)
 if error != EPhysicsUpdateError::None:
     mStats.updateErrors++; rate-limited WARN naming ManifoldCacheFull / BodyPairCacheFull / ContactConstraintsFull
@@ -698,6 +795,26 @@ mStepping = false
 
 Characters update before the body step so their pushes on dynamic bodies resolve in the same step (Jolt's sample
 ordering); updates are sequential in v1. `physics_world::step(f32)` is the entry used by the system and by tests.
+
+**Leaving a platform** (P20, #478). `step_characters` reads `rideMovingGround` and `whenLeavingAPlatform` in every step,
+so a script may set them just before a jump. `KEEP_SIDEWAYS_SPEED` adds nothing to the two rules above. For the other
+three any upward velocity that is not the one the last step wrote is a jump, so a lift's own rise handed back through
+`character_move` never starts one. `KEEP_ALL_SPEED` adds the ground's vertical speed to the jump,
+`KEEP_ALL_BUT_DOWNWARD_SPEED` only while the ground rises, and `DROP_SPEED` clears `carriedVelocity` and follows a lift
+that stops. A step off the edge is known only once the character has moved, so the choice then changes the velocity it
+goes on with, not the move just made. The capsule slides over the rounded edge on the way off: the two `KEEP_ALL`
+choices go on carrying there while it touches the same body (`carrier`), and never on another body's slope.
+
+**Loads of a moving platform** (P23, #478; `physics_world_platforms.cpp`). `gather_riders` asks the narrow phase, for
+every awake platform in entity order, for the solid dynamic bodies that touch it with a contact normal within 45
+degrees of up, then for what stands on those; bodies joined to the platform are no loads unless the joint lets them
+collide. A load found twice stays with the shortest way down, then with the support it stands on more squarely, then
+with the lower entity id. `carry_riders` then gives each load its mass times the change of the platform's velocity at
+the contact since the last step, before `Update`, so friction only has to deal with what is left. A dynamic platform
+takes the opposite impulses, solved once for all its loads, and the speed that a sliding load's friction gave it is not
+handed back. For a character the change comes from the way it really moved. A teleport, a new centre of mass, or a
+component switched on starts from the present velocity, so none of them kicks a load. `README.md` has the records behind
+this.
 
 **Bodies on a character's head.** A solid dynamic body can ride a character of positive mass if its resolved mass
 is at most the character's and the normal from the capsule to the body points upwards within
@@ -916,19 +1033,32 @@ it.
 Switching off an object removes it immediately from rays, overlaps, and shape casts. After switching it back
 on, the next push returns it to queries.
 
-All `const`, callable from any thread while `!mStepping` (`STEP_IN_PROGRESS` assert + empty result otherwise).
+All `const`, callable from any thread while no push, step, or pull runs (`STEP_IN_PROGRESS` assert + empty result
+otherwise). Rays and sweeps normalise direction and clamp distance at 1e6 m, including positive infinity.
+A non-positive distance, invalid origin or direction, or unusable rotation misses (P25). A hit names the owner in `entity`
+and the object of the collider in `part` (P24), read from the outer entry of the compound.
 
-- `raycast`: `RRayCast { origin, direction * maxDistance }`, `NarrowPhaseQuery::CastRay(ray, hit, broadPhaseFilter,
-  objectFilter, ignoreBodyFilter)` (closest); normal via `BodyLockRead` + `Body::GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point)`.
-- `raycast_all`: `CastRay(ray, RayCastSettings{}, collector, ...)` with a fixed-capacity `span_collector<CastRayCollector>`
-  writing into `out` (`ForceEarlyOut` when full), insertion-sorted by fraction in place; returns the count.
+- Both ray paths hit either side of a triangle. `raycast` takes the closest hit. It switches to a
+  `span_ray_collector` with one slot when an ignored child or a retired piece needs filtering.
+- `raycast_all` looks through the scene. The collector keeps the nearest hit per owner and part, including
+  when several triangles or colliders belong to one part. A ray from outside a closed mesh reports the
+  entry once. A ray from inside can hit the exit. Two different children of one body can both appear.
+  A full span drops its farthest hit for a closer one. Insertion sort by fraction puts the nearest first.
+  The return value counts the hits written.
 - `overlap_sphere/overlap_box`: embedded `JPH::SphereShape` / `JPH::BoxShape` (`SetEmbedded()`, stack lifetime),
   `CollideShape(&shape, Vec3::sOne(), centerOfMassTransform, CollideShapeSettings{}, center, collector, ...)`; one
-  entity per body (the collector deduplicates `mBodyID2`).
+  entity per body (the collector deduplicates `mBodyID2`), and in the optional `parts` span the object it overlaps: the
+  owner itself if its own collider does, else the child with the lowest handle.
 - `shape_cast` uses a unit direction scaled by the clamped `maxDistance`. The closest hit has
   `distance = fraction * maxDistance`.
-- Filters: `layer_mask_object_filter`, `broad_phase_mask_filter` (3.2), `JPH::IgnoreSingleBodyFilter(row.bodyId)` for
-  `filter.ignore`; sensors skipped by the collector unless `includeTriggers`. Entities come from `Body::GetUserData()`.
+- Filters: `layer_mask_object_filter`, `broad_phase_mask_filter` (3.2), and `query_body_filter`, which leaves out the
+  body of `filter.ignore`, and sensors unless `includeTriggers`. A child that joined a body has no body of that id for
+  its solid colliders, so the collectors pass over its pieces. Entities come from `Body::GetUserData()`.
+
+For Edit queries `query_snapshot(layers)` builds a separate world from the current colliders without a step.
+Its owner must discard it after changes and before the shared jobs stop. The pointer returned by
+`editor_context::query_physics()` is borrowed. Finish before the next request, edit, or frame. Each Edit
+read checks the project file again for layers and can fail even when a snapshot exists.
 
 Amended 2026-12-29 (#461). `shape_cast_all` keeps one hit per part, its nearest. A short output span holds
 the nearest parts. Order by distance, decreasing depth, full handles, and geometry. A second pass at a
@@ -1040,19 +1170,23 @@ characters draw through `Shape::Draw`. An empty function without `JPH_DEBUG_REND
 | `physics_error.h` | `physics_error`, `physics_error_name`, `CONJURE_DECLARE_ERROR_CATEGORY` |
 | `physics_settings.h` | `physics_settings` |
 | `physics_layers.h` | `MAX_PHYSICS_LAYERS`, `physics_layer_mask`, `physics_layer_table` |
-| `components.h` | `motion_type`, `rigid_body_flags`, `rigid_body`, `box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`, `physics_material` |
-| `character_controller.h` | `ground_state`, `character_flags`, `character_controller` |
+| `components.h` | `motion_type`, `rigid_body_flags`, `rigid_body`, `box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`, `physics_material`, `joint` with `joint_kind`, `joint_drive`, and `joint_body`, `moving_platform`; for the editor's overlay `collider_set`, `collider_rotation`, `collider_pose`, `plan_child_colliders`, `plan_collider_body` |
+| `character_controller.h` | `ground_state`, `character_flags`, `platform_leave`, `character_controller`, `character_capsule` |
 | `contact_events.h` | `contact_kind`, `contact_event` |
 | `queries.h` | `query_filter`, `raycast_hit`, `shape_cast_hit`, `*_shape_desc`, `cast_shape_desc` |
 | `collision_mesh_asset.h` | `collision_mesh_asset`, `COLLISION_MESH_ASSET_TYPE` (`"conjure.physics.collision_mesh"`) |
 | `physics_debug_draw.h` | `physics_debug_draw`, `physics_debug_draw_flags` |
-| `physics_world.h` | `physics_world`, `physics_stats`, `body_command` (opaque to users) |
+| `physics_world.h` | `physics_world`, `physics_stats`, `joint_placement`, `switched_off_part`, `body_command` (opaque to users) |
 | `register.h` | `register_components`, `register_systems`, `register_asset_types`, system name constants |
 
-Private files (`engine/src/physics/`): `jolt_runtime`, `jolt_memory`, `jolt_job_system`, `jolt_conversions.h`, `jolt_layers`,
-`body_record.h`, `shape_builder`, `shape_cache`, `contact_collector`, `physics_world.cpp`, `physics_world_bodies.cpp` (3.3),
-`physics_world_sync.cpp` (3.4, 3.7), `physics_world_queries.cpp`, `physics_world_debug.cpp`, `physics_systems.cpp`,
-`collision_mesh_asset.cpp`, `collision_mesh_importer`, `log_category.cpp`, `README.md`. Jolt headers are included only there.
+Private files (`engine/src/physics/`): `jolt_include.h`, `jolt_runtime`, `jolt_memory`, `jolt_temp_allocator.h`,
+`jolt_job_system`, `jolt_conversions.h`, `jolt_layers`, `body_record.h`, `shape_builder`, `shape_cache`,
+`contact_collector`, `warn_limiter.h`, `physics_world_internal.h`, `physics_world.cpp`, `physics_world_bodies.cpp` and
+`physics_world_parts.cpp` (3.3), `physics_world_sync.cpp` (3.4, 3.7), `physics_world_joints.cpp` (3.4),
+`physics_world_characters.cpp` and `physics_world_platforms.cpp` (3.5), `physics_world_contacts.cpp` (3.6),
+`physics_world_queries.cpp`, `physics_world_debug.cpp`, `physics_systems.cpp`, `collision_mesh_asset.cpp`,
+`collision_mesh_internal.h`, `collision_mesh_loader`, `collision_mesh_importer`, `log_category.cpp`, `README.md`, and a
+`.cpp` for each of the other public headers with code. Jolt headers are included only there.
 
 ### 4.1 `physics_error.h`
 
@@ -1079,6 +1213,7 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
         [[nodiscard]] core::result<void> attach(ecs::world &target);
         void detach();
         [[nodiscard]] bool is_attached() const noexcept;
+        [[nodiscard]] core::result<void> replace_layers(const physics_layer_table &layers, f32 fixedDeltaTime);   // between two sessions (2.2)
 
         // Step pipeline; the systems of register_systems call exactly these, tests may call them directly.
         void push_transforms(f32 fixedDeltaTime, ecs::command_buffer *deferred = nullptr);   // 3.4 (pending creation; the system passes its buffer, R47)
@@ -1091,6 +1226,7 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
         // Bodies (queued, applied at the next push_transforms, 3.4). Main thread. WRONG_BODY_KIND at the call when
         // the entity's kind of body cannot take the command (P18, the table of 3.4).
         [[nodiscard]] bool has_body(ecs::entity target) const noexcept;
+        [[nodiscard]] bool first_dropped_request(ecs::entity target, switched_off_part part);   // a caller that drops requests about something off logs once
         [[nodiscard]] core::result<void> add_force(ecs::entity target, const math::vec3 &force);
         [[nodiscard]] core::result<void> add_force_at(
           ecs::entity target,
@@ -1145,14 +1281,16 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
           const math::vec3 &center,
           f32 radius,
           std::span<ecs::entity> out,
-          const query_filter &filter = {}
+          const query_filter &filter = {},
+          std::span<ecs::entity> parts = {}                                       // the object each owner overlaps with (P24)
         ) const;
         [[nodiscard]] u32 overlap_box(
           const math::vec3 &center,
           const math::vec3 &halfExtents,
           const math::quat &rotation,
           std::span<ecs::entity> out,
-          const query_filter &filter = {}
+          const query_filter &filter = {},
+          std::span<ecs::entity> parts = {}
         ) const;
         [[nodiscard]] std::optional<shape_cast_hit> shape_cast(
           const cast_shape_desc &shape,
@@ -1171,7 +1309,7 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
         ) const;
 
         // Assets, shapes, introspection.
-        void on_asset_reloaded(assets::asset_id id);                                // dependants become SHAPE dirty
+        void on_asset_reloaded(assets::asset_id id, std::optional<u32> version = {});   // dependants become SHAPE dirty; with the published version, not those that used it already
         void collect_shapes();                                                      // drop unreferenced cached shapes
         [[nodiscard]] const physics_settings &settings() const noexcept;
         [[nodiscard]] const physics_layer_table &layers() const noexcept;
@@ -1179,6 +1317,7 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
         [[nodiscard]] u32 body_count() const noexcept;
         [[nodiscard]] u32 active_body_count() const noexcept;
         [[nodiscard]] std::optional<math::transform> body_pose(ecs::entity target) const noexcept;   // Jolt truth
+        [[nodiscard]] std::optional<joint_placement> joint_pose(ecs::entity holder) const noexcept;   // both ends and the neutral axes; empty when not connected
         [[nodiscard]] math::aabb bounds() const noexcept;                           // PhysicsSystem::GetBounds
         void debug_draw(physics_debug_draw &sink, physics_debug_draw_flags flags) const;   // 3.10
         [[nodiscard]] core::result<void> validate() const;                          // rows <-> entities <-> Jolt agree
@@ -1193,7 +1332,7 @@ inline constexpr core::string_id SYSTEM_STEP{"physics.step"};
 inline constexpr core::string_id SYSTEM_PULL_TRANSFORMS{"physics.pull_transforms"};
 inline constexpr core::string_id SYSTEM_CONTACT_EVENTS{"physics.contact_events"};
 
-[[nodiscard]] core::result<void> register_components(ecs::component_registry &registry);   // eight types; idempotent
+[[nodiscard]] core::result<void> register_components(ecs::component_registry &registry);   // ten types; idempotent
 [[nodiscard]] core::result<void> register_systems(ecs::scheduler &scheduler, physics_world &world);   // NOT_ATTACHED
 [[nodiscard]] core::result<void> register_asset_types(
   assets::asset_type_registry &types,
@@ -1202,7 +1341,7 @@ inline constexpr core::string_id SYSTEM_CONTACT_EVENTS{"physics.contact_events"}
 ```
 
 `register_systems` adds `physics.push_transforms` (PHYSICS_STEP, `MAIN_THREAD`, reads `rigid_body`, colliders,
-`physics_material`, `character_controller`, `scene::local_transform`, `scene::parent`; writes
+`physics_material`, `joint`, `moving_platform`, `character_controller`, `scene::local_transform`, `scene::parent`; writes
 `scene::interpolated_transform` and `scene::local_transform`, since a queued teleport of a static body or of a kinematic
 one that follows its transform writes the pose back (amended 2026-12-22, code sweep F414);
 `before = {SYSTEM_STEP}`), `physics.step` (PHYSICS_STEP, `MAIN_THREAD`, reads `character_controller`, from which it
@@ -1261,11 +1400,14 @@ class physics_debug_draw {           // implemented by the engine over renderer 
 |---|---|
 | `physics_settings::validate` fails | `INVALID_SETTINGS` naming the field; the engine maps it to `PHYSICS_INIT_FAILED` |
 | `extensions.physics_layers` malformed | `LAYER_CONFIG_INVALID` / `LAYER_LIMIT_REACHED` / `DUPLICATE_LAYER` / `UNKNOWN_LAYER` from `from_json`; the subsystem fails startup (content error, loud) |
-| `rigid_body.layer >= layers.count()` | body on layer 0, one WARN per entity, `UNKNOWN_LAYER` in `validate()` |
+| `rigid_body.layer >= layers.count()`, or a retired layer | body on layer 0, with a WARN (`UNKNOWN_LAYER`) |
 | `CreateBody` returns null (limit) | `BODY_LIMIT_REACHED` logged ERROR once per step; entity stays pending; `stats.bodiesWithoutShape` |
 | Collider shape fails (`ShapeSettings::Create` error, bad scale) | `SHAPE_CREATE_FAILED` / `INVALID_SHAPE_SCALE` WARN with Jolt's text; body built without that collider (or unscaled); on a live body a refused shape keeps the old one when no other collider builds (amended 2026-12-22, 3.3) |
 | `mesh_collider` on a DYNAMIC body | `UNSUPPORTED_SHAPE_FOR_MOTION` WARN; collider ignored, also when a live body becomes DYNAMIC; an entity left without a shape is parked, so the WARN comes once (amended 2026-12-22, code sweep F061, F412; 3.3) |
 | Trigger and non-trigger colliders on one body | `MIXED_TRIGGER_FLAGS` WARN; body is non-trigger |
+| Solid child collider below a body whose own colliders are all triggers (P24) | the child keeps a body of its own; one WARN (`TRIGGER_PARENT`) |
+| Rotation without a direction (P25) | `INVALID_ROTATION` WARN; for a placement once until it is repaired, with no body, or the live one where it is; for a collider at each build of the shape, which leaves it out |
+| `joint` with invalid settings, or an end without a solid body (P22) | not connected; one WARN per joint until it connects |
 | `rigid_body` and `character_controller` on one entity | `CONFLICTING_BODY_COMPONENTS` WARN; character wins |
 | Body API on entity without body | `NO_BODY` (if the entity is pending, the command is kept one step and `NO_BODY` is not returned) |
 | Body API on a body of a kind the command cannot act on (P18) | `WRONG_BODY_KIND` at the call, nothing queued; `character_move` on a body that is no character: `NOT_A_CHARACTER`. For an entity that was pending at the call, or whose kind changed before the push: dropped at the push, `stats.droppedCommands++` |
@@ -1363,8 +1505,8 @@ VELOCITY_CHANGE and ACCELERATION (below), `add_torque` / `add_angular_impulse`; 
 `physics_get/set_gravity` -> `gravity()/set_gravity`; `physics_layer_index/layer_name/layers_collide` ->
 `layers().find/name/collides`; `physics_character_move` -> `character_move`, `physics_character_is_grounded` ->
 `character_ground() == ON_GROUND`, `physics_character_velocity` -> `character_controller::velocity`. `rigid_body`, the
-five colliders, `physics_material` and `character_controller` get `[NativeComponent]` mirrors with exactly the field
-lists of 2.3 (R48), verified by `layout_hash()`; `physics_layer_mask` is a `uint` in C#.
+five colliders, `physics_material`, `joint`, `moving_platform`, and `character_controller` get `[NativeComponent]`
+mirrors with exactly the field lists of 2.3 (R48), verified by `layout_hash()`; `physics_layer_mask` is a `uint` in C#.
 
 VELOCITY_CHANGE and ACCELERATION need the body's mass (amended 2026-12-23, code sweep F451). With an explicit
 `rigid_body::mass` the binding multiplies at the call and queues `add_impulse(_at)` or `add_force(_at)`, so a mass
@@ -1432,9 +1574,9 @@ paths are testable), `spawn_box(world, position, motion, halfExtents)`, `spawn_g
 |---|---|
 | `test_physics_error.cpp` | every enumerator has a name; `make_error(physics_error::NO_BODY).is(physics_error::NO_BODY)`; category name `"physics"`; `WRONG_BODY_KIND` is the last code and has its name (P18) |
 | `test_physics_settings.cpp` | defaults validate; each rejected field produces `INVALID_SETTINGS` naming it; `from_json` of the `06_engine_loop.md` 2.10 sample; unknown keys ignored with a WARN captured by `log_capture`; `maxJobs` 63 rejected, 64, 100 and 1,500 accepted |
-| `test_physics_layers.cpp` | default table has `default` colliding with itself; `from_json` sample of 2.2; symmetric `set_collides`; 33 names -> `LAYER_LIMIT_REACHED`; duplicate -> `DUPLICATE_LAYER`; unknown in `ignore` -> `UNKNOWN_LAYER`; `collision_mask` bits; `to_json` round trip canonical-equal |
-| `test_components.cpp` | registration of all eight types succeeds and is idempotent; reflection fields/offsets match `offsetof`; `rigid_body` is 52 bytes and trivially copyable (R48); flags enum ops; `component_to_json/from_json` round trip including `asset_ref` uuid strings; `world_hash` changes when `mass` changes |
-| `test_character_controller.cpp` | capsule on a 30 degree slope with `velocity = (2, 0, 0)` for 120 steps: moves up, `ground == ON_GROUND`, `groundEntity` is the slope; 60 degree slope with `maxSlopeAngleDegrees = 45`: `ON_STEEP_GROUND` and no upward progress; walks into a 2 m wall: x stops within `padding + 1 cm` of the wall face; step onto a 0.3 m stair with `stepHeight 0.4` succeeds, 0.5 m stair blocks; `APPLY_GRAVITY` falls off a ledge and lands (`IN_AIR` then `ON_GROUND`); raycast hits the character's inner body; `character_move` on a non-character -> `NOT_A_CHARACTER`; a body command on a character -> `WRONG_BODY_KIND`, `teleport` moves it, `wake` / `sleep` succeed and drop nothing (P18); P20: a runtime scale change (own or the parent's) reaches the interpolated pose; a character standing on a platform moving at 2 m/s (driven through `local_transform` or by a velocity) keeps its place on it within 1 cm over 60 steps and reads `velocity == 0`; a velocity written once or sent with `character_move` every step stays what it was while the platform moves; a jump keeps the platform's speed in the air and lands where it started, or ahead when the platform stops under it; a teleport (command or `local_transform`) off the platform falls straight down; a character parented to the platform moves with it once when the platform moves sideways or sinks, and hops when it rises (the pinned limit of the vertical rule); a turning platform takes the character round; a character rebuilt while riding stays carried; a character turned by a degree in every step through `local_transform` stays carried and its rotation reaches the body; lifts: rising, rising and moving sideways, and sinking slower than 0.1 m/s are ridden with `velocity.y` reading the lift's, a lift sinking at 1 m/s is followed by `STICK_TO_FLOOR` one step behind with `velocity.y == 0`; a jump off a moving platform onto a 60 degree static slope neither slides along the slope nor reads a horizontal velocity; a heavy dynamic slab sliding on a frictionless floor carries the character; a character without `APPLY_GRAVITY` is carried while its own velocity presses it onto the platform; a teleport off a rising platform takes none of its sideways speed and all of its vertical velocity for one step, then falls |
+| `test_physics_layers.cpp` | default table has `default` colliding with itself; `from_json` sample of 2.2; symmetric `set_collides`; 33 names -> `LAYER_LIMIT_REACHED`; duplicate -> `DUPLICATE_LAYER`; unknown in `ignore` -> `UNKNOWN_LAYER`; `collision_mask` bits; a retired slot keeps its name reserved and its pairs, the first, an unknown, or a repeated slot cannot be retired; `to_json` round trip canonical-equal |
+| `test_components.cpp` | registration of all ten types succeeds and is idempotent; reflection fields/offsets match `offsetof`; `rigid_body` is 52 bytes and trivially copyable (R48); flags enum ops; `component_to_json/from_json` round trip including `asset_ref` uuid strings; `world_hash` changes when `mass` changes |
+| `test_character_controller.cpp` | capsule on a 30 degree slope with `velocity = (2, 0, 0)` for 120 steps: moves up, `ground == ON_GROUND`, `groundEntity` is the slope; 60 degree slope with a `maxSlopeAngleRadians` of 45 degrees: `ON_STEEP_GROUND` and no upward progress; walks into a 2 m wall: x stops within `padding + 1 cm` of the wall face; step onto a 0.3 m stair with `stepHeight 0.4` succeeds, 0.5 m stair blocks; `APPLY_GRAVITY` falls off a ledge and lands (`IN_AIR` then `ON_GROUND`); raycast hits the character's inner body; `character_move` on a non-character -> `NOT_A_CHARACTER`; a body command on a character -> `WRONG_BODY_KIND`, `teleport` moves it, `wake` / `sleep` succeed and drop nothing (P18); P20: a runtime scale change (own or the parent's) reaches the interpolated pose; a character standing on a platform moving at 2 m/s (driven through `local_transform` or by a velocity) keeps its place on it within 1 cm over 60 steps and reads `velocity == 0`; a velocity written once or sent with `character_move` every step stays what it was while the platform moves; a jump keeps the platform's speed in the air and lands where it started, or ahead when the platform stops under it; a teleport (command or `local_transform`) off the platform falls straight down; a character parented to the platform moves with it once when the platform moves sideways or sinks, and hops when it rises (the pinned limit of the vertical rule); a turning platform takes the character round; a character rebuilt while riding stays carried; a character turned by a degree in every step through `local_transform` stays carried and its rotation reaches the body; lifts: rising, rising and moving sideways, and sinking slower than 0.1 m/s are ridden with `velocity.y` reading the lift's, a lift sinking at 1 m/s is followed by `STICK_TO_FLOOR` one step behind with `velocity.y == 0`; a jump off a moving platform onto a 60 degree static slope neither slides along the slope nor reads a horizontal velocity; a heavy dynamic slab sliding on a frictionless floor carries the character; a character without `APPLY_GRAVITY` is carried while its own velocity presses it onto the platform; a teleport off a rising platform takes none of its sideways speed and all of its vertical velocity for one step, then falls; the settings for moving ground (#478): `rideMovingGround` off and on again without a rebuild, what each `whenLeavingAPlatform` keeps after a jump, a walk over the rounded edge, or a step off a sinking lift, and a lift's speed handed back through `character_move` starts no jump |
 | `test_contact_events.cpp` | box dropped on ground (`ALLOW_SLEEPING` off): exactly one `ENTER`, then one `STAY` per step, one `EXIT` after an impulse lifts it; events sorted by body-id pair with 50 boxes landing in one step (checked against a sorted copy and uniqueness per `(a, b, kind)`); trigger box overlapped by a falling sphere: one `TRIGGER_ENTER`, zero while inside, one `TRIGGER_EXIT`; destroying an entity in contact produces `EXIT` next step naming the destroyed entity (no longer alive; consumers check `is_alive`, sweep F410), and no later event references it; `impulse > 0` on ENTER with estimation on and `== 0` with it off; `contact_events()` is empty after the next `push_transforms`; buffer overflow with `maxContactEventsPerStep = 4` drops and counts; sleeping stack reports EXIT once at sleep; P21: a body that falls asleep inside a static trigger (with a `rigid_body` or colliders alone) gets no `TRIGGER_EXIT`, none and no second enter at wake, one exit when it is teleported out; a static trigger reports a body created asleep inside it and one it is moved or teleported over, without waking it; static triggers report neither static geometry nor each other, read `is_sleeping` and leave `active_body_count()` at 0; a static solid that turns into a trigger (converted in place with a `rigid_body`, replaced when made of colliders alone) and back; a static trigger turned kinematic and back keeps the sleeping body; a static trigger does not move by velocities authored or left over; a character walking through a static trigger enters and leaves once; a static trigger with `START_ASLEEP` keeps the body that falls asleep in it; six bodies asleep inside a static trigger of two colliders (twelve records in the step they enter, the whole budget) drop nothing afterwards and a solid pair elsewhere still gets its `ENTER`; a dynamic trigger turned kinematic keeps the static wall it is in, a static one turned kinematic enters it and leaves it when it turns static again; a Jolt job run by a thread outside the pool records into its own slot, a record with no slot buffer asserts and is dropped, and a step run inline inside slot 1 of another dispatch keeps its contact (amended 2026-12-22, #298) |
 | `test_queries.cpp` | raycast down onto ground hits the ground entity at `distance == 10 +- 1e-3` with normal `(0, 1, 0)`; layer mask excluding the ground returns `nullopt`; `ignore` skips the caster; `raycast_all` through three stacked plates returns three hits sorted by distance into a span of 8 and truncates into a span of 2; `overlap_sphere` finds exactly the bodies inside; `overlap_box` rotated 45 degrees; `shape_cast` sphere stops at the wall with `fraction` within 1e-3 of analytic; triggers excluded unless `includeTriggers`, and a static trigger also with `includeStatic` off (P21); queries during a step assert (`expect_assert`) |
 | `test_collision_mesh_asset.cpp` | `from_geometry` rejects out-of-range indices and zero triangles (`GEOMETRY_INVALID`); `ramp.glb` imports to the expected vertex/index counts with node transforms baked, byte-identical across two imports; `hull.obj` convex hull wraps all points; a sphere dropped on the ramp mesh collider slides and lands at the analytic x; convex collider stacks on a box; a static trigger made of a mesh (alone, or next to a static `rigid_body` with mass 0) reports the ball that falls through it without a Jolt assert (P21: Jolt holds it as a kinematic body, which needs a mass) |
@@ -1444,7 +1586,12 @@ paths are testable), `spawn_box(world, position, motion, halfExtents)`, `spawn_g
 | `test_register.cpp` | systems registered with the right phases/flags/labels (inspect `scheduler::stages`); `scheduler::finalise()` succeeds together with scene systems; running `PHYSICS_STEP` + `FIXED_END` via `run_phase` moves a falling body |
 | `test_rigid_body.cpp` | free fall: `y(60 steps) == 10 - 0.5 g t^2` within 1 cm (semi-implicit Euler bound documented in the test); kinematic push: a `KINEMATIC_MOVES_WITH_TRANSFORM` plate driven by `local_transform` carries a dynamic box with it; velocity written into the component before a step becomes the body velocity; `teleport` resets `interpolated_transform.previous`; mass 0 derives from volume (`body_pose` unaffected, `validate` ok); `set_linear_velocity` on a pending body applies after creation; `START_ASLEEP` and `wake`; `LOCK_ROTATION` keeps rotation identity after an off-centre impulse; `move_kinematic` reaches the pose in one step on a kinematic body and is `WRONG_BODY_KIND` on a dynamic one and on one that follows its transform (P18); one `move_kinematic` in a frame of 3 fixed steps ends at its target (pose, `local_transform` and rotation) with a zero pulled linear and angular velocity; a `move_kinematic` every frame of 4 fixed steps (time scale 4 at 60 Hz, a sine target for 120 frames) stays within 1 mm of its targets; a velocity set after `move_kinematic` outlives the move (linear or angular, queued or written into `rigid_body`, while the move's other kind ends); a kinematic body made dynamic after `move_kinematic` keeps the move's velocity (amended 2026-12-11, code sweep L-hands-1) |
 | `test_colliders.cpp` | each primitive rests on the ground within 1 cm of its analytic height after 120 steps; offset + rotation compound (box + sphere) centre of mass; mixed trigger flags -> WARN, non-trigger body; `mesh_collider` on a dynamic body -> WARN; collider removed -> shape rebuilt (overlap no longer hits); last collider removed from an implicit static body destroys the body; non-uniform scale on a sphere -> `INVALID_SHAPE_SCALE` WARN; the shape cache shares one Jolt shape across 100 identical boxes (`stats().shapeCacheEntries == 1`); a lone collider turned by a tenth of a degree keeps its rotation (P19) |
-| `test_layers.cpp` (topic) | `ignore [["a", "a"]]`: two layer-`a` boxes pass through each other, `a` vs `default` collide; `rigid_body.layer` change at runtime re-filters next step; unknown layer index -> WARN + layer 0 |
+| `test_layers.cpp` (topic) | `ignore [["a", "a"]]`: two layer-`a` boxes pass through each other, `a` vs `default` collide; `rigid_body.layer` change at runtime re-filters next step; unknown layer index -> WARN + layer 0; `replace_layers` wakes a sleeper that loses its support; a body on a retired slot simulates on layer 0 and keeps the number it was saved with |
+| `test_child_colliders.cpp` (topic) | P24: four legs give a parked body its first shape and leave no static copies; regrouping, switches, and a nearer body move a part to another owner, a quiet scene notices each; contacts name the owner, queries the part, and `ignore` skips one child; the owner's surface, scale, and layer count; removing a part wakes what rests on it and takes it out of queries at once; a child sensor never reports its owner, a trigger owner leaves a solid child separate; joints keep their frame when a part comes or goes; a rotation of zeros drops only its part (P25) |
+| `test_joints.cpp` (topic) | P22: a hinge holds its scaled pivot and lets go when switched off; limits, springs, and drives of hinge and slider, a drive that turns back at once at its stop; ropes, rods, and springs; a second joint on a child, a missing partner that never becomes the world; the neutral frame across switches and new shapes; collision between the ends returns with the last joint that suppressed it; removing an anchor wakes the chain; the same run with and without workers at one, two and four collision steps; 1,000 hinges step without an allocation |
+| `test_moving_platform.cpp` (topic) | P23: loads follow a lift, a turntable, a ferry with a cart on it, and a stack, and get each change once; a cart and its load keep their total momentum; friction brakes a sliding crate, a shot one leaves; no kick from a teleport, a creation, a new part, or switching the component on; triggers, fixed, scripted, and jointed bodies are no loads |
+| `test_platform_baseline.cpp` (topic) | a deck, an ice block, and a character without `moving_platform`: the block stays behind, and every step is the same with 0 and several workers; the printed digest compares two builds |
+| `test_object_activity.cpp`, `test_switched_off.cpp` (topic) | an entity or a component that is off (3.3): what leaves and what stays, contacts that end once, bodies that wake, velocities and sleep that return, and switches between a push and its pull |
 | `test_fixed_step.cpp` (topic) | 600 steps at 1/60 equal 10 s of fall; `interpolated_transform` after a step: `transform::lerp(previous, current, 0.5)` is the midpoint of the two pulled poses; `collisionSteps = 2` matches `collisionSteps = 1` within 1 mm for free fall |
 | `test_component_sync.cpp` (topic) | parented dynamic body under a rotated parent writes a `local_transform` whose composed world pose equals `body_pose` within 1e-4; sleeping bodies are not written (chunk versions unchanged); teleport via `local_transform` write detected while the pull's own write is not; a half degree turn written into `local_transform` reaches the body (root, static, parented, through the parent, character; P19); scale change rebuilds the shape; 10k sleeping bodies: `pull_transforms` allocation-free and < 0.3 ms in Development (`[bench]` tag, informative) |
 | `test_resting_bodies.cpp` (topic) | at the default sleeping settings a body on a static, kinematic, dynamic or collider-only support falls when the support is destroyed, loses its collider, is teleported, moved through `local_transform`, shrunk, scaled down, made a trigger or put on another layer; the two-crate stack; a support that goes between two pushes; a static support that arrives where a body sleeps; only the bodies that touch the changed space and collide with its layer are woken; the waking push allocates nothing; calm, awake riders on a plate without `ALLOW_SLEEPING`, lifts at 1, 2 and 6 m/s, a plate pulled away or opened like a trapdoor; a new layer, a `gravityFactor` back from 0, a cleared lock flag and a reversed gravity wake the body; a body teleported and put to sleep in one frame stays asleep |
@@ -1454,7 +1601,14 @@ paths are testable), `spawn_box(world, position, motion, halfExtents)`, `spawn_g
 Benchmarks (`tests/benchmarks/bench_physics.cpp`, not in ctest, thresholds of `08_testing.md` 7.1):
 `physics.step_10k_active` (8.0 ms, 0 allocations), `physics.step_10k_sleeping` (0.8 ms, 0 allocations),
 `physics.step_10k_sleeping_1k_triggers` (the sleeping field under 1,000 static triggers, P21: 1.5 ms, 0 allocations),
-`physics.sync_10k` (0.3 ms, 0 allocations).
+`physics.sync_10k` (0.3 ms, 0 allocations). `physics.step_2k_settling` runs 2,000 boxes in two-crate columns that never
+sleep.
+
+Two groups run a scene with and without a feature, so the difference is its price: `physics.step_1k_hinges_awake` and
+`_sleeping` against `physics.step_1k_free_awake` and `_sleeping` (P22), and `physics.step_1k_platform_riders` against
+`_plain_platform_riders`, 1,000 loads on 100 decks that turn back in every step (P23).
+`physics.push_1k_children_resting` and `_moving` time the push alone for 1,000 bodies with four child colliders each,
+still and in motion (P24, 0 allocations).
 
 Two additional rows measure #361. `physics.step_10k_calm_stacks` runs 5,000 two-crate columns on a
 kinematic plate that cannot sleep. `physics.step_10k_sleep_together` times 10,000 boxes going to sleep
@@ -1468,7 +1622,7 @@ The `feature_test` entities of `08_testing.md` 7.2 (`Ground`, `Stack_0..9`, `Bou
 
 ## 11. Out of scope / future
 
-- Constraints and joints (`JPH::Constraint` family), vehicles, soft bodies, buoyancy.
+- Joint kinds beyond the four of P22 (cone, pulley, gear, path), vehicles, soft bodies, buoyancy.
 - 2D physics (v1 uses 3D bodies with `LOCK_TRANSLATION_Z | LOCK_ROTATION_X | LOCK_ROTATION_Y`).
 - Mutable compound shapes, per-collider material/layer, height-field colliders (`JPH::HeightFieldShape`).
 - Parallel `CharacterVirtual` updates and character-vs-character collision (`CharacterVsCharacterCollisionSimple`).

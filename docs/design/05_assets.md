@@ -21,7 +21,7 @@ main-thread finalisation under a time budget; exposes `asset_ref<T>` (non-owning
 
 | # | Decision | Rationale |
 |---|---|---|
-| D1 | Identity is `asset_id = core::uuid` (v4). Paths are editor metadata. Sub-assets (glTF meshes, materials, embedded textures) get their own uuid, persisted in the owner's `.meta` under a stable `subPath` (`mesh/Body`). | Renames and moves never break references; re-import never silently changes references. |
+| D1 | Identity is `asset_id = core::uuid` (v4). Paths are editor metadata. Sub-assets (glTF meshes, materials, embedded textures) get their own uuid, persisted in the owner's `.meta` under a stable `subPath` (`mesh/0`). | Renames and moves never break references; re-import never silently changes references. |
 | D2 | `asset_ref<T>` is **non-owning**: `{asset_id, const asset_slot *}` (24 bytes, trivially copyable). `asset_handle` is the **owning**, type-erased, ref-counted RAII type. | Components live in ECS chunks and are memcpy'd, cloned and serialised 10,000 at a time; an atomic RMW per copy is unacceptable. Residency is owned by scene manager, renderer and editor through handles. |
 | D3 | Slots are allocated once per uuid and **never freed before `asset_manager` shutdown**. `get()` reads `mSlot->mObject` without hashing or locking, null unless an object of `T` is published. No generation counters. A uuid keeps its slot, handles and pin when its importer changes, so the slot's type can change in place: `get()` reads the object, checks the type and reads the object again (3.1) (amended 2026-12-22, #83; it was one atomic load while a slot's type could not change). | Removes the ABA/generation class of bugs at a small, bounded cost: about 370 bytes per touched uuid, index included (4,096 uuids in a 64-bit Linux Debug build with GCC 15.2: `asset_slot` 56 bytes, `slot_data` 256), without what a slot allocates itself (amended 2026-12-24, code sweep F178; it said 128 bytes). |
 | D4 | Publishing a payload (first load or reload) **swaps the pointer and bumps a per-slot `mVersion`**; the previous payload is retired for `RETIRE_FRAMES = 2` frames, then destroyed. A pointer from `get()` is valid until the end of the next frame; anything longer-lived holds the `asset_ref`. One exception: `unregister_type` frees the retired payloads of the type it removes at once (4.2), because their deleter is code of the module that registered the type, which may close its binary next; only code that knows the type can use such a pointer, and that code goes with the module. Retired payloads do not count as "in use", or every module unload would be vetoed for two frames after a scene unload (amended 2026-12-11, code sweep A9-1). | No per-type in-place swap code (the biggest implementation risk in the performance-first proposal). Dependents detect change with one `uint32_t` compare during work they already do. |
@@ -30,12 +30,12 @@ main-thread finalisation under a time budget; exposes `asset_ref<T>` (non-owning
 | D7 | The assets module knows no concrete asset type. Types are registered as `asset_type_desc` (64-bit FNV-1a id of the type name, version, loader). Only built-in type: `binary_asset`. | Respects the waves; the module is fully testable alone. |
 | D8 | Cache validity is **content hash based**: source hash (+ side files), canonical settings hash, importer version, type version, blob format version, platform. mtime+size is only a fast path to skip hashing. Every blob carries a payload hash; every cache/pack/meta write is `tmp + rename`. Anything failing validation is stale and re-imported, never trusted. | mtime lies (git checkout, copies, clock skew). A crash mid-write can never produce a half-loaded asset. |
 | D9 | The manager **auto-loads dependencies** listed in a blob header and does not finalise a dependent until every dependency is terminal (LOADED or FAILED). A slot holds handles to its dependencies while loaded. Cycles are rejected at import time and again at load time. | Materials finalise binding sets against loaded textures; residency of a dependency tree follows the root handle; wave-3 implementers never write ordering code. |
-| D10 | Hot reload = polling `file_watcher` (stat pass on a `LOW` job every 500 ms, so a main-thread wait never runs it (amended 2026-12-11, code sweep F134); change emitted after one stable interval) + `hot_reload_controller` that re-imports dirty sources and **reloads dependents through the normal pipeline** in dependency-depth order. Only types flagged `ASSET_TYPE_RELOAD_WITH_DEPENDENCIES` are reloaded transitively; others observe `version()` of their refs. | Identical on all three OSes, unit-testable with the memory VFS, one code path for reload. |
+| D10 | Hot reload = polling `file_watcher` (stat pass on a `LOW` job every 500 ms, so a main-thread wait never runs it (amended 2026-12-11, code sweep F134); change emitted after one stable interval) + `hot_reload_controller` that re-imports dirty sources and **reloads dependents through the normal pipeline** in dependency-depth order. Only types flagged `RELOAD_WITH_DEPENDENCIES` are reloaded transitively; others observe `version()` of their refs. | Identical on all three OSes, unit-testable with the memory VFS, one code path for reload. |
 | D11 | Export is **all-or-nothing**: closure over the forward graph from roots, every blob valid, one `content.cpak` + `manifest.json`, uuid-sorted TOC with binary search, 16-byte aligned payloads, identical payloads stored once, no timestamps or absolute paths. Two cooks of identical input are byte-identical (tested). | Reproducible, diffable exports; no partial packs. |
 | D12 | Blob providers are `asset_source` implementations: `cache_asset_source` (editor/dev), `pack_asset_source` (runtime), `memory_asset_source` (tests), `composite_asset_source` (plugin packs). The load pipeline is identical in all modes. | The runtime path is exercised by the same tests as the editor path. |
 | D13 | Threading rule, one sentence: **every `asset_manager`, `asset_database`, `hot_reload_controller` and `asset_cooker` mutating call is main-thread only**; callable from any thread are `asset_ref` copy/`get()`/`version()`/`state()`, `asset_handle` copy/move/destroy (atomics), `asset_type_registry::find*` and `size()` at any time, also while the main thread registers or removes a type (shared lock; `types()` is main thread only, 4.2; amended 2026-12-11, code sweep F025), `asset_source::read` (and `contains` / `type_of`, whose answers must be linearizable with record updates so a worker can recheck its decoder; amended 2026-12-22, #83), and `asset_database` lookups (shared lock). | One documented rule instead of a lock per method. |
 | D14 | Failure never throws and never crashes a frame. A FAILED slot returns `nullptr` from `get()`; `asset_manager::get_or_fallback()` returns the type's registered fallback, which its loader creates: the magenta unlit material (`material_asset::fallback()`), a 1x1 white texture, the unit cube, the uniform grey environment, the silent clip, an empty `binary_asset`; a type whose loader creates none, such as the model, gets `nullptr` (amended 2026-12-15). The renderer does not draw through this call. It builds GPU fallbacks of its own (`02_renderer.md` 2.2, 2.6): a mesh renderer's material slot whose asset failed draws the same magenta material, and an empty slot, or one whose material is still loading, draws the renderer's default grey material, which is neither an asset nor a fallback. Importer failures keep the previous blob. | Fixed decision (no exceptions); the editor stays usable while an artist fixes a file. |
-| D15 | Mount roots: `assets://` (project `assets/`) and `engine://` (engine built-ins). Asset path strings always carry the mount and optional sub path: `assets://models/robot.gltf#mesh/Body`. | Engine and project content share one namespace without colliding. |
+| D15 | Mount roots: `assets://` (project `assets/`), `engine://` (engine built-ins), and `modules://<name>/` (the content of a loaded module, 2.7). Asset path strings always carry the mount and optional sub path: `assets://models/robot.gltf#mesh/0`. | Engine, module, and project content share one namespace without colliding. |
 | D16 | Everything is compiled in every configuration; `conjure_runtime` simply never constructs the database, watcher, cooker or importers. | No `#ifdef` in public headers; stripping dev code from Distribution is a later size optimisation. |
 
 ---
@@ -58,17 +58,17 @@ below were left as written to keep the review history intact.
 - `asset_state : uint8_t`: `UNLOADED, QUEUED, LOADING, FINALISING, LOADED, RELOADING, FAILED`.
   Terminal states for dependency gating: `LOADED`, `FAILED`.
 - `asset_load_priority : uint8_t`: `LOW, NORMAL, HIGH`. FIFO within a level.
-- `asset_type_flags`: `ASSET_TYPE_NONE`, `ASSET_TYPE_RELOAD_WITH_DEPENDENCIES` (material only),
-  `ASSET_TYPE_EXCLUDE_FROM_PACK` (script source), `ASSET_TYPE_PINNED_FALLBACK` (fallback created
-  at registration, not lazily).
-- `asset_error_code : uint16_t`: `NOT_FOUND, NO_IMPORTER, NO_LOADER, META_INVALID, DUPLICATE_UUID,
+- `asset_type_flags`: `NONE`, `RELOAD_WITH_DEPENDENCIES` (materials, models, fonts), `EXCLUDE_FROM_PACK` (script
+  sources, font files and licences, UI contracts), `PINNED_FALLBACK` (fallback created at registration, not lazily),
+  `COOK_WHEN_REFERENCED` (fonts, UI documents, and UI registries: an export takes them only when used, 3.8).
+- `assets_error : uint16_t` (`assets_error.h`): `NONE, NOT_FOUND, NO_IMPORTER, NO_LOADER, META_INVALID, DUPLICATE_UUID,
   IO_ERROR, IMPORT_FAILED, CACHE_MISS, CACHE_CORRUPT, LOAD_FAILED, FINALISE_FAILED, TYPE_MISMATCH,
   TYPE_UNKNOWN, TYPE_DUPLICATE, CYCLIC_DEPENDENCY, PACK_CORRUPT, UNBOUND, SHUTTING_DOWN, TIMEOUT,
-  TYPE_VERSION_MISMATCH`; `make_asset_error(code, message)` builds a `core::error` in the assets category.
+  TYPE_VERSION_MISMATCH`; `core::make_error(code, message)` builds a `core::error` in the assets category.
   `TYPE_VERSION_MISMATCH` (a blob cooked with another version of its type than the registered one, 3.3) was
   appended last, so no earlier value moved (amended 2026-12-11, code sweep F185).
 - Constants: `RETIRE_FRAMES = 2`, `MAX_ASSET_TYPES = 256`, `DEFAULT_MAX_JOBS_IN_FLIGHT = 8`,
-  `DEFAULT_WATCH_INTERVAL_MS = 500`, `COOKED_BLOB_FORMAT_VERSION`, `PACK_FORMAT_VERSION`,
+  `DEFAULT_WATCH_INTERVAL_SECONDS = 0.5`, `COOKED_BLOB_FORMAT_VERSION`, `PACK_FORMAT_VERSION`,
   `META_SCHEMA_VERSION` (all 1).
 
 ### 2.2 Slot (`asset_slot.h`, public, read-only from outside the module)
@@ -119,8 +119,9 @@ struct asset_type_desc {
     asset_type_id mId = asset_type_id::INVALID;
     std::string mName = {};                          // "conjure.renderer.texture"
     uint32_t mVersion = 1;                           // Bump to invalidate every cooked blob of the type.
-    asset_type_flags mFlags = ASSET_TYPE_NONE;
+    asset_type_flags mFlags = asset_type_flags::NONE;
     std::unique_ptr<asset_loader> mLoader = nullptr;
+    asset_export_inspector mExportInspector = {};    // Checks each member before a cook writes its pack; may be empty.
 };
 ```
 
@@ -146,21 +147,23 @@ virtual call on the hot path.
 
 ```json
 {
-  "schema": 1,
-  "uuid": "7f3c1d2e-5d2b-4e7a-9c1f-2b6d8e4a7f01",
   "importer": "conjure.renderer.gltf",
-  "importerVersion": 3,
-  "settings": { "scale": 1.0, "generateTangents": true },
-  "subAssets": { "material/Skin": "c3d4...", "mesh/Body": "a1b2..." }
+  "importerVersion": 5,
+  "schema": 1,
+  "settings": {
+    "collision": "exact", "generateTangents": true, "importCameras": false, "importLights": true, "scale": 1.0
+  },
+  "subAssets": { "collision/0": "e5f6...", "material/0": "c3d4...", "mesh/0": "a1b2..." },
+  "uuid": "7f3c1d2e-5d2b-4e7a-9c1f-2b6d8e4a7f01"
 }
 ```
 
-`asset_meta { asset_id mId; std::string mImporterId; uint32_t mImporterVersion; core::json::value
-mSettings; std::vector<sub_asset_entry> mSubAssets; core::json::value mUnknown; }`. `settings` is
-opaque to the module (hashed canonically: sorted keys, minified). `subAssets` is append-only and
-sorted by `subPath` on write. Unknown keys are preserved. A corrupt `.meta` is **never**
-overwritten; the record is flagged `META_INVALID`. A uuid change in an existing `.meta` is refused
-(ERROR log, in-memory uuid kept) because it would orphan references.
+`asset_meta { asset_id mId; std::string mImporterId; uint32_t mImporterVersion; core::json::value mSettings;
+std::vector<sub_asset_entry> mSubAssets; core::json::value mUnknown; }`. `settings` is opaque to the module (hashed
+canonically: sorted keys, minified); a new `.meta` gets the importer's defaults, and the importer may describe the keys
+(4.4). `subAssets` is append-only. Every key is written in sorted order, so a diff shows only what changed. Unknown keys
+are preserved. A corrupt `.meta` is **never** overwritten; the record is flagged `META_INVALID`. A uuid change in an
+existing `.meta` is refused (ERROR log, in-memory uuid kept) because it would orphan references.
 
 ### 2.7 Database record (`asset_database.h`, editor/dev)
 
@@ -170,7 +173,8 @@ the mount root); std::string mSubPath ("" for the primary); std::string mImporte
 mSourceSize; int64_t mSourceWriteTime (fast-path hint only); uint64_t mSourceHash (source bytes +
 side files, sorted by path); uint64_t mSettingsHash; asset_record_status mStatus }` with
 `asset_record_status : uint8_t { OK, MISSING_SOURCE, META_INVALID, DUPLICATE_UUID, IMPORT_FAILED,
-NO_IMPORTER }`.
+NO_IMPORTER, CYCLIC_DEPENDENCY }`. Only files and their sub-assets have records:
+a folder has no uuid, no `.meta`, and no record (3.9).
 
 Indexes: `uuid -> record`, `"mount://path#sub" -> uuid`, forward and reverse dependency graphs as
 CSR arrays (`mFirstEdge`/`mEdgeCount` per record, rebuilt after each import batch), and
@@ -182,13 +186,18 @@ uuid to a copy (3.7). `open()` uses a snapshot whose mounts are the first ones c
 other: a mount added after them has no records until the next scan, so an engine that mounts one folder more imports no
 project again (amended 2026-12-24, code sweep F034).
 
+**Amended 2026-12-29.** The path index chooses a record for each full path, including its sub-path. When a new
+source takes the path of a `MISSING_SOURCE` record, a part common to both sources resolves to the new part.
+A part unique to the missing source still resolves to its missing record. Neither lookup changes any uuid.
+
 The engine mounts `assets`, `engine` (read-only) and, for a project, `modules`: one file system whose first path segment
 is a module, over the first content folder of every module that is loaded. Its files are `modules://<name>/x` assets. A
-folder inside the project is writable, so a scan writes the missing `.meta` files there; one outside it is read-only,
-and a file without a `.meta` is `META_INVALID` (the cook skips one no importer claims, 3.8). A folder that is, lies in
-or holds the project's assets folder is not indexed, or one file would be two records with one uuid; neither is one that
-holds the project. Hot reload does not watch the mount, and no editor command writes to it (amended 2026-12-24, code
-sweep F034).
+folder inside the project is writable, so a scan writes the missing `.meta` files there. One outside it is read-only,
+and a file without a `.meta` is `META_INVALID` (the cook skips one no importer claims, 3.8), unless the plugin is linked
+into the project: then a missing `.meta` is created, its first successful import adds the part ids, and no other `.meta`
+there is changed (`asset_mount::pathAccess`, `meta_access`; #389). A folder that is, lies in or holds the project's
+assets folder is not indexed, or one file would be two records with one uuid; neither is one that holds the project. Hot
+reload does not watch the mount, and no editor command writes to it (amended 2026-12-24, code sweep F034).
 
 ### 2.8 Cooked blob (`cooked_blob.h`)
 
@@ -240,7 +249,7 @@ toc[N] (72 bytes each) : id(16) type(8) typeVersion(4) flags(4) blobOffset(8) bl
                          payloadHash(8) dependencyStart(4) dependencyCount(4) nameOffset(4)
                          nameLength(4), sorted by id
 dependency table       : asset_id[]
-string table           : UTF-8 asset paths "assets://models/robot.gltf#mesh/Body"
+string table           : UTF-8 asset paths "assets://models/robot.gltf#mesh/0"
 blobs                  : payloads only, each 16-byte aligned, identical payloads stored once
 ```
 
@@ -615,7 +624,7 @@ hot_reload_controller::update()                                             [mai
     for uuid in ordered:
         FAILED and changed: manager.retry_failed(uuid) (counted in reloaded)
         UNLOADED and changed: re-type from the record, load nothing
-        skip unless uuid in changed or its type has ASSET_TYPE_RELOAD_WITH_DEPENDENCIES
+        skip unless uuid in changed or its type has RELOAD_WITH_DEPENDENCIES
         in flight, a known type replaced by another: switch now (counted in reloaded, dropped from deferred)
         in flight otherwise (same type, the type already pending, or a first type learned): deferred until LOADED
         LOADED: manager.reload(uuid)
@@ -698,10 +707,10 @@ load, the deferred call can add one more read.
 
 ```
 asset_cooker::cook(settings) -> result<cook_report>
-    database.scan(); roots = mRoots + mAlwaysInclude + every engine:// asset
-        (mIncludeAll: all records but NO_IMPORTER / MISSING_SOURCE ones that mRoots and mAlwaysInclude
-         do not name; each skipped one not in the closure -> report.mWarnings)
-    closure = database.dependency_closure(roots) minus ASSET_TYPE_EXCLUDE_FROM_PACK types
+    database.scan(); roots = mRoots + mAlwaysInclude + every engine:// asset but those shipped only when used (below)
+        (mIncludeAll: all records but those, and but NO_IMPORTER / MISSING_SOURCE ones that mRoots and
+         mAlwaysInclude do not name; each skipped stray not in the closure -> report.mWarnings)
+    closure = database.dependency_closure(roots) minus EXCLUDE_FROM_PACK types
     import stale members (is_stale per member) in parallel;
         any failure -> error(IMPORT_FAILED), report.mFailures, write nothing
     pack_writer: add each blob (re-verify payloadHash; uuids in a hash set), sort by uuid, dedup payloads by
@@ -714,6 +723,12 @@ handles or a source deleted from disk must not block it. Decided in the 2026-11-
 statuses are skipped with a warning (`'<path>' skipped: record is NO_IMPORTER`), which the export report copies.
 `META_INVALID`, `DUPLICATE_UUID`, `CYCLIC_DEPENDENCY` and `IMPORT_FAILED` still fail the cook, and so does a
 skipped status on a record that `mRoots` or `mAlwaysInclude` names or that a member depends on.
+
+**Shipped only when used.** Two groups are no roots by themselves, also not with `mIncludeAll`: the starting library
+(`engine://shapes/` and `engine://skies/`; amended 2026-12-26, #440, #441) and every record of a `COOK_WHEN_REFERENCED`
+type. They ship when a member depends on them or the settings name them; the starting library also when a root prefix
+(below) holds it. The files of an importer that is `never_packed()` (scripts, UI contracts) are left out without a word
+unless the settings name them, so a broken `.meta` of one fails no export.
 
 **Module content** (amended 2026-12-24, code sweep F034). `cook_settings::rootPrefixes` makes every record below an
 asset path prefix a root, with or without `includeAll`, and `skipPrefixes` keeps the records below one from being any.
@@ -738,6 +753,40 @@ export report naming the field, the script, the entity and the document, and so 
 mounts that names nothing. The warning says only what the field holds, since the text may be an id of the game's own. An
 asset that is there but cannot cook fails the export, as one that a component names.
 
+### 3.9 Moving, deleting, and folders (editor)
+
+Added 2026-12-28; the code is of 2026-12-26 (#438) and 2026-12-27 (#458). This is the database's part. The commands
+and the panel are in `04_editor.md` 4.4 and 3.14, and how undo keeps the files in its D30. Changes made outside the
+editor are in 3.7 above.
+
+**Moving and renaming.** Scenes and prefabs name an asset by its uuid, so none of them changes when it moves.
+`relocate_sources(paths, rewritten, move)` takes any number of files of `assets://`, side files among them. It checks
+every name, calls `move` once, which moves the files and their `.meta` on disk, and then changes all paths in one step,
+those of side files too. Uuids, sub-assets, cached files, the dependency graph, and loaded payloads stay, and nothing is
+imported. It refuses while an import runs, a batch is open, or deferred imports are left (3.6), and when a name is not
+portable, a record has the new path, or a source is `MISSING_SOURCE`, `META_INVALID`, or `DUPLICATE_UUID`. The names are
+relative to `assets://`, those in `rewritten` the old ones.
+
+What names a file by its path has to be rewritten by the caller. `asset.move` does it for the project file, the
+`buffers` and `images` of a glTF, and UI documents and registries, and passes the changed sources in `rewritten`, which
+marks them for an import. Paths written in scripts are listed, and changed only when the request says so.
+`move_asset()` renames one source and its `.meta` and knows nothing of side files; no editor command uses it.
+
+**Deleting.** `delete_assets()` removes all of its assets or none, and does not ask who uses them: that is the editor's
+part. It finds the users, and with a choice for each used file (clear or replace, and in a folder also keep or move) it
+rewrites them in the same undo step (#484). A delete with `force` leaves them as they are. A reference that is left
+keeps the uuid, and its loads fail `NOT_FOUND` until the asset is back.
+
+**Folders.** The database knows files only, so it never hears of an empty folder: the Assets panel reads folders from
+the disk. A deleted folder leaves and comes back by one rename. `capture_folder()` copies the records below it with their
+parts, claims, and dependencies; `move_folder(records, restore, move)` checks that no other asset has taken a path or a
+uuid meanwhile, calls `move`, and takes the records out or puts them back without an import. `check_folder_restore()`
+makes the check for putting them back alone. `discard_folder()` deletes for good. The editor uses it only with
+`allowUnrecorded`, for a folder that undo cannot keep: one that is too large, one whose assets folder lies outside the
+project, or one the undo folder cannot take. It first renames the folder into a marked sibling,
+`.conjure-folder.tmp-delete-<uuid>`, whose content is no source, and the first scan of the next start tries again to
+remove what is left there.
+
 ---
 
 ## 4. Public API (`engine/include/conjure/assets/`)
@@ -748,23 +797,24 @@ Every header includes only `conjure/core/...` and the standard library.
 |---|---|
 | `assets.h` | umbrella include |
 | `log_category.h` | `CONJURE_LOG_CATEGORY(ASSETS)` |
-| `asset_types.h` | `asset_id`, `asset_type_id`, `make_asset_type_id`, `asset_state`, `asset_load_priority`, `asset_type_flags`, `asset_error_code`, `make_asset_error`, constants |
+| `asset_types.h` | `asset_id`, `asset_type_id`, `make_asset_type_id`, `asset_state`, `asset_load_priority`, `asset_type_flags`, `asset_type_traits<T>`, `CONJURE_DECLARE_ASSET_TYPE`, constants |
+| `assets_error.h` | `assets_error`, `assets_error_name` |
 | `asset_payload.h` | `asset_payload`, `make_payload<T>` |
 | `asset_slot.h` | `asset_slot` |
 | `asset_ref.h` | `asset_ref<T>`, `asset_handle` |
-| `asset_type_registry.h` | `asset_type_traits<T>`, `CONJURE_DECLARE_ASSET_TYPE`, `asset_type_desc`, `asset_type_registry` |
+| `asset_type_registry.h` | `asset_type_desc`, `make_asset_type_desc<T>`, `asset_export_inspection`, `asset_export_inspector`, `asset_type_registry`, `asset_type_registry_hooks` |
 | `asset_loader.h` | `load_context`, `finalise_context`, `asset_loader`, `typed_asset_loader<T, Intermediate>` |
-| `asset_importer.h` | `import_context`, `imported_asset`, `import_output`, `asset_importer`, `importer_registry` |
+| `asset_importer.h` | `import_context`, `imported_asset`, `import_output`, `import_fact`, `cooked_fact_reader`, `asset_importer`, `importer_registry` |
 | `asset_meta.h` | `sub_asset_entry`, `asset_meta`, `read_asset_meta`, `write_asset_meta`, `canonical_settings_hash` |
 | `cooked_blob.h` | `cooked_blob_header`, `cooked_blob`, `write_cooked_blob`, `parse_cooked_blob` |
 | `asset_cache.h` | `cache_expectation`, `asset_cache` |
 | `asset_source.h` | `asset_source`, `cache_asset_source`, `pack_asset_source`, `memory_asset_source`, `composite_asset_source` |
 | `asset_pack.h` | `pack_header`, `pack_toc_entry`, `pack_stats`, `pack_reader`, `pack_writer` |
-| `asset_database.h` | `asset_record_status`, `asset_record`, `asset_mount`, `scan_report`, `import_report`, `asset_database` |
+| `asset_database.h` | `asset_record_status`, `asset_record`, `meta_policy`, `meta_access`, `asset_mount`, `scan_report`, `import_report`, `import_diagnostics`, `deleted_source_keeper`, `asset_database` |
 | `asset_manager.h` | `asset_manager_desc`, `asset_event_kind`, `asset_event`, `asset_event_callback`, `asset_subscription`, `asset_load_batch`, `asset_manager_stats`, `asset_manager` |
 | `file_watcher.h` | `file_change_kind`, `file_change`, `file_watcher`, `polling_file_watcher` |
-| `hot_reload.h` | `hot_reload_controller` |
-| `asset_cooker.h` | `cook_settings`, `cook_failure`, `cook_report`, `asset_cooker` |
+| `hot_reload.h` | `hot_reload_report`, `hot_reload_controller` |
+| `asset_cooker.h` | `cook_extend_roots`, `cook_settings`, `cook_runtime_component`, `cook_failure`, `cook_report`, `asset_cooker` |
 | `binary_asset.h` | `binary_asset`, `binary_importer`, `binary_loader`, `register_binary_asset_type` |
 
 Private (`engine/src/assets/`): one `.cpp` per public header plus `asset_slot_table.{h,cpp}`,
@@ -944,8 +994,14 @@ namespace conjure::assets {
             /// <summary>Stable uuid for a named sub-asset; allocated on first use, persisted to the meta.</summary>
             [[nodiscard]] asset_id sub_asset_id(std::string_view subPath);
 
-            /// <summary>Uuid of another source in the project (an external .png a glTF cites).</summary>
-            [[nodiscard]] std::optional<asset_id> find_asset_by_path(std::string_view relativePath) const;
+            /// <summary>Whether an earlier import reserved this sub-asset, even if since removed.</summary>
+            [[nodiscard]] bool has_sub_asset(std::string_view subPath) const;
+
+            /// <summary>Uuid of another source, by asset path or relative to this source's folder.</summary>
+            [[nodiscard]] std::optional<asset_id> find_asset_by_path(std::string_view path) const;
+
+            /// <summary>Records a side file without reading it: the source is imported again when it appears.</summary>
+            void watch_path(std::string_view path);
             void add_warning(std::string message);
     };
 
@@ -958,7 +1014,18 @@ namespace conjure::assets {
             [[nodiscard]] virtual std::string_view id() const noexcept = 0;        // "conjure.renderer.gltf"
             [[nodiscard]] virtual uint32_t version() const noexcept = 0;           // Bump to invalidate cache.
             [[nodiscard]] virtual std::span<const std::string_view> extensions() const noexcept = 0;
-            [[nodiscard]] virtual core::json::value default_settings() const;
+            [[nodiscard]] virtual core::json::document default_settings() const;
+
+            /// <summary>The settings and the facts Properties shows (below). The default describes neither.</summary>
+            [[nodiscard]] virtual core::json::document describe_settings() const;
+            [[nodiscard]] virtual core::result<std::vector<import_fact>> describe_cooked(
+              core::vfs::file *file,
+              uint64_t offset,
+              uint64_t size
+            ) const;
+
+            /// <summary>True when no pack holds what this importer makes (3.8). The default is false.</summary>
+            [[nodiscard]] virtual bool never_packed() const noexcept;
 
             /// <summary>Worker thread. Const, deterministic, touches no shared state beyond the context.</summary>
             [[nodiscard]] virtual core::result<import_output> import(import_context &context) const = 0;
@@ -972,13 +1039,25 @@ std::vector<std::byte> mPayload }`; `import_output { std::vector<imported_asset>
 exactly one entry whose `mSubPath` is empty. `importer_registry`:
 `register_importer(std::unique_ptr<asset_importer>)` (duplicate id fails), `unregister_importer(id)`
 (refused while imports are in flight), `find(id)`, `find_for_extension(ext)` (case-insensitive),
-`importers()`.
+`find_for_path(path)` (the longest registered suffix of the file name wins), `fact_reader(id)`, `importers()`.
+
+**Settings and facts** (amended 2026-12-26, #425). `describe_settings()` is a JSON array in the order Properties shows
+it. Each entry has a `key`, a `label`, and a `kind`: `switch`, `integer`, `number`, or `choice`. An integer or a number
+can give `min`, `max`, `step`, and `unit`; `choices` pair a value with a title, and for an integer or a number they are
+presets; `onlyWhile` names another setting and the values of it with which this one counts. Its `automatic` is the value
+that leaves the choice to the importer, and `fact` the row of the cooked facts that then says what was chosen.
+`describe_cooked()` reads rows such as Dimensions
+or Length from the header of the cooked payload, on a worker; with a null file it gives the labels alone, without
+reading. Textures, models, and clips describe their settings, textures and clips their payload too. `fact_reader(id)` is
+a reader a job can keep: once the importer is gone it answers `NOT_FOUND`. A key of a `.meta` that the description lacks
+is a warning of each import and goes to the importer unchanged. An importer that describes no settings gives no such
+warning.
 
 ### 4.5 `asset_manager.h`
 
 `asset_manager_desc { core::jobs::job_system *mJobs; std::unique_ptr<asset_source> mSource;
-uint32_t mMaxJobsInFlight = DEFAULT_MAX_JOBS_IN_FLIGHT; std::chrono::microseconds mFinaliseBudget
-= 2000us; std::chrono::milliseconds mBlockingTimeout = 30000ms }`.
+uint32_t mMaxJobsInFlight = DEFAULT_MAX_JOBS_IN_FLIGHT; double mFinaliseBudgetSeconds = 0.002; double
+mBlockingTimeoutSeconds = 30.0 }`.
 `asset_event_kind : uint8_t { LOADED, RELOADED, RELOAD_FAILED, FAILED, UNLOADED }`;
 `asset_event { mKind, asset_id mId, asset_type_id mType, uint32_t mVersion, const core::error
 *mError (FAILED / RELOAD_FAILED only) }`; `using asset_event_callback =
@@ -1052,7 +1131,8 @@ namespace conjure::assets {
             asset_database(
               core::vfs::file_system &fileSystem,
               importer_registry &importers,
-              const asset_type_registry &types
+              const asset_type_registry &types,
+              core::jobs::job_system *jobs = nullptr
             );
             ~asset_database();
 
@@ -1065,11 +1145,18 @@ namespace conjure::assets {
               std::span<const asset_id> ids,
               core::jobs::job_system &jobs
             );
-            [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath);
+            [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath,
+              meta_policy policy = meta_policy::CREATE_IF_MISSING);
             [[nodiscard]] core::result<void> move_asset(const asset_id &id, std::string_view newAssetPath);
+            [[nodiscard]] core::result<void> relocate_sources(       // Any number of files in one step (3.9).
+              std::span<const std::pair<std::string, std::string>> paths,
+              std::span<const std::string> rewritten,
+              const std::function<core::result<void>()> &move
+            );
             [[nodiscard]] core::result<void> delete_asset(const asset_id &id);
             [[nodiscard]] core::result<void> delete_assets(std::span<const asset_id> ids,    // All or none. The keeper
-              deleted_source_keeper *keeper = nullptr);     // may move each source away instead (undo, 04 D30).
+              deleted_source_keeper *keeper = nullptr,      // may move each source away instead (undo, 04 D30).
+              bool *outUnchanged = nullptr);                // Whether a failure left every file as it was.
 
             // An asset whose file is gone, for the undo of forgetting it (amended 2026-12-24, #382).
             [[nodiscard]] core::result<std::vector<std::byte>> capture_missing_asset(const asset_id &id) const;
@@ -1110,20 +1197,23 @@ namespace conjure::assets {
 ```
 
 Further `asset_database` members: `create_asset(assetPath, importerId, initialBytes)`, `save_snapshot()`, `records()`,
-`read_meta(id)`, `write_meta(id, meta)`, `is_stale(id)` (3.6), `hold_snapshot()` / `release_snapshot()`,
-`hold_cycle_check()` / `release_cycle_check()`, `remember_taken_uuid()`, `was_uuid_taken_from()` and
-`forget_left_out()` (3.7), `revision()` (a number that is new after every change to the records; staleness and the
+`read_meta(id)`, `write_meta(id, meta)`, `set_importer(id, importerId)` (8), `last_import(id)` (the failure and the
+warnings of a source's last import, in memory only), `side_files_of(id)`, `capture_folder()`, `check_folder_restore()`,
+`move_folder()`, and `discard_folder()` (3.9), `is_stale(id)` and `request_cache_repair(id)` (3.6),
+`mark_source_missing(id)`, `mark_source_present(id)`, and `refresh_source(id)` (for hot reload), `hold_snapshot()` /
+`release_snapshot()`, `hold_cycle_check()` / `release_cycle_check()`, `remember_taken_uuid()`, `was_uuid_taken_from()`
+and `forget_left_out()` (3.7), `revision()` (a number that is new after every change to the records; staleness and the
 type registry are not part of it) and `is_cache_path(filePath)` and `is_editor_path(filePath)` (2.9), and the deferred
-imports of 3.6. `asset_cache(fileSystem, cacheRoot, platform)`:
-`read_header(id)`, `read(id)` (validates every field), `write(blob)` (tmp + rename), `write_staged(blob)` /
-`commit_staged(id)` / `discard_staged(id)` (3.6), `is_valid(header, cache_expectation)`, `remove(id)`,
-`remove_temporaries()`, `clear()`. `pack_writer`: `add(blob, assetPath)`,
-`write(fileSystem, packPath) -> result<pack_stats>` (sorts, dedups, tmp + rename), `write_manifest(fileSystem, path)`.
-`pack_reader`: `open(fileSystem, packPath)` (validates header and content hash, keeps the tables only; 2.10),
-`find_by_name(assetPath)` (binary search over the name index), `find(id) -> const pack_toc_entry *` (binary search),
-`read(entry) -> result<cooked_blob>` (positional read), `toc()`, `name_of(entry)`, `content_hash()`.
-`cache_asset_source(cache, database)`, `pack_asset_source(reader)`, `memory_asset_source` (tests add blobs directly) and
-`composite_asset_source` (resolves in insertion order) implement `asset_source`.
+imports of 3.6. `asset_cache(fileSystem, cacheRoot, platform)`: `read_header(id)`, `read(id)` (validates every field),
+`write(blob)` (tmp + rename), `write_staged(blob)` / `commit_staged(id)` / `discard_staged(id)` (3.6),
+`is_valid(header, cache_expectation)`, `remove(id)`, `remove_temporaries()`, `clear()`. `pack_writer`:
+`add(blob, assetPath)`, `write(fileSystem, packPath) -> result<pack_stats>` (sorts, dedups, tmp + rename),
+`write_manifest(fileSystem, path)`. `pack_reader`: `open(fileSystem, packPath)` (validates header and content hash,
+keeps the tables only; 2.10), `find_by_name(assetPath)` (binary search over the name index),
+`find(id) -> const pack_toc_entry *` (binary search), `read(entry) -> result<cooked_blob>` (positional read), `toc()`,
+`name_of(entry)`, `content_hash()`. `cache_asset_source(cache, database)`, `pack_asset_source(reader)`,
+`memory_asset_source` (tests add blobs directly) and `composite_asset_source` (resolves in insertion order) implement
+`asset_source`.
 
 ### 4.7 `file_watcher.h`, `hot_reload.h`, `asset_cooker.h`
 
@@ -1162,14 +1252,15 @@ namespace conjure::assets {
 
 `file_change { std::string mPath; file_change_kind mKind }` with `file_change_kind : uint8_t
 { ADDED, MODIFIED, REMOVED }`. `polling_file_watcher final : file_watcher` is constructed with
-`(core::vfs::file_system &, core::jobs::job_system &, std::chrono::milliseconds interval)` and adds
+`(core::vfs::file_system &, core::jobs::job_system &, double intervalSeconds)` and adds
 `scan_now()` (tests: one synchronous pass). `cook_settings { std::string mOutputDirectory;
-std::string mPlatform; std::vector<asset_id> mRoots; std::vector<asset_id> mAlwaysInclude; bool
-mIncludeAll = false; bool mWriteManifest = true }`; `cook_report { mAssetCount, mPackBytes,
+std::string mPlatform; std::vector<asset_id> mRoots; std::vector<asset_id> mAlwaysInclude; cook_extend_roots
+mExtendRoots; std::vector<std::string> mRootPrefixes; std::vector<std::string> mSkipPrefixes; bool
+mIncludeAll = false; bool mWriteManifest = true }` (3.8); `cook_report { mAssetCount, mPackBytes,
 mDuplicatesRemoved, mContentHash, std::vector<cook_failure> mFailures, std::vector<std::string>
-mWarnings }`. `asset_cooker(asset_database &, asset_cache &, core::vfs::file_system &,
-core::jobs::job_system &)` offers `[[nodiscard]] core::result<cook_report> cook(const cook_settings
-&settings)` (all or nothing).
+mWarnings, std::vector<std::string> mNotices, std::vector<cook_runtime_component> mRuntimeComponents }`.
+`asset_cooker(asset_database &, const asset_cache &, core::vfs::file_system &, core::jobs::job_system &)` offers
+`[[nodiscard]] core::result<cook_report> cook(const cook_settings &settings)` (all or nothing).
 
 ---
 
@@ -1225,6 +1316,9 @@ total strong refs == 0; release: log and continue). Slots are owned by the manag
 | Same-type `reload` while the asset is still loading (amended 2026-12-22, #347) | Queued work reads the newest blob; a stage waiting to finalise restarts; requests during a job coalesce into one more read when the attempt ends, also after a failure. The attempt's LOADED, RELOADED, RELOAD_FAILED or FAILED event can arrive with the slot already RELOADING or QUEUED (3.3) |
 | Source removed while loaded | Payload stays loaded; record `MISSING_SOURCE`; future loads FAIL `NOT_FOUND` |
 | Missing asset removed on purpose, then undone (amended 2026-12-24, #382) | `delete_asset` drops the family's records and a leftover `.meta`; `restore_missing_asset` brings both back as `MISSING_SOURCE`, never the source, and refuses a path or a uuid that is in use. Of an asset whose path another one has (`is_shadowed()`) only the records go and come back. An older missing record at the path stays, found by path again once the restored family is gone |
+| A move is refused, or its files cannot be moved (added 2026-12-28) | `relocate_sources` checks before it calls `move`; when `move` fails it has put the files back, and the records keep their old paths (3.9) |
+| A folder deleted for good is not removed whole (added 2026-12-28) | It stays deleted; the message names what is left, and the first scan of the next start tries again (3.9) |
+| A setting in a `.meta` that its importer does not describe (added 2026-12-28) | Kept and passed on; each import warns with its name, unless the importer describes no settings at all (4.4) |
 | A deletion fails part way (amended 2026-12-24, #382) | Every source and `.meta` of the list is renamed to a `.tmp-delete-<uuid>` sibling before any is removed; a failure restores names and contents and keeps the records, or names the copy left when that fails too. A scan warns of leftovers and never removes them |
 | Removed source restored (amended 2026-12-22) | Re-imported by hot reload; its loads that failed `NOT_FOUND`, the owner's and each surviving sub-asset's, are retried once even when the payload hashes are unchanged (3.7); a dropped sub-asset stays failed |
 | Cook: any import failure | Nothing written; `cook_report::mFailures` lists every failing asset |
@@ -1284,27 +1378,32 @@ destruction: the asset manager, destroyed later, then frees the type's payloads 
 mapped (amended 2026-12-11, code sweep A14-2, L-conc-1).
 
 **Offers to `renderer` (wave 3).** Registers `conjure.renderer.texture` (`.png .jpg .jpeg .tga .bmp .jxl`, decoded by
-signature; settings colour space, filter, wrap, mips; importer version 2 since JPEG XL), `conjure.renderer.environment` (`.hdr`, or a JPEG XL whose `.meta` names it; the importer bakes the cubemap, SH9
-and prefiltered specular on the CPU so the payload is deterministic, R34), `conjure.renderer.mesh`, `conjure.renderer.material` (flag
-`RELOAD_WITH_DEPENDENCIES`), `conjure.renderer.model` (glTF importer `conjure.renderer.gltf`: model primary +
-mesh/material/texture sub-assets; external images resolve to their own assets via `find_asset_by_path`,
-`.bin` via `read_side_file`). Registration happens through `renderer::register_asset_types(types, importers)`,
-called by the engine's `renderer_subsystem`. Renderer loaders are CPU-only; the engine's `renderer_subsystem`
-subscribes to LOADED / RELOADED / UNLOADED and drives `renderer::upload_*` / `release_*` (R10). Mesh instances
-compare cached material `version()` during extraction.
+signature; settings colour space, filter, wrap, mips; importer version 2 since JPEG XL), `conjure.renderer.environment`
+(`.hdr`, or a JPEG XL whose `.meta` names it; the importer bakes the cubemap, SH9 and prefiltered specular on the CPU so
+the payload is deterministic, R34), `conjure.renderer.mesh`, `conjure.renderer.material` (flag
+`RELOAD_WITH_DEPENDENCIES`), `conjure.renderer.model` (the same flag; glTF importer `conjure.renderer.gltf`: model
+primary + mesh/material/texture sub-assets, and a collision sub-asset per mesh when its Collision setting asks for them
+(`02_renderer.md`, "Model collision"); buffers and images in files of their own are side files, read via
+`read_side_file`, and each texture of the glTF is a sub-asset of the model). Registration happens through
+`renderer::renderer::register_asset_types(types, importers, jobs, cookCollision)`, called by the engine's
+`renderer_subsystem`. Renderer loaders are CPU-only; the engine's `renderer_subsystem` subscribes to LOADED / RELOADED /
+UNLOADED and drives `renderer::upload_*` / `release_*` (R10). Mesh instances compare cached material `version()` during
+extraction.
 
-**Offers to `audio`.** `conjure.audio.clip` (`.wav .ogg .mp3 .flac`; setting `storage: auto | pcm | streamed`,
-`12_audio.md` 2.2). The loader is CPU-only: the clip payload is self-contained and no `audio_engine` takes part in
-`finalise` (R43). `audio` depends publicly on `assets` for `register_asset_types` and `asset_ref<audio_clip>`.
+**Offers to `audio`.** `conjure.audio.clip` (`.wav .ogg .mp3 .flac`; settings in `12_audio.md` 2.2, among them
+`storage: auto | pcm | streamed` and `kind`, music or sound, which only the editor reads). The loader is CPU-only: the
+clip payload is self-contained and no `audio_engine` takes part in `finalise` (R43). `audio` depends publicly on
+`assets` for `register_asset_types` and `asset_ref<audio_clip>`.
 
 **Offers to `physics`.** `conjure.physics.collision_mesh` (`collision_mesh_importer`, `14_physics.md` 2.7; it claims
-`.obj` by extension and also reads `.gltf` / `.glb`): positions + indices cooked deterministically; the CPU-only
-loader builds the Jolt shape on the asset job and `finalise` publishes it. A glTF is a render model by extension;
-one that should be collision geometry is a file whose `.meta` names the collision importer (R44), which
-`asset_database::set_importer(id, importerId)` writes: the uuid is kept, the settings become that importer's
-defaults and the asset is stale until imported. An importer may read formats it does not claim, and
-`importer_registry::register_importer` warns when two importers claim one extension (the first registered stays the
-importer by extension), so a file type never goes silently to whichever module registered first (code sweep F137).
+`.obj` by extension and also reads `.gltf` / `.glb`): positions + indices cooked deterministically; the CPU-only loader
+builds the Jolt shape on the asset job and `finalise` publishes it. A glTF is a render model by extension; one that
+should be collision geometry is a file whose `.meta` names the collision importer (R44), which
+`asset_database::set_importer(id, importerId)` writes: the uuid is kept, the settings become that importer's defaults
+and the asset is stale until imported. A model can also stay a render model and bring its own collision sub-assets
+(above). An importer may read formats it does not claim, and `importer_registry::register_importer` warns when two
+importers claim one extension (the first registered stays the importer by extension), so a file type never goes silently
+to whichever module registered first (code sweep F137).
 
 **Offers to `scene`.** `conjure.scene.scene` (`.scene.json`) and `conjure.scene.prefab` (`.prefab.json`; R45): the
 importer canonicalises the JSON and extracts every `asset_ref` uuid as a dependency via reflection,
@@ -1328,9 +1427,10 @@ builds (R23); `asset_database::scan()` + `import_stale()` in `post_startup`, aft
 (R33), or `defer_stale_imports()` and the load hook in the editor's window (3.6); `asset_cooker` as
 step 2 of the engine's `export_pipeline` (R21).
 
-**Offers to `editor`.** `asset_database` queries for the asset browser; `records()`, `last_error`,
-`reload`, `create_asset` / `move_asset` / `delete_asset` / `delete_assets`, `write_meta` as undoable commands
-reachable from the AI JSON protocol; `import_log.txt` and events for console and agent feedback.
+**Offers to `editor`.** `asset_database` queries for the asset browser; `records()`, `last_error`, `reload`,
+`create_asset` / `relocate_sources` / `delete_asset` / `delete_assets`, the folder functions (3.9), `write_meta` as
+undoable commands reachable from the AI JSON protocol; the importers' settings and facts (4.4) and `last_import` for
+Properties; `import_log.txt` and events for console and agent feedback.
 
 **Offers to `bindings`.** `asset_ref<T>` marshals as a 16-byte uuid plus 64-bit type id; C#
 `AssetRef<T>` resolves through a native `asset_ref_get(uuid, typeId)` that hits the same slot path;
@@ -1355,7 +1455,7 @@ reachable from the AI JSON protocol; `import_log.txt` and events for console and
    events, fallbacks, stats, `shutdown`; `binary_asset`. Tests: `test_asset_manager_load`,
    `test_binary_asset`, `bench_asset_ref_get`, `bench_asset_load`.
 6. `asset_meta.h`. Tests: `test_asset_meta`.
-7. `asset_importer.h`, `importer_registry`, `import_context`. Tests: `test_importer_registry`.
+7. `asset_importer.h`, `importer_registry`, `import_context`. Tests: `test_asset_importer`.
 8. `asset_cache.h`. Tests: `test_asset_cache`.
 9. `asset_database.h` (mounts, scan, duplicate policy, hashing on jobs, CSR graphs, cycle detection,
    side files, import, snapshot, create/move/delete) + `cache_asset_source`. Tests:
@@ -1377,7 +1477,8 @@ in parallel after step 5 (6-8 independent; 9 needs 6-8; 10 needs 9; 11 needs 3-4
 
 | File | Cases |
 |---|---|
-| `test_asset_types.cpp` | `make_asset_type_id` constexpr, stable, distinct per name; flag operators; `make_asset_error` carries code and message |
+| `test_asset_types.cpp` | `make_asset_type_id` constexpr, stable, distinct per name; flag operators; terminal states; the traits of a declared type |
+| `test_assets_error.cpp` | every code has a stable name; `core::make_error` carries category, code, and message |
 | `test_asset_type_registry.cpp` | register/find/`find_loader`; duplicate id fails; unregister refused while a slot is loaded; `MAX_ASSET_TYPES` overflow fails; `CONJURE_DECLARE_ASSET_TYPE` traits id matches the desc; `find_loader_and_version` reads the pair together; the hooks may look types up while the registry changes; lookups on workers while the main thread registers and removes types (F025); `is_in_use` asks the hook, `onUnregistering` runs before the description goes and a refused removal calls neither hook (A9-1) (amended 2026-12-11) |
 | `test_asset_manager.cpp` | slots, binding, fallbacks, pins, events, frames and shutdown of the manager; unregistering a type frees its retired payloads at once while another type's wait `RETIRE_FRAMES` (A9-1) (amended 2026-12-11); re-typing in place (A9-2, amended 2026-12-22, #83): a re-import that switches a held slot's type and retires the old payload with its own type, a re-typed slot leaving the finalise list and rejoining once in priority and FIFO order, a change between queue and read retrying the confirmed type, a provisional bind never redirecting an untyped worker's output, a re-type during a reload discarding stale work while one reader of each type checks payload contents across 65,536 switches, a pending type staying registered until a cancellation or shutdown drains, an untyped job protecting its decoder across a source change, both `load_blocking` cycle cases (a reload keeping its payload, a first load leaving the sibling queued to load with the parent's fallback), unloaded and failed slots refreshing their type on request, a repeated watcher change deferred while the new type is pending, `reload` learning an untyped asset after its first lookup missed |
 | `test_cooked_blob.cpp` | write/parse round trip; payload 16-byte aligned; bad magic, format version, payload hash, truncated file rejected; dependency list order |
@@ -1386,9 +1487,9 @@ in parallel after step 5 (6-8 independent; 9 needs 6-8; 10 needs 9; 11 needs 3-4
 | `test_asset_manager_load.cpp` | async load reaches LOADED through `update()`; budget stops finalisation mid-queue; idempotent re-request; `load_blocking` succeeds / times out / refused in frame / runs a load queued behind busy workers (regression, code sweep F584); unknown uuid -> `NOT_FOUND`; corrupt blob -> FAILED; fallback served; type mismatch; priorities respected; dependencies finalise before dependents; failed dependency does not fail dependent; cycle -> `CYCLIC_DEPENDENCY`; `load_batch` progress/complete; `collect()` unloads only zero-ref unpinned and releases dependency handles; retired payload destroyed after exactly `RETIRE_FRAMES`; events fire once each on the main thread; `flush()`; `shutdown()` with in-flight jobs; a blob cooked with another type version fails with `TYPE_VERSION_MISMATCH` and `load_cpu` never runs for it (F185); types registered and unregistered while loads are in flight (F025) (amended 2026-12-11); budgeted finalisation keeps priority and FIFO as new work arrives, waiting on a shared dependency allocates nothing per update, and a cycle failed by a blocking load leaves no stale finalise entry (F307) (amended 2026-12-22); a same-type refresh while queued (read once), while waiting to finalise and during a job (one more read after success or failure, requests coalesced, finished inline by `load_blocking` with a dependency's, `collect()` waiting for it), a cycle through stale stages restarting them without a failure, a real cycle failing each member once across a refresh, cancellation and re-typing superseding a remembered refresh (#347, amended 2026-12-22) |
 | `test_binary_asset.cpp` | importer/loader round trip; empty file; 64 MiB file |
 | `test_asset_meta.cpp` | round trip; missing optional fields; corrupt JSON -> error, file untouched; unknown keys preserved; sub-assets sorted on write; `canonical_settings_hash` key-order independent |
-| `test_importer_registry.cpp` | register; extension lookup case-insensitive; duplicate id fails; unregister refused in flight |
+| `test_asset_importer.cpp` | register; extension lookup case-insensitive; the longest suffix wins in `find_for_path`; duplicate id fails; unregister refused in flight; an importer that describes nothing offers no settings or facts, and a queued fact reader expires with its importer; side files, watched paths, and sub-asset ids of an `import_context` |
 | `test_asset_cache.cpp` | write/read round trip; `is_valid` fails on each of source hash, settings hash, importer version, type version, format version; truncated; flipped payload byte; `remove_temporaries`; `clear()`; a staged blob committed, discarded, and kept after a failed commit; a failed staged write leaves nothing (A9-5) (amended 2026-12-23) |
-| `test_asset_database.cpp` | scan creates metas and uuids; rescan stable; path and sub-path lookup; duplicate uuid policy; moved file keeps uuid; removed -> `MISSING_SOURCE`; uuid change in meta refused; CSR deps/dependents; `collect_dependents` order and dedup; `dependency_closure`; cycle detection; side-file owners; snapshot save/load equals in-memory; lookups during scan are TSan-clean; an edit opens the cached files of its own source only and a changed registration checks every source (F301); who keeps a sub-asset uuid: a copy named `robot - Copy.ta`, a restored meta, an owner moved while closed, a source that comes back, a read-only mount, a fresh clone, an unreadable meta, the same entry twice (A9-4); cache files under a mount root are never sources; the snapshot hold (amended 2026-12-23) |
+| `test_asset_database.cpp` | scan creates metas and uuids; rescan stable; path and sub-path lookup; duplicate uuid policy; moved file keeps uuid; removed -> `MISSING_SOURCE`; uuid change in meta refused; CSR deps/dependents; `collect_dependents` order and dedup; `dependency_closure`; cycle detection; side-file owners; snapshot save/load equals in-memory; lookups during scan are TSan-clean; an edit opens the cached files of its own source only and a changed registration checks every source (F301); who keeps a sub-asset uuid: a copy named `robot - Copy.ta`, a restored meta, an owner moved while closed, a source that comes back, a read-only mount, a fresh clone, an unreadable meta, the same entry twice (A9-4); cache files under a mount root are never sources; the snapshot hold (amended 2026-12-23); a folder move keeps the cooked family and an interrupted permanent removal is finished at the next start; linked plugins; an unknown setting warns and the messages of the last import follow the source (amended 2026-12-26). `relocate_sources` is covered through `asset.move` in `tests/editor/test_asset_move.cpp` |
 | `test_deferred_imports.cpp` | the list a start puts off (3.6): batches and their limits, order, what takes a source off the list, the closure, saves on the way, closing early (added 2026-12-24, code sweep F732) |
 | `test_import_cache.cpp` | stale on source / settings / importer version / type version / platform change; unchanged input imports nothing; failed import keeps previous blob and flags record; `sub_asset_id` stable across two imports; parallel import of 1,000 sources equals serial byte for byte; a copied meta refused with `DUPLICATE_UUID` and never written over the owner; each failed write of an import (first, second, a rename) leaves every previous file or says how many were replaced (A9-4, A9-5) (amended 2026-12-23) |
 | `test_file_watcher.cpp` | baseline emits nothing; add/modify/remove detected via `scan_now()`; a file written in two steps is reported once, after it is stable; nested directories; unreadable directory returns error; a main-thread wait leaves the stat pass to the workers (F134) (amended 2026-12-11) |

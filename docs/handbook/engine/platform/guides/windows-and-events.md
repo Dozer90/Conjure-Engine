@@ -209,6 +209,9 @@ Wayland output (2, for example). It is not the UI scale the player set for the m
 (see [Fullscreen and monitors](#fullscreen-and-monitors)). The default flags `SCALE_TO_MONITOR` and
 `SCALE_FRAMEBUFFER` make this behave the same on Windows, X11, Wayland and macOS.
 
+`windowed_size()` is the last logical size the window had outside fullscreen, never 0 x 0. A window that was created
+fullscreen gives the size it will return to. It keeps its answer while the window is minimised.
+
 `set_size(logicalSize)` asks for a new logical size; the pixel change arrives as a `framebuffer_resized_event` on
 the next pump, coalesced with any other resize of that frame. `is_minimised()` is true while the framebuffer is
 0 x 0, which is when the engine skips rendering. `set_position(position)` and `position()` work in logical desktop
@@ -391,6 +394,7 @@ back what `set_cursor_position()` and `set_raw_mouse_motion()` stored.
 | `std::span<const event> pump_events()` | this frame's events; valid until the next call |
 | `bool should_close()` / `void request_close()` / `void cancel_close()` | close request from the player or from code; `cancel_close()` withdraws it |
 | `math::uvec2 framebuffer_size()` / `math::uvec2 window_size()` / `math::vec2 content_scale()` | pixels, logical units, ratio |
+| `math::uvec2 windowed_size()` | the last logical size outside fullscreen, also while minimised |
 | `bool is_minimised()` / `is_focused()` / `is_visible()` / `is_fullscreen()` | state |
 | `void set_title(std::string_view)` / `std::string_view title()` | title |
 | `result<void> set_icon(std::span<const core::image>)` / `result<void> validate_window_icon(...)` | window icon; its checks |

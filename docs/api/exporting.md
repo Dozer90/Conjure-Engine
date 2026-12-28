@@ -13,47 +13,66 @@ the player it copies into your game, exporting again into the same folder, and h
 <!-- doc-content:body:start -->
 ## Exporting your game
 
-1. Choose **File > Export...**. The **Export** panel opens as a floating panel.
-2. Check the **Output directory**. It starts as the `export` folder inside your project. A relative path is inside the
-   project folder. **...** at its end opens your system's folder dialog, starting at the folder the field names when it
-   exists.
-3. Press **Export**. If the folder already holds an exported game, the editor asks before it replaces it
+1. Choose **File > Export...**. The **Export** window opens.
+2. Check the **Folder**. It starts as the `exported` folder inside your project. A relative path is inside the project
+   folder. **...** at its end opens your system's folder dialog, starting at the folder the field names when it exists.
+3. Change the other fields if you need to. An export works without touching them.
+4. Press **Export**. If the folder already holds an exported game, the editor asks before it replaces it
    ([Exporting again](getting-conjure.md#exporting-again-into-the-same-folder)).
+
+| Field | What it does |
+|---|---|
+| **Name** | exports the game under this name, into a folder of that name inside **Folder**. Your project keeps its own name. When it is empty, the game has your project's name and goes into **Folder** itself |
+| **Graphics** | the graphics backend of the exported game. It starts as the backend in the project, and a change here leaves the project as it is |
+| **Append Current Timecode** | puts each export into a new folder inside **Folder**, named after the game, the date, and the time, such as `MyGame_20261228-143000`. No earlier game is replaced |
+| **Check Game Startup** | runs the finished game before it goes into the folder ([Checking that the game starts](#checking-that-the-game-starts)). It is on at first, and the editor remembers your choice for every project |
+
+A project with C# scripts needs the [.NET 10 SDK](getting-conjure.md#the-net-10-sdk) on your computer, because the
+export builds the scripts. A project without scripts exports without it.
+
+If the log says `NU1101` and names a reference pack such as `Microsoft.NETCore.App.Ref`, the SDK ran
+but couldn't find a pack it needs on your computer. Connect to the internet and export again so .NET
+can download it. If the error persists, check that a NuGet source for that pack is enabled.
+Once .NET has saved the packs your project needs, you can export the project offline.
 
 Export uses your current [Project Settings](project-settings.md), including changes you just made or undid.
 For example, you can change the window width or default font and export again straight away. If you change
 **Assets root** or any setting in **Modules**, reopen the project first so the editor loads the new assets
 or modules.
 
-<!-- screenshot: exporting/export-panel: the Export panel after a successful export, showing the Output directory, the Export button and the "exported ... assets, ... bytes to ..." status line; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: exporting/export-panel: the Export window before an export, showing the Folder, Name and Graphics fields, the Append Current Timecode and Check Game Startup boxes, and the Export button; feature_test sample project open, editing; Midnight theme, 100 % scale -->
 
-While the export runs, a progress bar and a line under it show what it is doing, and you can go on working in the
+While the export runs, the window lists its steps, each with a log you can open, and you can go on working in the
 editor. The editor stands still for a moment while the export prepares your assets and copies files, longer in a large
 project. Changes you make meanwhile may miss this export, so export again to be sure they are in it. The export packs
 your assets first and builds your scripts after that, so a script you change in between can end up in a game with the
-older scenes. The panel then says "Scripts changed while the export ran. Export again to be sure they match."
+older scenes. The window then says "Scripts changed while the export ran. Export again to be sure they match."
 
 If you export just after you opened the project, the editor may still be [importing your
-files](editor-tour.md#while-your-files-are-imported). The export waits for them, and the line counts them:
-"Importing the assets: 1220 / 3400".
+files](editor-tour.md#while-your-files-are-imported). **Prepare Assets** waits for them and counts them. A C++ add-on
+can build while they finish.
 
-**Cancel**, beside **Export**, stops the export and leaves the folder as it was before. If you open another project
-or close the editor while an export runs, the editor asks first: **Keep going** leaves the export alone, **Stop
-export** ends it as the editor closes or the other project opens.
+To find the export log, choose **Go to Log File** when available. The editor writes `.conjure/logs/export.log`
+in your project. When it can rename the last log, it keeps that one beside it as `export_previous.log`.
+A failed step leaves its output open in the window. Use **Back** to change the export settings.
 
-An AI agent that works in your editor can export too. The panel shows that it runs and whether it finished, and
+**Cancel** stops the export and leaves the folder as it was before. The editor asks first: **Cancel Export** stops it,
+**Keep Going** leaves it alone. The same question comes when you open another project or close the editor while an
+export runs.
+
+An AI agent that works in your editor can export too. The window shows its steps and whether it finished, and
 **Cancel** stops it. The agent gets the result and the warnings.
 
-On Windows, if you started the earlier game from that folder while the export ran, the export waits, and the line
+On Windows, if you started the earlier game from that folder while the export ran, the export waits, and the window
 tells you which file to free. Close the game, and the export finishes by itself.
 
-When it ends, the status line says how many assets it packed, how many bytes they take and where the game went:
+When it ends, the window says how many assets the export packed and how much space they take:
 
 ```text
-exported 42 assets, 1048576 bytes to C:/Games/MyGame/export
+Exported 42 assets, 1 MB.
 ```
 
-Any warnings follow, one per line. If the export fails, the status line explains
+A warning stands in the log of the step it came up in, and that log opens. If the export fails, the window explains
 [what went wrong](#when-an-export-fails).
 
 One warning is about the folder itself. Windows starts no program whose path is longer than about 250 characters, so a
@@ -63,16 +82,70 @@ game you export into a folder deep inside other folders is complete but does not
 The game was exported, but Windows can't start it in this folder: the path of '...' has 312 characters. Move or zip the folder and start the game from a shorter path.
 ```
 
-The export works in six steps. The Export panel describes them, and the Console and error messages use their names:
+The export works in these steps. The window lists the ones that have work to do for your project. The Console and the
+messages an agent gets use the names in the first column:
 
-| Step | In the Export panel | What it does |
+| Step | In the Export window | What it does |
 |---|---|---|
 | `build_game_module` | Build C++ Add-On | builds your game's own C++ add-ons, when it has any ([C++ add-ons](#c-add-ons)) |
+| `import` | Prepare Assets | waits for files that the editor is importing |
 | `cook_assets` | Prepare Assets | packs the assets your game uses into one file ([What goes into the pack](#what-goes-into-the-pack)) |
 | `publish_managed` | Build Scripts | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
 | `export_modules` | Copy the Player | copies the modules your project uses ([Modules](#modules)) |
-| `copy_runtime` | Copy the Player | copies the program that runs your game, its shaders, its licence notices and the runtime components your game needs ([Runtime components](#runtime-components)) |
-| `write_project` | Export Files | writes the game's own `project.json` and moves everything into the output folder |
+| `copy_runtime` | Copy the Player | copies the program that runs your game, its shaders, its licence notices, and the runtime components your game needs ([Runtime components](#runtime-components)) |
+| `write_project` | Export Files | writes the exported game's `project.json` |
+| `check_startup` | Final Checks | runs the finished game ([Checking That The Game Starts](#checking-that-the-game-starts)) |
+
+At the end, the export moves everything into the output folder.
+
+### Checking That The Game Starts
+
+With **Check Game Startup** on, the export runs the finished game before it takes the place of the earlier one. The
+game runs for 60 frames, without a window or sound. What it keeps with [`Save`](csharp/Conjure/Save.md) goes into a
+temporary folder, so the check leaves your own saved games alone. The check passes when the startup scene loads, no
+script stops with an exception, and the game gets through all 60 frames.
+
+If an agent sends `project.export`, read `startupCheck` in the reply. A successful check has `status`
+set to `passed`. The list in `steps` can end at `write_project` even when the check ran.
+
+If the game fails the check, the step's log says why, and the window asks whether to keep the export. **Keep** puts the
+game into the folder anyway, with a warning. **Discard** leaves the folder as it was, with the earlier game in it. An
+export by an agent or from the command line doesn't ask: it fails, and the earlier game stays.
+
+| The log says | What happened |
+|---|---|
+| `... threw: ...` | a script stopped with an exception. The line names the script and the exception |
+| `... Script '...' could not run.` | the script's class is missing from your compiled scripts, or it failed as it started |
+| `... Game quit after ... of 60 frames.` | the game ended itself, for example with a script that quits as soon as it starts |
+| `The game made no progress for 30 seconds.` | the game hangs as it starts, for example in a loop that never ends |
+| `The game could not start within 30 seconds because another program, often a security scan, is using its file.` | export again when the scan is done |
+| `The game added a file to its own folder during startup: ...` | a script writes beside the game. Use `Save` instead, which keeps files in the player's own folders. The export finds this after the check and stops without asking |
+
+The check says nothing about graphics, sound, or input, or about a computer other than yours. Play the exported game
+before you give it to anyone. On Windows, a folder deep inside others can be too long for the check: a warning then says
+that the game's startup was not checked.
+
+### Exporting From The Command Line
+
+A script or a build server can export without the editor's window. On Windows, run `conjure_editor_cli.exe` from the
+editor's folder:
+
+```powershell
+.\conjure_editor_cli.exe --headless --project C:\Games\MyGame --trust-project --export C:\Builds\MyGame --overwrite
+```
+
+On Linux, run `./conjure_editor` with the same options.
+
+| Option | What it does |
+|---|---|
+| `--project <path>` | the project: its `.cnjr` file, or the folder that holds it |
+| `--trust-project` | trusts the project for this run. Opening a project runs its scripts and plugins with your rights, so give this only for one you know |
+| `--export <dir>` | the output folder. A relative path starts at the folder you run the command in, not at the project |
+| `--overwrite` | replaces the exported game that the folder holds. Without it, the export refuses such a folder |
+| `--no-check-startup` | leaves out the startup check |
+
+The command ends with exit code 0 when the export worked. When it failed, it prints `export failed:` with the reason,
+and the exit code is not 0.
 
 ### Scripts from an older editor
 
@@ -83,15 +156,15 @@ miss them:
 2 scripts are outside assets and would be missing from the game: scripts/Door.cs, scripts/Swing.cs. Open the project in the editor and move them, or run project.move_scripts.
 ```
 
-Open the project again and choose **Move to assets/scripts** when the editor asks ([Moving an older
+Open the project again and choose **Move** when the editor asks ([Moving an older
 project](first-csharp-script.md#moving-an-older-project)). Then export again.
 
 A `Game.csproj` that an older editor wrote may lack the reference to `Conjure.Ui.dll` that this version's scripts need.
 `publish_managed` adds it before it builds your scripts and says so in the Console. If it cannot update the file, it
-builds the file as it is, and the Export panel shows a warning:
+builds the file as it is, and the Export window shows a warning:
 
 ```text
-the Conjure.Ui reference could not be added to the scripts project: ...
+The Conjure.Ui reference could not be added to the scripts project: ...
 ```
 
 ### Scripts that are not in the game
@@ -105,60 +178,83 @@ Swing.cs is outside assets, so it isn't compiled.
 ```
 
 Another warning names each entity whose script is missing, in every scene and prefab that goes into the game, with the
-class it lost ([Missing Script](first-csharp-script.md#missing-script)). The game runs without that script.
+class it lost ([Missing Script](first-csharp-script.md#missing-script)). The game runs without that script. With **Check
+Game Startup** on, the game fails the check when an active entity of the startup scene has such a script.
 
 ## What the folder holds
 
 | File or folder | What it is |
 |---|---|
-| `conjure_runtime.exe` (`conjure_runtime` on Linux) | the program that runs your game |
+| `MyGame.exe` (`MyGame` on Linux) | the program that runs your game, with your game's name. A character that a file name can't hold becomes a space |
 | `conjure_shared.dll` (`libconjure_shared.so` on Linux) | the engine |
 | `nethost.dll`, and the Visual C++ runtime DLLs | on Windows: what starts .NET, and what the program needs to run |
 | `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) | the FreeType component, only when your game has a `DYNAMIC` font ([Runtime components](#runtime-components)) |
 | `cooked/content.cpak` | your game's assets in one pack |
 | `cooked/manifest.json` | the list of what the pack holds |
-| `managed/` | your scripts' assembly and Conjure's: `Conjure.Managed.dll`, `Conjure.Ui.dll` and the rest |
+| `cooked/program.json` | which program the export wrote, so that the next export into the folder can replace it, also after you renamed the game |
+| `managed/` | your scripts' assembly and Conjure's: `Conjure.Managed.dll`, `Conjure.Ui.dll`, and the rest |
 | `modules/` | the modules your game uses |
 | `shaders/` | the shaders the engine draws with |
 | `project.json` | your project's settings, marked as an exported game |
 | `THIRD_PARTY_NOTICES.txt` | the licences of the software inside Conjure, and of each runtime component that ships |
 | `CONTENT_NOTICES.txt` | the licences of your game's content, such as its fonts, when any asks for a notice |
 
-When you run the game, it writes its log to `conjure_runtime.log` in the same folder.
+The game's log is not in this folder. It is `conjure_runtime.log`, in a folder of the player's own account:
+
+| System | Folder of the log |
+|---|---|
+| Windows | `%LOCALAPPDATA%\Conjure\games\<game>-<code>` |
+| Linux | `~/.local/state/conjure/games/<game>-<code>`, or `$XDG_STATE_HOME/conjure/games/<game>-<code>` when that is set |
+
+`<game>` is your game's name, and `<code>`, 16 letters and digits, keeps games with similar names apart. Each start of
+the game begins the log anew. When the game fails on a player's computer, ask for this file.
 
 ## Running the exported game
 
-Open the folder and run `conjure_runtime.exe` (`conjure_runtime` on Linux). It finds the `project.json` beside it and
-starts your **Startup scene** in a window that your project's **Window** settings describe
+Open the folder and run the program with your game's name. It finds the `project.json` beside it and starts your
+**Startup scene** in a window that your project's **Window** settings describe
 ([Project Settings](project-settings.md#window)). If you chose an aspect ratio there, the picture keeps that shape and
 black bars fill the rest of the window ([Aspect ratio](project-settings.md#aspect-ratio)).
 
-A game with C# scripts needs .NET on the player's computer unless you exported it **Self-contained**
-([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)).
+A game with C# scripts needs the .NET 10 Runtime on the player's computer unless you exported it **Self-contained**
+([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)). Where it is missing, the game shows a message
+instead of its window, with the address of Microsoft's download page:
+
+> This game needs the .NET 10 Runtime. Install it from Microsoft, then start the game again.
+
+The same text is in the game's log. On Linux, the message appears only where the desktop has `zenity`, `kdialog`, or
+`notify-send`, so mention the runtime where you offer your game.
+
+A new project asks for .NET even when it has no scripts yet. Two of its settings change that. With **Required** off on
+the [Scripting](project-settings.md#scripting) page of Project Settings, the game starts without its scripts where .NET
+is missing. With `"enabled": false` in the `scripting` section of the project file, it needs no .NET and runs no
+scripts.
 
 ## What goes into the pack
 
 The export does not pack every file in your `assets` folder. It starts from your **Startup scene** and packs that
-scene and everything it uses, such as its meshes, materials, textures, sounds and prefabs, and what those use in
+scene and everything it uses, such as its meshes, materials, textures, sounds, and prefabs, and what those use in
 turn. With no startup scene, the export considers all your assets.
 
 The assets that your scripts' fields hold are packed as well: the prefab you picked for a spawner in the Inspector, a
 list of sounds, another scene. That includes a path typed into a text field, such as `assets://scenes/level2.scene.json`
-for `Scene.Load`. If you have deleted such an asset, the export still works, and a warning names the field, the entity
+for `Scene.Load`. If you have deleted such an asset, the export still works, and a warning names the field, the entity,
 and, where the export knows it, the script:
 
 ```text
-field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json' holds the id 11111111-0000-4000-8000-00000000dead, which is no asset of this project
+Field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json' holds the id 11111111-0000-4000-8000-00000000dead, which is no asset of this project.
 ```
 
 Pick another asset for the field, or clear it, and export again.
 
-Some assets the export cannot see. List their paths in [Always include](project-settings.md#assets), and every export
-packs them with everything they use:
+The export also reads the C# files the project compiles. A whole asset path in a string, as in
+`Scene.Load("assets://scenes/bonus.scene.json")` or `Prefab.Find("assets://prefabs/coin.prefab.json")`, can bring a
+file into the game even when you have never picked it in the Inspector. The export also looks for asset fields in
+C# components and starting values in your scripts.
 
-- an asset that only your code names, such as `Scene.Load("assets://scenes/bonus.scene.json")`;
-- an asset that your script itself gives a field as its starting value, when you never set the field in the Inspector;
-- an asset in an `AssetId` field of a component that you wrote in C#. The export does not follow these yet.
+A name built while the game runs, such as `"assets://scenes/" + level + ".scene.json"`, can escape that search.
+List each file the code could choose in [Always include](project-settings.md#assets). A warning may name the script
+and the line to check, but the editor cannot predict every name.
 
 A listed path that names no asset is a warning:
 
@@ -201,14 +297,14 @@ Fonts and UI documents are packed only when something uses them. Your game's UI 
   ([Fonts](fonts.md#the-engine-font-as-a-fallback-for-every-font)).
 
 Before it packs anything, the export checks `ui.registry` and `ui.default_font`. It stops when either names a file your
-project does not have:
+project does not have. The message starts with the name of your project file, here `MyGame.cnjr`:
 
 ```text
-project.json ui.registry 'assets://ui/project.uiregistry.json' is not a known asset
+MyGame.cnjr ui.registry 'assets://ui/project.uiregistry.json' is not a known asset
 ```
 
 ```text
-project.json ui.default_font 'assets://fonts/title.font.json' is not a known asset
+MyGame.cnjr ui.default_font 'assets://fonts/title.font.json' is not a known asset
 ```
 
 Fix the path in **Project Settings** ([UI](project-settings.md#ui)), or empty the setting, and export again.
@@ -217,7 +313,7 @@ The export also stops when a label of a packed UI document has no font and `ui.d
 pack, and names every such label:
 
 ```text
-UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set a font on the node, or name a font document in project.json ui.default_font
+UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set a font on the node, or name a font document in MyGame.cnjr ui.default_font
 ```
 
 Give each named label a font, or set `ui.default_font`. [Fonts](fonts.md#text-with-no-font) explains both. A UI
@@ -228,7 +324,7 @@ document that failed to import stops the export with its own import error.
 The export copies the modules that are loaded in the editor. Before it writes anything, it looks for the ones that are
 not. It stops when a module failed to load, when Conjure could not read its `module.json`, or when your project requires
 one that is not loaded. It names each of them, with the reason. A module that was unloaded, and that your project does
-not require, is left out, with a warning in the Export panel. Modules made only for the editor are always left out.
+not require, is left out, with a warning in the Export window. Modules made only for the editor are always left out.
 
 After you repair a module, reopen the project: that loads it. An agent can send `module.load` instead. If Conjure could
 not read the `module.json`, the agent first sends `module.discover` for the folder that holds the module's folder.
@@ -301,15 +397,15 @@ it into your game. It checks every font the pack holds, fallback fonts included.
 
 ## Why something shipped
 
-Besides its warnings, the export explains why some files are in your game. These notes appear in the **Console**, not
-in the Export panel. Each starts with `export:`, under the category `engine`:
+Besides its warnings, the export explains why some files are in your game. These notes appear in the **Console**, where
+each starts with `export:`, under the category `engine`. The logs of the steps in the Export window hold them too:
 
 ```text
-export: 'engine://fonts/inter/inter.font.json' (<size> bytes cooked) is in the pack because node 'Score' of 'assets://ui/hud.ui.json' has no font and project.json ui.default_font names it
+export: 'engine://fonts/inter/inter.font.json' (<size> bytes cooked) is in the pack because node 'Score' of 'assets://ui/hud.ui.json' has no font and MyGame.cnjr ui.default_font names it
 ```
 
 ```text
-export: conjure_freetype.dll (<size> bytes) ships because 'engine://fonts/inter/inter.font.json' needs the runtime component 'freetype': it is the default font of node 'Score' of 'assets://ui/hud.ui.json' (project.json ui.default_font)
+export: conjure_freetype.dll (<size> bytes) ships because 'engine://fonts/inter/inter.font.json' needs the runtime component 'freetype': it is the default font of node 'Score' of 'assets://ui/hud.ui.json' (MyGame.cnjr ui.default_font)
 ```
 
 A line about the pack appears for the default font, when a label without a font uses it, and for the engine font. The
@@ -318,40 +414,44 @@ reason at the end of either line is the first one that applies:
 | The line ends with | Without this, the font stays out unless something else uses it |
 |---|---|
 | `node '...' of '...' names it`, or `'...' names it` | the font named in that label or other asset |
-| `project.json assets.always_include names it` | its path in [Always include](project-settings.md#assets) |
+| `MyGame.cnjr assets.always_include names it` | its path in [Always include](project-settings.md#assets) |
 | `field '...' of script '...' on '...' in '...' names it` | the value of that script field |
-| `node '...' of '...' has no font and project.json ui.default_font names it`, or `it is the default font of node '...' of '...' (project.json ui.default_font)` | the default font, for labels without a font |
+| `node '...' of '...' has no font and MyGame.cnjr ui.default_font names it`, or `it is the default font of node '...' of '...' (MyGame.cnjr ui.default_font)` | the default font, for labels without a font |
 | `it is a fallback of '...'` | its place in that font's `fallback` list, or in the list of one of its fallbacks |
-| `project.json ui.engine_font_fallback is true` | **Engine font fallback** in Project Settings |
+| `MyGame.cnjr ui.engine_font_fallback is true` | **Engine font fallback** in Project Settings |
 
 The Console also shows a line as each step starts, such as `export: cook_assets (2/6)`.
 
 ## When an export fails
 
-The Export panel shows `export failed:`, an error code, and the reason. An error during an export step also
-names the step.
+The Export window opens the log of the step that failed, and the log ends with the reason. An export that can't begin,
+for example because of the folder you chose, shows its reason there too. **Back** returns to the fields, so that you can
+export again. Only when another export runs does the window stay on the fields and say so below them. Your folder is as
+it was before.
 
-```text
-export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set a font on the node, or name a font document in project.json ui.default_font
-```
+An agent and the command line get the reason with the name of the step in front of it, such as
+`export step 'cook_assets' failed:`.
 
 When assets cannot be packed, the export writes nothing. The message says how many there are and names the first five,
-by path. For each it gives what uses the asset, the reason and what to do:
+by path. For each it gives what uses the asset, the reason, and what to do:
 
 ```text
-export failed: IO_ERROR export step 'cook_assets' failed: 1 asset cannot be cooked, so nothing was written
+1 asset cannot be cooked, so nothing was written
 'assets://fonts/title.font.json' (used by 'assets://ui/hud.ui.json'): its licence is not declared: set 'licence.type' in the font document
 ```
 
-"Used by" names up to five users: a scene or other asset, a script's field, or a setting in `project.json`. When a file
-has many mistakes, the message shows its first three lines. The **Console** has a line for every asset, with all of its
-mistakes.
+"Used by" names up to five users: a scene or other asset, a script's field, or a setting in your project file. When a
+file has many mistakes, the message shows its first three lines. The **Console** has a line for every asset, with all of
+its mistakes.
 
 | Message | What to do |
 |---|---|
-| `NOT_AVAILABLE assets_root changed` or `NOT_AVAILABLE modules changed` | reopen the project to load the new assets folder or modules, then export again |
-| `project.json ui.registry '...' is not a known asset` or `project.json ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
-| `project.json ui.engine_font_fallback is true, and the engine font '...' is not a known asset` | the engine font is missing from your Conjure install. Reinstall Conjure, or turn the setting off |
+| `assets_root changed: ...` or `modules changed: ...` | reopen the project to load the new assets folder or modules, then export again |
+| `Export stopped: 2 errors, 1 warning.` | your scripts or your C++ add-on can't be built. Correct the errors that the step's log lists above this line, then export again |
+| `Building scripts needs the .NET 10 SDK. ...` | install the SDK, not only the Runtime ([The .NET 10 SDK](getting-conjure.md#the-net-10-sdk)) |
+| `Final Checks failed after ...`, or `export step 'check_startup' failed: ...` for an agent and the command line | the finished game failed the startup check ([Checking that the game starts](#checking-that-the-game-starts)) |
+| `MyGame.cnjr ui.registry '...' is not a known asset` or `MyGame.cnjr ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
+| `MyGame.cnjr ui.engine_font_fallback is true, and the engine font '...' is not a known asset` | the engine font is missing from your Conjure install. Reinstall Conjure, or turn the setting off |
 | `UI_NO_FONT: ...` | give the named labels a font, or set `ui.default_font` |
 | `...: its licence is not declared: ...`, or another reason about `its licence` | the message names the font document and what to change; [The licence](fonts.md#the-licence) explains each reason |
 | `...: its fallback '...' is not in the project: ...` | add that font document to your project, or take its path out of the font's `fallback` list ([Fallback fonts](fonts.md#fallback-fonts)) |
@@ -362,13 +462,15 @@ mistakes.
 | `...: the engine cannot read this kind of file: ...` | save the file in a format Conjure imports, or take it out of what uses it |
 | `...: it leads back to itself (...), so it can never load: ...` | the message lists the files of the loop in order. Take one out of the list that names it, such as a font's `fallback` ([Fallback fonts](fonts.md#fallback-fonts)) |
 | `'...' is in use, so the game in '...' cannot be replaced; ...` | close the program that uses the file, most often the exported game, and export again |
-| `'.../project.json' belongs to a project, and the export would replace it. ...` | choose another folder |
-| `export output '...' is the project directory; choose a separate folder` | choose another folder, such as `export` inside your project |
+| `'....cnjr' belongs to a project. ...` or `'.../project.json' belongs to a project, and the export would replace it. ...` | choose another folder |
+| `Cannot verify '...' as part of the previous export. ...` | the named file has the name of one the export writes, but the earlier export did not write it, or something changed it since. Move it somewhere else, or choose another folder |
+| `The export folder '...' has changed. ...` | files in the folder changed after you pressed **Export**. Look at what is there, then export again |
+| `export output '...' is the project directory; choose a separate folder` | choose another folder, such as `exported` inside your project |
 | `export output '...' lies inside the assets root '...'; ...` | choose a folder outside your project's assets folder |
 | `export output '...' lies inside the content folder '...' of module '...'; ...` | choose a folder outside the content folder of that plugin or module |
 | `'.../project.json' can't be read as a project. ...` | repair that file, or choose another folder |
 | `exporting needs at least ... on the drive of '...', ...` | free more space than the message says is missing, or export to another drive. Before the export starts, the number leaves out your packed assets, which come on top |
-| `another export is writing into '...'` | wait until the other export has ended |
+| `Another export is running. ...` or `another export is writing into '...'` | wait until the other export has ended |
 | `'...' is a link to another folder, ...` | remove the link, or choose another folder |
 | `'...' is a folder, and the export has a file of that name; ...`, or the other way round | something of yours in the output folder has the name of a file or folder of the game. Move it away and export again. This message comes at the end of the export |
 | `... is in the way: ...` or `... are in the way: ...` | an earlier export was interrupted, and the named files stand where the earlier game's belong. Move them somewhere else, then open the project again ([When an export does not finish](getting-conjure.md#when-an-export-does-not-finish)) |
@@ -395,10 +497,11 @@ mistakes.
 | `the prebuilt SDK in '...' is framework-dependent and cannot make a self-contained export; ...` | set **Export mode** to **Framework-dependent** ([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)) |
 
 An editor built from source has no `player` folder. Its export packs your game and writes its `project.json`, but
-copies no program to run it, and says so in a warning. A game with a `DYNAMIC` font then gets a warning too:
+copies no program to run it, and says so in a warning. There is then no game to check either. A game with a `DYNAMIC`
+font gets a warning too:
 
 ```text
-'engine://fonts/inter/inter.font.json' needs the runtime component 'freetype', which step 5 did not copy; the exported project.json does not list it, so the game runs without it
+'engine://fonts/inter/inter.font.json' needs the runtime component 'freetype', which step 5 did not copy; the exported project.json does not list it, so the game runs without it.
 ```
 
 Without FreeType, text in a `DYNAMIC` font draws as boxes. If you build Conjure from source,

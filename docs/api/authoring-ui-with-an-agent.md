@@ -14,7 +14,7 @@ An AI agent connected to the editor can write your game's UI for you. The editor
 | `ui.edit` | Changes a document, given the revision it read. |
 | `ui.generate` | Writes the [C# code](generated-ui-code.md) for every document and the registry. |
 
-You can send them yourself too: type a command in the **AI session** panel (**Window** > **AI session**), such as
+You can send them yourself too: type a command in the **AI Session** panel (**Window** > **AI Session**), such as
 `ui.get {"path": "ui/hud.ui.json"}`, and press Enter. [The editor tour](editor-tour.md#ai-session) explains the panel.
 
 A path with no mount is in your project's `assets` folder: `ui/hud.ui.json` is `assets://ui/hud.ui.json`.
@@ -64,7 +64,7 @@ project's `registry` and `defaultFont`.
 When the project has no UI registry yet, `ui.create` also sets the project up for UI:
 
 - It writes an empty [registry](ui-registry.md), `assets://ui/project.uiregistry.json`, unless that file exists, and
-  sets `ui.registry` in `project.json` to it. The answer's `registryCreated` says whether it wrote the file.
+  sets `ui.registry` in the project file to it. The answer's `registryCreated` says whether it wrote the file.
 - If `ui.default_font` is empty, it sets it to the font that comes with the engine,
   `engine://fonts/inter/inter.font.json` ([The engine font](fonts.md#the-engine-font)).
 
@@ -74,7 +74,7 @@ yourself ([The UI registry](ui-registry.md)).
 [Exporting](exporting.md#what-goes-into-the-pack) picks up the new registry immediately.
 **Undo** takes back everything `ui.create` wrote in one step, including the
 [changes to project settings](project-settings.md#how-the-window-works). If you have changed one of those files outside
-the editor since, `project.json` included, Undo leaves them all as they are, and a warning in the Console says which
+the editor since, the project file included, Undo leaves them all as they are, and a warning in the Console says which
 file it was.
 
 `ui.create` refuses a path where a file already exists, a `kind` other than `"SCREEN"`, and a contract name it

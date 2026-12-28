@@ -150,7 +150,9 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   starts its fade on the same block. The mixer tests one group flag per voice. The whole-mixer
   pause of `set_paused()` is a separate flag (`SET_MASTER_PAUSED`) and is not part of
   `effectivePaused`. Settings groups name their parents (`group_desc::parentName`) because ids do
-  not exist before construction.
+  not exist before construction. `replace_project_groups()` swaps those groups for a new list between two
+  sessions of Play: it validates the whole list first, keeps the ids of an unchanged one, and never retires
+  a group that code created.
 - **Device loss.** The miniaudio notification callback only stores `device_state`. The first LOST
   that `update()` observes puts the engine into its own `recovering` state (a failed `start()`
   leaves a backend STOPPED, not LOST, so the backend's state cannot drive the loop). A loss the

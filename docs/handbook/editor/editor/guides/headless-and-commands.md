@@ -61,9 +61,11 @@ Types, fields, and state are described in the reference sections below.
 ## The process object
 
 `editor_options` is the parsed command line (`parse_editor_options(args)`; every flag is listed in
-[The command line](ai-protocol.md#the-command-line)): `projectPath`, `execFile`, `outputFile` (`--out`, which needs
+[The command line](ai-protocol.md#the-command-line)): `projectPath` (`--project`, a `.cnjr` file or its folder),
+`execFile`, `outputFile` (`--out`, which needs
 `--exec`), `exportDirectory` (`--export <dir>`, which needs `--project`), `exportOverwrite` (`--overwrite`, only with
-`--export`: replace an exported game in that folder), `exportDistribution` (`--distribution
+`--export`: replace an exported game in that folder), `checkStartup` (true; `--no-check-startup`, only with `--export`,
+leaves out the test run of the copied game), `exportDistribution` (`--distribution
 <dir>`, only with `--export`: the folder
 `conjure_runtime`, `conjure_shared`, `shaders/` and `THIRD_PARTY_NOTICES.txt` are copied from, with
 `nethost.dll` and the Visual C++ runtime DLLs when it holds them; without it the export holds the pack and the
@@ -113,7 +115,7 @@ from `engine::application::startup_scene_failure()`. The [headless runner](ai-pr
 puts that warning at the start of the `--exec` output. Such a scene never becomes
 the save target: no scene is open, so `scene.save` answers `SCENE_NOT_OPEN`, and after `scene.new` it answers
 `INVALID_ARGS` and asks for `scene.save_as`. `run()` exports (`--export`), executes (`--exec`) or loops frames;
-`pump_frame()` runs one engine frame and applies a pending `project.open`; `request_open_project(dir)` restarts the
+`pump_frame()` runs one engine frame and applies a pending `project.open`; `request_open_project(path)` restarts the
 engine on another project at the next frame boundary (the AI port file moves with it; `PROJECT_NOT_TRUSTED`, and no
 restart, for a project nobody answered for), stopping a play session first, and `play.start` answers `BUSY` while such a
 restart is pending; `make_engine_desc(options, projectPath)` shows the merged engine configuration. When the new
@@ -165,12 +167,13 @@ const std::optional<editor::protocol_response> response = app.context().dispatch
 `initialise` checks everything that needs no engine before it starts one, so a mistake costs no window, device or
 asset scan. In order:
 
-1. **The arguments, `project.json` and the merged configuration** (`make_engine_desc`). A bad or unknown flag fails
-   with `engine_error::BAD_ARGUMENTS` (exit code 3). A `--project` that cannot be opened (`project.json` missing or
+1. **The arguments, the project file, and the merged configuration** (`make_engine_desc`). A bad or unknown flag fails
+   with `engine_error::BAD_ARGUMENTS` (exit code 3). A `--project` that cannot be opened (its `.cnjr` file missing or
    invalid, or settings that do not validate even without an engine flag) fails the start (exit code 2), unless
-   `falls_back_to_start_screen(options)` holds: then the engine starts without a project, `options().projectPath`
-   is empty, and `startup_problem()` holds the sentence the start screen shows, "The project '<folder>' could not
-   be opened: <reason>".
+   `falls_back_to_start_screen(options)` holds: then the engine starts without a project, `options().projectPath` is
+   empty, and `startup_problem()` holds the sentence the start screen shows, "The project '<folder>' could not be
+   opened: <reason>". A project that still has a `project.json` must be renamed first: the window starts on the start
+   screen and asks, without a `startup_problem()`, and every other session fails with exit code 2.
 2. **The log file.** The file the engine flag `--log-file` names is held from here on, so everything that
    follows reaches it. The fall-back's one ERROR is logged now, after the file is held, so the log of a windowed
    run without a project says why; a refusal at any later step is logged before `initialise` returns it.
@@ -190,7 +193,7 @@ A windowed session whose `--project` was not opened shows the start screen, and 
 | State | When | What the window shows |
 |---|---|---|
 | `editor_application::startup_problem()` (not empty) | the project could not be opened at all (step 1) | the start screen, with the reason as its Open problem until the next Open; `startup_problem()` itself is emptied by a `project.open` restart |
-| `editor_context::trust_prompt()` (names the folder) | the project could be opened, but nobody answered for it (step 4) | the start screen, with the question "Trust this project?" over it |
+| `editor_context::trust_prompt()` (names the folder) | the project could be opened, but nobody answered for it (step 4) | the start screen, with the trust question over it |
 
 A `--headless`, `--exec` or `--export` run has neither: it exits with 2.
 
@@ -202,7 +205,7 @@ The editor checks trust before starting the project. Commands such as `script.co
 
 | Where | A project nobody answered for | The explicit answer |
 |---|---|---|
-| The editor window | the editor starts without it, on the start screen, and asks "Trust this project?" in a dialog over it | *Trust and Open*. *Open in Safe Mode* and *Cancel* (also Escape) record nothing. Enter presses only *Cancel* |
+| The editor window | the editor starts without it, on the start screen, and asks in a dialog over it, "Trust This Project" | *Trust and Open*. *Open in Safe Mode* and *Cancel* (also Escape) record nothing. Enter presses only *Cancel* |
 | `--headless`, `--exec`, `--export` | `initialise` fails with `PROJECT_NOT_TRUSTED` before the engine starts (exit code 2) | `--trust-project` for this run, or an earlier `project.trust` |
 | `project.open` | `PROJECT_NOT_TRUSTED` with `details {path, state, prompt}`; nothing is scheduled, and a window asks the person at it | `project.trust {path}` first |
 | `request_open_project(dir)` | `PROJECT_NOT_TRUSTED` | `application.trust().trust(dir, remember, origin)` |
@@ -305,7 +308,7 @@ then, and headless): `view.pick` builds its ray with it when the request names n
 the compile calls when it succeeds, records the build: `last_script_configuration()` names its configuration ("Debug"
 until a build succeeded, and again after a `project.open`), and `script.reload` loads that configuration's output.
 
-`scripts()` points to the editor's `script_build`. The editor ignores `project.json`'s `scripting.assembly`
+`scripts()` points to the editor's `script_build`. The editor ignores the project's `scripting.assembly`
 when selecting a DLL. That setting selects the assembly for the standalone runtime. With scripts to compile,
 the editor checks `.conjure/scripts/bin/<configuration>/Game.dll` against the adjacent `build.json`.
 
@@ -334,14 +337,15 @@ rules are in [Script sections](workspace-ui.md#script-sections).
 
 ## The command model
 
-A `command_descriptor` is `name`, `summary`, `argsSchema` and `resultSchema` (a hand-validated JSON Schema subset:
+A `command_descriptor` is `name`, `title` (what a person reads in the AI Session panel; the name when it is left empty),
+`summary`, `argsSchema`, and `resultSchema` (a hand-validated JSON Schema subset:
 `type`, `properties`, `required`, `additionalProperties`, `enum`, `items`, `minimum`, `maximum`), `flags` (`MUTATES`,
 `REQUIRES_PROJECT`, `REQUIRES_SCENE`, `EDITING_ONLY`, `PLAYING_ONLY`, `ASYNC`, `UI_ONLY`, `NOT_IN_BATCH`, `NO_UNDO`,
 `ON_DISK`, `READ_ONLY`, `SYNC_IN_BATCH`, `DELETES`), `owner` and the `command_handler`. The handler receives a
 `command_invocation` (context, args, clientId, an `async_reply` for `ASYNC` commands) and returns a `command_outcome`:
 `result`, the `inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened,
 which for a scene command also leaves the revision and the unsaved mark alone), an
-optional normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (133);
+optional normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (139);
 `command_registry` adds, finds, lists (`names()`, `closest_names(name, count)` for `didYouMean`, empty for a name over
 128 bytes) and describes commands (`describe_all` is `editor.schema`; `schema_hash()` the `schemaHash`, recomputed on
 first use after a change).
@@ -373,7 +377,8 @@ An `ASYNC` command parks its request and answers through its `async_reply`, fram
 that changes the scene is recorded, bumps the revision and emits `scene.changed` when it completes, not when it is
 dispatched. The registry adds `NOT_IN_BATCH` to an `ASYNC` command unless it carries `SYNC_IN_BATCH`: the promise
 that its handler answers before it returns whenever `requires_synchronous_completion()` is true (a batch child, an
-undo or redo step, a batch rollback). The prefab commands that load their asset are such commands. `SYNC_IN_BATCH`
+undo or redo step, a batch rollback). `entity.bounds` and the prefab commands that load their asset are such commands.
+`SYNC_IN_BATCH`
 needs `ASYNC` and excludes `NOT_IN_BATCH` (`command_registry::add` answers `INVALID_ARGS` otherwise), and a module
 command loses it.
 
@@ -441,14 +446,17 @@ commands add, `READ_ONLY_MOUNT` and `UI_CONTRACT_NAME_TAKEN`, before `INTERNAL`,
 
 Flag a command `DELETES` when its purpose is to take something out of the scene or the project. A change too large to
 undo is asked about in the editor window; the user can switch that question off, but never for a command with this flag
-([A change too large to undo](ai-protocol.md#a-change-too-large-to-undo)). `asset.delete`, `script.delete`,
-`entity.destroy`, `entity.destroy_many` and `component.remove` carry it.
+([A change too large to undo](ai-protocol.md#a-change-too-large-to-undo)). `asset.delete`, `asset.delete_folder`,
+`script.delete`, `entity.destroy`, `entity.destroy_many`, and `component.remove` carry it.
 
 A command that keeps files for its undo asks for room before it changes anything: `command_dispatcher::reserve_undo`
 answers `RECORDED`, `UNRECORDED` when the request allows a run without a record, or the error `UNDO_TOO_LARGE`, which
 the handler returns. A command that does not ask is measured after it ran, and the dispatcher takes a change that is too
-large back through its inverse. An `ASYNC` command notes the selection and the unsaved mark of before with
-`command_dispatcher::note_scene` in `command_outcome::before`, so that this can restore them too.
+large back through its inverse. `asset.move`, `asset.duplicate`, and the deletions with `resolutions` keep a
+record of their own: the files they moved, made, or deleted, and the text before and after of every document they
+rewrote. An undo or redo checks the record against the disk before the first file changes ([Moving, renaming, and
+duplicating](ai-protocol.md#moving-and-duplicating)). An `ASYNC` command notes the selection and the unsaved mark of
+before with `command_dispatcher::note_scene` in `command_outcome::before`, so that this can restore them too.
 
 Flag a command `READ_ONLY` when a client that holds only the inspect token may run it
 ([Two tokens](access-and-audit.md#two-tokens-full-control-and-inspect-only)). The flag is a promise: the handler
@@ -465,10 +473,13 @@ full control.
 The person's own preferences live outside every project, in `<user config>/editor_settings.json`
 (`conjure/editor/user_settings.h`): `editor_user_settings { activeTheme = "Midnight", recentProjects, uiScale = 100,
 codeLigatures = true, undoSteps = 1024, undoSizeMib = 4096, warnUnrecorded = true, columnWidths,
-assetsView = assets_view::LIST, boxSelection = box_selection::ENCOMPASS, preciseIntersect = false }`.
+rotationForm = "angles", colourForm = "rgba", valueForms, assetsView = assets_view::LIST,
+boxSelection = box_selection::ENCOMPASS, preciseIntersect = false, consoleLevels, groupDuplicates = true,
+checkGameStartup = true, showOnPlay = true, matchGameExposure = true, graphicsBackend = AUTO, gpuValidation = OFF,
+newProjectLocation }`.
 
-- `recentProjects` is most recent first, at most `MAX_RECENT_PROJECTS` (10), each a `recent_project { root, name }`
-  with an absolute, lexically normal root.
+- `recentProjects` is most recent first, at most `MAX_RECENT_PROJECTS` (10), each a `recent_project { root, name,
+  lastOpened }` with an absolute, lexically normal root. `lastOpened` is in seconds since 1970 (UTC), 0 when unknown.
 - `uiScale` is a percentage from `MIN_UI_SCALE` (50) to `MAX_UI_SCALE` (300) that scales the editor's text and sizes.
 - `codeLigatures` switches the code font's ligatures ([Fonts and code ligatures](fonts.md#code-ligatures)).
 - `undoSteps` (`MIN_UNDO_STEPS` 16 to `MAX_UNDO_STEPS` 10000) and `undoSizeMib` (`MIN_UNDO_SIZE_MIB` 64 to
@@ -478,10 +489,20 @@ assetsView = assets_view::LIST, boxSelection = box_selection::ENCOMPASS, precise
 - `activeTheme` is the theme the user chose ([Themes](themes.md)).
 - `columnWidths` holds the column widths the person dragged, in pixels at 100 % scale, by the key of a panel's section
   or column ([User settings](../../applications.md#user-settings)).
+- `rotationForm` and `colourForm` are how the Inspector shows a rotation and a colour, and `valueForms` holds the rows
+  for which the person chose another form, by `<component>.<field>`
+  ([Value forms](workspace-ui.md#value-forms)). An unknown `rotationForm` or `colourForm` falls back to its default.
 - `assetsView` is the Assets panel's view, `LIST` or `TILES`, kept in the file as `"list"` or `"tiles"`.
 - `boxSelection` sets the rule for a Scene drag and the default for `selection.box`. The file stores `INTERSECT`,
   `ORIGIN`, and `ENCOMPASS` in lower case. `preciseIntersect` refines only `INTERSECT` and survives a change of style
   ([Selecting With a Box](workspace-ui.md#selecting-with-a-box)).
+- `consoleLevels`, one bit per log level, and `groupDuplicates` are the Console's filter and grouping. The first shows
+  Info and above unless the person chose otherwise.
+- `checkGameStartup` is **Check Game Startup** in the Export window, `showOnPlay` whether Play brings the Game panel
+  forward, and `matchGameExposure` whether the lit Scene view is as bright as the game camera's picture.
+- `graphicsBackend` and `gpuValidation` choose the editor's own graphics API and GPU checks, from the next start or the
+  next project opened.
+- `newProjectLocation` is the folder the last new project went into, empty until one was made.
 
 The user configuration folder is `--user-config` when it is given, made absolute and lexically normal, otherwise
 the platform's (`%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure` on Linux,
@@ -638,7 +659,7 @@ what that edit left. `changed_by(entry)` answers:
 | `EDITOR` | `editor` | a command of the editor's own UI other than the two below: a menu, the Hierarchy |
 | `INSPECTOR` | `inspector` | a command of the Inspector |
 | `GIZMO` | `gizmo` | a command of a gizmo drag in the Scene panel |
-| `CLIENT` | `client` | a command of a protocol client: an agent, a command file, the AI session panel |
+| `CLIENT` | `client` | a command of a protocol client: an agent, a command file, the AI Session panel |
 | `GAME` | `game` | no command: the place no longer holds what the last command left (or, with no command, differs from the snapshot), so the running game changed it |
 
 The UI says which of its origins it is with an `edit_origin_scope(play, origin)` around the commands it sends; a

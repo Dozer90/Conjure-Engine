@@ -184,7 +184,9 @@ keeps the settings and name.
 `create_entities(count, templateEntity, parent, out)` stamps `count` copies of a template subtree with fresh
 guids (`NULL_ENTITY` as template gives plain entities); either way it is one structural change, and a failure
 leaves no entity of the call behind. `duplicate_subtree(root, parent, index)` copies one subtree, deep-copying
-components that have their own copy hooks (scripts included).
+components that have their own copy hooks (scripts included). Without `parent` the copy lands beside the original, and
+`NULL_ENTITY` makes it a root. References between the copied entities point into the copy, and references to other
+entities of the world stay as they are.
 
 > [!WARNING]
 > Every method of `scene` is for the world's owner thread while the world is unlocked, exactly like structural
@@ -288,7 +290,7 @@ entity, computed now.
 | `scene(ecs::world &, assets::asset_manager *)` | binds a scene to a world (the manager is for the bind pass; null in pure ECS tests) |
 | `result<entity> create_entity(string_id name, entity parent = {}, u32 index = APPEND_CHILD)` | one entity in its final archetype |
 | `result<instantiate_report> create_entities(u32 count, entity templateEntity, entity parent, span<entity> out)` | copies of a template |
-| `result<entity> duplicate_subtree(entity root, entity parent = {}, u32 index = APPEND_CHILD)` | deep copy |
+| `result<entity> duplicate_subtree(entity root, optional<entity> parent = nullopt, u32 index = APPEND_CHILD)` | deep copy |
 | `void destroy(entity)`, `result<void> destroy_now(entity)`, `void clear()` | destruction |
 | `result<void> set_parent(entity child, entity parent, bool keepWorld = true, u32 index = APPEND_CHILD)` | reparent |
 | `result<void> deferred_set_parent(ecs::command_buffer &, entity child, entity parent, bool keepWorld = true, u32 index = APPEND_CHILD)` | reparent from a locked world |

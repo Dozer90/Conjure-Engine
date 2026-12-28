@@ -268,6 +268,7 @@ void apply_options(audio_engine &engine, f32 musicSlider, f32 effectsSlider, boo
 |---|---|
 | `create_group(desc)` | `GROUP_LIMIT_REACHED`, `DUPLICATE_GROUP` (taken or null name), `INVALID_GROUP` (unknown parent), `GROUP_CYCLE` (too deep); a group created under a paused group starts frozen |
 | `remove_group(id)` | children and voices move to the parent and follow its pause from then on (a pause the removed group held goes with it); `INVALID_GROUP` for `MASTER_GROUP` |
+| `replace_project_groups(groups)` | swaps the groups that the settings declared for a new list, between two sessions of play. The whole list is checked before anything changes: `INVALID_SETTINGS`, `GROUP_LIMIT_REACHED`, `DUPLICATE_GROUP` for a name that a group made in code has. An unchanged list keeps its ids, a changed one makes every old id stale. The editor calls it at Play when the project's group list has changed |
 | `set_group_gain(id, gain)` / `set_master_gain(gain)` | gain in `[0, 2]`; descendants update too |
 | `set_group_paused(id, bool)` | pause a group and every group below it; the voices fade out over 5 ms, then their cursors hold |
 | `set_paused(bool)` / `is_paused()` | pause the whole mixer with the same fade; a flag of its own, not reported by `effectivePaused` |
@@ -364,12 +365,14 @@ For a [music fade](../../../../api/csharp/Conjure/AudioSource.md#fade-in-a-sound
 The engine clamps the target to 0–2. A zero duration sets it immediately. With the audio engine
 absent, the binding writes the clamped volume directly. Supply finite values and a non-negative duration.
 
-Audio sync follows the voice's played frames. The fade waits for the sync that handles a queued play,
-or for the first Play On Start clip to load. A queued play whose clip is not loaded starts no voice.
-That ends the fade unless Play On Start is still waiting for the clip. A copied source can still hold
-another entity's handle, so sync resets the fade cursor to follow the copy's new voice from frame zero. A pause holds the cursor. A new fade samples the
-current volume and starts another linear ramp. Changing the volume or clip, stopping the sound, or
-replacing the playing voice ends the ramp. Reaching zero volume leaves playback running.
+When a manual Play finds a clip loading, the subsystem remembers the entity and clip. A following fade
+waits with that Play, just as it can wait for the first Play On Start. Pause can hold the request even
+after loading finishes. Resume lets the voice start. On a failed read the loader reports the error once.
+
+Audio sync measures the ramp in frames played by the new voice. Time spent loading or paused cannot use
+up the ramp. A copied handle cannot advance it. A new fade starts at the current volume. Editing the volume
+cancels the fade while leaving a waiting Play in place. Stop, a change of clip, or removal of the source
+cancels both. Replacing a voice ends its old fade. At zero volume playback continues.
 
 ### Scene sources and listeners
 
@@ -388,11 +391,11 @@ On return, `playOnStart` starts the clip from the beginning. Other sources wait 
 Switching an object off and on between syncs leaves playback alone. Switching the source component
 off directly releases its voice straight away. An off and on pair in one command buffer keeps it playing.
 
-The first enabled, active listener on an enabled object with enabled ancestors supplies the pose and gain.
+The first listener that is switched on, on an enabled object with enabled ancestors, supplies the pose and gain.
 If listeners exist but all are off, the game is silent, including music and direct one-shots. Playback
 continues at zero gain. Switching a listener on restores sound at that listener's gain. With no listener
 component, the engine keeps the last pose and gain, initially the origin and unit gain. Removing the
-last inactive listener restores the state saved before muting.
+last listener while the game is muted this way restores the state saved before muting.
 
 The game warns once when it enters silence. Pausing and resuming keep the same warning interval.
 While editing, the same scene stays silent. The warning waits until you press Play again.
@@ -456,7 +459,7 @@ ring counters, readable from any thread.
 | `void apply_params(voice_id, play_params)` / `apply_source(voice_id, audio_source, group_id)` | everything at once |
 | `bool is_valid(voice_id)` / `is_playing(voice_id)`, `optional<voice_info> voice(voice_id)`, `u32 active_voice_count()` | queries |
 | `void set_listener(listener_state)` / `const listener_state &listener()` | the ear |
-| `result<group_id> create_group(group_desc)` / `result<void> remove_group(group_id)` / `group_id find_group(string_id)` | groups |
+| `result<group_id> create_group(group_desc)` / `result<void> remove_group(group_id)` / `result<void> replace_project_groups(vector<group_desc>)` / `group_id find_group(string_id)` | groups |
 | `void set_group_gain(group_id, f32)` / `set_group_paused(group_id, bool)` / `set_master_gain(f32)` / `set_paused(bool)` / `bool is_paused()` | group and master control |
 | `optional<group_info> group(group_id)` / `span<const group_info> groups()` | group queries |
 | `result<vector<audio_device_info>> enumerate_devices()` / `result<void> select_device(string_view)` / `audio_format output_format()` / `audio_engine_stats stats()` | backend and device |

@@ -747,13 +747,12 @@ of the few candidate rules. `bench_editor` gains a console scenario that holds i
 - **Correction (memo 6): logging.** `ImDrawList::AddText` never calls `LogRenderedText`, so `typography::draw` hands
   the source text of every role to ImGui's log itself (whole, as ImGui's own ellipsis does); the painter only adds it
   to the frame record.
-- **The setting** is `codeLigatures` in `editor_settings.json` and Edit > Preferences > Code Ligatures, saved at
-  once; `theme_applier` passes it to the typography every frame and nothing is rebaked. The menu item sends
-  `editor.preferences.set {codeLigatures}` from the UI client (review fix: it wrote the settings directly, past the
-  dispatcher), and `editor.preferences.get` reports `{activeTheme, uiScale, codeLigatures}` and, since 2026-12-25,
-  `boxSelection` (04_editor.md 3.8) and the undo settings (04_editor.md D30). Both are per-user UI
-  state (flags NONE: no undo, no revision) and work headless, unlike `editor.theme.set`, because they only store a
-  setting the windowed editor reads every frame. `set` answers `persisted` false without a user configuration folder,
+- **The setting** is `codeLigatures` in `editor_settings.json`. The Code Font page in Preferences sends
+  `editor.preferences.set {codeLigatures}` from the UI client. The dispatcher saves the change at once.
+  `theme_applier` passes it to the typography every frame. The fonts need no rebake.
+  `editor.preferences.get` reports this choice among the user settings (04_editor.md 3.15). Both preference
+  commands work headless with flags NONE and leave Undo and the revision alone.
+  `set` answers `persisted` false without a user configuration folder,
   or with one WARN when the file cannot be written (the change then lasts for the session), as `editor.theme.set`
   does.
 
@@ -779,7 +778,7 @@ are not drawn. The editor's client area is therefore **1600 x 867**, and every r
 | Centre: Scene picture | 263 | 130 | 163 | 996 | 476 | |
 | Inspector column | 1260 | 68 | 101 | 340 | 538 | 1 px `line2` at x 1259 |
 | Bottom dock, left (Assets, Persist, Profiler, History) | 0 | 607 | 640 | 946.3 | 236 | `line2` above and to the right |
-| Bottom dock, right (Console, AI session) | 947.3 | 607 | 640 | 652.7 | 236 | |
+| Bottom dock, right (Console, AI Session) | 947.3 | 607 | 640 | 652.7 | 236 | |
 | Status bar | 0 | 843 | 876 | 1600 | 24 | |
 
 The default layout constants of 3.14 (262, 340, 236, a 0.59 bottom-left share) already match.
@@ -807,11 +806,11 @@ The default layout constants of 3.14 (262, 340, 236, a 0.59 bottom-left share) a
 | Scene overlays | stats chip at 12, 12 (padding 8 10, radius 6, gap 3, four lines `MONO_SMALL`) and cursor chip bottom left 12 / 10 (padding 4 8, radius 5), both only with Info on (off by default since 2026-12-09); view-axes disc 64 px at top right 12; selection outline 2 px `accent`, radius 7, 4 px outside the bounds; camera frame dashed 1 px `frame`, labelled with the camera's name alone; play border 2 px `play` inside the picture, drawn last, over the marks, the gizmo and every overlay. The mockup's play banner (bottom right 12 / 10, padding 4 10, radius 5, `playSoft` / `playText`) is gone (2026-12-09) | `overlay` |
 | Entity block | padding 10 10 8, gap 6, 1 px `line2` below. Row 1: checkbox, 26 px name field (`TITLE`), the entity pin (an icon alone since 2026-12-09, play only), then the settings button (`action.more`, "Inspector settings", whose menu holds Advanced). The mockup's row 2, guid (`MONO_SMALL`, elided) and Layer, is gone since 2026-12-09: Layer is the Entity section's row, the guid its Guid row in Advanced. Prefab banner: padding 5 8, radius 5, gap 6. Open / Revert / Apply: 24 tall, flex 1, gap 6. Below them, while an Apply is refused, its reason in `BODY`, wrapped to the block's width, after the block's gap (amended 2026-12-24, #379) | banner `prefabSoft`, `prefabLine`; the reason `ERR` |
 | Entity section | since 2026-12-09, a component section titled "Entity" between the entity block and the components, open by default: the Layer row (an enum field of the project's layer names), and in Advanced the Guid row (`MONO`) and the entity's own components as groups; its header pin persists the entity's settings (3.16.12) | as a component section |
-| Component section | 1 px `line2` above; header 28, `head`, padding 0 10, gap 8: chevron at x 10, icon at 28, title at 50, trailing pin, checkbox or mono tag. Body padding 8 10 10, row gap 5 | `HEADING` `strong` |
+| Component section | 1 px `line2` above; header 28, `head`, padding 0 10, gap 8: chevron at x 10, icon at 28, title at 50, trailing pin, checkbox or mono tag; since 2026-12-27 (#427) the checkbox, a component's switch, stands between the icon and the title. Body padding 8 10 10, row gap 5 | `HEADING` `strong` |
 | Property row | 22 tall. Slots in a 340 px inspector since 2026-12-26 (#419, 3.16.12): status 10 to 21 (11: the row's pin, else its change dot), label 27 to 105 (78), the divider's line 108 to 109, values 119 to 330 (211; since 2026-12-09 they were 111 to 330); no pin slot at the end, a row is pinned by Alt + left click, or since 2026-12-26 (#420) by the pin its status column offers under the pointer. The mockup's were change dot 10 to 16, label 22 to 100, values 106 to 304 (198), pin 310 to 330 (20) | label `BODY` `muted`; `persist` while the row is pinned |
 | Value field `.fld` | 22 tall, 1 px `controlLine`, radius 4, `sunken`, padding 0 6, `MONO` `strong` (`BODY` for text values) | |
 | Axis tag `.ax` | 14 x 22, radius 4 on the outer side, joined to its field (3.16.12) | axis colours, `AXIS` |
-| Colour swatch, asset slot | swatch flex, 22 tall, radius 4, filled with the value; asset slot: 22 px thumbnail then a text field; without a picture the thumbnail holds a 16 px icon of the kind of asset since 2026-12-26 (#417) | icon `strong`, `faint` in an empty slot |
+| Colour swatch, asset slot | swatch flex, 22 tall, radius 4, filled with the value; asset slot: 22 px thumbnail then a text field; without a picture the thumbnail holds a 16 px icon of the kind of asset since 2026-12-26 (#417). A colour's row is its numbers, then a square swatch, since 2026-12-27 (#481); a slot for a picture is 44 tall, with a picker and a Clear, since 2026-12-28 (#487) (3.16.12) | icon `strong`, `faint` in an empty slot |
 | Pin `.pin` | 20 x 20, radius 4, transparent, 13 px outline pin in `faint`; on: `persistSoft` fill, filled pin in `persist`. Since 2026-12-09 a property row shows its pin in its status column as an 11 px icon alone in `persist` (filled, or the outline for a partial pin), no square; the pin an unpinned row offers under the pointer is the outline in `faint`, `muted` when pointed at | |
 | Change dot, persisted field | dot 6 px `play` in the status column (the change slot until 2026-12-09); persisted field: `persist` border plus a 1 px `persistSoft` ring outside, on one vector component alone where only that component is pinned | |
 | Add component | full width, 28 tall, dashed 1 px `controlLine`, 12 px add icon; wrapper padding 12 10 | |
@@ -1009,15 +1008,16 @@ The review of phase 1 settled these points of the authoring API (each with a tes
   not even that fits its buffer (one under 25 bytes).
 - **Vector fields:** each component is a number field joined to its 14 px axis tag (3.16.12), components `GAP_ROW`
   apart: 198 px gives three 48 px fields (`arrange_vector`). W takes `muted`. Since 2026-12-09 the components abut
-  (`GAP_VECTOR` 0; the tags are 15 px since phase 4b): 189 px gives three 48 px fields, the inspector's 211 px three
-  of 55 (3.16.12).
+  (`GAP_VECTOR` 0; the tags are 15 px since phase 4b): 189 px gives three 48 px fields. Since 2026-12-27 (#481) they
+  lie 4 px apart (`GAP_VECTOR` 4): 197 px gives three 48 px fields, the inspector's 211 px three of about 52 (3.16.12).
 - **The colour swatch** opens a placeholder popup on ImGui's popup stack, drawn with kit labels, which shows the value
   and says the picker arrives with phase 4; until then it never edits. The swatch clears the layout host around the
   popup's body, so its labels are laid out in the popup window, never by a strip or group the swatch sits in.
 - **The asset slot** is a 22 px thumbnail (a preview colour, else a sunken square, with the icon of the asset's kind
   in it since 2026-12-26, #417: 3.16.12) and a text field with the asset's name. Since 2026-12-09 the field shows
   `asset_slot_props::display` at rest (the value itself when it is empty), and an edit edits the value, never the
-  display: the inspector passes the asset's name outside Advanced and its guid in it.
+  display: the inspector passes the asset's name outside Advanced and its guid in it. Since 2026-12-28 (#487)
+  `asset_slot_props::actions` adds a picture, a picker, and a Clear (3.16.12).
 - **Composites** (segmented, vector field, asset slot) open a frame scope that is passive, not hoverable and not
   focusable (`widget_options::hoverable`), place their parts at explicit rectangles under `id_scope(key)`, and put
   ImGui's layout cursor back with `layout_guard` (`save_layout_state`, `restore_layout_state`: the cursor fields
@@ -1042,15 +1042,15 @@ All containers are RAII scope objects and cannot be copied.
 |---|---|
 | `panel_shell` | the body of every panel. Publishes the tab decoration (icon, badge, status dot, unsaved), adds header actions, wraps the content below its strips in a scrolling child, and offers `footer(start, end)`: 24 px, `CAPTION` in `faint` |
 | `toolbar_strip`, `toolbar_group` | strip sizes MAIN 40, SUB 32, TOOL 30. Groups are PLAIN or SEGMENTED (`sunken`, padding 2, gap 2, radius 1.2r). `spacer()` is flexible; `separator()` |
-| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, 6 px after the status and, since 2026-12-26 (#419), 14 px after the label (3, the divider's line, 10), since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, or in the dot's place an outline pin while the pointer is on a pinnable row (since 2026-12-26, #420), so a label starts at the same x on every row; a pinnable row is pinned by that pin or by an Alt + left click, which its values never see (the Inspector's row menu does the same), and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly` and `mixed`. A right click on a row or a group, right of its status column, answers `menu_requested()` (since 2026-12-25, #328, 3.16.12). A row's or a group's label is always one line: one its slot cuts ends after its last whole word that fits, and shows whole in place while the pointer rests on it (since 2026-12-25, #399, 3.16.12; Project settings wrapped it before, with `wrapLabel`, which is gone). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
+| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin or mono tag, a checkbox before the title since 2026-12-27 (#427); the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, 6 px after the status and, since 2026-12-26 (#419), 14 px after the label (3, the divider's line, 10), since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, or in the dot's place an outline pin while the pointer is on a pinnable row (since 2026-12-26, #420), so a label starts at the same x on every row; a pinnable row is pinned by that pin or by an Alt + left click, which its values never see (the Inspector's row menu does the same), and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `valuesHint` (another one over the values), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `valueClicks`. A right click on a row or a group, right of its status column, answers `menu_requested()` (since 2026-12-25, #328, 3.16.12). A row's or a group's label is always one line: one its slot cuts ends after the last character that fits (after its last whole word until 2026-12-27, #488), and shows whole in place while the pointer rests on it (since 2026-12-25, #399, 3.16.12; Project settings wrapped it before, with `wrapLabel`, which is gone). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
 | `tree_view` | `ImGuiListClipper`, 22 px rows, indent 6 + 16 per depth, chevron, type icon, name, trailing badge, count or dot (since 2026-12-09 a pin and a dot in marker columns of their own, `tree_row::pinned` and `tree_row::markers`, placed at `tree_row_parts::pin` and `dot`); selected row `accentSoft` with radius 4; drag and drop with an insert line; inline rename |
-| `list_view` | log rows (time, level, category, message columns) and history rows. Since 2026-12-22 (#327) a `LOG` list with `list_view_props::resizable` drags its time, level and category columns, one unbroken 1 px `line2` line down each gap (3.16.12) |
+| `list_view` | log rows (time, level, category, message columns) and history rows. Since 2026-12-22 (#327) a `LOG` list with `list_view_props::resizable` drags its time, level and category columns, one unbroken 1 px `line2` line down each gap (3.16.12). Since 2026-12-27 (#276) a line can stand for repeats: `log_line::occurrences` shows an arrow and their count, the caller adds a row for each while it is `expanded`, and `list_view_props::rowShift` keeps the reader's row in place as rows come and go |
 | `split_view` | since 2026-12-23 (code sweep F531): two panes and the divider between them. A drag resizes the first pane, a double click gives it its width back, and the width is kept per user; when both do not fit, the first gives way, down to nothing. The Assets panel's tree and table |
 | `table_view` | column template such as `150 170 1fr 150 26` with gap 10; header 24 in `faint`; rows 30; `line` rules; ImGui's resize and sort kept under kit header cells (as built the kit resizes and sorts, 3.16.12). Since 2026-12-22 (#327) a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `1fr` column is dragged by its leading edge. Since 2026-12-23 (code sweep F531) `table_row::icon_text` puts an icon before a cell's text, and `table_view_props::toTop` scrolls the list to its top |
 | `grid_view` | 72 px thumbnails with 76 px captions. Since 2026-12-23 (#183) `grid_view_props::bands` stands each thumbnail square on a 4 px band in the tile's `band` colour that follows its rounded corners, with a 58 px filled icon and a 16 px `mark` in the top right corner; a tile without a band reaches down over the strip. `notes` adds a second caption line, whose path loses its first folders when it is too long; `toTop` and `reveal` scroll. Enter activates once however long it is held, and the right button moves the keyboard to its tile |
 | `status_strip` | 24 px; segments measured in the same frame; gap 16; no separators; gradient fill |
 | `overlay_card`, `banner` | overlay card: corner-anchored, `overlay` fill, radius 5 or 6. Banner: prefab tone (`prefabSoft`, `prefabLine`) or play tone (`playSoft`, `playText`) |
-| `menu_bar`, `menu`, `menu_item`, `context_menu`, `modal_dialog`, `tooltip` | re-implemented on ImGui's popup stack, keeping navigation, hover-open submenus, shortcuts, checks and the error tone. `context_menu`'s target is the last item, the window, or none (opened by `open_popup()` alone, since 2026-12-25) |
+| `menu_bar`, `menu`, `menu_item`, `context_menu`, `modal_dialog`, `tooltip` | re-implemented on ImGui's popup stack, keeping navigation, hover-open submenus, shortcuts, checks and the error tone. `context_menu`'s target is the last item, the window, or none (opened by `open_popup()` alone, since 2026-12-25). Since 2026-12-27 (#452) a popup list can have a search field above its rows (`popup_list_props::search`). Since 2026-12-28 (#483) every question and message of the editor is a `ui::prompt` drawn on a `modal_dialog` (3.16.12, "One plain prompt") |
 | `empty_state`, `picture` | `picture` replaces `ImGui::Image` for the Scene and Game views |
 
 `editor_panel` changes with phase 2: `draw_contents(editor_context &, kit::panel_shell &)` and a new `icon()`.
@@ -1111,7 +1111,9 @@ All containers are RAII scope objects and cannot be copied.
   owner's own `space.global` and `space.local` (the toolbar's space toggle) and `snap.magnet` (Snap; `snap.grid` stays
   for the gallery), and house icons in the same style: `view.orthographic`, `view.shading`, `view.shading.occlusion`
   (Shaded while Ambient occlusion is on), `view.grid`, `view.bounds`, `view.physics`, `view.gizmos`, `view.info` and
-  `view.focus` (the Scene view's options strip) and `action.more` (the inspector's settings button). Since 2026-12-23
+  `view.focus` (the Scene view's options strip) and `action.more` (the inspector's settings button). Since 2026-12-26
+  (#443) `entity.light.directional`, `entity.light.point` and `entity.light.spot` mark the lights in the Scene view, and
+  `view.icons` is the switch for those marks. Since 2026-12-23
   (code sweep F531) `asset.folder`, `asset.folder.empty` (outlined: no asset in it or below it whose file is
   there, #382) and `asset.file` serve
   the Assets panel, and `asset.problem` (a missing or failed file) and the `tile.*` set its tiles (#183).
@@ -1545,7 +1547,7 @@ Each surface migrates whole, in its own commit with its tests updated, and then 
 | 1. Foundation | Kit module, tokens and the five roles, the bundled fonts with their notices (F200) and ten roles, read-only code ligatures, icons, painter, `widget_scope` with the measure and draw split, pure layout, base controls and fields, frame record, canary and stock table, test support, Widget gallery. **Migrate:** status bar, toolbar. **Owner checkpoint:** the gallery shows every widget with its derived hover, focus and disabled states in six themes (the mockup draws none) | 4.5k + 3k, plus about 1k + 0.7k for fonts and ligatures |
 | 2. Shell | Dock chrome (the path phase 0 chose), `panel_shell` and the `editor_panel` signature, menus, popups, modals, tooltips, the sweep test turned on. **Migrate:** workspace menus and dialogs, start screen. **Deliver:** the Persist pill's pinned list, a row selecting its entity and showing the Inspector (below; the Persist panel's rows since 2026-12-09) | 2.5k kit + 1.5k migrated + 2k |
 | 3. Default layout | Tree, property containers, all fields, table, list, overlay card, banner, picture. **Migrate:** hierarchy; inspector with property drawers (`row_marks` replace the hooks); Scene view (32 px options strip, stats and cursor chips, view-axes widget, play banner (gone since 2026-12-09), selection outline, gizmo axis colours); Persist; console. **Deliver:** a pinned list row scrolling the inspector to its field and highlighting it (below; a Persist panel row since 2026-12-09). **Owner checkpoint:** triptychs of the default layout in six themes (since 2026-12-09 the review render of the default layout in Midnight, 3.16.10 item 5) | 3k kit + 3k migrated + 2.5k |
-| 4. Remaining | Grid view, sparkline, progress, colour picker, gradient stops, ligatures in the active edit field. **Migrate:** Game, Project settings, assets (a table at first; tiles beside it since 2026-12-23, with the textures' own pictures since 2026-12-24, #183), History, Profiler, AI session, Export, Theme editor (last). Module records and COMPAT; the include rule denies by default; the `support::` look helpers are deleted | 2k kit + 2k migrated + 2k |
+| 4. Remaining | Grid view, sparkline, progress, colour picker, gradient stops, ligatures in the active edit field. **Migrate:** Game, Project settings, assets (a table at first; tiles beside it since 2026-12-23, with the textures' own pictures since 2026-12-24, #183), History, Profiler, AI Session, Export, Theme editor (last). Module records and COMPAT; the include rule denies by default; the `support::` look helpers are deleted | 2k kit + 2k migrated + 2k |
 | 5. Proof and docs | Goldens, conformance in CI, budgets, catalogue descriptions, `docs/handbook/editor/editor/guides/widget-kit.md`, the handbook page "Writing a kit widget", `docs/handbook/editor/editor/guides/themes.md` and `docs/handbook/editor/editor/guides/fonts.md` | 1k + data, 1k |
 | Post-MVP platform track | The integrated 32 px caption bar: borderless window, native hit-testing, caption buttons; Windows first. Until then the breadcrumb and the unsaved dot go into the OS window title (since 2026-12-09 into the menu bar's title area instead, 3.16.3) | platform-sized |
 
@@ -1577,8 +1579,8 @@ Each surface migrates whole, in its own commit with its tests updated, and then 
   `protocol_server::agent_count()`: TCP and stdio clients from the poll that accepted them to the poll that reports them
   closed, less those being disconnected, and with `--ai-token` only from their valid `session.hello` (review fix: a
   connection that never says hello, such as a port scanner, turned the bar to "Connected"), never an in-process loopback
-  client (the AI session panel, tests); `client_count()` still counts every connection. `editor.state` reports both
-  (`clients`, `agents`), and the AI session panel names them apart ("1 agent(s), 2 connection(s)": before, it counted
+  client (the AI Session panel, tests); `client_count()` still counts every connection. `editor.state` reports both
+  (`clients`, `agents`), and the AI Session panel names them apart ("1 agent(s), 2 connection(s)": before, it counted
   itself among "2 client(s)" while the bar said "1 client"). Heights come from the tokens (41 and 24 at 100 %). The snap
   step field is as wide as "00.00" or as its step's text when that is longer, so a longer step widens it. Phase 1 first
   built a step count field (as wide as "100000"), the state text in a fixed slot, Undo, Redo and a separator before
@@ -1745,7 +1747,8 @@ date below, and since then the approved editor, not the mockup, is the reference
   - axis tags join their fields, so vector fields are 48 px wide (the mockup's 6 px gap left 42 px, too narrow for
     "-1.25"). Since 2026-12-09 (owner) the components abut as well (`GAP_VECTOR` 0, was 5), so a 340 px inspector's
     vector fields are 55 px wide in the row's 211 px of values (58 in 219 before #419), and a colour picker is 252 px
-    wide (was 267);
+    wide (was 267). Since 2026-12-27 (owner, #481) they lie 4 px apart, because neighbours ran together: about 52 px
+    in those 211, and a picker 264 px wide;
   - the checkbox shows a tick, which High contrast needs (meaning must not rest on fill colour alone);
   - the enum field and the "All levels" dropdown get chevrons, as Layout and Shaded have;
   - field heights are 26 and 22 outer, dropping the mockup's extra pixels from its unset box sizing;
@@ -1805,7 +1808,7 @@ date below, and since then the approved editor, not the mockup, is the reference
     then the frame rate, trail. The unsaved changes are the title area's dot (3.16.3), the pins the Persist panel's;
   - the AI port segment counts the agents, as the mockup's client count does ("AI port 47820, 1 client", then
     "3 clients"). Agents are TCP and stdio clients, with `--ai-token` only once their `session.hello` carried the
-    token; in-process loopback clients (the AI session panel, tests) are not (decided);
+    token; in-process loopback clients (the AI Session panel, tests) are not (decided);
   - the AI segments exist only while an agent can reach the editor (decided; the owner: "If that was not active, it
     would not appear, and when an agent is connected, it changes to 'Connected'"): with the TCP port off and no agent
     connected the status bar shows no AI segment at all, where the first build said "AI off"; a stdio agent with the TCP
@@ -2067,7 +2070,7 @@ date below, and since then the approved editor, not the mockup, is the reference
   caret is drawn as plain characters while editing.
 - **Dock chrome (phase 2, decided):**
   - a panel publishes its tab's badge and dots in `editor_panel::decorate()`, beside `icon()`, before its window begins
-    and every frame whether or not its tab is shown, so a tab behind another stays current (the AI session's dot) and
+    and every frame whether or not its tab is shown, so a tab behind another stays current (the AI Session's dot) and
     sizes itself one frame later; a setter called once the window has begun asserts and is ignored, since the window
     name that spells the tab's width is spelt by then (review fix: one set in `draw_contents()` was painted in a tab
     never sized for it);
@@ -2141,7 +2144,8 @@ date below, and since then the approved editor, not the mockup, is the reference
   section also has the row "Enum, a name disabled" (key `choices`): an enum field over Off, 2x, 4x and 8x with 8x greyed
   (`enum_field_props::enabled`), as the Project settings MSAA row shows on a GPU without 8x. Its opened list, the field
   and its list cropped together, is the golden `gallery_open/choices` (the section goldens never show a popup open).
-- **The workspace's dialogs, the start screen and the pinned list (phase 2, decided):**
+- **The workspace's dialogs, the start screen and the pinned list (phase 2, decided).** Since 2026-12-28 the questions
+  and messages among them are prompts ("One plain prompt", below), which place their fields and texts themselves:
   - a dialog's field sits under its label (`BODY` `muted`), `REGULAR` tall across the dialog (paths in `MONO`); hints
     are `BODY` `muted` and a problem `BODY` in `error` under the fields, wrapped at the dialog's width (a word wider
     than it ends in an ellipsis), so the dialog keeps its 420 px; a dialog that only informs (About, a message) has one
@@ -2167,12 +2171,15 @@ date below, and since then the approved editor, not the mockup, is the reference
     without undo** is `destructive`, so Enter does not press it; **Cancel** and Escape leave no trace. The checkbox
     "Don't show this again" counts only when the person continues; a delete has none and says "Deleting something this
     large always asks." It waits for the trust question, for a drop's import and for a held action's own question,
-    because two dialogs at one level close each other;
-  - **Edit > Preferences** has Themes..., Code ligatures (a tick), Undo history... and Warn before changes that can't be
-    undone (a tick, which takes "Don't show this again" back). **Undo history** is a dialog with two number fields,
-    Steps and Size in MiB, each with its range in the hint under it, and Apply and Cancel. Apply sends only the field
-    that changed, because another editor may have written the other. A number the field refuses (`edit_result::refused`)
-    is told once, and the same press does not apply the old one in its place (2026-12-25, F756);
+    because two dialogs at one level close each other. Since 2026-12-28 it is a prompt, "Continue Without Undo" or
+    "Permanently Delete": it says that the change can't be undone and also clears the undo history, and shows the size
+    it needs beside the limit where that is known. **Continue** (or **Delete**) still never takes Enter. **Change
+    Limit...** appears when a larger Size would fit the change. It opens Undo History in Preferences with a note
+    giving the size needed. The checkbox reads "Don't Ask Again" and its tooltip says that deleting still asks.
+  - **Edit > Preferences...** opens a separate window. Themes and Code Font have their own pages. Undo History
+    holds Steps, Size in GB, and Warn when Undo isn't possible. Committing a number sends only that setting, since
+    another editor may have changed the other one. A refused edit (`edit_result::refused`) shows the range and
+    leaves the earlier value in place (F756).
   - the Export dialog's progress is a bar the dialog paints (`sunken`, filled in `accent`, a `controlLine` edge) until
     the kit's `progress` (phase 4).
 - **The kit's input and screen, and the swatch's placeholder (phase 2, decided):**
@@ -2194,7 +2201,9 @@ date below, and since then the approved editor, not the mockup, is the reference
   - names and short values come from `ui/display_text.h` ("Cell > Transform > Position", "(-1.25, -0.5, 0)",
     "#ffe2b8", none for a component); a destroyed or unnamed entity reads as its guid's first group and an ellipsis;
   - a menu grows at most `MENU_MAX_WIDTH` (480); a recent folder keeps its end, its start giving way to an ellipsis;
-  - every label the kit draws is in sentence case ("Save scene as...", "Unsaved changes", "AI session");
+  - the kit originally drew every label in sentence case ("Save scene as...", "Unsaved changes", "AI session"). Since
+    2026-12-27 (owner) names and titles are in Title Case ("Save Scene As", "Unsaved Changes", "Show As"); older labels
+    such as "Copy value" follow later;
   - the default layout's regions are whole pixels split by the style's 1 px splitter, the bottom row 1.45fr 1fr;
   - a menu whose items are all disabled shows its title disabled (Play without a scene).
 - **Property containers, fields and overlays (phase 3a, decided):**
@@ -2462,10 +2471,10 @@ half of their space, and `hint` is the tooltip of both.
     are no sections: the entity block and the Entity section show them (the parent link, prefab instance and prefab
     link as groups in Advanced, without pins), and the Entity section's header pin keeps the entity's settings.
 
-- **History, AI session, Project settings, Game and Assets on the kit, and the layout follow-ups (phase 4a, decided):**
+- **History, AI Session, Project settings, Game and Assets on the kit, and the layout follow-ups (phase 4a, decided):**
   - History: a row's click (or Enter) steps the stack to it, one `history.undo` or `history.redo` with a count; its
     detail is its client ("Editor", "Agent N", "Client N"); the footer counts entries and KiB, "Frozen while playing";
-  - AI session: the transcript is the console's LOG list, each line's kind in the category column and its level read
+  - AI Session: the transcript is the console's LOG list, each line's kind in the category column and its level read
     from it (ERROR a failed response; WARN a warning event, a failed send; a log event's own); the server's state in
     the footer;
   - Project settings: a property grid, Project first, the file's keys as labels, read-only members as muted text, a
@@ -2527,7 +2536,7 @@ half of their space, and `hint` is the tooltip of both.
   - a colour swatch drags its colour onto another and its menu copies and pastes the hex (the stock field's drag and
     drop and Copy as, which the Theme editor had); a translucent colour's checkerboard is cut to its rounded corners;
   - History leads with a Start row (no entry applied), and an entry's maker is told as it is pushed (`undo_source`);
-  - the AI session's request takes any length (`text_field_props::unbounded`), and a line's menu copies it whole;
+  - the AI Session's request takes any length (`text_field_props::unbounded`), and a line's menu copies it whole;
   - Assets: Type and Status resize; a scene opens behind the workspace's unsaved-changes prompt; rows are not dragged
     (no drop target yet; dragged since 2026-12-25, below); "Close and delete" takes no Enter
     (`dialog_buttons::destructive`);
@@ -2609,7 +2618,8 @@ half of their space, and `hint` is the tooltip of both.
     dialog that is destructive (Enter does not delete);
   - vector components are a 15 px tag and a 48 px field, 5 apart (`AXIS_TAG_WIDTH` 15, `GAP_VECTOR`), as the owner's
     render; the picker's channels too, so it is 267 px wide (was 266). Since 2026-12-09 (owner) they abut
-    (`GAP_VECTOR` 0) and the picker is 252 px wide ("Fields and controls", above);
+    (`GAP_VECTOR` 0) and the picker is 252 px wide, and since 2026-12-27 they lie 4 px apart and it is 264 px wide
+    ("Fields and controls", above);
   - a flush panel's body scrolls under an overlay scrollbar, as the tree does: the inspector's rows keep 3.16.3's 198 px
     values slot while it scrolls (the gutter left 192, too narrow for "-1.25"); 219 px since the pin slot went,
     2026-12-09, and 211 since #419;
@@ -2800,9 +2810,10 @@ half of their space, and `hint` is the tooltip of both.
 - **Property labels are one line (2026-12-25, the owner's ruling, #399).** "text should not wrap. It should be shortened
   with `...` and, on hover, show the whole text". It replaces phase 4b's rule that Project settings wraps its labels, and
   the tooltip that repeated a cut label:
-  - a label of a property row or group its slot cuts ends in the ellipsis after its last whole word that fits
-    ("Max fixed steps...", `kit::text_cut::WORDS`), inside a word only where not even the first one fits. File names,
-    tree rows, tabs and every other text keep the cut after a character;
+  - a label of a property row or group its slot cuts ends in the ellipsis after the last character that fits, as file
+    names, tree rows, tabs and every other text do. Until 2026-12-27 (owner, #488) it ended after its last whole word
+    (`kit::text_cut::WORDS`), which gave away room the label had. That cut is left for a revealed label wider than the
+    display;
   - while the pointer rests on the slot the whole label shows in place, on the same baseline from the same x, over the
     values, on `POPUP` with a popup's edge and shadow: at once, and gone once the pointer leaves the slot. It never takes
     the pointer, so the field under it is one click away. It reaches past the panel where it needs to and moves left or
@@ -2815,15 +2826,15 @@ half of their space, and `hint` is the tooltip of both.
   - sentences wrap as before: notes, errors, dialogs, empty states and tooltips.
 
 - **A property's tooltip says what it does (2026-12-25, #328).** It replaces the tooltip that named the member in
-  `project.json`, and the Inspector's many rows without one:
+  the project file, and the Inspector's many rows without one:
   - every built-in field, project setting and rendering default has one to three short sentences: what changing it does,
     then its unit, limits and default where they matter, then when it applies. No name of the code or the file. A
     rendering default adds the engine's default, as its row shows it, while the file has no key. A list the panel only
     shows adds how to change it;
   - the texts are one table in the editor (`editor/core/property_help_texts.h`), so no exported game carries them. A
     field of a game's own module shows its tooltip attribute. A script's fields have no text;
-  - the exact name is in the row's context menu: "Copy field name" in the Inspector ("cameraData.nearPlane"), "Copy name
-    in project.json" in the Project settings ("window.width"). While the game runs the Inspector's menu also has "Pin
+  - the exact name is in the row's context menu: "Copy field name" in the Inspector ("cameraData.nearPlane"), "Copy Name
+    in Project File" in Project Settings ("window.width"). While the game runs the Inspector's menu also has "Pin
     value" or "Unpin value" with "Alt+click" beside it (#420, 2026-12-26), greyed where a wider pin keeps the value.
     Above them stand "Reset to default", "Copy value" and "Paste value" (#430, below);
   - a right click anywhere on a row or a group right of its status column opens the menu
@@ -2859,11 +2870,56 @@ half of their space, and `hint` is the tooltip of both.
     (`property_row_props::valueClicks`, `copy_requested()`, `paste_requested()`). In the field being typed in both stay
     the text's. A Shift + drag on a number still scrubs ten times as fast: only a press released in place pastes;
   - each is one undo step, and an edit like a typed one while the game runs;
-  - "As quaternion" and "As angles" on a rotation change what its row shows and takes: X Y Z W, or degrees. A table
-    in `property_drawer.cpp` (`forms_of`) lists the forms of a kind, so another kind needs a drawer and an entry. A
-    typed quaternion is stored as its unit one and four zeros are refused; during a drag the numbers stand as dragged.
-    The choice holds for that component's field on every entity and is kept in the user settings (`valueForms`), never
-    in the scene.
+  - "Show As" on a rotation, Angles or Quaternion ("As angles" and "As quaternion" until 2026-12-27, #499), changes
+    what its row shows and takes: degrees, or X Y Z W. A table in `property_drawer.cpp` (`forms_of`) lists the forms of
+    a kind, so another kind needs a drawer and an entry. A typed quaternion is stored as its unit one and four zeros are
+    refused; during a drag the numbers stand as dragged. The choice holds for that component's field on every entity and
+    is kept in the user settings (`valueForms`), never in the scene.
+
+- **A colour's row shows its numbers (owner, 2026-12-27, #481, #499).** A colour was one swatch, so its values could be
+  read only in the picker:
+  - the row holds a number for each channel, then a square swatch that opens the picker (`colour_field`). A colour
+    without transparency has no alpha. A thin line in red, green, blue or grey stands before each number instead of a
+    letter, because the order never changes (`vector_tags::CHANNELS`);
+  - a number at rest shows at most three decimals and drops those that don't fit, before it drops its unit
+    (`number_field_props::rounded`). An edit starts from the whole value;
+  - "Show As" in the row's menu shows the colour as RGBA from 0 to 1, RGBA from 0 to 255, HSVA, hex or one integer.
+    "Copy As" copies any of the five, and "Paste" reads them all. The choice is kept for the field as a rotation's is;
+    Default Inspector Mode on the Inspector page in Preferences holds the one for every other colour (`colourForm`);
+  - whatever the form, the value stays the float channels: Escape during a drag puts back the exact ones, and a text
+    typed while something else changed the value is refused. Where a colour may be brighter than white, "Show As"
+    greys hex and the integer with the reason; "Copy As" still copies both, at the colour's own hue;
+  - the Inspector, the material properties and the Theme editor draw the same row (`kit/colour_forms.h`). There the row
+    owns the one menu, for its numbers and its swatch; a swatch on its own keeps Copy hex and Paste hex.
+
+- **An asset slot finds and clears its asset (2026-12-28, #487).** A slot took a drop or a typed guid, and nothing in it
+  led to the assets that fit:
+  - a slot opens a picker with the assets that fit it, found by name or path as they are typed: a list, or a grid of
+    pictures for textures and skies. One picker serves the Inspector, the material properties, and Project settings
+    (`ui/asset_picker.h`); the kit's slot only reports the press (`asset_slot_actions`);
+  - the slot of a texture or a sky shows its picture twice as tall. A click on the name shows the file in the Assets
+    panel, and the arrow opens the picker;
+  - Clear stands at the end of a slot that holds something, a lost asset included. Choosing and clearing are one undo
+    step each;
+  - a drop lands anywhere on the slot as before. A guid or a path can still be typed, except where the name is the way
+    to the file.
+
+- **One plain prompt (owner, 2026-12-28, #483).** Every question and message had a dialog body of its own, and they
+  neither looked nor read alike. Now all of them are one class, `ui::prompt` (`conjure/editor/ui/prompt.h`), above the
+  kit in `conjure_editor_ui`:
+  - a prompt is a title with an optional icon, then lines, content boxes and fields in the order they are added, then at
+    most three buttons. Its caller says what it holds and never how it looks, so there is no special design for a case;
+  - the prompts that come again are ready-made (`ui::prompts`): deleting, moving, recovering files, a broken reference,
+    and a plain message. A second place that asks the same thing takes the ready-made one;
+  - a file of the project is shown by its icon and name, never as a path in a sentence: the path is its tooltip, and a
+    click shows it in the Assets panel;
+  - Enter presses the main button, except where a step must be taken on purpose (trusting a project) and beside a
+    button that destroys something. Such a button is red and never takes Enter. Escape presses the last plain button, or
+    the main one where there is none;
+  - `editor_workspace::show()` asks a finished question once, one after another. A question that changes while it is up
+    is made again every frame by its owner. The [guide](../handbook/editor/editor/guides/widget-kit.md#prompts) has
+    both;
+  - what a prompt looks like, and the steps of an export, are not settled here: they wait for the owner's approval.
 
 ## 3.16.13 Risks
 

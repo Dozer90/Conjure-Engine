@@ -149,7 +149,8 @@ build on a computer can need the internet, to fetch what the SDK does not bring 
 ## Your first start
 
 The editor opens on its start screen, with the version at the top. [Start here](start-here.md) takes you from there
-to your first project.
+to your first project. The Windows installer also connects `.cnjr` files, Conjure's project files, with the editor: a
+double-click on one opens the project.
 
 A project with many files, such as one you got from somebody else, takes a while to import the first time you open it.
 You can start to work before that is done: [While your files are imported](editor-tour.md#while-your-files-are-imported)
@@ -161,6 +162,9 @@ layout. Neither is in the folder you installed Conjure into, so both stay when y
 the details.
 
 ## Updating
+
+Before opening an existing game in a newer editor, read
+[What Changes for Existing Projects](what-changes-for-existing-projects.md).
 
 **Installed with the installer:** download the new installer and run it. Pick the same choice as before (**Only for
 me** or **For everyone on this computer**). The installer removes the earlier version first, then installs the new
@@ -184,8 +188,9 @@ Uninstalling never touches your projects, which live in their own folders.
 ## Exporting your game
 
 The downloaded editor carries the player that runs your exported game: its `player` folder. **File > Export...**
-copies it into the game for you, so an export needs nothing but the output folder. [Exporting](exporting.md) covers
-what an export holds and the messages it can stop with.
+copies it into the game for you and names it after your game, so an export needs nothing but the output folder, and
+[the .NET 10 SDK](#the-net-10-sdk) when your project has scripts. [Exporting](exporting.md) covers what an export holds
+and the messages it can stop with.
 
 If the export fails with a message that says *the editor's player folder* has no file that it names, part of your
 Conjure install is missing. It may have been deleted, or a security program may have removed it. Reinstall Conjure
@@ -195,18 +200,17 @@ with the installer, or unpack the zip or the Linux download again, then export a
 
 You can export again into the folder of an earlier export. The editor asks first:
 
-> There is already an exported game in 'C:/Games/MyGame/export'.
+> There is already a game in C:/Games/MyGame/exported.
 >
-> Are you sure you wish to replace it?
->
-> Only replaced if export is successful.
+> The old one stays if the export fails.
 
 **Replace** exports, and the new game takes the place of the earlier one at the very end. **Cancel** changes nothing.
+To keep both games, turn on **Append Current Timecode** in the Export window: each export then gets a new folder.
 
-- **What is replaced:** the folders `cooked`, `managed`, `modules` and `shaders` with everything in them,
-  `project.json`, `THIRD_PARTY_NOTICES.txt`, `CONTENT_NOTICES.txt` and the files that run the game. Nothing of the old
-  version ships with the new one. Keep your own files out of those folders.
-- **What stays:** everything else in the folder, such as a readme you added or the saved games of someone who played it.
+- **What is replaced:** the folders `cooked`, `managed`, `modules`, and `shaders` with everything in them,
+  `project.json`, `THIRD_PARTY_NOTICES.txt`, `CONTENT_NOTICES.txt`, and the files that run the game, also when the game
+  had another name then. Nothing of the old version ships with the new one. Keep your own files out of those folders.
+- **What stays:** everything else in the folder, such as a readme you added.
 - **Disk space:** until the new game is complete, the drive needs room for both.
 
 #### When an export does not finish
@@ -226,16 +230,17 @@ else and open the project again.
 #### Exporting into a folder with other files
 
 - **A folder with files of your own** keeps them, except a file with the same name as one of the exported game's: that
-  one is replaced, and a warning in the **Export** panel names it. If the folder holds a `cooked`, `managed`, `modules`
-  or `shaders` folder, another warning says that the files in it go out with your game. They stay for this export only.
-  From then on the folder holds an exported game, and the next export replaces those folders with everything in them.
+  one is replaced, and a warning in the Export window names it. Only a file with the name of the game's program is never
+  replaced: the export stops and names it. If the folder holds a `cooked`, `managed`, `modules`, or `shaders` folder,
+  another warning says that the files in it go out with your game. They stay for this export only. From then on the
+  folder holds an exported game, and the next export replaces those folders with everything in them.
 - **The folder of a Conjure project** is refused, your own project's or another one's, so an export never replaces a
   project's files. A folder inside your project's assets folder is refused too: the exported files would become assets.
 - **A folder whose `project.json` cannot be read** is refused too, for example after a comma too many or a merge that is
   not finished: it could be a project's. The message names the file. Repair it, or choose another folder.
 - **A folder that holds your project** somewhere inside it, as well as an earlier export: the export replaces only files
   of the same name. Files of the old game that the new one does not have stay there and go out with it. A warning in the
-  **Export** panel says so.
+  Export window says so.
 
 To start clean, export into an empty folder or into the folder of an earlier export.
 
@@ -249,12 +254,13 @@ To start clean, export into an empty folder or into the folder of an earlier exp
 The exported game loads your scripts from its own `managed` folder, whatever **Assembly** on the **Scripting**
 page of **Project Settings** names: the export points the game at the assembly it built there. When **Assembly**
 is empty, the game loads the assembly your scripts project builds, such as `Game.dll`. If your scripts built no
-assembly by that name, the **Export** panel warns, and the exported game cannot load its scripts: set **Assembly** to
+assembly by that name, the Export window warns, and the exported game cannot load its scripts: set **Assembly** to
 the name of the assembly your scripts build, such as `Game.dll`, and export again.
 
 **Export mode** in the same section decides whether the game carries .NET with it:
 
-- **Framework-dependent**, the default, needs .NET 10 or later installed on the computer that plays the game.
+- **Framework-dependent**, the default, needs the .NET 10 Runtime, or a later one, on the computer that plays the game.
+  Without it, the game [says what to install](exporting.md#running-the-exported-game).
 - **Self-contained** puts the .NET runtime into the game's `managed` folder, so its scripts run on computers without
   .NET installed. The downloaded editor makes framework-dependent exports only: with **Self-contained** its export
   stops and says to choose **Framework-dependent**, or to export with an editor built from Conjure's source

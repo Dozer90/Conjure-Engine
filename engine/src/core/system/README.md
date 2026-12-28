@@ -87,6 +87,12 @@ needs the operating system directly for a few of its modes.
   in its own process group and uses `kill(-pid, SIGKILL)`. Both mechanisms reach remaining
   members even after the child exits. A killed child reports `process::KILLED_EXIT_CODE` (-1).
   A POSIX child killed by another signal reports `-signal`.
+- `superviseTree` makes that containment a condition: `start()` fails when the job object or the process
+  group cannot be made, the members that are left are stopped when the child ends by itself too, and
+  the final drain ends after the same 250 ms even if a writer outside the group holds the pipe.
+- `cancelLaunch` runs inside `start()`: before the launch, and on Windows again while the new process is
+  suspended, because the system can hold it there for a scan. True is `CANCELLED`, and the program never
+  runs.
 - `wait()` returns the output not yet consumed by `read_output()` / `read_error()`, so incremental
   readers can concatenate without duplicates. `wait()` may be called once; `INVALID_STATE` after.
 - `wait()` joins the readers, which normally finish when the last writer closes. If a grandchild

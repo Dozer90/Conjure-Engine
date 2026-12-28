@@ -149,8 +149,7 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// Where text_in ends a text it cuts, before the ellipsis: after the last character that fits, or after the last
-    /// whole word that does (a property's label: "Max fixed steps..."), inside a word only where not even the first
-    /// one fits.
+    /// whole word that does ("Max fixed steps..."), inside a word only where not even the first one fits.
     /// </summary>
     enum class text_cut : u8 {
         CHARACTERS = 0,

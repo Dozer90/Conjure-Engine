@@ -290,25 +290,29 @@ when the texture changes), so a handle taken before the resize follows it.
 
 ### Assets and importers
 
-The five asset types (`mesh`, `texture`, `material`, `model`, `environment`) have CPU-only loaders (no device in
-`finalise`) and four importers (glTF with cgltf, textures with stb and libjxl, `.cmat` JSON, `.hdr` read by the
-engine's own Radiance reader, then the CPU IBL bake). `register_asset_types(types, importers, jobs)` registers them;
-the engine's `renderer_subsystem` subscribes to `asset_manager` events and calls `upload_*` on LOADED / RELOADED and
-`release_*` on UNLOADED. The glTF adapter makes the model the primary asset with meshes, materials and textures as
-sub-assets with stable uuids and declared dependencies, so a blocking load of the model brings everything
-(`tests/integration/test_assets_renderer_headless.cpp` proves the whole path on the null device).
-A point or spot light without a glTF `range` gets `sqrt(intensity / GLTF_LIGHT_RANGE_CUTOFF)`, clamped to
-`[GLTF_MIN_LIGHT_RANGE, GLTF_MAX_LIGHT_RANGE]` (`range_from_intensity` in `import/gltf_importer.cpp`), with a
-warning; a sampler whose `wrapT` differs from `wrapS` is a warning (`texture_asset` holds one wrap mode). Any
-change to what the importer produces bumps `GLTF_IMPORTER_VERSION` (2 since the derived range, 3 since
-`generateTangents = false` took effect, 4 since parts past the eighth reuse a matching material slot), which re-imports
-cached models. The first eight parts of a mesh keep slots 0 to 7, repeated materials included; a later part takes the
-last slot if its material is there, else the first slot holding its material, else the last slot, and the first such
-part of a mesh adds one warning naming it and both materials
-([Renderer assets](renderer/guides/renderer-assets.md#material-slots-past-the-eighth-part)). The same rule holds for the
-IBL bake: `ENVIRONMENT_IMPORTER_VERSION` is 3 since the bake reads NaN and negative radiance as 0 and anything above
-`MAX_ENVIRONMENT_RADIANCE` as that bound, integrating brighter-than-half radiance unclipped (only the stored cubemaps
-clamp to 65504).
+`renderer::register_asset_types(types, importers, jobs, cookCollision)` registers five CPU loaders for
+meshes, textures, materials, models, and environments. Its four importers read glTF, textures, `.cmat`
+materials, and `.hdr` environments. The glTF importer receives the collision cooker. The engine's
+`renderer_subsystem` handles `LOADED` and `RELOADED` events with `upload_*` calls and `UNLOADED` with
+`release_*` calls. `tests/integration/test_assets_renderer_headless.cpp` takes a glTF through loading
+and drawing on the null device.
+
+A glTF model refers to mesh, material, and texture sub-assets. A point or spot light without a `range`
+gets `sqrt(intensity / GLTF_LIGHT_RANGE_CUTOFF)` clamped to `[GLTF_MIN_LIGHT_RANGE, GLTF_MAX_LIGHT_RANGE]`.
+The importer warns about the missing range. It also warns if `wrapT` differs from `wrapS` because a
+texture stores one wrap mode. Both axes use `wrapS`.
+
+`GLTF_IMPORTER_VERSION` 5 adds numbered mesh parts. The first eight primitives keep their slots.
+Later primitives reuse a slot with the same material, preferring the last slot and then the first match.
+If no slot matches, the model can use up to 32 parts with their own materials. Additional parts sit on
+identity children of the original node. Beyond the limit the model uses the whole mesh with its last-slot
+fallback and the importer warns once per mesh. See
+[Material slots past the eighth part](renderer/guides/renderer-assets.md#material-slots-past-the-eighth-part).
+
+`ENVIRONMENT_IMPORTER_VERSION` 4 makes cached environments bake again with the engine's Radiance reader.
+The previous reader could lose every row after the first in an uncompressed file. The bake still treats
+NaN and negative radiance as zero and caps brighter samples at `MAX_ENVIRONMENT_RADIANCE`. Only the
+stored cubemap texels clamp to the half-float limit of 65,504.
 
 Tangents: the packed vertex always has one, and `import_mesh` decides where it
 comes from. A mesh whose primitives all have a usable `TANGENT` (one per vertex) keeps them; a primitive without

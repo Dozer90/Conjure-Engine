@@ -47,7 +47,7 @@ public sealed class PauseEffects : ScriptBehaviour
 }
 ```
 
-Use an existing group name from [Project Settings](../../project-settings.md#audio). An unknown name
+Use an existing group name from [Project Settings](../../project-settings.md#sound-groups). An unknown name
 throws `KeyNotFoundException`. If the project has no named groups, use `""` in both calls to pause
 every sound, including the music.
 

@@ -15,7 +15,7 @@ go through `application::step_frame()`.
 | Services | `engine_services.h` (every module object as a `unique_ptr`, declared in startup order) | 06 5 |
 | Subsystem adapters | `subsystems/{platform,rhi,assets,ecs,scene,audio,physics,renderer,ui,scripting,modules}_subsystem.{h,cpp}`, `subsystems/renderer_components.h`, `subsystems/audio_components.h` (the `CONJURE_COMPONENT` names of the renderer and audio components, R7), `subsystems/model_prefab_converter.{h,cpp}` | 06 2.9, 3.4; 09 section 3; 19 4.1, 17.3 |
 | Module consumers | `module_consumers/{ecs,assets,scripting}_module_consumer.{h,cpp}`, `module_consumers/module_content_file_system.{h,cpp}` (`modules://<name>/`, R24), `builtin_modules.{h,cpp}` (manifest-only static modules, R18) | 07 D3/D6/4.1/9 |
-| Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3), `export_folder.{h,cpp}` (the folder an export is written to, its move into the chosen one, the undo and the repair), `export_script_assets.{h,cpp}` (the assets script fields name, as the cook's `extendRoots`), `export_font_use.{h,cpp}` (the fonts `project.json` adds to the cook, and why each font is in it) | 06 3.6, R21, R39 |
+| Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3), `export_folder.{h,cpp}` (the folder an export is written to, its move into the chosen one, the undo and the repair), `export_script_assets.{h,cpp}` (the assets script fields name, as the cook's `extendRoots`), `export_font_use.{h,cpp}` (the fonts the project file adds to the cook, and why each font is in it) | 06 3.6, R21, R39 |
 
 ## Startup and frame
 
@@ -100,7 +100,7 @@ in `apply_command_line`, after the project, so it wins over both; `noScripting` 
 `parse_command_line` refuses the two flags together. `scripting_subsystem::startup` logs one INFO line when
 scripting is off; `headless_holds_scripts_back(config, project)` picks the wording that names `--scripting` for a
 headless, non-editor run of a project that has scripts to run: one that enables scripting and names a game
-assembly (`names_game_scripts`, `scripting_request.h`). A `project.json` without a `scripting` section enables
+assembly (`names_game_scripts`, `scripting_request.h`). A project file without a `scripting` section enables
 scripting by default and gets the plain line. The configuration does not record which flag was given, so
 `--headless --no-scripting` on a scripted project gets the hint too. A build without `CONJURE_WITH_SCRIPTING` has
 no scripting subsystem, so `application::start_subsystems` speaks for it: one WARN (`this build has no scripting
@@ -121,10 +121,10 @@ copies that switch with the other headless defaults when `--headless` is given (
 and the editor's `--headless` / `--offscreen` modes are covered, not only configurations built from
 `headless_defaults()` directly) and `project::apply_to` leaves it off under `headless`, so a headless frame never
 schedules the watcher's 500 ms stat pass on a job thread. Schema 1 reserves the top-level `"assets"` section for
-these settings: a `project.json` that used the key for its own data is no longer preserved in `extensions`, and
+these settings: a project file that used the key for its own data is no longer preserved in `extensions`, and
 unknown members of the section are dropped on `save()` like those of every other section.
 
-`assets_settings::deferStartupImports` (off everywhere; a host sets it in code, `project.json` cannot) shortens the
+`assets_settings::deferStartupImports` (off everywhere; a host sets it in code, the project file cannot) shortens the
 start of a project with many new or changed sources (code sweep F732). `post_startup` still scans, then lists the stale
 sources in the database and imports only the startup scene and what it uses, round by round, since the dependencies of a
 new source are known once it is imported. The rest is the host's to import between its frames with
@@ -205,7 +205,7 @@ tofu fallback while a family loads), the UI event queue as the script runtime's 
 the registry's STARTUP instances before the startup scene, after loading the `ui.default_font` family, which it holds
 resident while they exist (a family that does not load is one ERROR, and its text draws the tofu family), and with
 `ui_project_settings::engineFontFallback` the engine font too, which the runtime then puts at the end of every font's
-fallback chain (`ui_runtime::set_global_font_fallback`, `project.json` `ui.engine_font_fallback`); the editor
+fallback chain (`ui_runtime::set_global_font_fallback`, the project file's `ui.engine_font_fallback`); the editor
 creates them at Play
 (`application::start_game_ui`, given the ui settings of the project it edits, which may have gained `ui.registry` or
 a new `ui.default_font` since startup) and destroys them at Stop (`stop_game_ui`). `engine.ui_publish` and `engine.ui_update`
@@ -369,7 +369,7 @@ steps that did work and `skippedSteps` the rest. After managed publication, step
 `scripting.assembly` to `managed/` or fills an empty setting when the expected DLL was published.
 
 For a managed export with scripting, `find_game_scripts` refuses scripts left in the older
-`<project>/scripts` and warns about loose sources beside `project.json`. It selects the root `Game.csproj`
+`<project>/scripts` and warns about loose sources beside the project file. It selects the root `Game.csproj`
 for eligible sources in the assets unless the caller supplied another project. Step 3 can create that file.
 For game scripts the editor and export append CS0108 and CS8981 to `WarningsNotAsErrors` through
 `managed_build.targets`. An existing Enabled member and a lowercase class name such as player still warn.
@@ -411,7 +411,7 @@ true only when the engine font was cooked for it, since the game loads both from
 the report's notes name a node by its name (`ui::text_node::name`), or by its id when it has none. When the cook
 refuses assets, the export's error names the first five by path (the parts of a file that failed or is gone count as
 that file), each with what uses it (`export_font_use::users_of`: the assets and script fields that name it or a part of
-it and the project.json key that lists it, and for a font the documents that reach it through the default or a fallback
+it and the project file key that lists it, and for a font the documents that reach it through the default or a fallback
 chain), then the reason and its fix, three lines at most, and how many more there are; the cook's log lines name them
 all.
 

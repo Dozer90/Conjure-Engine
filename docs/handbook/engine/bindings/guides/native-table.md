@@ -10,7 +10,7 @@
 | Overview | [Bindings](../../bindings.md) |
 
 <!-- doc-content:purpose:start -->
-The native half of the bindings: how the 135 bindings-owned entries of the scripting table are filled, counted
+The native half of the bindings: how the 146 bindings-owned entries of the scripting table are filled, counted
 and marshalled. Headers: `conjure/bindings/bindings.h` (umbrella), `conjure/bindings/bindings_subsystem.h`,
 `conjure/bindings/native_api_entries.h`, `conjure/bindings/call_counters.h`, `conjure/bindings/marshal.h` and
 `conjure/bindings/bindings_error.h` with its `conjure/bindings/bindings_error.inl` status list. A game never
@@ -47,16 +47,17 @@ Types, fields, and state are described in the reference sections below.
 
 `scripting_bindings_subsystem` is an `engine_subsystem` the runtime and the editor add before `initialise()`. Its
 `startup` (step 16) builds a `binding_context` from the `engine_context` (world, components, scenes, physics, audio,
-assets, input, window, checks, stats, the debug drawer, the game UI runtime) and fills every bindings-owned slot of the
-runtime's table, wraps the filled slots in counting thunks (outside Distribution) and asks the scripting runtime to wrap its
-own 21 core entries the moment `script_runtime::initialise` fills them, before the table is validated and before the
-game assembly loads, so every call the load makes is counted. `begin_frame` re-wraps only if something refilled the core
-entries behind the runtime's back, and applies the deferred scene fix-ups; `shutdown` stops the wrapping and releases
-the assets scripts asked for (`script_residency`). Without the subsystem the bindings-owned slots stay null. The
-scripting handshake checks only scripting's core entries, and the managed side counts the unfilled ones
-(`NativeBridge.MissingEntryCount`, logged at DEBUG), so the game assembly loads and each facade over a missing entry
-throws `NotSupportedException` when called. That is why `conjure_runtime` adds it unconditionally when the module is
-built.
+assets, input, window, checks, stats, the debug drawer, the game UI runtime, the application, the project, and its
+configuration) and fills every bindings-owned slot of the runtime's table, wraps the filled slots in counting thunks
+(outside Distribution) and asks the scripting runtime to wrap its own 25 core entries the moment
+`script_runtime::initialise` fills them, before the table is validated and before the game assembly loads, so every call
+the load makes is counted. `begin_frame` re-wraps only if something refilled the core entries behind the runtime's back,
+applies the deferred scene fix-ups, and puts in place the meshes and materials that finished loading since a script
+asked for them; `shutdown` stops the wrapping and releases the assets scripts asked for (`script_residency`). Without
+the subsystem the bindings-owned slots stay null. The scripting handshake checks only scripting's core entries, and the
+managed side counts the unfilled ones (`NativeBridge.MissingEntryCount`, logged at DEBUG), so the game assembly loads
+and each facade over a missing entry throws `NotSupportedException` when called. That is why `conjure_runtime` adds it
+unconditionally when the module is built.
 
 ```cpp
 #include "conjure/bindings/bindings_subsystem.h"
@@ -92,13 +93,15 @@ See the [C# guide](csharp-api.md#physics-audio-input) for the calls and their ti
 
 `binding_context` is a struct of non-owning pointers (`world`, `components`, `scenes`, `physics`, `audio`,
 `assets`, `assetDatabase`, `input`, `window`, `renderer`, `debugDraw`, `checks`, `modules`, `scripting`, `stats`,
-`time`, `renderDefaults`, `app`, `ui`); `binding_context::from(engine_context)` fills it from an application. The
+`time`, `renderDefaults`, `app`, `ui`, `project`, `config`, `meshAssignments`); `binding_context::from(engine_context)`
+fills it from an application, except `meshAssignments`, which the subsystem owns and sets itself. The
 `time` group's one entry, `time_set_scale`, needs `app`: it asks the application for the next frame's time scale
 (`application::request_time_scale`), so `group_available("time", context)` is false without one. The `ui` group
-needs `ui`, the game UI runtime (`engine_context::ui`), and is false without it. `fill_native_table(api, context)`
-writes every bindings-owned slot of a `conjure_native_api`: the real entry when the group's services are present
-and compiled, `stubs::stub_thunk` otherwise, so the table is always complete and a call into a missing group answers
-`NOT_SUPPORTED` naming the entry.
+needs `ui`, the game UI runtime (`engine_context::ui`), and is false without it. `save` needs `config`, `application`
+needs `app` and `config`, and `window` needs `config` and, outside the editor, a `window`.
+`fill_native_table(api, context)` writes every bindings-owned slot of a `conjure_native_api`: the real entry when the
+group's services are present and compiled, `stubs::stub_thunk` otherwise, so the table is always complete and a call
+into a missing group answers `NOT_SUPPORTED` naming the entry.
 
 `wrap_with_counters(api)` installs, besides the counting thunks, four interposers over core entries:
 
@@ -170,8 +173,8 @@ protocol: a capacity of 0 asks for the count, a larger capacity fills the caller
 Outside Distribution each slot is a `counting_thunk<Id, Ret(Args...)>::invoke` that increments
 `call_counters()[Id]` and forwards. `native_function_id` has one enumerator per line of the native table
 (`NATIVE_FUNCTION_COUNT` of them), `native_entry_descriptors()` lists `{ id, group, name, signature, ownedByBindings }`,
-`function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the fifteen
-bindings groups from scripting's 21 core entries. `Diagnostics.CallCount` reads the same span from C#.
+`function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the eighteen
+bindings groups from scripting's 25 core entries. `Diagnostics.CallCount` reads the same span from C#.
 
 One counter is shared across threads: `log_write`, the core logging entry, which a script may call from a worker while
 the main thread logs too. Its increment, read and reset are atomic, so its count is never lost, but read it through
@@ -200,9 +203,30 @@ conversions (`quat_storage_is_xyzw()` pins the x, y, z, w storage the mirrors re
 `structural_guard`, which decides whether a structural request is applied now or deferred into the runtime's
 command buffer because a query scope holds the world locked.
 
+## The save, application, window, and mesh entries
+
+These 14 entries are the last of the table, 157 to 170. All but the seven of `render` are in `entries_game.cpp`; the
+mesh ones are in `entries_mesh.cpp`:
+
+| Entries | What they do |
+|---|---|
+| `save_get_directory(utf8, capacity)` | the folder of the game's saves, which the entry never creates: `.conjure/play-data` in the project for the editor's Play, `Games/<project name>` in the user's configuration folder otherwise; a name that is no plain folder name becomes a readable part and a hash |
+| `application_quit()` | asks the application to quit, or in the editor asks for the end of Play |
+| `window_get_state(width, height, fullscreen)`, `window_get_title(utf8, capacity)` | the window's logical size, fullscreen state, and title; in the editor the project's defaults |
+| `window_set_title(utf8, length)`, `window_set_size(width, height)`, `window_set_fullscreen(fullscreen)` | change the window and return 0; in the editor they check the value, change nothing, and return 1, and the C# `GameWindow` then keeps the value until Stop |
+| `render_mesh_exists(entity)` | 1 when the entity has a Mesh Renderer, also a switched-off one, else 0 |
+| `render_mesh_get_asset(entity, slot, out)`, `render_mesh_set_asset(entity, slot, value)` | the mesh (slot -1) or one of the eight materials (0 to 7) as a `conjure_uuid`; the null id clears the slot at once |
+| `render_mesh_get_shadow(entity, shadow)`, `render_mesh_set_shadow(entity, shadow, enabled)` | whether the object casts (0) or receives (1) shadows |
+| `render_mesh_get_colour(entity, out)`, `render_mesh_set_colour(entity, value)` | the linear colour the materials are multiplied by; every channel must be finite |
+
+`render_mesh_set_asset` loads in the background: the object keeps its old mesh or material until the new one can be
+drawn, and `render_mesh_get_asset` answers the old id until then. An id no source knows is `NOT_FOUND`, one of another
+type `ASSET_TYPE_MISMATCH`, and a load that fails leaves the old one in place. A later request for the same slot
+replaces the waiting one. Switching the component off or removing it cancels what still waits.
+
 ## The ui group
 
-The last group, entries 138 to 155 of the table, reaches the game UI runtime's `GAME` context. Its 18 entries run on
+Entries 139 to 156 of the table, counted from 0, reach the game UI runtime's `GAME` context. Its 18 entries run on
 the main thread only, like the rest, and a handle is the `uint64_t` of a `ui::instance_handle`:
 
 | Entries | What they do |

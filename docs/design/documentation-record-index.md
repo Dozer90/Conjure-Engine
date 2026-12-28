@@ -91,7 +91,7 @@ cooker. Read it when a module registers an asset type or importer, or when anyth
 **[`06_engine_loop.md`](../design/06_engine_loop.md)** decides the application and frame: a single-orchestrator
 main thread with no render thread, the exact phase sequence and subsystem hooks, startup and shutdown order,
 fixed-step simulation with interpolation, the frame pacer, clock injection, `frame_memory` over the core frame
-allocator, `project.json`, the layer stack, `engine_context` and the export pipeline. Read it for frame
+allocator, the project file, the layer stack, `engine_context` and the export pipeline. Read it for frame
 ordering questions and before adding a subsystem adapter.
 
 **[`07_modules.md`](../design/07_modules.md)** decides the plugin system: one shared umbrella `conjure_shared`
@@ -145,7 +145,7 @@ hierarchy, transforms, prefabs and scene files.
 **[`14_physics.md`](../design/14_physics.md)** decides physics: Jolt 5.3 fully encapsulated in
 `physics_world` with its job system and allocations routed through core, plain reflected components
 (`rigid_body`, five colliders, `physics_material`, `character_controller`), bodies created by observers and
-every gameplay mutation queued, 32 named layers from `project.json`, allocation-free entity-keyed queries, the
+every gameplay mutation queued, 32 named layers from the project file, allocation-free entity-keyed queries, the
 sorted `contact_events()` span and the `conjure.physics.collision_mesh` asset type. Read it for anything that
 simulates or queries collision.
 

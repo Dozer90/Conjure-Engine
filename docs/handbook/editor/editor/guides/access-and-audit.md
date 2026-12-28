@@ -92,7 +92,7 @@ selection, the camera, the play state, the console or the history. It starts no 
 
 | An inspect-only client may run | It is refused (`UNAUTHORISED`, `details {"required":"full_control","granted":"inspect"}`) |
 |---|---|
-| `session.*`, `editor.schema`, `editor.state`, `editor.wait_frames`, `project.info`, `project.list_scenes`, `project.trust_state`, `scene.info`, `scene.get_hierarchy`, `scene.query`, `entity.get`, `entity.find`, `entity.bounds`, `component.get`, `component.list`, `selection.get`, `asset.info`, `asset.list`, `script.list`, `script.read`, `reflection.*`, `physics.raycast`, `physics.overlap_sphere`, `view.get_camera`, `view.mode`, `view.debug_view`, `view.pick`, `play.state`, `history.list`, `module.list`, `console.read`, `profiler.frame_stats`, `ui.get` | everything else: every `mutates` command, and the commands that change no scene but are not harmless, such as `editor.quit`, `editor.exec_file`, `editor.batch` (also a batch of reads), `play.start`, `selection.set`, `view.set_camera`, `view.screenshot` (it writes a file), `script.compile`, `module.build`, `project.open`, `project.trust`, `project.revoke_trust`, `history.undo` |
+| `session.*`, `editor.schema`, `editor.state`, `editor.wait_frames`, `project.info`, `project.list_scenes`, `project.trust_state`, `scene.info`, `scene.get_hierarchy`, `scene.query`, `entity.get`, `entity.find`, `entity.bounds`, `component.get`, `component.list`, `component.expect`, `selection.get`, `asset.info`, `asset.list`, `asset.importers`, `render.resolved_settings`, `script.list`, `script.read`, `reflection.*`, `physics.raycast`, `physics.overlap_sphere`, `view.get_camera`, `view.mode`, `view.debug_view`, `view.pick`, `play.state`, `history.list`, `module.list`, `console.read`, `profiler.frame_stats`, `ui.get` | everything else: every `mutates` command, and the commands that change no scene but are not harmless, such as `editor.quit`, `editor.exec_file`, `editor.batch` (also a batch of reads), `play.start`, `selection.set`, `view.set_camera`, `view.screenshot` (it writes a file), `script.compile`, `module.build`, `project.open`, `project.trust`, `project.revoke_trust`, `history.undo` |
 
 - The refusal comes before the arguments are checked, and the client stays connected. An inspect-only client
   receives events like any other client.
@@ -120,9 +120,15 @@ line, to `<project>/.conjure/ai_audit.log`: refused and unknown commands include
 ```
 
 - `time` is UTC; `access` is what the client held when the command ran (for `session.hello`, what the hello
-  granted); `error` is there when `ok` is false; `"async": true` marks a command that was accepted and had not
-  finished, and its outcome is not recorded. `"allowUnrecorded": true` marks a request that said it may run without an
+  granted). `error` carries the code on failure. `"allowUnrecorded": true` marks a request allowed to run without an
   undo step ([A change too large to undo](ai-protocol.md#a-change-too-large-to-undo)).
+- A command that finishes inline has one record. For deferred work, match the `"async": true` line with the
+  `"outcome": true` line by `asyncId`, a fresh UUID even if the client reuses its request ID. The second line
+  repeats the command and original client details, with `ok` and any error code. It omits the original arguments
+  and result. Cancellation gives `CANCELLED`. Stopping the server cancels outstanding entries. A command held
+  behind an export can complete after its client disconnects.
+- After a project switch the outcome goes to the original log, provided it still exists. Rotation can put the
+  two records in different files or drop the first while the second is still available.
 - No token is recorded: a member named `token` is written as `"[withheld]"` in any command, and a token inside
   any other text of the request as `"[token]"`. A token that is part of the record's own words (a one-letter
   `--ai-token`) cannot be kept out.
@@ -153,9 +159,9 @@ token)` (the token at one position of the text) and `constant_time_contains(text
 
 `audit_log` is the record, owned by the server (`protocol_server::audit()`); the server's
 `record_command(entry)` is what the dispatcher calls. An `audit_entry` holds `command` and `args` (views that
-must outlive the `record()` call only), `clientId`, `transport`, `access`, `error`, `ok`, `async` and
-`batchChild`. `set_directory(folder)` names the folder (`directory()` reads it back; empty means nowhere, and
-`record()` then does nothing) and nothing is created before the first record. `file()` and `previous_file()` are
+must outlive the `record()` call only), `clientId`, `transport`, `access`, `error`, `ok`, `async`, `batchChild`,
+`allowUnrecorded`, and `asyncId`. `set_directory(folder)` names the folder and `directory()` reads it back.
+An empty folder disables recording. The first record creates the file. `file()` and `previous_file()` are
 the two file paths, `set_max_file_bytes(bytes)` / `max_file_bytes()` the limit (raised to at least
 `MAX_LINE_BYTES`). `record(entry, secrets)` appends one line with the tokens in `secrets` kept out, `flush()`
 hands the lines to the operating system (the server calls it once per frame), `close()` closes the file and
@@ -180,7 +186,7 @@ whether a transport's clients must present one, `access_of(presented)` what a pr
 | `enum class access_level : u8 { NONE, INSPECT, FULL_CONTROL }` / `string_view to_string(access_level)` | what a client may do, a level's wire name |
 | `std::string generate_access_token()` / `ACCESS_TOKEN_BYTES` / `ACCESS_TOKEN_LENGTH` / `string_view token_file_name(access_level)` | a new token, its size, the file that holds a level's token |
 | `bool constant_time_equals(string_view, string_view)` / `constant_time_starts_at(string_view, usize, string_view)` / `constant_time_contains(string_view, string_view)` | comparisons with a token that do not stop at the first difference; the caller bounds the text |
-| `struct audit_entry { command, args, clientId, transport, access, error, ok, async, batchChild, allowUnrecorded }` | one dispatched command |
+| `struct audit_entry { command, args, clientId, transport, access, error, ok, async, batchChild, allowUnrecorded, asyncId }` | one request or outcome |
 | `void audit_log::set_directory(const path &)` / `directory()` / `file()` / `previous_file()` | where the log lives |
 | `void audit_log::set_max_file_bytes(usize)` / `usize max_file_bytes()` | the size bound of one file |
 | `void audit_log::record(const audit_entry &, span<const string_view>)` / `flush()` / `close()` / `bool is_open()` / `u64 recorded_count()` | writing records |

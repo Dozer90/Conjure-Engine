@@ -69,10 +69,10 @@ whole-archived into `conjure_shared`, so the editor and every loaded module shar
 
 | Part | Files under `engine/src/editor/kit/` | Notes |
 |---|---|---|
-| Core | `tokens.cpp`, `layout.cpp`, `record.cpp`, `paint.cpp`, `widget.cpp`, `input.cpp`, `kit_context.cpp`, `stock_style.cpp`, `edit_session.{h,cpp}`, `widget_look.{h,cpp}`, `shaded_line.{h,cpp}` | `widget_look.h` holds the state rules the widgets share; `shaded_line.h` draws a line in two literal colours mixed along it (the Scene view's fading grid) |
-| Widgets | `controls.cpp`, `fields.cpp`, `containers.cpp`, `popups.cpp`, `views.cpp`, `tree_view.cpp`, `list_view.cpp`, `table_view.cpp`, `grid_view.cpp`, `view_frame.{h,cpp}`, `colour_picker.cpp`, `gradient_stops.cpp` | `view_frame.h` is what the data views share: the scrolling child window, the list clipper, and the row look |
+| Core | `tokens.cpp`, `layout.cpp`, `record.cpp`, `paint.cpp`, `widget.cpp`, `input.cpp`, `kit_context.cpp`, `stock_style.cpp`, `edit_session.{h,cpp}`, `widget_look.{h,cpp}`, `shaded_line.{h,cpp}`, `action_list.h` | `widget_look.h` holds the state rules the widgets share; `shaded_line.h` draws a line in two literal colours mixed along it (the Scene view's fading grid); `action_list.h` is a scrolling list whose rows differ in height (the AI Session panel's transcript) |
+| Widgets | `controls.cpp`, `fields.cpp`, `containers.cpp`, `popups.cpp`, `views.cpp`, `tree_view.cpp`, `list_view.cpp`, `table_view.cpp`, `grid_view.cpp`, `split_view.cpp`, `view_frame.{h,cpp}`, `colour_picker.cpp`, `colour_forms.{h,cpp}`, `gradient_stops.cpp`, `prompt_box.{h,cpp}` | `view_frame.h` is what the data views share: the scrolling child window, the list clipper, and the row look; `colour_forms.h` is the colour row the panels share, and `prompt_box.h` the box a prompt puts its content in |
 | Catalogue | `catalogue.cpp` | one description per widget, as constant data |
-| Icons | `icon_svg.cpp`, `icons.cpp`, `icon_fill.{h,cpp}`, `icons/<name>.svg`, `icons/embed_builtin_icons.cmake`, `builtin_icon_data.h` | the 60 built-in icons are embedded at build time into `generated/builtin_icon_data.cpp` in the build tree; `icon_fill.h` plans the fill of shapes with holes |
+| Icons | `icon_svg.cpp`, `icons.cpp`, `icon_fill.{h,cpp}`, `icons/<name>.svg`, `icons/embed_builtin_icons.cmake`, `builtin_icon_data.h` | the 65 built-in icons are embedded at build time into `generated/builtin_icon_data.cpp` in the build tree; `icon_fill.h` plans the fill of shapes with holes |
 | Typography | `typography.{h,cpp}` and `text/` | private; `typography.h` is the contract between the kit core and the font code |
 | Test-engine hooks | `imgui_test_hooks.cpp`, `item_probe.h` | the archive `conjure_editor_kit_hooks` |
 
@@ -106,14 +106,14 @@ Token names are the theme file's spellings, which the icon parser reuses for `va
 The derived states follow one state rule: under the pointer a fill moves towards the side its content lies on, and
 held it moves away from it, each only as far as everything drawn on it keeps its contrast (`MIN_TEXT_CONTRAST` for
 text, `MIN_ICON_CONTRAST` for an icon). `derive_state_steps` computes a family's hovered and held steps and keeps them
-`MIN_STATE_STEP` (2 in CIEDE2000) from rest and from each other; the control, selected, play, and persist families,
-the theme applier's stock selection look and the stock rows all go through it. `derive_accent_fill` lightens or
-darkens `accent` until `ACCENT_FILL_TEXT` reads on it. The disabled tokens dim towards `panel` through
+`MIN_STATE_STEP` (2 in CIEDE2000) from rest and from each other; the control, selected, play, persist, and error
+families, the theme applier's stock selection look and the stock rows all go through it. `derive_accent_fill` lightens
+or darkens `accent` until `ACCENT_FILL_TEXT` reads on it. The disabled tokens dim towards `panel` through
 `colour_math::pull_back_mix` (the private `core/theme_colour_math.h`, the rule behind `readable_mix`): `DISABLED_TEXT`
 keeps the contrast class `faint` has on each of `panel`, `head`, `sunken`, `control`, and the popup surface (`POPUP`,
-which a disabled menu row lies on), and `DISABLED_LINE` stays `MIN_STATE_STEP` from `controlLine` and the surfaces
-under it. The popup surface and its edge, the modal shade, the dimmed text, and the tree's drop line are derived the
-same way. `tests/editor/kit/test_tokens.cpp` pins the derived values of every built-in theme.
+which a disabled menu row lies on), and `DISABLED_LINE` stays `MIN_STATE_STEP` from `controlLine` and the surfaces under
+it. The popup surface and its edge, the modal shade, the dimmed text, and the tree's drop line are derived the same way.
+`tests/editor/kit/test_tokens.cpp` pins the derived values of every built-in theme.
 
 Five roles of `theme_colours` exist for the kit and are optional in a theme file: `prefabSoft`, `prefabLine`,
 `overlay`, `statusDim`, and `frame` (`theme_colour_role::optional`). A file written before they existed lacks them, so
@@ -216,14 +216,14 @@ Icons are vector drawings in a strict SVG subset, parsed once, flattened once pe
 into a draw list with an offset and a colour. `conjure/editor/kit/icons.h` declares the parser, `icon_registry` and
 the limits; `icon_svg.cpp` holds the scanner and the parser, `icons.cpp` the flattening, the meshing, and the cache,
 and the private `icon_fill.{h,cpp}` the plan for a fill with holes. `kit_context` owns the editor's registry
-(`kit_context::icons()`) with the 60 built-ins registered, and `painter::icon` draws through it.
+(`kit_context::icons()`) with the 65 built-ins registered, and `painter::icon` draws through it.
 
 The built-ins are named by where they serve: `tool.*` (the toolbar's Select, Move, Rotate, and Scale, and
 `tool.rect`), `space.global` and `space.local` (the toolbar's space toggle), `snap.magnet` (Snap) and `snap.grid`,
 `play.*` (the play group), `view.*` (the Scene view's options strip: `view.orthographic`, `view.shading`
-and `view.shading.occlusion`, `view.grid`, `view.bounds`, `view.physics`, `view.gizmos`, `view.info`, and
-`view.focus`), `persist.pin` and `persist.pin.outline`, `action.*` (`action.more` is the Inspector's settings
-button), `asset.*` (the Assets panel's rows and tree, and `asset.problem`, the mark of a tile whose asset has a
+and `view.shading.occlusion`, `view.grid`, `view.bounds`, `view.physics`, `view.gizmos`, `view.icons`,
+`view.info`, and `view.focus`), `persist.pin` and `persist.pin.outline`, `action.*` (`action.more` is the Inspector's
+settings button), `asset.*` (the Assets panel's rows and tree, and `asset.problem`, the mark of a tile whose asset has a
 problem), `tile.*` (the filled icons of its tiles, for the file types and for folders), and the `entity.*`,
 `component.*`, `history.*`, and `window.*` icons, `check.tick`, `chevron.down`, and `search` of the rows, tabs, and
 chrome.
@@ -522,7 +522,9 @@ one-slot pending commit that the field collects the next time it is drawn. A fie
 - A text longer than the buffer is cut on a UTF-8 boundary and edited read-only, so a cut text is never committed;
   a field with `text_field_props::unbounded` grows the buffer instead.
 - A number field's drag is a session too: one slot holds the field being dragged and the value its drag started
-  from, as a 64-bit float or a 64-bit integer, which Escape puts back.
+  from, as a 64-bit float or a 64-bit integer, which Escape puts back. The session also notes the number the mouse
+  holds, from the press on. `editor_layer` asks for it (`number_press`) and locks the pointer meanwhile, so a drag goes
+  on past the edge of the screen, and the pointer is back where it was pressed when the button comes up.
 - Given the typography and a mono role, the session draws the edit's text itself, shaped, at ImGui's text origin and
   scroll, with ImGui's own text and caret drawn transparent; the run of cells that holds the caret is drawn as plain
   characters, so typing `!`, `=`, `=` shows each step before it joins. It does the same in any role for a text with
@@ -550,22 +552,32 @@ keyboard focused.
   passive frame scope that never takes the hover (`detail::frame_options`), a `layout_guard`, then one toggle per item
   keyed by index. The checkbox's tick is the icon `check.tick`.
 - **Fields** (`conjure/editor/kit/fields.h`, `fields.cpp`): text, search, number, vector, and angle fields, the enum
-  and reference fields, the colour swatch, the asset slot, and the path field. Fields are passive scopes that test the
-  click and the navigation activation themselves, because `ButtonBehavior` would clear the active id on release and
-  end the edit it started. The value is written only on a commit, and a drag's writes share the number
-  `kit::drag_of_frame()` gives, so they are one undo step. Number fields edit the shortest text that reads back
-  exactly and parse with `std::from_chars`, never ImGui's `TempInputScalar`; integer fields keep 64-bit integers
-  throughout, and infinities and NaN are spelt `inf`, `-inf` and `nan`. A keyboard tweak (Space, then the arrows) is a
-  drag, and Enter during it opens the text edit as the same transaction. A number field with `joinedLeft` paints its
-  frame inside `shared_edge_clip`, so the control on its left (the toolbar's Snap button) keeps their shared column. A
-  vector field's components abut (`GAP_VECTOR` is 0), each a number field joined to its 15 px axis tag
-  (`AXIS_TAG_WIDTH`), so an inspector's 211 px values slot gives three 55 px fields; `vector_field_props::persisted`
-  marks the components a pin keeps one by one. An asset slot's field shows `asset_slot_props::display` at rest (the
-  inspector passes the asset's file name), or the value itself when the display is empty, as a reference field does,
-  and an edit edits the value, never the display. Its square holds the icon of the asset's kind. A tile or row dragged
-  from a view lands anywhere on it as one edit while the caller says it may (`takesDrop`); otherwise the slot tells the
-  kit context why not (`refuse_drag`), and the drag's source shows that under the dragged name. The colour swatch opens
-  the colour picker.
+  and reference fields, the colour swatch, the colour field, the asset slot, and the path field. Fields are passive
+  scopes that test the click and the navigation activation themselves, because `ButtonBehavior` would clear the active
+  id on release and end the edit it started. The value is written only on a commit, and a drag's writes share the number
+  `kit::drag_of_frame()` gives, so they are one undo step. Number fields edit the shortest text that reads back exactly
+  and parse with `std::from_chars`, never ImGui's `TempInputScalar`; integer fields keep 64-bit integers throughout, and
+  infinities and NaN are spelt `inf`, `-inf` and `nan`. A keyboard tweak (Space, then the arrows) is a drag, and Enter
+  during it opens the text edit as the same transaction. A number field with `joinedLeft` paints its frame inside
+  `shared_edge_clip`, so the control on its left (the toolbar's Snap button) keeps their shared column. A vector field's
+  components lie 4 px apart (`GAP_VECTOR`), each a number field joined to its 15 px axis tag (`AXIS_TAG_WIDTH`), so an
+  inspector's 211 px values slot gives three fields of about 52 px; `vector_field_props::persisted` marks the components
+  a pin keeps one by one. A number with `number_field_props::rounded` shows at most three decimals at rest, as many as
+  its field has room for (`rounded_number`), and an edit starts from its whole text. An asset slot's field shows
+  `asset_slot_props::display` at rest (the inspector passes the asset's file name), or the value itself when the display
+  is empty, as a reference field does, and an edit edits the value, never the display. Its square holds the icon of the
+  asset's kind. A tile or row dragged from a view lands anywhere on it as one edit while the caller says it may
+  (`takesDrop`); otherwise the slot tells the kit context why not (`refuse_drag`), and the drag's source shows that
+  under the dragged name. With `asset_slot_props::actions` the slot also shows a preview, a button that asks for the
+  caller's picker, and a Clear; the editor's picker is the private `ui/asset_picker.h`, which the Inspector,
+  the material properties, and Project Settings share. The colour swatch opens the colour picker.
+- **Colour rows.** `colour_field` is a vector field with a thin coloured line before each channel instead of a letter
+  (`vector_tags::CHANNELS`), then the colour's swatch. The panels draw the same row through the private
+  `detail::colour_row` (`colour_forms.h`) with a form: RGBA from 0 to 1, RGBA from 0 to 255, HSVA, hex, or one integer.
+  The channels stay the value whatever the form. A cancelled drag puts the exact floats back, and a text typed over a
+  value that changed meanwhile is refused. A field that takes colours brighter than white isn't shown as hex or as an
+  integer, but its colour can be copied as either, at its own hue. The names of the forms, the row's menu that picks
+  one, and the choice kept in the user settings are in `ui/copy_name_menu.h`.
 - **Colour editors** (`conjure/editor/kit/colour_picker.h`): the colour picker edits 8-bit sRGB colours and float
   channels, past 1 where a field allows HDR, with a drag on its area or strips as one edit that Escape cancels; the
   gradient stop editor edits the Theme editor's chrome fills, two to four stops of a linear fill and two to three of
@@ -597,19 +609,22 @@ keyboard focused.
   `pin_pressed()` reports the click with `alt_pin_at()` giving its point (a vector's component is found from it). A
   `property_group` does the same for a whole struct or list without toggling. A section's header shows its pin at its
   right edge while the grid has `property_grid_props::pinColumn` (pins exist: play). `property_row_props` holds
-  `label`, `hint`, `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly` and `mixed`.
-- **A cut property label.** A row's or a group's label is one line, cut after a whole word. While the pointer rests on
-  the slot of a cut one, the private `detail::reveal_label` shows it whole in place. It draws in a window of its own with
-  ImGui's tooltip flag and no inputs, so the window lies over every panel, no panel's clip cuts it, and it never takes
-  the pointer. The frame record holds it as an `OVERLAY` keyed `LABEL_REVEAL_KEY`. The row's hint goes through
-  `detail::show_tooltip_clear_of`, which places the tooltip under that window, or above it at the display's bottom.
-- **Popups** (`conjure/editor/kit/popups.h`, `popups.cpp`): the menu bar, menus and submenus, menu items, context
-  menus, popup menus, the popup list, modal dialogs, and the tooltip. They live on ImGui's popup stack and keep its
-  keyboard navigation, menu-bar hopping, aim triangle, and Escape handling, while the kit alone draws them. Keys hash
-  as ImGui labels, so a menu item has the id ImGui's `MenuItem` would give the same label. A tooltip shows by the
-  tooltip rule (`kit_context::tooltip_allowed`): after ImGui's delay with the pointer resting, or for the keyboard's
-  focus only after a navigation key moved it there, and never while the item is held, a mouse button is down, or
-  the pointer has not moved since a popup closed or a press.
+  `label`, `hint`, `valuesHint`, `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed`, and `valueClicks`,
+  with which Shift + right click and Shift + left click on the row ask to copy the value and to paste over it.
+- **A cut property label.** A row's or a group's label is one line, cut after the last character that fits. While the
+  pointer rests on the slot of a cut one, the private `detail::reveal_label` shows it whole in place. It draws in a
+  window of its own with ImGui's tooltip flag and no inputs, so the window lies over every panel, no panel's clip cuts
+  it, and it never takes the pointer. The frame record holds it as an `OVERLAY` keyed `LABEL_REVEAL_KEY`. The row's hint
+  goes through `detail::show_tooltip_clear_of`, which places the tooltip under that window, or above it at the display's
+  bottom.
+- **Popups** (`conjure/editor/kit/popups.h`, `popups.cpp`): the menu bar, menus and submenus, menu items, context menus,
+  popup menus, the popup list with its optional search, modal dialogs, and the tooltip. They live on ImGui's popup stack
+  and keep its keyboard navigation, menu-bar hopping, aim triangle, and Escape handling, while the kit alone draws them.
+  Keys hash as ImGui labels, so a menu item has the id ImGui's `MenuItem` would give the same label. A tooltip shows by
+  the tooltip rule (`kit_context::tooltip_allowed`): after ImGui's delay with the pointer resting, or for the keyboard's
+  focus only after a navigation key moved it there, and never while the item is held, a mouse button is down, or the
+  pointer has not moved since a popup closed or a press. The editor's questions and messages are one class above the
+  kit, `ui::prompt`, which draws on a modal dialog ([Prompts](editor/guides/widget-kit.md#prompts)).
 - **Data views** (`conjure/editor/kit/views.h`): the tree view, grid view, list view, table view, and empty state. A
   view opens a scrolling child window and submits only the rows ImGui's list clipper shows; the caller owns the
   data, draws the rows the view asks for by index, and applies the events the view reports. A keyed tree keys its rows

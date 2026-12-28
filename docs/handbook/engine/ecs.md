@@ -128,6 +128,15 @@ types whose default constructor is not trivial (built in zeroed, type-aligned st
 `id_of<T>()` reads `component_type_cache<T>`, one static atomic packing `registrySerial << 16 | id`; a serial
 mismatch means "look the name up again". The static is per shared library but caches only a lookup result.
 
+A type with `component_flags::SWITCHABLE` reserves one more component id for a hidden tag. Tags and
+`TRANSIENT` types cannot have this flag. `world::set_component_enabled` switches a component off by
+adding its tag and on by removing it. Each change moves the entity to another archetype. Asking for
+the current state succeeds without a move.
+
+An off component keeps its value. `has`, `get`, and `set` still work. Use `get_enabled<T>` to read a
+value only while it is on, or `is_component_enabled` to check the switch. Observers receive `REMOVED`
+when the component goes off and `ADDED` when it comes back on.
+
 ### 2.3 Archetypes and chunk layout
 
 Every live entity, the component-less ones included, sits in exactly one `archetype`, found through the
@@ -169,21 +178,25 @@ source, stamps the destination chunk and fires `ADDED` for the added columns. `a
 
 ### 3.2 Queries and change detection
 
-`query::refresh()` scans `[mSeenArchetypeCount, archetype_count())` and keeps archetypes with `mask.contains_all(with)
-&& !mask.contains_any(without)`: O(new archetypes). `chunk_count`, `entity_count` and `matches` call it first, so they
-(and `view::entity_count`) are non-const on purpose: `mMatches` and `mSeenArchetypeCount` are not `mutable`, because a
-const accessor that refreshed would race when two threads read one query (`scheduler::stages` follows the same rule).
-Iteration skips empty archetypes and chunks, holds an `iteration_scope` and, with a `changed` mask, visits a chunk only
-when one listed column's version exceeds `sinceVersion` (`chunk_passes`). The world version starts at 1 and is bumped at
-the start of every structural call, flush and system run. Non-const `chunk_view::get<T>`, `column_data(id, true)`,
-`world::get<T>()`, `get_raw(.., true)`, `component_ref::write()`, `set` and `component_from_json` (only once it has read
-the whole JSON, for a reflected type) stamp the column with the version current when the view was created
-(`stamp_version`); a row moving in or out stamps all columns of the chunks involved. A system's `since_version()` is the
-version observed at the start of its previous run, so it never sees its own previous writes made through its views;
-writes through `world().get<T>()`, `set` or `component_ref` stamp the current world version and may pass it. Granularity
-is the chunk: no false negatives, at most one chunk of false positives per write. A `view` whose pack or builder call
-names an unregistered type asserts and sets `with = ~component_mask{}` so it matches nothing; an unregistered `maybe<T>`
-is simply absent.
+`query::refresh()` checks only archetypes created since the last refresh. It compares two masks.
+The held mask includes switched-off components. The active mask omits them.
+
+- `with` requires active components. `includeSwitchedOff` lets held components satisfy it instead.
+- `without` excludes entities holding any listed component, even one switched off.
+- `withoutEnabled` excludes only entities with an active match.
+
+Use `view::including_off()` to include switched-off components in required and optional columns.
+`chunk_view::is_enabled` distinguishes the two states. An unregistered required type asserts and
+makes the view match nothing. An unregistered `maybe<T>` is absent.
+
+`chunk_count`, `entity_count`, and `matches` refresh the query, so even counting can change its cache.
+Iteration skips empty chunks. With a `changed` mask, `chunk_passes` requires at least one listed
+column with a version above `sinceVersion`. One write can therefore bring the whole chunk into the result.
+
+A system's `since_version()` is the world version at the start of its previous run. Writable spans
+from its views stamp the run version, so the system skips its own previous writes on the next pass.
+A plain world query stamps the current world version. A direct write through `world::get<T>()` also
+uses the current world version, which may already have advanced during the run.
 
 ### 3.3 Command buffer flush
 

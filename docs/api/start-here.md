@@ -50,20 +50,19 @@ and save it. Have one picture file of your own ready: a PNG, JPEG, TGA, BMP or J
 ### Start the editor
 
 1. Run `conjure_editor` (`conjure_editor.exe` on Windows) from the `bin` folder of your build.
-2. The editor opens on its start screen. It shows the version at the top, then **Open a project**, **New project**
-   and **Recent projects**. The recent list is empty the first time.
+2. The start screen opens with **Recent Projects**, **New Project**, and **Open Project...**. The recent list is empty
+   the first time.
 
 <!-- screenshot: start-here/start-screen: the start screen on a first run, the Recent projects list empty, with New project filled in (Name "My Game", Folder a full path); Midnight theme, 100 % scale -->
 
 ### Create a project
 
-1. Under **New project**, type a **Name**, for example `My Game`.
-2. In **Folder**, type or paste the full path of a folder that already exists, such as your Documents folder. The
-   project gets a folder of its own, named after it, inside that one.
-3. Select **Create**.
+1. On the **New Project** tab, enter `My Game` in **Project name**.
+2. In **Location**, choose a folder such as your Documents folder. The editor makes a `My Game` folder inside it.
+3. Under **Template**, choose **Empty** so that you can add your own camera. Select **Create**.
 
-The editor makes the project's folder and opens it. The folder holds `project.json`, the project's own settings, an
-`assets` folder for your scenes, pictures, models, C# scripts and other assets.
+The editor opens the project. Its folder holds `My Game.cnjr` with the project's settings, and an `assets` folder for
+your scenes, pictures, models, C# scripts, and other assets.
 
 A project that the editor has just made in a new folder is trusted at once, so nothing is asked. When you open a
 project that came from somewhere else, or create one in a folder that already existed, the editor first asks **Trust
@@ -91,17 +90,12 @@ The editor now shows its workspace: the menu bar and the toolbar at the top, the
 **Scene** and **Game** views in the middle, the **Inspector** on the right, and **Assets** and **Console** along the
 bottom. [The editor tour](editor-tour.md) explains each of them.
 
-A new project has no scene yet. The Hierarchy says **No scene open**, the Scene view says **No scene is open**, and
-the **Entity** and **Play** menus are greyed out.
+The editor has already opened `assets/scenes/main.scene.json`. With **Empty**, the Hierarchy has no objects yet.
 
 <!-- screenshot: start-here/no-scene: the workspace right after "My Game" opened for the first time, in the default layout, the Hierarchy saying "No scene open" and the Scene view "No scene is open"; Midnight theme, 100 % scale -->
 
-1. Choose **File > New scene**.
-
-The new scene is called Untitled, and it is empty: no entities, no camera and no light. The menu bar names the
-project and the scene, `My Game / Untitled`. The Scene view shows an empty grid on the ground, seen from the editor's
-own camera, which belongs to the editor and not to your game. The **Game** tab shows what your game's camera sees.
-For now it says **No camera shows the game: give an enabled entity a camera component**.
+The Scene view shows a grid on the ground, seen through the editor's own camera. The **Game** tab shows what your
+game's camera sees. For now it says **No camera shows the game: give an enabled entity a camera component**.
 
 To look around the Scene view, drag with the right mouse button to swing the view around the point it looks at, drag
 with the middle button to move it sideways, and turn the mouse wheel to zoom. With the pointer over the view, press F
@@ -188,16 +182,10 @@ What Play changes, and what Stop puts back:
 
 ### Save the scene
 
-1. Press Ctrl+S, or choose **File > Save scene**. The new scene has no file yet, so the editor asks for one in **Save
-   scene as**.
-2. **Path** reads `scenes/Untitled`. Change it to `scenes/main` and select **Save**.
+Press Ctrl+S, or choose **File > Save scene**. The editor saves your changes in `assets/scenes/main.scene.json`.
+The dot that marked the scene's unsaved changes disappears.
 
-The editor saves the scene as `assets/scenes/main.scene.json` in your project folder, and the menu bar now names it
-`main.scene.json`. A dot after the scene's name in the menu bar means it has unsaved changes. The save clears it, and
-while it shows, the editor asks before you quit or open another scene.
-
-Next time, open the project from **Recent projects** on the start screen. Then open the scene with **File > Open
-scene...**, or double-click it in the Assets panel.
+Next time, open `My Game` from **Recent Projects** on the start screen. The same scene opens with it.
 
 <!-- screenshot: start-here/save-scene-as: the Save scene as dialog with Path set to "scenes/main", the scene still Untitled behind it; Midnight theme, 100 % scale -->
 

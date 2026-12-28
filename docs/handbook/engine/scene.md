@@ -300,7 +300,7 @@ structural calls on the owner thread and only enqueue into the deferred buffer o
   supplies `component_serializer` hooks through `component_type_desc::serializer` (what scripting does).
 - `prefab_builder` lets a module turn its own data into a prefab without naming C++ types (the engine's
   `model_asset -> prefab` converter).
-- `layer_table` and `transform_system::set_interpolation_enabled` are the engine's knobs (`project.json` layers,
+- `layer_table` and `transform_system::set_interpolation_enabled` are the engine's knobs (the project file layers,
   `interpolatePhysics`).
 - `on_before_unload`, `on_loaded`, `on_load_failed`, `on_structure_changed`, `on_settings_changed` are the hooks
   for subsystems and the editor.

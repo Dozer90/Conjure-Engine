@@ -74,7 +74,7 @@ bool save_aurora_at_dusk(theme_library &library) {
 | reach the built-in themes | `builtin_themes()`, `find_builtin_theme(name)` |
 | list the themes the editor offers and the one it shows | `editor_context::themes()`, a `theme_library` |
 | choose, save, or delete a theme from a protocol client | `editor.theme.set`, `editor.theme.save`, `editor.theme.delete` ([Theme commands](#theme-commands)) |
-| edit, preview, import, or export themes in the window | Edit > Preferences > Themes... ([The Theme editor](#the-theme-editor)) |
+| edit, preview, import, or export themes in the window | Edit > Preferences... > Themes > Edit Themes... ([The Theme editor](#the-theme-editor)) |
 | fill the title bar, toolbar, status bar, or Scene backdrop with a gradient | a linear or radial chrome fill ([User-made gradient themes](#user-made-gradient-themes)) |
 | use another font family | `fonts.ui`, `fonts.mono`, and the font files ([Fonts and code ligatures](fonts.md)) |
 <!-- doc-content:at_a_glance:end -->
@@ -259,8 +259,8 @@ whose slug is taken gets a number (`-2`, `-3`).
   window applies the theme again.
 
 > [!NOTE]
-> The library is per user, not per project: it survives `project.open`, and Edit > Preferences > Themes... works
-> on the start screen too.
+> The library belongs to the user. It survives `project.open`, and the Themes page in Preferences works on the start
+> screen too.
 
 ### User-made gradient themes
 
@@ -291,8 +291,8 @@ radial drops stops past three from the middle, and a gradient made flat keeps it
 ## Theme commands
 
 Theme commands are per-user UI state: they are not undoable, they move no revision, and nothing in the scene or
-project changes. The user's other preferences are read with `editor.preferences.get` and the code ligatures are set
-with `editor.preferences.set` ([Code ligatures](fonts.md#code-ligatures)).
+project changes. The user's other preferences are read with `editor.preferences.get` and, except for the UI scale, set
+with `editor.preferences.set`, the code ligatures among them ([Code ligatures](fonts.md#code-ligatures)).
 
 | Command | Does |
 |---|---|
@@ -332,7 +332,7 @@ it previews one (`set_preview`, `clear_preview`). The preview belongs to the win
 
 ## The Theme editor
 
-Edit > Preferences > Themes... opens the Theme editor, `theme_editor_panel` (registry name `theme_editor`, titled
+Edit Themes... on the Themes page in Preferences opens `theme_editor_panel` (registry name `theme_editor`, titled
 Themes, closed by default). It lists every theme, the built-ins and the active theme marked, and user themes that
 cannot be applied in the error colour with their problems. A property grid under the list shows the selected
 theme, or the working copy, in the sections Theme, Files, Colours, Chrome, Fonts, and Metrics. A field that a

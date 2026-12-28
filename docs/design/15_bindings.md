@@ -17,7 +17,7 @@ call counters, marshalling rules and the subsystem that installs it all before `
 
 | # | Decision | Rationale |
 |---|---|---|
-| B1 | **One `.inl`, one generator, one hash.** Every non-core entry is a line in `conjure/scripting/native_api.inl` under the comment `// --- bindings (R26) ---`, appended in group order `transform, entity, scene, prefab, physics, audio, input, asset, diagnostics, modules` (as built, later entries are appended at the end whatever their group: `entity_get_tag_text`, `entity_spawn`, then the `camera`, `render`, `rendering` and `time` groups and, in U1, the `ui` group, 2.3). Bindings PRs edit that section and the record block of `native_api.h`; `tools/generate_native_api.py` regenerates `NativeApi.g.cs`, `native_api_hash.h` and (new) `docs/generated/native_api_manifest.json`. | The struct must be complete when `conjure_scripting` compiles (it is a member of `script_runtime`), so the lines cannot live in a wave-4 header. Splitting the table would need a second hash and a second handshake. |
+| B1 | **One `.inl`, one generator, one hash.** Every non-core entry is a line in `conjure/scripting/native_api.inl` under the comment `// --- bindings (R26) ---`, appended in group order `transform, entity, scene, prefab, physics, audio, input, asset, diagnostics, modules` (as built, later entries are appended at the end whatever their group: `entity_get_tag_text`, `entity_spawn`, then the `camera`, `render`, `rendering` and `time` groups, in U1 the `ui` group, and since then `save`, `application`, `window`, the mesh entries of `render`, and later entries including `ui_present`, 2.3). Bindings PRs edit that section and the record block of `native_api.h`; `tools/generate_native_api.py` regenerates `NativeApi.g.cs`, `native_api_hash.h` and (new) `docs/generated/native_api_manifest.json`. | The struct must be complete when `conjure_scripting` compiles (it is a member of `script_runtime`), so the lines cannot live in a wave-4 header. Splitting the table would need a second hash and a second handshake. |
 | B2 | **Filtered X-macro.** `conjure/bindings/native_api_entries.h` re-expands the same `.inl` through `CONJURE_BINDINGS_ENTRY_<group>` macros so bindings code enumerates *only* the groups it owns (declarations, fill loop, descriptors) while `call_counters.h` enumerates *all* entries for `native_function_id`. | Zero duplication of names; a new line in the `.inl` without an implementation is a link error, not a null slot. |
 | B3 | **Table is complete after `startup` in every configuration.** A compiled-out or disabled subsystem (`CONJURE_WITH_PHYSICS=OFF`, `rendering.enabled == false`, null audio) gets *stub* entries that return `-NOT_SUPPORTED` and set the last-error message naming the entry. No slot is ever left null for managed to stub (03 2.1 keeps that fallback for safety only). | `test_native_table_complete` holds on every CI job; C# always receives a status it can map, and the counter still increments so `feature_test` exclusions are about reachability, not configuration. |
 | B4 | **Status convention for every bindings-owned `int32_t` entry: `>= 0` success (0, a count, a bool, a needed length), `< 0` failure = `-static_cast<int32_t>(bindings_error)`.** `uint64_t`-returning entries return `0` (`NULL_ENTITY`) on failure. Every failure writes the main-thread last-error buffer read by `diagnostics_last_error`. | One return value per call (no out-status parameter), no allocation, and the message is available only when the caller asks. Core-owned entries keep 03's semantics. |
@@ -29,7 +29,7 @@ call counters, marshalling rules and the subsystem that installs it all before `
 | B10 | **`[NativeComponent]` mirrors are verified by `core::reflect::type_info::layout_hash()`** (`10_core.md` 2.11: FNV-1a 64 over `(name, kind, offset, size)` per field in order). C# computes the same hash with field names derived by lower-casing the first letter of the C# field (`LinearVelocity` -> `linearVelocity`, R31) and kinds derived from the C# field type. The informal "(offset, size) + total size" of 03 3.9 is superseded by this single definition. | One hash definition, owned by core, already implemented there. |
 | B11 | **C# exceptions carry the status and the native message.** `NativeCheck.ThrowIfFailed(status)` reads `diagnostics_last_error` and throws `ConjureNativeException` or a subclass (`EntityNotAliveException`, `AssetNotLoadedException`, `NotSupportedException`, `InvalidOperationException` for `WRONG_THREAD`/`NOT_IN_PHASE`/`STRUCTURE_LOCKED`). Predicates (`IsAlive`, `IsPlaying`, `HasComponent`) never throw for dead entities; they return false. Since U1 (amended 2026-12-16; `19_ui_system.md` 8.7) `NativeCheck` asks `Conjure.Ui`'s `UiStatusMapping` first (`READ_ONLY` -> `UiReadOnlyException`), maps `INSTANCE_NOT_ALIVE` and `CONTRACT_MISMATCH` to `UiInstanceNotAliveException` and `UiContractMismatchException`, and leaves `KIND_MISMATCH` to `ConjureNativeException`. | Unity-like ergonomics; the D11 guard turns unhandled exceptions into logged faults, never crashes. |
 | B12 | **`Conjure.Modules.Registry` is read-only and index-based.** Four entries (`count`, `find`, `info`, `name`) over `modules::module_registry`; no load/unload from scripts. | Loading modules is an editor command with undo semantics (R14); scripts only need "is feature X present". |
-| B13 | **A `modules_*` group exists.** ARCHITECTURE 4.6 listed eight non-core prefixes; the registry needs a ninth, named for what it is rather than hidden under `diagnostics_`. With the hierarchy half of `entity_*` (2.3) bindings owns ten groups (R64 amends R26). As built it owns fifteen (`BINDINGS_GROUP_COUNT`): wave 3 added `camera`, `render` and `rendering`, U0 `time` and U1 `ui` (2.3; amended 2026-12-16). | Prefix = C# static class; `Diagnostics.Modules` would mislead. |
+| B13 | **A `modules_*` group exists.** ARCHITECTURE 4.6 listed eight non-core prefixes; the registry needs a ninth, named for what it is rather than hidden under `diagnostics_`. With the hierarchy half of `entity_*` (2.3) bindings owns ten groups (R64 amends R26). As built it owns eighteen (`BINDINGS_GROUP_COUNT`): wave 3 added `camera`, `render` and `rendering`, U0 `time`, U1 `ui`, and then came `save`, `application` and `window` (2.3; amended 2026-12-28). | Prefix = C# static class; `Diagnostics.Modules` would mislead. |
 | B14 | **Debug drawing is `diagnostics_draw_*`.** Lines, boxes, spheres and text go to `renderer::debug_draw`, which `engine_context::debugDraw` publishes outside Distribution (no-op success when null). Arguments are checked either way (amended 2026-12-25, #367; 3.2). | The `feature_test` `DebugDrawProbe` needs it; debug draw is a diagnostic facility, not gameplay rendering. |
 
 Rejected: a second generated table for bindings (two hashes, two handshakes); source-generated C# wrappers (03 11);
@@ -55,7 +55,7 @@ per-entry `std::function` thunks (allocation and an indirect call per binding); 
 | `core::string_id` | `uint64_t` hash | `readonly struct StringId { ulong Hash; }` | Tags and audio groups cross as hashes; `NameHash.Fnv1a64` is the managed twin (shared test vectors). |
 | colours | `uint32_t rgba` (0xRRGGBBAA) | `Color` (floats) | `Color.ToRgba32()` in C#. |
 | bools | `int32_t` (0/1) in and out | `bool` | Never a C `bool` in the ABI. |
-| enums | `uint8_t` with the value list fixed in `native_api.h` | `enum : byte` | `conjure_force_mode`, `conjure_cursor_mode`, `conjure_button_action`, `conjure_cast_shape`, `conjure_asset_load_priority`. |
+| enums | `uint8_t` with the value list fixed in `native_api.h` | `enum : byte` | `conjure_force_mode`, `conjure_cursor_mode`, `conjure_button_action`, `conjure_cast_shape`, `conjure_asset_load_priority`. The flag sets `conjure_query_flags` and `conjure_spawn_flags` are `uint32_t`. |
 | results | `int32_t` status (B4) + `diagnostics_last_error` | exception via `NativeCheck` | 2.2. |
 | arrays out | `(T *out, int32_t capacity) -> int32_t count` | `Span<T>` | Writes `min(count, capacity)` elements, returns the full count; a `capacity == 0` call is a count query. |
 
@@ -91,19 +91,23 @@ enum class bindings_error : u16 {
 CONJURE_DECLARE_ERROR_CATEGORY(bindings_error, "bindings", bindings_error_name);
 
 [[nodiscard]] constexpr int32_t to_status(bindings_error code) noexcept;          // -static_cast<int32_t>(code)
-[[nodiscard]] int32_t fail(bindings_error code, std::string_view detail = {}) noexcept;  // sets last error, returns status
-[[nodiscard]] int32_t fail(const core::error &failure) noexcept;                  // maps ecs/assets/scene errors
+[[nodiscard]] int32_t fail(bindings_error code, std::string_view entry, std::string_view detail = {}) noexcept;
+[[nodiscard]] int32_t fail(const core::error &failure, std::string_view entry) noexcept;
 [[nodiscard]] bindings_error last_error_code() noexcept;
 [[nodiscard]] std::string_view last_error_message() noexcept;
 void clear_last_error() noexcept;
 ```
 
-The last-error state is one `std::array<char, 512>` plus a code, main-thread only (every entry is), written with
-`std::format_to_n`, never allocating. `fail(const core::error &)` maps `ecs_error::ENTITY_NOT_ALIVE` ->
-`ENTITY_NOT_ALIVE`, `ecs_error::STRUCTURE_LOCKED` -> `STRUCTURE_LOCKED`, `ecs_error::WRONG_THREAD` ->
-`WRONG_THREAD`, `ecs_error::COMPONENT_NOT_PRESENT` -> `COMPONENT_MISSING`, `asset_error_code::NOT_FOUND` ->
-`NOT_FOUND`, `TYPE_MISMATCH` -> `ASSET_TYPE_MISMATCH`, `physics_error::WRONG_BODY_KIND` -> `INVALID_ARGUMENT`
-(`14_physics.md` P18), everything else -> `INTERNAL` with `error.to_string()`.
+The main thread stores the last error code, length, and a 512-byte text buffer. For a `core::error`, `fail`
+uses `map_error` to choose the status. It writes the entry name, category, code name, and any message into
+the buffer with `std::format_to_n`, leaving room for the terminating zero.
+
+For example, `ecs_error::ENTITY_NOT_ALIVE`, `STRUCTURE_LOCKED`, and `WRONG_THREAD` keep their names.
+`ecs_error::COMPONENT_NOT_PRESENT` becomes `COMPONENT_MISSING`. The assets codes `assets_error::NOT_FOUND`
+and `assets_error::TYPE_MISMATCH` become `NOT_FOUND` and `ASSET_TYPE_MISMATCH`. In a build with physics,
+`physics_error::WRONG_BODY_KIND` becomes `INVALID_ARGUMENT`. See `bindings_error.cpp` for the other
+mappings. Unmapped errors return `INTERNAL`.
+
 `bindings_error.inl` lists the enumerators once so the generator can emit `Interop/BindingStatus.g.cs`; the
 status list is append-only and is **not** part of the ABI layout hash.
 
@@ -164,8 +168,8 @@ CONJURE_NATIVE_FN(prefab,    is_instance_root,     int32_t,  (uint64_t entity))
 CONJURE_NATIVE_FN(physics,   raycast,              int32_t,  (const conjure_ray_query *query, conjure_raycast_hit *outHit))                    // 1 hit / 0 miss
 CONJURE_NATIVE_FN(physics,   raycast_all,          int32_t,  (const conjure_ray_query *query, conjure_raycast_hit *outHits, int32_t capacity))  // count, by distance
 CONJURE_NATIVE_FN(physics,   shape_cast,           int32_t,  (const conjure_shape_query *query, conjure_raycast_hit *outHit))
-CONJURE_NATIVE_FN(physics,   overlap_sphere,       int32_t,  (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity))  // flags, ignoreEntity: version 3
-CONJURE_NATIVE_FN(physics,   overlap_box,          int32_t,  (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw *rotation, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity))  // flags, ignoreEntity: version 3
+CONJURE_NATIVE_FN(physics,   overlap_sphere,       int32_t,  (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts))  // flags, ignoreEntity: version 3; outParts (may be null): version 9
+CONJURE_NATIVE_FN(physics,   overlap_box,          int32_t,  (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw *rotation, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts))  // as overlap_sphere
 CONJURE_NATIVE_FN(physics,   get_linear_velocity,  int32_t,  (uint64_t entity, conjure_vec3 *out))
 CONJURE_NATIVE_FN(physics,   set_linear_velocity,  int32_t,  (uint64_t entity, const conjure_vec3 *value))
 CONJURE_NATIVE_FN(physics,   get_angular_velocity, int32_t,  (uint64_t entity, conjure_vec3 *out))
@@ -263,19 +267,47 @@ CONJURE_NATIVE_FN(rendering, supported_msaa_sample_counts, uint32_t, (void))    
 // time_*  (version 5, U0; 19_ui_system.md 4.6, D37): a game script's time scale (application::request_time_scale,
 // 06_engine_loop.md 3.1 step 1)
 CONJURE_NATIVE_FN(time,      set_scale,            int32_t,  (float scale))      // from the next frame on
+
+// ui_*  (version 6, U1): 18 entries, listed in 19_ui_system.md 8.4
+
+// save_*, application_*, window_* and the mesh entries of render_*  (appended within version 7)
+CONJURE_NATIVE_FN(save,      get_directory,        int32_t,  (char *utf8, int32_t capacity))   // the game's save folder (03 3.12); does not create it
+CONJURE_NATIVE_FN(application, quit,               int32_t,  (void))                           // ends an exported game, stops Play in the editor
+CONJURE_NATIVE_FN(window,    get_state,            int32_t,  (int32_t *width, int32_t *height, int32_t *fullscreen))  // logical units; in the editor the project's defaults
+CONJURE_NATIVE_FN(window,    get_title,            int32_t,  (char *utf8, int32_t capacity))
+CONJURE_NATIVE_FN(window,    set_title,            int32_t,  (const char *utf8, int32_t length))  // set_*: 1 in the editor's Play, whose SDK keeps the value until Stop
+CONJURE_NATIVE_FN(window,    set_size,             int32_t,  (int32_t width, int32_t height))
+CONJURE_NATIVE_FN(window,    set_fullscreen,       int32_t,  (int32_t fullscreen))
+CONJURE_NATIVE_FN(render,    mesh_exists,          int32_t,  (uint64_t entity))
+CONJURE_NATIVE_FN(render,    mesh_get_asset,       int32_t,  (uint64_t entity, int32_t slot, conjure_uuid *out))  // slot -1 = the mesh, 0..7 = the materials
+CONJURE_NATIVE_FN(render,    mesh_set_asset,       int32_t,  (uint64_t entity, int32_t slot, const conjure_uuid *value))
+CONJURE_NATIVE_FN(render,    mesh_get_shadow,      int32_t,  (uint64_t entity, int32_t shadow))                  // 0 = casts, 1 = receives
+CONJURE_NATIVE_FN(render,    mesh_set_shadow,      int32_t,  (uint64_t entity, int32_t shadow, int32_t enabled))
+CONJURE_NATIVE_FN(render,    mesh_get_colour,      int32_t,  (uint64_t entity, conjure_vec4 *out))
+CONJURE_NATIVE_FN(render,    mesh_set_colour,      int32_t,  (uint64_t entity, const conjure_vec4 *value))
 ```
 
 Version 5 held 117 bindings and 21 core entries. Version 6 (U1, `19_ui_system.md` 8.4, D165) appended
 the 18 `ui` entries. They cover instances, values, subscriptions and `ui_show_screen`.
 
 Version 7 (#236) removes `transform_set_parent`, `asset_state_of` and `asset_type_of`. The 21 core entries
-stay in place. The 132 remaining bindings keep their order, with `ui` last, for 153 entries in all.
+stay in place. The 132 remaining bindings keep their order, with `ui` initially last, for 153 entries in all.
 `Transform.SetParent` uses `transform_set_parent_ex` (keep the world pose and append by default).
 `asset_ref_get` supplies both state and type. The generated `NativeFunction` enum loses the same three members.
 Recompile scripts that call `Diagnostics.CallCount` because compiled enum values can now name a different entry.
+Still within version 7, the `save`, `application`, `window`, and `render_mesh_*` entries above were appended.
+
+Version 8 (#427) adds four core entries for the switches of components and scripts, before `query_begin` (03 2.1), so
+the 146 bindings entries keep their order four slots further on. Version 9 (#448) moves nothing: the hit record grows
+(2.4) and the overlap entries take `outParts`, for the entities of the colliders found.
+
+Amended 2026-12-29. Version 9 now holds **184 entries**, 25 core and 159 bindings. Slots 139–156
+(zero-based) hold the original UI functions. The mesh entries end at 170 and `ui_present` follows
+at 171. The last entry is `render_particles_emit` at 183. Use the generated UI index list to find
+the UI functions. Entries in a group can be separated by entries from other groups.
 
 Append within a version. Removing, reordering or changing a signature bumps `CONJURE_NATIVE_API_VERSION`
-(03 D3). The handshake rejects a version 6 SDK with a version 7 runtime and vice versa (`ABI_MISMATCH`).
+(03 D3). The handshake rejects an SDK of another version (`ABI_MISMATCH`).
 An older export keeps its matching binaries. Export again to upgrade the runtime and managed libraries together.
 
 `time_set_scale`, the only entry of the `time` group, the fourteenth the bindings own, never writes `engine_time`
@@ -304,13 +336,19 @@ also answers `""`; any other clipboard error fails, and without a window the ent
 
 ```cpp
 struct conjure_uuid              { uint64_t high; uint64_t low; };                                  // 16
-struct conjure_ray_query         { conjure_vec3 origin; conjure_vec3 direction; float max_distance; uint32_t layer_mask; uint64_t ignore_entity; };  // 40
-struct conjure_shape_query       { conjure_ray_query ray; uint8_t shape; uint8_t pad[3]; conjure_vec3 half_extents; float radius; conjure_quat_xyzw rotation; };  // 80
-struct conjure_raycast_hit       { uint64_t entity; conjure_vec3 point; conjure_vec3 normal; float distance; int32_t layer; };   // 40
+struct conjure_ray_query         { conjure_vec3 origin; conjure_vec3 direction; float max_distance; uint32_t layer_mask; uint64_t ignore_entity; uint32_t flags; uint32_t pad; };  // 48
+struct conjure_shape_query       { conjure_ray_query ray; uint8_t shape; uint8_t pad[3]; conjure_vec3 half_extents; float radius; conjure_quat_xyzw rotation; uint32_t pad_tail; };  // 88
+struct conjure_raycast_hit       { uint64_t entity; conjure_vec3 point; conjure_vec3 normal; float distance; int32_t layer; uint8_t is_trigger; uint8_t pad[7]; uint64_t part; };   // 56
 struct conjure_asset_info        { uint8_t state; uint8_t pad[3]; uint32_t version; uint64_t type_id; };                        // 16
 struct conjure_module_record     { uint32_t version_major; uint32_t version_minor; uint32_t version_patch; uint8_t state; uint8_t kind; uint8_t pad[2]; uint32_t feature_flags; };  // 20
-struct conjure_frame_stats_block { float frame_ms; float phase_ms[10]; float submit_ms; uint32_t fixed_steps; uint32_t jobs_executed; uint64_t frame_memory_high_water; };          // 64
+struct conjure_frame_stats_block { float frame_ms; float phase_ms[10]; float submit_ms; uint32_t fixed_steps; uint32_t jobs_executed; uint64_t frame_memory_high_water;
+                                   uint64_t managed_allocated_bytes; uint64_t managed_heap_bytes; uint32_t managed_collections; uint32_t managed_full_collections; };          // 88
+struct conjure_spawn_component   { uint32_t type_id; uint32_t stride; const void *data; };                                      // 16
+struct conjure_spawn_desc        { const conjure_spawn_component *components; int32_t component_count; int32_t count; uint64_t parent; uint32_t flags; uint32_t pad; };  // 32
+struct conjure_anti_aliasing     { uint32_t msaa_sample_count; uint8_t post; uint8_t pad[3]; float fxaa_subpixel; };             // 12
 
+enum class conjure_query_flags : uint32_t { NONE = 0, INCLUDE_TRIGGERS = 1, EXCLUDE_STATIC = 2 };       // conjure_ray_query::flags and the overlaps
+enum class conjure_spawn_flags : uint32_t { NONE = 0, SCENE_ENTITIES = 1 };
 enum class conjure_force_mode : uint8_t   { FORCE, IMPULSE, VELOCITY_CHANGE, ACCELERATION };
 enum class conjure_cast_shape : uint8_t   { SPHERE, BOX, CAPSULE };
 enum class conjure_cursor_mode : uint8_t  { NORMAL, HIDDEN, DISABLED, CAPTURED };                      // platform::cursor_mode values (11_platform.md 2.4, R56)
@@ -320,23 +358,24 @@ enum class conjure_asset_load_priority : uint8_t { LOW, NORMAL, HIGH };
 
 Snake_case fields are the documented C-ABI exception (R31). Sizes are `static_assert`ed natively and checked against the
 C# records by a `[dotnet]` case (`BindingRecordSizesMatchDocumented` in 08 5.3); the generator does not parse records
-(03 4.1), so this table is the contract. `conjure_ray_query` and the overlap entries carry no query flags: every
-bindings query skips trigger volumes and includes static bodies (the `physics::query_filter` defaults), and the
-`Physics` facade says so. Exposing `INCLUDE_TRIGGERS` / `EXCLUDE_STATIC` (and `is_trigger` on the hit) waits until a
-game needs it and is then batched with the next ABI revision, so the handshake hash changes once (sweep F622, 11).
+(03 4.1), so this table is the contract. Without query flags a query skips trigger volumes and includes static bodies
+(the `physics::query_filter` defaults). `INCLUDE_TRIGGERS` and `EXCLUDE_STATIC` change that, and a hit's `is_trigger`
+says whether it met a trigger volume (version 3, sweep F622). `entity` names the body, `part` the entity whose collider
+was hit: the body itself or one of its child colliders (version 9, #448).
 
 ### 2.5 C# facade types (`Conjure.Managed/Api`)
 
-Facades are `readonly struct`s holding one `Entity` (03 4.1) or `static` classes; only `Modules.Registry` and
-`AssetRef<T>.Path` allocate. Every call is `NativeBridge.Api->group_name(...)` then `NativeCheck.ThrowIfFailed(status)`.
+Facades are `readonly struct`s holding one `Entity` (03 4.1) or `static` classes; members that return text allocate it.
+Every call is `NativeBridge.Api->group_name(...)` then `NativeCheck.ThrowIfFailed(status)`. `Rigidbody`,
+`CharacterController`, `AudioSource`, and `Camera` also have `Exists` and `Enabled`, the component's own switch.
 
 | Type | Surface (per-call native entry) |
 |---|---|
 | `Transform` | `Local {get;set;}` (`transform_get_local`/`set_local`), `Position`/`Rotation`/`Scale` (get + set = two calls, documented), `World {get;set;}`, `WorldMatrix`, `Forward/Right/Up` (computed from `Rotation`), `Parent` (`entity_get_parent`), `SetParent(Entity, bool keepWorld = true, int index = -1)`, `ChildCount`, `GetChildren(Span<Entity>)`, `Translate`, `Rotate`, `LookAt`, `Interpolated` |
 | `Rigidbody` (03's `RigidBody`, renamed here) | `LinearVelocity`, `AngularVelocity`, `AddForce(Vector3, ForceMode = Force)`, `AddForceAtPosition`, `AddTorque`, `MoveKinematic(TransformData)`, `Teleport(TransformData)`, `IsSleeping`, `WakeUp()`, `Data` (`RigidBodyData` mirror via `component_get/set`) |
 | `CharacterController` | `Move(Vector3 velocity)`, `IsGrounded`, `Velocity`, `Data` (`Move` and `Velocity` are the character's own velocity: the step adds the horizontal velocity of the ground that carries it, `14_physics.md` P20) |
-| `Physics` (static) | `Raycast(Vector3 origin, Vector3 dir, float maxDistance, out RaycastHit, LayerMask mask = All, Entity ignore = default)`, `RaycastAll(..., Span<RaycastHit>)`, `SphereCast/BoxCast/CapsuleCast`, `OverlapSphere(center, radius, Span<Entity>, mask)`, `OverlapBox`, `Gravity {get;set;}`, `LayerMask Layer(string)`, `LayerName(int)`, `LayersCollide(int, int)`; `readonly struct LayerMask { uint Bits; }`, `readonly struct RaycastHit` = `conjure_raycast_hit` |
-| `AudioSource` | `Play()`, `Stop()`, `Pause()`, `Resume()`, `IsPlaying`, `Volume/Pitch/Loop {get;set;}` (component field set on the `AudioSourceData` mirror), `Data` |
+| `Physics` (static) | `Raycast(Vector3 origin, Vector3 dir, float maxDistance, out RaycastHit, LayerMask mask = All, Entity ignore = default)`, `RaycastAll(..., Span<RaycastHit>)`, `SphereCast/BoxCast/CapsuleCast`, `OverlapSphere(center, radius, Span<Entity>, mask)`, `OverlapBox`, `Gravity {get;set;}`, `LayerMask Layer(string)`, `LayerIndex(string)`, `LayerName(int)`, `LayersCollide(int, int)`; each query has an overload with `QueryFlags`, each overlap one that also fills a `Span<Entity>` with the parts; `readonly struct LayerMask { uint Bits; }`, `readonly struct RaycastHit` = `conjure_raycast_hit` (`Part`, `IsTrigger`) |
+| `AudioSource` | `Play()`, `Stop()`, `Pause()`, `Resume()`, `IsPlaying`, `Clip/Volume/Pitch/Loop {get;set;}` (component field set on the `AudioSourceData` mirror), `Data` |
 | `Audio` (static) | `PlayOneShot(AssetRef<AudioClipAsset>, Vector3? position = null, float volume = 1, float pitch = 1, string group = null)`, `MasterGain`, `GetGroupGain(string)`, `SetGroupGain(string, float)`, `ClipDuration(AssetRef<AudioClipAsset>)` |
 | `Prefab` | `AssetRef<PrefabAsset> Asset`, `IsLoaded`, `Load()`, `Entity Instantiate(Entity parent = default, TransformData? local = null)`, `int InstantiateMany(int count, Span<Entity> roots, Entity parent = default)`, `static Prefab Find(string path)`, `static AssetRef<PrefabAsset> SourceOf(Entity)`, `static bool IsInstanceRoot(Entity)` |
 | `Scene` (static) | `Load(string path, bool additive = false)` (request), `Load(AssetRef<SceneAsset>, bool additive)`, `Unload(string)`, `IsLoaded`, `IsLoadPending`, `ActivePath` (Unity's active scene: the first entry of `loaded_scenes()`, i.e. the last REPLACE load or the oldest additive one; additive loads never change it, sweep F438), `LoadedCount`, `LoadedPath(int)`, `EntityCount`, `StructureVersion`, `GetRoots(Span<Entity>)` |
@@ -344,7 +383,12 @@ Facades are `readonly struct`s holding one `Entity` (03 4.1) or `static` classes
 | `AssetRef<T> where T : struct, IAssetType` | `AssetId Id`, `IsValid`, `State` (`AssetState`), `IsLoaded`, `Version`, `Load(AssetLoadPriority = Normal)`, `LoadBlocking()`, `Release()`, `Path`, `static AssetRef<T> Find(string path)`; `IAssetType { static abstract string TypeName; }` with tags `TextureAsset`, `MeshAsset`, `MaterialAsset`, `ModelAsset`, `EnvironmentAsset`, `AudioClipAsset`, `PrefabAsset`, `SceneAsset`, `CollisionMeshAsset` (`conjure.physics.collision_mesh`, R44); `AssetTypeId<T>.Value` cached once per class load through `asset_type_id` |
 | `Diagnostics` (static) | `Check(string name, bool passed, string detail = "")`, `Diagnostics.Draw.Line/Box/Sphere/Text(..., Color, float seconds = 0)`, `FrameStats Stats`, `int CallCount(NativeFunction)` (`NativeFunction` is the generated enum of `.inl` indices) |
 | `Modules.Registry` (static) | `Count`, `ModuleInfo Get(int)`, `ModuleInfo? Find(string)`, `bool IsLoaded(string)`; `readonly struct ModuleInfo { string Name; Version Version; ModuleState State; ModuleKind Kind; uint FeatureFlags; }` |
-| `Entity` (partial, hierarchy half) | `Name {set;}`, `Parent`, `Root`, `GetChildren`, `Enabled {get;set;}`, `Tag {get;set;}` (`StringId` / string), `Layer {get;set;}`, `Guid`, `Duplicate()`, `static Entity FindByGuid`, `static int FindByTag(string, Span<Entity>)`, `static int FindByLayer`, `static int CreateMany(int, Span<Entity>, Entity parent = default)` |
+| `Entity` (partial, hierarchy half) | `Name {set;}`, `Parent`, `Root`, `GetChildren`, `Enabled {get;set;}`, `Tag {get;set;}` (`StringId` / string), `Layer {get;set;}`, `Guid`, `Duplicate()`, `static Entity FindByGuid`, `static int FindByTag(string, Span<Entity>)`, `static int FindByLayer`, `static int CreateMany(int, Span<Entity>, Entity parent = default)`, `static int Spawn<T1..T4>` (`entity_spawn`) |
+| `Camera` | `static Camera Main`, `Settings`, `ScreenPointToRay`, `ScreenToWorld`, `ScreenToPlane`, `ScreenToWorld2D`, `WorldToScreen` |
+| `MeshRenderer` | `Exists`, `Mesh`, `GetMaterial(int)`, `SetMaterial(int, AssetRef<MaterialAsset>)`, `CastsShadows`, `ReceivesShadows`, `Colour` (`render_mesh_*`; a mesh or material that is still loading replaces the old one only once it can be drawn) |
+| `Rendering`, `RenderSettings` (static) | `Rendering.AntiAliasing {get;set;}`, `SupportedMsaaSampleCounts`; `RenderSettings.Resolve()` and `Resolve(Entity camera)` (`render_resolve_settings`) |
+| `Application`, `GameWindow` (static) | `Application.Quit()`; `GameWindow.Size`, `Title`, `IsFullscreen {get;set;}` (in the editor's Play the values are kept apart and the editor's window stays as it is) |
+| `Save` (static) | `GetBool/GetInt/GetFloat/GetString`, `Set`, `Has`, `Delete`, `ReadText`, `WriteText`: managed code over the one entry `save_get_directory` (03 3.12) |
 
 Amended 2026-12-10 (doc 19 binding): in U1 `Color` and `ConjureNativeException` (3.4) move from `Conjure.Managed` to
 `Conjure.Ui`, the restricted SDK UI scripts build against, with their full names `Conjure.Color` and
@@ -367,9 +411,9 @@ STRING_ID, `AssetId` UUID, `AssetRef<T>` ASSET_REF (24 bytes), enums ENUM (size 
 and nested renderer records STRUCT. Empty tag structs have a one-byte placeholder in C# and zero bytes of
 component data in the ECS. The lookup passes size and layout hash 0 for a tag.
 
-The table includes the six renderer mirrors in `Conjure.Components`. Sizes are native bytes. Registered
+The table includes the seven renderer mirrors in `Conjure.Components`. Sizes are native bytes. Registered
 names omit the common `conjure.` prefix here. The engine's `renderer_subsystem` registers its components
-even when rendering is disabled at run time. A build without the renderer leaves those six types unregistered.
+even when rendering is disabled at run time. A build without the renderer leaves those seven types unregistered.
 
 | Mirror | Native type (registering module) | Fields (declaration order) | Size |
 |---|---|---|---|
@@ -391,10 +435,13 @@ even when rendering is disabled at run time. A build without the renderer leaves
 | `ConvexColliderData` | `physics.convex_collider` | `AssetRef<CollisionMeshAsset> Mesh; Vector3 Offset; Quaternion Rotation; float ConvexRadius; NativeBool IsTrigger; byte Pad0..2; uint Pad3` | 64 |
 | `MeshColliderData` | `physics.mesh_collider` | `AssetRef<CollisionMeshAsset> Mesh; NativeBool IsTrigger; byte Pad0..2; uint Pad3` | 32 |
 | `PhysicsMaterialData` | `physics.physics_material` (registered under its struct name like every physics component, sweep F629) | `float Friction; float Restitution` | 8 |
-| `CharacterControllerData` | `physics.character_controller` | `float Radius; float Height; float MaxSlopeAngleRadians; float StepHeight; float Mass; float MaxStrength; float Padding; byte Layer; CharacterFlags Flags (byte); byte Pad0..1; Vector3 Velocity; GroundState Ground (byte); byte Pad2..4; Vector3 GroundNormal; EntityHandle GroundEntity` (68 bytes natively: the 4-aligned entity handle needs no `Pad5`, `14_physics.md` as implemented) | 68 |
+| `CharacterControllerData` | `physics.character_controller` | `float Radius; float Height; float MaxSlopeAngleRadians; float StepHeight; float Mass; float MaxStrength; float Padding; byte Layer; CharacterFlags Flags (byte); NativeBool RideMovingGround; PlatformLeave WhenLeavingAPlatform (byte); Vector3 Velocity; GroundState Ground (byte); byte Pad2..4; Vector3 GroundNormal; EntityHandle GroundEntity` (68 bytes natively: the 4-aligned entity handle needs no `Pad5`, `14_physics.md` as implemented) | 68 |
+| `MovingPlatformData` | `physics.moving_platform` | `byte Reserved` (stays 0; having the component is what counts) | 1 |
+| `JointData` | `physics.joint` (#429) | `EntityHandle Other; JointBody Body (byte); NativeBool ToWorld; NativeBool CollideConnected; JointKind Kind (byte); Vector3 Anchor; Vector3 Axis; NativeBool Limits; JointDrive Drive (byte); NativeBool Spring; byte Pad1; float MinimumAngle; float MaximumAngle; float MinimumTravel; float MaximumTravel; float AngularSpeed; float Speed; float Frequency; float Damping; float MaxForce; float MinimumLength; float MaximumLength; Vector3 OtherAnchor; Vector3 WorldOffset` | 108 |
 | `AudioSourceData` | `audio.audio_source` (`12_audio.md` 2.6; registered by the engine's `audio_subsystem`, R7, R50) | `AssetRef<AudioClipAsset> Clip; float Volume; float Pitch; NativeBool Loop; NativeBool Spatial; NativeBool PlayOnStart; NativeBool OneShot; StringId Group; AttenuationModel Attenuation (byte); byte Pad0..2; float MinDistance; float MaxDistance; float Rolloff; AudioPlaybackRequest PlaybackRequest (byte); NativeBool IsPlaying; byte Pad3..4; SourceHandle Handle` (opaque 16 bytes: `VoiceId Voice; uint ClipVersion; byte Flags; byte Pad0..2`) | 88 |
-| `AudioListenerData` | `audio.audio_listener` | `float Gain; NativeBool Active; byte Pad0..2` | 8 |
+| `AudioListenerData` | `audio.audio_listener` | `float Gain` (the old `Active` is the component's own switch since #427, and using it is a compile error that says so) | 4 |
 | `Sprite` | `renderer.sprite` | `AssetRef<TextureAsset> Texture`, `Vector4 UvRect`, `Vector4 Colour`, `Vector2 Size`, `SpriteSpace Space` (byte), `short Layer`, `short Order` | 72 |
+| `SpriteAnimationData` | `renderer.sprite_animation` | `StringId Frame`, `StringId Clip`, `float Speed`, `NativeBool Loop` | 24 |
 | `CameraSettings` | `renderer.camera` | `CameraData CameraData`, `uint LayerMask`, `int Priority`, `NativeBool IsMain`, `NativeBool PostProcess` | 32 |
 | `Light` | `renderer.light` | `LightData LightData` | 80 |
 | `RenderSettingsData` | `renderer.render_settings` | `int Priority`, `NativeBool OverridePostProcess`, `NativeBool OverrideShadows`, `NativeBool OverrideSsao`, `NativeBool OverrideAntiAliasing`, `PostProcessSettings PostProcess`, `ShadowSettings Shadows`, `SsaoSettings Ssao`, `AntiAliasingSettings AntiAliasing` | 100 |
@@ -524,8 +571,9 @@ application::initialise
 `fill_native_table` is a free function so a test can fill a stack `conjure_native_api` from a hand-built
 `binding_context` with no `application`. As built, "context pointer non-null" is `group_available(group, context)`,
 each group's own requirement; the `time` group (U0) needs `binding_context::app`, so such a table gets the
-`time_set_scale` stub. `wrap_with_counters` is idempotent (a slot already pointing at a thunk is
-skipped) so a second `startup` in tests does not double-count.
+`time_set_scale` stub. `application` needs `app` and `config`, `save` needs `config`, `window` needs `config` and,
+outside the editor, a window, and `ui` needs the UI runtime. `wrap_with_counters` is idempotent (a slot already
+pointing at a thunk is skipped) so a second `startup` in tests does not double-count.
 
 The core slots are wrapped inside `script_runtime::initialise`, once per call: `on_core_entries_filled` runs after
 the core fill and before validation, the handshake and the game assembly load, so every call the load makes is
@@ -558,13 +606,13 @@ is what `Span<T>` does). The guard checks the thread only (sweep F166): there is
 `OnCreate`/`OnDestroy` run by the flushes of `frame_begin`, `frame_end` and `set_mode` run with no phase
 (`current_phase() == COUNT`) and must reach every entry. Managed code installs no `SynchronizationContext`, so a
 `Task` continuation lands off the main thread and gets `WRONG_THREAD`. No bindings entry returns `NOT_IN_PHASE`:
-`NOT_IN_PHASE` is the status of scripting's `query_begin` (`script_error`, 03 3.9), and the bindings enumerator
+`NOT_IN_PHASE` is the status of scripting's `query_begin` (`scripting_error`, 03 3.9), and the bindings enumerator
 stays reserved in `bindings_error.inl`, since removing it would renumber the codes the C# side maps. A main-thread
 phase guard (a "managed callback in progress" depth on `script_runtime`) is the follow-up if a main-thread
 `SynchronizationContext` is ever installed.
 
-**Physics on a switched-off object.** Once the entity and component are resolved, the bindings check
-`scene::disabled` and `scene::inactive`. For an object with no live body they also follow the parent links,
+**Physics on a switched-off object.** Once the entity and component are resolved, the bindings check the component's
+own switch, `scene::disabled` and `scene::inactive`. For an object with no live body they also follow the parent links,
 which can precede the inactive tag on a prefab spawned inside a query. While off, `AddForce`,
 `AddForceAtPosition`, `AddTorque`, `MoveKinematic`, `Teleport`, `Sleep`, `WakeUp`, and `CharacterController.Move` return
 success for valid arguments without queuing a command or changing the stored motion. The switch check
@@ -795,8 +843,10 @@ releases it in `end_frame()`.
 | `bindings.h` | umbrella |
 
 Private (`engine/src/bindings/`): `bindings_subsystem.cpp`, `call_counters.cpp`, `bindings_error.cpp`, `marshal.cpp`,
-`native_api_fill.cpp` (fill, stubs, counter wrap), one `entries_<group>.cpp` per group of 2.3, `log_category.cpp`,
-`README.md`. An `entries_*.cpp` whose module is compiled out (`#if !CONJURE_WITH_PHYSICS`) compiles only its stubs.
+`native_api_fill.cpp` (fill, stubs, counter wrap), one `entries_<group>.cpp` per group of 2.3 (`entries_game.cpp` holds
+`save`, `application`, and `window`, `entries_render.cpp` also `rendering`, `entries_mesh.cpp` the `render_mesh_*`
+entries, `entries_spawn.cpp` `entity_spawn`), `log_category.cpp`, `README.md`. An `entries_*.cpp` whose module is
+compiled out (physics, audio, the camera entries) is not built, and the fill gives its slots stubs.
 
 ### 4.2 Key signatures
 
@@ -810,14 +860,22 @@ namespace conjure::bindings {
         physics::physics_world *physics = nullptr;
         audio::audio_engine *audio = nullptr;
         assets::asset_manager *assets = nullptr;
+        assets::asset_database *assetDatabase = nullptr;                // asset_path_of; null in cooked projects
         platform::input *input = nullptr;
         platform::window *window = nullptr;           // cursor mode, clipboard
-        renderer::renderer *renderer = nullptr;       // debug draw; null = silent success
+        renderer::renderer *renderer = nullptr;       // rendering_*; null = one sample and the default anti-aliasing
+        renderer::debug_draw *debugDraw = nullptr;    // diagnostics_draw_*; null = silent success
         engine::diagnostics::check_registry *checks = nullptr;
         const modules::module_registry *modules = nullptr;
         scripting::script_runtime *scripting = nullptr;
-        engine::frame_stats *stats = nullptr;
-        engine::application *app = nullptr;           // as built (U0): time_set_scale's request_time_scale
+        const engine::frame_stats *stats = nullptr;
+        const engine::engine_time *time = nullptr;    // the frame index of diagnostics_check records
+        const renderer::render_defaults *renderDefaults = nullptr;      // render_resolve_settings
+        engine::application *app = nullptr;           // as built (U0): time_set_scale's request_time_scale; application_quit
+        ui::ui_runtime *ui = nullptr;                 // U1: the ui_* entries
+        const engine::project *project = nullptr;     // save_get_directory, the window's defaults
+        const engine::engine_config *config = nullptr;
+        detail::mesh_assignments *meshAssignments = nullptr;            // render_mesh_set_asset; the subsystem's own
         [[nodiscard]] static binding_context from(const engine::engine_context &context) noexcept;
     };
 
@@ -837,6 +895,7 @@ namespace conjure::bindings {
         private:
             binding_context mContext = {};
             script_residency mResidency = {};
+            std::unique_ptr<detail::mesh_assignments> mMeshAssignments{};   // render_mesh_set_asset's waiting loads
             core::event_subscription mUnloadSubscription = {};
             bool mFilled = false;
 
@@ -847,7 +906,7 @@ namespace conjure::bindings {
         public:
             [[nodiscard]] std::string_view name() const noexcept override;           // "bindings"
             [[nodiscard]] core::result<void> startup(engine::engine_context &context) override;   // 3.1
-            void begin_frame(engine::engine_context &context) override;              // clears per-frame log bits, last error; re-wraps after a core refill outside initialise (3.1)
+            void begin_frame(engine::engine_context &context) override;              // clears per-frame log bits, last error; applies finished mesh loads; re-wraps after a core refill outside initialise (3.1)
             void shutdown(engine::engine_context &context) override;                 // unbinds on_core_entries_filled; residency.clear(); safe after failed startup
             [[nodiscard]] const binding_context &context() const noexcept;
             [[nodiscard]] script_residency &residency() noexcept;
@@ -862,7 +921,7 @@ namespace conjure::bindings {
 ### 4.3 C# files owned by this module (`managed/Conjure.Managed/`)
 
 ```
-Interop/BindingRecords.cs        mirrors of 2.4 (ConjureUuid, RayQuery, ShapeQuery, RaycastHit, AssetInfo, ModuleRecord, FrameStatsBlock, enums)
+Interop/Records.cs               as built, beside scripting's records: the mirrors of 2.4 (UuidData, RayQuery, ShapeQuery, RaycastHit, AssetInfo, ModuleRecord, FrameStatsBlock, SpawnComponent, SpawnDesc)
 Interop/BindingStatusNames.g.cs  GENERATED from bindings_error.inl (the BindingStatus enum is in Conjure.Ui since U1)
 Interop/NativeCheck.cs           ThrowIfFailed, ReadLastError, BindingStatusMap
 Interop/BindingExceptions.cs     EntityNotAliveException, AssetNotLoadedException (ConjureNativeException is in
@@ -873,7 +932,8 @@ Api/AudioSource.cs Audio.cs Prefab.cs Scene.cs Input.Bindings.cs (partial) Entit
 Api/AssetRef.cs AssetId.cs AssetTypes.cs (IAssetType + tags) AssetState.cs
 Api/Diagnostics.cs (Check, Draw, Stats, CallCount) Modules.cs (Registry, ModuleInfo)
 Api/Components/Scene/*.cs Physics/*.cs Audio/*.cs Renderer/*.cs   the mirrors of 2.6 (LocalTransform stays scripting's)
-Api/Rendering.cs                 AntiAliasingSettings and Rendering
+Api/Rendering.cs RenderSettings.cs MeshRenderer.cs Camera.cs     AntiAliasingSettings and Rendering, the resolved settings, the facades
+Api/Entity.Spawn.cs Application.cs GameWindow.cs                 entity_spawn, application_quit, window_*
 Api/Components/NativeBool.cs StringId.cs
 ```
 
@@ -994,7 +1054,7 @@ is the string the `scene_*` entries return; path arguments resolve through `asse
 (reads come from the `rigid_body` mirror), `add_force(_at)`, `add_impulse(_at)`, `add_torque`, `add_angular_impulse`
 `add_velocity_change`, `add_acceleration` (the `conjure_force_mode` mapping, and when it reads the mass, is 14 8),
 `move_kinematic`, `teleport`, `is_sleeping`, `wake`, `gravity()/set_gravity`, `raycast`, `raycast_all(span<hit>)`,
-`shape_cast`, `overlap_sphere/box(span<entity>)`, `layers().find/name/collides` (from `project.json`
+`shape_cast`, `overlap_sphere/box(span<entity>)`, `layers().find/name/collides` (from the project's
 `extensions.physics_layers`), `character_move`, `character_ground`; component field lists are 14 2.3 and the mirrors of
 2.6 follow them (R48).
 
@@ -1068,7 +1128,7 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 | `test_bindings_error.cpp` | `status_is_negative_code`, `fail_sets_message_without_allocating`, `message_truncates_at_511_bytes`, `core_error_mapping_table` (every row of 2.2), `clear_resets_state`, `every_enumerator_has_a_name` |
 | `test_marshal.cpp` | `entity_roundtrip_u64`, `null_entity_is_zero`, `uuid_high_low_roundtrip`, `quat_storage_is_xyzw`, `transform_memcpy_equals_by_name_conversion`, `mat4_column_major_bytes`, `read_utf8_rejects_null_with_length`, `write_utf8_returns_needed_and_truncates`, `write_entities_count_protocol` |
 | `test_call_counters.cpp` | `count_matches_inl_line_count`, `descriptor_order_is_inl_order`, `thunk_increments_and_forwards_return`, `thunk_forwards_every_argument_kind`, `wrap_is_idempotent`, `reset_zeroes_all`, `function_name_matches_descriptor`, `distribution_span_is_empty`; one offline case over `tests/binding_exclusions.json`, which needs no downloaded assets and no scene run: "binding_exclusions.json names existing entries, each once, with a one-line reason" (the committed file, read through `testing::load_binding_exclusions`: `schema` 1, an `exclusions` array, every `function` names a native entry and appears once, every `reason` is non-empty and on one line). The rules themselves are `tests/support/tests/engine/test_binding_exclusions.cpp` (inline documents: a schema other than 1, no array, a stale name, a repeat, a missing, empty or multi-line reason, each refused with its own message; a missing or broken file) |
-| `test_native_api_entries.cpp` | `test_native_table_complete` (null context: every slot non-null, every stub returns `-NOT_SUPPORTED` naming the entry; full headless context: no stub for a compiled-in group), `native_api_entries - owned groups are exactly the documented fourteen`, `core_slots_untouched_by_fill`, `test_generated_manifest_matches` (count, order, names, groups, signatures, hash against `docs/generated/native_api_manifest.json`), `override_of_filled_owned_slot_warns`, `plugin_fill_kept_for_compiled_out_group` |
+| `test_native_api_entries.cpp` | `test_native_table_complete` (null context: every slot non-null, every stub returns `-NOT_SUPPORTED` naming the entry; full headless context: no stub for a compiled-in group), `native_api_entries - owned groups are exactly the documented set`, `core_slots_untouched_by_fill`, `test_generated_manifest_matches` (count, order, names, groups, signatures, hash against `docs/generated/native_api_manifest.json`), `override_of_filled_owned_slot_warns`, `plugin_fill_kept_for_compiled_out_group` |
 | `test_bindings_subsystem.cpp` | `startup_before_scripting_post_startup`, `startup_without_scripting_is_noop`, `table_incomplete_fails_startup_and_unwinds`, "a scene unload clears the residency" (one additive scene holds the world's only entities, so its unload leaves nothing alive), "an additive unload keeps the residency of the others" (the holds outlive an additive unload and end with the last scene's; an entity of no scene record keeps them past the last record's unload until `unload_all`; an entity spawned under the last scene's root dies with it and ends them; `unload_all` ends them), "the game assembly load at startup is counted" (the hook wraps before the load, a hot reload counts each call once, a runtime initialised again is wrapped before its load, `shutdown` unbinds the hook), "a core refill outside initialise gets the hook and the counters back at begin_frame", `shutdown_safe_after_failed_startup`, `begin_frame_clears_rate_limit_bits` |
 | `test_transform_bindings.cpp` | `get_set_local_roundtrip`, `set_local_stamps_change_detection`, `world_matrix_composes_parent_chain_depth_8`, `set_world_computes_local_against_parent`, `set_parent_keeps_world_by_default`, `set_parent_ex_index_and_no_keep`, "transform - interpolated gives World without physics and blends the two physics poses", the "regression - #372 ..." cases (fixed updates and stale poses, mirrored and flat children, a deep child against the drawn matrix without allocating), `dead_entity_status_and_single_debug_log`, `10k_set_local_allocation_free` |
 | `test_entity_bindings.cpp` | "Entity.Find and Name answer a scene's authored names" (2.3), `set_name_find_roundtrip`, `parent_root_children_protocol_with_small_buffer`, `enabled_toggles_disabled_tag`, `tag_hash_equals_fnv1a64`, `layer_set_get_find`, `guid_get_find`, `find_by_tag_counts_without_buffer`, `duplicate_copies_subtree_and_scripts_deep`, `create_many_parents_all` |
@@ -1078,6 +1138,7 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 | `test_audio_bindings.cpp` | `play_sets_request_and_sync_starts_voice` (`null_backend_stats`), `stop_pause_resume_states`, `is_playing_reflects_previous_sync`, `play_on_playing_restarts`, `one_shot_requires_loaded_clip`, `group_and_master_gain_roundtrip`, `clip_duration_from_payload`, `no_source_is_component_missing` |
 | `test_input_bindings.cpp` | `inject_key_visible_next_frame_block` (pressed one frame, then held), `inject_mouse_and_gamepad`, `cursor_mode_roundtrip_on_null_window`, `cursor_mode_bad_value_is_invalid_argument`, `gamepad_name_protocol` (connected slot named, disconnected slot empty), `clipboard_roundtrip_on_null_window` (R57), "an empty clipboard reads as zero bytes, not NOT_FOUND", "without a window the clipboard read fails NOT_SUPPORTED" |
 | `test_asset_bindings.cpp` | `ref_get_state_version_without_loading`, `load_holds_handle_release_drops_it`, `load_twice_is_noop`, `type_mismatch_rejected`, `find_and_path_of_roundtrip`, `load_blocking_warns_once_per_frame`, `ref_bind_returns_stable_slot`, `type_id_matches_make_asset_type_id`, `unload_event_releases_everything` |
+| `test_camera_bindings.cpp`, `test_entity_spawn_bindings.cpp`, `test_render_bindings.cpp`, `test_time_bindings.cpp`, `test_ui_bindings.cpp`, `test_window_bindings.cpp` | the entries appended after the wave-4 list: what each gives, and each refusal with its status. `test_camera_managed.cpp`, `test_spawn_managed.cpp`, `test_time_managed.cpp` and `test_ui_managed.cpp` hold `[dotnet]` cases over the same entries; those of `render_mesh_*` are in `test_bindings_managed.cpp` |
 | `test_diagnostics_bindings.cpp` | `check_reports_into_registry_with_frame`, `last_error_code_and_message_protocol`, `draw_without_renderer_is_silent_success`, the "regression - #367 ..." cases (bad arguments named without a drawer, a box rotation normalised, 10k lines without an allocation), `draw_with_null_device_appends_expected_vertex_counts`, `frame_stats_block_matches_latest_sample`, `call_count_entry_matches_span` |
 | `test_modules_bindings.cpp` | `count_and_load_order`, `find_known_unknown`, `info_record_fields`, `name_protocol`, `manifest_only_static_modules_listed` (R18) |
 | `test_bindings_managed.cpp` `[dotnet]` | `facade_calls_increment_counters`, `exception_type_per_status`, `dead_entity_predicates_false_setters_throw`, `assetref_find_load_isloaded`, component lookups and nested layout hashes (2.6, including five unresolved component ids without the renderer), `setcomponent_with_assetref_binds_slot`, `modules_registry_lists_sample_plugin`, `input_inject_seen_next_frame` |
@@ -1097,8 +1158,9 @@ brackets, as each script's summary names them):
   restored), `EventSender` + `EventReceiver` (a game's own custom events through the sample's `EventBus`), `Churner`
   (`entity_create`, `entity_create_many`, `entity_spawn`), `LifecycleProbe` (`entity_create_many`, `script_add`,
   `script_get_slots`, `entity_set_enabled`, `entity_destroy` and the callback order);
-- components: `ComponentApi` (every component mirror of 2.6 and the sample's own `ParticleMotion` through
-  Has/Add/Get/Set/Remove, `asset_ref_bind` via `AudioSourceData.Clip`), `DayCycle` (`component_get` /
+- components: `ComponentApi` (the component mirrors of 2.6 but `JointData` and `MovingPlatformData`, and the sample's
+  own `ParticleMotion`, through Has/Add/Get/Set/Remove, `asset_ref_bind` via `AudioSourceData.Clip`, and the switches
+  of a component and of the script itself), `DayCycle` (`component_get` /
   `component_set` on the sun's light), `SpriteFlipper` (the sprite's `UvRect` through `component_get` /
   `component_set`, `asset_ref_bind`);
 - physics: `ForceApplier` (gravity, velocities, impulses, torque, wake), `PlatformMover` (MoveKinematic, Teleport),
@@ -1113,11 +1175,12 @@ brackets, as each script's summary names them):
   `asset_release`, `asset_load_blocking`);
 - modules, input, rendering and diagnostics: `PluginProbe` (`Modules.Registry`, the module component through
   generic `GetComponent`), `InputProbe` (every `input_inject_*`, gamepad name, cursor mode and clipboard round
-  trips - all real on `null`, R57), `RenderingProbe` (`rendering_*` anti-aliasing, `render_resolve_settings`),
+  trips - all real on `null`, R57), `RenderingProbe` (`rendering_*` anti-aliasing, `render_resolve_settings`,
+  `render_mesh_*`), `UiProbe` (the `ui_*` entries),
   `DebugDrawProbe` (`diagnostics_draw_*`), `TimeProbe` (the frame clock, `diagnostics_frame_stats`), `LogProbe`
   (`log_write`), `FeatureChecklist` (`Diagnostics.Check`, `diagnostics_call_count`, `diagnostics_last_error` by
-  provoking one `EntityNotAliveException`; on frame 600 it reports `feature_test.call_counts`, naming every entry
-  not called so far).
+  provoking one `EntityNotAliveException`, `time_set_scale`, `save_get_directory`, and `window_*`; on frame 600 it
+  reports `feature_test.call_counts`, naming every entry not called so far).
 
 `HotReloadProbe` and `MustNotRun` report checks of their own; `FeatureCheck`, `FeatureScript`, `FieldZooMode`,
 `ParticleMotion` and `PluginCounter` are support types. The managed API has no custom-events API, so `EventBus` is
@@ -1126,19 +1189,22 @@ which shows how a game builds one; `EventSender` sends one event on frame 5 and 
 (`EventBus.send`), and `EventReceiver` checks on the next frame that it arrived once, from the sender, with its text
 (`EventBus.receive`). The bus is plain managed code and calls no native entry.
 
-`tests/binding_exclusions.json` lists the two entries a clean `feature_test` run cannot reach (08 7.2, R62).
+`tests/binding_exclusions.json` lists the three entries a clean `feature_test` run cannot reach (08 7.2, R62).
 Each reason, abridged here, names the test that covers the entry.
 
 ```json
 {
   "schema": 1,
   "exclusions": [
+    { "function": "application_quit",     "reason": "..." },
     { "function": "script_mark_faulted",  "reason": "..." },
     { "function": "query_begin",          "reason": "..." }
   ]
 }
 ```
 
+- `application_quit`: it would end the run. Covered by the two "Application.Quit" cases, one for a headless game and one
+  for the editor's Play.
 - `script_mark_faulted` (a scripting core entry): only a script that faults three times in a row reaches it, and
   every fault logs an ERROR, which a clean run never logs (the scene gate requires zero ERROR, 08 6.1).
   Covered by `tests/scripting/test_script_exceptions.cpp`,

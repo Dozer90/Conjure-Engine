@@ -355,7 +355,8 @@ jobs:
             "- Compiling C# scripts needs the .NET 10 SDK; the installer offers to install it.",
             "- Every file has a .sha256 checksum beside it; the -symbols.zip holds the debug symbols of the Windows editor.",
             "",
-            "Getting started: https://docs.conjure-engine.com"
+            "Getting started: https://docs.conjure-engine.com",
+            "Updating a game you already have: https://docs.conjure-engine.com/api/what-changes-for-existing-projects.html"
           ) -join "`n"
           $body = @{ tag_name = $tag; target_commitish = $env:COMMIT; name = "Conjure $version"; body = $notes; draft = $true; prerelease = $true } | ConvertTo-Json
           $release = Invoke-RestMethod -Method Post -Headers $headers -Uri "$env:API/repos/$env:REPOSITORY/releases" -Body $body -ContentType "application/json"

@@ -17,9 +17,9 @@ backends.
 ## The mental model in five sentences
 
 1. An `application` is built from an `application_desc`: a validated `engine_config` plus an optional
-   `project` (the parsed `project.json`). The descriptor comes from `engine_config::defaults()`,
-   `headless_defaults()` or `application_desc::from_command_line()`, which merges defaults, `--headless`,
-   `project.json` and the flags in that order.
+   `project` (the parsed `.cnjr` file, or an exported game's `project.json`). The descriptor comes from
+   `engine_config::defaults()`, `headless_defaults()`, or `application_desc::from_command_line()`, which merges
+   defaults, `--headless`, the project file, and the flags in that order.
 2. `initialise()` loads the runtime components the run needs, starts the subsystems in the documented order
    (platform, rhi, assets, ecs, scene, audio, physics, renderer, ui, scripting, modules, then yours) and loads
    the startup scene; a failure unwinds what started and leaves the object reusable.
@@ -37,9 +37,9 @@ backends.
 
 | Page | Read it when you want to... |
 |---|---|
-| [Running the engine](running-the-engine.md) | build an `application` from a configuration or a command line, read `project.json`, understand the startup order, the runtime components and the game UI subsystem, exit codes and the errors `initialise()` can return |
+| [Running the engine](running-the-engine.md) | build an `application` from a configuration or a command line, read a project file, understand the startup order, the runtime components, and the game UI subsystem, exit codes and the errors `initialise()` can return |
 | [The frame, layers and time](frame-layers-and-time.md) | hook into the frame with a `layer` or an `engine_subsystem`, route input to a game UI and tell it where the game's picture is, see what the UI subsystem runs each frame, read `engine_time` and `frame_stats`, change the time scale, use per-frame scratch memory, pause and step the simulation |
-| [Export and diagnostics](export-and-diagnostics.md) | export a project into a standalone folder with `export_pipeline` (with its fonts, runtime components and notices), report self-checks through `check_registry` |
+| [Export and diagnostics](export-and-diagnostics.md) | export a project into a standalone folder with `export_pipeline` (with its fonts, runtime components, and notices), run the exported game before it replaces an earlier one, report self-checks through `check_registry` |
 
 ## Headers
 
@@ -49,7 +49,7 @@ backends.
 | `conjure/engine/application_desc.h` | `application_desc` and its `from_command_line` / `from_options` merge |
 | `conjure/engine/engine_config.h` | `engine_config` and its section structs (`window_settings`, `time_settings`, `rendering_settings`, `physics_config`, `audio_config`, `scripting_settings`, `modules_settings`, `jobs_settings`, `memory_settings`), the backend choice enumerations, `AUTO_WORKER_COUNT`, `resolve_worker_count()` |
 | `conjure/engine/command_line.h` | `command_line_options`, `parse_command_line()`, `apply_command_line()`, `command_line_help()` |
-| `conjure/engine/project.h` | `project`, `project_description`, `project_module_entry`, `PROJECT_SCHEMA_VERSION` |
+| `conjure/engine/project.h` | `project`, `project_description`, `project_module_entry`, `PROJECT_SCHEMA_VERSION`, `PROJECT_EXTENSION`, `project_file_name()`, `game_file_stem()` |
 | `conjure/engine/engine_context.h` | `engine_context`, the service table |
 | `conjure/engine/engine_subsystem.h` | `engine_subsystem`, the adapter interface executables implement |
 | `conjure/engine/layer.h`, `conjure/engine/layer_stack.h` | `layer`, `layer_stack` |
@@ -60,7 +60,7 @@ backends.
 | `conjure/engine/game_screen.h` | `game_screen`, `game_screen_of()`, `monitor_ui_scale()` |
 | `conjure/engine/main_camera.h` | `find_main_camera()` |
 | `conjure/engine/exit_code.h`, `conjure/engine/engine_error.h`, `conjure/engine/engine_version.h` | `exit_code`, `engine_error`, the version constants |
-| `conjure/engine/export.h` | `export_pipeline`, `export_settings`, `export_report` |
+| `conjure/engine/export.h` | `export_pipeline`, `export_settings`, `export_run`, `export_report`, `export_startup_check`, `export_review` |
 | `conjure/engine/diagnostics/check_registry.h` | `check_registry`, `check_record` |
 | `conjure/engine/log_category.h` | `LOG_ENGINE` |
 
@@ -98,7 +98,7 @@ app.shutdown();
 | fixed step | one `FIXED_UPDATE` / `PHYSICS_STEP` / `FIXED_END` pass at `fixedDeltaSeconds`; a frame runs zero or more |
 | forced delta | `time_settings::forcedFrameDeltaSeconds`: replaces the wall clock so runs are repeatable |
 | headless | `engine_config::headless`: the null platform, rhi and audio backends, no window |
-| cooked project | an exported folder whose `project.json` says `"cooked": true`; only `engine://` and `cooked://` are mounted |
+| cooked project | an exported folder whose `project.json` says `"cooked": true`; its assets come from `cooked://`, and `assets://` is not mounted |
 | runtime component | a shared library the engine loads at startup only where a game needs it, held once per process (`freetype` today; [Runtime components](running-the-engine.md#runtime-components)) |
 | game picture | the picture the player sees, which the game's UI draws onto: the window, a headless runtime's off-screen target, or the target a host such as the editor's Game panel names |
 

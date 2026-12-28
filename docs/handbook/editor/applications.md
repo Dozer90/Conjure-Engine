@@ -63,8 +63,8 @@ starts one, in this order:
 
 1. **The arguments, the project and the configuration.** `make_startup_desc(options)` runs `make_engine_desc` over
    `--project`: an option neither the editor nor the engine knows is `BAD_ARGUMENTS`, before the project is loaded,
-   and then `project.json` and the merged configuration are read and validated. When that fails because of the project
-   alone (its `project.json` is missing or invalid, or its settings do not validate even without an engine flag) and
+   and then the project's `.cnjr` file and the merged configuration are read and validated. When that fails because of
+   the project alone (its file is missing or invalid, or its settings do not validate even without an engine flag) and
    `falls_back_to_start_screen(options)` holds, the description is made without a project instead: `startup_problem()`
    keeps the sentence, `options().projectPath` is cleared, and the workspace opens on the start screen. A fault of a
    flag still fails the start.
@@ -86,12 +86,17 @@ starts one, in this order:
    error and runs without it.
 7. **The recent projects.** `remember_open_project()` records the open project when `records_recent_projects` says so.
 
+A session run by a person also starts the scene's autosave with each project it opens, which offers what a crash left
+behind ([Autosave and recovery](editor/guides/workspace-ui.md#autosave-and-recovery)). A project that still has a
+`project.json` is not opened before the file is renamed: the window asks, and every other session fails with a message
+that says so.
+
 A windowed session can therefore start without its `--project` for two different reasons, and the window shows each
 one differently:
 
 | The project | `editor_host::startup_problem()` | `editor_context::trust_prompt()` | The window shows |
 |---|---|---|---|
-| cannot be opened (no or invalid `project.json`, invalid settings) | the reason | empty | the start screen, with the reason as its Open problem |
+| cannot be opened (no or an invalid project file, invalid settings) | the reason | empty | the start screen, with the reason as its Open problem |
 | opens, but nobody answered for it | empty | the project's folder | the trust question, over the start screen |
 
 `conjure_editor`'s `main` exits with 3 for `BAD_ARGUMENTS` or an `INVALID_CONFIG` that a flag caused, and with 2 for
@@ -105,7 +110,7 @@ and never in a project:
 | Member | Default | Rule |
 |---|---|---|
 | `activeTheme` | `Midnight` (`DEFAULT_THEME_NAME`) | a non-empty string |
-| `recentProjects` | empty | most recent first, at most `MAX_RECENT_PROJECTS` (10), each `{root, name}` with an absolute, lexically normal root stored with forward slashes |
+| `recentProjects` | empty | most recent first, at most `MAX_RECENT_PROJECTS` (10), each `{root, name, lastOpened}` with an absolute, lexically normal root stored with forward slashes; `lastOpened` is in seconds since 1970 (UTC), 0 when unknown |
 | `uiScale` | 100 (`DEFAULT_UI_SCALE`) | an integer percentage from `MIN_UI_SCALE` (50) to `MAX_UI_SCALE` (300) |
 | `codeLigatures` | `true` | a boolean |
 | `undoSteps` | 1024 (`DEFAULT_UNDO_STEPS`) | the most steps the undo history keeps: an integer from `MIN_UNDO_STEPS` (16) to `MAX_UNDO_STEPS` (10000) |
@@ -115,6 +120,19 @@ and never in a project:
 | `assetsView` | `assets_view::LIST` | `"list"` or `"tiles"`, the Assets panel's view; any other value gives the list without a message and does not make the file `INVALID`. The member is written once a person has chosen the tiles, and from then on |
 | `boxSelection` | `box_selection::ENCOMPASS` | `"intersect"`, `"origin"`, or `"encompass"`. An unknown style gives the default. The editor writes this member once another style has been chosen and keeps it thereafter. |
 | `preciseIntersect` | `false` | A boolean. Any other value gives `false` and does not make the file `INVALID`. Refines [Intersect](editor/guides/workspace-ui.md#selecting-with-a-box) only. The editor writes the flag when enabled or already present. Changing style preserves it. |
+| `rotationForm`, `colourForm` | `"angles"`, `"rgba"` | how the Inspector shows a rotation (`"angles"` or `"quaternion"`) and a colour (`"rgba"`, `"rgba255"`, `"hsva"`, `"hex"`, or `"integer"`) |
+| `valueForms` | empty | the form a person chose for one field, by `<component>.<field>` ([Value forms](editor/guides/workspace-ui.md#value-forms)); an entry with an empty or too long key or form is dropped by itself |
+| `consoleLevels` | `DEFAULT_CONSOLE_LEVELS` | the levels the Console shows, one bit each from Trace to Fatal; Info and above by default |
+| `groupDuplicates` | `true` | a boolean: the Console shows equal lines once, with their count |
+| `checkGameStartup` | `true` | a boolean: Check Game Startup in the Export window |
+| `showOnPlay` | `true` | a boolean: Play brings the Game panel forward |
+| `matchGameExposure` | `true` | a boolean: the lit Scene view takes the game camera's exposure |
+| `graphicsBackend` | `AUTO` | `"auto"`, `"d3d12"`, or `"vulkan"` for the editor on this machine |
+| `gpuValidation` | `OFF` | `"off"`, `"debug_layer"`, or `"gpu_based"` for the editor on this machine |
+| `newProjectLocation` | empty | the folder the last new project went into, absolute; empty until one was made |
+
+The members from `rotationForm` on follow the rule of `boxSelection`: a wrong value gives the default without a message,
+and a member is written once it differs from its default.
 
 The file also holds `schema_version`, which must be `USER_SETTINGS_SCHEMA_VERSION` (1).
 
@@ -145,7 +163,7 @@ against the working folder and lexically normal when given, otherwise `platform:
 (`conjure/platform/user_directories.h`: `%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` or
 `~/.config/conjure` on Linux, `~/Library/Application Support/Conjure` on macOS). When neither can be resolved it is
 empty after one WARN, and the settings and the recent projects are kept in memory only. The same folder holds the
-user's themes (`<user config>/themes`) and fonts (`<user config>/fonts`).
+user's themes (`<user config>/themes`), fonts (`<user config>/fonts`), and panel layouts (`<user config>/layouts.json`).
 
 The per-user *state* folder is a different one: `user_state_directory()` in the private `core/user_paths.h`, with
 `user_paths_windows.cpp` (the known folder `LocalAppData` with `Conjure` appended) and `user_paths_posix.cpp`

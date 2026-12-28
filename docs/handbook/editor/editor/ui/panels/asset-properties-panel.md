@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/panels/asset_properties_panel.h` |
-| C++ guides | N/A |
+| C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
 <p>Declarations for <code><a href="asset-properties-panel/ui-asset-properties-panel.html">asset_properties_panel</a>.h</code>.</p>
 

@@ -298,7 +298,7 @@ removing one takes every measure again.
 | a family that resolves to none | `nullptr`: the label draws as tofu boxes |
 
 The runtime logs one ERROR per family that resolves to none; for the null id it says to set `ui.default_font` in
-`project.json`. Without a provider every label draws as tofu. The engine's UI subsystem implements both providers,
+the project file. Without a provider every label draws as tofu. The engine's UI subsystem implements both providers,
 image sizes from the renderer's texture assets and families from the loaded font assets; tests install fakes:
 
 ```cpp
@@ -329,7 +329,7 @@ class single_family final : public font_provider {
 `set_global_font_fallback(family)` gives the family that ends every font's fallback chain, for a character no font of
 the chain has ([Laying out text](../../text/guides/laying-out-text.md#fallback-fonts)). It shares the family's payload
 and takes every measure again; the tofu family means none. The UI subsystem passes the engine font while
-`ui_project_settings::engineFontFallback` is set, which `project.json` holds as `ui.engine_font_fallback`.
+`ui_project_settings::engineFontFallback` is set, which the project file holds as `ui.engine_font_fallback`.
 
 `glyph_pool()` is the dynamic glyph pool every context draws DYNAMIC text from; after step 4 the renderer uploads its
 `dirty_pages()`, and a draw command's `glyph_page_ref` names one of its pages, or a page of a RASTER or SDF font, whose

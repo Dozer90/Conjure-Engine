@@ -65,7 +65,8 @@ void report_hits(const physics::physics_world &physics, ecs::entity player) {
 | Cast a ray | `raycast(ray, maxDistance, filter)`, `raycast_all(ray, maxDistance, out, filter)` |
 | Find what overlaps a volume | `overlap_sphere(center, radius, out, filter)`, `overlap_box(center, halfExtents, rotation, out, filter)` |
 | Sweep a shape | `shape_cast(shape, start, direction, maxDistance, filter)` or `shape_cast_all` for a list |
-| Read a body's pose or the world's bounds | `body_pose(entity)`, `bounds()` |
+| Read a body's pose, a joint's ends, or the world's bounds | `body_pose(entity)`, `joint_pose(entity)`, `bounds()` |
+| Give the world another layer table between two sessions of play | `replace_layers(layers, dt)` |
 | Counters | `stats()` (bodies, entities waiting for or parked without a body, dropped contacts and commands, scratch memory taken from the heap, timings), `body_count()`, `active_body_count()` |
 | Draw it | `debug_draw(sink, flags)` with your `physics_debug_draw` implementation |
 <!-- doc-content:at_a_glance:end -->
@@ -93,8 +94,8 @@ Each fixed step is four calls, which the four systems `register_systems` adds ma
 
 | Call | What it does |
 |---|---|
-| `push_transforms(dt, deferred = nullptr)` | creates, rebuilds and destroys bodies from the components (collider and material edits included), re-poses teleported ones, applies the queued commands |
-| `step(dt)` | runs the characters and `PhysicsSystem::Update` |
+| `push_transforms(dt, deferred = nullptr)` | creates, rebuilds and destroys bodies from the components (collider and material edits included), re-poses teleported ones, applies the queued commands, and connects and tunes the joints |
+| `step(dt)` | runs the characters, gives the loads of [moving platforms](bodies-and-colliders.md#moving-platforms) their share of the motion, then `PhysicsSystem::Update` |
 | `pull_transforms(context = nullptr)` | writes poses back into `local_transform` (and `scene::interpolated_transform`), velocities and sleep state into the components; parallel over chunks when given a system context |
 | `collect_contact_events()` | merges and sorts the step's contacts into `contact_events()` |
 
@@ -124,9 +125,14 @@ Construction allocates a second world and visits the scene's physics entities, e
 ray. Reuse it for several reads. Discard it after an edit or a change to collision assets and
 before shutting down the job system. It never tracks subsequent changes on its own.
 
-The editor caches one snapshot in Edit. It rebuilds on demand after a scene edit, structure change,
-or collision mesh event. In Play and Pause the editor queries the simulation, including any delay
-until the next push. See
+To use different collision layers for these reads, pass a `physics_layer_table` to `query_snapshot`. It
+affects both the bodies built and the queries against them. The simulation retains its own table.
+
+The editor caches one snapshot in Edit. Each request reads the current project file for layers. If the
+read or parse fails, the query fails too. A different layer table, scene edit, structure change, or collision
+mesh event causes a rebuild on demand. Use the borrowed pointer from `editor_context::query_physics()` only
+until the next request, edit, or frame, whichever comes first. In Play and Pause the editor queries the
+simulation, including any delay until the next push. See
 [the protocol examples](../../../editor/editor/guides/ai-protocol.md#check-colliders-before-play).
 
 ## Commands
@@ -141,7 +147,7 @@ A command is refused at the call, and never queued, for the first of these that 
 | Error | When |
 |---|---|
 | `WRONG_THREAD` (after an assert) | the call is not on the thread that built the world |
-| `INVALID_ARGUMENT` (a core error) | a vector or rotation holds a NaN or an infinity, or `set_gravity`'s vector is longer than `MAX_GRAVITY_MAGNITUDE` |
+| `INVALID_ARGUMENT` (a core error) | a vector or rotation holds a NaN or an infinity, the rotation of a `teleport` or `move_kinematic` is all zeros, or `set_gravity`'s vector is longer than `MAX_GRAVITY_MAGNITUDE` |
 | `NO_BODY` | the entity has no body and none is pending (`character_move` reports `NOT_A_CHARACTER`) |
 | `WRONG_BODY_KIND` | the entity has a body, but not of a kind the command acts on (`character_move` reports `NOT_A_CHARACTER`) |
 | `COMMAND_QUEUE_FULL` | `physics_settings::maxQueuedCommands` commands are already queued |
@@ -186,12 +192,13 @@ declares both as reads (or is `EXCLUSIVE`), so the scheduler keeps it apart from
 
 ## Contact events
 
-`collect_contact_events()` folds the step's raw contacts into `contact_event` records sorted by body pair, so
-the order is the same whatever the worker count: `a` and `b` (the entities), `point` and `normal` (world space, from `a`
-towards `b`, zero on exits), `impulse` (estimated on `ENTER` when `estimateContactImpulses` is on), `kind` (`ENTER`,
-`STAY`, `EXIT`, `TRIGGER_ENTER`, `TRIGGER_EXIT`), `contactCount` (the points of every contact record of the step, at
-most 255), `layerA`, `layerB`. The span lives until the next `push_transforms`; destroying a body in contact synthesises
-its exits. The engine feeds this span to scripts one fixed step later (`OnCollisionEnter` and friends).
+`collect_contact_events()` folds the step's raw contacts into one `contact_event` per body pair, sorted by body pair, so
+the order is the same whatever the worker count: `a` and `b` (the entities whose bodies touch; for a
+[collider on a child](bodies-and-colliders.md#colliders-on-child-objects) the parent), `point` and `normal` (world
+space, from `a` towards `b`, zero on exits), `impulse` (estimated on `ENTER` when `estimateContactImpulses` is on),
+`kind` (`ENTER`, `STAY`, `EXIT`, `TRIGGER_ENTER`, `TRIGGER_EXIT`), `contactCount` (the points of every contact record of
+the step, at most 255), `layerA`, `layerB`. The span lives until the next `push_transforms`; destroying a body in contact
+synthesises its exits. The engine feeds this span to scripts one fixed step later (`OnCollisionEnter` and friends).
 
 Several collision steps, or continuous collision detection, can give one pair more than one contact record in a step.
 The events are still the same on every run and for any worker count, point, normal and impulse included: the records
@@ -287,20 +294,25 @@ core::result<bool> path_clear_after_opening(
 ```
 
 A `query_filter` has `layers` (a `physics_layer_mask`, default all), `includeTriggers` (off), `includeStatic` (on)
-and `ignore` (one entity, usually the caster). Ignore the owner to skip the whole body, or a joined
-child to skip just that piece. Contact exclusions set by `ignore_collision` leave queries unchanged.
+and `ignore` (one entity, usually the caster). Ignoring a body leaves out all of it, with the solid
+colliders of its children that joined it; a trigger on a child is a body of its own. Ignoring a child leaves out only
+that child's colliders. Contact exclusions set by `ignore_collision` leave queries unchanged.
 
 | Query | Result |
 |---|---|
-| `raycast(ray, maxDistance, filter)` | the closest `raycast_hit {entity, point, normal, distance, fraction, layer, isTrigger}` |
-| `raycast_all(ray, maxDistance, out, filter)` | the nearest `out.size()` hits, sorted by distance; returns the count |
-| `overlap_sphere(center, radius, out, filter)` / `overlap_box(center, halfExtents, rotation, out, filter)` | the entities whose bodies overlap, one per body, at most `out.size()` |
-| `shape_cast(shape, start, direction, maxDistance, filter)` | the closest `shape_cast_hit` |
+| `raycast(ray, maxDistance, filter)` | the closest `raycast_hit {entity, point, normal, distance, fraction, layer, isTrigger, part}` |
+| `raycast_all(ray, maxDistance, out, filter)` | nearest hit per part, in distance order, up to `out.size()`, returning the number written |
+| `overlap_sphere(center, radius, out, filter, parts)` / `overlap_box(center, halfExtents, rotation, out, filter, parts)` | the entities whose bodies overlap, one per body, at most `out.size()` |
+| `shape_cast(shape, start, direction, maxDistance, filter)` | the closest `shape_cast_hit {entity, point, normal, distance, fraction, penetrationDepth, layer, isTrigger, part}`; `shape` is a `sphere_shape_desc`, `box_shape_desc`, or `capsule_shape_desc` |
 | `shape_cast_all(shape, start, direction, maxDistance, out, filter)` | nearest hit per part, up to `out.size()`, returning the number written |
 
-Sweep a sphere, box, or capsule. The world normalises the direction and takes the distance in metres.
-The list orders hits by increasing distance, then decreasing penetration depth, full entity and part
-handles, and contact geometry. A short span keeps the first hits in that order. The
+Both ray queries hit triangles from either side. Shoot through a closed mesh and the list reports the entry
+only. Start inside it and the exit can be the first hit. Two children on one body can each produce a hit,
+but several colliders on one part share a slot. A full span holds the nearest hits and may omit more distant ones.
+
+For a sweep, the world normalises the direction and takes the distance in metres. The list orders hits by increasing
+distance, then decreasing penetration depth, full entity and part handles, and contact geometry. A short span keeps the
+first hits in that order. The
 [script calls](../../../../api/csharp/Conjure/Physics.md#find-several-hits-in-one-sweep) can report
 more hits than fit because the binding supplies its own buffer.
 
@@ -309,13 +321,18 @@ start. A touching hit survives with zero depth if the second pass cannot measure
 cast keeps its original single pass. A sweep away from a surface can miss an initial overlap.
 Use an overlap query to test the starting pose.
 
-Queries never allocate: you pass the span they fill. A ray is at most 1e6 m long (`maxDistance` is clamped, so
-an infinite one means unlimited), and a ray or sweep whose origin, rotation or direction is not finite hits
-nothing.
+`entity` is the body that was hit and `part` the entity whose collider was hit: the same one, or a
+[child whose colliders joined the body](bodies-and-colliders.md#colliders-on-child-objects). An overlap writes a part
+for each body into `parts` when you pass that span, the body's own collider before those of its children.
+
+Queries never allocate: you pass the span they fill. A ray or sweep is at most 1e6 m long (`maxDistance` is clamped, so
+an infinite one means unlimited), and one of zero or less hits nothing. The length of `direction` does not matter. A
+ray or sweep whose origin or direction is not finite hits nothing, and neither does a sweep or box whose rotation is
+not finite or all zeros.
 
 ## Settings
 
-`physics_settings` is what `project.json` `"physics"` authors (snake_case keys through `from_json(physicsSection,
+`physics_settings` takes the `physics` section of the project file (snake_case keys through `from_json(physicsSection,
 layersSection)`): `gravity`, the Jolt sizes (`maxBodies`, `maxBodyPairs`, `maxContactConstraints`,
 `tempAllocatorBytes`, `maxJobs`, `maxBarriers`), `collisionSteps`, the budgets (`maxContactEventsPerStep`,
 `maxQueuedCommands`, `maxCharacters`), `deterministic`, sleeping (`allowSleeping`, `timeBeforeSleepSeconds`,
@@ -363,7 +380,7 @@ WARN.
 needs and far below the magnitudes that abort Jolt's solver, whose `SetGravity` takes any finite vector. It is the
 one bound for both routes to the gravity:
 
-- `physics_settings::validate()` rejects a `gravity` longer than it (a `project.json` `physics.gravity` included),
+- `physics_settings::validate()` rejects a `gravity` longer than it (including `physics.gravity` in the project file),
   with an `INVALID_SETTINGS` message that names the field and the bound.
 - `physics_world::set_gravity()` refuses a longer vector with `INVALID_ARGUMENT` at the call, on the owner thread,
   and the gravity in effect stays. C# `Physics.Gravity` turns that refusal into an `ArgumentException`.
@@ -387,7 +404,7 @@ drawn while a step is in progress. The renderer's `debug_draw_buffer` is the nat
 |---|---|
 | `physics_world(const physics_settings &, core::jobs::job_system &)` | construction (never fails) |
 | `result<void> attach(ecs::world &)`, `void detach()`, `bool is_attached() const` | ECS binding; `detach` also removes the `interpolated_transform` physics added |
-| `result<unique_ptr<const physics_world>> query_snapshot() const` | read colliders without stepping |
+| `result<unique_ptr<const physics_world>> query_snapshot() const`, `query_snapshot(const physics_layer_table &) const` | read colliders without stepping |
 | `void push_transforms(f32 dt, ecs::command_buffer *deferred = nullptr)`, `void step(f32 dt)`, `void pull_transforms(ecs::system_context * = nullptr)`, `void collect_contact_events()` | the fixed step |
 | `span<const contact_event> contact_events() const` | last step's contacts |
 | `span<const pair<entity, entity>> trigger_stays()` | continuing trigger visits |
@@ -402,12 +419,14 @@ drawn while a step is in progress. The renderer's `debug_draw_buffer` is the nat
 | `result<void> character_move(entity, const vec3 &velocity)`, `optional<ground_state> character_ground(entity) const` | characters; the velocity is the character's own, [moving ground carries it](bodies-and-colliders.md#the-character-controller) |
 | `optional<raycast_hit> raycast(const ray &, f32 maxDistance, const query_filter & = {}) const` | rays |
 | `u32 raycast_all(const ray &, f32, span<raycast_hit> out, const query_filter & = {}) const` | the nearest hits |
-| `u32 overlap_sphere(const vec3 &, f32, span<entity> out, const query_filter & = {}) const`, `u32 overlap_box(const vec3 &, const vec3 &, const quat &, span<entity> out, const query_filter & = {}) const` | overlaps |
+| `u32 overlap_sphere(const vec3 &, f32, span<entity> out, const query_filter & = {}, span<entity> parts = {}) const`, `u32 overlap_box(const vec3 &, const vec3 &, const quat &, span<entity> out, const query_filter & = {}, span<entity> parts = {}) const` | overlaps |
 | `optional<shape_cast_hit> shape_cast(const cast_shape_desc &, const math::transform &start, const vec3 &direction, f32 maxDistance, const query_filter & = {}) const` | closest sweep hit |
 | `u32 shape_cast_all(const cast_shape_desc &, const math::transform &, const vec3 &, f32, span<shape_cast_hit> out, const query_filter & = {}) const` | ordered sweep hits |
-| `void on_asset_reloaded(assets::asset_id)`, `void collect_shapes()` | asset lifetime |
+| `void on_asset_reloaded(assets::asset_id, optional<u32> version = {})`, `void collect_shapes()` | asset lifetime |
+| `result<void> replace_layers(const physics_layer_table &, f32 dt)` | another layer table between two sessions of play: one that differs in which slots are in use or collide rebuilds the bodies and drops queued commands and old contacts |
+| `bool first_dropped_request(entity, switched_off_part)` | for a caller that drops requests about a switched-off body, character, or entity: true once, when the log should say so |
 | `const physics_settings &settings() const`, `const physics_layer_table &layers() const`, `physics_stats stats() const`, `u32 body_count() const`, `u32 active_body_count() const` | introspection; `active_body_count()` and `physics_stats::activeBodies` count the awake dynamic and kinematic bodies (characters' inner bodies among them), no static body and so no static trigger |
-| `optional<math::transform> body_pose(entity) const`, `math::aabb bounds() const` | poses and bounds |
+| `optional<math::transform> body_pose(entity) const`, `optional<joint_placement> joint_pose(entity) const`, `math::aabb bounds() const` | poses, joint ends, and bounds |
 | `void debug_draw(physics_debug_draw &, physics_debug_draw_flags) const` | drawing |
 | `result<void> validate() const` | invariants (tests) |
 | `result<void> physics_settings::validate() const`, `static result<physics_settings> physics_settings::from_json(const json::value &physics, const json::value &layers)` | settings |

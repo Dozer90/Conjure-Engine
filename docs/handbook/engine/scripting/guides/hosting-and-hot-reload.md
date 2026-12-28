@@ -74,7 +74,7 @@ Types, fields, and state are described in the reference sections below.
 
 `script_host` is the interface: `initialise(config, nativeApi)` starts or attaches the runtime and performs the
 ABI handshake, `shutdown()` stops managed execution for this host, `managed_api()` is the table the managed side
-filled, `status()` is `UNINITIALIZED`, `READY` or `DISABLED` (initialise failed; everything then is a no-op).
+filled, `status()` is `UNINITIALISED`, `READY` or `DISABLED` (initialise failed; everything then is a no-op).
 `script_host_config` names the `backend`, the `managedDirectory`, an optional `dotnetRootOverride` and
 `waitForDebugger`.
 
@@ -114,7 +114,7 @@ is off.
 `conjure_native_api` is a table of function pointers the engine fills and the managed SDK calls;
 `conjure_managed_api` is the table the managed side fills. Both carry a size, a version and a layout hash that the
 handshake compares on both sides, so a stale `Conjure.Managed.dll` fails with `ABI_MISMATCH` instead of calling the
-wrong function. The managed table holds 13 functions, in this order:
+wrong function. The managed table holds 14 functions, in this order:
 
 | Function | What the engine asks |
 |---|---|
@@ -127,11 +127,14 @@ wrong function. The managed table holds 13 functions, in this order:
 | `sample_memory(out)` | the CLR's figures for the frame statistics: `conjure_managed_memory {thread_allocated_bytes, heap_bytes, gen0_collections, gen2_collections}` |
 | `set_active(slots, count, active)` | mark instances active or inactive, running `OnEnable` or `OnDisable` for each one whose state changed; returns how many changed |
 | `dispatch_ui_events(records, count, payload, payloadSize)` | deliver the game UI's events to their C# handlers ([below](#game-ui-events)) |
+| `game_event(event)` | tell the SDK where the game is, as a `script_game_event`: `BEGIN_PLAY` and `END_PLAY` clear the saved settings it holds and the window values Play set (`BEGIN_PLAY` also restarts the random stream), `END_FRAME` lets it write changed settings, and `FORCE_SAVE` makes it write them now |
 
-The native table is at version 6 (`CONJURE_NATIVE_API_VERSION`), so an SDK built for version 5 fails the handshake.
-Version 6 added `dispatch_ui_events`, the frame block's `pending_time_scale` and the bindings' `ui` group. The entry
-list is the X-macro table `native_api.inl`: 156 entries, the 21 core entries the scripting module implements, then
-the fifteen groups of the bindings, the last of them `ui` (entries 138 to 155). `native_api_hash.h` is generated
+The native table is at version 9 (`CONJURE_NATIVE_API_VERSION`), so an SDK built for version 8 fails the handshake.
+Version 8 added the four switch entries, `component_set_enabled`, `component_is_enabled`, `script_set_enabled`, and
+`script_is_enabled`, and version 9 the collider's entity in each query hit and overlap. The entry
+list is the X-macro table `native_api.inl`: 171 entries, the 25 core entries the scripting module implements, then
+the 146 of the bindings' eighteen groups ([the native
+table](../../bindings/guides/native-table.md)). `native_api_hash.h` is generated
 from it (`CONJURE_NATIVE_API_HASH`, `CONJURE_NATIVE_API_ENTRY_COUNT`, `CONJURE_NATIVE_API_CORE_ENTRY_COUNT`) and
 `tools/generate_native_api.py` regenerates it together with the C# `NativeApi.g.cs`, the manifest under
 `docs/generated/`, `UiNativeApi.g.cs`, and the two status files, `BindingStatus.g.cs` and `BindingStatusNames.g.cs`.
@@ -231,7 +234,8 @@ The reload itself (`script_runtime::reload_game_assembly`) loads the new assembl
 context, collects every live instance's fields, destroys the instances, unloads the old context, swaps the class
 registries and recreates the instances with their fields applied. The old instances are destroyed without
 `OnDisable` or `OnDestroy`. Each recreated one carries `CREATE_FLAG_ALREADY_CREATED` and runs `OnReload` in place
-of `OnCreate`, with no `OnEnable` and no second `OnStart`. An instance whose `OnCreate` threw runs `OnCreate` again
+of `OnCreate`, with no `OnEnable` and no second `OnStart`. The timers of `After` and `Every` end, and one WARN says how
+many. An instance whose `OnCreate` threw runs `OnCreate` again
 instead (and then `OnStart`), and a creation still queued at the reload runs `OnCreate` on the new assembly.
 A failed load leaves the running game untouched; a context that survives unloading is logged as
 `ASSEMBLY_LEAKED` and counted in `stats().zombieAssemblies`. A class that disappeared leaves its entries with

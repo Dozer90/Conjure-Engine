@@ -95,6 +95,12 @@ the frame it came up. `is_key_held()` is "down but not pressed this frame". The 
 `end_frame()` copies the accumulating state into the snapshot (`frameIndex` goes up by one) and then clears the
 edges, `mouseDelta`, `scrollDelta` and the typed text; levels, positions, axes and `modifiers` stay.
 
+> [!NOTE]
+> Edges belong to one frame, and a frame may run no fixed step or several. For scripts the engine collects the presses
+> and releases of keys, mouse buttons, and gamepads until the next fixed step, so every `OnFixedUpdate` of that step
+> sees a tap once. C++ code in a fixed phase reads the frame's own snapshot: it sees an edge in every step of that
+> frame, and misses one from a frame without a step.
+
 > [!WARNING]
 > `snapshot()` changes only inside `end_frame()`. Events applied this frame are invisible until then, so always
 > run the three steps in order: `pump_events()`, `apply()` for each event, `end_frame()`, and read the snapshot

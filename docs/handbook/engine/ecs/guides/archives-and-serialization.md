@@ -90,6 +90,7 @@ references as they are. `ENTITY_NOT_ALIVE` when a member is dead; `STRUCTURE_LOC
 | `entity_count()`, `entries()` | the `archive_entry{mask, components}` list in capture order |
 | `component_bytes(entryIndex, componentId)` | the object image of one component (empty for a tag or when absent) |
 | `mutable_component_bytes(entryIndex, componentId)` | writable bytes of one plain-data component, for a repair in place by the archive's only owner before it shares the archive; empty for a tag, an absent component and a component with copy or destruction functions, which a byte write would bypass |
+| `without_components(components)` | a copy without the named components and their switches, or `nullopt` when no entry holds one of them |
 | `registry()` | the registry the ids belong to |
 | `validate()` | `ARCHIVE_CORRUPT` when an id is unknown, a payload has the wrong size or a local index points outside the archive |
 | `push_entry(entry)` | appends an entry whose payloads are moved in (loaders and tests) |
@@ -157,6 +158,10 @@ any order. Inside a component the default serialiser walks the reflection descri
 A float that JSON has no number for is written as the string `"inf"` or `"-inf"` (the infinities) or as `null` (NaN),
 also as a component of a math type, and each reads back as the value written (C++ guide:
 [Reflection](../../core/guides/reflection.md#json-in-and-out)).
+
+A component that is [switched off](entities-and-components.md#switching-a-component-off) has a second key beside its
+own, `"<name>:off": {}`. One that is on has none. Beside a component that no registered type resolves, the key is kept
+like the component. Without its component, or for a type that cannot be switched, it is dropped with a `WARN`.
 
 Any other field kind fails registration with `UNSUPPORTED_FIELD` unless the type is `TRANSIENT` or registers its
 own hooks. A type can replace the default by filling a `component_serializer` (`writeJson`, `readJson`,

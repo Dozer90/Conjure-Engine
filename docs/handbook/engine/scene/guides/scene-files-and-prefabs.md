@@ -95,6 +95,14 @@ written in the same name order. A save refuses a scene whose
 entity carries a `layer` index of 32 or more (`BAD_FORMAT` naming the entity, nothing written), because loading
 would refuse the file.
 
+`settings` is the game's own JSON object, which the scene keeps and never reads. The engine reads one key of it:
+`conjure.physics.gravity`, three numbers in metres per second squared, replaces the project's gravity in this scene.
+
+A component that is switched off has a second key beside its own, `"<name>:off": {}`
+(C++ guide: [Archives and serialisation](../../ecs/guides/archives-and-serialization.md#json)). Two older forms are
+rewritten as a file is parsed: a character controller's `maxSlopeAngleDegrees` becomes `maxSlopeAngleRadians`, and an
+audio listener's `active: false` becomes its off key. The next save writes the new form.
+
 JSON has no number for an infinity or a NaN, so a component's float field is written as reflection spells it:
 `"inf"` for +infinity, `"-inf"` for -infinity and `null` for NaN, in an `f32` or `f64` field and in each component of
 a vector, quaternion, matrix or transform. A load reads each back as it was written, so a "no limit" value survives a
@@ -128,7 +136,7 @@ policies also give an entity whose guid is the null uuid a fresh one; `KEEP` lea
 ## The scene manager
 
 `scene_manager(world, assets)` owns the one `scene` over the world (`active()`), the loaded-scene records and
-their asset handles, the `layer_table` (32 layer names the engine fills from `project.json`) and the transform
+their asset handles, the `layer_table` (32 layer names the engine fills from the project file) and the transform
 system the scheduler runs.
 
 | Call | What happens |
@@ -169,6 +177,12 @@ Subscribe to `on_before_unload` before the first load. The main thread sends onl
 to go. Clean up their subtrees. Use `unload_leaves_nothing_alive` before clearing all script
 instances, even on the final `SCENE_ID_AUTHORED` notification of a replacement.
 
+A replacement and a shutdown both call `retire_scenes()`. Its `unloading_all()` flag covers the entire sequence,
+including the last unparented objects spawned by scripts. The flag alone cannot tell you whether a root survives.
+The scripting subsystem retains assets across those callbacks so an outgoing script can still use a field in
+`OnDestroy`. It reads the surviving fields again after loading, including assignments made to a kept object
+during teardown, before releasing unused assets. See [Script Asset Fields](../../scripting/guides/scripts-and-components.md#script-asset-fields).
+
 ## Prefabs
 
 A prefab is a `prefab_document {name, archive}` whose entry 0 is the single root. `prefab::build_document(scene,
@@ -193,7 +207,7 @@ transform, and can skip the bind pass.
 | Function | Purpose |
 |---|---|
 | `prefab::instance_root_of(scene, entity)` | the nearest ancestor (itself included) carrying `prefab_instance` |
-| `prefab::diff(scene, root)` | `prefab_diff` of `entity_diff {assetGuid, instanceEntity, kind, components}` entries: `ADDED`, `REMOVED` or `MODIFIED` with the component names; components are compared as canonical JSON with local references remapped, and the parent link by parent guid and sibling index |
+| `prefab::diff(scene, root)` | `prefab_diff` of `entity_diff {assetGuid, instanceEntity, kind, components}` entries: `ADDED`, `REMOVED` or `MODIFIED` with the component names; components are compared as canonical JSON with local references remapped, and the parent link by parent guid and sibling index. A component that is on in one and off in the other is `MODIFIED` under its own name. A script's reference to a living entity outside the instance counts as a change too, and one to a dead entity compares as null |
 | `prefab::revert(scene, root)` | replaces the instance with a fresh one at the same place, keeping the root's guid, name and transform; when the current asset no longer fits there (`HIERARCHY_TOO_DEEP`, `PREFAB_MULTIPLE_ROOTS`, `BAD_FORMAT` for a `layer` index of 32 or more) the instance is left untouched |
 | `prefab::apply(scene, root)` | the instance as a new document: link guids become entry guids (a link guid already used by an earlier entity gets a fresh one), the root loses its marker |
 | `prefab::refresh_instances(scene, prefabId, onlyUnmodified = true)` | reverts every instance of the asset; returns how many |
@@ -224,12 +238,18 @@ beside the model:
 | the model is dragged into the scene | is placed; it is made first when the model has none, and refused when another file has the name |
 | Reimport of the model | the one beside it is renewed, if nobody has changed it |
 
+With the model's import option `collision` on `exact` or `simplified`, each object with a mesh also gets a
+`mesh_collider` or a `convex_collider` (C++ guide: [Collision
+meshes](../../physics/guides/bodies-and-colliders.md#collision-meshes)). An object whose scale, its parents' included,
+is nearly zero on an axis gets none.
+
 A renewal keeps the root's guid, whatever its name, and the guid of any other node whose name is unique among its
 siblings in the old and the new prefab and whose parent kept its own. So `prefab_link` in a placed instance still names
 the same part after another part was added. Every other node, a renamed one for example, gets a new guid, and the
 overrides of placed instances do not carry over to it. The Console counts the old nodes without a match, removed ones
-included. A model that went from one root to several, or back, leaves the prefab as it was, with a warning. Instances do
-not change by themselves: `prefab::revert` rebuilds one from the new prefab.
+included. A model that went from one root to several, or back, leaves the prefab as it was, with a warning. When only
+the `collision` option changed, every node keeps its guid. Instances do not change by themselves: `prefab::revert`
+rebuilds one from the new prefab.
 
 Applying an instance's changes (`prefab.apply`) edits the prefab file, so later imports leave it alone.
 

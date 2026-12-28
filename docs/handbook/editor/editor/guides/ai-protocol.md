@@ -33,7 +33,7 @@ Usage and complete examples are described in the reference sections below.
 | Start a server on the default port (47820, nine fallbacks) | `conjure_editor --project <dir>` (the UI) or `--headless --ai-port 47820` (headless, add `--trust-project` unless the project was trusted before); the bound port is written to `<project>/.conjure/ai_port` and the two tokens to `ai_token` and `ai_token_inspect` beside it; all three move to the new project's folder when `project.open` switches projects |
 | Connect over TCP | read `<project>/.conjure/ai_port` and `ai_token`, connect to `127.0.0.1:<port>`, send `session.hello {"token": "<token>"}` first (see [Access tokens](access-and-audit.md#who-may-connect-and-what-a-client-may-do)) |
 | Let a program look without letting it change anything | give it `ai_token_inspect` instead: it runs the commands flagged `read_only` and is refused the rest (see [Two tokens](access-and-audit.md#two-tokens-full-control-and-inspect-only)) |
-| See what clients did | `<project>/.conjure/ai_audit.log`, one JSON line per command (see [The audit log](access-and-audit.md#the-audit-log)) |
+| See what clients did | `<project>/.conjure/ai_audit.log`, linked acceptance and outcome for deferred commands (see [The audit log](access-and-audit.md#the-audit-log)) |
 | Open a project the editor did not create | `project.trust {"path": "<dir>"}` once (the answer is remembered per user on this machine, outside the project), then `project.open`; `--trust-project` answers for one run. Until then `project.open` answers `PROJECT_NOT_TRUSTED` and a headless `--project` exits with 2: opening runs the project's scripts and native modules, and that is never implied (see [Project trust](headless-and-commands.md#project-trust)) |
 | Look at or edit a project without running its code | `project.open {"path": "<dir>", "safeMode": true}`, or `--safe-mode` instead of `--trust-project`; needs no trust, and play, export, and script builds answer `SAFE_MODE` (see [Safe Mode](headless-and-commands.md#safe-mode)) |
 | Talk over standard input and output | `conjure_editor --project <dir> --trust-project --headless --ai-stdio` (on Windows from a terminal, its console twin `conjure_editor_cli`; requests on stdin, responses and events on stdout, logs on stderr); without `--ai-port` the editor exits with code 0 once standard input has ended and every request sent before it is answered, so a command list can be piped in ([Piping a command list](#piping-a-command-list)) |
@@ -47,7 +47,9 @@ Usage and complete examples are described in the reference sections below.
 | Keep an agent or CI run away from the user's own settings | `--user-config <dir>`: the folder of `editor_settings.json` (the theme, the recent projects, the UI scale, code ligatures) and of the user themes, in place of `%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` (`~/.config/conjure`) on Linux or `~/Library/Application Support/Conjure` on macOS |
 | Keep a value tuned while the game plays | `play.persist {entity, component?, path?}` while playing or paused; `play.stop` writes it back as one undo entry (see [Keeping values from play](#keeping-values-from-play)) |
 | Replace, close or quit a scene that has unsaved changes | `discard: true` on `scene.new`, `scene.open`, `scene.close` and `project.open`; `editor.quit {saveChanges: true}` or `{discard: true}`. Without it they are refused (see [Unsaved changes](#unsaved-changes)) |
-| Change the editor's theme, code ligatures, box selection, undo limits, or layout | `editor.theme.set`, `editor.preferences.set`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
+| Rename, move, duplicate, or delete files and folders | `asset.move`, `asset.duplicate` (see [Moving, renaming, and duplicating](#moving-and-duplicating)), `asset.delete`, `asset.delete_folder` (see [Deleting scenes and exporting](#deleting-scenes-and-exporting)) |
+| Switch a component off, or check a value | `component.set_enabled`, `component.expect` (see [Component switches and checks](#component-switches)) |
+| Change the editor's theme, code ligatures, box selection, value forms, undo limits, graphics, or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures?, boxSelection?, preciseIntersect?, rotationForm?, colourForm?, undoSteps?, undoSizeMib?, warnUnrecorded?, graphicsBackend?, gpuValidation?, matchGameExposure?}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
 | Select a region of the Scene view | [`selection.box`](#selection-by-box) |
 | Author the game's UI and its C# | `ui.create`, `ui.get`, `ui.edit {path, expectedRevision, ops}`, `ui.generate` (see [Game UI documents](#game-ui-documents)) |
 <!-- doc-content:at_a_glance:end -->
@@ -87,11 +89,12 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 - A new client receives every event except `log` and `command.executed`; `session.subscribe {"events":[...],
   "minLogLevel":"warn"}` changes that. Under backlog pressure log events are shed and `events.dropped` says so.
 - Asynchronous commands (flag `async`: `script.compile`, `module.build`, `view.screenshot`, `play.step`,
-  `editor.wait_frames`, `editor.exec_file`, `project.export`, and the four prefab commands that wait for their
-  asset, see [Prefabs](#prefabs)) answer when they finish, frames later; at most eight left pending per client
-  (`BUSY`), each timing out after `--timeout-seconds` (`TIMEOUT`, default 120 s), except `project.export`, which takes
-  as long as it takes ([Exporting](#deleting-scenes-and-exporting)). The prefab commands also carry
-  `sync_in_batch`: inside `editor.batch`, or an undo or redo step, they answer at once. Every other asynchronous
+  `editor.wait_frames`, `editor.exec_file`, `project.export`, `asset.duplicate`, `entity.bounds`, and the four prefab
+  commands that wait for their asset, see [Prefabs](#prefabs)) answer when they finish, frames later; at most eight
+  left pending per client (`BUSY`), each timing out after `--timeout-seconds` (`TIMEOUT`, default 120 s), except
+  `project.export` ([Exporting](#deleting-scenes-and-exporting)) and `asset.duplicate`, which take as long as they
+  take. `entity.bounds` and the prefab commands also carry `sync_in_batch`: inside `editor.batch`, or an undo or redo
+  step, they answer at once. Every other asynchronous
   command is `not_in_batch`. A `project.open` restarts the engine and answers every pending request with
   `CANCELLED`. While a path field's system dialog is up the editor stands still, so every request waits for it; the
   dispatcher moves the pending deadlines on by the time the dialog was up (`command_dispatcher::extend_deadlines`),
@@ -121,13 +124,13 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
   rest of the file never runs on the project about to close: the restart cancels it (`CANCELLED`). An open dropped
   before its restart lets the file go on.
 - `editor.state` answers `{project, scene, playState, revision, selection, headless, offscreen, port, clients,
-  agents, frame, trustPrompt, safeMode}`. `clients` counts every connection of the server, in-process loopback clients
-  such
-  as the AI session panel included. `agents` counts only the TCP and stdio clients, the [agents](../../../project-reference/glossary.md)
-  the status bar counts: a client that must present a token (every TCP client, and a stdio client when a token was
+  agents, frame, trustPrompt, safeMode, scriptHost, nonRunningScripts}`. `clients` includes every connection, even the
+  AI Session panel. `agents` counts the TCP and stdio [agents](../../../project-reference/glossary.md) shown in the
+  status bar. A client that must present a token (every TCP client, and a stdio client when a token was
   set) counts once its `session.hello` carried a valid one. `trustPrompt` is the folder the editor window asks
   about ([Project trust](headless-and-commands.md#project-trust)), or null. `safeMode` is true while the project is
-  open in [Safe Mode](headless-and-commands.md#safe-mode).
+  open in [Safe Mode](headless-and-commands.md#safe-mode). `scriptHost` and `nonRunningScripts` are
+  the same fields that `play.start` returns ([Play mode](#play-mode)).
 - Every mutating result carries `revision`; `scene.changed {revision, label}` follows it.
 - `selection.changed {guids, primary}` follows every selection change (also a change of the primary alone, and
   `play.stop`'s restore); `primary` is null when nothing is selected, as in `selection.get`. In the same way
@@ -138,7 +141,7 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 | `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE` | the line is not JSON (or not valid UTF-8), not a request, or too long; `id` is null, except that `INVALID_REQUEST` echoes an integer or string `id` the object carried. A line that is too long ends the client's input: nothing behind it is read, the requests before it are run and answered first, and `MESSAGE_TOO_LARGE` is the client's last line before it is disconnected (over TCP it can be cut). The first two keep the client connected, unless the line is the client's first: then it is disconnected at once. `INVALID_REQUEST` also answers `history.undo`, `history.redo`, `history.clear`, `scene.new`, `scene.open` and `scene.close` while any client has a transaction open (`editor.begin_transaction`), the sender included: end it first |
 | `UNKNOWN_COMMAND` (`details.didYouMean`, empty for a name over 128 bytes; the message quotes at most 128 bytes of it), `INVALID_ARGS` (names `args.<path>`) | the request |
 | `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND`, `TYPE_NOT_FOUND`, `ASSET_NOT_FOUND` | a reference did not resolve; `ASSET_NOT_FOUND` is an asset reference (uuid or asset path) that names no asset in the database |
-| `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`, and `asset.restore` with `metaBase64` alone, the undo of an importer change) |
+| `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` folder or its project file, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`, and `asset.restore` with `metaBase64` alone, the undo of an importer change) |
 | `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`, `WRONG_PLAY_STATE` (`details.state`), `PROJECT_NOT_TRUSTED` (`details {path, state, prompt}`) | a precondition; the last one is `project.open` of a project nobody answered for on this machine: send `project.trust` first (`prompt` says whether the editor window asks its user as well) |
 | `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build, or a request that waits for a project reopen (`project.export` after an `assets_root` or `modules` change). `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet, `STALE_STATE` when a script changed since the build, and `IO_ERROR` when the runtime cannot load the one that exists) |
 | `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue, a concurrent export, or a [script build](#working-with-script-assets). `play.start` also answers `BUSY` during a pending project restart. Cancelling an export or replacing a project while a request waits for imports can return `CANCELLED`. |
@@ -233,18 +236,21 @@ old file whole, and the answer is `IO_ERROR` naming the file and the cause. The 
 - `asset.restore` decodes `contentBase64` and `metaBase64` before it writes anything. When the `.meta` cannot be
   replaced after the asset was, the asset gets its old bytes back, or is removed when it is new, so both files
   stay as they were. Should that fail as well, the answer says so.
-- `script.create` and `script.write` also create `Game.csproj` beside `project.json` when missing. If writing
+- `script.create` and `script.write` also create `Game.csproj` beside the project file when missing. If writing
   the script fails, the command tries to remove the new project file.
 
 ## The catalogue
 
-133 commands in 21 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
-result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`,
+139 commands in 21 groups (`editor.schema` lists each with its title, its summary, flags, and the JSON schemas of its
+arguments and result; the title, such as `Rename or Move Asset`, is what the AI Session panel calls the command):
+`session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`,
 `exec_file`, `quit`, `layout.reset`, `theme.list`, `theme.get`, `theme.set`, `theme.save`, `theme.delete`,
 `preferences.get`, `preferences.set`), `history.*`, `project.*` (incl. `export`, `trust`, `revoke_trust`,
 `trust_state`), `scene.*`, `entity.*` (`create`, `create_many`, `destroy`, `destroy_many`, `restore`, `duplicate`,
 `rename`, `set_parent`, `set_transform`, `set_enabled`, `get`, `find`, `bounds`), `component.*` (`add`, `remove`, `set`,
-`set_many`, `get`, `list`), `selection.*`, `asset.*`, `prefab.*` (`create`, `instantiate`, `apply`, `revert`, `unpack`),
+`set_many`, `set_enabled`, `get`, `list`, `expect`), `selection.*`, `asset.*` (`list`, `info`, `importers`, `import`,
+`reimport`, `create_folder`, `create_material`, `set`, `move`, `duplicate`, `delete`, `delete_folder`, `restore`,
+`unload_unused`), `prefab.*` (`create`, `instantiate`, `apply`, `revert`, `unpack`),
 `ui.*` (`create`, `get`, `edit`, `generate`),
 `script.*` (`create`, `read`, `write`, `delete`, `list`, `open`, `compile`, `reload`, `gc`, `attach`, `relink`),
 `play.*` (`start`, `stop`, `pause`, `resume`, `step`, `state`, `persist`, `unpersist`, `persisted`), `input.*`,
@@ -278,13 +284,15 @@ the scene without the game UI.
 `view.get_camera` and `view.mode` are `read_only`, so an inspect-only client may run them. Both answer `zoom`: in
 the 2D view its zoom in percent (100 at the orthographic height `view.set_mode {"mode":"2d"}` sets), null in 3D.
 `view.mode` answers `{mode, orthographic, zoom}`. `view.get_camera` answers the editor camera (`position`, `target`,
-`fov` in degrees, `orthographic`, `orthographicHeight`, `near`, `far`) with the view's `mode` and `zoom`.
+`fov` in degrees, `orthographic`, `orthographicHeight`, `near`, `far`, `autoFar`) with the view's `mode` and `zoom`.
+While `autoFar` is true the far plane follows the size of the scene. A number for `far` in `view.set_camera` fixes it,
+and `null` lets it follow the scene again.
 
-`view.debug_draw {physics?, bounds?, grid?, icons?, gizmos?, info?}` turns the Scene overlays on and off and
-returns all six flags. Omitted flags keep their values. Only `grid`, `icons`, and `gizmos` start on. `icons`
-controls the camera, light, and sound source marks that [box selection](#selection-by-box) can take. `gizmos`
-covers the transform gizmo and the game camera's frame, and `info` the stats card and the cursor chip.
-The Scene panel alone draws these overlays. The Game panel, screenshots, and exported games omit them. The
+`view.debug_draw {physics?, bounds?, icons?, grid?, gizmos?, info?}` turns the Scene view's own overlays on and off, as
+its options strip does, and answers all six flags. A flag it is not given keeps its value. `icons`, `grid`, and `gizmos`
+start on, the others off. `icons` covers the marks of lights, cameras, and sound sources, and the shape of each light
+and camera. `gizmos` covers the transform gizmo and the game camera's frame, and `info` the stats card and the
+cursor chip. The Scene panel alone draws these overlays: no Game view, screenshot, or exported game shows them. The
 flags are kept in memory only, never on disk. Headless without `--offscreen` the command is `NOT_AVAILABLE`.
 
 ### Check Colliders Before Play
@@ -305,7 +313,7 @@ skip triggers by default. Use `includeStatic`, `includeTriggers`, `layers`, and 
 them. Physics picking uses the defaults. With physics unavailable these reads return `NOT_AVAILABLE`.
 
 - A ray normally returns the closest hit. With `all` it also returns up to 64 hits in `hits`,
-  nearest first. A miss has `"hit": false`.
+  nearest first. A part contributes only its closest hit. Both sides of a triangle count. A miss has `"hit": false`.
 - The sphere accepts `maxResults` from 1 to 4,096 (default 256). `truncated` means the buffer
   filled. There may be exactly that many matches.
 
@@ -313,6 +321,9 @@ In Edit the first of these reads builds a
 [snapshot](../../../engine/physics/guides/physics-world-and-queries.md#query-snapshots)
 of current colliders. Move the box, undo the move, or redo it, and the next read builds a fresh
 world. Unchanged reads share it. A collision mesh that finishes loading also invalidates the snapshot.
+Every Edit query reads the selected project file again for the layer table, even if the size and time are
+unchanged. A different table rebuilds the snapshot without changing the open project or its Undo history.
+If the file cannot be read or parsed, the query fails. Repair the file and retry.
 In Play and Pause the same requests see bodies already in the simulation. A query never steps it
 to finish creating a pending body.
 
@@ -329,14 +340,19 @@ stays.
   headless); the other four work everywhere. Each change of the active theme emits `theme.changed {active}`. The
   arguments, the answers and the errors are on [Themes](themes.md#theme-commands).
 - `editor.preferences.get` answers `{activeTheme, uiScale, codeLigatures, boxSelection, preciseIntersect,
-  rotationForm, colourForm, undoSteps, undoSizeMib, warnUnrecorded}`. `editor.preferences.set` accepts all except
-  `activeTheme` and `uiScale`. It changes the supplied preferences and saves them
-  (`persisted` false when they are kept for this session only). With none it answers `INVALID_ARGS`. Both work headless
-  too.
+  rotationForm, colourForm, undoSteps, undoSizeMib, warnUnrecorded, graphicsBackend, gpuValidation,
+  matchGameExposure}`. `editor.preferences.set` accepts all except `activeTheme` and `uiScale`. It changes the supplied
+  preferences and saves them (`persisted` false when they are kept for this session only). With none it answers
+  `INVALID_ARGS`. Both work headless too.
   - `codeLigatures` switches the code font's ligatures ([Fonts and code ligatures](fonts.md#code-ligatures)).
+  - `graphicsBackend` (`"auto"`, `"d3d12"`, or `"vulkan"`) and `gpuValidation` (`"off"`, `"debug_layer"`, or
+    `"gpu_based"`) apply the next time the editor starts or opens a project.
+  - `matchGameExposure` lets the lit Scene view follow the brightness of the game camera.
   - `boxSelection` chooses `"intersect"`, `"origin"`, or the default `"encompass"`.
     `preciseIntersect` defaults to `false`. Only `"intersect"` uses it.
-  - `rotationForm` and `colourForm` set the default Inspector modes for rows without a local choice.
+  - `rotationForm` (`"angles"` or `"quaternion"`) and `colourForm` (`"rgba"`, `"rgba255"`, `"hsva"`, `"hex"` or
+    `"integer"`) are how the Inspector shows a rotation and a colour whose row has no form of its own. They change
+    nothing in what a command reads or answers.
   - `undoSteps` (16 to 10000) and `undoSizeMib` (64 to 65536) limit the undo history. A lower limit drops the oldest
     steps at once.
   - `warnUnrecorded` is whether the editor window asks before [a change too large to
@@ -377,8 +393,23 @@ Without renderer support, Intersect uses bounds and reports `precise: false`.
 ### Project settings and undo
 
 `project.set_settings {settings, replace?, text?}` applies a JSON merge patch to the editor's current project.
-With `replace: true`, `settings` supplies the whole project. The editor validates the result, saves
-`project.json` atomically, and returns the updated project information.
+With `replace: true`, `settings` supplies the whole project. The editor validates the result, saves the open project
+file (`<name>.cnjr`) atomically, and returns the updated project information.
+
+Several editors may have one project open, and a person may edit the file by hand. The editor therefore reads the file
+again for every save, `project.save` included, and holds a lock in the project's `.conjure` folder from that read to the
+write:
+
+- While another editor holds the lock, the answer is `IO_ERROR` ("Another editor is saving the project file. Try
+  again.").
+- A merge keeps what somebody changed in other members meanwhile, members the editor does not know included. When the
+  same setting was changed, it answers `STALE_STATE` and names the setting; a `replace` and `project.save` do so for any
+  outside change. Nothing is saved then.
+- A file that is missing or cannot be read is `IO_ERROR`, one that is no valid project is `STALE_STATE`, and neither is
+  written anew.
+
+The object layers, the collision layers with their pairs, and the sound groups cannot change while the game plays:
+`WRONG_PLAY_STATE`.
 
 A merge is also refused, with `INVALID_ARGS`, when the project could not start with its result. The editor asks
 `project::startup_problems()`, which checks the settings as a start with a window does: the engine configuration, the
@@ -388,11 +419,10 @@ no other edit, so a broken project can be mended one setting at a time. Settings
 request or in the right order: `time.fixed_hz` below 10 needs a longer `time.max_frame_delta_seconds`. A `replace` is
 not checked this way, so an undo and a batch rollback can always put back what was there.
 
-Undo sends a replacement. Before an edit, the editor reads the original bytes and parses them as a project.
-If the settings match the open project, the inverse carries those bytes in `text` so Undo preserves the file
-exactly. The editor omits `text` for an unreadable or invalid file, a conflicting edit on disk, or a file
-with the legacy `rendering.anti_aliasing` key. Undo then writes the previous settings in the standard
-`project::to_json()` format.
+Undo sends a replacement. Its inverse carries the bytes the file had before the edit in `text`, so Undo puts the file
+back exactly. The editor omits `text` for a file with the legacy `rendering.anti_aliasing` key; Undo then writes the
+previous settings in the standard `project::to_json()` format. When the file was changed outside since, Undo and Redo
+put back only the settings of their own step ([Undo and changes made outside](#undo-and-changes-made-outside)).
 The same rule applies when `ui.create` updates the registry and default font.
 
 A client supplying `text` must send a string with `replace: true`. The text must parse as a project without
@@ -412,8 +442,9 @@ read and write those layers:
   hierarchy path. `settings` holds all four groups (post process, shadows, SSAO, anti-aliasing), `sources` names
   each group's layer (`"project"`, `"scene"` or `"camera"`; shadows and anti-aliasing have no camera layer),
   `sceneEntities` the guid of the scene layer's winner per group, and `ambiguous` whether two components share a group's
-  top priority. `postProcessDisabled` is true when the camera turns post-processing off; it does not report the Scene
-  panel's 2D view, which also skips post-processing. The anti-aliasing group is the layers' value: a script's override
+  top priority. `postProcessDisabled` is true when the camera turns post-processing off, and for the editor camera
+  while the Scene panel is in 2D, which skips post-processing. The anti-aliasing group is the layers' value: a script's
+  override
   (`Rendering.AntiAliasing`) is not reflected, and the sample count actually used shows as `profiler.frame_stats`
   `renderer.msaaSampleCount`. It is `read_only` and works headless. Errors: `SCENE_NOT_OPEN` (a camera other than the
   editor's without a scene), `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND` (an entity without a camera, or `"game"` when the
@@ -427,7 +458,7 @@ read and write those layers:
   on its own. Otherwise the new defaults apply live from the next frame. A `null` leaf removes the key, which means
   the engine default. A build without the renderer saves `rendering.defaults` unchecked.
 - `project.set_settings` moves a legacy `rendering.anti_aliasing` (`msaa`) into `rendering.defaults.anti_aliasing`
-  (`msaa_sample_count`). A request that brings the legacy key while the resulting `project.json` also holds
+  (`msaa_sample_count`). A request that brings the legacy key while the resulting project file also holds
   `rendering.defaults.anti_aliasing` is refused in every build: `INVALID_ARGS` names the new key to set instead.
 - `component.add` of `render_settings` or `post_process` without a value seeds it with the settings in effect: all
   four groups and priority 0 for `render_settings`, the post-process and SSAO groups for `post_process`, every
@@ -473,6 +504,23 @@ the command to use instead; the rest goes through the scene.
   not a uuid is `INVALID_ARGS`, and none of the copies is kept.
 - `entity.get` and `component.list` still show the guid, the parent link and the markers (the children list is never
   shown).
+
+<a id="component-switches"></a>
+### Component switches and checks
+
+`component.set_enabled {entity, type, script?, enabled}` switches one component off or on, as the checkbox in its header
+in the Inspector does. For a script, `type` is the script component and `script` the zero-based place of the script in
+it. The values stay as they are and can still be edited. A type that has no switch, such as the transform, answers
+`INVALID_ARGS`, and a request that changes nothing records nothing.
+
+`component.add` takes `enabled` for a component that starts switched off. `component.get` answers `enabled` for a type
+with a switch, and `entity.get` and `component.list` answer `switchedOff`: the names of the components that are off and
+the places of the scripts.
+
+`component.expect {entity, path, expected, tolerance?}` reads a value as `component.get` does and answers it when it
+matches. Otherwise it answers `INVALID_ARGS` with `actual` and `expected` in its `details`, so a command file with
+`--exec` fails at the wrong value. Numbers are compared at the precision of their field, and `tolerance` (0 by default)
+allows an absolute difference.
 
 ### Rotations and enum values
 
@@ -593,7 +641,8 @@ keeps only its file for history: its links belonged to the running scene.
 ### Working with script assets
 
 Use `assets://enemies/Slime.cs` for a file anywhere in the project's assets. A relative `Slime.cs` means
-`assets://scripts/Slime.cs`, the folder `script.create` uses. A path like `assets/enemies/Slime.cs` is refused
+`assets://scripts/Slime.cs`. `script.create {name, template?, namespace?, location?}` writes into the same folder unless
+`location` names another one below `assets://` (empty for its top). A path like `assets/enemies/Slime.cs` is refused
 with the asset path to use instead. New files need a portable name, a lower-case `.cs` extension, and a folder
 outside `bin` and `obj`. `script.read` returns `{path, source}`. `script.delete` takes the sidecar too, and its
 inverse uses `script.write` to restore the source and the saved metadata.
@@ -671,8 +720,12 @@ shapes ([Keeping values from play](#keeping-values-from-play)). `frame` is the e
 clocks of the play session. `play.start` sets them to 0. `simulationTime` (seconds) and `fixedStepIndex` advance with
 fixed steps only, so they stand still while paused except for a `play.step`, and `simulationFrame` counts the frames
 simulated. `play.stop` answers with the ended session's values, and `play.state` keeps reporting them until the next
-`play.start`. `play.stop` alone adds `fileChanges`, how many file edits the ended session made (0 when none), and what
-it did with the pinned values: `applied`, `skipped` and `undoLabel`. A script's anti-aliasing override
+`play.start`. `play.start` alone adds `scriptHost` (`"DOTNET"`, `"NULL_HOST"`, which runs no C#, or `"NONE"` without
+scripting) and `nonRunningScripts`, how many attached scripts have no working .NET host or class, counted before the
+first callback. With `requireScripts: true` it answers `NOT_AVAILABLE` instead of starting when that number is not 0, so
+a play test cannot pass without its scripts. `play.stop` alone adds `fileChanges`, how many file edits the ended
+session made (0 when none), and what it did with the pinned values: `applied`, `skipped`, and `undoLabel`. A script's
+anti-aliasing override
 (`Rendering.AntiAliasing`) ends with the session, and so does its time scale (`Time.TimeScale`): `play.start` and
 `play.stop` both ask for the configured scale (the project's `time.time_scale`) from the next frame on
 (`application::restore_configured_time_scale`), `play.start` before the scripts' `OnCreate`, so a scale set there wins,
@@ -741,7 +794,8 @@ decides how many fixed steps that frame runs, rounded down: at a time scale of 0
 | Edit made while playing or paused | After `play.stop` |
 |---|---|
 | Scene edits: `entity.*`, `component.*`, `prefab.instantiate`, `prefab.revert`, `prefab.unpack`, `script.attach`, `scene.set_settings` | gone with the snapshot restore, and never recorded for undo, unless a pin keeps the value ([Keeping values from play](#keeping-values-from-play)) |
-| File edits, the commands flagged `on_disk`: `asset.import`, `asset.reimport`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit`, `ui.generate` | still on disk; all of them together are one undo entry, `File changes during play` |
+| File edits, the commands flagged `on_disk`: `asset.import`, `asset.reimport`, `asset.create_folder`, `asset.delete`, `asset.delete_folder`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit`, `ui.generate` | still on disk; all of them together are one undo entry, `File changes during play` |
+| `asset.move`, `asset.duplicate`, and a delete with `resolutions`, `on_disk` too | refused with `INVALID_ARGS`: stop Play first |
 | `prefab.create`, `scene.save`, `scene.save_as` | refused with `WRONG_PLAY_STATE`: they would tie a file to scene state that the restore removes |
 | `script.relink` | refused with `WRONG_PLAY_STATE`: a repair belongs in the edited scene |
 
@@ -836,7 +890,8 @@ files, that entry is pushed after `File changes during play` and is the first on
 with `all`, or every pin with `all` alone, and answers `{entries, removed}`. `play.persisted` lists the pins. Each
 entry adds the entity's `name`, `alive`, `inSnapshot` (false: created during play) and `changedBy`, who last changed
 what the pin keeps during play (`none`, `editor`, `inspector`, `gizmo`, `client` or `game`). A field or component
-pin also carries its value now (`current`) and when play started (`before`).
+pin also carries its value now (`current`) and when play started (`before`). The pin of a whole component or script with
+a switch keeps the switch as well and carries it as `enabled` and `beforeEnabled`.
 
 A running script's `started` and `created` flags are runtime state, not values: `current` and `before` leave them
 out, and so does the value `play.stop` keeps. A running script still lists every field of its class in `current`,
@@ -853,13 +908,15 @@ and `persist.applied {applied, skipped, undoLabel}` follows the stop that applie
 ### Unsaved changes
 
 The scene has unsaved changes while it differs from its file. `editor.state` reports the flag as `scene.dirty` and
-`scene.info` as `dirty`, and the editor window shows it as a dot after the scene's name
-([The title area and unsaved changes](workspace-ui.md#the-title-area-and-unsaved-changes)).
+`scene.info` as `dirty`, and the editor window shows it as a dot beside the scene's name in the Hierarchy
+([Unsaved changes](workspace-ui.md#the-title-area-and-unsaved-changes)). The window also keeps a copy to recover them
+from ([Autosave and recovery](workspace-ui.md#autosave-and-recovery)); a headless session keeps none.
 
 - A `mutates` command that succeeds marks the scene dirty, unless it is `no_undo` or `on_disk`. An `on_disk`
   command changes the project's files, not the scene, so the `asset.*` commands that write, `prefab.apply`,
-  `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit` and `ui.generate`
-  leave the flag as it was. The
+  `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`, `script.delete`, `ui.create`,
+  `ui.edit` and `ui.generate` leave the flag as it was. A delete that clears or replaces references in the open scene
+  ([below](#deleting-scenes-and-exporting)) changes the scene and marks it. The
   `no_undo` scene commands set it themselves: `scene.new` and the two saves clear it.
 - `history.undo` and `history.redo` follow the same rule for each command they run: undoing an `asset.set` leaves
   the flag alone, undoing an `entity.create` marks the scene. An `editor.batch` marks it through its children, an
@@ -876,8 +933,12 @@ pass discard: true") unless the request carries `discard: true`, which drops the
 first: a project nobody answered for answers `PROJECT_NOT_TRUSTED` before this check. `editor.quit` needs
 `saveChanges: true` (save, then quit) or `discard: true`. `saveChanges` on a scene that has no file yet is refused
 too and the editor keeps running: send `scene.save_as` first, or `discard: true`. A scene without changes needs
-neither. The editor window asks its user instead (Save, Discard or Cancel) and sends `discard: true` only once that
+neither. The editor window asks its user instead (Save, Don't Save, or Cancel) and sends `discard: true` only once that
 question was answered.
+
+Import settings that the person at the window has changed in Properties and not applied, and lists edited in Project
+Settings and not applied, are unsaved work too. While there are any, `project.open` and `editor.quit` answer
+`INVALID_ARGS` naming them until the request says `discard: true`; `saveChanges` does not cover them.
 
 ```
 -> {"id":70,"cmd":"scene.open","args":{"path":"scenes/level_2.scene.json"}}
@@ -891,7 +952,11 @@ question was answered.
 the project and imports it. A source already inside the project is imported where it is: registering a file records
 nothing for undo, and on a file the project already has, a change to its `.meta` (an importer for a file that had none,
 another importer, or new `options`) is one undo step ([Undoing an importer change](#undoing-an-importer-change)).
-`options` replace the members they name and keep the others. An audio clip's `{"kind": "music"}` or `{"kind": "sound"}`
+`options` replace the members they name and keep the others, and a `null` removes a member, one the importer does not
+know included. For an importer that describes its settings, an unknown name or a value out of range answers
+`INVALID_ARGS` naming it; `asset.importers` lists the importers with their extensions, their defaults, and what each
+setting takes. `expectedUuid` and `expectedImporter` guard an import in place: it is refused when the file is another
+asset by now. An audio clip's `{"kind": "music"}` or `{"kind": "sound"}`
 says how the editor shows it, not how it plays. The answer describes the asset and adds `copied` and `replaced`.
 
 - A copy onto a file that is already there is refused with `INVALID_ARGS` ("'<path>' already exists: pass
@@ -901,8 +966,17 @@ says how the editor shows it, not how it plays. The answer describes the asset a
   the undo puts its bytes back and keeps the `.meta` the import wrote. A copy onto nothing is undone by removing it.
 - An import that fails after the copy was written puts the destination back as it was: the old file and `.meta`, or
   no file at all.
-- An in-place import, or an `asset.reimport` with an `importer`, that fails puts the `.meta` back as it was, cooks the
-  asset again with it and answers the import's error.
+- If cooking fails after an in-place import or an `asset.reimport` changed the importer settings, the command
+  restores the previous `.meta`, cooks the asset again with it, and returns the import error.
+
+**Repairing a refused import.** For a record marked `META_INVALID` or `DUPLICATE_UUID`, `asset.import` and
+`asset.reimport` read the `.meta` again. If the problem remains, they answer `INVALID_ARGS` with the asset path
+and the reason. Even an overwrite leaves both files alone. There is no undo step or `asset.imported` event.
+
+Repair the `.meta` or give a copy its own uuid, then repeat the command without waiting for a scan. Use the uuid
+in the answer. If you removed the bad `.meta`, use `asset.import` to create a new one. An `asset.reimport`
+requires the repaired `.meta`. If you pass the retained uuid of a missing asset, `asset.reimport` refuses a
+replacement with a different uuid.
 
 <a id="a-models-prefab"></a>
 **A model's prefab.** An `asset.import` that copies a `.gltf` or `.glb` into the project and imports it as a model also
@@ -1010,8 +1084,9 @@ When the first command of a step fails, these failures keep the step too:
 - the undo of an `asset.delete` that could not bring back the record of a missing asset, or that failed on one of
   several assets and took the others back;
 - the undo or redo of a step that wrote [a model's prefab](#a-models-prefab), when it left the files as they were;
-- the undo or redo of a `script.create`, `script.write`, `script.delete`, `project.set_settings` or `ui.generate` that
-  could not read, write or delete a file, such as one another program holds, when it left every file as it was.
+- the undo or redo of a `script.create`, `script.write`, `script.delete`, `project.set_settings`, or `ui.generate` that
+  could not read, write, or delete a file and left every file as it was;
+- the undo or redo of the first `ui.create` when a blocked write leaves no change after rollback.
 
 Any other failure of the first command, and a halfway step that cannot be taken back whole, leaves the history and
 answers `INTERNAL`, and the scene is marked changed, since the step may have changed it. Either way, when the same
@@ -1054,11 +1129,11 @@ asset the project does not know yet, or whose file is missing, is loaded as soon
 are not loaded this way.
 
 The engine's own content, mounted as `engine://`, is read-only. A command that would write there answers
-`READ_ONLY_MOUNT` before it writes anything: `asset.set`, `asset.delete`, `asset.restore`, `asset.create_folder`,
-`asset.create_material`, `asset.import`, `asset.reimport` with an `importer`, `prefab.create`, `prefab.apply`,
-`scene.save`, `scene.save_as`, `ui.create` and `ui.edit`. The message says what to do: make a copy under `assets://`
-and change that. `asset.reimport` without an `importer` still runs on an engine asset, since it writes only the import
-cache. Deleting a file no importer reads (`asset.delete`) can be undone like any other delete.
+`READ_ONLY_MOUNT` before it writes anything: `asset.set`, `asset.delete`, `asset.delete_folder`, `asset.restore`,
+`asset.create_folder`, `asset.create_material`, `asset.import`, `asset.reimport` with an `importer`, `prefab.create`,
+`prefab.apply`, `scene.save`, `scene.save_as`, `ui.create`, and `ui.edit`. The message says what to do: make a copy
+under `assets://` and change that. `asset.reimport` without an `importer` still runs on an engine asset, since it writes
+only the import cache. Deleting a file no importer reads (`asset.delete`) can be undone like any other delete.
 
 The content of the project's modules, `modules://<name>/`, is refused with the same code by the same commands: edit
 those files in the module's own folder. Listing, reading and using them works as for any asset.
@@ -1066,6 +1141,40 @@ those files in the module's own folder. Listing, reading and using them works as
 ```
 -> {"id":72,"cmd":"asset.set","args":{"asset":"engine://fonts/inter/inter.font.json","path":"name","value":"renamed"}}
 <- {"id":72,"ok":false,"error":{"code":"READ_ONLY_MOUNT","message":"'engine://fonts/inter/inter.font.json' lies in the read-only engine:// mount (the engine's content), which no command changes; make a copy under assets:// to change it","details":{}}}
+```
+
+<a id="moving-and-duplicating"></a>
+### Moving, renaming, and duplicating
+
+`asset.move {moves: [{from, to}], dryRun?, expected?, updateScripts?}` renames and moves files and folders under
+`assets://`, all of them or none. An asset keeps its uuid, so scenes, prefabs, and materials find it as before, and
+what names a file by its path follows: the project file, `.gltf` files, and UI documents with their registry. A folder
+takes everything in it along, and a file keeps its extension. The folder in `to` must exist. When the open scene moves,
+it stays open under its new path. One undo step takes the whole move back.
+
+A path written in a script is not a reference, so ask for a preview first:
+
+1. Send the request with `dryRun: true`. `uses` lists every place in a script that names a moved file, as
+   `{file, line, path, rewrites}`, `scriptPaths` counts those the editor can change, and `scripts` has the same as
+   sentences. Only a plain literal that is the whole argument of `Scene.Load`, `Prefab.Find`, or `AssetRef<T>.Find` can
+   be changed.
+2. Send it again with the `expected` of that answer, and with `updateScripts: true` to have those literals changed. With
+   scripts in the list and no `expected`, or when a file changed in between, the answer is `STALE_STATE` and nothing
+   moves.
+
+`asset.duplicate {assets}` copies files and folders beside themselves under the next free name, such as `Door 2` for
+`Door`, and answers `copies`, each `{from, to}`, and `files`. Every copy gets a uuid of its own, but what is written in
+it stays: a copied material still uses the original texture, also when the texture was copied with it. A model takes the
+prefab made from it along, and that copy uses the copied model. A prefab that was edited since refuses the copy. The
+copy of a UI document gets a contract name of its own. A script cannot be copied, since the copy would declare the same
+class again. Undo removes the copies, unless one of them was changed or is the open scene.
+
+Both commands answer `INVALID_ARGS` while playing, `BUSY` while files are imported, and `INVALID_ARGS` for a file with
+import settings waiting in Properties. A scene with unsaved changes cannot be moved.
+
+```
+-> {"id":80,"cmd":"asset.move","args":{"moves":[{"from":"assets://door.png","to":"assets://textures/door.png"}],"dryRun":true}}
+<- {"id":80,"ok":true,"result":{"moves":[...],"dryRun":true,"expected":"5f1c...","scripts":[],"scriptPaths":0,"uses":[],"documents":0,"files":1,"revision":31}}
 ```
 
 ### Undo and changes made outside
@@ -1091,7 +1200,7 @@ The answer is still `ok`, the step counts in `applied`, its other commands are u
 reach.
 
 - **Several files of one command** are compared together. When one file of an `asset.delete` with `assets`, or one of
-  the files `ui.create` wrote, `project.json` included, does not match, all of them stay as they are.
+  the files `ui.create` wrote, the project file included, does not match, all of them stay as they are.
 - **An undone delete that finds its path taken** restores nothing, no other member of the selection either, and keeps
   what it needs. Free the path the warning names, redo, and undo again.
 - **A move the editor has not seen yet** does not stop the undo of a delete, which looks only at the asset's own path
@@ -1105,19 +1214,29 @@ reach.
   file stays, and redo links it again if the prefab is still there.
 - **`script.create` and `script.write`** can create the root `Game.csproj`. Their inverse requests removal
   only when they created it. Removal requires the original template text and no remaining buildable source.
+- **`project.set_settings`** puts back only the settings its step changed and keeps what somebody changed in others.
+  When one of its own settings was changed outside, the file stays as it is, with a warning that names the setting.
+- **`asset.move` and `asset.duplicate`** check the whole step before the first file moves. The undo of a move needs
+  every file where the move put it, and the project file, `.gltf` files, and UI documents it rewrote as it left them. A
+  moved file with other content goes back as it is now. The undo of a duplicate needs every copy unchanged. Otherwise
+  the answer is `STALE_STATE` or `INVALID_ARGS`, nothing moves, and the step stays for another try.
+- **`asset.delete_folder`** keeps the whole folder in the undo folder. When its path is taken, the undo leaves it there
+  with a warning: free the path, redo, and undo again.
 - **A folder** that is not empty stays, with a warning.
 - **A file that cannot be read,** such as one another program holds, stops the undo with `IO_ERROR`. While nothing of
   the step was applied, the step stays for another try, as [Undoing an importer change](#undoing-an-importer-change)
   describes. Later in a step, only that file is skipped, for good, with a warning; when the undo would have brought a
   file back, Redo and then Undo try it again.
-- **A file that can be read but not replaced or removed** fails the command that writes it, and with it the step.
-  [Undoing an importer change](#undoing-an-importer-change) lists when the step stays for another try. The undo
-  of a `ui.create` that made the project's first document with its registry and settings does not: it answers
-  `INTERNAL` and leaves the history.
+- **A file that can be read but cannot be replaced or removed** can block Undo or Redo.
+  For example, creating the first UI document can write the document, its registry, and the project file.
+  If another program holds any of them and the editor takes back every change, the step stays in history.
+  Release the file and try again. A second blocked attempt can skip the step
+  ([Undoing an importer change](#undoing-an-importer-change)). If the editor cannot take back the
+  whole change, it removes the step and returns `INTERNAL`.
 
-Three commands do not compare. The undo of an importer change writes the saved settings over the current ones, the undo
-of `project.set_settings` writes the whole of `project.json`, and the undo and redo of `ui.generate` write the files
-that generation changed, including the root `Game.csproj` when generation added the reference.
+Two commands do not compare everything. The undo of an importer change writes the saved settings over the current ones.
+The undo and redo of `ui.generate` write the generated files without comparing them. When generation added the reference
+to the root `Game.csproj`, they compare that file, and leave the whole generation as it is if somebody else changed it.
 
 Changes that one `coalesceKey` joins become one step only when they come from the same command on the same file, and,
 for `asset.set`, on the same `path`. A change made outside in between starts a new step.
@@ -1205,15 +1324,23 @@ restores the file with the same uuid ([Undo and changes made outside](#undo-and-
   or, when one is refused, none. The answer is `{assets, count}` with the fields above for each, and the whole selection
   is one step in the history. A member whose `.meta` is damaged or repeats another asset's uuid is refused
   (`INVALID_ARGS`), since undo could not register it: repair that `.meta` first.
+  Beyond the first 256 entries the database releases each large source's read handle after checking the file.
+  It finishes moving files for Undo and opening any remaining files before the first removal.
+  See [Deleting assets](../../../engine/assets/guides/database-and-import.md#deleting-assets).
 - An asset whose file is gone already is forgotten: its record and a `.meta` left behind are removed. While a scene or a
   prefab still uses it, directly or through another asset such as a material, script fields and unsaved changes of the
   open scene included, that is refused with `INVALID_ARGS` and `details {missingSource, path, count, references}`: how
   many scenes and prefabs, and the paths of the first 20. One that only a material names, with no scene or prefab using
   that material, goes without a refusal. `force: true` forgets it all the same. Undo brings the record and the `.meta`
   back, so the scenes find the asset again once the file returns; it does not make the file.
+  For a missing source, check `referenceRows[].deadLinks` in a `dryRun` first. These are the files with a
+  reference that cannot be cleared, such as a required widget path. If `canReplace` is true, choose `replace`
+  with a same-type UUID in `to`. Forcing `clear` here corresponds to **Remove Anyway** and leaves those links broken.
+  Script fields count even without a .NET runtime. The editor reads them from the saved scene or prefab,
+  skipping fields marked as object references. During Play or Pause it checks the scene that `play.stop`
+  will restore. An unsaved edit made before Play still counts if the game has since destroyed the object.
 - When another asset has the path of a missing one, only the record of the missing one goes. The file and the `.meta`
   there belong to the other asset, and neither the delete nor its undo touches them.
-- While playing or paused, the open scene counts as it was when play started, since `play.stop` brings that back.
 
 - The file behind the open scene is refused with `INVALID_ARGS` until the request says `closeOpenScene: true`.
   The command then deletes the file and closes the scene (unsaved changes are dropped). Closing clears the undo
@@ -1227,8 +1354,35 @@ restores the file with the same uuid ([Undo and changes made outside](#undo-and-
 - `closeOpenScene` is refused inside `editor.batch`, an open transaction and an undo or redo step
   (`INVALID_ARGS`) and while playing (`WRONG_PLAY_STATE`). For an asset that is not the open scene it changes
   nothing.
-- Deleting the project's startup scene succeeds; `project.json` keeps naming it, and the `warning` event above is
+- Deleting the project's startup scene succeeds; the project file keeps naming it, and the `warning` event above is
   the reminder to name another with `project.set_settings` or to restore the file.
+- A file that scenes, prefabs, materials, scripts, or project settings still use is deleted all the same, and the answer
+  lists those users in `brokenReferences`. To clear or replace the references with the deletion, send `resolutions`:
+
+  1. With `dryRun: true` and `resolutions: []` nothing is deleted. `referenceRows` lists every reference to answer for,
+     with its `asset` and the files that use it (`users`). Read `reason` before clearing. A required widget can
+     still be replaced when `canReplace` is true. A path loaded by script can block both operations.
+  2. Send the preview again with one entry per row: `{asset, action: "clear"}`, or `{asset, action: "replace", to}` with
+     the uuid of another asset of the same type. `ready` is true once every row has an answer.
+  3. Send the same `resolutions` with the `expected` of that preview and without `dryRun`. The files, the open scene,
+     and the deletion change together and are one undo step. When a file or a choice changed since the preview, the
+     answer is `STALE_STATE`.
+
+  This form is refused with `INVALID_ARGS` while playing, in a batch, and in a transaction.
+
+`asset.delete_folder {path}` deletes a folder with everything in it, files no importer reads included, as one undo step.
+
+- With `dryRun: true` it answers what the folder holds (`assets`, `fileCount`, `bytes`), what is still used (`used`,
+  `references`, `missingScripts`), whether the startup scene lies in it, and `permanent` with its `reason` when undo
+  could not bring the folder back. `expected` in the deletion makes it refuse a folder that changed since
+  (`STALE_STATE`).
+- A folder with files in use needs `force: true`, or `resolutions` as above. Two more actions exist here: `keep` leaves
+  a file in its place, and `move`, with a folder in `to`, moves it out first. While every answer is `keep`, `ready`
+  stays false.
+- A `permanent` deletion answers `UNDO_TOO_LARGE` until the request has `allowUnrecorded: true`
+  ([above](#a-change-too-large-to-undo)).
+- A folder with the open scene, or with a file whose import settings wait in Properties, is refused with
+  `INVALID_ARGS`. A link in the folder goes without the files it points to.
 
 ```
 -> {"id":7,"cmd":"asset.delete","args":{"asset":"scenes/main.scene.json"}}
@@ -1237,7 +1391,8 @@ restores the file with the same uuid ([Undo and changes made outside](#undo-and-
 <- {"id":8,"ok":true,"result":{"uuid":"5d0c...","path":"assets://scenes/main.scene.json","closedScene":true,"startupScene":false,"revision":19}}
 ```
 
-`project.export {directory, distributionDirectory?, copyRuntime?, buildNativeModule?, publishManaged?, overwrite?}`
+`project.export {directory, name?, appendTimecode?, graphicsBackend?, checkStartup?, distributionDirectory?,
+copyRuntime?, buildNativeModule?, publishManaged?, overwrite?}`
 produces a Distribution export from the editor's current project. It sees changes from `project.set_settings`,
 `ui.create`, and Undo immediately. If the assets directory or module settings differ from those loaded when
 the project opened, the command returns `NOT_AVAILABLE` before writing any output. Reopen the project to load the new
@@ -1260,6 +1415,15 @@ the person before you pass it. The earlier game stays whole until the new one is
 costs nothing ([Exporting into the same folder
 again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)). On Windows a
 game that still runs from the folder answers `IO_ERROR` naming the file in use.
+
+Three arguments change the exported game alone, not the project. `name` is its name, and the game then goes into a
+folder of that name below `directory`. `appendTimecode: true` puts every export into a new folder named after the game
+and the local time, so none is ever replaced. `graphicsBackend` is `"auto"`, `"d3d12"`, `"vulkan"`, or `"null"`.
+
+Before it replaces anything, the export starts the copied game without a window for 60 frames. That runs the project's
+code. When the game fails, or makes no progress for 30 seconds, the export fails and the earlier game stays.
+`startupCheck` in the answer, or in the error's `details`, has the `status`, the `frames` it ran, the `scene` and the
+`cause` of a failure. `checkStartup: false` leaves the run out, and without a copied runtime there is none.
 
 The export runs over many frames, one step or part of a step in each, and answers when it ends, without a time limit.
 Each step has a `progress` event (`operation` `project.export`, `message` the step, `fraction`), which from the second
@@ -1284,8 +1448,9 @@ The export's request then answers `CANCELLED`, and the folder is as it was befor
 
 An `editor.quit` or `project.open` that a client sends while an export runs is held until the export has ended, and so
 is everything the client sends after it, except `project.cancel_export`: a script may send the export and the quit at
-once, and leave. The audit log has the held request once, as accepted (`"async": true`); when it is refused after all,
-the log has a WARN with the reason. `discard: true` in a held request drops only the unsaved changes that were there when
+once, and leave. The held request's acceptance and outcome share an `asyncId` in the original project's
+[audit log](access-and-audit.md#the-audit-log). A later refusal carries its error code.
+`discard: true` in a held request drops only the unsaved changes that were there when
 it was sent: when the scene was changed while the request waited, it answers `INVALID_ARGS`. The same holds for the
 requests of an `editor.exec_file` behind its `project.export`.
 
@@ -1331,7 +1496,7 @@ On Windows a terminal, a script or an agent runs `conjure_editor_cli`, the edito
 at once, before `--exec` or `--export` has finished, and shows nothing it prints. A program that starts the editor with
 its own pipes, as `--ai-stdio` needs, may run either.
 
-- `--project <dir>`: open the project in `<dir>` (its `project.json`).
+- `--project <path>`: open this project, a `.cnjr` file or the folder that holds it.
 - `--headless`: no window. The platform, rhi and audio are the null ones, and scripting runs on the null host.
 - `--offscreen`: needs `--headless`. Render without a window. Add the engine option `--software-adapter` for a real
   software device (WARP on D3D12, a CPU driver on Vulkan), so `view.screenshot` has pixels; without it the editor
@@ -1353,6 +1518,8 @@ its own pipes, as `--ai-stdio` needs, may run either.
   runtime DLLs (never the debug ones). Without it, an installed editor copies the `player/` folder beside it.
 - `--overwrite`: needs `--export`. Replace the exported game `<dir>` holds. Without it such a folder is refused, and
   the editor exits with 1.
+- `--no-check-startup`: needs `--export`. Leave out the test run of the copied game
+  ([Exporting](#deleting-scenes-and-exporting)).
 - `--trust-project`: needs `--project`. Trust that project for this run only
   ([Project trust](headless-and-commands.md#project-trust)).
 - `--safe-mode`: needs `--project`. Open that project without running any of its code, so without trust
@@ -1381,7 +1548,7 @@ at the first failure unless `--keep-going`. `editor.quit` ends the run after its
 becomes the process exit code (its default 0 still reports 1 when an earlier request failed under `--keep-going`). The
 warning logged for a failed request names its 1-based position and its `id`. Exit codes of `conjure_editor`: 0 every
 request ok, 1 a request failed (the NDJSON names the index), 2 the project or engine failed to start
-(`editor::EXIT_STARTUP_FAILURE`: project.json missing or invalid, a project nobody answered for and neither
+(`editor::EXIT_STARTUP_FAILURE`: project file missing or invalid, a project nobody answered for and neither
 `--trust-project` nor `--safe-mode`, a device or subsystem that did not start, a busy explicit `--ai-port`, or a
 `project.open` in the
 file whose restart failed for the new and the previous project) or the responses could not be written (the run stops

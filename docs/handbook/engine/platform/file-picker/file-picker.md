@@ -28,7 +28,7 @@ class CONJURE_API file_picker final
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> file_picker(
-    <a href="../window/window.html">window</a> &amp;owner);</code></td><td>Finds the system&#x27;s picker for <code>owner</code> (on Linux, zenity or kdialog on PATH).</td></tr>
+    <a href="../window/window.html">window</a> &amp;owner);</code></td><td>Finds the system&#x27;s picker for <code>owner</code> (on Linux, zenity or kdialog on <code>PATH</code>).</td></tr>
 </tbody>
 </table>
 

@@ -45,6 +45,12 @@ handlers. `builtin_commands` registers the operations supplied with the editor.
 operations that `undo_stack` records; transactions and coalescing combine related edits into useful undo steps.
 The same command model serves the graphical interface and remote or headless clients.
 
+Commands that change asset files are undone as well. Before such an undo step writes, it compares the files with what
+the command left, so an edit made outside the editor stays ([Undo and changes made
+outside](editor/guides/ai-protocol.md#undo-and-changes-made-outside)). Moving and deleting assets can also be tried
+first: with `dryRun` the command answers what it would change, and changes nothing
+([Moving, renaming, and duplicating](editor/guides/ai-protocol.md#moving-and-duplicating)).
+
 See [Editor Architecture](editor.md) for dispatch, failure handling, transactions, coalescing, and play-mode undo.
 <!-- doc-content:breakdown:end -->
 

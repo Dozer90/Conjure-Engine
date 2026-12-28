@@ -87,7 +87,7 @@ describe the anatomy and the CMake helpers. An engine module never loads at run 
 
 > [!NOTE]
 > The consumers (ecs, assets and scripting in `engine/src/engine/module_consumers/`, the editor
-> `editor_module_consumer`) and the engine wiring are implemented. The wiring is the `project.json` `"modules"`
+> `editor_module_consumer`) and the engine wiring are implemented. The wiring is the project file's `"modules"`
 > block (`engine/src/engine/project.cpp`), discovery in `engine/src/engine/subsystems/modules_subsystem.cpp`, and
 > the `module.list`/`discover`/`load`/`unload`/`reload`/`build` commands in
 > `engine/src/editor/core/commands/commands_modules.cpp`. The editor Modules panel and the

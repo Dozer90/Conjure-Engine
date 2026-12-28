@@ -14,22 +14,18 @@ kind: module
 | Source Folder Path | `engine/src/bindings` |
 
 <!-- doc-content:purpose:start -->
-`conjure::bindings` (target `conjure_bindings`, alias `conjure::bindings`) is the module that fills the
-132 bindings-owned entries of the native scripting table (the groups `transform`, the hierarchy half of
-`entity`, `scene`, `prefab`, `physics`, `audio`, `input`, `asset`, `diagnostics`, `modules`, `camera`, `render`,
-`rendering`, `time` and `ui`, after the bindings marker line of `native_api.inl`), wraps every slot in a counting thunk
-outside Distribution, routes structural requests made inside a DOD query scope into the runtime's command buffer 
-and ships the C# facades and `[NativeComponent]` mirrors of `managed/Conjure.Managed`. This chapter is for
-people adding an entry, a facade or a mirror.
+`conjure::bindings` (target `conjure_bindings`) fills the native scripting table after the bindings
+marker in `native_api.inl`. Outside Distribution, it also wraps the entries to count calls.
+`BINDINGS_ENTRY_COUNT` gives the number of functions the module supplies. `BINDINGS_GROUP_COUNT` counts
+their groups, including `save`, `application`, and `window`. The `entity` group spans the marker.
+Basic entity operations belong to scripting, while the bindings provide hierarchy operations.
 
-Native API version 7 removes three unused entries. `Transform.SetParent` still uses
-`transform_set_parent_ex`, and `asset_ref_get` still supplies asset state and type. An existing export keeps
-working with the runtime and assemblies it shipped with. When upgrading, export again with a matching runtime,
-`Conjure.Managed.dll` and `Conjure.Ui.dll`. Mixing version 6 and version 7 tables fails the scripting handshake
-with `ABI_MISMATCH` before a script runs. Rebuild game scripts too. `Diagnostics.CallCount` takes a
-`NativeFunction` index, and an old script can pass the index of a different function. Replace
-`TransformSetParent` with `TransformSetParentEx` and either `AssetStateOf` or `AssetTypeOf` with
-`AssetRefGet` when inspecting the calls that scripts make.
+The native API is at version 9. The runtime and managed assemblies must agree on table size, version,
+and layout hash. A mismatch fails the handshake with `ABI_MISMATCH` before scripts run.
+When upgrading, rebuild the game scripts and export again with the matching runtime, `Conjure.Managed.dll`,
+and `Conjure.Ui.dll`. `Diagnostics.CallCount` takes a `NativeFunction` index, so an old script binary can
+ask for the wrong function. To count parenting calls, pass `TransformSetParentEx`. To count reads of an
+asset's state or type, pass `AssetRefGet`.
 
 See `engine/src/bindings/README.md` for additional implementation notes.
 <!-- doc-content:purpose:end -->

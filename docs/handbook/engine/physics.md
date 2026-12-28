@@ -15,11 +15,11 @@ kind: module
 
 <!-- doc-content:purpose:start -->
 `conjure::physics` (target `conjure_physics`, alias `conjure::physics`) is the module that runs Jolt
-Physics 5.3 behind `physics_world`: ECS components for bodies, colliders, materials and a character controller,
-a fixed-step push / step / pull / contact pipeline, layer-filtered queries, cooked collision meshes with a glTF /
-OBJ importer and a debug draw sink. This chapter is for people changing the module or wiring it into the engine:
-how Jolt is contained, how bodies follow components, change detection, the job adapter, contacts, threading
-and tests.
+Physics 5.3 behind `physics_world`: ECS components for bodies, colliders, materials, joints, moving platforms, and a
+character controller, a fixed-step push / step / pull / contact pipeline, layer-filtered queries, cooked collision
+meshes with a glTF / OBJ importer, and a debug draw sink. This chapter is for people changing the module or wiring it
+into the engine: how Jolt is contained, how bodies follow components, change detection, the job adapter, contacts,
+threading, and tests.
 
 See `engine/src/physics/README.md` for additional implementation notes.
 <!-- doc-content:purpose:end -->
@@ -74,10 +74,10 @@ header.
 
 | Header | Main types | C++ guide |
 |---|---|---|
-| `components.h`, `character_controller.h` | `rigid_body`, the five colliders, `physics_material`, `character_controller`, the enumerations | [Bodies, colliders and characters](physics/guides/bodies-and-colliders.md) |
+| `components.h`, `character_controller.h` | `rigid_body`, the five colliders, `physics_material`, `joint`, `moving_platform`, `character_controller`, the enumerations | [Bodies, colliders and characters](physics/guides/bodies-and-colliders.md) |
 | `physics_layers.h` | `physics_layer_mask`, `physics_layer_table` | same |
 | `collision_mesh_asset.h`, `register.h` | `collision_mesh_asset`; `register_components`, `register_systems`, `register_asset_types` | same |
-| `physics_world.h`, `physics_settings.h` | `physics_world`, `physics_stats`; `physics_settings` | [The physics world and queries](physics/guides/physics-world-and-queries.md) |
+| `physics_world.h`, `physics_settings.h` | `physics_world`, `physics_stats`, `joint_placement`; `physics_settings` | [The physics world and queries](physics/guides/physics-world-and-queries.md) |
 | `queries.h`, `contact_events.h`, `physics_debug_draw.h` | `query_filter`, the hit records, the shape descriptions; `contact_event`; `physics_debug_draw` | same |
 | `physics.h`, `physics_error.h`, `log_category.h` | umbrella, `physics_error` (22 codes), `LOG_PHYSICS` | not user-facing |
 
@@ -88,8 +88,8 @@ Private: `jolt_include.h` (the one place `Jolt.h` is included, with the warning 
 `jolt_conversions.h`, `body_record.h` (the row table), `shape_builder.{h,cpp}` and `shape_cache.{h,cpp}`,
 `contact_collector.{h,cpp}` (the `ContactListener` and `BodyActivationListener`), `collision_mesh_internal.h`,
 `collision_mesh_loader.{h,cpp}`, `collision_mesh_importer.{h,cpp}` (cgltf and OBJ readers, welding),
-`physics_world_internal.h` (`physics_world::state`) and one `physics_world_*.cpp` per concern (bodies,
-characters, sync, contacts, queries, debug) plus `physics_systems.cpp`.
+`physics_world_internal.h` (`physics_world::state`) and one `physics_world_*.cpp` per concern (bodies, parts, joints,
+characters, platforms, sync, contacts, queries, debug) plus `physics_systems.cpp`.
 
 ### Jolt stays inside
 
@@ -103,30 +103,42 @@ queries.
 
 ### Bodies follow components
 
-ADDED / REMOVED observers on the eight physics components and `scene::parent`, plus `observe_destroyed`, keep a
-pending-create list and per-row rebuild flags; the bodies are created, rebuilt and destroyed inside `push_transforms`
-(never from an observer, except that destruction frees the Jolt body at once so the entity is gone from queries). A
-pending entity whose body components go away again is tombstoned (`WITHDRAWN_ROW`); a stale rebuild entry is skipped
-because the row's own `dirty` flags are the truth. Colliders without a `rigid_body` make an implicit static body (adding
-a collider to a resting floor is a `SetShape`, not a new body); an entity whose components cannot make a body (a
-`rigid_body` without colliders, or colliders none of which makes a shape) is parked: the push does nothing for it until
-a body component, a collider field, its motion type or an asset its colliders name changes, so the mistake is logged
-once (`stats().bodiesWithoutShape` counts it with the entities that wait); `rigid_body` + `character_controller` warns
-`CONFLICTING_BODY_COMPONENTS` and the character wins. `interpolated_transform` is added to dynamic and kinematic bodies
-and characters through the deferred command buffer, seeded with the entity's world pose so nothing renders at the origin
-before the first pull; a body that turns out static at creation loses one queued while it was pending, and `detach`
-removes every one physics added. Past its first push an entity carries it only while it has a body or a character:
-scene propagation draws an entity that carries it from it alone, and only a body's pull writes it. So `park`, the
-waiting path for an asset or the body limit (which looks for the component first, so a long wait costs no command) and
-a character that waits for room take it away, and the body's creation adds it back, seeded with the pose of that
-moment. Shapes are gathered from all colliders of the entity (offset,
-rotation, world scale), shared through `shape_cache` by value, and wrapped in a `StaticCompoundShape` when there is more
-than one. A convex or mesh collider whose asset is not loaded keeps a new body pending and an existing one on its
-current shape (`build_shape` reports `pendingAsset` before building or logging anything). Rebuilds run before the
-pending creations, so a rebuild that replaces a body is recreated in the same push; an implicit static body replaced
-later in the push (its static `rigid_body` turned dynamic) gets a second flush. A rebuild that finds nothing left to
-build (the asset of a convex or mesh collider cleared, or only a mesh collider left on a dynamic body) destroys the body
-and parks the entity; only a shape Jolt refused keeps the old one, and only when no other collider of the entity builds.
+ADDED / REMOVED observers on the ten physics components, `scene::parent`, `scene::local_transform`, and the off tags
+`scene::disabled` and `scene::inactive`, plus `observe_destroyed`, keep a pending-create list and per-row rebuild flags;
+the bodies are created, rebuilt, and destroyed inside `push_transforms` (never from an observer, except that destruction
+frees the Jolt body at once so the entity is gone from queries). A pending entity whose body components go away again is
+tombstoned (`WITHDRAWN_ROW`); a stale rebuild entry is skipped because the row's own `dirty` flags are the truth.
+Colliders without a `rigid_body` make an implicit static body (adding a collider to a resting floor is a `SetShape`, not
+a new body), unless an object above them has one (below); an entity whose components cannot make a body (a `rigid_body`
+without colliders of its own or of children, or colliders none of which makes a shape) is parked: the push does nothing
+for it until a body component, a collider field, its motion type or an asset its colliders name changes, so the mistake
+is logged once (`stats().bodiesWithoutShape` counts it with the entities that wait); `rigid_body` +
+`character_controller` warns `CONFLICTING_BODY_COMPONENTS` and the character wins. `interpolated_transform` is added to
+dynamic and kinematic bodies and characters through the deferred command buffer, seeded with the entity's world pose so
+nothing renders at the origin before the first pull; a body that turns out static at creation loses one queued while it
+was pending, and `detach` removes every one physics added. Past its first push an entity carries it only while it has a
+body or a character: scene propagation draws an entity that carries it from it alone, and only a body's pull writes it.
+So `park`, the waiting path for an asset or the body limit (which looks for the component first, so a long wait costs no
+command) and a character that waits for room take it away, and the body's creation adds it back, seeded with the pose of
+that moment. Shapes are gathered from all colliders of the entity (offset, rotation, world scale), shared through
+`shape_cache` by value, and wrapped in a `StaticCompoundShape` when there is more than one. A convex or mesh collider
+whose asset is not loaded keeps a new body pending and an existing one on its current shape (`build_shape` reports
+`pendingAsset` before building or logging anything). Rebuilds run before the pending creations, so a rebuild that
+replaces a body is recreated in the same push; an implicit static body replaced later in the push (its static
+`rigid_body` turned dynamic) gets a second flush. A rebuild that finds nothing left to build (the asset of a convex or
+mesh collider cleared, or only a mesh collider left on a dynamic body) destroys the body and parks the entity; only a
+shape Jolt refused keeps the old one, and only when no other collider of the entity builds.
+
+Solid colliders on a child without a `rigid_body` of its own join the body of the nearest object above it that has one
+([Colliders on child objects](physics/guides/bodies-and-colliders.md#colliders-on-child-objects) has the rules).
+`plan_child_colliders` in `physics_world_parts.cpp` finds that owner and the child's place in its frame, and `assemble`
+builds one `StaticCompoundShape` per owner, with one entry per object; `part_of` turns the entry a query hit back into
+its object. A trigger on a child keeps a sensor of its own, which a collision group keeps apart from the owner.
+
+A `joint` is a Jolt constraint that `push_joints` makes, tunes, or removes at the end of the push, once every body is
+where the step will find it. It waits, with one warning, until its settings are valid and both ends have a solid body.
+The world frame of the first connection is kept, so a new shape or a tuned drive never moves the pivot. The same
+collision group keeps two connected bodies from colliding, until the last joint that asks for it lets go.
 
 A static trigger is the one body whose Jolt motion type is not the row's: Jolt holds it as a kinematic sensor, added
 active and without velocity, in the static object layer, so that it keeps a body that falls asleep inside it and pairs
@@ -266,8 +278,8 @@ reported gets neither event; a pair that touches again before its late `EXIT` wa
 events](physics/guides/physics-world-and-queries.md#contact-events)).
 
 Forces, impulses, velocities, teleports, wake / sleep, gravity and `character_move` are queued
-(`COMMAND_QUEUE_FULL` when `maxQueuedCommands` is reached, core `INVALID_ARGUMENT` for a non-finite value) and
-applied in the next push; a command on a pending entity is kept for one push. Since `queue()`
+(`COMMAND_QUEUE_FULL` when `maxQueuedCommands` is reached, core `INVALID_ARGUMENT` for a non-finite value or a rotation
+of all zeros) and applied in the next push; a command on a pending entity is kept for one push. `queue()`
 also refuses, with `WRONG_BODY_KIND`, a command the entity's kind of body cannot take.
 `command_applies(kind, command_target)` in `physics_world_internal.h` is the one table: the
 call asks it with `target_of_components` (the kind the components describe, which is what the row will be after
@@ -309,6 +321,15 @@ to a rising platform under its feet hops. A grounded character on ground that si
 the rule's jump test, so `STICK_TO_FLOOR`, not the rule, takes it down. The render scale is `row.lastScale`, refreshed by the push from
 the entity's world scale; the capsule is never scaled, so a scale change needs no rebuild.
 
+Two fields of the component change this: without `rideMovingGround` the step carries nothing and takes the ground's
+vertical speed as zero, and `whenLeavingAPlatform` decides what a jump or a step off the edge keeps ([Leaving a
+platform](physics/guides/bodies-and-colliders.md#leaving-a-platform)). `step_characters` reads both in every step.
+
+`moving_platform` gives the loads of a body or a character each change of its velocity ([Moving
+platforms](physics/guides/bodies-and-colliders.md#moving-platforms)). The code is in `physics_world_platforms.cpp`:
+`gather_riders` finds the loads before the characters move, `carry_riders` gives each its impulse after them and before
+the Jolt update, and a dynamic platform takes the opposite impulse. No pose of a load is ever written.
+
 ### Collision meshes
 
 Payload `{u32 vertexCount; u32 indexCount; u32 reserved[2]; f32 positions[][3]; (16-aligned) u32 indices[]}`;
@@ -318,14 +339,20 @@ this importer when its `.meta` names it. It reads glTF / GLB (cgltf with the eng
 VFS hooks) baking node transforms, and OBJ (quads, relative indices), welds vertices (`weld_distance`, default 1e-4 m) and emits one
 primary asset; the same bytes import byte-identically. glTF input is validated before it is read
 (`cgltf_validate`, external buffers against their declared length, per-primitive triangle counts) and mirrored
-nodes keep their winding (importer version 2). `on_asset_reloaded` marks every body using the asset for a
-rebuild.
+nodes keep their winding (importer version 2). A render model can carry collision meshes too: the engine's
+`renderer_subsystem.cpp` hands the renderer's glTF importer a cooker that makes this asset from each mesh. When Jolt
+would drop triangles that are too small, `prepare_triangles` builds the shape larger and scales it back.
+`on_asset_reloaded` marks the bodies using the asset for a rebuild; given the published version, it leaves out those
+that already use it.
 
 ### Settings and build options
 
-`physics_settings::from_json` reads the snake_case keys of `project.json` `physics` and the layer table from
+`physics_settings::from_json` reads the snake_case keys of the project file's `physics` and the layer table from
 `extensions.physics_layers`; invalid settings are logged and replaced by validated defaults at construction.
-`penetrationSlop` (default 0.005 m) keeps resting bodies closer to the surface: Jolt's 0.02 m leaves a resting box 1.5 cm deep.
+`set_gravity` changes the gravity, and the other settings hold for the life of the world; `replace_layers` swaps the
+layer table between two sessions, and makes the bodies again when the new table differs in which slots are in use or
+collide. `penetrationSlop` (default 0.005 m) keeps resting bodies closer to the surface: Jolt's 0.02 m leaves a resting
+box 1.5 cm deep.
 
 Jolt's feature defines travel PUBLIC on the `Jolt` target from `third_party/CMakeLists.txt`: Development gets
 `JPH_DEBUG_RENDERER` and `JPH_ENABLE_ASSERTS` (Jolt's own generator expressions cover Debug and Release only),
@@ -342,11 +369,7 @@ Distribution neither; `Jolt/Core/Core.h` checks them at `RegisterTypes` through 
   written: `test_jolt_job_system.cpp` drives the adapter on its own with a smaller graph of dependent jobs through a
   barrier with 0 and 4 workers, and covers the pool's growth, Jolt's job limit, the order of queued jobs that wrap the
   ring and the concurrency limit. The physics test target links Jolt, so the test can be written.
-- `tests/benchmarks/bench_physics.cpp` (`physics.step_10k_active`, `physics.step_10k_sleeping`,
-  `physics.step_10k_sleeping_1k_triggers`, `physics.sync_10k`, `physics.step_2k_settling`) and
-  `bench_full_frame_10k.cpp` (`engine.full_frame_10k_physics`) hold the physics scenarios; the raycast batch
-  scenario is not written yet, and the `[bench]` / `[slow]` cases in `tests/physics` cover the
-  allocation-free behaviour.
+- The raycast batch scenario is missing from the [benchmarks](#testing).
 - The pull writes `local_transform` of bodies directly; a "physics wrote this" flag on `scene::transform_state`
   would let the transform pass skip redundant dirtying.
 - `physics_world::step - 600 empty steps allocate nothing` has been seen to fail once under heavy parallel load
@@ -383,16 +406,28 @@ contact budget and Jolt's maximum concurrency do not change with them. Change th
 <!-- doc-content:testing:start -->
 `tests/physics/` (`conjure_physics_tests`, headless; it links Jolt for the cases that drive the job adapter and the
 contact collector directly): one `test_<header>.cpp` per public header plus topic files (`test_layers`,
-`test_rigid_body`, `test_colliders`, `test_fixed_step`, `test_component_sync`, `test_resting_bodies`,
-`test_jolt_job_system`, `test_physics_stack`, `test_determinism`). `physics_test_fixture.h` builds a registry, world and
-attached physics world with small budgets and runs push / step / pull / collect; `for_each_job_mode` runs a body with 0
-and 4 workers. Spawn helpers and `trigger_tally` live in the fixture; a helper two test files need goes there, never
-into both. The free-fall and `collisionSteps` tests compare against Jolt's semi-implicit Euler closed form; the stack
-test allows 2 cm at the top (Jolt's solver residual); the GLB and OBJ fixtures of `test_collision_mesh_asset.cpp` are
-generated in memory. `test_physics_world.cpp` holds the command tables of : every command is sent to a body of every
-kind, once existing (queued or `WRONG_BODY_KIND`) and once pending (accepted, the inapplicable ones dropped and
-counted), `character_move` included with its own code (`NOT_A_CHARACTER`); a new command or kind extends its `command`
-list and `spawn_each_kind`.
+`test_rigid_body`, `test_colliders`, `test_child_colliders`, `test_joints`, `test_moving_platform`,
+`test_platform_baseline`, `test_object_activity`, `test_switched_off`, `test_fixed_step`, `test_component_sync`,
+`test_resting_bodies`, `test_jolt_job_system`, `test_physics_stack`, `test_determinism`).
+`physics_test_fixture.h` builds a registry, world, and attached physics world with small budgets and runs push / step /
+pull / collect; `for_each_job_mode` runs a body with 0 and 4 workers. Spawn helpers and `trigger_tally` live in the
+fixture; a helper two test files need goes there, never into both. The free-fall and `collisionSteps` tests compare
+against Jolt's semi-implicit Euler closed form; the stack test allows 2 cm at the top (Jolt's solver residual); the GLB
+and OBJ fixtures of `test_collision_mesh_asset.cpp` are generated in memory. `test_physics_world.cpp` holds the command
+tables: every command is sent to a body of every kind, once existing (queued or `WRONG_BODY_KIND`) and once pending
+(accepted, the inapplicable ones dropped and counted), `character_move` included with its own code (`NOT_A_CHARACTER`);
+a new command or kind extends its `command` list and `spawn_each_kind`.
+
+`tests/benchmarks/bench_physics.cpp` holds the timed scenes, and `bench_full_frame_10k.cpp` a whole frame with physics
+(`engine.full_frame_10k_physics`):
+
+| Rows | What they time |
+|---|---|
+| `physics.step_10k_active`, `_sleeping`, `_sleeping_1k_triggers`, `_calm_stacks`, `_sleep_together`, `physics.step_2k_settling` | The whole step of a large field |
+| `physics.step_1k_free_awake`, `_hinges_awake`, `_free_sleeping`, `_hinges_sleeping` | 1,000 boxes with and without a hinge each |
+| `physics.step_1k_platform_riders`, `_plain_platform_riders` | 1,000 loads on 100 decks that turn back in every step, with and without `moving_platform` |
+| `physics.push_1k_children_resting`, `_moving` | The push alone, for 1,000 bodies with four child colliders each, at rest and moving |
+| `physics.sync_10k` | The pull and the contact events of 10,000 awake boxes |
 
 ```
 python tools/build.py --build-dir build/mod_physics --target conjure_physics_tests --test -R physics

@@ -160,12 +160,13 @@ appends a secondary one searched after the primary.
 ## The cooker
 
 `asset_cooker` (`conjure/assets/asset_cooker.h`) produces the export pack from the database and the cache.
-`cook(settings)` scans, computes the closure (the `roots`, plus `alwaysInclude`, plus every `engine://` asset whose
-type is not flagged `COOK_WHEN_REFERENCED`; or every record when `includeAll` is set, with the same exception),
-imports whatever is stale (recomputing the closure after each round, since an import can change a source's
-dependencies; each source is imported at most once per cook), asks `extendRoots` for more roots, drops types flagged
-`EXCLUDE_FROM_PACK`, re-verifies every blob, runs each member's export inspector and writes `content.cpak` (and
-`manifest.json` unless `writeManifest` is false) into `outputDirectory`.
+`cook(settings)` scans, computes the closure (the `roots`, plus `alwaysInclude`, plus the `engine://` assets, plus every
+record under `rootPrefixes`; or every record when `includeAll` is set; types flagged `COOK_WHEN_REFERENCED` and the
+starting shapes and skies are [cooked only when reached](#cooked-only-when-reached)), imports whatever is stale
+(recomputing the closure after each round, since an import can change a source's dependencies; each source is imported
+at most once per cook), asks `extendRoots` for more roots, drops types flagged `EXCLUDE_FROM_PACK`, re-verifies every
+blob, runs each member's export inspector and writes `content.cpak` (and `manifest.json` unless `writeManifest` is
+false) into `outputDirectory`.
 
 It is **all or nothing**. If any member of the final closure fails, or an export inspector refuses one, the call fails
 with `IMPORT_FAILED`, nothing is written and `last_report().failures` lists every failing asset with its path and
@@ -195,8 +196,8 @@ record.
 | `platform` | informational; the database's cache platform is what gets cooked |
 | `roots` / `alwaysInclude` | the assets to ship and the assets to ship even if nothing references them |
 | `extendRoots` | a `cook_extend_roots` callback that adds roots from the closure reached so far; empty, the closure of the roots is the cook ([Adding roots from the closure](#adding-roots-from-the-closure)) |
-| `rootPrefixes` / `skipPrefixes` | asset path prefixes: every record under a root prefix ships, and none under a skip prefix does unless something names or needs it. The export skips `modules://` and adds `modules://<name>/` for each module it ships |
-| `includeAll` | ship every record instead of a closure; `NO_IMPORTER` and `MISSING_SOURCE` records are skipped with a warning (`'<path>' skipped: record is NO_IMPORTER`); one that `roots` or `alwaysInclude` names or a shipped asset depends on still fails the cook. A record of a `COOK_WHEN_REFERENCED` type ships only when reached or named here too |
+| `rootPrefixes` / `skipPrefixes` | asset path prefixes: every record under a root prefix ships, and none under a skip prefix does unless something names or needs it. Under a root prefix, a `NO_IMPORTER` or `MISSING_SOURCE` record, a file without a `.meta` that no importer reads, and a record of a `COOK_WHEN_REFERENCED` type that nothing reaches are left out with a warning. The export skips `modules://` and adds `modules://<name>/` for each module it ships |
+| `includeAll` | ship every record instead of a closure; `NO_IMPORTER` and `MISSING_SOURCE` records are skipped with a warning (`'<path>' skipped: record is NO_IMPORTER`); one that `roots` or `alwaysInclude` names or a shipped asset depends on still fails the cook. A record of a `COOK_WHEN_REFERENCED` type ships only when reached or named here too, and so do the starting shapes and skies |
 | `writeManifest` | also write `manifest.json` (default true) |
 
 | `cook_report` | Meaning |
@@ -217,23 +218,27 @@ record.
 ### Cooked only when reached
 
 Every `engine://` record is normally a root of a cook, because engine content is small and a game may name it from
-anywhere. A type registered with `asset_type_flags::COOK_WHEN_REFERENCED` (`conjure/assets/asset_types.h`) is the
-exception: its records ship only when the closure of the roots reaches them, or when `roots` or `alwaysInclude` name
-them. `includeAll` skips them the same way. The font and UI types use the flag, so the engine font, or a project font
-that nothing uses, never ships. A type sets it with the rest of its flags
-([Registering](database-and-import.md#registering)).
+anywhere. There are two exceptions, and `includeAll` skips both the same way:
 
-A record's type is known only once it has been imported, so the cook first imports the stale candidates (the engine
-records, or every record under `includeAll`) whose status can cook. That is the same set an older cook imported
-anyway, with every one of them a root.
+- **A type registered with `asset_type_flags::COOK_WHEN_REFERENCED`** (`conjure/assets/asset_types.h`): its records ship
+  only when the closure of the roots reaches them, or when `roots` or `alwaysInclude` name them. The font and UI types
+  use the flag, so the engine font, or a project font that nothing uses, never ships. A type sets it with the rest of
+  its flags ([Registering](database-and-import.md#registering)).
+- **The starting library**, everything below `engine://shapes/` and `engine://skies/`: every project can use these
+  shapes and skies, and a game ships only those its content reaches, those the settings name, and those under a root
+  prefix. An empty game holds none.
+
+A record's type is known only once it has been imported, so the cook first imports the stale candidates whose status can
+cook. The candidates are the engine records outside the starting library and the records under `rootPrefixes`, or with
+`includeAll` every record that is neither named nor left out.
 
 | A candidate... | Result |
 |---|---|
 | of a flagged type that the closure reaches, or that `roots` or `alwaysInclude` names | cooked like any member |
-| of a flagged type that nothing reaches | left out without a word |
+| of a flagged type that nothing reaches | left out without a word, or under a root prefix with a `warnings` entry and a WARN: `'<path>' not cooked: its type ships only when something references it` |
 | whose import fails, and that the final closure reaches | a cook failure with the importer's message |
 | whose import fails, and that nothing reaches (its type is flagged, known from an earlier import) | left out; a `warnings` entry and a WARN: `'<path>' not cooked: nothing reaches it and its import failed: <message>` |
-| that cannot cook (`NO_IMPORTER`, `MISSING_SOURCE`, ...) | not imported, so its type stays unknown: it stays a root and fails the cook with the message for its status ([The cooker](#the-cooker)) |
+| that cannot cook (`META_INVALID`, `DUPLICATE_UUID`, ..., and without `includeAll` also a `NO_IMPORTER` or `MISSING_SOURCE` record of the engine's content) | not imported, so its type stays unknown: it stays a root and fails the cook with the message for its status ([The cooker](#the-cooker)) |
 
 ### Adding roots from the closure
 

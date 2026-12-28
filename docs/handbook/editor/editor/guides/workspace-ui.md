@@ -6,7 +6,7 @@
 |---|---|
 | Name | The workspace UI |
 | Module | Editor |
-| `#include` | `conjure/editor/ui/editor_icon.h`, `conjure/editor/ui/editor_layer.h`, `conjure/editor/ui/editor_panel.h`, `conjure/editor/ui/editor_workspace.h`, `conjure/editor/ui/gizmo_controller.h`, `conjure/editor/ui/hierarchy_cache.h`, `conjure/editor/ui/imgui_frame_scope.h`, `conjure/editor/ui/panels/*.h`, `conjure/editor/ui/panels/ai_session_panel.h`, `conjure/editor/ui/panels/asset_browser_panel.h`, `conjure/editor/ui/panels/console_panel.h`, `conjure/editor/ui/panels/export_dialog.h`, `conjure/editor/ui/panels/game_panel.h`, `conjure/editor/ui/panels/hierarchy_panel.h`, `conjure/editor/ui/panels/history_panel.h`, `conjure/editor/ui/panels/inspector_panel.h`, `conjure/editor/ui/panels/persist_panel.h`, `conjure/editor/ui/panels/profiler_panel.h`, `conjure/editor/ui/panels/project_settings_panel.h`, `conjure/editor/ui/panels/theme_editor_panel.h`, `conjure/editor/ui/panels/toolbar_panel.h`, `conjure/editor/ui/panels/viewport_panel.h`, `conjure/editor/ui/panels/widget_gallery_panel.h`, `conjure/editor/ui/property_drawer.h`, `conjure/editor/ui/start_screen.h`, `conjure/editor/ui/status_bar.h` |
+| `#include` | `conjure/editor/ui/editor_icon.h`, `conjure/editor/ui/editor_layer.h`, `conjure/editor/ui/editor_panel.h`, `conjure/editor/ui/editor_workspace.h`, `conjure/editor/ui/gizmo_controller.h`, `conjure/editor/ui/hierarchy_cache.h`, `conjure/editor/ui/imgui_frame_scope.h`, `conjure/editor/ui/panels/*.h`, `conjure/editor/ui/panels/ai_session_panel.h`, `conjure/editor/ui/panels/asset_browser_panel.h`, `conjure/editor/ui/panels/asset_properties_panel.h`, `conjure/editor/ui/panels/console_panel.h`, `conjure/editor/ui/panels/export_dialog.h`, `conjure/editor/ui/panels/game_panel.h`, `conjure/editor/ui/panels/hierarchy_panel.h`, `conjure/editor/ui/panels/history_panel.h`, `conjure/editor/ui/panels/inspector_panel.h`, `conjure/editor/ui/panels/persist_panel.h`, `conjure/editor/ui/panels/profiler_panel.h`, `conjure/editor/ui/panels/project_settings_panel.h`, `conjure/editor/ui/panels/theme_editor_panel.h`, `conjure/editor/ui/panels/toolbar_panel.h`, `conjure/editor/ui/panels/viewport_panel.h`, `conjure/editor/ui/panels/widget_gallery_panel.h`, `conjure/editor/ui/prompt.h`, `conjure/editor/ui/property_drawer.h`, `conjure/editor/ui/start_screen.h`, `conjure/editor/ui/status_bar.h` |
 | Overview | [User Interface](../../user-interface.md) |
 
 <!-- doc-content:purpose:start -->
@@ -37,10 +37,11 @@ Usage and complete examples are described in the reference sections below.
 | Add a panel from a module | a `kit_panel_desc` record that draws with the kit ([The widget kit](widget-kit.md)); the workspace lists it in the Window menu |
 | Add a panel from C++ (the editor itself) | derive from `editor_panel`, register a `panel_descriptor` in the `panel_registry` |
 | Put the panels back where they started | Window > Reset layout, the toolbar's Layout menu, `editor_workspace::request_layout_reset()`, or `editor.layout.reset` over the protocol |
+| Ask a question or tell something once | `editor_workspace::show(prompt)` ([Prompts](#prompts)) |
 | Open or create a project from the UI | the start screen, or File > Open project..., New project... and Recent projects (`request_open_project`, `request_create_project`) |
 | Draw a field kind differently | `property_drawer_registry::set(field_kind, drawer)` |
 | Keep a value tuned during play | its pin in the Inspector, or Alt+click its row; the Persist panel lists the pins ([Persist in the workspace](#persist-in-the-workspace)) |
-| Change the editor's look | Edit > Preferences > Themes... ([Themes](themes.md)) |
+| Change the editor's look | Edit > Preferences... > Themes > Edit Themes... ([Themes](themes.md)) |
 | Draw panels in a test without the engine's ImGui layer | `imgui_frame_scope` around `begin_frame()`... `end_frame()` on the null device |
 <!-- doc-content:at_a_glance:end -->
 
@@ -75,28 +76,28 @@ follow the module: whenever a module loads, unloads or reloads, `sync_module_pan
 descriptor and instance and makes them again from the loaded modules, so no panel draws through an unloaded
 binary. A module panel keeps its open state for the module's next load and for the layout file.
 
-Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5 and Shift+F1 are handled by `editor_workspace::draw`, so they work whichever
-panels are open. F5 plays the scene, pauses a playing game and resumes a paused one, as the toolbar's Play/Pause does;
-Shift+F5 stops; Shift+F1 takes the mouse back from a game that holds it. While a game holds the mouse, F5 is the game's.
-Ctrl+Z and Ctrl+Y do nothing while play freezes the undo stack. The shortcuts wait while one of the workspace's
-dialogs is up, Save scene as included, and while the trust question is up: nothing changes the scene, saves it or
-starts play behind a question that has not been answered.
+Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+D, F, F5, Shift+F5, and Shift+F1 are handled by `editor_workspace::draw`, so they work
+whichever panels are open. F5 plays the scene, pauses a playing game, and resumes a paused one, as the toolbar's
+Play/Pause does; Shift+F5 stops; Shift+F1 takes the mouse back from a game that holds it. While a game holds the mouse,
+F5 is the game's. Ctrl+Z and Ctrl+Y do nothing while play freezes the undo stack. Ctrl+D (duplicate) and F (focus) also
+wait while text is typed and while the Game panel gives the keyboard to the game. All of them but Shift+F1 wait while
+one of the workspace's dialogs is up, Save scene as included, and while the trust question is up: nothing changes the
+scene, saves it, or starts play behind a question that has not been answered.
 
-File > Save scene and Ctrl+S call `request_save_scene(context)`: `scene.save` when the scene has a path, otherwise
-the Save scene as dialog, because a scene made with New scene has none yet. File > Save scene as... opens that
-dialog directly (`request_save_scene_as`); its path is relative to `assets://` and `.scene.json` is added, and its
-Save button calls `save_scene_as(context, path)`, which sends `scene.save_as` and keeps the error text on failure
-(`save_as_pending()`, `save_as_path()`, `save_as_error()`). While playing or paused both menu items are disabled
-and both requests do nothing: `scene.save` and `scene.save_as` are editing-state commands, because the scene then
-holds the play session's state, which Stop discards.
+File > Save scene and Ctrl+S call `request_save_scene(context)`: `scene.save` when the scene has a path, otherwise the
+Save scene as dialog, because a scene made with New scene has none yet. File > Save scene as... opens that dialog
+directly (`request_save_scene_as`); it takes a name and a folder below `assets://` and adds `.scene.json`, and its Save
+button calls `save_scene_as(context, path)`, which sends `scene.save_as` and keeps the error text on failure
+(`save_as_pending()`, `save_as_path()`, `save_as_error()`). While playing or paused both menu items are disabled and
+both requests do nothing: `scene.save` and `scene.save_as` are editing-state commands, because the scene then holds the
+play session's state, which Stop discards.
 
-The workspace also asks the one question the editor has about a project, in a dialog titled "Trust this project?".
-It asks "Do you trust the authors of this project?", shows the folder an answer records, says that opening a
-project runs its scripts and native modules with your rights, and says whether the answer is remembered or holds
-until the editor exits. The dialog is up while `editor_context::trust_prompt()` names a project: when the editor was
-started with `--project` on a project nobody answered for, or when a `project.open` for such a project was refused
-([Project trust](headless-and-commands.md#project-trust)). It is drawn over the start screen or the panels, and over
-any other dialog, which closes, so it is answered first.
+The workspace also asks whether to trust a project before it opens it. The dialog names the project's folder and says
+that the project can run any code on the computer. It is up while `editor_context::trust_prompt()` names a project: when
+the editor was started with `--project` on a project nobody answered for, or when a `project.open` for such a project
+was refused ([Project trust](headless-and-commands.md#project-trust)). It is drawn over the start screen or the panels,
+and another dialog closes for it. Only the question of an action that is held, such as Quit, and Save scene as are
+answered first.
 
 - *Open in Safe Mode*, the main button, calls `answer_trust_prompt_in_safe_mode(context)`: the project opens without
   running its code, and nothing is recorded ([Safe Mode](headless-and-commands.md#safe-mode)).
@@ -114,28 +115,49 @@ Reload* calls `trust_and_reload(context)`: after the question about unsaved chan
 again with its code. Cancelling that question leaves the project untrusted and in Safe Mode. Play, F5, Export, Compile
 Scripts, and Attach Script are disabled until then, and a script in the Inspector says "Safe Mode" under its name.
 
+A project from an earlier editor has a `project.json` instead of a `<name>.cnjr` file. The window asks before it renames
+that file (`editor_context::rename_prompt()`), then asks for trust if nobody answered for the project yet, and opens it.
+Only the window can rename it: `project.open` answers with what to do instead.
+
+<a id="prompts"></a>
+### Prompts
+
+The questions and messages of the window are `ui::prompt` objects (`conjure/editor/ui/prompt.h`): a title, lines,
+fields, and buttons.
+
+- `editor_workspace::show(prompt)` asks once. Prompts come one after another, and each waits until no other popup is
+  open.
+- A question whose content changes while it is up is built anew every frame: open its popup with `kit::open_popup(key)`
+  and call `draw(key)`.
+- A prompt takes four buttons at most.
+- `string_builder` makes a line. `append_asset_ref(path)` puts an asset into it by its icon and name; a click on it
+  shows the file in the Assets panel.
+- `button_look` says what Enter may press: the `PRIMARY` button. A `DESTRUCTIVE` one takes a click, and Escape presses
+  the last `PLAIN` one or, without one, the primary button.
+- `ui::prompts` has the ones several places ask, such as `delete_prompt` and `message_prompt`.
+
 ## The default layout and the menus
 
 A project opened for the first time gets this layout, built with ImGui's DockBuilder:
 
 ```text
-menu bar    File  Edit  Assets  Entity  Play  Window  Help   project / scene ●
+menu bar    File  Edit  Assets  Entity  Play  Window  Help
 toolbar     Select Move Rotate Scale  space  Snap|step   Play/Pause Stop Step    Layout
 +---------------+----------------------------------+-------------------------------+
 | Hierarchy     | Scene | Game                     | Inspector                     |
 | 262 px wide   | the central node                 | 340 px wide                   |
 +---------------+----------------------------------+-------------------------------+
-| Assets | Persist | Profiler | History            | Console | AI session          |
+| Assets | Persist | Profiler | History            | Console | AI Session          |
 | 236 px tall; the two halves share the width 1.45 to 1                           |
 +----------------------------------------------------------------------------------+
 status bar  ● AI port, clients                                      build, GPU  fps
 ```
 
 - The first tab of each region is in front: Scene, Hierarchy, Inspector, Assets and Console.
-- History, Profiler and AI session are closed by default and open in their region. Export, Themes and Widget
-  gallery belong to no region and open floating, as do module panels.
-- Project Settings is a window of its own (`kit::panel_shell::set_window`): it is never docked, opens in the middle, and
-  Escape closes it.
+- Properties (beside the Inspector), History, Profiler, and AI Session are closed by default and open in their region.
+  Export, Themes, and Widget gallery belong to no region and open floating, as do module panels.
+- Project Settings and Preferences are windows of their own (`kit::panel_shell::set_window`): they are never docked,
+  open in the middle, and Escape closes them. Preferences is not in the Window menu: Edit > Preferences... opens it.
 - The sizes (`DEFAULT_LEFT_WIDTH`, `DEFAULT_RIGHT_WIDTH`, `DEFAULT_BOTTOM_HEIGHT`, `DEFAULT_BOTTOM_LEFT_SHARE`) are for
   100 % UI scale and grow with the kit's scale. In a small window a column never takes more than 40 % of the width,
   and the bottom row never more than 60 % of the height.
@@ -145,33 +167,38 @@ status bar  ● AI port, clients                                      build, GPU
 Every panel window is identified by its registry name (`"{title}###{name}"` without the dock chrome), so a saved
 layout survives a title change and two panels with the same title stay two windows; `dockspace_id()` is the
 dockspace's ImGui id. Tabs have no close button: a right click on a tab opens its menu, with Close, Close others,
-Undock and Reset layout, and the Window menu shows and hides panels too.
+Undock, and Reset layout, and on the Game panel's tab Show on Play as well. The Window menu shows and hides panels too.
 
 The layout lives in the project, in `.conjure/editor_layout.ini` (`LAYOUT_FILE`,
-`"project://.conjure/editor_layout.ini"`), read and written through the project's file system, never by ImGui
-itself. It holds ImGui's window and dock state and a section of the workspace's own, `[ConjurePanels][Open]`, with
-one `name=0|1` line per panel, since ImGui's state does not say whether a window is open. The layer loads it when it
-attaches (`load_layout(context)`). It is written atomically (`save_layout(context)`) when ImGui reports a change,
-when the default is built and when the layer detaches, and only when its text changed. A missing file, or one
-without the dockspace's dock state, gets the default layout; a file that cannot be read or written is one WARN,
-never a failure.
+`"project://.conjure/editor_layout.ini"`), read and written through the project's file system, never by ImGui itself. It
+holds ImGui's window and dock state and a section of the workspace's own, `[ConjurePanels][Open]`, with one `name=0|1`
+line per panel, since ImGui's state does not say whether a window is open. `[ConjurePanels][Preset]` names the saved
+layout in use, if any. The layer loads it when it attaches (`load_layout(context)`). It is written atomically
+(`save_layout(context)`) when ImGui reports a change, when the default is built, and when the layer detaches, and only
+when its text changed. A missing file, or one without the dockspace's dock state, gets the default layout; a file that
+cannot be read or written is one WARN, never a failure.
 
 Window > Reset layout, the toolbar's Layout menu, `request_layout_reset()` and `editor.layout.reset` rebuild the
 default at the start of the next draw, before the dockspace is submitted: the default panels open, the others hide,
 and the result is saved. Without a project there is no layout: the start screen is shown instead.
 
+The toolbar's Layout menu also saves the current arrangement under a name and brings a saved one back. These layouts
+belong to the person, not to a project: `layouts.json` in the user configuration folder holds them, so every project
+offers the same list. A file the editor cannot read is left as it is, and nothing can be saved until it is fixed and a
+project is opened again.
+
 | Menu | Items |
 |---|---|
-| File | New project..., Open project..., Recent projects (the user's recent list, each with its folder), New scene, Open scene... (the scenes `project.list_scenes` finds), Save scene (Ctrl+S), Save scene as..., Save project, Export..., Quit |
-| Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Create entity, Delete selection (Del, which means entities only while the Hierarchy has keyboard focus; in the Assets panel it deletes the selected file), Preferences > Themes... (opens the Themes panel, [Themes](themes.md)), Preferences > Code ligatures (`editor.preferences.set {codeLigatures}`, saved at once, [Fonts and code ligatures](fonts.md#code-ligatures)), Preferences > Box selection with Intersect, Origin and Encompass (`editor.preferences.set {boxSelection}`, saved at once, [below](#selecting-with-a-box)), Preferences > Undo history... (`editor.preferences.set {undoSteps, undoSizeMib}`), Preferences > Warn before changes that can't be undone (`editor.preferences.set {warnUnrecorded}`) |
-| Assets | Create, with Folder... (`asset.create_folder`), Material... (`asset.create_material`), Script... (`script.create {name, template}`) and Audio, with Music... and Sound... (`asset.import` with `options.kind`); Import... (`asset.import`); then Compile scripts (`script.compile`, then `script.reload`; only in a build with scripting) |
-| Entity | Create empty, Create child (of the primary selection), Duplicate, Delete (Del), then Attach script... (`script.attach {entity, className}`; only in a build with scripting, also while playing) and Create prefab... (`prefab.create {entity, path}`; only while editing), both for the primary selection, then Focus (`view.focus`: the selection, or the whole scene when nothing is selected) |
+| File | New project..., Open project..., Recent projects (the user's recent list, each with its project file), New scene, Open scene... (the scenes `project.list_scenes` finds), Save scene (Ctrl+S), Save scene as..., Save project, Export..., Quit |
+| Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Create Entity, Delete Selection (Del, which means entities only while the Hierarchy or the Scene has the keyboard; in the Assets panel it deletes the selected files), Preferences... (opens the Preferences window) |
+| Assets | Create, with Folder... (`asset.create_folder`), Material... (`asset.create_material`), Script... (`script.create {name, template, location}`), and Audio, with Music... and Sound... (`asset.import` with `options.kind`); Import... (`asset.import`); then Compile scripts (`script.compile`, then `script.reload`; only in a build with scripting) |
+| Entity | Create Empty, Create Child (of the primary selection), the ready-made objects, such as a cube, a light, or a camera (`entity.create {kind}`), Duplicate (Ctrl+D), Delete (Del), then Attach Script... (`script.attach {entity, className}`; only in a build with scripting, also while playing) and Create Prefab... (`prefab.create {entity, path}`; only while editing), both for the primary selection, then Focus (F; `view.focus`: the selection, or the whole scene when nothing is selected) |
 | Play | Play (F5: starts the scene, or resumes a paused game), Pause (F5), Resume, Step (one fixed update), Stop (Shift+F5), then Release Mouse (Shift+F1; while a game holds the mouse) |
 | Window | every registered panel with a check mark, built-in and module panels, then Reset layout |
 | Help | About Conjure... (the version, the build configuration, the GPU and the AI protocol's port), then a line that names the AI protocol's port or says it is off |
 
-An item that acts sends a command from the UI client. The Window menu, Export... and Edit > Preferences >
-Themes... only show and hide panels (UI state), and the other items whose label ends in "..." open a dialog first.
+An item that acts sends a command from the UI client. The Window menu, Export..., and Edit > Preferences... open
+panels or windows. Items that need more information open a dialog first.
 A menu whose items are all disabled shows its title disabled: on the start screen that is true of Assets, Entity,
 Play and Window, while File, Edit and Help stay usable.
 
@@ -180,17 +207,20 @@ screen's button does, and opens it like any other request to open a project. Whe
 there is no file window (a Linux desktop without zenity or kdialog, macOS, a session that scripts drive), a dialog takes
 the path instead.
 
-The menu dialogs (New project..., Import..., Music... and Sound...) take a typed or pasted path and check it before
-anything is sent, so a typo gets a sentence that says what to do (`dialog_problem()`). Music... and Sound... refuse a
-file that is not `.wav`, `.ogg`, `.mp3` or `.flac`. The start screen, the Assets panel's import field, the Export dialog
-and the Theme editor also have "..." beside their path fields (`kit::path_field`), which opens the system's file or
-folder picker and fills the field with the path chosen. The dialog of Open project takes the project's folder or its
-file, with or without the quotes a file manager adds when it copies a path. New project takes a name, which becomes the
-project's own folder, and the folder to create it in; a folder of that name may exist only when it is empty. Import's
-Into names a folder under `assets://` that the file is copied into under its own name.
+The menu dialogs (New Project..., Import..., Music..., and Sound...) take a typed or pasted path and
+check it before anything is sent, so a typo gets a sentence that says what to do (`dialog_problem()`). Music... and
+Sound... refuse a file that is not `.wav`, `.ogg`, `.mp3` or `.flac`. The start screen, the Assets panel's import field,
+the Export dialog and the Theme editor also have "..." beside their path fields (`kit::path_field`), which opens the
+system's file or folder picker and fills the field with the path chosen. Open project takes the project's folder or its
+`.cnjr` file, with or without the quotes a file manager adds when it copies a path. New project takes a name, which
+becomes the project's own folder and its `<name>.cnjr` file, the folder to create it in, and what the first scene holds:
+Simple (a ground, a sun, a sky, and a camera) or Empty. A folder of that name may exist only when it is empty.
+The dialogs that make a file (a scene, a prefab, a material, a script, an import) show the project's folders and take
+the one the file goes into.
+Import copies a file from outside the project into the chosen folder under its own name.
 
-Create > Script takes a class name and a template (`Behaviour` or `Empty`). It creates
-`assets://scripts/<name>.cs` in the `Game` namespace. The dialog checks the spelling of the identifier.
+Create > Script takes a class name, a template (`Behaviour` or `Empty`), and a folder below `assets://`, `scripts` to
+begin with. It creates `<name>.cs` there in the `Game` namespace. The dialog checks the spelling of the identifier.
 The compiler can still reject a reserved word.
 
 With scripting built, Compile scripts needs an open project with at least one script asset and no compile
@@ -198,49 +228,49 @@ pending. It can create a missing `Game.csproj` in the project root. The reply ar
 
 - Success logs the duration and compiler warnings. When the host can run scripts, the workspace requests
   `script.reload` unless a waiting Play has already loaded that build.
-- Script errors shows the error and warning counts and up to ten rows before scrolling. Each row gives the
-  code, location, and message. Files in the project are relative to its root. Click a script diagnostic to
-  open the source in its default program. The command passes the file without a line number.
+- Script Errors says how many errors the scripts have and shows up to ten rows before scrolling, the warnings among
+  them. Each row gives the file, the line, and the message. Click a row, or press Open Script, to open the source in its
+  default program. The command passes the file without a line number.
 - A save during the build can make the result stale. An automatic build can retry while editing. During
   Play the game keeps its running code until another successful compile and reload.
 
 For an older project, the window offers to move the scripts into the assets folder or just move a misplaced
-`Game.csproj`. **Not now** leaves the files in place. Accepting a move with scripts starts compilation when
+`Game.csproj`. **Not Now** leaves the files in place. Accepting a move with scripts starts compilation when
 scripting is built. The [move command](ai-protocol.md#working-with-script-assets) itself does not start a compile.
 
-Undo history has two number fields, Steps and Size in MiB, with their ranges under them. Apply sends only the field that
-changed, since another editor may have written the other. When a field refuses what was typed
-(`edit_result::refused`), the same press of Apply only says which numbers it takes and applies nothing.
+Edit > Preferences... opens a separate window. On its Undo History page, Steps takes a whole number and Size takes GB.
+Committing a value sends just that setting. Size converts to MiB for `undoSizeMib`. A refused value leaves the old
+limit in place and shows the range. A lower limit can drop older steps at once.
 
-Continue without undo? is no menu's dialog: `editor_workspace::draw_unrecorded_prompt` shows it while
-`editor_context::unrecorded_prompt()` holds a change of the user's own that is [too large to
-undo](ai-protocol.md#a-change-too-large-to-undo). It waits for the trust question, for a drop's import and for the
-question of an action that is held, such as Quit. Continue without undo sends the kept request again with
-`allowUnrecorded`; Enter does not press it. Cancel changes nothing.
+Continue Without Undo, or Permanently Delete for a deletion, is no menu's dialog:
+`editor_workspace::draw_unrecorded_prompt` shows it while `editor_context::unrecorded_prompt()` holds a change of the
+user's own that is [too large to undo](ai-protocol.md#a-change-too-large-to-undo). It waits for the trust question, for
+the question about moving scripts, for a drop's import, and for the question of an action that is held, such as Quit.
+Continue, or Delete for a deletion, sends the kept request again with `allowUnrecorded`; Enter does not press it. When a
+higher limit would hold the change, Change Limit... opens the page with the size it needs. Don't Ask Again, which a
+deletion does not offer, turns `warnUnrecorded` off. Cancel changes nothing.
 
 A menu action that opens, makes or closes a scene while a protocol client has a transaction open is refused with "A
 connected program is in the middle of a grouped change. Try again when it is done."
 
-Attach script and Create prefab act on the entity that was primary when the dialog opened, and say so when it was
-destroyed meanwhile. Attach script lists the scripts `script.list` finds in the project's sources and the
-classes the running scripting runtime has loaded; when that command is refused, the dialog says why. Create prefab takes a path under `assets://`,
-filled in as `prefabs/<entity name>`, and its Create button waits while the request does. A refusal stays in the
-dialog and a success closes it. Cancel only closes the dialog: the request still completes, and a later refusal is
-a message.
+Attach Script and Create Prefab act on the entity that was primary when the dialog opened, and say so when it was
+destroyed meanwhile. Attach Script lists the scripts `script.list` finds in the project's sources and the
+classes the running scripting runtime has loaded; when that command is refused, the dialog says why. Create Prefab takes
+a name, filled in from the entity's, and a folder of the assets, `prefabs` to begin with, and its Create button waits
+while the request does. A refusal stays in the dialog and a success closes it. Cancel only closes the dialog: the
+request still completes, and a later refusal is a message.
 
-### The title area and unsaved changes
+<a id="the-title-area-and-unsaved-changes"></a>
+### Unsaved changes
 
-After the menus, the menu bar names what is open: the project's name (muted), a "/" (faint) and the scene's file
-name (strong), without its folders. A scene without a file shows its own name, or "Untitled". While the scene has
-unsaved changes (`editor_context::scene_dirty()`), a 7 px dot in the play colour follows the name, with the tooltip
-"Unsaved changes" and no text beside it. Without a scene only the project's name shows; the start screen shows none
-of it. The frame record keys are `editor_workspace::TITLE_PROJECT_KEY`, `TITLE_DIVIDER_KEY`, `TITLE_SCENE_KEY` and
-`TITLE_UNSAVED_KEY`.
+The first row of the Hierarchy names the open scene. While the scene has unsaved changes
+(`editor_context::scene_dirty()`), a dot stands beside the name, and the row's tooltip says "Unsaved changes" above the
+scene's path (`hierarchy_panel::UNSAVED_KEY`, `UNSAVED_TIP`). No other place shows it.
 
 Opening a project (`request_open_project`, `request_create_project`), opening a scene (`request_open_scene`, also a
 scene the Assets panel opens), New scene (`request_new_scene`), Quit (`request_quit`) and closing the window (its
 close button or Alt+F4: `request_close`, which the layer answers as the engine's `layer::on_close_request`) ask first
-while the scene has unsaved changes. The Unsaved changes dialog offers Save, Discard and Cancel
+while the scene has unsaved changes. The prompt offers Save, Don't Save, and Cancel
 (`unsaved_prompt_pending()`, `resolve_unsaved_prompt(context, unsaved_choice)`), and the window stays open meanwhile.
 
 - Save while playing or paused stops play first (`play.stop`, which keeps the pinned values), then saves.
@@ -248,6 +278,8 @@ while the scene has unsaved changes. The Unsaved changes dialog offers Save, Dis
   Save scene as drops the action.
 - A save that fails keeps the dialog up with the reason.
 - Nothing that replaces the scene is offered while playing or paused; Quit is.
+- Opening or creating a project and Quit ask two things first: about a running export, and about settings that wait to
+  be applied, the import settings in Properties and the lists in Project Settings.
 
 Opening a project that nobody answered for meets the trust question instead of failing; see
 [The start screen](#the-start-screen).
@@ -257,25 +289,43 @@ Opening a project that nobody answered for meets the trust question instead of f
 > `editor.quit` that would drop unsaved changes is refused unless it says what to do with them; the UI asks first and
 > then sends `discard: true` ([Unsaved changes](ai-protocol.md#unsaved-changes)).
 
+### Autosave and recovery
+
+While a person edits a scene with unsaved changes, the editor keeps a copy of it, so a crash or a power cut costs
+little. The scene's own file is never written: only a save does that. `scene_autosave`
+(`engine/src/editor/core/scene_autosave.h`, private) makes the copy:
+
+- a minute after the first unsaved change, then at most once a minute while the scene changes, and always before Play;
+- never while the game plays, a drag is under way, or a transaction is open;
+- in `.conjure/autosave` in the project, written by a job in one step, so that a half-written copy never replaces a
+  whole one.
+
+After a crash, File Recovery can open the copy on the same computer with unsaved changes and an empty undo history.
+Keep continues editing it. Save As... writes a new file. Discard deletes the copy. Later preserves it for the next
+launch. Both Discard and Later return to the saved scene. If the copy could not open, only Discard and Later are
+available. If someone changed the original file, saving a recovered scene asks for a new name.
+A normal save or a deliberate discard clears the copy.
+
+Only a window session keeps copies: a headless, `--exec`, or `--export` run writes none and recovers none.
+
 ## The toolbar and the status bar
 
 Two fixed bars frame the dockspace. They are not panels, so they cannot be closed, undocked or lost.
 
 - The toolbar (`toolbar_panel`, `conjure/editor/ui/panels/toolbar_panel.h`), under the menu bar, holds the gizmo's
   tools (Select, Move, Rotate, Scale), the space toggle (global or local axes), Snap and its step, the play controls
-  (Play/Pause, Stop, Step), and Layout with Reset layout.
+  (Play/Pause, Stop, Step), and the Layout menu.
 - The status bar (`status_bar`, `conjure/editor/ui/status_bar.h`), along the bottom, shows the AI port with its
   clients while an agent can reach the editor, how many files are imported while some still wait after a start, the
   build, backend and GPU, and the frame rate.
 
-Both are drawn with the widget kit. The status bar is drawn on the start screen too; the toolbar only while a
-project is open. Every control, segment and key is on
+Both are drawn with the widget kit, and only while a project is open. Every control, segment, and key is on
 [The toolbar and the status bar](toolbar-and-status-bar.md).
 
 ## The start screen
 
-Without a project the workspace shows `start_screen` (`conjure/editor/ui/start_screen.h`) instead of the dockspace
-and the panels, between the menu bar and the status bar.
+Without a project the workspace shows `start_screen` (`conjure/editor/ui/start_screen.h`) under the menu bar, instead of
+the two bars, the dockspace, and the panels.
 
 - An editor started without `--project` shows it.
 - A windowed editor whose `--project` could not be opened shows it instead of exiting with 2. Its Open problem then
@@ -283,13 +333,21 @@ and the panels, between the menu bar and the status bar.
 - A windowed editor whose `--project` nobody answered for starts on it too, with the trust question over it
   ([The startup order](headless-and-commands.md#the-startup-order)).
 
-The screen is a column of kit widgets centred in the window: the version, Open (a folder), New (a name and the folder
-to create it in), then the user's recent projects (`editor_context::user_settings().recentProjects`, kept in the user
-configuration folder, not in a project), each with its folder, Open and Remove. A folder that no longer holds a
-`project.json` is marked missing.
+The screen is a column of kit widgets centred in the window: Conjure's wordmark, the version, and two tabs, with Open
+Project... beside them.
 
-- `open_project(context, folder)` and `create_project(context, parentFolder, name)` check what was typed as the File
-  menu's dialogs do, then send `project.open` (and `project.create` before it), and keep the sentence for the
+- **Recent Projects** lists the user's recent projects (`editor_context::user_settings().recentProjects`, kept in the
+  user configuration folder, not in a project), most recent first, each with its icon, its file, and when it was last
+  opened. A click or Enter opens one; its context menu has Open, Show in Folder, and Remove from List. A folder that no
+  longer holds a project file is marked "Missing". One with several is marked "More than one project file": pick the
+  file with Open Project... instead.
+- **New Project** holds the form of File > New project...: a name, the location to create the project in, and a
+  template, Simple or Empty. The screen starts on this tab while there is no recent project.
+- **Open Project...** asks for the project file in the system's file window. Without one it is disabled, and its
+  tooltip names File > Open project..., which takes a typed path.
+
+- `open_project(context, folder)` and `create_project(context, parentFolder, name)` check what they were given as the
+  File menu's dialogs do, then send `project.open` (and `project.create` before it), and keep the sentence for the
   screen on failure (`open_problem()`, `new_problem()`).
 - `open_recent(context, index)` opens a listed project (`NOT_FOUND`, with `recent_problem()`, for a missing one);
   `remove_recent(context, root)` takes one off the list and out of `editor_settings.json` with a read-modify-write, so
@@ -297,15 +355,14 @@ configuration folder, not in a project), each with its folder, Open and Remove. 
 - The project opens at the end of the frame, when the engine restarts over it. The disk is read when the recent
   list changes or on `refresh()`, never every frame.
 
-Edit > Preferences > Themes... works here too: themes belong to the user, not to a project.
+Edit > Preferences... and the Themes panel it opens work here too: both belong to the user, not to a project.
 
 Opening or creating a project, from the start screen or from the File menu, can meet the trust question:
 `project.open` refuses a project nobody answered for with `PROJECT_NOT_TRUSTED`, and the window raises the question.
 That is not a failure. No problem line appears, the Open project dialog closes, and *Open in Safe Mode* or *Trust and
 Open* completes the open. Where nobody can be asked (no window), the refusal stays as the problem line. A project
-created in a folder
-that already existed (New accepts an empty one) is untrusted, so its open meets the question as well; a project
-created in a new folder is trusted at once.
+created in a folder that already existed (New Project accepts an empty one) is untrusted, so its open meets the question
+as well; a project created in a new folder is trusted at once.
 
 ## Panels
 
@@ -319,17 +376,19 @@ its window; a panel drawn on its own (a test) keeps its title. The built-in pane
 |---|---|---|
 | `viewport_panel` (`conjure/editor/ui/panels/viewport_panel.h`) | Scene | the scene through the editor camera, with picking, camera navigation, the gizmo and the editor's overlays ([below](#the-scene-and-game-panels)) |
 | `game_panel` (`conjure/editor/ui/panels/game_panel.h`) | Game | what the player sees, through the game camera; while playing it hands the mouse and the keyboard to the game, and playing or paused it is the game UI's surface ([below](#the-scene-and-game-panels)) |
-| `hierarchy_panel` (`conjure/editor/ui/panels/hierarchy_panel.h`) | Hierarchy | the scene tree from `hierarchy_cache`; click, Ctrl+click and Shift+click (range) selection; drag onto a row to reparent, drop before or after a row to reorder among its siblings, or drop on the scene's row or below the rows to move to the root; an asset dragged from the Assets panel is placed there ([below](#placing-an-asset)); inline rename with F2 or the context menu (`begin_rename`, `is_renaming`), committed by Enter or a click elsewhere and cancelled by Escape; a filter. A selection made elsewhere expands its ancestors and scrolls to its row. During play, a pin column and a change-dot column at each row's right edge |
-| `inspector_panel` (`conjure/editor/ui/panels/inspector_panel.h`) | Inspector | the entity block (enabled, name, and the settings button, whose Advanced is off at every launch; a prefab instance's root adds the prefab banner with the override count, Revert and Apply, and below them, in the error colour, why `prefab.apply` was refused, until the next press, a change of the scene, another scene, the start or stop of play, or another selection; while the prefab's payload lacks values a module change took out, during the new read and after a failed one, the count is hidden and both buttons are disabled with a tooltip that says so, also when the asset's version has not changed), the Entity section (Layer; in Advanced the guid, the parent link and the prefab markers), then one `component.get` document per component of the primary selection, drawn through the property drawers; edits go back through `component.set` with one coalesce key per drag, so a drag is one undo entry and every other edit one of its own; Add component. During play, the pins and change dots, and Alt+click pins a row |
+| `hierarchy_panel` (`conjure/editor/ui/panels/hierarchy_panel.h`) | Hierarchy | the scene tree from `hierarchy_cache`; click, Ctrl+click, and Shift+click (range) selection; drag onto a row to reparent, drop before or after a row to reorder among its siblings, or drop on the scene's row or below the rows to move to the root; an asset dragged from the Assets panel is placed there ([below](#placing-an-asset)); a row menu with Create (a parent, a child, or a ready-made object), Duplicate, Rename, Focus, Move to root, and Delete; inline rename with F2 or that menu (`begin_rename`, `is_renaming`), committed by Enter or a click elsewhere and cancelled by Escape; a filter. A selection made elsewhere expands its ancestors and scrolls to its row. The first row is the scene, with a dot while it has [unsaved changes](#the-title-area-and-unsaved-changes); a click on it shows the scene's settings in the Inspector (`selection_set::select_scene()`). During play, a pin column and a change-dot column at each row's right edge |
+| `inspector_panel` (`conjure/editor/ui/panels/inspector_panel.h`) | Inspector | the entity block (enabled, name, and the settings button, whose Advanced is off at every launch; a prefab instance's root adds the prefab banner with the override count, Revert, and Apply, and below them, in the error colour, why `prefab.apply` was refused, until the next press, a change of the scene, another scene, the start or stop of play, or another selection; while the prefab's payload lacks values a module change took out, during the new read and after a failed one, the count is hidden and both buttons are disabled with a tooltip that says so, also when the asset's version has not changed), the Entity section (Layer; in Advanced the guid, the parent link, and the prefab markers), then one `component.get` document per component of the primary selection, drawn through the property drawers; edits go back through `component.set` with one coalesce key per drag, so a drag is one undo entry and every other edit one of its own. The checkbox in a component's header switches it off and on (`component.set_enabled`). A row's menu resets, copies, and pastes its value ([Value forms](#value-forms)). Add Component groups the types by the menu group each was registered with and finds them as you type. While the scene itself is selected, the panel shows the scene's settings: its sky, and the gravity of its physics. During play, the pins and change dots, and Alt+click pins a row |
+| `asset_properties_panel` (`conjure/editor/ui/panels/asset_properties_panel.h`) | Properties | the file selected in the Assets panel: its import settings, its last import's messages, and what was cooked from it, or a material's values. An edit of an import setting waits until Apply sends it in one `asset.import`; Revert drops what waits, and while the panel has the focus, Ctrl+Z takes back the last waiting edit first. A material's value is saved at once (`asset.set`). The lock keeps the shown file while another is selected. Closed by default |
 | `project_settings_panel` (`conjure/editor/ui/panels/project_settings_panel.h`) | Project Settings | the open project's settings on pages, each member edited through `project.set_settings` ([below](#the-project-settings-window)). Closed by default |
-| `asset_browser_panel` (`conjure/editor/ui/panels/asset_browser_panel.h`) | Assets | a tree of the project's folders beside what the open one holds, folders first, as a list (`table_view`: name, type and status) or as tiles (`grid_view` with `bands`), a filter over the open folder and everything below it, and an import field. The rows are built again only when `asset_database::revision()`, the registered asset types, the filter, the open folder, the folders on the disk or the database changed, and a job lists the folders on the disk once a second. What is imported or dropped lands in the open folder; a drop runs over frames under a progress dialog and is one undo step. List and Tiles in the tool strip switch the view, saved per user as `assetsView`; the new view scrolls to the selected asset, or to its top. `look_of_asset` gives a tile its icon and band by the asset's type, or by its importer's id before the first import. A script (`.cs`) whose file is gone has no row, as only the scripts that are there compile. While a filter is typed a tile's second line names its folder. A texture's tile shows the texture itself (`ui/asset_pictures`, at most 512 pictures and 64 MiB; the asset is never loaded), and an audio clip shows as music or as a sound (`ui/clip_kinds`; the import setting `kind`, else whether the clip is streamed). A double click or Enter opens a folder, a scene (as File > Open scene does) or a script (`script.open` with the asset's path), or instantiates a prefab. A script's menu starts with Open script and Show in folder. A row's menu has Reimport, Change to music or Change to sound (audio clips), Open scene, Create prefab (glTF models; `prefab.create {asset}`, disabled while playing or paused and for a model with a problem), Instantiate, Copy UUID and Delete. A row or a tile is dragged out with its asset's uuid ([below](#placing-an-asset)). Deleting the file behind the open scene asks first: a "Delete open scene" dialog whose Close and delete closes the scene and deletes the file (`request_delete`, `has_pending_delete`, `confirm_pending_delete`, `cancel_pending_delete`). Close and delete is disabled while playing or paused, because `asset.delete` refuses to close the scene then. When that scene's file is gone, the dialog is "Remove open scene" with Remove: it says that the open scene is the only copy, that Save writes the file back and that undo cannot bring the scene back. Any other asset is deleted at once and comes back with undo. One whose file is gone goes at once too when nothing uses it; when `asset.delete` refuses because scenes or prefabs do, "Remove missing asset" names the first eight and how many more, and Remove sends the command again with `force` (`has_pending_missing_delete`, `confirm_missing_delete`, `cancel_missing_delete`). A waiting question reads the disk again when the asset records change and on Remove, not every frame. "Remove missing asset" goes away when the file is back; the open scene's question changes between "Remove open scene" and "Delete open scene" |
+| `preferences_panel` (`conjure/editor/ui/panels/preferences_panel.h`) | Preferences | what one person chose for the editor, whatever project is open, on the pages Graphics, Scene View, Inspector, Undo History, Themes, and Code Font, saved through `editor.preferences.set` and `editor.theme.set`. Edit > Preferences... opens it, on the start screen too. Closed by default |
+| `asset_browser_panel` (`conjure/editor/ui/panels/asset_browser_panel.h`) | Assets | a tree of the project's folders beside what the open one holds, folders first, as a list (`table_view`: name, type, and status) or as tiles (`grid_view` with `bands`), a filter over the open folder and everything below it, and an import field. The rows are built again only when `asset_database::revision()`, the registered asset types, the filter, the open folder, the folders on the disk, or the database changed, and a job lists the folders on the disk once a second. What is imported or dropped lands in the open folder; a drop runs over frames under a progress dialog and is one undo step. List and Tiles in the tool strip switch the view, saved per user as `assetsView`; the new view scrolls to the selected asset, or to its top. `look_of_asset` gives a tile its icon and band by the asset's type, or by its importer's id before the first import. A script (`.cs`) whose file is gone has no row, as only the scripts that are there compile. While a filter is typed a tile's second line names its folder. A texture's tile shows the texture itself (`ui/asset_pictures`, at most 512 pictures and 64 MiB; the asset is never loaded), and an audio clip shows as music or as a sound (`ui/clip_kinds`; the import setting `kind`, else whether the clip is streamed). A double click or Enter opens a folder, a scene (as File > Open scene does), or a script (`script.open` with the asset's path), or instantiates a prefab; it shows any other file in Properties. Every row's menu starts with Rename (F2), Cut, and Duplicate, and a folder's has Paste as well ([below](#moving-and-deleting-files)). A file's goes on with Properties, a script's with Open script and Show in folder, then Reimport, Change to music or Change to sound (audio clips), Open scene, Create prefab (glTF models; `prefab.create {asset}`, disabled while playing or paused and for a model with a problem), Instantiate, Copy UUID, and Delete. A row or a tile is dragged out with its asset's uuid ([below](#placing-an-asset)) |
 | `persist_panel` (`conjure/editor/ui/panels/persist_panel.h`) | Persist | the pins of the play session, each row going to its pin in the Inspector, and after a stop what it kept and skipped; a new pin brings it forward ([Persist in the workspace](#persist-in-the-workspace)) |
-| `console_panel` (`conjure/editor/ui/panels/console_panel.h`) | Console | the `console_buffer` ring with a level filter and a category filter that finds a part of the name in any letter case, auto-scroll and clear; its tab counts the warnings and errors since the last clear |
+| `console_panel` (`conjure/editor/ui/panels/console_panel.h`) | Console | the `console_buffer` ring with a choice of levels, a category filter that finds a part of the name in any letter case, Group duplicates (one row for equal lines, with their count), auto-scroll and clear; the levels and the grouping are kept per user. Its tab counts the warnings and errors since the last clear |
 | `history_panel` (`conjure/editor/ui/panels/history_panel.h`) | History | a Start row and the undo entries, oldest first, each with its label and who made it; a click steps the stack to that entry (`history.undo` or `history.redo` with a count and `countSkipped`, so a step skipped on the way counts and the jump stops at the clicked row); Clear. Closed by default |
 | `profiler_panel` (`conjure/editor/ui/panels/profiler_panel.h`) | Profiler | the frame times from `engine::frame_stats` as a plot, the latest frame's phases, the world's entities and the frame memory's high water, and where scripts can run a Scripts section (the main thread's managed allocation, the heap size and the collections of the latest frame); Pause holds the plot. Closed by default |
-| `ai_session_panel` (`conjure/editor/ui/panels/ai_session_panel.h`) | AI session | a request line sent through an in-process loopback client and the transcript of what was sent and what came back. When it connects, the transcript notes the paths of the token file, the inspect-only token file and the audit log as INFO lines (never a token), then the panel says `session.hello`, with the full-control token only when `--ai-token` or `--ai-inspect-token` set one. The footer shows the server's port, its agents and all its connections, whether a token is set, and the port file. Closed by default |
-| `export_dialog` (`conjure/editor/ui/panels/export_dialog.h`) | Export | the output directory (a relative one is relative to the project root, as in the command), Export, and while an export runs **Cancel**, a progress bar and a line that says what it does or waits for, from the `progress` events, also for an export that an AI client started; then a status line (an export is always a Distribution export, so there is no configuration to pick). When the folder holds an exported game, a dialog asks before it is replaced. Closed by default |
-| `theme_editor_panel` (`conjure/editor/ui/panels/theme_editor_panel.h`) | Themes | the themes, the active one and a working copy to edit, opened from Edit > Preferences > Themes... ([Themes](themes.md)). Closed by default |
+| `ai_session_panel` (`conjure/editor/ui/panels/ai_session_panel.h`) | AI Session | a request line sent through an in-process loopback client, and one row per action, its own and those of connected agents: the time, the command's title, what it acted on, and how it ended. A row opens to the command and its reply, each with Copy; a batch opens to its commands. When the panel connects, it notes the paths of the token file, the inspect-only token file, and the audit log (never a token), then says `session.hello`, with the full-control token only when `--ai-token` or `--ai-inspect-token` set one. The footer shows the server's port and its agents, and its tooltip the connections, whether a token is set, and the files. Closed by default |
+| `export_dialog` (`conjure/editor/ui/panels/export_dialog.h`) | Export | the folder (a relative one is relative to the project root, as in the command), the game's name, the graphics choice, Append Current Timecode, and Check Game Startup, the arguments of [`project.export`](ai-protocol.md#deleting-scenes-and-exporting). While an export runs, its steps take the place of the form, each with what it logged, also for an export that an AI client started. An export is always a Distribution export, so there is no configuration to pick. When the folder holds an exported game, a prompt asks before it is replaced. When the game fails its startup check, the person may keep the export all the same; no client gets that choice. Closed by default |
+| `theme_editor_panel` (`conjure/editor/ui/panels/theme_editor_panel.h`) | Themes | the themes, the active one and a working copy to edit, opened from Edit > Preferences... > Themes > Edit Themes... ([Themes](themes.md)). Closed by default |
 | `widget_gallery_panel` (`conjure/editor/ui/panels/widget_gallery_panel.h`) | Widget gallery | every widget of the kit in every state it derives, in the current theme, with a Theme dropdown that switches between the built-in themes and saves the choice as the active theme (`show_theme(context, name)`, `editor.theme.set`). Closed by default |
 
 ```cpp
@@ -365,6 +424,31 @@ class counter_panel final : public conjure::editor::ui::editor_panel {
 > the ImGui context. The older `panel_desc`, whose callback receives the raw ImGui context, still loads, but it is
 > drawn in a compatibility look and is deprecated ([The widget kit](widget-kit.md)).
 
+<a id="moving-and-deleting-files"></a>
+### Moving and deleting files
+
+The Assets panel renames (F2, in place), moves (a drag onto a folder, or Cut and Paste), and copies (Ctrl+D) what is
+selected, files and folders alike, through [`asset.move` and `asset.duplicate`](ai-protocol.md#moving-and-duplicating).
+Only a script cannot be copied, since the copy would declare the same class again. Each is one undo step. When scripts
+name a moved file, a prompt lists the places first and offers to change those it can. None of this works while the game
+plays.
+
+Delete (Del) sends `asset.delete`, or `asset.delete_folder` for a folder:
+
+- **A file that nothing uses** is deleted at once. Undo brings it back.
+- **A file still in use** brings up a prompt naming its users. Choose a replacement of the same type or clear
+  optional references. A required UI widget path cannot be empty. Use **Replace with...** or leave the widget in place.
+- **A folder** with anything in it asks first, and the prompt says so when Undo cannot bring it back. A used file in it
+  may also stay or move to another folder.
+- **The file of the open scene** asks as well, since the scene is closed with it, which Undo does not take back. That is
+  not possible during play. When the scene file is already gone, Save writes it back.
+- **A missing file** can leave dead links. The prompt lists those files apart from the ones it can repair by
+  clearing references. **Remove Anyway** drops the record and leaves those links in place. **Replace...**, when
+  available, redirects the references instead.
+
+A file that vanished from the disk keeps its row in the Assets panel, as Missing source, until the file is back or the
+row is deleted. A script does not: its row goes with its file.
+
 ## The Scene and Game panels
 
 The default layout puts Scene and Game as tabs in the central node. Both are open by default.
@@ -380,35 +464,42 @@ time. Without a window there is no ImGui renderer: the views are still drawn whe
 shown (`pictures_drawn()` stays 0).
 
 **Scene panel** (`viewport_panel`, registry name `viewport`). Under its options strip it shows the scene through the
-editor camera. The strip begins with a button that says 2D or 3D, the view it is in, and is lit in 2D. The other
-controls are icons, each named in its tooltip: Orthographic, Shading, then the Grid, Bounds, Physics, Gizmos and Info
-toggles, and Focus. The Shading menu (its tooltip is "Shading: Lit" or "Shading: Ambient occlusion") picks Lit or
-Ambient occlusion (the ambient-occlusion term alone as grey, for tuning SSAO) through `view.set_debug_view`, and the
-picture is drawn in that mode; its tooltip names the mode, and its icon changes and takes the accent colour while the
-mode is Ambient occlusion. The panel paints the theme's viewport backdrop and the Grid first and draws the picture over
-them. The picture keeps the scene's coverage as alpha (`renderer::view_flags::KEEP_COVERAGE_ALPHA`), so the backdrop and
-the Grid show only where the scene draws nothing, and the scene covers the Grid. A `view.screenshot` of the `"editor"`
-camera keeps an opaque grey there instead, so the screenshot and the panel differ where nothing drew. The 2D view mode
-keeps authored colours (no post-processing).
+editor camera. The strip begins with a button that says 2D or 3D, the view it is in. The other controls are icons, each
+named in its tooltip: Orthographic, Shading, then the Grid, Bounds, Physics, Icons, Gizmos, and Info toggles. In 3D,
+Speed sets how fast the camera flies. The Shading menu (its tooltip is "Shading: Lit" or "Shading: Ambient occlusion")
+picks Lit or Ambient occlusion (the ambient-occlusion term alone as grey, for tuning SSAO) through
+`view.set_debug_view`, and the picture is drawn in that mode; its tooltip names the mode, and its icon changes and takes
+the accent colour while the mode is Ambient occlusion. Match game exposure in that menu, on by default, gives the lit 3D
+view the exposure of the camera the Game panel shows. The panel paints the theme's viewport backdrop and the Grid first
+and draws the picture over them. The picture keeps the scene's coverage as alpha
+(`renderer::view_flags::KEEP_COVERAGE_ALPHA`), so the backdrop and the Grid show only where the scene draws nothing, and
+the scene covers the Grid. A `view.screenshot` of the `"editor"` camera keeps an opaque grey there instead, so the
+screenshot and the panel differ where nothing drew. The 2D view mode keeps authored colours (no post-processing).
 
-The overlays stack in the options strip's order: the Grid under the scene, then over the picture the bounds, then
-the colliders over the bounds, so a collider as large as its entity's bounds still shows. The game camera's frame,
-labelled with the camera's name, and the selection outline go over those. Info, off by default, adds the stats card
-(the play session's frame and time, the frame's CPU time, the view's GPU time and draw calls, and the scene's sprites
-and entities) and the cursor chip (the world point under the pointer and, in 2D, the zoom). When Bounds or Physics
-leave shapes out, a line of the stats card says so, and that line shows with Info off too. While playing or paused
-the play outline frames the picture, drawn last over everything else; no banner is shown. The overlays are the
-editor's own: no Game view, screenshot or exported game shows them.
+The overlays stack in the options strip's order: the Grid under the scene, then over the picture the bounds, then the
+colliders over the bounds, so a collider as large as its entity's bounds still shows. The game camera's frame, labelled
+with the camera's name, and the selection outline go over those. Icons, on by default, marks each light, camera, and
+sound source and draws the shape of lights and cameras. A click on a mark selects its entity. With Gizmos on as well,
+a point or spot light that is the primary selection has dots to drag in 3D, for its range and for a spot light's cone.
+Physics also draws joints. Info, off by default,
+adds the stats card (the play session's frame and time, the frame's CPU time, the view's GPU time and draw calls, and
+the scene's sprites and entities) and the cursor chip (the world point under the pointer and, in 2D, the zoom). When
+Bounds or Physics leave shapes out, a line of the stats card says so, and that line shows with Info off too. While
+playing or paused the play outline frames the picture, drawn last over everything else; no banner is shown. The overlays
+are the editor's own: no Game view, screenshot, or exported game shows them.
 
-The panel's input: orbit (right drag; in 2D it pans), pan (middle drag), zoom (wheel), Focus (F), picking (left
-click, with Ctrl or Shift to add to the selection) and the gizmo, whose tools are the toolbar's (`gizmo()`). Q, W, E
-and R pick the tool (Select, Move, Rotate, Scale) while the panel is focused or under the cursor, unless a text field
-has the keyboard or a gizmo drag or a selection box is open. A click picks in every tool: Select draws no handles, and
-a drag with it draws a box ([below](#selecting-with-a-box)).
-Over a gizmo handle the left button is the gizmo's, while the wheel, F and a right or middle drag still move the
+The panel's input: in 3D look and fly (hold the right button, then WASD, and E and Q for up and down; Shift is faster
+and the wheel changes the speed) and orbit (Alt and a left drag), pan (middle drag, and in 2D the right one too), zoom
+(wheel), Focus (F), picking (left click, with Ctrl or Shift to add to the selection), and the gizmo, whose tools are the
+toolbar's (`gizmo()`). The fly speed is kept in the project's `.conjure/editor_camera.json`. A right click that does
+not turn the camera opens the Hierarchy's row menu for what is under it, or offers Create over empty space. F2 and Del
+rename and delete the selection. Without a flight, Q, W, E and R pick the tool (Select, Move, Rotate, Scale) while the
+panel is focused or under the cursor, unless a text field has the keyboard or a gizmo drag or a selection box is open. A
+click picks in every tool: Select draws no handles, and a drag with it draws a box ([below](#selecting-with-a-box)).
+Over a gizmo handle the left button is the gizmo's, while the wheel, F, and a right or middle drag still move the
 camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes. When the
-panel is hidden in the middle of a gizmo drag, `update()` ends the drag and its undo transaction. The picture, the
-pick ray and the gizmo use the same camera and rectangle, so what is clicked is what is seen.
+panel is hidden in the middle of a gizmo drag, `update()` ends the drag and its undo transaction. The picture, the pick
+ray and the gizmo use the same camera and rectangle, so what is clicked is what is seen.
 
 <a id="selecting-with-a-box"></a>
 **Selecting With a Box.** With the Select tool, a press over the picture is a click or the start of a box. Once the
@@ -433,6 +524,11 @@ camera, and an object that reaches across it is drawn whole: then all of it coun
 not count at all. An orthographic view measures Far straight ahead and cuts there, except that it takes the mark of a camera,
 light, or emitter at any depth. `engine/src/editor/core/view_range.h` has the rule, for the icons, the grid, the overlays' lines,
 and a dropped asset as well.
+
+With automatic Far, the Scene view adds the travel of each active, enabled emitter to its own distance,
+capped at 10,000 m of extra reach per emitter. It takes the largest reach, adds 1% headroom, and clamps the
+result to 1,000–65,504 m. An explicit Far overrides this fit. See [Particle Emitters](../../../engine/renderer/guides/rendering-a-frame.md#particle-emitters).
+
 Every style also accepts the centre of a shown camera, light, sound, or emitter icon in the
 box. In 2D these centres count at any depth. A geometry hit and an icon hit for one entity give a single GUID.
 In the list of hits, the one nearest the press by projected origin or icon centre comes last.
@@ -440,8 +536,10 @@ In the list of hits, the one nearest the press by projected origin or icon centr
 only removes entries including the primary, the lowest remaining GUID takes over.
 
 **Precise Intersect.** With `preciseIntersect` enabled, Intersect uses `box_precision::select` in place of
-the ordinary bounds test. The Scene hierarchy walk supplies active targets and their world matrices. A hit
-on either an enabled mesh or an enabled sprite counts. Screen-space sprites use pixels from the top left.
+the ordinary bounds test. Set it under **Scene View** in **Preferences**. The query uses the Scene view's range
+and the current playback frame for an animated sprite. The Scene hierarchy supplies active targets and their
+world matrices. A hit on either an enabled mesh or an enabled sprite counts. Screen-space sprites use pixels from the
+top left.
 Bounds wholly inside the drag count immediately, even for a transparent object. Bounds wholly outside miss.
 For the remaining candidates, `box_precision.cpp` distinguishes the background before testing for a hit.
 
@@ -571,12 +669,10 @@ list stays until something else is searched for.
   `icon` member that is not a path of the project's assets belongs to another tool and is left alone.
 - Choose Picture offers only picture files of the project's own assets, since the start screen reads the file itself.
   `project.set_settings` answers `INVALID_ARGS` for a picture inside another asset (`crate.glb#texture/0`).
-- Object and collision layers, collision pairs, and sound groups share a draft. Apply sends it as one settings patch.
-
 - Rows read as people read them, in sentence words ("Max fixed steps per frame"). A unit symbol keeps its case:
   `time.fixed_hz` reads "Fixed Hz", never "Fixed hz".
-- A label is one line. One too long for its slot ends in an ellipsis after a whole word, and shows whole in place
-  while the pointer rests on it.
+- A label is one line. One too long for its slot ends in an ellipsis after the last character that fits, and shows whole
+  in place while the pointer rests on it.
 - A row's tooltip says what the setting does ([Property help](#property-help)). A list the panel only shows adds how to
   change it.
 - A right click on a row or a group offers "Copy Name in Project File", which copies the member's name in the file
@@ -586,14 +682,18 @@ list stays until something else is searched for.
   row, which says so and can turn it on.
 
 Each edit sends one `project.set_settings` request. It merges the changed member, validates the result, and
-writes the whole file. [Undo](ai-protocol.md#project-settings-and-undo) restores the original bytes when the
-file matched the editor's settings and used the current format.
+writes the file. [Undo](ai-protocol.md#project-settings-and-undo) puts the earlier text back, and keeps what somebody
+changed in other settings meanwhile. The object layers, the collision layers and their pairs, and the sound groups work
+differently: their edits wait together in a List Changes section at the end of their pages. Undo there takes back the
+last one, Revert drops them all, and Apply sends them in one request, after a question when a change touches something
+in use.
 
 Text and number fields send when the edit is committed (Enter, loss of focus, or the end of a drag).
 Check boxes and choices send at once. A list of three numbers such as `physics.gravity` is a vector field
 whose components send on commit. An unchanged value sends nothing. A refused edit keeps the old value and
 shows the error under its row; a value the project [could not open with](ai-protocol.md#project-settings-and-undo) is
-refused too. The project folder, schema and engine versions, asset and cooked roots, `cooked`, every nested object and
+refused too. The Always include list takes folders and assets dropped on it, and its rows can be put in another order or
+removed. The project folder, schema and engine versions, asset and cooked roots, `cooked`, other modules' extensions and
 every other list are shown read only. `apply_setting(context, section, key, value)` is what a committed field calls.
 
 The Rendering page's defaults are the exception, in a build with the renderer: one group per settings group
@@ -609,7 +709,7 @@ problem the edit adds or leaves in what it sets ([Rendering settings](ai-protoco
 
 The MSAA sample count is a choice of Off, 2x, 4x and 8x. The counts this machine's GPU cannot render are greyed and
 cannot be picked; without a renderer only Off can be. While any count is greyed, the row's tooltip explains that
-this machine cannot render it, and that `project.json` can still set it for GPUs that can. A count the file already
+this machine cannot render it, and that the project file can still set it for GPUs that can. A count the file already
 holds shows as the value even when it is greyed; the renderer then uses the largest supported count below it.
 
 ## Property help
@@ -630,6 +730,23 @@ The exact name is in the row's context menu instead. "Copy field name" copies th
 Inspector's Entity section names the component as well ("layer.index", "parent.value"), because that section holds
 several.
 
+<a id="value-forms"></a>
+## Value forms
+
+A rotation and a colour can be shown in several ways: a rotation as its three angles or as a quaternion, a colour as
+RGBA from 0 to 1 or 0 to 255, HSVA, hex, or one integer. The stored value is the same in all of them.
+
+- **Edit > Preferences... > Inspector** sets the form of every row (`rotationForm` and `colourForm` of the
+  [user settings](headless-and-commands.md#user-settings-and-the-ui-host)).
+- **Show As** in a row's menu sets the form of that field alone, for every entity (`valueForms`, by
+  `<component>.<field>`).
+- **Copy As** copies a colour as text in the chosen form. Hex and the integer cannot hold a colour brighter than white,
+  so they are disabled for a field that allows one.
+
+The same menu has Reset to default, Copy value (Shift and a right click on the row), and Paste value (Shift and a
+click). A colour's menu has Copy As and Paste instead of the last two. Paste is disabled while the clipboard holds
+nothing that fits the field.
+
 ## Property drawers, gizmo, hierarchy cache
 
 `property_drawer_registry` maps every `core::reflect::field_kind` to a drawer that draws its value with the kit: the
@@ -645,11 +762,12 @@ width the user gave that type.
 The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed), a string a text
 field, a guid a field of its guid, an asset reference an asset slot showing the asset's file name at rest and its guid
 while it is edited (the Inspector shows the guid in Advanced; with `property_walk::assetKind` it has the asset's icon
-and takes a dragged asset of the field's type), an entity reference a field showing the entity's name, a vector a
-vector field with axis tags (a colour, by its name, a swatch), a rotation an angle field of its Euler angles in
-degrees, a matrix four rows of four numbers, a transform its position, rotation and scale on three lines, an
-enumeration an enum field (a flags enumeration a checkbox per flag), and anything else its value in short, read only.
-A nested struct, a list and a JSON object are groups of rows.
+and takes a dragged asset of the field's type, and a mesh field a model, whose meshes it then lists), an entity
+reference a field showing the entity's icon and name, with a searchable list of the scene's entities and a place to drop
+a Hierarchy row, a vector a vector field with axis tags (a colour, by its name, a swatch), a rotation an angle field of
+its Euler angles in degrees, a matrix four rows of four numbers, a transform its position, rotation, and scale on three
+lines, an enumeration an enum field (a flags enumeration a checkbox per flag), and anything else its value in short,
+read only. A nested struct, a list, and a JSON object are groups of rows.
 
 - Numbers are held to whichever of the field's `min` and `max` attributes are set: a value typed or dragged outside
   them is clamped. Integers are edited in their own type's range.
@@ -669,24 +787,25 @@ for its three angles; typing one angle repairs it, with the angles that are stil
 
 ### Script sections
 
-Double-click a script section's title or choose **Open script** from its menu to open the source.
-**Show in folder** reveals the file. Both actions send [`script.open`](ai-protocol.md#working-with-script-assets)
+Double-click a script section's title or choose **Open Script** from its menu to open the source.
+**Open in Explorer** reveals the file. Both actions send [`script.open`](ai-protocol.md#working-with-script-assets)
 with the stored class name, falling back to its hash when the name is empty.
 
-A script's section lists the fields of its class from the script class registry, sorted by name. While editing, a field
-shows the value its entry holds, or the class default when the entry holds none or one that does not fit the field
-(`scripting::field_value`). An edit writes only the member it changed into the entry, so a field nobody touched keeps
-following the script's code; `component.get` and the scene file hold the entry's own fields alone. While playing, the
-section shows what the entry holds: a running script holds every field, and one without an instance only its own (the
-note **Not running.** says so). `[HideInInspector]` fields are left out of both. A default of an `Entity` field is read
-only, and so is a default that is not known because the class could not be created. When the class is not loaded, the
-fields come from the notes of the last loaded build (`script_build::class_info`). A class that is not in those either
-shows the entry's own values.
+A script's section lists the fields of its class from the script class registry, in the order of its C# code with those
+of the base classes first. While editing, a field shows the value its entry holds, or the class default when the entry
+holds none or one that does not fit the field (`scripting::field_value`). An edit writes only the member it changed into
+the entry, so a field nobody touched keeps following the script's code; `component.get` and the scene file hold the
+entry's own fields alone. While playing, the section shows what the entry holds: a running script holds every field, and
+one without an instance only its own (the note **Not running.** says so). `[HideInInspector]` fields are left out of
+both. A default of an `Entity` field is read only, and so is a default that is not known because the class could not be
+created. When the class is not loaded, the fields come from the notes of the last loaded build
+(`script_build::class_info`). A class that is not in those either shows the entry's own values.
 
 A note above the fields says why a script is not up to date, and its tooltip says more: **Not compiled yet**,
-**Compiling scripts...**, **Swing.cs has an error**, **Changed since it was compiled**, or **Scripts can't run: no .NET
-found** while `editor_context::can_run_scripts` is false. `script_build::section` picks it, and
-`engine::script_section_status` holds the order of the states.
+**Compiling scripts...**, **Not compiled: Other.cs has an error**, **Changed since it was compiled**, or **Scripts can't
+run: no .NET found** while `editor_context::can_run_scripts` is false. An error in the script's own file marks the
+section as a problem instead: its tooltip gives the error, and an Open Script button stands above the fields.
+`script_build::section` picks the note, and `engine::script_section_status` holds the order of the states.
 
 **Missing Script.** When no script in the assets declares the class of an entry, the section is titled **Missing
 Script** with the lost class as its tag. Moving or renaming a file within the assets loses nothing, since the class name
@@ -705,7 +824,7 @@ A class that only the compiler found, such as a generated one, is not called mis
 The section has a fold key of its own, so it opens even if the script's section was folded. **Locate** and **Remove**
 sit above the stored values, which are disabled. Both buttons are disabled during Play.
 
-- **Locate** opens a file picker for C# files, or lists the project's script classes in **Which script?** when the
+- **Locate** opens a file picker for C# files, or lists the project's script classes in **Locate Script** when the
   system has no picker. The same dialog asks which class is meant when the file has several. A file outside the assets
   is copied into them after a question, or refused at once when a file of that name is already there. A file in the old
   `scripts/` folder of the project brings up the move question instead, if there is something to move. Then every object
@@ -851,6 +970,7 @@ one). Nothing is rendered, so every panel can be drawn against the null device i
 | `result<void> editor_workspace::request_open_project(editor_context &, string_view)` / `request_create_project(editor_context &, string_view, string_view)` / `request_open_scene` / `void request_new_scene` / `request_quit` / `bool request_close(editor_context &)` / `result<void> resolve_unsaved_prompt(editor_context &, unsaved_choice)` | switching projects and scenes, quitting |
 | `bool editor_workspace::answer_trust_prompt(editor_context &, bool trust)` / `answer_trust_prompt_in_safe_mode(editor_context &)` / `trust_prompt_error()` | the answer to the project trust question: Trust and Open, Cancel, or Open in Safe Mode |
 | `void editor_workspace::trust_and_reload(editor_context &)` | the Safe Mode bar's Trust and Reload |
+| `void editor_workspace::show(prompt question)` | asks a question or shows a message once ([Prompts](#prompts)) |
 | `result<void> start_screen::open_project(editor_context &, string_view)` / `create_project(editor_context &, string_view, string_view)` / `open_recent(editor_context &, usize)` / `remove_recent(editor_context &, const path &)` / `void refresh(editor_context &)` / `entries()` | the start screen |
 | `void property_drawer_registry::set(field_kind, draw_fn)` / `const draw_fn &drawer(field_kind)` | drawers per field kind |
 | `bool property_drawer_registry::draw_object(const type_info &, json::document &, bool, kit::property_section &, const property_walk &)` / `draw_json(string_view, json::document &, bool, kit::property_section &, const property_walk &)` | a whole value with its paths, pointers and marks |

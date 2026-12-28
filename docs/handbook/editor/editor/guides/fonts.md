@@ -52,7 +52,7 @@ f32 scale_on_a_retina_display() {
 | choose the UI or the code font | `fonts.ui` and `fonts.mono` in a [theme](themes.md#chrome-fonts-and-metrics) |
 | use another font, or another version of a bundled one | copy its files into `<user config>/fonts`, then press Reload on the Font files row of the Theme editor ([Font files and the lookup order](#font-files-and-the-lookup-order)) |
 | make the editor's text and controls larger or smaller | `uiScale` in `editor_settings.json`, 50 to 300 percent ([Sizes and the UI scale](#sizes-and-the-ui-scale)) |
-| turn the code ligatures off or on | Edit > Preferences > Code ligatures, or `editor.preferences.set {codeLigatures}` ([Code ligatures](#code-ligatures)) |
+| turn the code ligatures off or on | Edit > Preferences... > Code Font > Code ligatures, or `editor.preferences.set {codeLigatures}` ([Code ligatures](#code-ligatures)) |
 | read those preferences from a protocol client | `editor.preferences.get` |
 | know the factors the editor scales and rasterises by | `ui::editor_ui_scale(context)`, `ui::editor_rasterizer_density(context)` |
 <!-- doc-content:at_a_glance:end -->
@@ -185,7 +185,7 @@ has a font file of its own whose alternates pass the checks below. Every alterna
 columns, carets, selections, and text widths never change, and copy, paste, and the log always see the characters you
 typed. Ligatures show while a field is being edited too.
 
-- **On by default.** Edit > Preferences > Code ligatures turns them off and on. The menu item sends
+- **On by default.** The Code ligatures checkbox on the Code Font page in Preferences sends
   `editor.preferences.set {codeLigatures}`, which saves the choice in `editor_settings.json` at once; the change
   shows in the next frame, without baking the fonts again.
 - **Other code fonts.** JetBrains Mono's alternates keep their cells too, so it gets ligatures. A font whose
@@ -199,14 +199,15 @@ typed. Ligatures show while a field is being edited too.
 Both preference commands are per-user UI state: not undoable, no revision, and, unlike `editor.theme.*`, no event.
 `editor.preferences.set` works headless too, since it only stores a setting. `persisted` is false without a user
 configuration folder, or when the file cannot be written (one warning; the choice then lasts for the session). The other
-members of the answer include the [box and Inspector preferences](ai-protocol.md#themes-preferences-and-the-layout)
-and the [limits of the undo history](ai-protocol.md#a-change-too-large-to-undo).
+members of the answer include the [box, Inspector, and graphics
+preferences](ai-protocol.md#themes-preferences-and-the-layout) and the [limits of the undo
+history](ai-protocol.md#a-change-too-large-to-undo).
 
 ```
 -> {"id":3,"cmd":"editor.preferences.set","args":{"codeLigatures":false}}
-<- {"id":3,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass","preciseIntersect":false,"rotationForm":"angles","colourForm":"rgba","undoSteps":1024,"undoSizeMib":4096,"warnUnrecorded":true,"persisted":true}}
+<- {"id":3,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass","preciseIntersect":false,"rotationForm":"angles","colourForm":"rgba","undoSteps":1024,"undoSizeMib":4096,"warnUnrecorded":true,"graphicsBackend":"auto","gpuValidation":"off","matchGameExposure":true,"persisted":true}}
 -> {"id":4,"cmd":"editor.preferences.get","args":{}}
-<- {"id":4,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass","preciseIntersect":false,"rotationForm":"angles","colourForm":"rgba","undoSteps":1024,"undoSizeMib":4096,"warnUnrecorded":true}}
+<- {"id":4,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass","preciseIntersect":false,"rotationForm":"angles","colourForm":"rgba","undoSteps":1024,"undoSizeMib":4096,"warnUnrecorded":true,"graphicsBackend":"auto","gpuValidation":"off","matchGameExposure":true}}
 ```
 <!-- doc-content:body:end -->
 

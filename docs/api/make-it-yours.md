@@ -6,8 +6,8 @@
 <!-- doc-content:purpose:start -->
 This page is for you once you know your way around the editor ([The editor tour](editor-tour.md)) and want it to
 look and work your way. After it you can switch themes and make your own, gradients included; choose the fonts and the
-size of the text; arrange the panels and get the default layout back; find every preference and the file that keeps
-it; look up the keyboard shortcuts; and know which settings follow you and which follow the project.
+size of the text; arrange the panels, keep layouts of your own, and get the default one back; find every preference and
+the file that keeps it; look up the keyboard shortcuts; and know which settings follow you and which follow the project.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -43,14 +43,14 @@ Built-in themes are read-only. You cannot change or delete them, but you can cop
 
 ### Switch themes
 
-1. Choose **Edit** > **Preferences** > **Themes...**. The **Themes** panel opens, floating over the editor.
+1. Open **Edit > Preferences...**, choose **Themes**, and press **Edit Themes...** to open the **Themes** panel.
 2. Click a theme in the list.
 3. Press **Set active**.
 
 The editor shows the theme at once. It remembers your choice for every project, and the next time it starts.
 
-**Edit** > **Preferences** > **Themes...** works on the start screen too, before you open a project. With a project
-open, **Window** > **Themes** opens the same panel.
+You can also pick a **Theme** in **Preferences** on the start screen, before you open a project. With a project open,
+**Window > Themes** opens the panel directly.
 
 > [!NOTE]
 > The **Widget gallery** panel (**Window** > **Widget gallery**) has a **Theme** drop-down as well. It lists the
@@ -74,7 +74,7 @@ The tooltip of a colour or a fill names its place in the theme file, such as `co
 
 ### Make your own theme
 
-1. Choose **Edit** > **Preferences** > **Themes...** and select the theme to start from.
+1. Open **Edit > Preferences...**, choose **Themes**, press **Edit Themes...**, and select a theme to start from.
 2. Press **Duplicate**. The panel makes a working copy, named after the theme with "copy" added (`Midnight copy`).
 3. In the **Theme** section, type a name for your theme in **Name** and press Enter.
 4. Change what you like. Click a colour's swatch to open the colour picker, and press Escape there to put the old
@@ -274,8 +274,8 @@ system.
 Fira Code joins some pairs of characters into one sign, such as `==`, `!=`, `->`, `=>` and `<=>`. The editor shows
 these ligatures in code text, and they are on by default.
 
-To turn them off or on, choose **Edit** > **Preferences** > **Code ligatures**. A tick shows they are on. The choice
-is saved at once, for every project.
+To turn them off or on, open **Edit > Preferences...**, choose **Code Font**, and change **Code ligatures**. The editor
+saves your choice at once for every project.
 
 Ligatures change only how the code looks. Each sign keeps the width of the characters it joins, so columns line up,
 and copying and pasting give you the characters you typed. JetBrains Mono has ligatures too. A code font whose
@@ -329,12 +329,13 @@ The first time you open a project, the editor arranges its panels like this:
 |---|---|
 | left | **Hierarchy** |
 | centre | **Scene** and **Game** |
-| right | **Inspector** |
+| right | **Inspector**; **Properties** opens here when you show it |
 | bottom left | **Assets** and **Persist**; **Profiler** and **History** open here when you show them |
-| bottom right | **Console**; **AI session** opens here when you show it |
+| bottom right | **Console**; **AI Session** opens here when you show it |
 
-**Export**, **Themes** and **Widget gallery** open as floating panels. **Project Settings** opens as a window of its
-own, which no layout keeps. [The editor tour](editor-tour.md) explains what each panel is for.
+**Themes** and **Widget gallery** open as floating panels. **Export**, **Project Settings**, and **Preferences** each
+open in a window of their own. No layout keeps the windows of **Project Settings** and **Preferences**.
+[The editor tour](editor-tour.md) explains what each panel does.
 
 ### Rearrange the panels
 
@@ -356,15 +357,44 @@ title bar.
 <!-- screenshot: make-it-yours/rearranged-layout: the whole editor after rearranging: the Console moved into the left area as a tab beside the Hierarchy, and the Inspector undocked as a floating panel over the right half of the Scene view; the feature_test sample project open on its startup scene with one entity selected; Midnight theme, 100 % scale -->
 ![The editor after rearranging: the Console beside the Hierarchy, and the Inspector floating over the Scene view](images/make-it-yours/rearranged-layout.jxl)
 
+### Keep your own layouts
+
+Save an arrangement you like under a name, and you can use it again in every project. The **Layout** drop-down at the
+right end of the toolbar shows which layout you chose, such as **Layout: Default**.
+
+1. Arrange the panels.
+2. Choose **Layout** > **Save Current Layout...**.
+3. Type a **Name** and press **Save**.
+
+To use a layout, open **Layout** and click its name. **Default** is always at the top. The arrow at the end of the name
+opens a menu for that layout:
+
+| Item | What it does |
+|---|---|
+| **Update to Current** | saves the panels as they are now in this layout |
+| **Rename...** | gives the layout another name |
+| **Remove** | deletes the layout, after a question. Your panels stay where they are, and you cannot undo it |
+
+- **Moving a panel does not change the layout you saved.** The toolbar keeps showing the layout's name. Choose
+  **Update to Current** to save the change, or click the name to go back to what you saved.
+- **A name is used once,** whatever its letter case. **Default** is taken.
+- **A layout fits a window of any size,** because each panel keeps its share of the window. Panels that the open project
+  does not have, such as those of another project's modules, are left out.
+- **Custom** in the toolbar means that the layout this project uses is not among yours: you removed it, or the project
+  comes from another computer. Your panels stay where they are.
+
 ### How your layout is kept
 
-The editor saves your layout as you change it, in the project: the file `.conjure/editor_layout.ini` in the project's
-folder. It records where each panel sits and which panels are open, and opening the project brings it back.
+The editor saves the arrangement of your panels as you change it, in the project: the file `.conjure/editor_layout.ini`
+in the project's folder. It records where each panel sits, which panels are open, and which layout you chose, and
+opening the project brings it all back.
 
-- **Each project has its own layout.** A new project starts with the default layout.
-- **The layout travels with the project folder,** since the file is inside it.
-- **There are no named layouts.** The toolbar's **Layout** drop-down shows **Default** and offers only
-  **Reset layout**, so you cannot keep several layouts and switch between them.
+- **Each project has its own arrangement.** A new project starts with the default layout.
+- **The arrangement travels with the project folder,** since the file is inside it.
+- **The layouts you saved are yours, in every project.** They are in `layouts.json` in your user configuration folder
+  ([Where your preferences live](#where-your-preferences-live)). The editor never writes over that file when it cannot
+  read it, or when another open editor changed it. You can save layouts again once the file is whole and you have
+  started the editor again.
 - **The start screen has no layout.** The **Window** menu is disabled until you open a project.
 
 ### Back to the default layout
@@ -372,47 +402,80 @@ folder. It records where each panel sits and which panels are open, and opening 
 Any of these puts the panels back as they were on the first opening:
 
 - **Window** > **Reset layout**;
-- the toolbar's **Layout** drop-down > **Reset layout**;
+- the toolbar's **Layout** drop-down > **Default** or **Reset Layout**;
 - a right-click on any tab > **Reset layout**.
 
 The default panels open in their places, every other panel closes, and the result is saved.
 
 > [!WARNING]
-> **Reset layout** cannot be undone. Your arrangement is replaced, and the default is saved over it.
+> You cannot undo a reset. The default replaces your arrangement, so [save it as a layout](#keep-your-own-layouts) first
+> if you want it back later. The layouts you saved stay as they are.
 
 ## Preferences
 
-The editor has no preferences window. Your preferences are in three places: the **Edit** > **Preferences** menu
-(**Themes...**, **Code ligatures**, **Box selection**, **Undo history...** and **Warn before changes that can't be
-undone**), the start screen's recent projects, and one settings file.
+Open **Edit > Preferences...**. Choose a page on the left, or search for a setting. The changes you make here apply to
+every project. For settings that belong to your game, open [Project Settings](project-settings.md).
 
-<!-- screenshot: make-it-yours/preferences-menu: the Edit menu open with its Preferences submenu open, showing Themes..., Code ligatures with its tick, Box selection, Undo history... and Warn before changes that can't be undone with its tick; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
+<!-- screenshot: make-it-yours/preferences-menu: the Edit menu open with its Preferences submenu open, showing Themes..., Code ligatures with its tick, Box selection, Default Inspector Mode, Undo history... and Warn before changes that can't be undone with its tick; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
 ![The Edit menu with its Preferences submenu open](images/make-it-yours/preferences-menu.jxl)
 
-### Every preference
+### Every Preference
 
 | Preference | What it does | Default | How you change it |
 |---|---|---|---|
-| Theme (`activeTheme`) | the theme the editor shows | `Midnight` | **Set active** in the **Themes** panel, or the **Widget gallery**'s **Theme** |
-| Code ligatures (`codeLigatures`) | joins pairs of characters into one sign in code text | on (`true`) | **Edit** > **Preferences** > **Code ligatures** |
-| Box selection (`boxSelection`) | whether a [box in the Scene view](editor-tour.md#selecting-with-a-box) must touch the bounds (`intersect`), contain the origin (`origin`), or enclose the bounds (`encompass`) | **Encompass** (`encompass`) | **Edit** > **Preferences** > **Box selection** |
-| Precise Intersect (`preciseIntersect`) | with **Intersect**, checks [sprite pixels and mesh triangles](editor-tour.md#precise-intersect) when the box cuts through the bounds | off (`false`) | [The Settings File](#the-settings-file), or send `editor.preferences.set {"preciseIntersect":true}` in the [**AI Session**](editor-tour.md#ai-session) panel |
-| Undo steps (`undoSteps`) | the most steps Undo can take back, from 16 to 10000 | `1024` | **Edit** > **Preferences** > **Undo history...**, **Steps** |
-| Undo size (`undoSizeMib`) | the most space the undo history may use, from 64 to 65536 MiB | `4096` | **Edit** > **Preferences** > **Undo history...**, **Size** |
-| Warning before changes that can't be undone (`warnUnrecorded`) | asks before you make a change that is [too large to undo](editor-tour.md#changes-too-large-to-undo) | on (`true`) | **Edit** > **Preferences** > **Warn before changes that can't be undone** |
+| Backend (`graphicsBackend`) | what the editor draws with when you next start it or open a project | **Auto** | **Graphics** in **Preferences** |
+| GPU validation (`gpuValidation`) | checks how the editor uses the graphics card when you next start it or open a project. These checks slow the editor down | **Off** | **Graphics** in **Preferences** |
+| Theme (`activeTheme`) | the theme the editor shows | `Midnight` | **Themes** in **Preferences**, or **Set active** in the **Themes** panel |
+| Code ligatures (`codeLigatures`) | joins pairs of characters into one sign in code text | on (`true`) | **Code Font** in **Preferences** |
+| Box selection (`boxSelection`) | whether a [box in the Scene view](editor-tour.md#selecting-with-a-box) must touch the bounds (`intersect`), contain the origin (`origin`), or enclose the bounds (`encompass`) | **Encompass** (`encompass`) | **Scene View** in **Preferences** |
+| Precise Intersect (`preciseIntersect`) | with **Intersect**, checks [sprite pixels and mesh triangles](editor-tour.md#precise-intersect) when the box cuts through the bounds | off (`false`) | **Scene View** in **Preferences** |
+| Rotations (`rotationForm`) | shows rotations as three angles (`angles`) or as a quaternion (`quaternion`) | **Angles** (`angles`) | **Inspector** in **Preferences**, **Rotation** |
+| Colours (`colourForm`) | how colours are written: `rgba`, `rgba255`, `hsva`, `hex`, or `integer` ([Rotations and colours](#rotations-and-colours)) | **RGBA (0-1)** (`rgba`) | **Inspector** in **Preferences**, **Colour** |
+| The form of one property (`valueForms`) | shows that property in a form of its own | none | right-click its row > **Show As** |
+| Undo steps (`undoSteps`) | the most steps Undo can take back, from 16 to 10000 | `1024` | **Undo History** in **Preferences**, **Steps** |
+| Undo size (`undoSizeMib`) | the most space the undo history may use, from 64 to 65536 MiB | `4096` | **Undo History** in **Preferences**, **Size** |
+| Warning before changes that can't be undone (`warnUnrecorded`) | asks before you make a change that is [too large to undo](editor-tour.md#changes-too-large-to-undo) | on (`true`) | **Undo History** in **Preferences**, **Warn when Undo isn't possible** |
 | UI scale (`uiScale`) | scales all the editor's text and controls, from 50 to 300 percent | `100` | in the settings file only, then start the editor again |
-| Recent projects (`recentProjects`) | the projects on the start screen and in **File** > **Recent projects**, most recent first, at most 10 | empty | opening a project adds it; **Remove** on the start screen takes it off |
+| Recent projects (`recentProjects`) | the projects on the start screen and in **File** > **Recent projects**, most recent first, at most 10 | empty | opening a project adds it; **Remove from List** in its menu on the start screen takes it off |
+| New project folder (`newProjectLocation`) | the **Location** that **New Project** starts with | the folder your last project is in | making a project in another folder |
 | Column widths (`columnWidths`) | the widths you dragged between columns, such as the **Inspector**'s names and values or the **Assets** list's columns | the starting widths | drag the line between two columns; double-click it to give a column its starting width back |
 | Assets view (`assetsView`) | shows the open folder in the **Assets** panel as a list or as tiles | `list` | **List** and **Tiles** in the **Assets** panel |
+| Console levels (`consoleLevels`) | which levels the **Console** lists | **Info** to **Fatal** (`60`) | **Levels** in the **Console** |
+| Grouped messages (`groupDuplicates`) | lists a message that repeats once, with a count | on (`true`) | **Group duplicates** in the **Console** |
+| Show on Play (`showOnPlay`) | brings the **Game** panel to the front when you press Play | on (`true`) | **Show on Play** in the **Game** panel's header |
+| Scene view exposure (`matchGameExposure`) | gives the 3D **Scene** view the exposure of the game's camera, so both look equally bright | on (`true`) | **Match game exposure** on the **Scene View** page in **Preferences**, or on the **Scene** panel's shading menu |
+| Startup check (`checkGameStartup`) | runs a game you export [before the export finishes](exporting.md#checking-that-the-game-starts) | on (`true`) | **Check Game Startup** in the **Export** window |
 
 The editor saves a change you make in the editor at once, for every project.
 
+### Rotations and colours
+
+On the **Inspector** page of **Edit > Preferences...**, **Default Inspector Mode** sets how the editor writes every
+rotation and every colour. This is the same orange in each of the five forms:
+
+| Form | Orange, fully opaque |
+|---|---|
+| **RGBA (0-1)** | 1, 0.5, 0, 1 |
+| **RGBA (0-255)** | 255, 128, 0, 255 |
+| **HSVA** | 30, 100, 100, 100: the hue in degrees, the rest in percent |
+| **Hex** | `#ff8000ff` |
+| **Integer** | 4286578943, which is the hex value as one whole number |
+
+To show one property in another form, right-click its row and choose **Show As**. Your choice holds for this property on
+every object, and it stays when you change the default. Choose the form that is the default to let the property follow
+the default again.
+
+The colours of materials and of the **Themes** panel follow the same default. There, too, **Show As** changes the form:
+for one property of all materials, or for all colours of the **Themes** panel at once. **Hex** and **Integer** cannot
+hold a colour brighter than white, so a colour that can glow shows as **RGBA (0-1)** instead.
+
+A form changes only how you read and type a value, never the value itself. To copy a colour in a form of your choice,
+use **Copy As** in [the same menu](editor-tour.md#inspector).
+
 ### The undo history
 
-Choose **Edit** > **Preferences** > **Undo history...** to say how much Undo remembers:
-
-1. Set **Steps**, the most changes you can undo, and **Size**, the most space they may use.
-2. Press **Apply**.
+Open **Edit > Preferences...** and choose **Undo History**. Set **Steps** to the most changes you want to undo, and
+**Size** to the space they can take. The window shows **Size** in GB. The settings file stores it in MiB (1024 per GB).
 
 **Size** counts memory and disk together. At most 256 MiB of it is memory. The rest is for large files that you replace
 or delete: the editor keeps them in the project's `.conjure/undo` folder and removes them when it closes. So a large
@@ -420,13 +483,13 @@ or delete: the editor keeps them in the project's `.conjure/undo` folder and rem
 
 When a new change needs room, the oldest steps go, as many as it takes. A lower limit drops the oldest steps at once.
 
-**Warn before changes that can't be undone**, in the same menu, has a tick while it is on. The editor then asks before a
-change that is [too large to undo](editor-tour.md#changes-too-large-to-undo). Turned off, it makes such a change at
-once, which empties the undo history. Deleting something that large asks either way.
+With **Warn when Undo isn't possible** on, the editor asks before a change that is
+[too large to undo](editor-tour.md#changes-too-large-to-undo). With it off, the editor makes the change at once and
+empties the undo history. Deleting something that large asks either way.
 
 ### Where your preferences live
 
-Your preferences, themes and fonts live in your user configuration folder:
+Your preferences, layouts, themes, and fonts live in your user configuration folder:
 
 | System | Folder |
 |---|---|
@@ -437,6 +500,7 @@ Your preferences, themes and fonts live in your user configuration folder:
 The folder holds:
 
 - `editor_settings.json`, your preferences;
+- `layouts.json`, the layouts you saved, once you save one;
 - `themes`, your themes;
 - `fonts`, your fonts, once you make that folder;
 - `editor_settings.json.bak`, only after the editor set aside a damaged settings file.
@@ -446,13 +510,8 @@ drive. When the editor cannot find any folder, it keeps your preferences for the
 
 ### The Settings File
 
-To turn on Precise Intersect, close the editor and open `editor_settings.json` in your
-[user configuration folder](#where-your-preferences-live). Set `"boxSelection"` to `"intersect"` and
-`"preciseIntersect"` to `true`. Add either entry if it is missing. Keep your other settings.
-The [`selection.box`](../handbook/editor/editor/guides/ai-protocol.md#selection-by-box) command, which AI agents can
-send, follows the same preferences as a drag unless it is given different choices.
-
-Here is an example of the file.
+`editor_settings.json`, in your [user configuration folder](#where-your-preferences-live), is plain JSON. Here is an
+example of the file:
 
 ```json
 {
@@ -467,9 +526,12 @@ Here is an example of the file.
     {"root": "C:/Users/you/Games/Grid Sweeper", "name": "Grid Sweeper"}
   ],
   "columnWidths": {"inspector:Transform": 120},
+  "colourForm": "hex",
+  "valueForms": {"conjure.scene.local_transform.rotation": "quaternion"},
   "assetsView": "tiles",
   "boxSelection": "intersect",
-  "preciseIntersect": true
+  "preciseIntersect": true,
+  "showOnPlay": false
 }
 ```
 
@@ -477,10 +539,18 @@ Here is an example of the file.
   the editor starts.
 - **Several editors can share it.** Each change re-reads the file before it writes, so one editor does not undo
   another's changes. Two changes in the same instant can still lose one: the last one wins.
-- **A damaged file is never lost.** When the file is not valid JSON, or holds a value out of range (a `uiScale` of
-  400, say), the editor uses the defaults and logs a warning. Before it next saves, it copies the damaged file to
-  `editor_settings.json.bak`.
+- **From `columnWidths` on, a preference is in the file only once you changed it.** `consoleLevels` is the sum of the
+  levels you want: 1 for **Trace**, 2 for **Debug**, 4 for **Info**, 8 for **Warning**, 16 for **Error**, and 32 for
+  **Fatal**.
+- **A damaged file is never lost.** When the file is not valid JSON, or one of the values up to `recentProjects` is
+  wrong (a `uiScale` of 400, say), the editor uses the defaults for everything and logs a warning. Before it next saves,
+  it copies the damaged file to `editor_settings.json.bak`. A wrong value further down only gives that preference its
+  default.
 - **Keys the editor does not know are kept** when it saves.
+
+AI agents share some of these preferences. The
+[`selection.box`](../handbook/editor/editor/guides/ai-protocol.md#selection-by-box) command follows **Box selection**
+and **Precise Intersect** as a drag does, unless it is given different choices.
 
 ## Keyboard shortcuts
 
@@ -493,32 +563,45 @@ The shortcuts are fixed: the editor has no setting to change them.
 | Ctrl+Z | undo | **Edit** > **Undo** |
 | Ctrl+Y | redo | **Edit** > **Redo** |
 | Ctrl+S | save the scene; the first time, ask for a path | **File** > **Save scene** |
-| F5 | play the scene, or resume a paused game | **Play** > **Play** |
+| Ctrl+D | duplicate the selected entities, with their children | **Entity** > **Duplicate** |
+| F | frame the selection, or the whole scene when nothing is selected | **Entity** > **Focus** |
+| F5 | play the scene, pause the running game, or resume a paused one. A running game that has the focus and holds the mouse gets F5 itself | **Play** > **Play**, **Pause**, and **Resume** |
 | Shift+F5 | stop playing | **Play** > **Stop** |
+| Shift+F1 | release the mouse that a running game holds | **Play** > **Release Mouse** |
 
-These work whichever panel has the focus, and wait while a dialog is open. While the game is playing or paused, undo,
-redo and saving the scene are switched off.
+These work whichever panel has the focus, but in **Assets** Ctrl+D duplicates files instead. They wait while a dialog is
+open and while you [fly the camera](editor-tour.md#moving-the-camera) in the **Scene** view. Ctrl+D and F also do
+nothing while you type in a field or while the **Game** panel hands the keyboard to your game. While the game is playing
+or paused, undo, redo, and saving the scene are switched off.
+
+In **Project Settings** and **Properties**, Ctrl+Z first takes back the changes that still wait for **Apply**.
 
 ### In the panels
 
 | Keys | Where | Does |
 |---|---|---|
-| Q, W, E, R | **Scene** | choose the **Select**, **Move**, **Rotate** or **Scale** tool |
-| F | **Scene** | frame the selection, or the whole scene when nothing is selected |
+| Q, W, E, R | **Scene** | choose the **Select**, **Move**, **Rotate**, or **Scale** tool |
+| W, A, S, D, E, Q while you hold the right button | **Scene**, in 3D | [fly](editor-tour.md#moving-the-camera) forward, left, back, right, up, and down; Shift makes it faster |
+| Alt+drag | **Scene**, in 3D | turn the camera around the point it looks at |
 | Ctrl+click, Shift+click | **Scene** | add the entity you click to the selection, or take it out |
 | drag with the **Select** tool | **Scene** | [draw a box](editor-tour.md#selecting-with-a-box) and select what it takes |
 | Shift or Ctrl as you let go of the box | **Scene** | Shift adds what the box takes to the selection; Ctrl switches each entity in or out |
 | Escape while you draw the box | **Scene** | give the box up |
-| F2 | **Hierarchy** | rename the selected entity; Enter keeps the new name, Escape cancels |
-| Del | **Hierarchy** | delete the selected entities |
-| Del | **Assets** | delete the selected file; Undo brings it back |
-| Ctrl+click | **Hierarchy** | add a row to the selection, or take it out |
-| Shift+click | **Hierarchy** | select every row between the last one and this one |
+| Ctrl while you drag a light's handle | **Scene** | change the light in the toolbar's [snap steps](editor-tour.md#snapping); Escape puts it back |
+| F2 | **Scene**, **Hierarchy** | rename the selected entity in the **Hierarchy**; Enter keeps the new name, Escape cancels |
+| Del | **Scene**, **Hierarchy** | delete the selected entities |
+| F2 | **Assets** | rename the selected file or folder |
+| Ctrl+X, then Ctrl+V | **Assets** | move the selected files and folders into the folder you open; Escape gives up |
+| Ctrl+D | **Assets** | duplicate the selected files and folders |
+| Del | **Assets** | delete the selected file or folder; Undo brings it back |
+| Ctrl+click | **Hierarchy**, **Assets** | add a row to the selection, or take it out |
+| Shift+click | **Hierarchy**, **Assets** | select every row between the last one and this one |
+| Shift+right click, Shift+click | **Inspector** | copy the value of a row; paste it into another |
 | Alt+click | **Inspector**, while playing or paused | pin a value to keep when play stops, or unpin it |
 
-The **Scene** tool keys work while the **Scene** panel has the focus or the pointer is over it, and not while you type
-in a field. F works while the pointer is over the **Scene** view. F2 and Del work while the **Hierarchy** has the
-keyboard focus, and Del also while the list or the tiles of **Assets** have it.
+The **Scene** tool keys, Q, W, E, and R, work while the **Scene** panel has the focus or the pointer is over it, and not
+while you type in a field. F2, Del, and the Ctrl keys of **Assets** need the keyboard focus: click in the panel first.
+Renaming, moving, and duplicating files wait until you stop the game.
 
 ### In lists, fields and dialogs
 
@@ -528,6 +611,7 @@ keyboard focus, and Del also while the list or the tiles of **Assets** have it.
 | Left, Right | in a tree, fold or unfold a row, or move to its parent or first child; among tiles, move to the one before or after |
 | Enter on a row | act on it as a double click does; in the **Hierarchy**, frame the entity in the **Scene** view |
 | Tab | move the keyboard focus to the next control |
+| Shift while you drag a number | change it ten times as fast |
 | Enter in a field | keep what you typed |
 | Escape in a field or the colour picker | put back the value it had before you started |
 | Enter in a dialog | press its main button, except in dialogs that delete something or trust a project |
@@ -540,15 +624,17 @@ whoever opens it.
 
 | Setting | Follows | Kept in |
 |---|---|---|
-| theme, code ligatures, box selection, Precise Intersect, the limits of the undo history and its warning, UI scale, recent projects, the column widths you drag, and the **Assets** panel's view (list or tiles) | you | `editor_settings.json` in your user configuration folder |
+| [every preference](#every-preference), such as the theme, the UI scale, the undo history's limits, how colours are written, and the column widths you drag | you | `editor_settings.json` in your user configuration folder |
+| the layouts you saved | you | `layouts.json` there |
 | your themes | you | the `themes` folder there |
 | your fonts | you | the `fonts` folder there |
-| your answers to **Trust this project?** | you, on this computer only | `trusted_projects.json` in your per-user state folder: `%LOCALAPPDATA%\Conjure` on Windows, `~/.local/state/conjure` on Linux (or `$XDG_STATE_HOME/conjure`), `~/Library/Application Support/Conjure` on macOS |
-| the panel layout | the project | `.conjure/editor_layout.ini` in the project's folder |
-| the project's settings: window, time, physics, rendering, audio and the rest | the project | `project.json`, which you edit in the **Project Settings** window |
+| the projects you trust (**Trust This Project**) | you, on this computer only | `trusted_projects.json` in your per-user state folder: `%LOCALAPPDATA%\Conjure` on Windows, `~/.local/state/conjure` on Linux (or `$XDG_STATE_HOME/conjure`), `~/Library/Application Support/Conjure` on macOS |
+| where the panels are now, and which are open | the project | `.conjure/editor_layout.ini` in the project's folder |
+| how fast you fly in the **Scene** view | the project | `.conjure/editor_camera.json` in the project's folder |
+| the project's settings: window, time, physics, rendering, audio, layers, sound groups, and the rest | the project | the [project file](project-settings.md#the-project-file), whose name ends in `.cnjr` and which you edit in the [**Project Settings**](project-settings.md) window |
 
-The rest lasts only until the editor closes, or until you open another project: the gizmo tool, its space and snap,
-the **Scene** view's toggles, the **Inspector**'s **Advanced** option and the selection.
+The editor forgets the rest when it closes: the gizmo tool, its space and snap, the **Scene** view's toggles, the
+**Inspector**'s **Advanced** option, and the selection.
 
 How the editor does all this inside is in Learn the Source: [Themes](../handbook/editor/editor/guides/themes.md),
 [Fonts and code ligatures](../handbook/editor/editor/guides/fonts.md) and

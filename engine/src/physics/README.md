@@ -1,8 +1,8 @@
 # physics
 
 Rigid-body simulation over the ECS (`conjure::physics`, target `conjure_physics`, wave 3): Jolt Physics 5.3
-fully encapsulated behind `physics_world`, with ECS components for bodies, colliders, materials and a
-character controller, a fixed-step push / step / pull / contact pipeline, layer-filtered queries, cooked
+fully encapsulated behind `physics_world`, with ECS components for bodies, colliders, materials, joints, moving
+platforms, and a character controller, a fixed-step push / step / pull / contact pipeline, layer-filtered queries, cooked
 collision meshes with a glTF / OBJ importer, and a debug draw sink. Binding design: `docs/design/14_physics.md`;
 the cross-area decisions it cites are R6, R44, R47-R49 and R53 of `docs/design/09_cross_area_resolutions.md`
 and `ARCHITECTURE.md` 4.5. Public dependencies `conjure::core`, `conjure::ecs`, `conjure::scene` and
@@ -17,13 +17,13 @@ or cgltf symbol is reachable from a public header.
 | `physics_error.h` | `physics_error` (22 codes), `physics_error_name`, category `"physics"` |
 | `physics_layers.h` | `MAX_PHYSICS_LAYERS` (32), `physics_layer_mask` (`all`, `none`, `only`, `with`, `without`, `includes`), `physics_layer_table` (`from_json`, `to_json`, `add_layer`, `set_collides`, `collides`, `collision_mask`, `find`, `name`, `count`, `validate`) |
 | `physics_settings.h` | `MAX_GRAVITY_MAGNITUDE`, `physics_settings` (Jolt sizing, solver, sleeping, contact and command budgets, `layers`), `validate`, `from_json(physicsSection, layersSection)` |
-| `components.h` | `motion_type`, `rigid_body_flags`, `rigid_body`, `box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`, `physics_material` (reflected, registered as `conjure.physics.<struct name>`) |
-| `character_controller.h` | `ground_state`, `character_flags`, `character_controller` (68 bytes) |
+| `components.h` | `motion_type`, `rigid_body_flags`, `rigid_body`, `box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`, `physics_material`, `joint` (with `joint_kind`, `joint_drive`, `joint_body`), `moving_platform` (reflected, registered as `conjure.physics.<struct name>`); what physics makes of them, shared with the editor's overlay: `collider_set`, `collider_rotation`, `collider_pose`, `collider_body_plan` / `plan_collider_body`, `child_collider_plan` / `plan_child_colliders` |
+| `character_controller.h` | `ground_state`, `character_flags`, `platform_leave`, `character_controller` (68 bytes), `character_capsule` / `character_capsule_of` |
 | `contact_events.h` | `contact_kind`, `to_string`, `contact_event` (48 bytes) |
 | `queries.h` | `query_filter`, `raycast_hit`, `shape_cast_hit`, `sphere_shape_desc`, `box_shape_desc`, `capsule_shape_desc`, `cast_shape_desc` |
 | `collision_mesh_asset.h` | `COLLISION_MESH_ASSET_TYPE`, `COLLISION_MESH_IMPORTER_ID`, `collision_mesh_asset` (`from_geometry`, `from_payload`, `to_payload`, positions, indices, bounds, opaque Jolt shapes) |
 | `physics_debug_draw.h` | `physics_debug_draw_flags`, abstract `physics_debug_draw` (`line`, `triangle`, `text`) |
-| `physics_world.h` | `physics_stats`, `physics_world`: `attach` / `detach`, `push_transforms`, `step`, `pull_transforms`, `collect_contact_events`, `contact_events`, forces / impulses / velocities / `teleport` / `move_kinematic` / `wake` / `sleep` / `set_gravity`, `character_move`, `character_ground`, `drop_through`, `ignore_collision`, `trigger_stays`, `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast`, `shape_cast_all`, `body_pose`, `bounds`, `stats`, `debug_draw`, `on_asset_reloaded`, `validate` |
+| `physics_world.h` | `physics_stats`, `joint_placement`, `switched_off_part`, `physics_world`: `attach` / `detach`, `replace_layers`, `push_transforms`, `step`, `pull_transforms`, `collect_contact_events`, `contact_events`, forces / impulses / velocities / `teleport` / `move_kinematic` / `wake` / `sleep` / `set_gravity`, `character_move`, `character_ground`, `drop_through`, `ignore_collision`, `trigger_stays`, `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast`, `shape_cast_all`, `body_pose`, `joint_pose`, `bounds`, `stats`, `debug_draw`, `on_asset_reloaded`, `first_dropped_request`, `validate` |
 | `register.h` | `register_components`, `register_systems`, `register_asset_types`, the four system names |
 | `physics.h` | umbrella |
 
@@ -39,8 +39,8 @@ Jolt), `jolt_temp_allocator.h` (a step's scratch block, with the heap behind it 
 `contact_collector.{h,cpp}` (the `ContactListener` and `BodyActivationListener`), `warn_limiter.h` (repeated
 diagnostics), `collision_mesh_internal.h`,
 `collision_mesh_loader.{h,cpp}`, `collision_mesh_importer.{h,cpp}` (cgltf and OBJ readers, welding),
-`physics_world_internal.h` (`physics_world::state`) and one `physics_world_*.cpp` per concern (bodies,
-characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the registrations).
+`physics_world_internal.h` (`physics_world::state`) and one `physics_world_*.cpp` per concern (bodies, parts,
+joints, characters, platforms, sync, contacts, queries, debug) plus `physics_systems.cpp` (the registrations).
 
 ## How it works
 
@@ -110,8 +110,14 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   jobs Jolt adds while a step runs and for workers that start later.
 - **Layers.** Object layer = `(moving ? 32 : 0) + layer`: two broad-phase layers (static, moving), a
   64-entry `ObjectLayerPairFilterTable` derived from `physics_layer_table` (static-static never enabled),
-  and mask filters for queries. The table comes from `project.json` `extensions.physics_layers`
-  (`{"names": [...], "ignore": [[a, b], ...]}`, canonical `to_json`).
+  and mask filters for queries. The table comes from the project file's `extensions.physics_layers`
+  (`{"names": [...], "ignore": [[a, b], ...], "retired": [slot, ...]}`, canonical `to_json`). Bodies store the
+  index of their layer, so a layer that goes leaves its slot `retired`: the slot keeps its name and its pairs in
+  the file, `name()` is null for it and `find()` skips it. `resolve_layer` puts a body on a retired or unknown
+  layer on layer 0, with `UNKNOWN_LAYER`. `replace_layers` changes the table of an attached world between two
+  sessions (the editor calls it before Play). Jolt keeps references to its filters, so a table that differs in
+  which slots exist or collide builds a new `state` with new bodies behind the same `physics_world` address, pushes, and
+  wakes the dynamic bodies whose layer collides differently; queued commands and old contacts go with the old state.
 - **Object switches (#428).** The observers of `scene::disabled` and `scene::inactive` take the body or character
   away at once. If the step has finished but its contacts are still raw, the first switch collects them before
   the body IDs lose their rows. The next step reports the exits. On return the next push creates a new body
@@ -119,8 +125,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   resumes awake. For a one-step move the pull marks which velocities it showed. Even if the next pull misses
   the stop, those parts expire on return unless edited or released to dynamic motion. Removing the rigid
   body clears its suspended motion, so a replacement starts fresh.
-- **Bodies follow components.** ADDED / REMOVED observers on the eight physics components and
-  `scene::parent`, plus `observe_destroyed`, keep a pending-create list and per-row rebuild flags; the
+- **Bodies follow components.** ADDED / REMOVED observers on the ten physics components, `scene::parent`
+  and `scene::local_transform`, plus `observe_destroyed`, keep a pending-create list and per-row rebuild flags; the
   bodies are created, rebuilt and destroyed inside `push_transforms` (never from an observer, except that
   destruction frees the Jolt body at once so the entity is gone from queries). A pending entity whose
   body components go away again is tombstoned in `rowOfEntity` (`WITHDRAWN_ROW`) and dropped by the next
@@ -439,7 +445,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   the last active body of its pair falls asleep, so a solid pair reports `EXIT` at sleep and `ENTER` at wake
   (kept, `14_physics.md` P21).
 - **What the systems declare (code sweep F414).** The scheduler keeps systems apart by the components they
-  declare, so each of the four declares what its pass touches. `physics.push_transforms` reads the body
+  declare, so each of the four declares what its pass touches. `physics.push_transforms` reads the ten physics
   components, `local_transform` and `parent`, and writes `interpolated_transform` and `local_transform`:
   a queued teleport of a static body, or of a kinematic one that follows its transform, is written into
   the component by the push (`write_local_pose`). `physics.step` reads `character_controller`, from which
@@ -560,7 +566,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   while the table is being repaired after an overflow and does not hold the pair (the contact budget, above).
 - **Commands (P9).** Forces, impulses, velocities, teleports, wake / sleep, gravity and `character_move`
   are queued (`COMMAND_QUEUE_FULL` when `maxQueuedCommands` is reached; core `INVALID_ARGUMENT`, never
-  queued, for a non-finite vector or rotation) and applied in the next push; a command on a pending entity
+  queued, for a non-finite vector or rotation, or a rotation of zeros) and applied in the next push; a command on a pending entity
   is kept for one push. A command the entity's kind of body cannot take is refused at the call with
   `WRONG_BODY_KIND` (code sweep F413, `14_physics.md` P18): forces on anything but a dynamic body,
   velocities on a static one, `move_kinematic` on anything but a kinematic body that does not follow its
@@ -576,7 +582,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   entity's `local_transform` at once so later edits of it are measured against the teleported pose.
 - **Gravity bound (code sweep G1-2).** `set_gravity` refuses a gravity longer than `MAX_GRAVITY_MAGNITUDE`
   (1000 m/s^2, about 100 g) with core `INVALID_ARGUMENT` and keeps the one in effect, and
-  `physics_settings::validate` rejects such a settings gravity (a project.json `physics.gravity` included):
+  `physics_settings::validate` rejects such a gravity in the settings, including `physics.gravity` in the project file.
   Jolt's `SetGravity` takes any finite vector, and a huge one aborts the runtime.
 - **Characters.** `JPH::CharacterVirtual` with an inner kinematic body (so raycasts hit it and it shows
   up in contact events); `step()` runs `ExtendedUpdate` per character in table order before the Jolt
@@ -602,6 +608,14 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   jumping (its vertical velocity is that much above the ground's), so the vertical rule leaves it alone and
   `STICK_TO_FLOOR` steps it down one step behind the ground. The render scale of a character is `row.lastScale`, which the push refreshes
   from the entity's world scale without a rebuild (the capsule is never scaled).
+  Two settings change this. With `rideMovingGround` off the step takes neither the horizontal nor the vertical
+  velocity of the ground. `whenLeavingAPlatform` (`platform_leave`) picks what stays on a jump or a walk off the
+  edge: `KEEP_SIDEWAYS_SPEED` is the rule above; `KEEP_ALL_SPEED` adds the ground's vertical velocity;
+  `KEEP_ALL_BUT_DOWNWARD_SPEED` adds it only when the ground rises; `DROP_SPEED` clears `row.carriedVelocity`. With
+  the last three an upward velocity counts as a jump unless it is the one the character already has, `DROP_SPEED`
+  follows a lift that is stopping, and the two that keep everything go on carrying over a rounded edge of the same
+  body (`row.carrier`). A walk off the edge is known only after `ExtendedUpdate`, so its share is put right on the
+  velocity that call leaves. Both are read in every step and need no rebuild.
 - **Bodies on a character's head (#359).** A solid dynamic body no heavier than the character can ride
   the capsule if the normal from capsule to body lies within the character's walkable angle of up.
   Before a level or descending move, `rider_filter` checks the previous virtual contacts against the
@@ -616,6 +630,23 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   A resting crate stays awake with the character. Destruction, switching off, teleporting, moving or
   tipping through the transform, and a change of capsule or layer note the old support for the wake
   pass above. This resets the crate's sleep timer so it can fall.
+- **Moving platforms.** A body or character with `moving_platform` gives its loads each change of its velocity.
+  `step` does this in two halves. `gather_riders` runs before the characters: it asks the narrow phase, for every
+  awake platform in entity order, for the dynamic solids that touch it (1 mm) with a contact normal within 45
+  degrees of up (of down for a load with a negative `gravityFactor`), then for what stands on those.
+  `platform_load_filter` leaves out sensors and pairs that a joint keeps apart. A load found twice stays with the
+  shortest way down, then with the support it stands on more squarely. `carry_riders` runs after the characters and
+  before `PhysicsSystem::Update`: each load gets an impulse of its mass times the change, since the last step, of
+  the platform's velocity at the contact, a stack at the contact of its lowest body. A dynamic platform takes the
+  opposite impulse, and `cart_response` solves its recoil once for all loads, so their order does not matter. The
+  speed that friction from a sliding load gave the platform is not handed back. A platform on another platform is
+  walked from the outermost in, so its loads get each change once. No pose of a load is written.
+  `platform_record` holds the velocity and rotation the change is measured from. `track_platform` starts it at the
+  body's present velocity, `reset_platform` skips the step after a teleport, and `shift_platform_center` moves it
+  with the centre of mass, so none of the three kicks a load. For a character the change comes from the way its
+  sweep really went, and its inner body goes that way once more, as a kinematic move, while Jolt solves
+  (`finish_platform_characters` stops it). `test_platform_baseline.cpp` runs a scene without the component,
+  and prints a digest of it to compare with an older build.
 - **Query identity.** Casts report the body and the object that supplied the hit shape (`part`). Overlap
   calls can fill a parallel span of parts. Each owner appears once, preferring its own overlapping geometry,
   then the first overlapping child by full handle. A standalone object is its own part.
@@ -633,7 +664,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
 - **Queries.** Both `raycast` and `raycast_all` see triangle back faces. The list keeps one nearest hit per
   part, so a ray through a closed mesh counts its entry once. When the span is full, the farthest retained
   hit limits the search. These rays, `overlap_sphere`, `overlap_box`, `shape_cast`, and `shape_cast_all` go through the
-  narrow-phase query with layer mask, static, trigger and ignore filters. Rays are clamped to 1e6 m (an
+  narrow-phase query with layer mask, static, trigger and ignore filters. Ignoring the owner skips a whole body.
+  Ignoring a child skips its pieces and its own sensor. Rays are clamped to 1e6 m (an
   infinite `maxDistance` means unlimited) and a non-finite origin, rotation or direction yields nothing.
   Calling one (or `body_pose` / `debug_draw`) while `push_transforms`, `step` or `pull_transforms` runs
   asserts (`STEP_IN_PROGRESS`) and returns nothing: the `busy` flag covers every mutation of the row
@@ -651,10 +683,15 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   triangle primitive's index count must be a multiple of three, and a node with a negative determinant has
   its triangles' winding reversed. `collision_mesh_importer::VERSION` is 2 since those checks. Jolt
   simulates against the front face of a triangle (counter-clockwise seen from the side the body
-  approaches). `on_asset_reloaded` compares the published version with the versions each body used for
+  approaches). It also drops a triangle whose area in mesh units is too small, before any scale. When that
+  costs a mesh triangles, `prepare_triangles` tries again with the mesh enlarged by a power of two and keeps the
+  larger one if more survive, inside a `ScaledShape` that brings it back to size (`MESH_UNIT_CONVERSION` marks it, so
+  a joint's anchor is not scaled by it). `retained_triangle_count()` tells an importer how many survive (#451); the
+  renderer's glTF importer reaches it through the cooker in the engine's `renderer_subsystem.cpp`, which makes the
+  same asset from a render model. `on_asset_reloaded` compares the published version with the versions each body used for
   its convex and mesh colliders. A body that already used that version stays untouched. The same check
   applies to the last attempt on a parked body. Callers without a version can still request a rebuild.
-- **Settings.** `physics_settings::from_json` reads the snake_case keys of `project.json` `physics`;
+- **Settings.** `physics_settings::from_json` reads the snake_case keys of the project file's `physics`;
   invalid settings are logged and replaced by validated defaults at construction. `maxJobs` must be
   at least 64; the world lowers a `maxJobs` above 2,048 and a `collisionSteps` above 53, each
   with a WARN (see "Jobs and the settings"); `maxBodyPairs` and `maxContactConstraints` must be between 4 and 1 << 24 (Jolt's caches assert
@@ -670,7 +707,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
 - `push_transforms(f32 fixedDeltaTime, ecs::command_buffer *deferred = nullptr)` takes the deferred
   buffer the system passes (R47); outside a system the world's own buffer is flushed at the end of the
   push.
-- `physics_settings::penetrationSlop` (default 0.005 m, `penetration_slop` in JSON) is an extra field:
+- `physics_settings::penetrationSlop` (`penetration_slop` in JSON) is 0.005 m by default:
   Jolt's default 0.02 m leaves a resting box 1.5 cm deep, which the design's "within 1 cm" tests reject.
   A ten-box stack still compresses about 1.3 mm per contact whatever the slop or iteration count (Jolt's
   solver residual), so `test_physics_stack.cpp` allows 2 cm at the top.
@@ -679,12 +716,6 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
 - The free-fall and `collisionSteps` tests compare against Jolt's semi-implicit Euler closed form
   (`g dt^2 n(n+1)/2`), not `0.5 g t^2`, and say so in the test.
 - The Jolt job adapter runs helper ranges through `parallel_for_slots` (see "Jobs").
-- Parented rows are composed every push (see "Change detection"); 3.4 of the design only has the chunk
-  filter, under which a child of a moved parent would never be re-posed.
-- Queries are refused during the push and the pull as well as during the step (see "Queries"); 3.8
-  only names the step.
-- `physics_settings::validate` also rejects a `maxBodyPairs` or `maxContactConstraints` outside
-  4 .. 1 << 24 and a zero `maxCharacters` (2.1 lists none of them).
 - The only `new` outside Jolt's factory is `jolt::make_jolt_ref` (`jolt_include.h`) for the
   `CharacterVirtual`, a Jolt ref-counted object without a factory; its `JPH_OVERRIDE_NEW_DELETE` keeps
   the allocation on the tracked allocator. `jolt_job_system::CreateJob` uses placement `new` to build a job
@@ -694,7 +725,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
 - A character's `velocity` is written back every pull (Jolt leaves it as set, so walking into a wall
   keeps the pushed velocity while the position stops), less the ground velocity the step added (P20); the
   grounded vertical reset and the carrying described above are the engine's, not Jolt's.
-- `push_transforms` applies rebuilds before it flushes pending creations (3.4 lists the flush first): a
+- `push_transforms` applies rebuilds before it flushes pending creations: a
   rebuild that replaces a body (a `rigid_body` removed so the colliders make an implicit static body, an
   implicit static body given a `rigid_body`, an implicit static body whose colliders became triggers (it has
   no motion properties, P21), a shape left without colliders) queues the replacement, and
@@ -702,9 +733,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   or kinematic is replaced by the change detection after that flush, so the push flushes once more; no
   fixed step runs without the body.
 - The unit test of the job adapter (`14_physics.md` 9 step 2: 10k dependent jobs through a barrier with 0 and 4
-  workers) is not written. A case of `test_contact_events.cpp` drives the adapter on its own for the contact
-  slots, and whole-world steps with 0 and 4 workers (`slow/test_determinism_parallel.cpp`) cover the rest. The
-  physics test target links Jolt, so the test can be written.
+  workers) is not written at that size. `test_jolt_job_system.cpp` drives the adapter with smaller graphs of
+  dependent jobs, a case of `test_contact_events.cpp` for the contact slots, and whole-world steps with 0 and 4
+  workers (`slow/test_determinism_parallel.cpp`) cover the rest.
 
 ## Cross-module requests
 
@@ -713,8 +744,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC` maps to Jolt's `CROSS_PLATFORM_DETERMINISTIC`.
 - `core::jobs`: an allocation-free fire-and-forget `schedule` (a counter owned by the caller) would let
   the adapter drop the `parallel_for_slots` helper ranges.
-- `tests/benchmarks/bench_physics.cpp` (10k sleeping bodies, 2k active, raycast batches); the wiki pages
-  under `docs/handbook/engine/physics/guides/` and `docs/handbook/engine/physics.md` exist since wave 3 integration.
+- `tests/benchmarks/bench_physics.cpp` holds the benchmarks ("Testing"), all but the raycast batches; the wiki
+  pages under `docs/handbook/engine/physics/guides/` and `docs/handbook/engine/physics.md` exist since wave 3 integration.
 
 ## Threading
 
@@ -751,7 +782,9 @@ invalid slot, the original valid range and the number of slot drops. Every drop 
 `tests/physics/` (`conjure_physics_tests`, headless; it links Jolt, and the job adapter and contact collector cases
 use Jolt types directly) has one `test_<header>.cpp` per public
 header plus the design's topic files (`test_layers`, `test_rigid_body`, `test_colliders`, `test_fixed_step`,
-`test_component_sync`, `test_physics_stack`, `test_determinism`). `physics_test_fixture.h` builds a
+`test_component_sync`, `test_physics_stack`, `test_determinism`) and one file per later topic (`test_joints`,
+`test_child_colliders`, `test_moving_platform`, `test_platform_baseline`, `test_resting_bodies`,
+`test_jolt_job_system`, `test_object_activity`, `test_switched_off`). `physics_test_fixture.h` builds a
 registry, world and attached physics world with small budgets and runs push / step / pull / collect;
 `for_each_job_mode` runs a body with 0 and 4 workers; the fixture's spawn helpers (`spawn_box`,
 `spawn_following_plate`, `spawn_static_trigger`, `spawn_character`, ...) and `trigger_tally` are shared by the
@@ -763,8 +796,23 @@ systems (an `ecs::scheduler` with `register_systems`, the PARALLEL pull over chu
 the default test presets skip and the nightly presets run; the default executable keeps the same gate at
 2,000 bodies. The joint tests compare each step of moving and released chains on repeat runs with and
 without workers at one, two and four collision steps. They check warmed allocations on 1,000 hinges.
-The four `physics.step_1k_` benchmarks pair awake and sleeping hinge fields with identical free boxes.
-The `physics.setup` phase covers population and the first push. Steady times include the whole pipeline.
+
+The benchmarks are in `tests/benchmarks/bench_physics.cpp`. The `step_` rows time the whole pipeline, the `push_` rows
+the push alone, and `physics.sync_10k` the pull and the contact events. The hinge, push, and platform rows fail when
+their field loses a body or a step allocates more than it may (nothing, or for the platforms the two arrays of Jolt's
+broad-phase tree).
+
+- `physics.step_1k_hinges_awake` and `physics.step_1k_hinges_sleeping` are 1,000 hinges, with
+  `physics.step_1k_free_awake` and `physics.step_1k_free_sleeping` as the same boxes without joints. Their
+  `physics.setup` phase covers population and the first push.
+- `physics.push_1k_children_resting` and `physics.push_1k_children_moving` time the push alone, over 1,000 bodies with
+  four child colliders each: kinematic ones at rest, and dynamic ones whose pose the pull wrote before every push.
+- `physics.step_1k_platform_riders` is 100 platforms with ten frictionless loads each that turn round in every step.
+  `physics.step_1k_plain_platform_riders` is the same without `moving_platform`, so the difference is its cost.
+- `physics.step_10k_active`, `physics.step_10k_sleeping`, `physics.step_10k_sleeping_1k_triggers`, `physics.sync_10k`,
+  `physics.step_2k_settling`, `physics.step_10k_calm_stacks`, and `physics.step_10k_sleep_together` are the larger
+  scenes.
+
 Build and run with
 `python tools/build.py --build-dir <dir> --target conjure_physics_tests --test -R physics` (add
 `--target conjure_physics_slow_tests -L slow` for the slow cases).

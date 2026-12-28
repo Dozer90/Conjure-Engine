@@ -97,10 +97,10 @@ the first failure already-started subsystems are shut down in reverse and the er
 deterministic frame delta. Tests, CI, servers, `conjure_editor --headless --exec` and the editor's step button all
 drive the same public `step_frame()`.
 
-### D9. Configuration precedence: defaults < project.json < command line, validated once after merging.
+### D9. Configuration precedence: defaults < the project file < command line, validated once after merging.
 
 `application_desc::from_command_line()` performs the whole merge so `application` receives a final, validated
-`engine_config`. `project.json` has a versioned schema; unknown sections are preserved verbatim in `extensions`.
+`engine_config`. The project file has a versioned schema; unknown sections are preserved verbatim in `extensions`.
 
 ### D10. Pause is a simulation mode, not `timeScale == 0`.
 
@@ -120,14 +120,14 @@ and the brief. Stated here so review does not churn on it.
 project's `scripting.enabled` into a headless configuration, so `conjure_runtime --project <dir> --headless` boots a
 scripted project on a machine without .NET and without the game assembly: the smoke test of an export and every
 headless CI boot keep working as they did. The command line opts in with `--scripting`, which sets
-`scripting.enabled = true` in `apply_command_line`. That runs after `project.json`, so the flag wins as D9 requires,
+`scripting.enabled = true` in `apply_command_line`. That runs after the project file, so the flag wins as D9 requires,
 over the headless default and over a project whose `scripting.enabled` is false alike. `--headless --scripting` runs
 the project's C# and, with `scripting.required` at its default of true, fails the start with
 `SCRIPT_RUNTIME_NOT_FOUND` where no .NET runtime is found. `--scripting` together with `--no-scripting` is
 `BAD_ARGUMENTS` in either order, in the runtime and in the editor, which forwards both flags to the same parser.
 When scripting stays off in a headless run of a project that has scripts to run, the scripting subsystem's INFO
 line says that a headless run leaves the project's scripts off unless `--scripting` is given. A project has scripts
-to run when it enables scripting and names a game assembly, the one place its C# comes from: a `project.json`
+to run when it enables scripting and names a game assembly, the one place its C# comes from: a project file
 without a `scripting` section enables scripting by default, has nothing to hold back and gets the plain `disabled
 by configuration` line. The hint is the same when `--no-scripting` was passed as well, because the configuration
 does not record which flag was given. The editor keeps its own rule for a headless session (the null script host
@@ -145,7 +145,7 @@ The run goes on without scripts, as a scripted project always has in such a buil
 other nine sections keep `*_settings`. The two were called `physics_settings` and `audio_settings`, the names of
 `physics::physics_settings` and `audio::audio_settings`, which have other fields: a file that used both namespaces
 could not name either without qualification. `audio_config::deviceName` (formerly `device`) now carries the name of
-the field it is copied into. The members `engine_config::physics` / `::audio` and every `project.json` key,
+the field it is copied into. The members `engine_config::physics` / `::audio` and every project file key,
 `"device"` included, are unchanged.
 
 ### D14. A Windows export carries the Visual C++ runtime DLLs next to the game (code sweep F790).
@@ -348,11 +348,11 @@ feature level 11_0). Settings structs (all fields initialised):
 |---|---|
 | `window_settings` | `std::string title = "Conjure"`, `uint32_t width = 1600`, `uint32_t height = 900`, `bool fullscreen = false`, `bool resizable = true`, `bool vsync = true`, `aspect_ratio aspectRatio = {}` (fills; the shape of the game's picture, 4.2, #329) |
 | `time_settings` | `float fixedDeltaSeconds = 1/60`, `float maxFrameDeltaSeconds = 0.1f`, `uint32_t maxFixedStepsPerFrame = 8`, `float timeScale = 1`, `float forcedFrameDeltaSeconds = 0` (> 0 replaces the wall clock), `bool interpolatePhysics = true` |
-| `pacing_settings` | `uint32_t targetHz = 0` (0 = unpaced; used only when no vsync present happened), `bool sleepWhenUnfocused = true`, `bool paceForcedDelta = false` (a run with a forced frame delta is paced too, 3.3; no flag and no `project.json` key sets it) |
-| `rendering_settings` | `bool enabled = true`, `rhi_backend_choice backend = AUTO`, `gpu_validation_level gpuValidation = OFF` (`DEBUG_LAYER` in Debug by `defaults()`; `--gpu-validation off|debug|gpu`), `std::filesystem::path shaderDirectory = {}` (where `index.json` lies; empty = `<executable>/shaders`), `bool preferSoftwareAdapter = false` (WARP on D3D12, a CPU ICD on Vulkan through `rhi::device_desc::preferSoftwareAdapter`; the backend choice and the `AUTO` order stay, the null device ignores it; `--software-adapter`, no `project.json` key), `uint32_t offscreenWidth = 0`, `uint32_t offscreenHeight = 0` (the off-screen target of a headless runtime, not the editor, on a real backend, read back by `application::read_back_offscreen`; 0 x 0 = no target; set in code only), `offscreen_debug_view offscreenDebugView = NONE` (what that target's camera views show; `AMBIENT_OCCLUSION` is the SSAO term as grey, without shadows; needs a size; set in code only) (W5-GOLDEN-NIGHTLY-B) |
+| `pacing_settings` | `uint32_t targetHz = 0` (0 = unpaced; used only when no vsync present happened), `bool sleepWhenUnfocused = true`, `bool paceForcedDelta = false` (a run with a forced frame delta is paced too, 3.3; no flag and no project file key sets it) |
+| `rendering_settings` | `bool enabled = true`, `rhi_backend_choice backend = AUTO`, `gpu_validation_level gpuValidation = OFF` (`DEBUG_LAYER` in Debug by `defaults()`; `--gpu-validation off|debug|gpu`), `std::filesystem::path shaderDirectory = {}` (where `index.json` lies; empty = `<executable>/shaders`), `bool preferSoftwareAdapter = false` (WARP on D3D12, a CPU ICD on Vulkan through `rhi::device_desc::preferSoftwareAdapter`; the backend choice and the `AUTO` order stay, the null device ignores it; `--software-adapter`, no project file key), `uint32_t offscreenWidth = 0`, `uint32_t offscreenHeight = 0` (the off-screen target of a headless runtime, not the editor, on a real backend, read back by `application::read_back_offscreen`; 0 x 0 = no target; set in code only), `offscreen_debug_view offscreenDebugView = NONE` (what that target's camera views show; `AMBIENT_OCCLUSION` is the SSAO term as grey, without shadows; needs a size; set in code only) (W5-GOLDEN-NIGHTLY-B) |
 | `physics_config` | `bool enabled = true`, `math::vec3 gravity = (0, -9.81, 0)`, `uint32_t maxBodies = 65536`. Engine-side summary only (D13): `physics_subsystem` builds the full `physics::physics_settings` with `physics::physics_settings::from_json(project.physics, project.extensions["physics_layers"])`, so every field of `14_physics.md` 2.1 is authorable under `"physics"` (snake_case) without the engine naming it (R53) |
-| `audio_config` | `bool enabled = true`, `audio_backend_choice backend = AUTO`, `uint32_t sampleRate = 48000`, `std::string deviceName = ""` (empty = default; the `project.json` key is `device`), `float masterGain = 1`, `float dopplerFactor = 0`, `float speedOfSound = 343`, `std::vector<audio_group_setting> groups` (`{ std::string name; std::string parent; float gain; }`); mapped one-to-one onto `audio::audio_settings` by `audio_subsystem` (`12_audio.md` 4.4, 8; `NULL_DEVICE` -> `audio_backend_kind::NULL_BACKEND`) (R52) |
-| `assets_settings` | `bool hotReload = true` (polling file watcher + `hot_reload_controller`; ignored in Distribution and by cooked projects, off in `headless_defaults()` so a headless frame stays allocation-free, 09 item 15a), `bool deferStartupImports = false` (step 17 imports only the startup scene and what it uses and lists the rest; ignored by cooked projects; no `project.json` key and no flag: the editor sets it for a window that a person runs, `04_editor.md` 3.2; amended 2026-12-24, code sweep F732) |
+| `audio_config` | `bool enabled = true`, `audio_backend_choice backend = AUTO`, `uint32_t sampleRate = 48000`, `std::string deviceName = ""` (empty = default; the project file key is `device`), `float masterGain = 1`, `float dopplerFactor = 0`, `float speedOfSound = 343`, `std::vector<audio_group_setting> groups` (`{ std::string name; std::string parent; float gain; }`); mapped one-to-one onto `audio::audio_settings` by `audio_subsystem` (`12_audio.md` 4.4, 8; `NULL_DEVICE` -> `audio_backend_kind::NULL_BACKEND`) (R52) |
+| `assets_settings` | `bool hotReload = true` (polling file watcher + `hot_reload_controller`; ignored in Distribution and by cooked projects, off in `headless_defaults()` so a headless frame stays allocation-free, 09 item 15a), `bool deferStartupImports = false` (step 17 imports only the startup scene and what it uses and lists the rest; ignored by cooked projects; no project file key and no flag: the editor sets it for a window that a person runs, `04_editor.md` 3.2; amended 2026-12-24, code sweep F732) |
 | `scripting_settings` | `bool enabled = true`, `bool required = true` (false: missing runtime warns and disables), `std::filesystem::path gameAssembly` (relative to project root), `bool hotReload = true` (ignored in Distribution), `script_export_mode exportMode = FRAMEWORK_DEPENDENT` (`FRAMEWORK_DEPENDENT`, `SELF_CONTAINED`), `bool exportDebugSymbols = false` (R39) |
 | `modules_settings` | `std::vector<std::filesystem::path> searchPaths = {"modules"}`, `bool enginePlugins = true` (also discover `<engine>/plugins`), `std::vector<std::string> required = {}` (manifest names that must load) (R20) |
 | `jobs_settings` | `uint32_t workerCount = AUTO_WORKER_COUNT` (`0xFFFFFFFF` = `hardware_concurrency - 1` clamped to `[1, 16]`; `0` = every job runs inline on the calling thread, `08_testing.md` D4) |
@@ -364,9 +364,9 @@ struct engine_config {
     bool editor = false;                        // Set by conjure_editor; enables imgui_layer and editor hooks.
     bool runsProjectCode = true;                // False: the editor's Safe Mode (04_editor.md D27, #486). No module but
                                                 // the built-in ones, no script assembly, and no .NET loads. Set in code
-                                                // only: no project.json key and no engine flag names it.
+                                                // only: no project file key and no engine flag names it.
     uint64_t maxFrames = 0;                     // 0 = run until quit.
-    std::filesystem::path projectPath = {};     // Directory containing project.json; empty = no project.
+    std::filesystem::path projectPath = {};     // The project's folder or file (2.10); empty = no project.
     std::filesystem::path startupSceneOverride = {};
     core::log_level logLevel = core::log_level::INFO;
     std::filesystem::path logFile = {};
@@ -465,8 +465,14 @@ struct engine_context {
     modules::module_manager *modules = nullptr;        // registry() for reads; request_* for the editor (R19).
     diagnostics::check_registry *checks = nullptr;     // Self-verifying samples (area H 2.5).
     const frame_stats *stats = nullptr;                // Read by diagnostics_frame_stats (15_bindings.md) and the editor profiler (R51).
+    renderer::render_defaults *renderDefaults = nullptr;   // The live "rendering.defaults", also when rendering is off.
+    renderer::debug_draw *debugDraw = nullptr;         // nullptr without a renderer and in Distribution.
+    ui::ui_runtime *ui = nullptr;                      // The game's UI (19_ui_system.md 3.2).
+    bool audioStartsHeld = false;   // True: engine.audio_sync starts no source (the editor, game not running).
 };
 ```
+
+New members go to the end, so that none of the others moves.
 
 ### 2.6 `frame_memory` (`conjure/engine/frame_memory.h`)
 
@@ -563,6 +569,12 @@ Only a changed shape reaches the window. The layer leaves the cursor alone when
 cursor or `ImGuiMouseCursor_None` requests `cursor_shape::NONE` in `NORMAL` and `ARROW` in `CAPTURED`. Wait and
 Progress use the arrow because GLFW has no standard shapes for them.
 
+A host that shows the game in an ImGui window calls `set_game_mouse_area(picture)` while it draws that window, every
+frame the game plays (the editor's Game panel). In the next pump a pointer in `NORMAL` mode then moves and presses in
+the picture at once, before ImGui has recognised the hover, unless another ImGui window, a popup, or a drag is in the
+way. A drag stays with the side it began on. When the picture goes away in the middle of a press, the game UI's
+pressed button is cancelled, and the input state still gets the release.
+
 Amended 2026-12-22. The layer owned the shape in `NORMAL` alone, so a game that captured the pointer kept the
 editor's last shape, such as the hand from clicking Play, until it released it. `imgui_layer_stats::cursorUpdates`
 is gone: only tests read it, and they record the window's calls instead (`recording_window.h`, `08_testing.md` 1).
@@ -625,21 +637,36 @@ its consumer joins the loaded modules (`07_modules.md` 4.5; amended 2026-12-23, 
 
 ### 2.10 Project (`conjure/engine/project.h`)
 
+A project on disk is a folder with one `<name>.cnjr` file. An exported game has the same document as `project.json`
+with `"cooked": true` (3.6). Settings below apply to both files unless stated otherwise.
+`project_file_name(name)` proposes the file name for a new project, and a later change of the title does not rename
+the file.
+
 Modules are discovered by `module.json` manifests (`07_modules.md` 3.1): under each of `modules.searchPaths`,
 under `<engine>/plugins` when `enginePlugins` is true, and at the project root (the single `game` module); the
 `modules.required` names must load or startup fails (R20). `struct project_description` fields: `uint32_t
 schemaVersion = 1`, `std::string name`, `std::string version = "0.1.0"`, `std::string engineVersion`,
 `std::filesystem::path assetsRoot = "assets"`, `std::filesystem::path cookedRoot = "cooked"`,
 `std::filesystem::path startupScene` (relative to `assetsRoot`), `modules_settings modules`, the
-`window`/`time`/`physics`/`rendering`/`audio`/`scripting` settings structs, `core::json::document extensions` (opaque per-module sections preserved verbatim) and
-`bool cooked = false` (true in an exported build: only `cookedRoot` is mounted).
+`window`/`time`/`physics`/`rendering`/`audio`/`assets`/`scripting` settings structs, `alwaysInclude` (3.6 step 2),
+`ui_project_settings ui` (`19_ui_system.md` 6.2, 12.8), `layers` (the scene layer names, at most 32),
+`core::json::document extensions` (opaque per-module sections preserved verbatim) and
+`bool cooked = false` (true in an exported build: only `cookedRoot` is mounted, and `runtimeComponents` lists what it
+may load). `physicsSection` and `renderingSection` keep the raw objects of the file, so keys the engine does not read
+survive a save.
 
-`class project` holds `mRootDirectory` and `mDescription`. API: `static core::result<project> load(const
-std::filesystem::path &directory)`, `core::result<void> save() const`, `description()` (const and mutable),
-`root_directory()`, `assets_directory()`, `cooked_directory()` (absolute, resolved against the root) and
-`void apply_to(engine_config &config) const` (copies the settings sections and `startupScene`).
+`class project` holds its root folder, its file name, and `mDescription`. `static locate(path)` picks the file without
+opening it: the file `path` names, or in a folder its one `.cnjr` file, which wins over a `project.json` beside it.
+A folder with several is `PROJECT_INVALID` and asks for a project file. `static load(path)` opens what `locate` picks.
+It refuses a `project.json` that is not cooked (`PROJECT_INVALID`): the editor renames such a file when a person opens
+it (`04_editor.md`). `save()` replaces the opened file atomically, and fails when it has disappeared or become a link.
+`file_name()`, `file_path()`, `game_name()`, `description()` (const and mutable), `root_directory()`,
+`assets_directory()`, `cooked_directory()` (absolute, resolved against the root) and
+`void apply_to(engine_config &config) const` (copies the settings sections and `startupScene`) complete it, with
+`startup_problems()`: what would keep a start with a window from running these settings, at most one problem for each
+of configuration, physics, and audio.
 
-`project.json` (schema version 1, snake_case keys):
+The document (schema version 1, snake_case keys):
 
 ```json
 {
@@ -654,16 +681,21 @@ std::filesystem::path &directory)`, `core::result<void> save() const`, `descript
   "audio": { "backend": "auto", "sample_rate": 48000, "device": "", "master_gain": 1.0, "doppler_factor": 0.0,
              "speed_of_sound": 343.0, "groups": [{ "name": "Music", "parent": "", "gain": 0.8 }] },
   "assets": { "hot_reload": true, "always_include": [] },
+  "ui": { "registry": "", "default_font": "" }, "layers": ["Default"],
   "scripting": { "assembly": "bin/FeatureTest.Game.dll", "hot_reload": true,
                  "export_mode": "framework-dependent", "debug_symbols": false },
-  "extensions": { "physics_layers": { }, "editor": { } }
+  "extensions": { "physics_layers": { "names": ["default", "player"], "ignore": [["player", "player"]] } }
 }
 ```
+
+`extensions.physics_layers` names the physics layers and the pairs that do not collide (`14_physics.md` 2.2). Its
+optional `retired` lists the slots of deleted layers. A slot keeps its place, so the numbers that bodies store stay
+right. A `window` without a `title` takes the project's name, and `save()` leaves it out again.
 
 Rules: unknown top-level keys log one `WARN` each and are preserved in `extensions` on save. Amended 2026-12-22:
 `project::parse(text, rootDirectory, warnings)` takes `project_parse_warnings` (`LOG` by default). `QUIET` logs none of
 its WARNs (an unknown key, a key also in `extensions`, a source project's `runtime_components`, a legacy
-`rendering.anti_aliasing`) and parses the same project; the editor uses it to compare `project.json` with the settings
+`rendering.anti_aliasing`) and parses the same project; the editor uses it to compare the project file with the settings
 it holds, so its edits and undos do not repeat the WARNs that opening the project logged. `schema_version` greater than
 supported -> `PROJECT_SCHEMA_TOO_NEW`; missing file -> `PROJECT_NOT_FOUND`; parse failure -> `PROJECT_PARSE_FAILED` with
 yyjson line/column; missing `name` -> `PROJECT_INVALID`. Relative paths resolve against the project root. `fixed_hz` is
@@ -679,21 +711,31 @@ struct application_desc {
     core::clock *clockOverride = nullptr;       // Tests inject core::manual_clock; nullptr = steady clock.
     std::vector<std::string> unrecognisedArguments = {};   // Returned to the executable (--exec, --export).
     bool showHelp = false;
+    bool runtimeLoadingGate = false;            // Only conjure_runtime sets it (CONVENTIONS.md 9).
+    // Observes LOADING, READY, then FRAME after each completed update (the startup check of 3.6).
+    std::function<void(const engine_context &, application_progress)> progress = {};
 
     /// <summary>
-    /// Performs the whole configuration merge: baseConfig, then project.json (if --project), then command-line
+    /// Performs the whole configuration merge: baseConfig, then the project file (if --project), then command-line
     /// overrides, then validate(). The returned desc is final; application never re-reads configuration.
     /// </summary>
     [[nodiscard]] static core::result<application_desc> from_command_line(
       std::span<const std::string_view> arguments,
       const engine_config &baseConfig
     );
+
+    /// <summary>The same merge from options parse_command_line() already read.</summary>
+    [[nodiscard]] static core::result<application_desc> from_options(
+      const command_line_options &options,
+      const engine_config &baseConfig,
+      project_parse_warnings warnings = project_parse_warnings::LOG
+    );
 };
 
 [[nodiscard]] std::string_view command_line_help() noexcept;
 ```
 
-Recognised flags: `--project <dir>`, `--scene <asset path>`, `--headless`, `--frames <n>`,
+Recognised flags: `--project <folder or .cnjr file>`, `--scene <asset path>`, `--headless`, `--frames <n>`,
 `--rhi d3d12|vulkan|null`, `--audio miniaudio|null|off`, `--no-physics`, `--scripting`, `--no-scripting`,
 `--no-render`, `--width <n>`, `--height <n>`, `--fullscreen`, `--no-vsync`, `--fixed-hz <n>`,
 `--fixed-frame-delta <seconds>`, `--target-hz <n>`, `--time-scale <f>`, `--jobs <n>`, `--software-adapter`,
@@ -710,7 +752,7 @@ under `headless` (`project::apply_to`). `--scripting` sets
 `--fixed-hz <n>` sets `time.fixedDeltaSeconds = 1 / n` and raises `time.maxFrameDeltaSeconds` to that step when it is
 lower, so a rate below 10 starts: no flag sets the clamp, and `validate()` (2.3) refused such a run with a message
 about a field the user never set (amended 2026-12-22, code sweep A13-3). A clamp that is already higher is kept.
-`time.fixed_hz` in `project.json` does not raise it: the file has its own `time.max_frame_delta_seconds`.
+`time.fixed_hz` in the project file does not raise it: the file has its own `time.max_frame_delta_seconds`.
 
 ### 2.12 Errors and exit codes (`engine_error.h`, `exit_code.h`)
 
@@ -767,7 +809,8 @@ step_frame():
   5  subsystems.begin_frame(); layers.on_frame_begin()
        assets_subsystem:    asset_manager.begin_frame(frameIndex); asset_manager.update();
                             hot_reload_controller.update()  (editor/dev builds; R23)
-       scripting_subsystem: writes conjure_frame_block (time + input snapshot + ui_capture)
+       scripting_subsystem: writes conjure_frame_block (time + input snapshot + ui_capture) and adds the
+                            frame's presses and releases to those the next fixed step gets (below)
        imgui_layer:         ImGui::NewFrame()
   6  run_phase(FRAME_BEGIN)
   7  if simulationMode != PAUSED or the frame runs a step_fixed(n) request (it overrides PAUSED):
@@ -845,6 +888,11 @@ fraction carries to the next step_fixed frame, so a run of them advances `fixedT
 `time` (2.1). At a scale of zero the frame runs no fixed step and the mode still ends PAUSED. A frame that runs the
 accumulator (RUNNING or STEP_ONCE), `cancel_fixed_steps()` and `initialise()` drop the carry, so the accumulator
 never owes it twice (amended 2026-12-11, code sweep F146).
+
+A frame may run no fixed step, so a tap could fall between two steps. Step 5 therefore collects the presses and
+releases of keys, mouse buttons, and gamepads until the next `scripting.fixed_update`: every script's `OnFixedUpdate`
+of that step sees them once, later steps of the frame see none, and `OnUpdate` keeps its own frame's. Step 7 forgets
+what waits in a paused frame, at a time scale of zero, and after the window lost the focus (03_scripting.md).
 
 Step 1 applies a pending time scale before `begin_frame` reads it (as built, U0; 19_ui_system.md 4.6, D37).
 `application::request_time_scale` (a game's `time_set_scale`, `15_bindings.md` 2.3) and
@@ -941,7 +989,7 @@ target would run near 30 Hz (amended 2026-12-11, code sweep F230).
 | 9 | `ecs_subsystem`: `component_registry`, `world`, `scheduler(world, jobs)` | never fails |
 | 10 | `scene_subsystem`: `scene_manager(world, assets)`; scene components registered (`scene::register_components`) | never fails |
 | 11 | `audio_subsystem`: `audio_engine` (`miniaudio` or `null`); device failure falls back to `null` with `WARN`; registers audio component types into the ECS and audio asset types (R7) | never fails |
-| 12 | `physics_subsystem`: `physics::physics_settings::from_json(project.physics, extensions.physics_layers)` + `validate()` (R53), `physics_world(settings, jobs)` (Jolt global init is reference counted inside, `14_physics.md` P4), `attach(world)`; `physics::register_components`; `physics::register_asset_types` (`conjure.physics.collision_mesh`, R44); forwards asset `RELOADED` to `on_asset_reloaded` | `PHYSICS_INIT_FAILED` |
+| 12 | `physics_subsystem`: `physics::physics_settings::from_json(project.physics, extensions.physics_layers)` + `validate()` (R53), `physics_world(settings, jobs)` (Jolt global init is reference counted inside, `14_physics.md` P4), `attach(world)`; `physics::register_components`; `physics::register_asset_types` (`conjure.physics.collision_mesh`, R44); forwards asset `RELOADED` to `on_asset_reloaded`; outside the editor, which does it itself (`editor_context`), applies a scene's `conjure.physics.gravity` over the project's whenever the scene settings change (`13_scene.md` S13; an invalid value is a `WARN` and leaves the project's) | `PHYSICS_INIT_FAILED` |
 | 13 | `renderer_subsystem`: `renderer::create(renderer_desc)`; `renderer::register_asset_types`; registers renderer component types into the ECS; subscribes to asset events for `upload_*` / `release_*` (R7/R10) | `RENDERER_INIT_FAILED` |
 | 13a | `ui_subsystem` (since U1; `19_ui_system.md` 4.1, 17.3; amended 2026-12-16): owns the game's `ui::ui_runtime` (`engine_context::ui`), registers the UI asset types before step 17's scan and, in a project with `ui.registry`, installs the game UI's event router; at step 17 it installs the UI's providers and, in a runtime, loads the `ui.default_font` family and creates the registry's STARTUP instances before step 20; at step 18 it registers `engine.ui_publish` and `engine.ui_update` (SYNC, also while paused, before `engine.render_sync` and `engine.audio_sync`) and, with a renderer, `engine.ui_extract` (EXTRACT) | a `ui.registry` that names no asset, or an asset that is not a registry, fails step 17 naming the key |
 | 14 | `scripting_subsystem`: constructs `script_runtime` and registers `script_component`; no `initialize` yet because the bindings fill the native table at step 16 (R27) | never fails |
@@ -1029,13 +1077,28 @@ no later export can use it either, so the error says what the person has to do.
 `"cooked": true` (step 6 writes it) holds an earlier export. Without `export_settings::replaceEarlierExport` it is
 refused with `ALREADY_EXISTS`, so that whoever calls asks the person first; step 2 and the move look again, for a game
 that appeared meanwhile. A `project.json` that is any other JSON object is a project's and is refused with
-`BAD_ARGUMENTS`, like the open project's own folder, and so is one that is no JSON object, which may be either's. With
-the setting, what an export writes there goes whole: `cooked/`, `managed/`, `modules/`, `shaders/`,
-`CONTENT_NOTICES.txt`, `project.json` and the files of step 5, a link removed as a link while what it points at stays.
-Every other entry stays. A `<dir>` without such a `project.json`, or one that is or holds a folder the export reads from
-(the distribution directory, the prebuilt SDK, the project, the running program's folder), loses only the files the new
-export has too. The report warns when it holds any of those names, and names the files replaced in a folder that was no
-earlier export; it also warns when the earlier runtime went and step 5 copied none.
+`BAD_ARGUMENTS`, like the open project's own folder, and so is one that is no JSON object, which may be either's.
+`export_settings::requireNewDirectory` instead creates `<dir>` and refuses one that exists (an export into a
+time-stamped folder). With `replaceEarlierExport`, what an export writes there goes whole: `cooked/`, `managed/`,
+`modules/`, `shaders/`, `CONTENT_NOTICES.txt`, `project.json` and the files of step 5, a link removed as a link while
+what it points at stays. Every other entry stays. A `<dir>` without such a `project.json`, or one that is or holds a
+folder the export reads from (the distribution directory, the prebuilt SDK, the project, the running program's folder),
+loses only the files the new export has too. The report warns when it holds any of those names, and names the files
+replaced in a folder that was no earlier export; it also warns when the earlier runtime went and step 5 copied none.
+
+**The startup check.** With `export_settings::checkStartup` (off in the struct; `project.export` and `--export` turn
+it on, `--no-check-startup` off) step 6 starts the finished game before anything moves into `<dir>`:
+`engine/src/engine/export_startup.cpp` runs the copied program from the staging folder for 60 headless frames without
+sound, with `--scripting` when the project uses scripts, and with the user's folders and the temporary folder pointed
+at a folder of its own that is deleted afterwards. The runtime writes its milestones to the file
+`--startup-report` names. The check passes when the game ends with exit code 0 and has reported 60 completed updates,
+its startup scene, and its scripts. A game without progress for 30 seconds is stopped, with every process it started.
+The files the export wrote are recorded before the run and compared before the move, so a file or folder the game
+added or changed there refuses the export. `export_report::startupCheck` has the result. A program path over 251
+characters, which Windows cannot start, skips the check with a warning. A failed check is `EXPORT_FAILED` naming
+`check_startup`. Only a host that polls and gave an `export_review` may decide otherwise: the run waits until
+`export_review::keep` is set. True moves the game into place with a warning, if its files are still the recorded ones,
+and false ends the run with `CANCELLED`.
 
 **A game that still runs, and a full drive.** Windows refuses to replace a file that is open or running
 (`core::vfs::is_file_in_use`). `begin()` looks at every file of an earlier export and refuses, naming the one in use,
@@ -1071,7 +1134,7 @@ applied (amended 2026-12-22, code sweep F490; amended 2026-12-23, #360).
 **Script checks before writing (amended 2026-12-26).** When `publishManaged` is requested and either
 the project or engine enables scripting, `find_game_scripts` checks for sources left in the old
 `<project>/scripts/`. It refuses the export and names `project.move_scripts`. A stray source directly beside
-`project.json` gives a warning. For the standard game project, the export also checks for unrepresentable
+the project file gives a warning. For the standard game project, the export also checks for unrepresentable
 asset paths, scripts reached through directory links, and source links that leave the assets. If no
 `scriptsProject` was supplied and the assets contain eligible sources, it selects `<project>/Game.csproj`.
 
@@ -1079,7 +1142,7 @@ asset paths, scripts reached through directory links, and source links that leav
    "if a game adds it, then yes, it will need to be built on export"; before, the editor copied the last build).
    An add-on is a module of the project that ships and declares a `binary`: `<project>/module.json`, and the
    loaded ones among `<search path>/*/module.json`. A plugin of the engine is never built.
-   - `project.json` `extensions.build` names a CMake preset: one build in the project's folder for all of them,
+   - the project file's `extensions.build` names a CMake preset: one build in the project's folder for all of them,
      `cmake --build --preset <preset> --config Distribution`.
    - No preset: `cmake --build <module>/build --config Distribution` for each whose `build/` folder CMake has
      configured (`CMakeCache.txt`).
@@ -1117,7 +1180,7 @@ asset paths, scripts reached through directory links, and source links that leav
    sources.
 2. `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
    + `manifest.json` (`05_assets.md` 3.8). The assets that script fields name join them (05 3.8; amended 2026-12-23,
-   #267). `always_include` is project.json's `assets.always_include`, the asset paths that only code names, followed by
+   #267). `always_include` is the project's `assets.always_include`, the asset paths that only code names, followed by
    `export_settings::alwaysInclude`; a path that names no asset is a warning, and so is a font file, which only its
    `.font.json` brings (`19_ui_system.md` 12.8; amended 2026-12-24, #242). The database is scanned before the lookups.
    The content of every module step 4 ships is a root too, as `modules://<name>/` (`05_assets.md` 3.8); a module that
@@ -1148,16 +1211,18 @@ asset paths, scripts reached through directory links, and source links that leav
    folders is neither (amended 2026-12-23, code sweep F340).
    The exported `module.json` lists no content folder, since step 2 packed the files (amended 2026-12-24, code sweep
    F034).
-5. Copy the Distribution `conjure_runtime` executable, the `conjure_shared` library and `shaders/` (index.json
-   + blobs) next to it; from an MSVC build also `nethost.dll`, which `conjure_shared` imports (the output of
-   `conjure_scripting_nethost`, `engine/src/scripting/CMakeLists.txt`), and the Visual C++ runtime DLLs the
-   Distribution build placed next to the runtime: every `vcruntime140*.dll` and `msvcp140*.dll` that is not of
-   the debug runtime (with the 14.51 toolset `vcruntime140.dll`, `vcruntime140_1.dll`, `vcruntime140_threads.dll`,
-   `msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_2.dll`, `msvcp140_atomic_wait.dll` and `msvcp140_codecvt_ids.dll`;
-   D14). With them goes `THIRD_PARTY_NOTICES.txt`, the licence notices the build wrote next to the runtime (D15).
-   The step copies file by file: a copy that fails is `EXPORT_FAILED`.
-   A distribution directory without `shaders/index.json` refuses the export before step 1, so nothing is written,
-   unless the settings ask for no shaders (amended 2026-12-23, code sweep F028).
+5. Copy the Distribution `conjure_runtime` executable under the game's name (`game_file_stem(game_name())`, reported
+   as `export_report::runtimeFile` and noted in `cooked/program.json`, so that the next export replaces it, after a
+   change of the title too, and refuses a file there that is not the one it wrote), the `conjure_shared` library and
+   `shaders/` (index.json + blobs) next to it; from an MSVC build also `nethost.dll`, which `conjure_shared` imports
+   (the output of `conjure_scripting_nethost`, `engine/src/scripting/CMakeLists.txt`), and the Visual C++ runtime DLLs
+   the Distribution build placed next to the runtime: every `vcruntime140*.dll` and `msvcp140*.dll` that is not of the
+   debug runtime (with the 14.51 toolset `vcruntime140.dll`, `vcruntime140_1.dll`, `vcruntime140_threads.dll`,
+   `msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_2.dll`, `msvcp140_atomic_wait.dll` and `msvcp140_codecvt_ids.dll`; D14).
+   With them goes `THIRD_PARTY_NOTICES.txt`, the licence notices the build wrote next to the runtime (D15). The step
+   copies file by file: a copy that fails is `EXPORT_FAILED`. A distribution directory without `shaders/index.json`
+   refuses the export before step 1, so nothing is written, unless the settings ask for no shaders (amended 2026-12-23,
+   code sweep F028).
 6. Write `<dir>/project.json` with `"cooked": true` and `cooked_root = "cooked"`. When step 3 published managed code,
    `scripting.assembly` names the game assembly in `<dir>/managed`: the file name the project's own value ends in,
    or, when the project names none, `<stem>.dll` of the scripts project once step 3 published it, and otherwise
@@ -1165,13 +1230,13 @@ asset paths, scripts reached through directory links, and source links that leav
    (amended 2026-12-15). `modules.search_paths` is `["modules"]`, where step 4 put every module, and
    `modules.required` loses the editor-only modules, with a warning for each (amended 2026-12-23, code sweep F340).
 
-The exported folder runs standalone (`conjure_runtime --project <dir>`); on Windows without the Microsoft Visual
-C++ Redistributable when the distribution directory held the runtime DLLs of step 5, and with a warning in the
-report when it did not (D14). It carries the licence notices of the engine binaries in it when the distribution
-directory held `THIRD_PARTY_NOTICES.txt`, as the bin folder of every build does, and the report warns when it did
-not (D15). `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, its case tagged `[slow]`) stages
-`samples/feature_test` with its downloaded assets (no `Game.dll`, no sample plugin), exports it through
-`export_pipeline`, checks that the startup scene, `sub_scene` (which a script field names and the sample's
+The exported folder runs standalone: its program, started without `--project`, runs the `project.json` beside it.
+On Windows it does so without the Microsoft Visual C++ Redistributable when the distribution directory held the
+runtime DLLs of step 5, and the report warns when it did not (D14). It carries the licence notices of the engine
+binaries in it when the distribution directory held `THIRD_PARTY_NOTICES.txt`, as the bin folder of every build does,
+and the report warns when it did not (D15). `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, its case
+tagged `[slow]`) stages `samples/feature_test` with its downloaded assets (no `Game.dll`, no sample plugin), exports it
+through `export_pipeline`, checks that the startup scene, `sub_scene` (which a script field names and the sample's
 `assets.always_include` lists) and the prefabs that only script fields name are in the cooked manifest, runs the
 exported `conjure_runtime` headless as a process for 60 frames (exit 0), and loads the exported folder into the same
 component counts as the development project. The CI `windows-msvc-dev` export smoke exports the same sample with
@@ -1202,10 +1267,14 @@ step.
 | `game_layer.h` | `game_layer` |
 | `imgui_layer.h` | `imgui_layer`, `imgui_layer_stats` (`CONJURE_BUILD_EDITOR`) |
 | `debug_overlay_layer.h` | `debug_overlay_layer` (not Distribution) |
-| `project.h` | `project`, `project_description`, `project_module_entry` |
+| `project.h` | `project`, `project_description`, `project_module_entry`, `project_file_name`, `game_file_stem` |
 | `engine_error.h` / `exit_code.h` | `engine_error`, `make_error` / `exit_code` |
 | `engine_version.h` | `ENGINE_VERSION_MAJOR/MINOR/PATCH`, `engine_version_string()` |
-| `export.h` | `export_settings`, `export_report`, `export_pipeline` (3.6; R21) |
+| `export.h` | `export_settings`, `export_startup_check`, `export_review`, `export_report`, `export_run`, `export_pipeline` (3.6; R21) |
+| `project_scripts.h`, `script_source.h` | the C# files of a project, their build, and the classes they declare (`03_scripting.md` 3.10) |
+| `main_camera.h` | `find_main_camera`: the one choice of the camera the game shows (`02_renderer.md`) |
+| `game_screen.h`, `aspect_ratio.h` | `game_screen`, `game_picture`, `monitor_at` (the monitor under a window's centre), `monitor_ui_scale` / `aspect_ratio`, `framed_picture` (4.2) |
+| `model_prefab.h` | `convert_model_to_prefab`: the objects of a model file as a prefab document (`13_scene.md` 3.13) |
 | `ui_event_router.h` | `ui_event_router`, `ui_capture_flags`, `game_ui_surface`, `game_ui_surface_mode`, `make_game_ui_surface`, `ui_may_consume` (as built, U0: the game UI's seam, 3.1 step 3 and 4.2) |
 | `diagnostics/check_registry.h` | `check_record`, `check_registry` (thread-safe `report`, `records`, `all_passed`, `failed_count`; the `Conjure.Diagnostics.Check` binding writes here; area H 2.5) |
 | `log_category.h` | `CONJURE_DECLARE_LOG_CATEGORY(ENGINE)` |
@@ -1355,7 +1424,7 @@ each. The picture is the one a host set with `set_game_picture` (the editor's Ga
 off-screen target, else the window's framebuffer; while the window is minimised it is 0 x 0 and
 keeps its corner and scale, so the pointer does not seem to jump.
 
-**Aspect ratio (#329).** `window.aspect_ratio` in `project.json` is `"fill"` (the default) or two whole numbers from 1
+**Aspect ratio (#329).** `window.aspect_ratio` in the project file is `"fill"` (the default) or two whole numbers from 1
 to 10000, `"16:9"`; anything else refuses the project with the key's name. `framed_picture(surface, ratio)`
 (`aspect_ratio.h`) is the one place that computes the picture: the largest centred rectangle of that shape in whole
 pixels, its shorter fit rounded to the nearest one, a spare pixel in the bar on the right or below, and the whole
@@ -1378,11 +1447,14 @@ and `targetOrigin` are the picture's. In an editor the Game panel frames the pic
   framed, but the rule does not run there: a press over its bars reaches the game, at a position outside the screen.
 - With `"fill"` nothing changes: no view has a viewport or the flag, and no press or scroll is dropped.
 
-`runtime/main.cpp` is: `application_desc::from_command_line(arguments, engine_config::defaults())` (on error
-return `BAD_ARGUMENTS`; on `showHelp` print `command_line_help()`), construct `application`, `add_subsystem(
-bindings::scripting_bindings_subsystem)`, `layers().push_layer(game_layer)`, `initialise()` (on error return
-`INIT_FAILURE`), `return app.run()`. `conjure_editor` does the same with `config.editor = true`, pushes
-`imgui_layer` and `editor_layer` as overlays and consumes `unrecognisedArguments` for `--exec` / `--export`.
+`runtime/src/main.cpp` is: `parse_command_line` (on error return `BAD_ARGUMENTS`; on `help` print
+`command_line_help()`), without `--project` take the `project.json` next to the executable,
+`application_desc::from_options(options, engine_config::defaults())`, set `runtimeLoadingGate`, construct
+`application`, `add_subsystem(bindings::scripting_bindings_subsystem)`, `layers().push_layer(game_layer)`,
+`initialise()` (on error return `INIT_FAILURE`), `return app.run()`; `runtime/README.md` has its messages and its log
+file. `conjure_editor` does the same with `config.editor = true`, pushes `imgui_layer` (not when headless), a layer that
+ticks the editor's work, and, after `initialise()`, `editor_layer`, and consumes `unrecognisedArguments` for `--exec` /
+`--export`.
 
 `game_layer final : public layer` overrides `on_attach` (no-op; scene load is startup step 20) and `on_event`
 (window close -> `request_quit`).
@@ -1397,6 +1469,7 @@ bindings::scripting_bindings_subsystem)`, `layers().push_layer(game_layer)`, `in
 | Job workers (`workerCount`) | `core::jobs::job_system` | `PARALLEL` systems over chunks, Jolt step jobs (adapter implements `JPH::JobSystem`: `GetMaxConcurrency`, `CreateJob(s)`, `QueueJob(s)`, `FreeJob`, barriers via `JPH::JobSystemWithBarrier`), parallel NVRHI command-list recording, async asset IO/decode | `job_system` counters only |
 | Audio refill (`audio-refill`) | One `core::jobs::dedicated_thread` per live `audio_engine` | Keeps playing streams supplied during game loop stalls. Priming and seeks stay on jobs. Null output uses no refill thread (`12_audio.md` A18). | Exclusive decoder ownership transferred with atomics, one ring per stream |
 | Audio callback | miniaudio inside the `audio` backend | mixing | lock-free command queue and stream rings owned by `audio` |
+| Export startup check | One `core::jobs::dedicated_thread` for the check of 3.6, while an export runs it | Starts the copied game, reads its report, and waits for its end, so the host keeps drawing | flags the export polls; the result once it has ended |
 | (no thread) File watcher | `assets` | the polling stat pass runs as a LOW job, so a frame's wait on the main thread never runs it (D2; amended 2026-12-11, code sweep F134); `hot_reload_controller::update` polls its result on main (R38) | job completion |
 | (no thread) AI command server | `editor` | non-blocking sockets polled on main in `protocol_server::poll`; only `--ai-stdio` owns a `core::jobs::dedicated_thread` reader (R38) | mutex-guarded line queue |
 
@@ -1632,7 +1705,7 @@ wall; leaves >12 ms of the 16.6 ms frame for Jolt and scripts. `bench_engine_fra
 - Device-lost recovery (device recreation and GPU resource reload). v1 quits with `DEVICE_LOST`.
 - Runtime resizing of the worker pool.
 - Lockstep-deterministic servers that must never drop fixed time (set `maxFixedStepsPerFrame` very high and accept
-  slowdown; a documented project.json choice, no engine change).
-- Multiple windows / swapchains; hot reload of `project.json` while running.
+  slowdown; a documented project file choice, no engine change).
+- Multiple windows / swapchains; hot reload of the project file while running.
 - Interpolation of non-physics transforms (networking) can reuse `interpolated_transform` unchanged; writing it is
   the networking module's job.

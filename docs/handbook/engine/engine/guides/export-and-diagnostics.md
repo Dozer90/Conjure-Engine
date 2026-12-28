@@ -31,7 +31,9 @@ Usage and complete examples are described in the reference sections below.
 | Export while the host keeps drawing | `pipeline.begin(settings)`, then `run->advance(export_wait::POLL)` each frame until `run->finished()` ([Exporting over several frames](#exporting-over-several-frames)) |
 | Export from the editor | `conjure_editor --headless --project <dir> --trust-project --export <out>` (on Windows `conjure_editor_cli`, the console twin a shell waits for; `--trust-project` answers for a project the editor has not been told to trust, C++ guide: [Project trust](../../../editor/editor/guides/headless-and-commands.md#project-trust)) or the `project.export` command |
 | Choose what goes into the folder | `export_settings`: `alwaysInclude`, `copyRuntime`, `copyShaders`, `publishManaged`, `buildNativeModule`; the project's own `assets.always_include` ([What scripts name](#what-scripts-name)) |
+| Run the finished game before it replaces anything | `export_settings::checkStartup` ([The startup check](#the-startup-check)) |
 | Replace an exported game | `export_settings::replaceEarlierExport`, once the person agreed ([Exporting into the same folder again](#exporting-into-the-same-folder-again)) |
+| Put each export into a folder of its own | `export_settings::requireNewDirectory` ([Exporting into the same folder again](#exporting-into-the-same-folder-again)) |
 | Know what was written | the returned `export_report` |
 | Know why a font or a runtime component ships | `export_report::notes`, also logged as `export: ...` ([The game UI in an export](#the-game-ui-in-an-export)) |
 | Report a check from engine code | `context.checks->report(name, passed, detail, frame)` |
@@ -71,8 +73,8 @@ skipped. The editor's `project.export` answers with the `steps` list alone: its 
 | `cook_assets` | runs `asset_cooker::cook` from the startup scene, the project's `assets.always_include` and `alwaysInclude` into `<out>/cooked/content.cpak` + `manifest.json`; a project without a startup scene, or whose startup scene is not a known asset, cooks every asset (`includeAll`): stray files no importer handles and deleted sources are skipped with an export warning (`'<path>' skipped: record is NO_IMPORTER`) unless a cooked asset depends on them or one of the two lists names a file no importer handles. The cook skips `never_packed()` types in this sweep. Other unloadable assets still fail the step. The assets that script fields name join the cook ([What scripts name](#what-scripts-name)). The game's UI registry is always cooked, and its fonts only when text uses them ([The game UI in an export](#the-game-ui-in-an-export)); the licences the cooked content asks to credit go into `<out>/CONTENT_NOTICES.txt` | never |
 | `publish_managed` | publishes the bootstrap or stages the prebuilt SDK, then builds the [game assembly](#the-game-assembly) against it in Release if a scripts project was selected. The export omits assembly XML documentation and keeps symbols only when `scripting.debug_symbols` is true. | `publishManaged` is false, scripting is off, or neither `bootstrapProject` nor `prebuiltManagedDirectory` is supplied (a warning in the last case) |
 | `export_modules` | `module_manager::export_layout(<out>, DISTRIBUTION)` ships the loaded modules. Before the first step the pipeline refuses to start, naming each module, when one failed to load, did not come back from a reload or is faulted, when its manifest was rejected (`module_manager::rejected_manifests()`), when one the project requires is not loaded, or when one that ships requires an editor-only module; an unloaded module that is not required is a warning | the context has no module manager; with one, the step runs even when the project ships no module |
-| `copy_runtime` | copies `conjure_runtime` and `conjure_shared` from `distributionDirectory`, with them what an MSVC build placed there (`nethost.dll` and the Visual C++ runtime DLLs: every `vcruntime140*.dll` and `msvcp140*.dll` except the debug runtime) and the licence notices `THIRD_PARTY_NOTICES.txt`, plus `shaders/` unless `copyShaders` is false (every `index.json` and `.dxil` / `.spv` blob, subfolders included; the build's `.d` depfiles are left out; a `distributionDirectory` without `shaders/index.json` refuses the export before it writes anything), and the library of each runtime component the cooked content needs, with its notices ([Runtime components in an export](#runtime-components-in-an-export)) | `copyRuntime` is false, or `distributionDirectory` is empty (a warning says so) |
-| `write_project` | writes `<out>/project.json` with `"cooked": true`, `cooked_root = "cooked"` and `runtime_components` ([project.json](running-the-engine.md#projectjson)): each module binary shipped, with its file identity, the C# runtime when managed code was published, the system's Vulkan loader when the project renders with `AUTO` or `VULKAN`, the window system, the audio backends when audio is on, and each runtime component `copy_runtime` copied; once `publish_managed` published managed code, `scripting.assembly` names the game assembly in `managed/` ([The game assembly](#the-game-assembly)); `ui.default_font` is kept only when the pack holds that family; `modules.search_paths` is `["modules"]`, and `modules.required` loses the editor-only modules, with a warning for each | never |
+| `copy_runtime` | copies `conjure_runtime` under the game's own name (`game_file_stem()`, C++ guide: [The project file](running-the-engine.md#the-project-file)) and `conjure_shared` from `distributionDirectory`, with them what an MSVC build placed there (`nethost.dll` and the Visual C++ runtime DLLs: every `vcruntime140*.dll` and `msvcp140*.dll` except the debug runtime) and the licence notices `THIRD_PARTY_NOTICES.txt`, plus `shaders/` unless `copyShaders` is false (every `index.json` and `.dxil` / `.spv` blob, subfolders included; the build's `.d` depfiles are left out; a `distributionDirectory` without `shaders/index.json` refuses the export before it writes anything), and the library of each runtime component the cooked content needs, with its notices ([Runtime components in an export](#runtime-components-in-an-export)). `cooked/program.json` records the program's file name and identity, and `export_report::runtimeFile` its file name | `copyRuntime` is false, or `distributionDirectory` is empty (a warning says so) |
+| `write_project` | writes `<out>/project.json` with `"cooked": true`, `cooked_root = "cooked"` and `runtime_components` ([The project file](running-the-engine.md#the-project-file)): each module binary shipped, with its file identity, the C# runtime when managed code was published, the system's Vulkan loader when the project renders with `AUTO` or `VULKAN`, the window system, the audio backends when audio is on, and each runtime component `copy_runtime` copied; once `publish_managed` published managed code, `scripting.assembly` names the game assembly in `managed/` ([The game assembly](#the-game-assembly)); `ui.default_font` is kept only when the pack holds that family; `modules.search_paths` is `["modules"]`, and `modules.required` loses the editor-only modules, with a warning for each | never |
 
 ```cpp
 #include "conjure/engine/export.h"
@@ -92,9 +94,10 @@ for (const std::string &skipped : report->skippedSteps) {   // the steps that ha
 }
 ```
 
-The exported folder runs with `conjure_runtime --project <out>`; headless, `--headless --frames 60` is the smoke test
-the integration suite runs (C++ guide: [The runtime](../../runtime/guides/index.md)). A headless run executes no C#: add
-`--scripting` to smoke-test a scripted game with its scripts running, on a machine with .NET.
+The exported folder runs with the program named after the game, or with `conjure_runtime --project <out>`; headless,
+`--headless --frames 60` is the smoke test the integration suite runs (C++ guide:
+[The runtime](../../runtime/guides/index.md)). A headless run executes no C#: add `--scripting` to smoke-test a scripted
+game with its scripts running, on a machine with .NET.
 
 > [!IMPORTANT]
 > The pipeline needs a *development* project: a cooked folder has no asset database and `run()` answers
@@ -111,7 +114,7 @@ never built. How an add-on is built depends on what the project holds:
 
 | The project has | What step 1 does |
 |---|---|
-| a CMake build preset in `project.json`, `"extensions": {"build": "<preset>"}` | one `cmake --build --preset <preset> --config Distribution` in the project's folder, for all add-ons |
+| a CMake build preset in the project file, `"extensions": {"build": "<preset>"}` | one `cmake --build --preset <preset> --config Distribution` in the project's folder, for all add-ons |
 | no preset, and an add-on with a `build/` folder that CMake has configured | `cmake --build <module>/build --config Distribution` for each of them |
 | neither, but a `CMakeLists.txt` in the add-on's folder | the export is refused before it writes anything: `EXPORT_FAILED` names the add-on and what to set up |
 | none of these | it came as a finished binary, which ships as it is; a line in the log names it |
@@ -180,6 +183,10 @@ core::result<engine::export_report> report = exportRun->take_result();  // the r
   `publish_managed` asks `dotnet --version` before its first command, and a tool that has exited while a process it
   started still holds its output open is waited for until the output closes or the timeout passes.
 
+- **The startup check.** With `checkStartup`, `write_project` starts the finished game on a thread of its own. The calls
+  with `POLL` return at once until the game has ended, and `current_step()` is `check_startup` meanwhile
+  ([The startup check](#the-startup-check)).
+
 - **Progress.** A call that ends a step tells the callback the next step's name, or `"done"`, before it returns, so a
   host that draws between two calls shows a step before the call that works on it. The callback is called from inside
   `begin()` and `advance()`: it must not call into the run, nor destroy it.
@@ -209,6 +216,58 @@ core::result<engine::export_report> report = exportRun->take_result();  // the r
   by `begin()`, or by its `cook_assets` when both had begun. When the first has finished by then, the second finds its
   game and answers `ALREADY_EXISTS`, unless it may replace one.
 
+### The startup check
+
+With `export_settings::checkStartup` the export runs the finished game before it moves into `<out>`, so a game that does
+not start never replaces one that does. The field is false by default. `project.export` sets it unless its
+`checkStartup` argument is false, and `--export` unless `--no-check-startup` is given. The check is a part of
+`write_project`: the progress callback is told `check_startup`, but `steps` and `skippedSteps` do not name it.
+
+The game runs from the staging folder without a window or sound, for 60 frames, with its scripts when the project
+enables scripting (C++ guide: [The startup report](../../runtime/guides/index.md#the-startup-report)). Its working
+folder and the variables that name the user's home, settings, and temporary folders point to a folder of its own in the
+system's temporary directory, which the export removes afterwards. That protects the person's saved games, but it does not
+confine the game: code that writes to any other path does so.
+
+`export_report::startupCheck` holds the result, an `export_startup_check`. `export_run::startup_check()` gives it too,
+also after `take_result()` returned an error.
+
+| `status` | What it means |
+|---|---|
+| `disabled` | `checkStartup` is false |
+| `passed` | the game ended cleanly after 60 frames, with the startup scene loaded when the project names one, and no script failed |
+| `failed` | `cause` names the first failure, `exitCode` the code the game ended with |
+| `timedOut` | the game made no progress for 30 seconds, or another program held its file that long |
+| `cancelled` | the export was cancelled while the game ran |
+| `skipped` | on Windows, the staged program's path is too long to start it; a warning says so, and the export goes on |
+| `noPlayer` | the export copied no runtime, so there is nothing to run |
+
+A check that fails or times out ends the export with `EXPORT_FAILED` naming `check_startup`, and `<out>` is as it was.
+Before the move the export also compares the staging folder with what it was before the game ran. A game that added,
+changed, or removed a file there fails the export in the same way, even when the check passed.
+
+**Asking a person.** A host that polls can let somebody keep a game that failed. Create an `export_review`, keep it
+alive, and give it to `export_settings::review`:
+
+```cpp
+const std::shared_ptr<engine::export_review> review = std::make_shared<engine::export_review>();
+settings.checkStartup = true;
+settings.review = review;                    // a weak pointer: the host owns the review
+// after advance(export_wait::POLL):
+if (review->failure.has_value() && !review->keep.has_value()) {
+    draw_question(*review);                  // sets review->keep once somebody answered
+}
+```
+
+The run waits until `keep` has a value. True moves the export into `<out>` with a warning that begins "Kept despite the
+failed startup check."; false ends it with `CANCELLED`, and so does letting go of the review. With `export_wait::BLOCK`
+nobody is asked: a failed check fails the export.
+
+The review also remembers what `<out>` held when the export first looked at it. When anything there changes before the
+move, the export stops with "The export folder '<out>' has changed. Check its contents and export again." A host that
+asks before it replaces a game passes the same review to both exports, the refused one and the one with
+`replaceEarlierExport`, so the second is held to what the first one saw.
+
 ### Exporting into the same folder again
 
 The steps write into `<out>/.conjure_export/new`, and the end of `write_project` moves the finished export into `<out>`
@@ -225,17 +284,26 @@ settings.replaceEarlierExport = true;       // the person said yes
 ```
 
 - **Which folder.** `<out>` holds an earlier export only when its `project.json` is a JSON object whose `"cooked"` is
-  `true`: `write_project` writes it, and a development project never has it. A folder whose `project.json` is any other
-  JSON object holds a project, whose file the export would replace: it is refused with `BAD_ARGUMENTS`. So is one whose
-  `project.json` is no JSON object, such as one with a comma too many: it may be either.
-- **What goes.** What an export writes directly in `<out>`: the folders `cooked/`, `managed/`, `modules/` and
+  `true`: `write_project` writes it, and a development project never has it. A folder with a `.cnjr` file holds a
+  project, whatever else is in it, and is refused with `BAD_ARGUMENTS`. So is one whose `project.json` is any other JSON
+  object, which is a project from before `.cnjr` files, and one whose `project.json` is no JSON object, such as one with
+  a comma too many: it may be either.
+- **What goes.** What an export writes directly in `<out>`: the folders `cooked/`, `managed/`, `modules/`, and
   `shaders/`, with everything in them, `project.json`, `CONTENT_NOTICES.txt`, and the files `copy_runtime` copies (the
-  runtime executable, `conjure_shared`, `nethost.dll`, `THIRD_PARTY_NOTICES.txt`, the redistributable Visual C++ runtime
-  DLLs and the runtime components' libraries), so a component or a font credit the new export no longer needs does not
+  game's program, `conjure_shared`, `nethost.dll`, `THIRD_PARTY_NOTICES.txt`, the redistributable Visual C++ runtime
+  DLLs, and the runtime components' libraries), so a component or a font credit the new export no longer needs does not
   stay behind. A symbolic link, or a junction on Windows, is removed as a link and what it points at stays. An entry of
   the other kind is not the export's and stays: a link or a file named like one of those folders, a folder named like
   one of those files.
+- **The program.** `cooked/program.json` says which program the earlier export wrote, so it goes also when the game has
+  another name now. An export without that file, from before programs were named after the game, is known by the fixed
+  name `conjure_runtime`. The export replaces the program only while it is the file that was recorded. A program that
+  changed since, or a file of your own with the new program's name, is refused with `EXPORT_FAILED`: "Cannot verify
+  '<file>' as part of the previous export. Move it aside, or choose another export folder."
 - **What stays.** Everything else in `<out>`, such as a player's saved games or a readme.
+- **A new folder each time.** With `requireNewDirectory` the export makes `<out>` itself, and fails with `EXPORT_FAILED`
+  when anything has that name already. `project.export` sets it for `appendTimecode`, after it chose a name with the
+  date and the time.
 
 Two guards keep `<out>` whole. With both, only files that the new export has as well are replaced, and a warning in
 `export_report::warnings` names the entries that stay; both stay silent when `<out>` holds none of the names above:
@@ -300,6 +368,10 @@ the Assets panel cannot list. It creates a missing project file and builds into 
 intermediates. For a project that already references `Conjure.Managed`, export can add a missing `Conjure.Ui`
 reference. It reports the edit, or warns and tries the build anyway if it could not update the file. The
 managed commands set `ContinuousIntegrationBuild=true` and `EnableSourceLink=false` and map build paths.
+
+Both Play and export pass `-p:EnableDynamicLoading=true` when building the game's C# project. This copies
+runtime package dependencies beside the game assembly even if an older project omitted the setting or set
+it to false. The override leaves the file unchanged and applies only to the game build, outside the SDK publish.
 A framework-dependent publish omits the apphost.
 
 The injected targets reject outside sources (`CONJURE001`) and project references (`CONJURE002`). Export checks
@@ -396,24 +468,23 @@ each cooked font family's licence, copyright and licence text, as its font docum
 
 ### What scripts name
 
-A scene does not depend on what its scripts' fields point at, so loading it loads none of that. `cook_assets` follows
-those fields itself, as the cook's `extendRoots`: it reads each cooked scene and prefab and makes every asset that a
-script field names a root, and so on for the prefabs that come in this way.
+Export follows script fields independently of any loads during play. The cook's `extendRoots` reads each cooked
+scene and prefab, makes each asset a script field names a root, and follows the prefabs it finds in turn.
 
-- It goes by the value: a string that is the id or the path (`assets://scenes/level2.scene.json`) of an asset of the
-  project names it, alone, in a list or nested. The scripts need not be compiled. A text that is spelled like an asset's
-  id or path ships that asset too.
+- A saved script value can name an asset by ID or by path (`assets://scenes/level2.scene.json`), including in
+  a list. A text path can therefore bring a file into the pack. Scene references count for packing even though the
+  engine waits for a scene load request at run time.
 - Fields marked as entity references are left out.
 - An id that no asset has, or whose file is gone, is an export warning: `field 'Sound' of script 'Game.Spawner' on
   'Spawn point' in 'assets://scenes/start.scene.json' holds the id <id>, which is no asset of this project`. It says
   `of a script` when the entry has no stored class name. So is a path below a mount of the asset
-  database that names nothing (`holds the path '...'`); other text with a scheme, such as a web address, is not. Each
-  document has one warning for each such id or path.
+  database that names nothing (`holds the path '...'`); other text with a scheme, such as a web address, is not, nor is
+  an unknown id in a field the class declares as text. Each document has one warning for each such id or path.
 - An asset that is there but cannot cook, such as one whose import failed, fails the step, as it does when a component
   names it.
 
-An asset that only code names, by its path or as a field's value in the class, is not found this way, and neither is one
-that an `AssetId` field of a component written in C# holds. `project.json` lists those in
+The export also checks compiled project sources for whole path literals, field defaults, and asset members of C#
+components. For paths constructed at run time, list each possible target in
 `assets.always_include` (`project_description::alwaysInclude`): `scheme://path` each, inside the mount, else the project
 does not open. The cook takes them with `export_settings::alwaysInclude`; one that names no asset is the export warning
 `always_include '<path>' is not a known asset`. The step scans the asset database before it looks the list up, so files
@@ -448,7 +519,9 @@ class only the compiler found is not reported.
 
 ### The game UI in an export
 
-`cook_assets` cooks the game's UI from the project's `ui` settings ([project.json](running-the-engine.md#projectjson)):
+`cook_assets` cooks the game's UI from the project's `ui` settings (C++ guide:
+[The project file](running-the-engine.md#the-project-file)). In the messages below, `<project file>` is that file's
+name, such as `MyGame.cnjr`:
 
 - **The registry.** The editor's next export picks up the registry set by `ui.create` or `project.set_settings`.
   The cook includes the registry through `alwaysInclude`, along with the documents it lists and their dependencies.
@@ -468,11 +541,11 @@ class only the compiler found is not reported.
   these that applies:
 
     1. what names the font itself: `node 'Score' of '<document>' names it`, `'<asset>' names it`,
-       `project.json assets.always_include names it`, or
+       `<project file> assets.always_include names it`, or
        `field 'Font' of script 'Game.Hud' on 'Menu' in '<scene>' names it`;
-    2. the default family: `node 'Score' of '<document>' has no font and project.json ui.default_font names it`;
+    2. the default family: `node 'Score' of '<document>' has no font and <project file> ui.default_font names it`;
     3. a fallback chain: `it is a fallback of '<font>'`, the font that text draws with;
-    4. the setting: `project.json ui.engine_font_fallback is true`.
+    4. the setting: `<project file> ui.engine_font_fallback is true`.
 
   A node with no name is named by its id, `node <id> of '<document>'`. `write_project` keeps `ui.default_font` in the
   exported `project.json` only when the pack holds that family, and `ui.engine_font_fallback` true only when the pack
@@ -480,9 +553,9 @@ class only the compiler found is not reported.
 
 | Refusal | `EXPORT_FAILED` names `cook_assets` and... | Written |
 |---|---|---|
-| `ui.registry` or `ui.default_font` names no known asset | the key and its value: `project.json ui.registry '<path>' is not a known asset`; this is checked before the cook | nothing |
+| `ui.registry` or `ui.default_font` names no known asset | the key and its value: `<project file> ui.registry '<path>' is not a known asset`; this is checked before the cook | nothing |
 | `ui.engine_font_fallback` is true and the database has no engine font | the key and the font's path; this is checked before the cook too | nothing |
-| text with no font of its own, and no `ui.default_font` | `UI_NO_FONT: text with no font in node 'Score' of '<document>', ...; set a font on the node, or name a font document in project.json ui.default_font`, naming every such node | no pack |
+| text with no font of its own, and no `ui.default_font` | `UI_NO_FONT: text with no font in node 'Score' of '<document>', ...; set a font on the node, or name a font document in <project file> ui.default_font`, naming every such node | no pack |
 | a cooked font the font type's export inspector cannot read | the font, with `the cooked font cannot be read` in its reason, as [below](#assets-the-cook-refuses) | no pack |
 
 ### Assets the cook refuses
@@ -498,10 +571,10 @@ export step 'cook_assets' failed: 1 asset cannot be cooked, so nothing was writt
 - The first five failures by path are listed, then `and <n> more, which the log names`. The cook logs every one as a
   `cook:` ERROR.
 - `used by` names up to five users and how many more there are: the cooked assets that depend on it,
-  `project.json assets.always_include`, `project.json ui.registry`, `the export's own always_include` for
+  `<project file> assets.always_include`, `<project file> ui.registry`, `the export's own always_include` for
   `export_settings::alwaysInclude`, and script fields. For a font it adds the documents that use it
-  `through project.json ui.default_font`, those that use it `through the fallback of '<font>'`, and
-  `project.json ui.engine_font_fallback`. An asset cooked only as the startup scene or as a module's content has no
+  `through <project file> ui.default_font`, those that use it `through the fallback of '<font>'`, and
+  `<project file> ui.engine_font_fallback`. An asset cooked only as the startup scene or as a module's content has no
   `used by`.
 - A reason of more than three lines is cut there, with `(<n> more lines in the log)`.
 - A file is one failure. Its sub-assets are left out when it failed itself, and stand together under its path when it is
@@ -517,13 +590,13 @@ A runtime component ships only when the cooked content needs it: the cook's `run
 extension) from `distributionDirectory`, appends its notices to `THIRD_PARTY_NOTICES.txt` after a blank line, and adds
 a note: `<library> (<n> bytes) ships because '<font>' needs the runtime component 'freetype': <reason>`. `<font>` is the
 first cooked font that needs it, and the reason is one of [the reasons above](#the-game-ui-in-an-export), where the
-default family reads `it is the default font of node '...' of '...' (project.json ui.default_font)`.
+default family reads `it is the default font of node '...' of '...' (<project file> ui.default_font)`.
 `write_project` then lists the component in `runtime_components` with its file identity, and the exported game loads
 it at startup (C++ guide: [Runtime components](running-the-engine.md#runtime-components)).
 
 | Case | Result |
 |---|---|
-| the library or its notices file is missing from `distributionDirectory` | `EXPORT_FAILED` naming `copy_runtime`, the component, the file and the asset that needs it; the files copied before it stay. A component never ships without its notices |
+| the library or its notices file is missing from `distributionDirectory` | `EXPORT_FAILED` naming `copy_runtime`, the component, the file, and the asset that needs it; `<out>` is as it was before the export. A component never ships without its notices |
 | the content names a component this engine does not ship | `EXPORT_FAILED` naming `copy_runtime`, the component and the asset |
 | the export copies no runtime (`copyRuntime` false or no `distributionDirectory`) | a warning per component: `'<asset>' needs the runtime component '<component>', which step 5 did not copy; the exported project.json does not list it, so the game runs without it` |
 
@@ -564,15 +637,19 @@ for (const engine::diagnostics::check_record &record : checks.records()) {
 | `result<unique_ptr<export_run>> begin(const export_settings &, const progress_fn & = {})` | the checks `run()` makes before step 1, then a run that has done no step yet |
 | `void export_run::advance(export_wait)` | go on with `current_step()`: `POLL` returns while a tool runs, `BLOCK` waits for it |
 | `bool export_run::finished() const`, `string_view export_run::current_step() const` | the run's place |
+| `const export_startup_check &export_run::startup_check() const` | the startup check so far, also after an error |
 | `string_view export_run::waiting_for() const` | with `POLL`, what a person has to close before the finished export can move into place; empty otherwise |
 | `void export_run::cancel()` | end the export now with `CANCELLED`, killing a running tool |
 | `result<export_report> export_run::take_result()` | the report or the error, once |
 | `result<bool> repair_interrupted_export(const path &)` | puts the earlier game back after an export was killed as it moved into place; true when files came back |
 | `export_pipeline::STEP_NAMES` | the step names, in order |
+| `static vector<string_view> export_pipeline::steps_with_work(const project &, const module_manager *)` | the steps that have something to do for this project, for a host that lists them before it starts |
 | `export_pipeline::NOTICES_FILE_NAME` | `"THIRD_PARTY_NOTICES.txt"`, the licence notices `copy_runtime` ships |
 | `export_pipeline::CONTENT_NOTICES_FILE_NAME` | `"CONTENT_NOTICES.txt"`, the notices of the cooked content `cook_assets` writes |
-| `struct export_settings { outputDirectory, distributionDirectory, alwaysInclude, buildNativeModule, cmakeExecutable, publishManaged, dotnetExecutable, bootstrapProject, prebuiltManagedDirectory, scriptsProject, artifactsDirectory, runtimeIdentifier, copyRuntime, copyShaders, replaceEarlierExport, processTimeoutSeconds }` | what and where |
-| `struct export_report { assetCount, packBytes, contentHash, modulesExported, nativeModuleBuilt, managedPublished, steps, skippedSteps, copiedFiles, warnings, notes, elapsedSeconds }` | what was done, which steps had nothing to do, and why an optional piece ships |
+| `struct export_settings { outputDirectory, distributionDirectory, alwaysInclude, buildNativeModule, cmakeExecutable, publishManaged, dotnetExecutable, bootstrapProject, prebuiltManagedDirectory, scriptsProject, artifactsDirectory, runtimeIdentifier, copyRuntime, copyShaders, replaceEarlierExport, requireNewDirectory, checkStartup, review, processTimeoutSeconds }` | what and where |
+| `struct export_report { assetCount, packBytes, contentHash, modulesExported, nativeModuleBuilt, managedPublished, steps, skippedSteps, copiedFiles, runtimeFile, startupCheck, warnings, notes, elapsedSeconds }` | what was done, which steps had nothing to do, how the startup check went, and why an optional piece ships |
+| `struct export_startup_check { status, durationMs, frames, scene, scripts, exitCode, cause }` | one startup check ([The startup check](#the-startup-check)) |
+| `struct export_review { failure, keep }` | a failed check, and the person's answer |
 | `void check_registry::report(string_view, bool, string_view, u64)` | one verdict |
 | `vector<check_record> records() const` / `bool all_passed() const` / `u64 failed_count() const` / `usize record_count() const` / `void clear()` | reading the verdicts |
 <!-- doc-content:functions:end -->

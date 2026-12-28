@@ -11,10 +11,10 @@
 
 <!-- doc-content:purpose:start -->
 How an `application` comes to life: the configuration in `conjure/engine/engine_config.h`, the command line in
-`conjure/engine/command_line.h`, `project.json` in `conjure/engine/project.h`, the merged descriptor in
+`conjure/engine/command_line.h`, the project file in `conjure/engine/project.h`, the merged descriptor in
 `conjure/engine/application_desc.h`, the application itself in `conjure/engine/application.h`, the service table
-in `conjure/engine/engine_context.h` and the outcomes in `conjure/engine/exit_code.h`,
-`conjure/engine/engine_error.h` and `conjure/engine/engine_version.h`.
+in `conjure/engine/engine_context.h`, and the outcomes in `conjure/engine/exit_code.h`,
+`conjure/engine/engine_error.h`, and `conjure/engine/engine_version.h`.
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -58,7 +58,7 @@ int run_game(std::span<const std::string_view> arguments) {
 | Run without a window, device or audio (tests, servers) | `engine_config::headless_defaults()` |
 | Run the game's C# scripts in a headless run | `--headless --scripting`, or `config.scripting.enabled = true` |
 | Parse `--project`, `--headless`, `--frames`, `--jobs`... and merge everything | `application_desc::from_command_line(arguments, baseConfig)` |
-| Load and query a project file | `project::load(directory)`, `description()`, `assets_directory()`, `module_manifests()` |
+| Load and query a project file | `project::load(path)`, `description()`, `assets_directory()`, `module_manifests()` |
 | Start, step, run, stop | `application::initialise()`, `step_frame()`, `run()`, `shutdown()` |
 | Reach the world, the scenes, the assets, the renderer | `application::context()` (an `engine_context`) |
 | Stop from inside a frame | `application::request_quit(exit_code)` |
@@ -81,18 +81,18 @@ Types, fields, and state are described in the reference sections below.
 
 `engine_config` is a plain struct of plain structs; every field has a default and `validate()` checks the
 combination once (`INVALID_CONFIG` names the field). The merge order is fixed: defaults, then
-`headless_defaults()` when `--headless` is given, then `project.json`, then the command line, then `validate()`.
+`headless_defaults()` when `--headless` is given, then the project file, then the command line, then `validate()`.
 
 | Section | Fields you set most |
 |---|---|
-| `window` | `title`, `width`, `height`, `fullscreen`, `resizable`, `vsync`, `aspectRatio` (`project.json`: `aspect_ratio`) |
+| `window` | `title`, `width`, `height`, `fullscreen`, `resizable`, `vsync`, `aspectRatio` (the project file: `aspect_ratio`) |
 | `time` | `fixedDeltaSeconds` (1/60), `maxFrameDeltaSeconds`, `maxFixedStepsPerFrame`, `timeScale`, `forcedFrameDeltaSeconds` (> 0 replaces the clock; at most `maxFrameDeltaSeconds`), `interpolatePhysics` |
 | `pacing` | `targetHz` (0 = unpaced), `sleepWhenUnfocused`, `paceForcedDelta` (set in code only: a run with a forced frame delta, otherwise unpaced, is paced to `targetHz` or else to the delta's own rate, at which game time is at most real time; a frame that comes late is not made up) |
-| `rendering` | `enabled`, `backend` (`AUTO`, `D3D12`, `VULKAN`, `NULL_DEVICE`), `gpuValidation`, `shaderDirectory`, `preferSoftwareAdapter` (`--software-adapter` or code; no `project.json` key), `offscreenWidth` / `offscreenHeight` (headless runtime only, set in code; 0 x 0 = no target), `offscreenDebugView` (`NONE` or `AMBIENT_OCCLUSION`; needs an off-screen size) |
+| `rendering` | `enabled`, `backend` (`AUTO`, `D3D12`, `VULKAN`, `NULL_DEVICE`), `gpuValidation`, `shaderDirectory`, `preferSoftwareAdapter` (`--software-adapter` or code; no project file key), `offscreenWidth` / `offscreenHeight` (headless runtime only, set in code; 0 x 0 = no target), `offscreenDebugView` (`NONE` or `AMBIENT_OCCLUSION`; needs an off-screen size) |
 | `physics` | `enabled`, `gravity`, `maxBodies`; the rest of the physics settings come from the project's `"physics"` section |
-| `audio` | `enabled`, `backend` (`AUTO`, `MINIAUDIO`, `NULL_DEVICE`), `sampleRate`, `deviceName` (the `project.json` key `device`), `masterGain`, `dopplerFactor`, `speedOfSound`, `groups` |
+| `audio` | `enabled`, `backend` (`AUTO`, `MINIAUDIO`, `NULL_DEVICE`), `sampleRate`, `deviceName` (the project file key `device`), `masterGain`, `dopplerFactor`, `speedOfSound`, `groups` |
 | `assets` | `hotReload`: the file watcher that re-imports changed sources while a development project runs (on by default, off in `headless_defaults()`, ignored in Distribution and by cooked projects) |
-| `runsProjectCode` | `false` is the editor's Safe Mode: only the built-in modules start, no script assembly loads, and .NET does not start. Code sets it, for an editor only; no `project.json` key and no flag does |
+| `runsProjectCode` | `false` is the editor's Safe Mode: only the built-in modules start, no script assembly loads, and .NET does not start. Code sets it, for an editor only; no project file key and no flag does |
 | `scripting` | `enabled`, `required`, `gameAssembly`, `managedDirectory`, `hotReload`, `exportMode`, `exportDebugSymbols`, `useNullHost` |
 | `modules` | `searchPaths`, `enginePlugins`, `required` |
 | `jobs` | `workerCount`: `AUTO_WORKER_COUNT` (default) resolves to `hardware_concurrency - 1` clamped to `[1, 16]`; `0` runs every job on the calling thread |
@@ -113,7 +113,7 @@ The forced delta leaves a headless run unpaced: its frames come back to back, wh
 `pacing.paceForcedDelta` paces it anyway, to `pacing.targetHz` when that is set, else to the rate of the forced delta
 (the nearest whole rate, 60 for 1/60), never to the fixed step. Every frame still simulates the forced delta, so at
 the delta's own rate game time is at most real time (a frame that comes late is not made up), and a `targetHz` of 120
-plays at twice real time. No flag and no `project.json` key sets it; the editor sets it for a headless session that
+plays at twice real time. No flag and no project file key sets it; the editor sets it for a headless session that
 serves the AI protocol.
 
 ## Rendering without a window
@@ -125,7 +125,7 @@ off-screen size or prefers the software adapter.
 `rendering.preferSoftwareAdapter` asks for the [software adapter](../../../project-reference/glossary.md): WARP on
 D3D12, a CPU driver on Vulkan. The backend choice and the `AUTO` fallback order stay the same, and the null device
 ignores it. When no backend has a software adapter, the start fails with `DEVICE_CREATE_FAILED`. Set it in code or with
-`--software-adapter`; `project.json` has no key for it.
+`--software-adapter`; the project file has no key for it.
 
 `rendering.offscreenWidth` x `offscreenHeight` gives a headless runtime a picture to draw into. The engine draws the
 cameras a windowed run would show, and the game's UI over them, into a target of that size, and
@@ -192,7 +192,7 @@ older picture in place, and a mesh whose asset is not on the GPU yet is left out
 
 ## The command line
 
-`parse_command_line()` understands `--project <dir>`, `--scene <path>`, `--headless`, `--frames <n>`, `--rhi
+`parse_command_line()` understands `--project <path>`, `--scene <path>`, `--headless`, `--frames <n>`, `--rhi
 auto|d3d12|vulkan|null`, `--audio auto|miniaudio|null|off`, `--no-physics`, `--scripting`, `--no-scripting`,
 `--no-render`, `--width`, `--height`, `--fullscreen`, `--no-vsync`, `--fixed-hz`, `--fixed-frame-delta`,
 `--target-hz`, `--time-scale`, `--jobs <n|auto>`, `--software-adapter`, `--gpu-validation off|debug|gpu`,
@@ -213,7 +213,7 @@ as [Rendering without a window](#rendering-without-a-window) describes.
 adapter](../../../project-reference/glossary.md) (WARP on D3D12, a CPU driver on Vulkan), and the start fails where
 there is none. The null device ignores it, and with `--headless` alone it changes nothing, because rendering is off.
 
-`--headless` leaves scripting off whatever `project.json` says, so a smoke test or a CI boot of a scripted game needs
+`--headless` leaves scripting off whatever the project says, so a smoke test or a CI boot of a scripted game needs
 neither a .NET runtime nor the game assembly. `--scripting` turns scripting on: it is applied after the project, so it
 wins over the headless default and over a project whose `scripting.enabled` is `false`. `--headless --scripting` runs
 the project's C# scripts, which is what a dedicated server wants. `--scripting` together with `--no-scripting` is
@@ -230,16 +230,34 @@ the project's C# scripts, which is what a dedicated server wants. `--scripting` 
 When a headless run leaves the scripts of a project off, the engine log says so once at startup (`scripting: disabled;
 a headless run leaves the project's scripts off unless --scripting is given`). The line is for a project that has
 scripts to run, one that enables scripting and names a game assembly (`"scripting": { "assembly": ... }`); a project
-without one, a `project.json` without a `scripting` section included, gets `scripting: disabled by configuration`.
+without one, a project file without a `scripting` section included, gets `scripting: disabled by configuration`.
 
-## project.json
+<a id="projectjson"></a>
 
-`project::load(directory)` reads `<directory>/project.json` (schema version 1, snake_case keys): `name`,
-`version`, `engine_version`, `assets_root`, `cooked_root`, `startup_scene`, the `window`, `time`, `physics`,
-`rendering`, `audio`, `assets` (`hot_reload`, `always_include`), `scripting`, `modules` and `ui` (`registry`,
-`default_font`, `engine_font_fallback`, `text`) sections, `layers` (at most 32 scene layer names), `cooked` and
-`runtime_components` (below).
-Unknown top-level keys are kept in `extensions` and written back by `save()`; when `extensions` already has a member of
+## The project file
+
+A source project is a `.cnjr` file, such as `MyGame.cnjr`, in the project's folder. An export writes the same JSON as
+`project.json`, with `"cooked": true`. `project::load(path)` takes either file, or the folder that holds it:
+
+| The path names | Result |
+|---|---|
+| a file | that file, whatever else the folder holds |
+| a folder with one `.cnjr` file | that file. A `project.json` beside it is left alone, and a WARN says so |
+| a folder with several `.cnjr` files | `PROJECT_INVALID`, naming them: load one by its file name |
+| a folder with only a `project.json` | that file, when it is an exported game's |
+| a source project still named `project.json` | `PROJECT_INVALID`, naming the `.cnjr` file to rename it to. The editor offers to rename it |
+| a folder with neither | `PROJECT_NOT_FOUND` |
+
+`project::locate(path)` picks the file by the same rules without opening it. `file_name()` and `file_path()` name the
+file a loaded project came from; `save()` writes that one, and fails when it is gone or has become a link. A project
+keeps its file name when its `name` changes. `project_file_name(name)` proposes the file name for a new project, and
+`game_file_stem(name)` is the name an export gives the game's program: a character that a file name can't hold becomes a
+space, and a name that Windows or the export reserves gets `Game ` in front.
+
+The keys are snake_case, in schema version 1: `name`, `version`, `engine_version`, `assets_root`, `cooked_root`,
+`startup_scene`, the `window`, `time`, `physics`, `rendering`, `audio`, `assets` (`hot_reload`, `always_include`),
+`scripting`, `modules`, and `ui` (`registry`, `default_font`, `engine_font_fallback`, `text`) sections, `layers` (at
+most 32 scene layer names), `cooked`, and `runtime_components` (below). Unknown top-level keys are kept in `extensions` and written back by `save()`; when `extensions` already has a member of
 the same name, that member is kept and the top-level key is dropped with a warning. Schema 1 reserves `"assets"`, so a
 file that used that key for its own data is parsed as the section and its unknown members are dropped on `save()` like
 those of every other section. `apply_to(config)` copies the sections into a configuration without touching the headless,
@@ -468,8 +486,9 @@ build.
 | `result<void> engine_config::validate() const` | one check of the whole configuration |
 | `u32 resolve_worker_count(const jobs_settings &)` | what `workerCount` resolves to on this machine |
 | `static result<application_desc> application_desc::from_command_line(span<const string_view>, const engine_config &)` | the whole merge |
-| `static result<project> project::load(const path &)` / `parse(text, root)` | read `project.json` |
-| `result<void> project::save() const` | write `project.json` (pretty printed) in one flushed step: a failed save leaves the old file whole |
+| `static result<project> project::load(const path &)` / `static result<path> project::locate(const path &)` | open a project, or only pick its file ([The project file](#the-project-file)) |
+| `static result<project> project::parse(text, root)` | read a project from text |
+| `result<void> project::save() const` | write the project's file (pretty printed) in one flushed step: a failed save leaves the old file whole |
 | `void project::apply_to(engine_config &) const` | copy the project's settings into a configuration |
 | `explicit application(application_desc)` | takes the descriptor; nothing starts yet |
 | `result<void> application::initialise()` / `step_frame()` / `step_frame(f64)` / `int run()` / `void shutdown()` | the lifecycle |

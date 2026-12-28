@@ -103,6 +103,11 @@ Parts and children follow all original meshes and nodes. A re-export keeps `mesh
 compact mesh index and one-based part number. Above 32 parts the model keeps the whole mesh and warns
 once about the first substitution. Tangent diagnostics follow the materials the model actually draws.
 
+The import option `collision` also cooks each whole mesh, never a part, into a `collision/<index>` sub-asset. The module
+doesn't know physics: the engine hands `register_asset_types` a `gltf_collision_cooker` in a build with physics, and
+without one an import that asks for collision fails. The generated prefab turns the option into colliders
+(`docs/design/02_renderer.md` 4.2, Model collision).
+
 The glTF importer refuses non-finite material factors, light and camera values and node transforms
 (`PARSE_FAILURE` naming the field). Before it unpacks an accessor, it caps a mesh at the mesh asset's 2^28
 vertices and 2^30 indices, and caps a view-less sparse POSITION at 2^20 vertices its sparse elements leave unset.
@@ -501,8 +506,10 @@ decoded to linear sRGB floats and converted to its ICC profile through `JxlCmsIn
 `MAX_ENVIRONMENT_RADIANCE` (the largest float / 2^16) as that bound, so the bake's float sums stay finite while a sun
 brighter than a half holds is integrated unclipped; only `pack_cubemap` clamps to 65504.
 The texture and environment importers pass the job system `register_asset_types` received; glTF images decode
-on the calling thread. `TEXTURE_IMPORTER_VERSION` is 2 since JPEG XL; `ENVIRONMENT_IMPORTER_VERSION` is 3 since the
-bake reads samples that way.
+on the calling thread. `TEXTURE_IMPORTER_VERSION` is 2 since JPEG XL. `ENVIRONMENT_IMPORTER_VERSION` is 4: 3 since the
+bake reads samples that way, 4 since the engine reads Radiance files with its own reader instead of stb.
+`environment_asset::read_preview` reads one +Z face of the cooked sky for a thumbnail, without the rest of the file: the
+smallest mip at least as wide as asked, tone-mapped to sRGB; it refuses a face wider than 512 pixels.
 
 ## Failure model
 

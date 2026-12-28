@@ -60,6 +60,7 @@ void regenerate_players(world &game) {
 | Visit every entity with components A and B | `world.view<const A, B>().for_each([](entity, const A &, B &) {...})` |
 | Make a component optional | `maybe<C>` in the list; the callback receives `C *` (null when absent) |
 | Require a tag, exclude a component | `.with<Tag>()`, `.without<T>()` |
+| Visit components that are switched off too | `.including_off()` |
 | Visit only chunks written since a version | `.changed<T>(sinceVersion)` |
 | Process a whole column at once | `.for_each_chunk([](chunk_view &chunk) {...})` and `chunk.get<T>()` |
 | Count | `.entity_count()` |
@@ -85,7 +86,8 @@ data, so it belongs in `with<Tag>()`: a tag in the pack, plain or as `maybe<Tag>
 | Member | Purpose |
 |---|---|
 | `with<Tag>()` | requires a component without receiving it (typically a tag) |
-| `without<T>()` | excludes entities holding `T` |
+| `without<T>()` | excludes entities holding `T`, on or off |
+| `including_off()` | also visits entities where a required component is switched off, and hands out a `maybe<T>` that is off; `chunk_view::is_enabled(id)` tells them apart |
 | `changed<T>(sinceVersion)` | visits only chunks whose `T` column was written after `sinceVersion` |
 | `for_each(fn)` | `fn(entity, Pack&...)` per entity; `maybe<T>` arrives as `T *` |
 | `for_each_chunk(fn)` | `fn(chunk_view &)` per chunk |
@@ -100,6 +102,10 @@ data, so it belongs in `with<Tag>()`: a tag in the pack, plain or as `maybe<Tag>
 > `STRUCTURE_LOCKED` (and assert in Debug). Record them in a `command_buffer` and flush it after the loop, or let
 > the scheduler flush it for you (C++ guide: [Command buffers and observers](command-buffers-and-observers.md)).
 
+A component that is [switched off](entities-and-components.md#switching-a-component-off) counts as missing: a view skips
+the entity when its pack or `with` asks for the component, and `maybe<T>` is null. `without<T>()` still excludes the
+entity, so a loop that adds `T` wherever it is missing never overwrites a value that is only off.
+
 > [!TIP]
 > Mark everything you do not write as `const`. Only non-const columns are stamped as changed, and the scheduler
 > uses the same constness to decide which systems can run side by side.
@@ -109,13 +115,14 @@ build it fresh each frame.
 
 ## Chunk by chunk: `query` and `chunk_view`
 
-Views are built on `query`, an untyped match described by a `query_desc` (`with`, `without`, `optional`,
-`writes`, `changed` masks and `sinceVersion`) that `world.create_query(desc)` returns. Matching uses `with`,
-`without` and the `changed` filter; `optional` and `writes` only record what a view's pack reads optionally and
-writes (stamping follows the constness of each span you take). Its `for_each_chunk(fn)`
-hands out a `chunk_view` per non-empty matching chunk; `chunk_count()`, `entity_count()`, `chunk(index)` (a flat
-index for bindings; hold `world.lock_iteration()` while using the result), `matches()`, `desc()`, `reset(desc)`
-and `refresh()` complete it.
+Views are built on `query`, an untyped match described by a `query_desc` (`with`, `without`, `withoutEnabled`,
+`optional`, `writes`, `changed` masks, `sinceVersion`, and `includeSwitchedOff`) that `world.create_query(desc)`
+returns. Matching uses `with`, `without`, `withoutEnabled`, which excludes a component only where it is on, and the
+`changed` filter; `includeSwitchedOff` is what `including_off()` sets; `optional` and `writes` only record what a view's
+pack reads optionally and writes (stamping follows the constness of each span you take). Its `for_each_chunk(fn)` hands
+out a `chunk_view` per non-empty matching chunk; `chunk_count()`, `entity_count()`, `chunk(index)` (a flat index for
+bindings; hold `world.lock_iteration()` while using the result), `matches()`, `desc()`, `reset(desc)` and `refresh()`
+complete it.
 
 > [!NOTE]
 > `chunk_count()`, `entity_count()` and `matches()` refresh the cached matches before they answer, so they are not

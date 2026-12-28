@@ -65,7 +65,7 @@ All ABI types are standard-layout and `static_assert`ed as such. Calling convent
 `NotSupportedException("entry physics_raycast not provided")`, caught by D11.
 
 ```cpp
-// native_api.inl - exactly one entry per line; parsed by tools/generate_native_api.py.
+// native_api.inl - one CONJURE_NATIVE_FN invocation per entry; parsed by tools/generate_native_api.py.
 //                 group      name                  return     arguments
 CONJURE_NATIVE_FN(log,       write,                void,      (uint8_t level, const char *utf8, int32_t length))
 CONJURE_NATIVE_FN(script,    register_class,       void,      (const conjure_script_class_desc *desc))
@@ -85,17 +85,21 @@ CONJURE_NATIVE_FN(component, add,                  int32_t,   (uint64_t entity, 
 CONJURE_NATIVE_FN(component, remove,               int32_t,   (uint64_t entity, uint32_t typeId))
 CONJURE_NATIVE_FN(component, get,                  int32_t,   (uint64_t entity, uint32_t typeId, void *out))
 CONJURE_NATIVE_FN(component, set,                  int32_t,   (uint64_t entity, uint32_t typeId, const void *data))
-CONJURE_NATIVE_FN(transform, get_local,            int32_t,   (uint64_t entity, conjure_transform *out))
-CONJURE_NATIVE_FN(transform, set_local,            int32_t,   (uint64_t entity, const conjure_transform *value))
-CONJURE_NATIVE_FN(transform, get_world_matrix,     int32_t,   (uint64_t entity, conjure_mat4 *out))
-CONJURE_NATIVE_FN(transform, set_parent,           int32_t,   (uint64_t entity, uint64_t parent))
-CONJURE_NATIVE_FN(query,     begin,                int32_t,   (const uint32_t *ids, int32_t n, conjure_query_scope *o))
+CONJURE_NATIVE_FN(component, set_enabled,          int32_t,   (uint64_t entity, uint32_t typeId, int32_t enabled))
+CONJURE_NATIVE_FN(component, is_enabled,           int32_t,   (uint64_t entity, uint32_t typeId))
+CONJURE_NATIVE_FN(script,    set_enabled,          int32_t,   (int32_t slot, int32_t enabled))
+CONJURE_NATIVE_FN(script,    is_enabled,           int32_t,   (int32_t slot))
+CONJURE_NATIVE_FN(query, begin, int32_t,
+  (const uint32_t *ids, int32_t count, const uint32_t *withoutIds, int32_t withoutCount, conjure_query_scope *out))
+CONJURE_NATIVE_FN(query, begin_access, int32_t,
+  (const uint32_t *ids, int32_t count, uint32_t writeMask, const uint32_t *withoutIds, int32_t withoutCount,
+   uint32_t flags, conjure_query_scope *out))
 CONJURE_NATIVE_FN(query,     end,                  void,      (uint32_t scopeId))
-// Ownership (R26, R64): log_*, script_*, component_*, query_* and the five entity_* entries above are
+// Ownership (R26, R64): the 25 entries above, log_*, script_*, component_*, query_* and five entity_*, are
 // implemented in this module (they need only ecs). Everything after the marker line
 // `// --- bindings (R26) ---` (transform_*, the hierarchy/tag/layer/guid entity_* entries, scene_*, prefab_*,
-// physics_*, audio_*, input_*, asset_*, diagnostics_*, modules_*, camera_*, render_*, rendering_*, time_*; the
-// full list is 15_bindings.md 2.3) is
+// physics_*, audio_*, input_*, asset_*, diagnostics_*, modules_*, camera_*, render_*, rendering_*, time_*, ui_*,
+// save_*, application_*, window_*; the full list is 15_bindings.md 2.3) is
 // filled by conjure_bindings (wave 4) and lives in this same file so the struct is complete when
 // conjure_scripting compiles (R54). Adding an entry = one line here + regenerate (tools/generate_native_api.py
 // also emits docs/generated/native_api_manifest.json); appending only, never reordering within a version.
@@ -105,7 +109,7 @@ CONJURE_NATIVE_FN(query,     end,                  void,      (uint32_t scopeId)
 struct conjure_native_api {
     uint32_t size = 0;                                  // sizeof(conjure_native_api), checked by managed
     uint32_t version = CONJURE_NATIVE_API_VERSION;      // bumped on any removal/reorder/signature change
-    uint64_t layout_hash = CONJURE_NATIVE_API_HASH;     // FNV-1a of every .inl line, emitted by the generator
+    uint64_t layout_hash = CONJURE_NATIVE_API_HASH;     // of the entries, the records, and both tables (generated)
     const conjure_frame_block *frame = nullptr;         // shared per-frame block (D4)
 
 #define CONJURE_NATIVE_FN(group, name, ret, args) ret (*group##_##name) args = nullptr;
@@ -117,7 +121,7 @@ struct conjure_managed_api {
     uint32_t size = 0;
     uint32_t version = 0;
     uint64_t layout_hash = 0;
-    int32_t (*load_game_assembly)(const char *utf8Path, int32_t length) = nullptr;  // 0 ok, else script_error
+    int32_t (*load_game_assembly)(const char *utf8Path, int32_t length) = nullptr;  // 0 ok, else negative
     int32_t (*unload_game_assembly)(void) = nullptr;                                // 0 collected, 1 leaked
     int32_t (*create_instances)(conjure_create_request *requests, int32_t count) = nullptr;
     int32_t (*destroy_instances)(const int32_t *slots, int32_t count, int32_t callOnDestroy) = nullptr;
@@ -131,20 +135,29 @@ struct conjure_managed_api {
     int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active) = nullptr;
     int32_t (*dispatch_ui_events)(conjure_ui_event_record *records, int32_t count,           // version 6 (U1)
                                   const uint8_t *payload, int32_t payloadSize) = nullptr;
+    int32_t (*game_event)(uint8_t event) = nullptr;                                 // script_game_event, version 7
 };
 ```
 
-As built, `CONJURE_NATIVE_API_VERSION` is 5 (19_ui_system.md 4.6 and 4.2, D37): `time_set_scale`, the one entry of
-the `time` group (the bindings' fourteenth, `15_bindings.md` 2.3), appended last, and the frame block's `ui_capture`
-and `unscaled_delta_time`, placed in its tail padding (below). The table holds 138 entries, 21 of them core; a
-version 4 `Conjure.Managed.dll` fails the handshake with `ABI_MISMATCH`.
+As built, `CONJURE_NATIVE_API_VERSION` is 9: the table holds 171 entries, 25 of them core, and the managed table 14
+functions. A `Conjure.Managed.dll` of another version fails the handshake with `ABI_MISMATCH`. What the versions since
+4 changed:
 
-Since U1 (amended 2026-12-16; `19_ui_system.md` 8.4, 8.5, D165) `CONJURE_NATIVE_API_VERSION` is 6: the `ui` group's 18
-entries, the bindings' fifteenth group (`15_bindings.md` 2.3), are appended last; the managed table's thirteenth
-function is `dispatch_ui_events`, which takes one 48-byte `conjure_ui_event_record` per delivery and one payload blob;
-and the frame block gains `pending_time_scale` (below). The table holds 156 entries, 21 of them core; a version 5
-`Conjure.Managed.dll` fails the handshake with `ABI_MISMATCH`. `sample_memory` and `set_active` were in the managed
-table before U1.
+- **5** (`19_ui_system.md` 4.6 and 4.2, D37): `time_set_scale`, the one entry of the `time` group (the bindings'
+  fourteenth, `15_bindings.md` 2.3), appended last, and the frame block's `ui_capture` and `unscaled_delta_time`, placed
+  in its tail padding (below). 138 entries, 21 of them core.
+- **6** (U1, amended 2026-12-16; `19_ui_system.md` 8.4, 8.5, D165): the `ui` group's 18 entries, the bindings' fifteenth
+  group, are appended last; the managed table's thirteenth function is `dispatch_ui_events`, which takes one 48-byte
+  `conjure_ui_event_record` per delivery and one payload blob; and the frame block gains `pending_time_scale` (below).
+  156 entries, 21 of them core. `sample_memory` and `set_active` were in the managed table before U1.
+- **7** (#236): `transform_set_parent`, `asset_state_of`, and `asset_type_of` go. Within this version 14 entries were
+  appended, the `save`, `application`, and `window` groups and the mesh entries of `render`, and `game_event` became the
+  managed table's fourteenth function (#446; 3.12). 167 entries, 21 of them core.
+- **8** (#427): four switch entries in the core, `component_set_enabled`, `component_is_enabled`, `script_set_enabled`,
+  and `script_is_enabled`, before `query_begin`, so every bindings entry moves four slots; `query_begin_access` takes
+  `flags` before its output, whose bit 0 includes switched-off rows.
+- **9** (#448): each physics hit carries the entity of the collider that was hit, and both overlap entries take an
+  optional second buffer for those entities (`15_bindings.md` 2.4). No slot moves.
 
 Records (all in `native_api.h`):
 
@@ -168,7 +181,9 @@ Records (all in `native_api.h`):
 - `conjure_vec2/3/4`, `conjure_quat_xyzw { float x, y, z, w; }`, `conjure_mat4 { float m[16]; }` (column
   major), `conjure_transform { conjure_vec3 position; conjure_quat_xyzw rotation; conjure_vec3 scale; }`.
 - `conjure_create_request`: `uint64_t entity; uint64_t class_hash; const uint8_t *fields; int32_t fields_size;
-  uint8_t flags; int32_t out_slot;` with `CREATE_FLAG_ALREADY_STARTED = 1`.
+  uint8_t flags; int32_t out_slot;` with `CREATE_FLAG_ALREADY_STARTED = 1`, `CREATE_FLAG_ALREADY_CREATED = 2`
+  (`OnReload` runs instead of `OnCreate`) and `CREATE_FLAG_INACTIVE = 4` (no `OnEnable` until its entity and its switch
+  are on).
 - `conjure_collision_record`: `int32_t slot; uint64_t other; conjure_vec3 point; conjure_vec3 normal; float
   impulse; uint8_t kind;` with `kind` in `COLLISION_ENTER, COLLISION_EXIT, TRIGGER_ENTER, TRIGGER_EXIT,
   COLLISION_STAY, TRIGGER_STAY`.
@@ -176,18 +191,22 @@ Records (all in `native_api.h`):
   callback_mask; uint16_t field_count;`
 - `conjure_script_field_desc`: `uint64_t hash; const char *name; int32_t name_length; uint8_t kind; uint8_t
   element_kind; const char *default_json; int32_t default_length; const char *meta_json; int32_t meta_length;`
-  where `meta_json` is `{"tooltip":..,"min":..,"max":..,"enumNames":[..],"assetType":..,"hidden":bool}`.
+  where `meta_json` is `{"layerMask":true,"tooltip":..,"min":..,"max":..,"enumNames":[..],"enumValues":[..],
+  "enumFlags":true,"assetType":..,"hidden":true}` without the keys that have nothing to say.
 - `conjure_managed_component_desc`: `uint64_t name_hash; const char *full_name; int32_t name_length; uint32_t
   size; uint32_t alignment; uint64_t layout_hash; const char *schema_json; int32_t schema_length;`
 - `conjure_query_scope`: `uint32_t scope_id; int32_t chunk_count; const conjure_chunk_view *chunks;`
-- `conjure_chunk_view`: `const uint64_t *entities; void *columns[CONJURE_QUERY_MAX_COMPONENTS]; int32_t count;`
-  with `CONJURE_QUERY_MAX_COMPONENTS = 8`.
+- `conjure_chunk_view`: `const uint64_t *entities; void *columns[8]; int32_t count;`, a column for each requested type
+  (`conjure::scripting::QUERY_MAX_COMPONENTS = 8`).
 - `enum class script_field_kind : uint8_t { BOOL, INT32, INT64, FLOAT, DOUBLE, STRING, VEC2, VEC3, VEC4,
   QUAT, COLOR, ENTITY, ASSET, ENUM, LIST }` (`LIST` carries `element_kind`, which is never `LIST`).
 - `enum class script_phase : uint8_t { FIXED_UPDATE, UPDATE, LATE_UPDATE, COUNT }` (argument of `run_phase`).
 - `enum class script_callback : uint8_t { CREATE, START, FIXED_UPDATE, UPDATE, LATE_UPDATE, DESTROY,
   COLLISION_ENTER, COLLISION_EXIT, TRIGGER_ENTER, TRIGGER_EXIT, RELOAD, COLLISION_STAY, ENABLE, DISABLE, TIMER,
-  TRIGGER_STAY, COUNT }` (bit index of `callback_mask`, index of fault counters).
+  TRIGGER_STAY, COUNT }` (bit index of `callback_mask`, index of fault counters). `TIMER` is a fault counter alone,
+  since `After` and `Every` have no method to override.
+- `enum class script_game_event : uint8_t { BEGIN_PLAY, END_FRAME, FORCE_SAVE, END_PLAY }` (argument of `game_event`,
+  3.12).
 
 Strings crossing native->managed by output buffer (`entity_get_name`) return the required length; the caller
 retries with a bigger `stackalloc`/pooled buffer. Pointers inside records are valid only for the duration of
@@ -228,6 +247,10 @@ one meant among several of a class, then the first. The fields whose values diff
 callback runs. A script whose callbacks were switched off by exceptions stays switched off. An instance without such an
 entry is destroyed with `OnDisable` and `OnDestroy`, and an entry without an instance gets a new one.
 
+Each entry has a switch of its own (#427), written as `"enabled": false` only while it is off. The Inspector's checkbox
+and the script's `Enabled` set it. An instance is active while its switch is on and its entity is active; the change
+takes effect at the next activity point, through `set_active` with `OnEnable` or `OnDisable`.
+
 The handle keeps its 4 bytes and 12 generation bits. Of the other 20 bits one selects the table, so `MAX_SETS` is
 524,288 (it was 1,048,576), for the live sets and for the parsed ones alike. The copies a Play snapshot makes count as
 live sets. The first set refused at the limit logs one ERROR with the number, and a freed set allows the next one. No
@@ -242,16 +265,16 @@ struct script_field_info {
     uint64_t hash = 0;
     std::string name = {};
     script_field_kind kind = script_field_kind::INT32;
-    script_field_kind element_kind = script_field_kind::INT32;
-    core::json::value default_value = {};
-    core::json::value meta = {};                 // tooltip, min, max, enumNames, assetType, hidden
+    script_field_kind elementKind = script_field_kind::INT32;
+    core::json::document defaultValue = {};
+    core::json::document meta = {};              // the keys of meta_json (2.1)
     uint32_t order = 0;                          // its place in the C# code, base classes first (3.7, #432)
 };
 
 struct script_class_info {
     uint64_t hash = 0;
-    std::string full_name = {};
-    uint16_t callback_mask = 0;
+    std::string fullName = {};
+    uint16_t callbackMask = 0;
     std::vector<script_field_info> fields = {};  // sorted by hash for binary search
 };
 ```
@@ -268,20 +291,20 @@ payload: BOOL=uint8, INT32/ENUM=int32, INT64=int64, FLOAT=float, DOUBLE=double, 
 
 `field_blob_writer` writes into a caller-provided `std::span<uint8_t>` and reports the required size (two-pass,
 no allocation); `field_blob_reader` bounds-checks every read. `json_to_blob(classInfo, json, out)` and
-`blob_to_json(classInfo, blob)` are pure functions. Missing JSON fields take `default_value`; JSON keys not in
+`blob_to_json(classInfo, blob)` are pure functions. Missing JSON fields take `defaultValue`; JSON keys not in
 the schema are preserved in `script_entry.fields` (so removed-then-restored fields survive) but not sent.
 
 ### 2.3 Managed runtime state (`managed/Conjure.Managed/Runtime/`)
 
-- `InstanceTable`: `ScriptBehaviour?[] _instances` + `int[] _freeList` (LIFO reuse); slot = array index.
+- `InstanceTable`: `ScriptBehaviour?[] _instances` + `Stack<int> _freeList` (LIFO reuse); slot = array index.
 - `ScriptClassInfo` (owned by the game ALC catalog, dropped on unload): `Type`, `ulong Hash`,
-  `Func<ScriptBehaviour> Factory` (compiled `Expression.New`), `FieldAccessor[] Fields` (sorted by hash) and
-  `DeclaredFields` (the same in the order of the code, 3.7),
-  `ushort CallbackMask`, one `PhaseList` per overridden phase callback.
+  `ConstructorInfo Constructor`, `FieldAccessor[] Fields` (sorted by hash), and `DeclaredFields` (the same in the order
+  of the code, 3.7), `ushort CallbackMask`, one `PhaseList` for each script phase.
 - `PhaseList`: dense `ScriptBehaviour[]` + `int Count`; each behaviour stores its index per phase in
   `int[3] PhaseIndices` so removal is swap-remove O(1). Classes iterate in full-name order (deterministic).
-- `ScriptBehaviour` internals: `Entity Entity`, `int Slot`, `bool Started`, `byte[10] ConsecutiveFaults`,
-  `ushort DisabledMask`.
+- `ScriptBehaviour` internals: `Entity EntityValue`, `int Slot`, `bool Started`, `bool Active`, `FaultCounters
+  ConsecutiveFaults` (one byte for each `ScriptCallback`), `ushort DisabledMask`, and the script's timers and UI
+  subscriptions, which end with it.
 - `GameAssemblyLoadContext : AssemblyLoadContext(isCollectible: true)`: `Load(name)` returns
   `typeof(ScriptBehaviour).Assembly` for `Conjure.Managed`, resolves the game's own dependencies through
   `AssemblyDependencyResolver(gameDllPath)` + `LoadFromStream` (bytes copied, files never locked), returns
@@ -321,7 +344,7 @@ a correct framework-dependent or self-contained layout; `script_host_config.mana
    library and copies `nethost.dll` next to the executables as a declared build output (target
    `conjure_scripting_nethost`, a dependency of `conjure_scripting`, so a cleaned `bin/` is repopulated and
    the export layout can depend on it).
-   Failure -> `script_error::RUNTIME_NOT_FOUND` with the download URL in the message.
+   Failure -> `scripting_error::RUNTIME_NOT_FOUND` with the download URL in the message.
 2. **Load hostfxr** with `core::dynamic_library` and resolve `hostfxr_initialize_for_runtime_config`,
    `hostfxr_initialize_for_dotnet_command_line`, `hostfxr_get_runtime_delegate`,
    `hostfxr_set_runtime_property_value`, `hostfxr_set_error_writer`, `hostfxr_close`. Missing symbol ->
@@ -489,8 +512,10 @@ As built (2026-12-26, #421): in edit mode the inspector lists every field of the
 writes only the member that was edited, with `component.set`, so the entry, `component.get` and the scene file hold
 the fields somebody set and no others. `play_edit_log`, the Persist panel and the asset references of a scene read the
 same `field_value`. An `AssetRef` field, or a list of them, is drawn as asset slots that take the meta's `assetType`
-(#417). `commit_staging` stores the numbers of a DOUBLE default as reals (`field_numbers`), as it did those
-of the single-precision kinds.
+(#417), an `Entity` as an entity slot, an enum as its `enumNames` (a `[Flags]` enum as a checkbox for each) and a
+`LayerMask` as the project's 32 collision layers. A valid `[Range]` limits the numbers the inspector writes, those of a
+list included, and `[Tooltip]` is the label's help (#308). Values from code or files are never clamped. `commit_staging`
+stores the numbers of a DOUBLE default as reals (`field_numbers`), as it did those of the single-precision kinds.
 
 An entry keeps its class's name (`script_entry::className`) while the class is not loaded: read from `"class"` when it
 fits the `"hash"` beside it (a name that does not is dropped, the hash decides), given by `add_script`'s form that takes
@@ -533,8 +558,9 @@ Two limits:
 For each non-abstract, non-generic `ScriptBehaviour` subclass with a public parameterless constructor:
 fields in `MetadataToken` order, included when (`IsPublic` or `[SerializeField]`) and not `static`,
 `readonly`, `const`, `[NonSerialized]`. Kind from the field type: `bool, int, long, float, double, string,
-Vector2/3/4, Quaternion, Color, Entity, AssetRef<T>, enum, List<E>/E[]` with `E` a non-LIST kind. Anything
-else is skipped with an INFO log. `[Range]`, `[Tooltip]`, `[HideInInspector]` and enum names populate
+Vector2/3/4, Quaternion, Color, Entity, AssetRef<T>, enum, List<E>/E[]` with `E` a non-LIST kind. A `LayerMask` is
+an `INT32` whose meta says `layerMask`. Anything else, an enum backed by `long` or `ulong` included, is skipped with an
+INFO log. `[Range]`, `[Tooltip]`, `[HideInInspector]`, and enum names populate
 `meta_json`; the default value is read from a throwaway instance. Overridden callbacks:
 `type.GetMethod(name, Instance|NonPublic|Public).DeclaringType != typeof(ScriptBehaviour)`. Each class and
 field is reported to native through `script_register_class` / `script_register_field` into the staging
@@ -697,9 +723,9 @@ F257).
   `dotnet-build` dedicated thread, or inline without a running job system. It posts the build report to the
   main thread in either case. Compiling and loading are separate operations.
 
-**The game project (amended 2026-12-26).** `Game.csproj` lives beside `project.json`. The engine writes a
-missing file from the template for `script.create`, `script.write`, a compile with eligible sources, or the
-standard game build in an export. The template disables default items and uses the glob above, substituting
+**The game project (amended 2026-12-26).** `Game.csproj` lives in the project's folder, beside the `.cnjr` file.
+The engine writes a missing file from the template for `script.create`, `script.write`, a compile with eligible sources,
+or the standard game build in an export. The template disables default items and uses the glob above, substituting
 the configured `assets_root`, which must be a subfolder of the project. New scripts default to
 `assets://scripts`. Any folder in the project's assets can hold sources, including generated UI code.
 
@@ -755,7 +781,7 @@ remain under the assets root and outside the game glob (19_ui_system.md D48).
 
 ### 3.11 Export
 
-The standalone runtime reads `scripting.assembly` from `project.json`. The editor builds its own copy (3.10).
+The standalone runtime reads `scripting.assembly` from the project file. The editor builds its own copy (3.10).
 For an export, `export_pipeline` publishes the bootstrap or stages a prebuilt SDK, then builds the game's
 `Game.csproj` in Release against that SDK when there are scripts. It writes the managed output under
 `<export>/managed` with separate intermediates. The standard game project uses the same source checks as
@@ -774,6 +800,25 @@ admitted package assemblies), copies them into `<export>/managed/ui/` with `ui_c
 always (U1), and `Conjure.UiVerifier.dll` and `Conjure.UiVerifier.targets` when the project has `GameUi.csproj` or
 `GameShared.csproj`.
 
+### 3.12 Saved data (`Save`)
+
+`Api/Save.cs` keeps a game's settings, a flat JSON object of booleans, integers, floats, and strings in `settings.json`,
+and whole UTF-8 text files under `files/`. `save_get_directory` answers the folder: `.conjure/play-data` in the project
+for an editor's Play, so a test never touches a player's data, and `Games/<project name>` in the per-user configuration
+folder (`11_platform.md` P16) for an exported game. A name that is not plain becomes a readable part and a hash.
+
+Settings are read once per Play and written together. `script_runtime::flush_saved_data` sends `game_event`: `END_FRAME`
+from `scripting.frame_end`, where the SDK writes changed settings at most once a second, and `FORCE_SAVE` when a scene
+was loaded or unloads and when Play ends; the managed `Shutdown` and a reload save too. `BEGIN_PLAY` and `END_PLAY`
+clear what the SDK holds between two Plays, the random stream and the window overrides included. `WriteText` writes its
+file at once.
+
+`Runtime/SaveFiles.cs` writes a temporary file beside the target and moves it into place, resolves every link of the
+path so that none leads outside the save folder, and refuses names one system could not create. `settings.json` is
+limited to 1 MiB, a text file to 8 MiB. A damaged `settings.json` is moved to `settings.damaged.json` and the game
+starts from its defaults. A file that cannot be read or written is one WARN, never an exception, and calls from another
+thread are ignored.
+
 ---
 
 ## 4. Public API (`engine/include/conjure/scripting/`)
@@ -782,7 +827,7 @@ always (U1), and `Conjure.UiVerifier.dll` and `Conjure.UiVerifier.targets` when 
 |---|---|
 | `log_category.h` | `CONJURE_DECLARE_LOG_CATEGORY(scripting)` |
 | `native_api.h`, `native_api.inl` | `conjure_native_api`, `conjure_managed_api`, `conjure_frame_block`, `conjure_input_block`, records and enums of 2.1, `CONJURE_NATIVE_API_VERSION`, `CONJURE_NATIVE_API_HASH` |
-| `script_error.h` | `enum class script_error : uint8_t`, `core::error make_error(script_error, std::string_view)` |
+| `scripting_error.h` | `enum class scripting_error : u16`, `scripting_error_name`, `status_of`, and the `scripting` error category |
 | `script_host.h` | `script_host` (interface), `script_host_config`, `script_host_status`, `script_backend`, `host_mode`, `host_capabilities`, `create_script_host`, `is_runtime_available()` (static hostfxr probe without starting the CLR; used as a test precondition, R28) |
 | `dotnet_script_host.h` | `class dotnet_script_host final : public script_host` |
 | `null_script_host.h` | `class null_script_host final : public script_host`, `null_host_recorder` |
@@ -802,15 +847,15 @@ Private sources (`engine/src/scripting/`): `hostfxr_api.h`, `hostfxr_runtime.{h,
 ```cpp
 namespace conjure::scripting {
 
-    enum class script_error : uint8_t {
-        RUNTIME_NOT_FOUND, HOSTFXR_INCOMPATIBLE, RUNTIME_CONFIG_INVALID, MANAGED_SDK_MISSING,
+    enum class scripting_error : u16 {
+        RUNTIME_NOT_FOUND = 1, HOSTFXR_INCOMPATIBLE, RUNTIME_CONFIG_INVALID, MANAGED_SDK_MISSING,
         HOST_ALREADY_RUNNING, ABI_MISMATCH, ASSEMBLY_LOAD_FAILED, ASSEMBLY_LEAKED, CLASS_NOT_FOUND,
         FIELD_NOT_FOUND, FIELD_BLOB_INVALID, INSTANCE_NOT_FOUND, WRONG_THREAD, NOT_IN_PHASE, BUILD_FAILED,
-        NOT_INITIALIZED, NOT_SUPPORTED
+        NOT_INITIALISED, NOT_SUPPORTED, COUNT
     };
 
     enum class script_backend : uint8_t { DOTNET, NULL_HOST };
-    enum class script_host_status : uint8_t { UNINITIALIZED, READY, DISABLED };
+    enum class script_host_status : uint8_t { UNINITIALISED, READY, DISABLED };
     enum class script_mode : uint8_t { EDIT, PLAY };
 
     struct script_host_config {
@@ -1000,7 +1045,7 @@ namespace conjure::scripting {
 ```
 Conjure.Managed/                      net10.0 class library; AllowUnsafeBlocks, Nullable, TreatWarningsAsErrors,
                                       InvariantGlobalization, EnableDefaultCompileItems=false
-  Interop/NativeApi.g.cs              GENERATED struct NativeApi + delegate* unmanaged fields + LayoutHash
+  Generated/NativeApi.g.cs            GENERATED struct NativeApi + delegate* unmanaged fields + LayoutHash
   Interop/ManagedApi.cs               struct ManagedApi; [UnmanagedCallersOnly] entry points
   Interop/NativeBridge.cs             Initialize(NativeApi*, ManagedApi*), Api, Frame, MainThreadId, stubs
   Interop/FrameBlock.cs, Records.cs   blittable mirrors of 2.1 (StructLayout.Sequential)
@@ -1013,11 +1058,15 @@ Conjure.Managed/                      net10.0 class library; AllowUnsafeBlocks, 
   Runtime/NameHash.cs                 FNV-1a 64 identical to core::hash::fnv1a64 (shared test vectors)
   Api/ScriptBehaviour.cs Entity.cs Component.cs Transform.cs Input.cs Key.cs MouseButton.cs GamepadButton.cs
   Api/Time.cs Log.cs Physics.cs Audio.cs Prefab.cs Scene.cs Attributes.cs AssetRef.cs
+  Api/Timer.cs Rng.cs Ease.cs         After and Every of ScriptBehaviour; the game's random stream; easing
+  Api/Save.cs Runtime/SaveFiles.cs    saved settings and text files (3.12)
+  Api/Application.cs GameWindow.cs    Quit; the running game's window (Play keeps it apart from the editor's)
+  Api/MeshRenderer.cs                 mesh, material slots, shadows, and colour of one object
   Api/UI/*.cs                         UI, UiInstance, UiInstances, IUiContract, UiEvent, UiEventInfo, UiSubscription
                                       and the two UI exceptions (U1, 19_ui_system.md 8)
   Runtime/UiDispatcher.cs             dispatch_ui_events: handlers by slot and generation (19 8.5)
   Api/Components/*.cs                 [NativeComponent] mirrors (LocalTransform, Name, Tag, ...; bindings add more)
-  Api/Dod/ComponentQuery.cs ChunkView.cs ComponentType.cs
+  Api/Dod/ComponentQuery.cs ChunkView.cs ComponentType.cs QueryExclude.cs
 Conjure.Ui/                           net10.0 class library (U1, 19_ui_system.md 9.6), referenced by Conjure.Managed
                                       and Game.csproj; Conjure.Managed forwards the types that moved:
   Color.cs UiChangeMethod.cs          Color moved from Conjure.Managed; the UI change methods
@@ -1025,7 +1074,6 @@ Conjure.Ui/                           net10.0 class library (U1, 19_ui_system.md
   UiStatusMapping.cs Exceptions/      the UI statuses' exceptions (READ_ONLY -> UiReadOnlyException)
   Interop/BindingStatus.g.cs ConjureNativeException.cs UiNative.cs   moved from Conjure.Managed / the table
 Conjure.TestScripts/                  probe scripts the [dotnet] native cases load (no xunit project, 08 5.3)
-Conjure.Ui/                           the restricted SDK UI scripts build against (amended 2026-12-10, below)
 Conjure.Bootstrap/                    OutputType Exe hosting anchor; runtimeconfig.template.json
 Conjure.Templates/Game/               Game.csproj and assets/scripts/Player.cs
 Conjure.Templates/Scripts/            Behaviour.cs.template, Empty.cs.template ({NAMESPACE}, {NAME})
@@ -1042,14 +1090,20 @@ still binds), the UI-script surface (`UiScript`, the element views) and the gene
 The engine embeds `Conjure.Templates/Game/Game.csproj` in `engine/game_project_template.h`.
 The editor embeds `Scripts/Behaviour.cs.template` and `Scripts/Empty.cs.template` in
 `editor/script_templates.h`. `script.create` substitutes `{NAMESPACE}` and `{NAME}` in the chosen source
-template and writes `assets://scripts/<name>.cs`. The project template is shared with export (3.10).
+template and writes `<name>.cs` into its `location`, a folder under the assets, `assets://scripts` without one. The
+project template is shared with export (3.10).
 
-`ScriptBehaviour` gives a script its `Entity`, `Transform`, `HasStarted`, `IsActive` and `DisabledCallbacks`.
-The component helpers `GetComponent<T>`, `HasComponent<T>`, `AddComponent<T>`, `SetComponent<T>` and
-`RemoveComponent<T>` take an unmanaged type. `GetScript<T>` looks up a `ScriptBehaviour` and `Destroy`
-destroys the entity. The protected virtual callbacks cover creation and reload (`OnCreate` and `OnReload`),
-`OnStart`, `OnEnable`, `OnDisable`, fixed, regular and late updates, destruction, and enter, stay,
-and exit callbacks for both collisions and triggers.
+`ScriptBehaviour` gives a script its `Entity`, `Transform`, `HasStarted`, `Enabled` (its own switch), `IsActive` and
+`DisabledCallbacks`. The component helpers `GetComponent<T>`, `HasComponent<T>`, `AddComponent<T>`, `SetComponent<T>`,
+`RemoveComponent<T>`, `IsComponentEnabled<T>`, and `SetComponentEnabled<T>` take an unmanaged type. `GetScript<T>` looks
+up a `ScriptBehaviour` and `Destroy` destroys the entity. The protected virtual callbacks cover creation and reload
+(`OnCreate` and `OnReload`), `OnStart`, `OnEnable`, `OnDisable`, fixed, regular, and late updates, destruction,
+and enter, stay, and exit for both collisions and triggers.
+
+`After` and `Every` return a `Timer`. They run in UPDATE, after `OnStart` and before `OnUpdate`, on game time or, with
+`unscaled`, on real time. They wait while the script is inactive and end with the script, with Play, and with a reload,
+which logs how many ended. An exception in a timer counts towards the `TIMER` fault counter, whose third in a row stops
+all timers of the script.
 
 ---
 
@@ -1098,7 +1152,7 @@ and exit callbacks for both collisions and triggers.
 | `collect_fields` buffer too small | Returns needed size; native retries once with a grown frame buffer. |
 | `dotnet build` fails | `build_report.succeeded == false`, diagnostics in the console; no reload requested. |
 
-`script_runtime` and `script_host` APIs return `core::result<T>` built from `script_error`; nothing in the
+`script_runtime` and `script_host` APIs return `core::result<T>` built from `scripting_error`; nothing in the
 module throws or catches.
 
 ---
@@ -1115,7 +1169,7 @@ and reload paths run), `unload_game_assembly` returns a configurable 0/1. Since 
 implements `dispatch_ui_events`: it logs every record and answers each PENDING delivery through a hook standing in for
 the managed handlers (DELIVERED without one); a RELEASED record calls no hook. `null_host_recorder` exposes the call log
 for assertions. It is used by every scripting/scene/engine/editor test, by `conjure_editor --headless` when the runtime
-is unavailable, and by `conjure_runtime` when `project.json` has no scripting section. `dotnet_script_host` is itself
+is unavailable, and by `conjure_runtime` when the project file has no scripting section. `dotnet_script_host` is itself
 headless (no window/GPU); its tests run in CI whenever the SDK is present (`actions/setup-dotnet` 10.0.x on all three
 runners) and print `SKIPPED (no dotnet)` otherwise.
 
@@ -1148,7 +1202,7 @@ Needs:
   **physics**: `physics_world::contact_events()` span (R6); body/raycast functions. **audio**: play/stop/source
   parameters. **assets**: `file_watcher`, `asset_ref` uuid.
 - **engine** (wave 4): owns `script_runtime`, writes `frame_block`, registers systems, sequences
-  `flush_pending`, `set_mode` on play/stop, loads `project.json`, runs the export steps of 3.11.
+  `flush_pending`, `set_mode` on play/stop, loads the project file, runs the export steps of 3.11.
 - **bindings** (wave 4): fills every non-core `conjure_native_api` entry before `initialise()` by adding
   lines to `native_api.inl` and regenerating; adds `[NativeComponent]` mirrors beyond transform. It binds
   `on_core_entries_filled` to its counting wrap, which `initialise()` runs once after the core fill and before
@@ -1172,7 +1226,7 @@ Offers: `script_runtime`, `register_script_systems`, `script_class_registry` sch
 
 ## 9. Implementation plan (ordered)
 
-1. `log_category.h`, `script_error.h`, `native_api.h` + `native_api.inl` with the core entries of 2.1 and the
+1. `log_category.h`, `scripting_error.h`, `native_api.h` + `native_api.inl` with the core entries of 2.1 and the
    X-macro struct; `tools/generate_native_api.py` (emits `NativeApi.g.cs`, `CONJURE_NATIVE_API_HASH` into
    `native_api_hash.h`, `--check` mode); CTest `conjure_scripting_api_generated_up_to_date`.
 2. `script_fields.h/.cpp`: blob writer/reader, `json_to_blob`, `blob_to_json`, `remap_entity_fields_json`;

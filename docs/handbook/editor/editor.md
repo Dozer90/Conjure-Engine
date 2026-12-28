@@ -65,16 +65,17 @@ one copy of their values.
 | Area | Files | C++ guide |
 |---|---|---|
 | process object | `editor_application`, `editor_options`, `headless_runner`, `project_trust`; private `user_paths` | [Headless mode and the command model](editor/guides/headless-and-commands.md), [The AI control protocol](editor/guides/ai-protocol.md) |
-| user configuration | `user_settings` (`editor_settings.json`), `editor_ui_host` (the hook the UI registers) | [Headless mode and the command model](editor/guides/headless-and-commands.md) |
+| user configuration | `user_settings` (`editor_settings.json`), `editor_ui_host` (the hook the UI registers); in the UI the private `ui/own_layouts` (`layouts.json`) | [Headless mode and the command model](editor/guides/headless-and-commands.md) |
 | play-mode persist | `persist_list`, `play_edit_log` (with `play_controller`) | [The AI control protocol](editor/guides/ai-protocol.md) |
 | themes | `theme`, `theme_library`, private `core/theme_colour_math` and `core/builtin_theme_data.h`, `core/themes/`, `core/commands/commands_theme.cpp`; in the UI `ui/theme_applier`, `ui/panels/theme_editor_panel` | [Themes](editor/guides/themes.md), [Fonts and code ligatures](editor/guides/fonts.md) |
 | services | `editor_context`, `undo_stack`, `selection_set`, `play_controller`, `picker`, `screenshot_service`, `editor_camera`, `console_buffer`, `event_broadcaster` | [Headless mode and the command model](editor/guides/headless-and-commands.md) |
-| command model | `command_dispatcher`, `command_registry`, `editor_command`, `builtin_commands`, `schema_validator`, `entity_ref`, `reflection_path`, `core/commands/*` (one file per group), `core/component_access.{h,cpp}` | same |
+| command model | `command_dispatcher`, `command_registry`, `editor_command`, `builtin_commands`, `schema_validator`, `entity_ref`, `reflection_path`, `core/commands/*` (one file per group, and `asset_move*`, `asset_duplicate*`, and `asset_resolution*` for the commands that change several files), `core/component_access.{h,cpp}` | same |
+| scene recovery | private `core/scene_autosave` | [The workspace UI](editor/guides/workspace-ui.md#autosave-and-recovery) |
 | module records | `command_desc`, `panel_desc`, `kit_panel_desc` (with `kit_icon_desc` and `kit_drawer_desc`), `editor_module_consumer` | same |
 | protocol | `protocol/protocol_message`, `protocol_server`, `protocol_transport`, `loopback_transport`, `line_splitter`, `access_token`, `audit_log`; private `stdio_transport`, `tcp_transport`, `net/socket` | [The AI control protocol](editor/guides/ai-protocol.md), [Access tokens and the audit log](editor/guides/access-and-audit.md) |
 | widget kit | `kit/` (`conjure_editor_kit`), the hooks archive `conjure_editor_kit_hooks`; in the UI the Widget gallery `ui/panels/widget_gallery_panel` | [The widget kit](editor/guides/widget-kit.md) |
-| workspace | `ui/editor_layer`, `editor_workspace` (with `editor_workspace_layout.cpp`, `editor_workspace_menus.cpp`, and `editor_workspace_script_menus.cpp`), `editor_panel`, `property_drawer`, `gizmo_controller`, `hierarchy_cache`, `imgui_frame_scope`, `ui/start_screen`, `ui/status_bar`, `ui/panels/*`; private `ui_common`, `ui_forms`, `project_flow`, `scene_picture`, `scene_overlays`, `module_compat`, `display_text.h` | [The workspace UI](editor/guides/workspace-ui.md), [The toolbar and the status bar](editor/guides/toolbar-and-status-bar.md) |
-| `editor_error.h`, `log_category.h` | `protocol_error_code` (23 codes besides `NONE`), `LOG_EDITOR` | not user-facing |
+| workspace | `ui/editor_layer`, `editor_workspace` (with `editor_workspace_layout.cpp`, `editor_workspace_menus.cpp`, and `editor_workspace_script_menus.cpp`), `editor_panel`, `property_drawer`, `gizmo_controller`, `hierarchy_cache`, `imgui_frame_scope`, `ui/prompt`, `ui/start_screen`, `ui/status_bar`, `ui/panels/*`; private `ui_common`, `ui_forms`, `project_flow`, `scene_picture`, `scene_overlays`, `module_compat`, `display_text.h` | [The workspace UI](editor/guides/workspace-ui.md), [The toolbar and the status bar](editor/guides/toolbar-and-status-bar.md) |
+| `editor_error.h`, `log_category.h` | `protocol_error_code` (26 codes besides `NONE`), `LOG_EDITOR` | not user-facing |
 
 ### How a command runs
 
@@ -132,6 +133,11 @@ transaction, consecutive records of equal key and command (one gizmo drag is one
 refuses the merge for two different files. Inverses that restore
 several subtrees (`entity.destroy_many`) are one `editor.batch` whose children run in ascending sibling order.
 
+`asset.move`, `asset.duplicate`, and a deletion with `resolutions` change several files in one step. Each works out
+everything first, which is also what the `dryRun` of a move or a deletion answers, and keeps a record of the files it
+moved, made, or deleted and of the documents it rewrote. An undo or redo checks the record against the disk before the
+first file changes ([Moving, renaming, and duplicating](editor/guides/ai-protocol.md#moving-and-duplicating)).
+
 A step that fails halfway is taken back with its other direction and stays for another try ([Undoing an importer
 change](editor/guides/ai-protocol.md#undoing-an-importer-change)). A change that even an empty history could not hold is
 refused with `UNDO_TOO_LARGE`, or runs without a record when its request allows that; the window asks its user
@@ -158,7 +164,9 @@ one undo entry, `File changes during play`. A batch run while playing records wh
 was an `ON_DISK` command (`batch_state::fileCommands`) and hands those over once it has succeeded. A new command
 that writes project files gets the flag only when its inverse and replay touch no scene state after `play.stop`
 (`prefab.apply` replays as an `asset.restore` and leaves the links of an Apply made while playing alone); otherwise it
-is `EDITING_ONLY`, as `prefab.create`, `scene.save` and `scene.save_as` are. `play.step` runs exactly `n` fixed steps
+is `EDITING_ONLY`, as `prefab.create`, `scene.save`, and `scene.save_as` are. `asset.move`, `asset.duplicate`, and a
+deletion with `resolutions` are `ON_DISK` too, but refuse to run while the game plays.
+`play.step` runs exactly `n` fixed steps
 through `application::step_fixed` and answers once they ran, and a `play.stop` before then calls
 `application::cancel_fixed_steps`, because a forced step runs even while PAUSED. No play session crosses an engine
 restart: `play.start` answers `BUSY` while a `project.open` is pending, and `apply_pending_project_open` stops play
@@ -194,8 +202,8 @@ Assets in script fields are not covered: neither a scene load nor an edit loads 
 
 ### Scene dirty state
 
-`editor_context::scene_dirty()` is true when the open scene differs from its file; the title bar's unsaved-changes
-dot and the Save, Discard or Cancel question read it. Only a change to the scene sets it:
+`editor_context::scene_dirty()` is true when the open scene differs from its file; the dot beside the scene's name in
+the Hierarchy, the Save, Don't Save, or Cancel question and the autosave read it. Only a change to the scene sets it:
 
 - `command_dispatcher::conclude_mutation` sets it for every successful mutation that is neither `NO_UNDO` nor
   `ON_DISK`. An `ON_DISK` command (`asset.*`, `script.write`, `project.set_settings` and the like) changes the
@@ -300,18 +308,19 @@ directory first, because a command line is not a protocol client.
 
 ### Frame integration and headless mode
 
-`editor_application` pushes a core layer (`editor-core`) whose `on_update` calls `editor_context::tick`: poll
-transports, cancel disconnected clients' requests, resolve completions, dispatch inbound requests, tick play,
-screenshots and frame tasks (waits, `editor.exec_file`, compiles, module builds, tap releases), forward console
-records as `log` events, flush. The UI layer (`editor-ui`) only draws and is pushed after the engine's
-`imgui_layer`, which owns the one ImGui context. `--headless` runs the null platform, rhi and audio with the script
-runtime on the null host; `view.screenshot` answers `NOT_AVAILABLE` on the null device and `view.debug_draw` without
-`--offscreen`; `script.compile` and `module.build` spawn `dotnet` / `cmake` when present. `--offscreen` asks for a real
-device without a swapchain, which the engine configuration allows a headless editor only on the software adapter: with
-`--software-adapter` the session renders on WARP (D3D12) or a CPU driver (Vulkan) and `view.screenshot` has pixels;
-without it the editor falls back to the null device with a warning. `--offscreen` always asks for the
-`rhi_backend_choice::AUTO` backend, and `--rhi` has no effect with `--headless` (`application_desc::from_options` warns
-about it).
+The `editor-core` layer calls `editor_context::tick` on each update. It polls the transports, dispatches
+requests, advances imports, Play, screenshots, and frame tasks, forwards log events, and flushes the
+server. In a window the application pushes `editor-ui` after the engine's `imgui_layer`.
+
+`--headless` skips the UI layer. It uses the null platform and audio backend and leaves rendering off.
+Headless scripting uses the null host by default. Use `--dotnet` to run C# in a headless Play session.
+
+For screenshots, pass `--headless --offscreen --software-adapter`. The editor honours `--rhi` with
+`--offscreen` and defaults to `auto`. D3D12 uses WARP and Vulkan needs a CPU device. Without
+`--software-adapter`, a request for a real device falls back to the null device with a warning, and
+`view.screenshot` returns `NOT_AVAILABLE`. Without `--offscreen`, selecting `d3d12` or `vulkan` in a
+headless run logs a warning and has no effect. `view.debug_draw` also requires `--offscreen` when headless.
+
 `--exec` runs a JSON array or NDJSON of requests through `headless_runner` (a leading UTF-8 byte order mark
 skipped, `${project}` expanded per request to the project open at the time, `--keep-going`); an asynchronous
 request is bounded by the dispatcher's `--timeout-seconds` in wall time, not by a frame count, and `editor.quit`
@@ -340,8 +349,9 @@ without `--out`, `--export`), main replaces the console log sink with one that w
 error, so standard output holds protocol lines only. `--export <dir>` sends `project.export {directory}`, plus
 `distributionDirectory` when `--distribution <dir>` names the folder `conjure_runtime`, `conjure_shared`,
 `shaders/` and `THIRD_PARTY_NOTICES.txt` come from, with `nethost.dll` and the Visual C++ runtime DLLs when it
-holds them (the parser refuses `--distribution` without `--export`); without it the reply warns that the
-runtime was not copied. Export step 5 warns for a folder without the notices, for one without the runtime DLLs
+holds them (the parser refuses `--distribution` without `--export`), and `checkStartup: false` with
+`--no-check-startup`; without a distribution folder the reply warns that the runtime was not copied.
+Export step 5 warns for a folder without the notices, for one without the runtime DLLs
 when the runtime imports them (Windows, Microsoft's standard library) and for debug runtime DLLs, which it leaves
 behind.
 
@@ -360,13 +370,13 @@ for. The pieces:
 | the gate | `editor_application::require_trusted`, called by `initialise`, `request_open_project` and `apply_pending_project_open` | `PROJECT_NOT_TRUSTED`; the last caller drops the restart with a WARN before the running engine is touched |
 | who can be asked | `editor_application::can_ask_about_trust(options)` | a window without `--exec` and `--export`: `initialise` then boots without the project and raises the prompt; every other session fails |
 | the startup decision | `editor_application::resolve_startup_project` -> `plan_startup` | static, no engine: open `--project`, leave it out as `unanswered`, or `PROJECT_NOT_TRUSTED`; `plan_startup` builds the one engine description `initialise` boots from, over the project let through and no other, so the windowed branch is tested headless |
-| the prompt | `editor_context::raise_trust_prompt` / `trust_prompt` / `close_trust_prompt_for`, drawn by `editor_workspace::draw_trust_prompt` | context state that survives `rebind`; closed by `project.trust` for that project, by its opening (`bind_engine`) and by Cancel (`dismiss_trust_prompt`); the dialog's buttons are Open in Safe Mode, Trust and Open, and Cancel, Escape answers Cancel, and nothing acts behind it: the global shortcuts wait while it is up |
+| the prompt | `editor_context::raise_trust_prompt` / `trust_prompt` / `close_trust_prompt_for`, drawn by `editor_workspace::draw_trust_prompt` | context state that survives `rebind`; closed by `project.trust` for that project, by its opening (`bind_engine`) and by Cancel (`dismiss_trust_prompt`); the dialog's buttons are Open in Safe Mode, Trust and Open, and Cancel, Escape answers Cancel, and nothing acts behind it: the global shortcuts wait while it is up. A legacy `project.json` can also prompt for a rename through `offer_project_rename` and `rename_prompt()` |
 | the commands | `commands_project.cpp`: `project.trust`, `project.revoke_trust`, `project.trust_state`, and the trust `project.create` records | the first two are `NOT_IN_BATCH` and need full control, the third is `READ_ONLY`; `load_project` gives `project.trust` the path errors of `project.open` |
 | the store's place | `default_trust_store_file()` over `user_state_directory()` (`core/user_paths_*.cpp`); `posix_user_state_directory` in `core/user_paths.cpp` is the POSIX rule as a plain function, compiled and tested on every host | only `editor/src/main.cpp` calls it; a library user that names no file remembers nothing |
 
 A new way to open a project must go through `require_trusted`, and a new command must not record trust as a
 side effect: `project.create` is the one exception, and only for a folder it made itself. Nothing of an
-untrusted project is read except `project.json`, which is data (`make_engine_desc` parses it to tell a missing
+untrusted project is read except its project file, which is data (`make_engine_desc` parses it to tell a missing
 project from an untrusted one), unless somebody opens it in Safe Mode.
 
 **Safe Mode** opens a project without its code, so it asks nobody and records nothing. It is held in three places, so
@@ -384,8 +394,8 @@ that no caller has to know about it:
 
 Per-user preferences live in `<user config>/editor_settings.json`, never in a project: the active theme, the recent
 projects, the UI scale, the code ligatures switch, the limits of the undo history, the question before a change too
-large to undo, the dragged column widths, the Assets panel's view and what a box in the Scene view selects
-(`conjure/editor/user_settings.h`).
+large to undo, the dragged column widths, how rotations and colours are shown, and the choices that panels keep, such as
+the Assets panel's view and the Console's levels (`conjure/editor/user_settings.h`).
 `editor_application` resolves the folder (`--user-config`, else `platform::user_config_directory()`) and loads the
 settings once, when it creates the context; every change is an atomic read-modify-write of the file, because several
 editors may share it. The UI reaches core through `editor_ui_host`: the UI layer registers itself with
@@ -446,7 +456,9 @@ every other editor source. [Widget Kit](widget-kit.md) describes all of it.
 screen while no project is open. `editor_layer` is the engine layer that draws it inside the frame the engine's
 `imgui_layer` opened, and owns the kit context, the theme applier and the `editor_workspace`. The workspace keeps the
 layout in `<project>/.conjure/editor_layout.ini` through the project's file system and builds the default layout
-when the file has none. The Scene and Game panels draw the editor and game cameras into render targets of their own
+when the file has none. What the window asks or says goes through a `ui::prompt`
+([Prompts](editor/guides/workspace-ui.md#prompts)).
+The Scene and Game panels draw the editor and game cameras into render targets of their own
 through the private `ui/scene_picture`, because the editor presents no scene camera to the back buffer. Panels own
 only UI state and submit commands through the dispatcher as the UI client, and are destroyed by
 `editor_layer::on_detach`, before the renderer goes. `editor_layer::on_attach` also sets the window icon from

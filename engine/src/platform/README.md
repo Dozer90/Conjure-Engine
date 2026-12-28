@@ -18,7 +18,7 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 | `backend.h` | `backend_kind` (`NULL_BACKEND`, `GLFW`), `parse_backend_kind` (`UNKNOWN_BACKEND`), `is_backend_compiled`, `default_backend_kind` |
 | `monitor.h`, `native_handle.h` | `video_mode`, `monitor_info`; `native_handle_kind` (`WINDOWS`, `COCOA`, `X11`, `WAYLAND`), `native_window_handle` |
 | `platform_error.h`, `log_category.h`, `platform.h` | `platform_error` bound to the `"platform"` category; `LOG_PLATFORM`; umbrella plus `backend_version_string` |
-| `file_opener.h` | `open_with_default_program`, `show_in_file_manager`: a file in the program set for its kind, or in the file manager (#422) |
+| `file_opener.h` | `open_with_default_program`, `show_in_file_manager`, `open_folder`: a file in the program set for its kind, or in the file manager (#422), and a folder in the file manager |
 | `file_picker.h` | `file_picker` (`pick`, `available`, `unavailable_reason`), `file_picker_request`: the system's open-file and pick-folder dialog, which waits for the person (#316) |
 | `motion.h` | `reduced_motion()`: whether the person asked the system for less motion (Windows' "Animation effects") |
 | `user_directories.h` | `user_config_directory()`: the per-user configuration folder (`%APPDATA%/Conjure`, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure`, `~/Library/Application Support/Conjure`), design P16; `user_documents_directory()`: where a person keeps their own files (Documents on Windows and macOS, the home folder on Linux) |
@@ -126,8 +126,10 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   against the working folder, and a path given back that does not exist is a WARN and no pick.
 - **Opening a file.** The editor resolves a script inside the project's assets before handing its absolute
   path to `file_opener.h` on the main thread. The default program receives the file without a line number.
-  Show in folder selects the file on Windows and macOS and opens its containing folder on Linux. Windows uses
-  the shell. The other backends start `open` or `xdg-open` detached, so success reports the launch only.
+  Show in folder selects the file on Windows and macOS and opens its containing folder on Linux.
+  `open_folder` opens a folder itself and reports `NOT_FOUND` for a file. Windows uses the shell, for a folder
+  through its shell identity, so that a program with the folder's name beside it never starts instead. The other
+  backends start `open` or `xdg-open` detached, so success reports the launch only.
 - `CONJURE_PLATFORM_GLFW=OFF` builds a null-only library: `create_window(GLFW)` returns `BACKEND_NOT_COMPILED`,
   `is_backend_compiled(GLFW)` is false and `default_backend_kind()` is `NULL_BACKEND`. The editor requires the
   option ON (checked in the root `CMakeLists.txt`).

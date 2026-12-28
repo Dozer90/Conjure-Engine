@@ -79,29 +79,32 @@ depend on the SDK.
 |---|---|---|
 | `script_runtime.h`, `script_component.h`, `script_class_registry.h`, `script_fields.h`, `script_system.h` | `script_runtime`, `script_component` / `script_store`, `script_class_registry`, the field blob, `register_script_systems` | [Scripts, components and the runtime](scripting/guides/scripts-and-components.md) |
 | `script_host.h`, `dotnet_script_host.h`, `null_script_host.h`, `native_api.h`, `native_api_hash.h`, `hot_reload.h`, `managed_build.h` | the hosts, the ABI records and tables, the generated hash, `hot_reload_controller`, `managed_build_runner` | [Hosting, the native API and hot reload](scripting/guides/hosting-and-hot-reload.md) |
-| `scripting.h`, `scripting_error.h`, `log_category.h`, `native_api.inl` | umbrella, `script_error` and `status_of`, `LOG_SCRIPTING`, the X-macro table (an input of `native_api.h`, not a header that compiles alone) | not user-facing |
+| `scripting.h`, `scripting_error.h`, `log_category.h`, `native_api.inl` | Umbrella header, `scripting_error` and `status_of`, `LOG_SCRIPTING`, and the function list included by `native_api.h` | Module infrastructure |
 
-Private: `hostfxr_api.h` (the only file that includes `nethost.h`, `hostfxr.h` and `coreclr_delegates.h`),
-`hostfxr_runtime.{h,cpp}` (the process-wide CLR), `native_api_core.cpp` (the 21 core entries: log, class
-registration, faults, entities, components, queries), and one `.cpp` per public header.
+`hostfxr_runtime.cpp` hosts the process-wide CLR. `native_api_core.cpp` supplies the core functions
+for logging, script registration and faults, entities, components, and queries.
 
 ### The two tables and the handshake
 
-`conjure_native_api` is filled by the engine (the core entries by `fill_core_native_entries` inside
-`script_runtime::initialise`, the fifteen bindings groups by the `scripting_bindings_subsystem` before it);
-`conjure_managed_api` is filled by `Conjure.Bootstrap.Initialize`. Right after the core fill, `initialise` runs
-`script_runtime::on_core_entries_filled` over the complete table, before it validates the table, before the handshake
-and before any game assembly loads; the bindings bind it to their counting wrap. It runs once per `initialise`, never on
-a load or a hot reload, which refill nothing. Both carry size, version and layout hash; `validate_native_api` /
-`validate_managed_api` and the managed side compare them, so any drift is `ABI_MISMATCH` at start-up. The entry list is
-the X-macro table `native_api.inl` (`CONJURE_NATIVE_FN(group, name, ret, (args))`, 21 core entries then the
-`// --- bindings ---` marker); `tools/generate_native_api.py` derives `native_api_hash.h`,
-`managed/Conjure.Managed/Generated/NativeApi.g.cs`, `docs/generated/native_api_manifest.json`,
-`managed/Conjure.Ui/UiNativeApi.g.cs` and the two status files (`managed/Conjure.Ui/Interop/BindingStatus.g.cs`,
-`managed/Conjure.Managed/Interop/BindingStatusNames.g.cs`), and the CTest entry
-`conjure_scripting_api_generated_up_to_date` fails when any of them is stale. The managed layouts (`LayoutHash.cs`) are
-the layouts `sizeof(T)` and `Span<T>` use: fields at their natural alignment in declaration order, checked against
-`Unsafe.SizeOf<T>`; `Marshal.OffsetOf` is never consulted because it widens `bool`.
+`native_api.inl` lists the functions of `conjure_native_api` in table order. The core entries end
+at the bindings marker. See `coreEntryCount` and `entryCount` in `docs/generated/native_api_manifest.json`
+for the size of each part. Subtract the core count from the total for the bindings count.
+
+`scripting_bindings_subsystem` fills the bindings entries first. In `script_runtime::initialise`,
+`fill_core_native_entries` adds the core functions. The `on_core_entries_filled` hook then lets the
+bindings wrap the complete table before validation. Outside Distribution, the wrappers count the calls.
+Loading or reloading a game assembly does not repeat this step.
+
+`Conjure.Interop.NativeBridge.Initialize` fills `conjure_managed_api`. Both tables carry a size,
+version, and layout hash. A mismatch fails the handshake with `ABI_MISMATCH`. The native checks
+are `validate_native_api` and `validate_managed_api`.
+
+`tools/generate_native_api.py` produces `native_api_hash.h`, the manifest, `NativeApi.g.cs`,
+`UiNativeApi.g.cs`, `BindingStatus.g.cs`, and `BindingStatusNames.g.cs`.
+The CTest entry `conjure_scripting_api_generated_up_to_date` checks these outputs.
+
+For managed component layouts, `LayoutHash.cs` uses the field alignment and size seen by `Span<T>`
+and `Unsafe.SizeOf<T>`. Marshalled offsets would widen a `bool` to four bytes.
 
 ### The runtime
 
@@ -176,17 +179,15 @@ load context, so a leaky plugin prevents unloading the game assembly. Paths cros
 
 ### The managed side
 
-`managed/Conjure.Managed` is the SDK (`ScriptBehaviour`, `Entity`, `Transform`, `Input`, `Time`, `Log`,
-`Physics`, `Audio`, `Prefab`, `Scene`, `UI`, `Dod.ComponentQuery<T>`, `[EcsComponent]`, the interop layer and the
-guard), `managed/Conjure.Ui` the restricted SDK it references (the types game code and UI code share, such as
-`Color` and `BindingStatus`, the UI exceptions and its own table of the native entries it may call; `Conjure.Managed`
-keeps type forwarders for the types that moved there), `Conjure.Bootstrap` the assembly `hostfxr` loads (it owns the
-runtime config), `Conjure.TestScripts` the
-scripts the `[dotnet]` tests drive (built as variants V1 / V2 / V3 for the reload tests) and
-`Conjure.Templates/Game` the game project template. The engine embeds `Game.csproj` in
-`engine/game_project_template.h`. The editor embeds the `Behaviour` and `Empty` source templates in
-`editor/script_templates.h`. A new source goes under `assets://scripts` and the project file goes beside
-`project.json`. The game template includes `assets/**/*.cs` except files under `bin` or `obj` at any depth.
+`managed/Conjure.Managed` is the game SDK. It references `Conjure.Ui` for shared types such as `Color`
+and `BindingStatus`. `Conjure.Bootstrap` supplies the runtime configuration. `Conjure.TestScripts`
+provides the scripts used by the managed tests, including the V1, V2, and V3 reload variants.
+
+The engine embeds `managed/Conjure.Templates/Game/Game.csproj` in the generated header
+`engine/game_project_template.h`.
+`script.create` writes a `Behaviour` or `Empty` source file under the chosen asset folder
+(`assets://scripts` by default). If needed, it creates `Game.csproj` beside the `.cnjr` file.
+The template includes `assets/**/*.cs` and excludes `bin` and `obj` folders at any depth.
 
 The scripting subsystem registers `.cs` as a source asset even when scripting is disabled at run time.
 An import keeps a hash and line count. The [editor](../editor/editor/guides/headless-and-commands.md#the-service-table)

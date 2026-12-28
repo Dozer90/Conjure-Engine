@@ -12,21 +12,21 @@ hot reload with dependency propagation and a deterministic export pack. The bind
 
 | Header | Types | Purpose |
 |---|---|---|
-| `assets_error.h` | `asset_error_code`, `make_asset_error` | the "assets" error category |
+| `assets_error.h` | `assets_error`, `assets_error_name` | the "assets" error category, built with `core::make_error` |
 | `asset_types.h` | `asset_id`, `asset_type_id`, `make_asset_type_id`, `asset_state`, `asset_load_priority`, `asset_type_flags`, `asset_type_traits`, `CONJURE_DECLARE_ASSET_TYPE`, constants | identity and shared vocabulary |
 | `asset_payload.h` | `asset_payload`, `make_payload`, `make_null_payload`, `payload_as` | the one type erasure of the module |
 | `asset_slot.h` | `asset_slot` | lock-free per-uuid residency record (never freed before shutdown) |
 | `asset_ref.h` | `asset_ref<T>` (24 bytes, trivially copyable; uuid first, slot pointer second), `asset_handle`, `ASSET_REF_TYPE_NAME` + `reflect_kind_override<asset_ref<T>>` (kind `ASSET_REF`, R25) | non-owning hot-path reference; owning, ref-counted handle; reflected component fields serialise the uuid and read back unbound |
 | `asset_loader.h` | `load_context`, `finalise_context`, `asset_loader`, `typed_asset_loader<T, Intermediate>` | blob -> payload in two stages |
 | `asset_type_registry.h` | `asset_type_desc` (with the optional `exportInspector`), `asset_export_inspection`, `asset_export_inspector`, `make_asset_type_desc<T>`, `asset_type_registry`, `asset_type_registry_hooks` | type registration (max 256) |
-| `asset_importer.h` | `sub_asset_table`, `import_context`, `imported_asset`, `import_output`, `asset_importer`, `importer_registry` | source bytes -> cooked payloads |
+| `asset_importer.h` | `sub_asset_table`, `import_context`, `imported_asset`, `import_output`, `import_fact`, `cooked_fact_reader`, `asset_importer`, `importer_registry` | source bytes -> cooked payloads, and what Properties shows of them |
 | `asset_extension_desc.h` | `importer_extension_desc`, `asset_type_extension_desc`, `register_*_extension` | trivially copyable plugin records (R37) |
 | `asset_meta.h` | `sub_asset_entry`, `asset_meta`, `parse/serialize/read/write_asset_meta`, `canonical_settings_hash`, `meta_path_of` | the `.meta` sidecar |
 | `cooked_blob.h` | `cooked_blob_header` (80 bytes), `cooked_blob`, `make/write/parse_cooked_blob`, `hash_bytes` | the cooked format |
 | `asset_cache.h` | `cache_expectation`, `asset_cache` | `<cacheRoot>/<platform>/blobs/<xx>/<uuid>.cab`, tmp + rename |
 | `asset_source.h` | `asset_source`, `memory_asset_source`, `cache_asset_source`, `pack_asset_source`, `composite_asset_source` | blob providers behind one interface |
 | `asset_pack.h` | `pack_header`, `pack_toc_entry`, `pack_stats`, `pack_writer`, `pack_reader` | `content.cpak` + `manifest.json` |
-| `asset_database.h` | `asset_record`, `asset_record_status`, `asset_mount`, `split_asset_path`, `make_asset_path`, `scan_report`, `import_report`, `import_diagnostics`, `asset_database` | mounts, scan, import, graphs, snapshot, editing |
+| `asset_database.h` | `asset_record`, `asset_record_status`, `asset_mount`, `meta_access`, `meta_policy`, `split_asset_path`, `make_asset_path`, `is_left_out_of_scan`, `scan_report`, `import_report`, `import_diagnostics`, `deferred_import_progress`, `deferred_import_limits`, `deleted_source_keeper`, `set_aside_name`, `asset_database` (with `folder_records`) | mounts, scan, import, graphs, snapshot, editing |
 | `asset_manager.h` | `asset_manager_desc`, `asset_event*`, `asset_subscription`, `asset_load_batch`, `asset_manager_stats`, `asset_manager` | the runtime manager |
 | `file_watcher.h` | `file_change`, `file_watcher`, `polling_file_watcher` | debounced change detection |
 | `hot_reload.h` | `hot_reload_report`, `hot_reload_controller` | watcher -> re-import -> reload dependents |
@@ -54,6 +54,11 @@ An importer can describe its settings as an ordered JSON array and its cooked ou
 Properties. A null file asks for the rows without I/O. Jobs use `importer_registry::fact_reader` to read a
 payload. Removing an importer waits for active reads before its module can unload. Queued readers then
 return `NOT_FOUND`, even if another importer takes the same id.
+
+An importer can stop making a sub-asset without giving up its uuid. `import_context::has_sub_asset()` says whether an
+earlier import reserved one: the glTF importer keeps cooking a model's collision meshes for ids it has handed out, also
+after its Collision setting goes back to None, so colliders that name them keep their shape. `watch_path()` records a
+file an importer looked for and did not find, and the source is imported again when it appears.
 
 Deviations from `05_assets.md` worth knowing: `asset_type_registry::types()` returns
 `std::span<const asset_type_desc *const>` (descriptions live in their own heap blocks so a `find()`
@@ -85,7 +90,7 @@ Load states: `UNLOADED -> QUEUED -> LOADING -> FINALISING -> LOADED` (or `FAILED
 failed reload keeps the old payload and fires `RELOAD_FAILED`. A dependent finalises only once every
 dependency is terminal; a FAILED dependency does not fail it (one WARN; read the fallback through the
 ref). When a slot is ready, `update()`
-finalises at least one before enforcing `finaliseBudget`. Completed stages enter the finalisation queue
+finalises at least one before enforcing `finaliseBudgetSeconds`. Completed stages enter the finalisation queue
 by priority and then request order. Waiting entries keep their order and reuse that storage
 across frames while their dependencies load.
 
@@ -473,6 +478,17 @@ Each staged file keeps its name before the `.tmp-delete-<uuid>` suffix when the 
 names use the suffix alone. After an interrupted delete or replacement, `scan()` warns once per leftover and
 leaves the files in place for recovery. The watcher and hot reload ignore them.
 
+`relocate_sources()` is the editor's move and rename. It takes any number of files of `assets://`, side files too, and
+a callback that moves them and their `.meta` on disk. All paths change together after the callback succeeds; uuids,
+parts, dependency edges, and loaded payloads stay, and nothing is imported. The caller edits the files that name others
+by path (a glTF, a UI document) and passes them as `rewritten`, which marks them for the next import. The call is
+refused during an import, inside a batch, while deferred imports are left, for a name that is not portable or taken,
+and for a source that is missing, a refused copy, or without a readable `.meta`. `move_asset()` renames one source and
+its `.meta` and leaves its side files where they are.
+
+A folder has no record and no `.meta`, so the database never hears of an empty one; the Assets panel lists folders from
+the disk.
+
 Whole-folder moves keep the source families, part claims and dependency edges together in history.
 The database checks ownership before the rename and rebuilds its indexes once after success.
 Restoring the records does not run an importer. A later watcher pass can reimport a model after
@@ -554,7 +570,7 @@ whatever became of its slot; the load-time cycle check only follows slots whose 
 
 `load_blocking` runs the pipeline inline (dependencies first, cycle guarded). A job that already owns
 the slot is handled through `job_system::wait_until`: while it is still queued the caller runs it itself,
-and while a worker runs it the caller sleeps until it completes or the call's deadline, `blockingTimeout`
+and while a worker runs it the caller sleeps until it completes or the call's deadline, `blockingTimeoutSeconds`
 after the call began, has passed. The caller used to yield for both, and timed out with its own job queued
 behind busy workers (code sweep F584). `TIMEOUT` has two causes: a worker was still running the load at the
 deadline, or the deadline had already passed when the walk reached a slot with an unfinished job (a timeout

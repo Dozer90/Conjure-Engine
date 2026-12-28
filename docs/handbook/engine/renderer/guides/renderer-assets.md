@@ -186,21 +186,21 @@ transform or colour component as `"inf"`, `"-inf"` or `null`, and `parse_json` r
 
 ### Environments
 
-An `environment_asset` carries the sky `cubemap_data` (six faces, mip chain), the `prefiltered()` specular
-cubemap (`ENVIRONMENT_MIP_COUNT` roughness levels) and the `irradiance()` SH9 coefficients.
-`bake_environment(equirect_image, environment_bake_options {skySize, prefilteredSize, sampleCount}, jobs)`
-produces one from a decoded `.hdr` or JPEG XL (`equirect_image::decode_hdr(bytes, jobs)`). The bake reads every texel
-as finite, non-negative radiance: NaN and negative values count as 0 and anything above `MAX_ENVIRONMENT_RADIANCE`
-(about 5.2e33, +inf included) as that bound, so an image filled by hand cannot turn the irradiance into NaN and no sum
-of the bake overflows. Finite radiance below it is integrated as it is, so a sun of 1e5 lights the SH9 irradiance and
-the rough prefiltered mips fully; only the stored cubemap texels are clamped to the finite half range (65504), so the
-sun's own texels bake as 65504 rather than infinity. `decode_hdr` returns its samples already made finite, and a PQ
-or HLG JPEG XL with 1.0 at 203 nits (C++ guide: [JPEG XL images](jpeg-xl.md#hdr-skies)). `ENVIRONMENT_IMPORTER_VERSION`
-is 3 since the bake reads samples that way, so a cached environment whose source holds NaN, negative or out-of-range
-radiance bakes again once.
-`environment_asset::uniform(radiance, size)` is a flat sky for tests; the loader's fallback and the renderer's
-ambient for a scene without an environment are both `uniform(FALLBACK_ENVIRONMENT_RADIANCE)` (0.25).
-`evaluate_sh9_irradiance` and `cubemap_texel_direction` are the helpers the shaders mirror.
+An `environment_asset` carries the sky `cubemap_data` (six faces, mip chain), the `prefiltered()` specular cubemap
+(`ENVIRONMENT_MIP_COUNT` roughness levels) and the `irradiance()` SH9 coefficients. `bake_environment(equirect_image,
+environment_bake_options {skySize, prefilteredSize, sampleCount}, jobs)` produces one from a decoded `.hdr` or JPEG XL
+(`equirect_image::decode_hdr(bytes, jobs)`). The bake reads every texel as finite, non-negative radiance: NaN and
+negative values count as 0 and anything above `MAX_ENVIRONMENT_RADIANCE` (about 5.2e33, +inf included) as that bound, so
+an image filled by hand cannot turn the irradiance into NaN and no sum of the bake overflows. Finite radiance below it
+is integrated as it is, so a sun of 1e5 lights the SH9 irradiance and the rough prefiltered mips fully; only the stored
+cubemap texels are clamped to the finite half range (65504), so the sun's own texels bake as 65504 rather than infinity.
+`decode_hdr` returns its samples already made finite, and a PQ or HLG JPEG XL with 1.0 at 203 nits (C++ guide: [JPEG XL
+images](jpeg-xl.md#hdr-skies)). `ENVIRONMENT_IMPORTER_VERSION` is 4, so an environment that an earlier version baked is
+baked again once. `environment_asset::read_preview(file, offset, side)` makes a small square picture of a cooked sky for
+a thumbnail: its +Z face, tone-mapped to sRGB, from the smallest mip that is at least `side` texels wide.
+`environment_asset::uniform(radiance, size)` is a flat sky for tests; the loader's fallback and the renderer's ambient
+for a scene without an environment are both `uniform(FALLBACK_ENVIRONMENT_RADIANCE)` (0.25). `evaluate_sh9_irradiance`
+and `cubemap_texel_direction` are the helpers the shaders mirror.
 
 > [!NOTE]
 > Baking is CPU work at import time (seconds per HDRI), cached like every other import; it is job-parallel per
@@ -208,15 +208,17 @@ ambient for a scene without an environment are both `uniform(FALLBACK_ENVIRONMEN
 
 ## The glTF importer
 
-`gltf_importer::import(path, options)` reads a `.gltf` or `.glb` with its external buffers and images; those URIs
-must stay inside the model's directory: absolute paths and `..` segments that leave it fail with `NOT_FOUND`.
-`import_bytes(bytes, options, reader)` reads from memory and asks `reader(relativePath)` for the rest. The result
-holds `meshes`, `materials` (plus `materialTextures`, the texture indices per material slot), `textures`, the
-`model` and `warnings`. `gltf_import_options` has `generateTangents` (below), `scale`, `importCameras` and
-`importLights` (KHR_lights_punctual). Skins, animations, texture transforms and unknown extensions are warnings;
-malformed files are `PARSE_FAILURE` (the document is validated first: an accessor or buffer view that reaches past
-its buffer, a `byteStride` above 252, a node cycle or a `COLOR_0` that is not `VEC3` or `VEC4` is malformed),
-missing buffers `NOT_FOUND`, points and lines `UNSUPPORTED`. Node trees of any depth import.
+`gltf_importer::import(path, options)` reads a `.gltf` or `.glb` with its external buffers and images; those URIs must
+stay inside the model's directory: absolute paths and `..` segments that leave it fail with `NOT_FOUND`.
+`import_bytes(bytes, options, reader)` reads from memory and asks `reader(relativePath)` for the rest. The result holds
+`meshes`, `materials` (plus `materialTextures`, the texture indices per material slot), `textures`, the `model` and
+`warnings`. `gltf_import_options` has `generateTangents` (below), `scale`, `importCameras`, `importLights`
+(KHR_lights_punctual), and `collision` (`model_collision::NONE`, `EXACT`, or `SIMPLIFIED`), which makes a collision mesh
+for each mesh of a model imported into a project (C++ guide: [Collision
+meshes](../../physics/guides/bodies-and-colliders.md#collision-meshes)). Skins, animations, texture transforms and
+unknown extensions are warnings; malformed files are `PARSE_FAILURE` (the document is validated first: an accessor or
+buffer view that reaches past its buffer, a `byteStride` above 252, a node cycle or a `COLOR_0` that is not `VEC3` or
+`VEC4` is malformed), missing buffers `NOT_FOUND`, points and lines `UNSUPPORTED`. Node trees of any depth import.
 
 The importer also refuses what would make a broken or oversized asset:
 
@@ -375,7 +377,7 @@ custom shader programs will enter later.
 | `material_asset(material_desc, std::string name = {})`, `static material_asset fallback()`, `static result<material_asset> parse_json(string_view)`, `std::string to_json() const` | materials |
 | `u32 model_asset::add_node(model_node)`, `add_mesh(const asset_id &)`, `add_material(const asset_id &)`; `vector<u32> root_nodes() const`, `children_of(u32) const`; `transform world_transform(u32) const` | models |
 | `result<environment_asset> bake_environment(const equirect_image &, const environment_bake_options &, job_system *)`, `static environment_asset environment_asset::uniform(const vec3 &, u32 size = 8)` | environments |
-| `MAX_ENVIRONMENT_RADIANCE`, `ENVIRONMENT_IMPORTER_VERSION` (3), `FALLBACK_ENVIRONMENT_RADIANCE` | the brightest radiance the bake integrates, the importer's cache version, the fallback grey |
+| `MAX_ENVIRONMENT_RADIANCE`, `ENVIRONMENT_IMPORTER_VERSION` (4), `FALLBACK_ENVIRONMENT_RADIANCE` | the brightest radiance the bake integrates, the importer's cache version, the fallback grey |
 | `result<gltf_import_result> gltf_importer::import(const path &, const gltf_import_options &) const`, `import_bytes(span<const byte>, const gltf_import_options &, const gltf_file_reader &) const` | glTF |
 | `vector<string> gltf_mesh_sub_paths(span<const u8> partCounts)` | ordered mesh subpaths for import and prefab validation, with zero for each unsplit mesh |
 | `static span<const shader_program_desc> shader_asset::built_in_programs()`, `static result<shader_asset> find_built_in(string_view name, string_view pixelDefines = {}, string_view vertexDefines = {})`, `result<void> validate(rhi::shader_library &) const` | the list of shaders the renderer loads, lookup, check against a library |

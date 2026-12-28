@@ -26,7 +26,7 @@ modules/com.studio.gameplay/            module root (the manifest's directory)
   bin/linux-x64-development/libgameplay.so
 ```
 
-The game project is one module whose `module.json` sits beside `project.json`; a project may ship no native
+The game project is one module whose `module.json` sits beside the project file; a project may ship no native
 binary at all (pure C# or content). The binary directory is derived, never declared: `bin/<platform>-<arch>-
 <config>/` with `platform` in `windows | linux | macos`, `arch` in `x64 | arm64`, `config` in
 `debug | development | distribution`, so one module directory can hold builds for several targets. The test
@@ -170,6 +170,12 @@ gameplay_module`. The fixtures show the pattern for a module whose binary should
 runs the project's CMake build for the editor's configuration and then requests a reload. Every export runs the same
 build for the Distribution configuration ([Building the C++
 add-ons](../engine/engine/guides/export-and-diagnostics.md#building-the-c-add-ons)).
+
+If the editor refuses a reload because a component layout changed, look for the component name and the
+first reflected field that differs. The error identifies a missing, added, renamed, or moved field, or a
+change in its type or size. If the fields agree, compare the reported sizes and alignments. Check the new
+declaration against the old one, rebuild the add-on, and restart the editor to use a changed layout.
+A reload cannot convert live instances to that layout.
 
 > [!WARNING]
 > Every public engine header feeds `CONJURE_ABI_HEADER_HASH`, and so do the two public macro tables. After pulling

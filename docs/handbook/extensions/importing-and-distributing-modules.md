@@ -23,9 +23,9 @@ A project imports a module by placing its directory where the host searches:
 |---|---|---|
 | `<engine>/plugins/<name>/` | plugins shipped with the engine installation | `discover()` when `engine_plugins` is true |
 | `<project>/modules/<name>/` | plugins the project imports (copied or checked in) | `discover()` for each `search_paths` entry |
-| `<project>/module.json` | the project's own game module, beside `project.json` | `add_manifest()` |
+| `<project>/module.json` | the project's own game module, beside the project file | `add_manifest()` |
 
-`project.json` selects the search paths and may name modules that must be present:
+The project file selects the search paths and may name modules that must be present:
 
 ```json
 "modules": { "search_paths": ["modules"], "engine_plugins": true, "required": ["com.studio.gameplay"] }
@@ -40,7 +40,7 @@ its version against the range and orders the loads so dependencies come first; a
 and count as missing for dependents.
 
 > [!NOTE]
-> The engine reads the `project.json` block and searches these directories in
+> The engine reads the project file block and searches these directories in
 > `engine/src/engine/subsystems/modules_subsystem.cpp`. `tests/modules/`
 > exercises the manager itself (`discover(directory)`, `add_manifest(path)`, `add_static_module(desc)`,
 > resolution and every failure code) over a directory laid out exactly like `<project>/modules/`.

@@ -10,8 +10,9 @@
 | Overview | [Physics](../../physics.md) |
 
 <!-- doc-content:purpose:start -->
-How to make an entity a physical body, which shapes it can have, how layers decide what collides, how the
-character controller moves, and how collision meshes come from files. Headers:
+How to make an entity a physical body, which shapes it can have, how joints connect bodies and platforms carry
+them, how layers decide what collides, how the character controller moves, and how collision meshes come from files.
+Headers:
 `conjure/physics/components.h`, `conjure/physics/character_controller.h`, `conjure/physics/physics_layers.h`,
 `conjure/physics/collision_mesh_asset.h` and `conjure/physics/register.h`. Everything is in `namespace
 conjure::physics`.
@@ -40,7 +41,8 @@ core::result<void> make_ball(ecs::world &world, ecs::entity ball, u8 ballLayer) 
 
     physics::physics_material rubber = {};
     rubber.restitution = 0.8f;
-    return world.add<physics::physics_material>(ball, rubber);
+    CONJURE_TRY(world.add<physics::physics_material>(ball, rubber));
+    return {};
 }
 ```
 
@@ -73,11 +75,14 @@ an entity with the component and for what hangs on it, and the world transform f
 | A falling box | `rigid_body` (default `DYNAMIC`) + `box_collider` on an entity with a `scene::local_transform` |
 | A floor or wall | a collider without a `rigid_body` (static), or `rigid_body` with `motion_type::STATIC` |
 | A moving platform you drive | `rigid_body` with `motion_type::KINEMATIC` and `KINEMATIC_MOVES_WITH_TRANSFORM`, then edit `local_transform` |
+| Loose objects that start, turn, and stop with that platform | `moving_platform` on it |
+| A door, a drawer, a rope, or two bodies held together | `joint` on one of the two bodies |
+| One body made of several objects | a `rigid_body` on the parent, colliders on the children |
 | A sensor volume | any collider with `isTrigger = true` |
 | Friction and bounce | `physics_material {friction, restitution}` on the entity |
 | A convex hull or a triangle mesh from a file | `convex_collider` / `mesh_collider` with an `asset_ref<collision_mesh_asset>` |
 | A walking player | `character_controller` (capsule) and `physics_world::character_move(entity, velocity)` each step |
-| Name the layers and who collides with whom | `physics_layer_table` from `project.json` `extensions.physics_layers` |
+| Name the layers and who collides with whom | `physics_layer_table` from the project file's `extensions.physics_layers` |
 | Add the four physics systems to the scheduler | `register_systems(scheduler, world)` |
 | Register the collision mesh asset type and importer | `register_asset_types(types, importers)` |
 <!-- doc-content:at_a_glance:end -->
@@ -108,22 +113,31 @@ All components are plain reflected structs registered under `"conjure.physics.<s
 | `convex_collider` | `mesh` (`asset_ref<collision_mesh_asset>`), `offset`, `rotation`, `convexRadius`, `isTrigger` | the hull of the asset's points |
 | `mesh_collider` | `mesh`, `isTrigger` | the asset's triangles; `STATIC` and `KINEMATIC` bodies only |
 | `physics_material` | `friction` (0.5), `restitution` (0) | combined as `sqrt(f1 * f2)` and `max(r1, r2)` |
-| `character_controller` | see below | |
+| `character_controller` | see [below](#the-character-controller) | |
+| `joint` | see [below](#joints) | one per entity |
+| `moving_platform` | none | see [below](#moving-platforms) |
 
-An entity may carry several colliders; they become one compound shape scaled by the entity's world scale.
+An entity may carry several colliders; they become one compound shape scaled by the entity's world scale. The colliders
+of its children can be part of that body too ([below](#colliders-on-child-objects)).
 `rigid_body_flags`: `CONTINUOUS_COLLISION`, `KINEMATIC_MOVES_WITH_TRANSFORM`, `ALLOW_SLEEPING` (default),
 `START_ASLEEP`, `LOCK_ROTATION`, `LOCK_ROTATION_X/Y/Z`, `LOCK_TRANSLATION_X/Y/Z`, `USE_GYROSCOPIC_FORCE`.
 
 > [!WARNING]
-> A `rigid_body` without any collider makes no body, and neither do colliders none of which makes a shape: a
-> `mesh_collider` on a `DYNAMIC` body is ignored with `UNSUPPORTED_SHAPE_FOR_MOTION` (use a convex hull), and a convex
-> or mesh collider without an asset builds nothing. Such an entity is parked: the reason is logged once, not every fixed
-> step, and it is tried again when a body component is added or removed, a collider field or the motion type changes, or
-> an asset its colliders name reloads (`physics_stats::bodiesWithoutShape` counts it). A live body whose colliders stop
-> making a shape (the asset of its convex or mesh collider cleared, or a `mesh_collider` left alone on a body turned
-> `DYNAMIC`) is destroyed and parked the same way; a shape Jolt refuses keeps the old one, with a WARN, when no other
-> collider of the entity builds. A `rigid_body` next to a `character_controller` logs `CONFLICTING_BODY_COMPONENTS` and
-> the character wins.
+> A `rigid_body` without any collider, its own or a [child's](#colliders-on-child-objects), makes no body, and neither
+> do colliders none of which makes a shape: a `mesh_collider` on a `DYNAMIC` body is ignored with
+> `UNSUPPORTED_SHAPE_FOR_MOTION` (use a convex hull), and a convex or mesh collider without an asset builds nothing.
+> Such an entity is parked: the reason is logged once, not every fixed step, and it is tried again when a body component
+> is added or removed, a collider field or the motion type changes, or an asset its colliders name reloads
+> (`physics_stats::bodiesWithoutShape` counts it). A live body whose colliders stop making a shape (the asset of its
+> convex or mesh collider cleared, or a `mesh_collider` left alone on a body turned `DYNAMIC`) is destroyed and parked
+> the same way; a shape Jolt refuses keeps the old one, with a WARN, when no other collider of the entity builds. A
+> `rigid_body` next to a `character_controller` logs `CONFLICTING_BODY_COMPONENTS` and the character wins.
+
+A rotation need not have length 1: physics uses the nearest unit rotation of what you wrote, and the component keeps
+your numbers until the simulation turns the body. A rotation that is all zeros or not finite has no direction and is
+ignored, with one `INVALID_ROTATION` warning: such a collider is left out of its body, and an entity placed by such a
+`local_transform` (its own or a parent's) gets no body, or keeps the one it has where the simulation has it, until the
+rotation is repaired.
 
 Bodies follow the scene hierarchy: a body under a moving parent is re-posed when the parent moves, and the pull
 writes the body's pose back as a local transform relative to its parent.
@@ -138,6 +152,24 @@ making it a trigger, changing its layer, or starting a kinematic plate or lift. 
 factor or other lock flags wakes, and so does every dynamic body when the gravity changes. A crate does not wake when a
 static body, or one that starts asleep, is created where it sleeps, or when the body under it changes only its motion
 type; there `physics_world::wake(entity)` does it.
+
+### Colliders on child objects
+
+Solid colliders on an entity without a `rigid_body` or `character_controller` of its own join the body of the nearest
+parent with a `rigid_body`, also through parents that only group. Move, turn, or scale the child and its part of the
+body follows. The parent supplies the mass, the layer, and the surface: a different `physics_material` on the child is
+not used, with a warning. Without such a parent, or under a character, the child's colliders make a static body of
+their own.
+
+- For a body of its own, give the child its own `rigid_body`, and connect the two with a [joint](#joints) if they
+  belong together.
+- Trigger colliders on a child stay a sensor of their own. It moves with the child and never reports the body it hangs
+  on. A child with both kinds does both.
+- Under a parent whose own colliders are all triggers, solid children stay separate bodies, with a `TRIGGER_PARENT`
+  warning.
+- A `mesh_collider` on a child is left out while the parent is `DYNAMIC`, as on the parent itself.
+
+A query names the parent as `entity` and the child whose collider was hit as `part`; a contact event names the parent.
 
 ## Switching an object off and on
 
@@ -161,6 +193,12 @@ move's velocity.
 > Switch an object off after a step but before the pull and the step's contacts still count. The pull leaves the
 > object's stored pose and velocity alone. Even if you enable it again before the next push, it resumes from
 > those stored values.
+
+A single component can be off too (`ecs::world::set_component_enabled`), and physics then works as if it were not there.
+With its `rigid_body` off, a body stands still, as solid as a static one, until the component is on again and it goes on
+with its stored velocity. A collider that is off is not hit, a `physics_material` that is off leaves the standard
+surface, and a character that is off is gone. Colliders on a child look past a `rigid_body` that is off to the next
+object above it.
 
 ## Motion types and kinematics
 
@@ -191,6 +229,81 @@ Each command of the world acts on some kinds of body only: forces and impulses o
 `DYNAMIC` and `KINEMATIC` ones, `move_kinematic` on a `KINEMATIC` body without `KINEMATIC_MOVES_WITH_TRANSFORM`.
 Sent to a body of another kind a command is refused with `WRONG_BODY_KIND`; the table is under
 [Commands](physics-world-and-queries.md#commands).
+
+## Joints
+
+A `joint` connects two bodies, or a body and the world, and `kind` says which movement it leaves them:
+
+| `kind` | What stays free | Its own settings |
+|---|---|---|
+| `HINGE` | turning about `axis` | `minimumAngle`, `maximumAngle` (radians), `angularSpeed` (rad/s) |
+| `SLIDER` | sliding along `axis` | `minimumTravel`, `maximumTravel` (m), `speed` (m/s) |
+| `FIXED` | nothing | |
+| `DISTANCE` | everything but the distance of the two ends, which stays between `minimumLength` and `maximumLength` | `otherAnchor` or `worldOffset` (the far end), `spring` |
+
+```cpp
+#include "conjure/physics/components.h"
+
+using namespace conjure;
+
+core::result<void> hang_door(ecs::world &world, ecs::entity door, ecs::entity frame) {
+    physics::joint hinge = {};                           // a HINGE about the door's own Y axis
+    hinge.other = frame;
+    hinge.toWorld = false;                               // connected to a body, not to the world
+    hinge.anchor = math::vec3(-0.5f, 0.0f, 0.0f);        // the hinge side, in the door's own space
+    hinge.limits = true;                                 // stops at -90 and 90 degrees
+    CONJURE_TRY(world.add<physics::joint>(door, hinge));
+    return {};
+}
+```
+
+`anchor` and `axis` are in the space of the entity that holds the joint, before its scale. With `body =
+joint_body::PARENT` the joint belongs to the parent's body instead and both are in the parent's space, so a child object
+can hold a second joint for it.
+Set `toWorld` to false whenever `other` is set. False with an empty `other` means the partner is missing, and the joint
+waits.
+
+- **When it connects.** The push connects a joint as soon as its settings are valid and both ends are solid bodies, at
+  least one of them `DYNAMIC`. Colliders without a `rigid_body` can be an end, a trigger or a character cannot. Until
+  then the joint does nothing and says so once in the log. `valid()` checks the settings and `validation_error()` names
+  the first rule they break.
+- **The starting pose.** Angles and travel count from the pose the bodies have when the joint connects. A change of
+  `kind`, `body`, `other`, `toWorld`, or one of the points and the axis starts again from the pose of that moment.
+  Limits, drive, speeds, lengths, and forces change in place. A joint that was switched off, or one of whose bodies was,
+  goes on from its old starting pose if the ends still fit it to 1 cm and 1 degree. A `DISTANCE` joint to the world
+  takes its far end anew instead, from where the pivot is then.
+- **Collisions.** Connected bodies pass through each other unless `collideConnected` is on.
+- **Limits.** Angles and travel are limited only while `limits` is on. The lengths of a `DISTANCE` joint always count.
+- **Drives.** `drive` moves a hinge or a slider: `SPRING` pulls back to the starting pose with `frequency` (Hz) and
+  `damping` (1 stops without a swing), `SPEED` keeps the set speed. `maxForce` is the most the drive may use (N for a
+  slider, N m for a hinge), and 0 means no limit.
+- **Ropes, rods, and springs.** A `DISTANCE` joint with a minimum length of 0 is a rope, and one with two equal lengths
+  is a rod. With `spring` on, the rod gives way with `frequency` and `damping`. The far end is `otherAnchor` in the
+  other entity's own space, or for the world `worldOffset` from where the pivot started.
+
+A `SPEED` drive keeps its bodies awake until it reaches its limit. Letting go of a joint, tuning it, or moving the
+static body a load hangs on wakes the load. `physics_world::joint_pose(entity)` tells where the pivot, the far end, and
+the axis are in the world, for drawing.
+
+## Moving platforms
+
+Friction alone carries what stands on a platform, so a crate slides when a fast ferry or turntable starts, turns, or
+stops. Add `moving_platform` to the platform and its loads take part in each change of its velocity. The component has
+no settings, and it works on `KINEMATIC` and `DYNAMIC` bodies and on characters.
+
+A load is a solid `DYNAMIC` body that stands on the platform (its contact within 45 degrees of upright), or on another
+load. In each step it gets the impulse that changes its velocity as the platform's changed where it stands, turning
+included. Nothing writes its position: gravity, friction, and hits go on as before, and a load that is knocked off or
+slides over the edge keeps its speed. A `DYNAMIC` platform feels the opposite impulse, so a heavy load slows it down.
+
+- A teleport of the platform carries nothing, and neither does adding the component to a platform on the move, or an
+  edit of its `local_transform` that takes it clear of its own bounds in one step.
+- A body connected to the platform with a joint is no load, unless the joint lets the two collide.
+- A platform can stand on another platform (a cart on a ferry), and its load still gets each change once.
+- A body that stands on two platforms goes with the one it stands on more squarely.
+
+A character needs no such component to ride: moving ground carries it by itself
+([The character controller](#the-character-controller)).
 
 ## Triggers
 
@@ -244,7 +357,7 @@ sleep and honours the flag on new bodies. A later change to a support or to grav
 ## Layers
 
 `physics_layer_table` holds up to `MAX_PHYSICS_LAYERS` (32) named layers and a collision matrix. The engine builds
-it from `project.json`:
+it from the project file:
 
 ```json
 "extensions": { "physics_layers": { "names": ["default", "player", "debris"], "ignore": [["debris", "debris"]] } }
@@ -256,28 +369,35 @@ A `physics_layer_mask` is the 32-bit set queries filter with: `all()`, `none()`,
 `without(layer)`, `includes(layer)`. Every body carries its layer index in `rigid_body::layer` or
 `character_controller::layer`.
 
+Because bodies store the index, a layer that goes keeps its slot: an optional `"retired": [2]` lists the slots that are
+no longer in use (never slot 0). `name` gives no name for such a slot and `find` does not see it, while `count` still
+includes it. A body on a retired or unknown layer is put on layer 0, with an `UNKNOWN_LAYER` warning.
+`physics_world::replace_layers(layers, dt)` gives an attached world another table between two sessions of play, as the
+editor does before each Play.
+
 ## The character controller
 
 `character_controller` is a capsule (`radius`, `height` as the total height, feet at the entity origin) with
 `maxSlopeAngleRadians`, `stepHeight`, `mass` (how hard it pushes dynamic bodies), `maxStrength`, `padding`, a
-`layer` and `character_flags` (`STICK_TO_FLOOR`, `WALK_STAIRS`, `APPLY_GRAVITY`, `WALK_UNDER_OBJECTS`, all on by default). You set
-`velocity` (or call `physics_world::character_move(entity, velocity)`) before the step; after the pull the
-component reports the achieved `velocity`, the `ground` state (`ON_GROUND`, `ON_STEEP_GROUND`, `NOT_SUPPORTED`,
-`IN_AIR`), `groundNormal` and `groundEntity`. Gravity is integrated while in the air; an upward velocity you set
-while grounded is a jump. Characters have an inner kinematic body, so rays hit them and contacts report them.
+`layer`, `character_flags` (`STICK_TO_FLOOR`, `WALK_STAIRS`, `APPLY_GRAVITY`, `WALK_UNDER_OBJECTS`, all on by default),
+and two settings for [moving ground](#leaving-a-platform). You set `velocity` (or call
+`physics_world::character_move(entity, velocity)`) before the step; after the pull the component reports the achieved
+`velocity`, the `ground` state (`ON_GROUND`, `ON_STEEP_GROUND`, `NOT_SUPPORTED`, `IN_AIR`), `groundNormal` and
+`groundEntity`. Gravity is integrated while in the air; an upward velocity you set while grounded is a jump. Characters
+have an inner kinematic body, so rays hit them and contacts report them.
 A character is not a rigid body for the world's commands: it takes `character_move` and `teleport`, `wake` and
 `sleep` succeed and do nothing, and forces, velocities and `move_kinematic` are refused with `WRONG_BODY_KIND`.
 
-`velocity` is the character's own velocity; moving ground carries the character on top of it. A step that
-starts with the character `ON_GROUND` adds the horizontal velocity of the body under its feet (a kinematic
-platform, however it is driven, or a dynamic body), and the pull takes the same amount out again. So on a
-platform a velocity of zero stands still on the platform, what you write is relative to it, and what you read
-back is what you wrote, not the speed over the world. In the air the character keeps what the ground last gave
-it: a jump from a moving platform keeps the platform's speed, and `velocity` stays relative to that motion until
-the character touches ground again. `ON_GROUND` it takes the velocity of the ground it landed on (none on static
-ground); on ground that does not carry it (`ON_STEEP_GROUND`, `NOT_SUPPORTED`) the carrying ends at once.
-Carrying asks for `ON_GROUND` at the start of the step, not for `APPLY_GRAVITY`: without the flag nothing but
-your own downward velocity keeps the character on the ground.
+`velocity` is the character's own velocity; moving ground carries the character on top of it, unless you turn
+`rideMovingGround` off. A step that starts with the character `ON_GROUND` adds the horizontal velocity of the body under
+its feet (a kinematic platform, however it is driven, or a dynamic body), and the pull takes the same amount out again.
+So on a platform a velocity of zero stands still on the platform, what you write is relative to it, and what you read
+back is what you wrote, not the speed over the world. In the air the character keeps what the ground last gave it: a
+jump from a moving platform keeps the platform's speed, and `velocity` stays relative to that motion until the character
+touches ground again. `ON_GROUND` it takes the velocity of the ground it landed on (none on static ground); on ground
+that does not carry it (`ON_STEEP_GROUND`, `NOT_SUPPORTED`) the carrying ends at once. Carrying asks for `ON_GROUND` at
+the start of the step, not for `APPLY_GRAVITY`: without the flag nothing but your own downward velocity keeps the
+character on the ground.
 
 - Only the horizontal part is carried and taken out again. With `APPLY_GRAVITY` the vertical part of a grounded
   character is set to the ground's vertical velocity unless yours is at least 0.1 m/s faster upwards than the
@@ -304,6 +424,22 @@ your own downward velocity keeps the character on the ground.
 > unless you jump; the controller snaps it to the ground's velocity while grounded. Do not add a platform's
 > velocity yourself and do not parent the character to the platform or lift it stands on: the step carries it.
 
+### Leaving a platform
+
+What the character keeps when it jumps or walks off moving ground is `whenLeavingAPlatform`:
+
+| `platform_leave` | What it keeps |
+|---|---|
+| `KEEP_SIDEWAYS_SPEED` (default) | the ground's horizontal velocity, as above |
+| `KEEP_ALL_SPEED` | the ground's vertical velocity as well, so a jump from a rising lift goes higher |
+| `KEEP_ALL_BUT_DOWNWARD_SPEED` | the same, except the vertical velocity of a lift that goes down |
+| `DROP_SPEED` | nothing |
+
+With the last three any new upward velocity is a jump, however small; writing back the one the character already has is
+not. With `rideMovingGround` off the ground gives the character neither its horizontal nor its vertical velocity: a
+platform slides away under it, and `whenLeavingAPlatform` means nothing. Both settings are read in every step, so you
+can change them at any time.
+
 ### Carrying a crate
 
 A character can walk with a dynamic crate resting on its head if the crate weighs no more than the character.
@@ -327,7 +463,10 @@ vertices welded, one asset per file). An `.obj` is a collision mesh as soon as i
 render model by default, so name the importer to get collision geometry from one: keep the collision shape in its
 own file (`level_collision.glb`) and import it with `asset.import` and
 `"importer": "conjure.physics.collision_mesh_importer"`, or call `asset_database::set_importer(id,
-physics::COLLISION_MESH_IMPORTER_ID)` in code. `from_geometry(positions, indices)`, `from_payload(bytes)` and
+physics::COLLISION_MESH_IMPORTER_ID)` in code. A model can also bring its own shapes: with its `collision` import option
+on `exact` or `simplified` it stays a render model, each of its meshes gets a collision mesh as a sub-asset
+(`collision/0`, `collision/1`), and the generated prefab gets a `mesh_collider` or a `convex_collider` on every object
+whose mesh has one. `from_geometry(positions, indices)`, `from_payload(bytes)` and
 `to_payload()` are the in-code forms; `positions()`, `indices()`, `bounds()`, `vertex_count()` and
 `triangle_count()` read it. The loader builds the Jolt shape on the load job, so a `mesh_collider` referencing a
 loaded asset creates its body at the next push without a stall; convex hulls are built per asset, version and
@@ -335,8 +474,9 @@ loaded asset creates its body at the next push without a stall; convex hulls are
 that is not loaded yet waits for it: a new body stays pending (`physics_stats::bodiesWithoutShape`) and an existing
 one keeps its current shape, both until the asset is there. When the asset reloads,
 `physics_world::on_asset_reloaded(id)` marks every body using it for a rebuild, and tries again every parked entity
-whose colliders name it. A mesh shape is not allowed on a `DYNAMIC` body, so turning a body with a `mesh_collider`
-`DYNAMIC` rebuilds its shape without the mesh before the motion type changes, and turning it back puts the mesh back.
+whose colliders name it. Pass the version that was published as well, and bodies that already use it are left alone.
+A mesh shape is not allowed on a `DYNAMIC` body, so turning a body with a `mesh_collider` `DYNAMIC` rebuilds its shape
+without the mesh before the motion type changes, and turning it back puts the mesh back.
 
 The importer validates glTF sources before reading them (accessors and buffer views against their buffers, an
 external buffer file against its declared length, every triangle primitive's index count a multiple of three),
@@ -351,11 +491,14 @@ negative scale) facing the way they were authored.
 
 | Signature (short) | Purpose |
 |---|---|
-| `result<void> register_components(ecs::component_registry &)` | the eight physics components, after the scene's |
-| `result<void> register_systems(ecs::scheduler &, physics_world &)` | `physics.push_transforms` (PHYSICS_STEP; reads the body components and the hierarchy, writes `interpolated_transform` and, for a teleported static or transform-driven body, `local_transform`), `physics.step` (PHYSICS_STEP, main thread, reads `character_controller`), `physics.pull_transforms`, `physics.contact_events` (FIXED_END) |
+| `result<void> register_components(ecs::component_registry &)` | the ten physics components, after the scene's |
+| `result<void> register_systems(ecs::scheduler &, physics_world &)` | `physics.push_transforms` (PHYSICS_STEP; reads the physics components and the hierarchy, writes `interpolated_transform` and, for a teleported static or transform-driven body, `local_transform`), `physics.step` (PHYSICS_STEP, main thread, reads `character_controller`), `physics.pull_transforms`, `physics.contact_events` (FIXED_END) |
 | `result<void> register_asset_types(assets::asset_type_registry &, assets::importer_registry &)` | `conjure.physics.collision_mesh` and its importer |
 | `static result<physics_layer_table> physics_layer_table::from_json(const json::value &)`, `result<void> to_json(json::writer &) const` | layer table I/O |
 | `result<u8> physics_layer_table::add_layer(string_id)`, `void set_collides(u8, u8, bool)`, `bool collides(u8, u8) const`, `physics_layer_mask collision_mask(u8) const`, `optional<u8> find(string_id) const`, `string_id name(u8) const`, `u32 count() const`, `result<void> validate() const` | layers |
+| `bool joint::valid() const`, `const char *joint::validation_error() const` | the settings of a joint |
+| `optional<quat> collider_rotation(const quat &)`, `optional<math::transform> collider_pose(const ecs::world &, entity)` | the rotation and the world pose physics uses, empty for an invalid placement |
+| `child_collider_plan plan_child_colliders(const ecs::world &, entity, const collider_set &)`, `collider_body_plan plan_collider_body(const collider_set &, motion_type, const vec3 &scale)` | what the world would build of an entity's colliders, for tools that draw it |
 | `static result<collision_mesh_asset> collision_mesh_asset::from_geometry(span<const vec3>, span<const u32>)`, `from_payload(span<const byte>)`, `vector<byte> to_payload() const` | collision meshes |
 <!-- doc-content:functions:end -->
 

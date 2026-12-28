@@ -152,7 +152,6 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
 - **Duplicate** keeps reflected links to other objects in the same world and remaps links inside
   the copy. An explicit root placement removes the parent link alone. Prefab files still clear
   links outside the captured subtree.
-
 - **Captures (S15).** `capture`, `capture_subtree` (and so `duplicate_subtree`, `save_subtree` and the
   prefab `build_document`, `diff` and `apply`), `capture_entity` (and so `save_entity`) and `save_scene` run
   `detail::check_layers` on what they
@@ -170,7 +169,8 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   until reimported. All other file rotations stay as written.
   Unknown components survive through `unresolved_components` and are written in the same order. After
   repairs, save -> load -> save is byte-identical. A file from before code sweep F606 (keys in id order)
-  is reordered once, by its next save.
+  is reordered once, by its next save. Two old forms are rewritten at parse (`migrate_renamed_fields`): the
+  character controller's `maxSlopeAngleDegrees`, and an audio listener's `active`, whose `false` becomes the off tag.
   On load, a guid index matches roots to the file header. Repeated guids consume roots in archive order
   when the load policy allows regeneration. The order check detects duplicate slots in the sorted positions
   before moving any roots.
@@ -198,7 +198,9 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   and treats `parent` by parent guid plus sibling index. A script reference to a living object outside the
   instance counts as an override. Revert can drop it. Apply writes null to the prefab, leaving that override
   on the instance. A dead reference compares as null, even if a reload marked the link before the
-  target died. Both sides use private copies for script comparison. `revert` first checks that the current asset still
+  target died. Both sides use private copies for script comparison. A component that is on in one and off in the
+  other (`"<name>:off"`) is one change under the component's name, also when its values differ; the archive holds the
+  tag beside the component, so `revert` brings back both. `revert` first checks that the current asset still
   fits at the instance's place (archive, single root, depth limit, layer range) and only then
   re-instantiates there with the old root guid, so those failures leave the instance untouched; `apply`
   writes the link guids as entry guids (a link guid already used by an earlier entity, as after a
@@ -220,19 +222,18 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   a guid the first in archive order wins (the sort is stable). A hand-built snapshot calls `index_guids()`
   once its archive is complete; every by-guid query answers "not found" before that. `component_json(guid, id,
   live)` answers a component in the form the editor reads the live one: a tag is `{}`; a reflected
-  component is written by its default serializer and every entity field rewritten. The snapshot
-  verifies each JSON Pointer write to the field selected by reflection. It maps an archive-local index
-  to the referenced entry's guid string and an `{"external":"i:g"}` of a hand-built archive to the guid of
-  that entity in `live` (null otherwise); a component whose serializer owns its form (no reflection, a
-  `remapEntities` hook: the script component) is copied (`detail::component_image`), its references moved
-  through the hook onto the entities of `live` that carry the referenced guids (one `find_guid` per indexed
-  entry), written and destroyed again; one with neither is written as stored. An unchanged component
-  therefore reads equal to its live JSON, except for what a serializer writes from outside the component's
-  bytes (a running script's live JSON comes from its instance: its `started` and `created` flags, which the
-  script component's copy drops, and every field of its class) and a reflected reference to an entity
-  destroyed since the capture (the entry's guid here, null in the live read). `GUID_NOT_FOUND`,
-  `UNKNOWN_COMPONENT`, `COMPONENT_NOT_PRESENT` or `ARCHIVE_CORRUPT` (stored bytes of the wrong size) when
-  there is nothing to read.
+  component is written by its default serializer and every entity field rewritten. The snapshot escapes
+  each field name (`~0`, `~1`) and verifies each JSON Pointer write to the field selected by reflection. It maps an
+  archive-local index to the referenced entry's guid string and an `{"external":"i:g"}` of a hand-built archive to the
+  guid of that entity in `live` (null otherwise); a component whose serializer owns its form (no reflection, a
+  `remapEntities` hook: the script component) is copied (`detail::component_image`), its references moved through the
+  hook onto the entities of `live` that carry the referenced guids (one `find_guid` per indexed entry), written and
+  destroyed again; one with neither is written as stored. An unchanged component therefore reads equal to its live JSON,
+  except for what a serializer writes from outside the component's bytes (a running script's live JSON comes from its
+  instance: its `started` and `created` flags, which the script component's copy drops, and every field of its class)
+  and a reflected reference to an entity destroyed since the capture (the entry's guid here, null in the live read).
+  `GUID_NOT_FOUND`, `UNKNOWN_COMPONENT`, `COMPONENT_NOT_PRESENT` or `ARCHIVE_CORRUPT` (stored bytes of the wrong size)
+  when there is nothing to read.
 - **Scene manager.** `load` goes through `load_blocking` (dependencies first) and keeps the handle in the
   record's `asset_load_batch`; `load_file` parses from a `vfs::file_system` and loads the referenced assets
   as a batch; `request_load` queues a handle that `apply_pending_loads` (FRAME_BEGIN) applies once
@@ -332,9 +333,6 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   in `tests/benchmarks/thresholds.json`) guards the propagation and snapshot budgets of `13_scene.md` 10;
   the design's `propagate_10k_depth8`, `set_parent_subtree_1k`, `instantiate_prefab_100` and
   `destroy_cascade_10k` are not written.
-
-Prefab comparison reports a switch change under the owning component, once even when its values changed too.
-The archive keeps the switch separate, so restoring the prefab restores both the state and the values.
 
 ## Threading
 

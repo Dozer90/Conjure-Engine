@@ -53,7 +53,7 @@ Conjure is a C++20, data-oriented 2D + 3D game engine with an AI-controllable ed
 | 3b | `renderer` | `conjure::renderer` | `02_renderer.md` | render graph over rhi, render_scene contract, PBR/IBL/shadows/SSAO/HDR, 2D, ImGui backend, glTF import |
 | 3b | `physics` | `conjure::physics` | `14_physics.md` | Jolt world, body/collider/character components, layers, queries, contact events, `conjure.physics.collision_mesh` asset type |
 | 3b | `scripting` | `conjure::scripting` | `03_scripting.md` | .NET host, native/managed tables, script components, hot reload, managed build |
-| 4 | `engine` | `conjure::engine` | `06_engine_loop.md` | application, frame loop, subsystems, project.json, export pipeline, layers |
+| 4 | `engine` | `conjure::engine` | `06_engine_loop.md` | application, frame loop, subsystems, the project file, export pipeline, layers |
 | 4 | `bindings` | `conjure::bindings` | `15_bindings.md` | the non-core native table entries, C# facades and `[NativeComponent]` mirrors, call counters, diagnostics |
 | 4 | `editor_core`, `editor_kit`, `editor_ui` | `conjure::editor` (the kit `conjure::editor::kit`) | `04_editor.md`, `04b_editor_widget_kit.md` | commands, undo, protocol, headless runner; the widget kit (tokens, typography, icons, widgets, containers); ImGui workspace drawn with the kit |
 | 4 | executables `conjure_editor`, `conjure_runtime` | - | `04_editor.md` 3.1, `06_engine_loop.md` 4.2 | thin `main.cpp`s |
@@ -263,7 +263,7 @@ Jolt 5.3 fully encapsulated in `physics_world(physics_settings, jobs &)` (`JPH::
 allocations through `core::memory`, deterministic for any worker count); plain reflected components `rigid_body`,
 five colliders (`convex_collider`/`mesh_collider` referencing the `conjure.physics.collision_mesh` asset type the
 module registers), `physics_material`, `character_controller`; bodies created by observers at the next
-`physics.push_transforms`, every gameplay mutation a queued command; 32 named layers from `project.json`
+`physics.push_transforms`, every gameplay mutation a queued command; 32 named layers from the project file
 `extensions.physics_layers`; entity-keyed, allocation-free queries; `contact_events()` span sorted by body-id pair
 and filled by `physics.contact_events` (FIXED_END). Systems: `physics.push_transforms`, `physics.step`
 (PHYSICS_STEP, `MAIN_THREAD`), `physics.pull_transforms`, `physics.contact_events` (FIXED_END).
@@ -354,7 +354,7 @@ C# game assembly (collectible ALC)  <->  Conjure.Managed (default ALC)  <->  con
 - Hot reload: load new ALC -> collect fields -> destroy -> unload -> recreate (`OnCreate` again, not
   `OnStart`); plugin assemblies share the game ALC (R36).
 - Export: `dotnet publish` of `Conjure.Bootstrap` + `dotnet build` of the game scripts into `<export>/managed`,
-  mode from `project.json` `scripting.export_mode` (R39).
+  mode from the project file's `scripting.export_mode` (R39).
 
 ---
 
@@ -453,7 +453,7 @@ headless.
 | Asset identity, `.meta`, cooked blob, pack format | `design/05_assets.md` 2 |
 | Async load pipeline, publish/retire, hot reload, cook | `design/05_assets.md` 3 |
 | Frame sequence, startup/shutdown order, pacing, interpolation | `design/06_engine_loop.md` 3.1-3.5 |
-| `engine_config`, `project.json` schema, command line, exit codes | `design/06_engine_loop.md` 2.3, 2.10-2.12 |
+| `engine_config`, project file schema, command line, exit codes | `design/06_engine_loop.md` 2.3, 2.10-2.12 |
 | Export pipeline | `design/06_engine_loop.md` 3.6; here section 8 |
 | Layers, subsystems, `engine_context` | `design/06_engine_loop.md` 2.5, 2.8-2.9 |
 | Module manifests, ABI signature, load/unload/reload, consumers | `design/07_modules.md` 2-4 |

@@ -95,7 +95,8 @@ enum class component_flags : uint32_t {
     TRIVIAL = 1 << 1,                   // memcpy relocate/copy, no destructor
     DYNAMIC = 1 << 2,                   // registered at runtime (C#), fields described by data
     TRANSIENT = 1 << 3,                 // never serialised, no reflection required
-    EDITOR_HIDDEN = 1 << 4              // internal types (unresolved_components); area H calls this INTERNAL (R32)
+    EDITOR_HIDDEN = 1 << 4,             // internal types such as unresolved_components
+    SWITCHABLE = 1 << 5                 // an entity can keep this component switched off
 };
 CONJURE_ENUM_FLAGS(component_flags);
 
@@ -117,9 +118,25 @@ struct component_info {
     const core::reflect::type_info *reflection = nullptr;
     std::vector<uint32_t> entityFieldOffsets = {};        // byte offsets of every entity-typed field
     std::vector<uint32_t> assetRefFieldOffsets = {};      // byte offsets of every assets::asset_ref field (R25)
-    std::vector<std::byte> defaultValue = {};             // dynamic types; empty = zero-fill
+    std::vector<std::byte> defaultValue = {};             // default bytes for trivial types, empty means zero-fill
+    component_id offTag = {};                            // the hidden tag for this type
+    component_id switches = {};                          // on the tag, the type it switches
 };
 ```
+
+**Component Switches.** A `SWITCHABLE` type takes two registry ids. The registry appends `:off` to the
+type name for the second id, a hidden tag with no column. Registration checks for space for both ids
+before publishing either. A tag or a `TRANSIENT` component cannot be switchable. A zero-sized dynamic
+type becomes a tag and drops the switch flag.
+
+`world::set_component_enabled` adds the tag to switch a component off and removes it to switch it on.
+The entity moves between archetypes and observers receive `REMOVED` or `ADDED` for the component.
+Repeating the current state succeeds without a move. `has`, `get`, and `set` still see the stored value.
+`get_enabled` returns null for an off or missing component.
+
+`redefine_dynamic` requires the old type to have no live instances. If the new description gains a
+switch, the registry creates the tag or reuses its earlier id. Losing the switch keeps the id reserved.
+Check `component_info::is_switchable()` to tell whether the type currently allows a switch.
 
 `component_mask` wraps `std::array<uint64_t, MAX_COMPONENTS / 64>` and offers `set`, `clear`, `test`,
 `contains_all`, `contains_any`, `none`, `count`, `hash`, `for_each_set(callable(component_id))`, `|`, `&`, `~`,
@@ -224,19 +241,21 @@ is append-only, so `archetype *` is stable for the world's lifetime and queries 
 ```cpp
 struct query_desc {
     component_mask with = {};
-    component_mask without = {};
+    component_mask without = {};                 // exclude a held component, even when off
+    component_mask withoutEnabled = {};          // exclude an active component
     component_mask optional = {};
     component_mask writes = {};                  // subset of with | optional; drives stamping + validation
     component_mask changed = {};                 // chunk passes if any listed column changed since sinceVersion
     uint64_t sinceVersion = 0;
+    bool includeSwitchedOff = false;
 };
 ```
 
-`query` is a value type holding `world *`, `query_desc`, a cached `std::vector<archetype *>` and
-`uint32_t mSeenArchetypeCount` for incremental refresh. `view<ComponentTypes...>` is a typed facade over a
-`query`: `const T` in the pack = read, `T` = write, `maybe<T>` = optional (callback receives `T *`, may be
-null). Builder methods `with<Tag>()`, `without<T>()`, `changed<T>(sinceVersion)`. `chunk_view` is the untyped
-per-chunk accessor and is what C# `Span<T>` is built on.
+`query` caches matching archetypes in a `core::small_vector`. `mSeenArchetypeCount` records how far the
+last refresh got. A typed `view` reads `const T`, writes `T`, and passes `maybe<T>` as a pointer that
+can be null. Use `with<Tag>()` to require a tag, `without<T>()` to exclude a type, and `changed<T>(since)`
+to visit chunks with a newer write. `including_off()` makes switched-off values available in required and
+optional columns. `chunk_view::is_enabled` tells the caller which values are on.
 
 ### 2.5 Command buffer
 
@@ -280,10 +299,12 @@ references outside the set become `NULL_ENTITY` unless `keepExternalReferences` 
 
 ### 3.2 Query matching and iteration
 
-`query::refresh()` scans archetypes `[mSeenArchetypeCount, world.archetype_count())` and keeps those with
-`mask.contains_all(with) && !mask.contains_any(without)`; cost is O(new archetypes). Iteration skips empty
-archetypes and chunks. With a `changed` mask, a chunk is visited only if
-`max(columnVersion[c] for c in changed) > sinceVersion`. Iteration holds an `iteration_scope` for its duration.
+`query::refresh()` checks only new archetypes. By default the active mask must contain every bit of
+`with`. With `includeSwitchedOff` the full archetype mask counts instead. The full mask must always
+exclude every bit of `without`, and the active mask must exclude every bit of `withoutEnabled`.
+
+Iteration holds an `iteration_scope` and skips empty chunks. With a `changed` mask, a chunk passes only
+when the maximum column version among the listed components exceeds `sinceVersion`.
 
 ### 3.3 Change detection
 
@@ -554,6 +575,9 @@ class world {
         template <typename ComponentType> [[nodiscard]] ComponentType *get(entity target) noexcept;   // stamps
         template <typename ComponentType> [[nodiscard]] const ComponentType *get(entity target) const noexcept;
         template <typename ComponentType> [[nodiscard]] bool has(entity target) const noexcept;
+        template <typename ComponentType> [[nodiscard]] const ComponentType *get_enabled(entity target) const noexcept;
+        [[nodiscard]] bool is_component_enabled(entity target, component_id id) const noexcept;
+        [[nodiscard]] core::result<void> set_component_enabled(entity target, component_id id, bool enabled);
 
         // Untyped components (bindings, serialisation).
         [[nodiscard]] core::result<void *> add_raw(
@@ -878,14 +902,14 @@ the module ABI, so the header hash of the ABI signature refuses a module built a
 A described type that is not trivially copyable, or has serializer hooks, still points into the code of the binary
 that registered it, so the registry lets that code be replaced or taken out while the id stays (`07_modules.md` 3.6
 describes when the consumer does each):
-- `rebind_ops(id, desc)` gives the type the lifecycle ops, serializer hooks, reflection description and starting values
-  of another binary's record; components that exist keep the values they have (starting values amended 2026-12-22, code
-  sweep F008). The reflection is deep-copied as `register_described` copies it, and the superseded copy stays
-  alive for the registry's lifetime. The record must carry the same name, size, alignment and flags
-  (`NAME_CONFLICT` otherwise). An id that is not registered, is `unresolved_components` or is `DYNAMIC` is
-  `UNKNOWN_COMPONENT`; an unavailable type that is not trivial and has instances is `COMPONENT_IN_USE` (bytes no
-  code made); the record's own layout errors are those of `register_described`. A type `detach_ops` made
-  unavailable is available again afterwards, and `on_redefined` fires with the new description.
+- `rebind_ops(id, desc)` takes the new binary's lifecycle ops, serialiser hooks, reflection description,
+  and starting values. Existing components keep their values. The registry deep-copies the reflection
+  description and keeps the old copy alive. The name, size, alignment, and flags must match except for
+  `SWITCHABLE`. A mismatch returns `NAME_CONFLICT`. Gaining a switch needs a free id for its tag unless
+  one is already reserved. Losing it removes the tag from entities in every world on the registry.
+  An unregistered id, `unresolved_components`, or a dynamic type gives `UNKNOWN_COMPONENT`. An unavailable
+  non-trivial type with instances gives `COMPONENT_IN_USE`. A successful rebind makes the type available
+  again and fires `on_redefined`.
 - `detach_ops(id)` clears the ops and the serializer hooks, so nothing calls into an unloaded library, and marks the
   type unavailable until `rebind_ops` supplies code again. The id, name, layout and reflection description stay.
   `COMPONENT_IN_USE` while a live world holds an instance of a type that is not trivial (their destructor is the
@@ -994,7 +1018,9 @@ template <typename ComponentType> [[nodiscard]] component_serializer make_defaul
 | Structural call while locked | `CONJURE_ASSERT` + `STRUCTURE_LOCKED` |
 | Structural call off the owner thread | `CONJURE_ASSERT` + `WRONG_THREAD` |
 | Observer calls a structural method directly | `CONJURE_ASSERT` + `STRUCTURE_LOCKED` |
-| Duplicate name, different layout or flags | `NAME_CONFLICT` (same layout returns the existing id) |
+| Duplicate name, different layout or flags | `NAME_CONFLICT`. A difference in `SWITCHABLE` alone leaves the layout unchanged. Ordinary registration returns the existing id and keeps the existing flags. |
+| No free id for a new off tag | `COMPONENT_LIMIT_REACHED` before the registry changes |
+| Switching a component whose type has no switch | `COMPONENT_NOT_SWITCHABLE` |
 | 1025th component / size > 4096 / bad alignment | `COMPONENT_LIMIT_REACHED` / `COMPONENT_TOO_LARGE` / `BAD_ALIGNMENT` |
 | Unreflected field kind without custom hooks | `UNSUPPORTED_FIELD` at registration |
 | `redefine_dynamic` with live instances | `COMPONENT_IN_USE` |

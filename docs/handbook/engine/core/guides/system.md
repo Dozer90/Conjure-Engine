@@ -54,6 +54,8 @@ result<bool> build_scripts(const std::filesystem::path &projectRoot) {
 | Run a tool and collect its output | `process::run(desc)` |
 | Run a tool while the editor keeps drawing | `process::start(desc)`, `is_running()`, `read_output()`, `wait()` |
 | Stop a tool and everything it spawned | `process.kill()` or `process_desc::timeoutSeconds` |
+| Stop a `run()` from another thread | `process::run(desc, stopToken)` |
+| Be sure that nothing a tool started outlives it | `process_desc::superviseTree` |
 | Start a program that runs on its own, such as a code editor | `process::start_detached(desc)` |
 | Load a plugin and call into it | `dynamic_library::load(path)`, `symbol_as<Fn>(name)` |
 | Name a library file portably | `dynamic_library::decorate_name("conjure_foo")` |
@@ -97,6 +99,8 @@ close-on-exec descriptors out).
 | `captureStdout`, `captureStderr` | `true` | `false` lets the child write to the parent's console |
 | `mergeStderr` | `false` | interleave stderr into `standardOutput` (requires `captureStdout`) |
 | `timeoutSeconds` | `0` (none) | wall-clock limit for the whole run; the tree is killed when it elapses |
+| `superviseTree` | `false` | require a job object or process group of the child's own ([Supervised runs](#supervised-runs)) |
+| `cancelLaunch` | none | asked just before the child starts; `true` refuses the launch with `CANCELLED` ([Supervised runs](#supervised-runs)) |
 
 `run()` and `start()` fail with `INVALID_ARGUMENT` for an inconsistent description, `NOT_FOUND` for a
 missing executable or working directory, and `PERMISSION_DENIED` or `BACKEND_FAILURE` when the operating
@@ -173,6 +177,21 @@ is harmless once the child is gone. A killed child reports `process::KILLED_EXIT
 child whose exit status could not be obtained (Linux and macOS: the host ignores `SIGCHLD` or reaped the
 child itself), so a lost status never reads as success. Timeouts above
 `process::MAX_TIMEOUT_SECONDS` behave like that maximum; negative or non-finite values are `INVALID_ARGUMENT`.
+
+`run(desc, stop)` also takes a `std::stop_token`. A stop requested from any thread, before the start or later, ends the
+call soon and kills the child as `kill()` does.
+
+#### Supervised runs
+
+The engine puts every child into a job object (Windows) or a process group (Linux and macOS), so that `kill()` reaches
+what the child started. Where Windows refuses the job object, an ordinary launch goes on with a warning. With
+`superviseTree` the launch fails instead, the members that are left are stopped when the child ends by itself too, and
+the final read of the output ends after 250 ms even when a process outside the group keeps the pipe open. Use it for a
+program you do not know, such as a game that is started only to see whether it runs.
+
+`cancelLaunch` is a function that `start()` calls before the launch, and on Windows once more while the new process is
+still suspended, because a virus scanner can hold it there for a while. When it returns `true`, the launch fails with
+`CANCELLED` and the program never runs.
 
 > [!NOTE]
 > Threading: `read_output()`, `read_error()`, `is_running()` and `kill()` may be called from any thread,
@@ -366,7 +385,7 @@ and identical bytes. `pixels()` exposes the raw bytes; pixel `(x, y)` starts at 
 
 | Signature (short) | Purpose |
 |---|---|
-| `static result<process_result> process::run(const process_desc &)` | start and wait |
+| `static result<process_result> process::run(const process_desc &, const std::stop_token & = {})` | start and wait; a stop kills the child |
 | `static result<process> process::start(const process_desc &)` | start and return immediately |
 | `static result<u32> process::start_detached(const process_detached_desc &)` | start and keep no link; the child's id |
 | `bool process::is_running() const` | child alive and not yet waited for |
@@ -374,6 +393,7 @@ and identical bytes. `pixels()` exposes the raw bytes; pixel `(x, y)` starts at 
 | `void process::kill()` | kill the child and its process tree |
 | `usize process::read_output(std::string &out)` / `read_error(std::string &out)` | append new output, never blocks |
 | `u32 process::process_id() const` | operating-system id, 0 when not started |
+| `u32 current_process_id()` / `bool is_process_running(u32)` / `std::string computer_name()` | this process's id; whether a process with that id runs now; the computer's own name, `""` when the system does not tell |
 | `process::KILLED_EXIT_CODE` / `process::MAX_TIMEOUT_SECONDS` | -1 / 1e9 |
 | `static result<dynamic_library> dynamic_library::load(const path &)` | load a library |
 | `void dynamic_library::unload()` / `void leak()` / `bool is_loaded() const` / `const path &path() const` | lifetime and identity |

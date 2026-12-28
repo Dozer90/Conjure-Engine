@@ -155,10 +155,10 @@ in the explicit conversion functions and in `icontains_unicode`, the search for 
 | Classification (one `char`) | `is_space`, `is_digit`, `is_alpha`, `is_alnum`, `to_lower`, `to_upper` |
 | Case (whole strings) | `to_lower(text)`, `to_upper(text)` return copies; `to_lower_in_place`, `to_upper_in_place` |
 | Trimming | `trim`, `trim_left`, `trim_right` (default set `str::WHITESPACE`, or your own characters) |
-| Comparison | `starts_with`, `ends_with`, `contains`; ignoring ASCII case `iequals`, `istarts_with`, `iends_with`; ignoring case for every letter `icontains_unicode` |
+| Comparison | `starts_with`, `ends_with`, `contains`; ignoring ASCII case `iequals`, `istarts_with`, `iends_with`; ignoring case for every letter `icontains_unicode`, with `fold_case_unicode` for a lookup key |
 | Splitting and joining | `split(text, ',')`, `split(text, "::")` with `keepEmpty`, `split_lines`, `join(range, separator)`, `replace_all` |
 | Parsing | `parse_int`, `parse_uint`, `parse_integer<T>(text, base)`, `parse_double`, `parse_float`, `parse_bool` (all return `std::optional`) |
-| Formatting | `format_bytes(1536)` gives `"1.5 KiB"` |
+| Formatting | `format_bytes(1536)` gives `"1.5 KiB"`; `format_short_bytes(1536)` gives `"1.5 KB"`, and `"1 KB"` for 1024: the same steps of 1024 as people read them in a message, without a `.0` |
 | Unicode | `to_utf16`, `from_utf16`, `to_utf32`, `from_utf32`, `to_wide`, `from_wide`, `is_valid_utf8` |
 | Identifiers | `is_valid_identifier` (C-style: letter or `_`, then letters, digits, `_`) |
 
@@ -167,6 +167,9 @@ reads both as UTF-8 and compares them after Unicode's simple case folding, so `"
 rules for a single language and folds no letter into several: `"STRASSE"` does not find `"straße"`. Bytes that are not
 valid UTF-8 compare as they are, and an empty needle is always found. For identifiers and file extensions keep `iequals`
 and its siblings.
+
+`fold_case_unicode(text)` returns the folded text itself, a key for a map that ignores case. Keep the original spelling
+to show the name or to open a file.
 
 The parsers accept the whole string or nothing: no surrounding whitespace, no trailing characters, and out-of-range
 values fail. `parse_double` and `parse_float` accept `inf` and `nan` (any case, optional sign) as the only
@@ -287,9 +290,9 @@ void sort_draws(std::vector<u64> &sortKeys, std::vector<u32> &drawIndices) {
 | `str::replace_all(text, from, to)` | substitution |
 | `str::parse_int / parse_uint / parse_double / parse_float / parse_bool(text)` | `std::optional` parsers |
 | `str::to_lower / to_upper(text)` / `str::iequals(a, b)` / `str::starts_with / ends_with / contains` | case and search |
-| `bool str::icontains_unicode(text, needle)` | search ignoring case for every letter |
+| `bool str::icontains_unicode(text, needle)` / `std::string str::fold_case_unicode(text)` | search ignoring case for every letter; the folded text as a key |
 | `str::to_utf16 / from_utf16 / to_utf32 / from_utf32 / to_wide / from_wide` / `str::is_valid_utf8` | Unicode |
-| `str::format_bytes(u64)` / `str::is_valid_identifier(text)` | formatting, identifiers |
+| `str::format_bytes(u64)` / `str::format_short_bytes(u64)` / `str::is_valid_identifier(text)` | formatting, identifiers |
 | `bit_vector(usize size, bool value = false)` | sized bit set |
 | `bit_vector::set / reset / flip / test(usize)` / `count()` / `any()` / `find_first_set(usize from = 0)` / `set_bits()` | bit access |
 | `void radix_sort_u64(keys, values, scratchKeys, scratchValues)` / `radix_sort_u64(keys, scratchKeys)` | stable 64-bit key sort |

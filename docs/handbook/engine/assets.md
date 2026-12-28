@@ -84,7 +84,7 @@ Public headers live under `engine/include/conjure/assets/`, one `.cpp` per heade
 
 | Header | Main types | Area |
 |---|---|---|
-| `assets_error.h` | `asset_error_code`, `make_asset_error`, the `"assets"` category | shared |
+| `assets_error.h` | `assets_error`, `assets_error_name`, and the `"assets"` category for `core::make_error` | shared |
 | `asset_types.h` | `asset_id`, `asset_type_id`, `make_asset_type_id` (constexpr FNV-1a, same constants as `core::hash`), `asset_state`, `asset_load_priority`, `asset_type_flags`, `asset_type_traits`, `CONJURE_DECLARE_ASSET_TYPE`, constants | shared |
 | `asset_payload.h`, `asset_slot.h`, `asset_ref.h` | `asset_payload`, `asset_slot`, `asset_ref<T>`, `asset_handle`, the `ASSET_REF` reflect override | runtime |
 | `asset_loader.h`, `asset_type_registry.h` | `asset_loader`, `typed_asset_loader`, `asset_type_desc`, `asset_type_registry`, `asset_type_registry_hooks` | runtime |
@@ -351,47 +351,49 @@ slot withdraws its payload and starts a requested load again from `QUEUED` ([5.3
    with `refreshRequested` read its blob before a refresh, so `restart_stage` retires it and the check runs again, and
    only a cycle in the current dependencies fails, each member once) and the slot becomes `FINALISING` with
    `awaitingFinalise`.
-3. **Finalise** under `finaliseBudget`, at least one slot per call, `HIGH` first and FIFO within a level: a slot whose
-   dependencies are all terminal gets
-   `loader.finalise(finalise_context {id, dependencies, frameIndex, isReload}, cpuOutput)`; success publishes (6),
-   failure fails the slot (or, on a reload, keeps the old payload, returns to `LOADED` and queues `RELOAD_FAILED`). The
-   list stays in that order without a sort: a completed stage is inserted at its place by priority and request order,
-   and the pass compacts the entries still waiting in place. A stage leaves the list when it fails (a cycle a blocking
-   load finds included), when its first load is cancelled, when its type changes (it loads again under the new type), or
-   when `release_component_values` or a refresh restarts it, which queues it again with a new request number. A failed
-   stage retried later gets a new number and is inserted when its stage completes. A blocking load takes the stage off
-   the list while it finalises it inline, and puts it back in order if a dependency times out, or if a dependency still
-   in flight unwinds a cycle. Waiting for a dependency therefore allocates nothing, frame after frame. A loader's
-   `finalise` must not call `reload`, `cancel_load` or `load_blocking`: each can change the list the pass is walking.
+3. **Finalise** ready slots, `HIGH` first and in request order within each priority. A slot is ready once
+   all its dependencies have finished, even if some failed. Completed stages join the list in order.
+   The pass compacts waiting entries in place. Waiting on a shared dependency costs no allocation per update.
+   The clock starts at the finalise pass, after dispatch and drain. The pass checks
+   `asset_manager_desc::finaliseBudgetSeconds` (default 0.002) after each ready slot. Even a zero budget
+   lets one ready slot finish. A slow slot can take the pass over budget.
+
+   The loader gets the asset id, dependencies, frame index, reload flag, and CPU output. Success publishes
+   the payload (6). A failed first load leaves the slot `FAILED`. A failed reload keeps the previous
+   payload, returns to `LOADED`, and queues `RELOAD_FAILED`. Failure, cancellation of a first load, and a
+   change of type remove the pending stage from the list. A restart gets a new request number and rejoins
+   the list when its stage completes. A loader's `finalise` must avoid calling `reload`, `cancel_load`,
+   and `load_blocking` because they can change the list during the pass.
 4. **Retire pass** (6).
 5. **Events**: the queued `asset_event`s are delivered to subscribers in order. The subscriber list is copied
    (a callback may unsubscribe itself) but each call checks the live list, so an `unsubscribe()` made during
    delivery takes effect for the remaining events; a subscriber added during delivery starts next `update()`.
 
-`load_blocking` runs the same stages inline, dependencies first (depth first, cycle guarded), takes over a `QUEUED`
-slot, runs a job that already owns the slot itself while that job is still queued, waits asleep for one a worker has
-started (both through `job_system::wait_until`, so the caller runs no unrelated job) and logs one WARN per frame when
-called inside a frame. The call has one deadline, `blockingTimeout` after it began, for the whole walk; `TIMEOUT` means
-a worker still ran a load at the deadline, or the walk reached an unfinished job after the deadline and neither ran nor
-waited for it. A `TIMEOUT` on a dependency, or a `CYCLIC_DEPENDENCY` from a dependency still in flight, puts
-every dependent it took out of the `finalising` list on the way down back into it, so the async pipeline finalises them
-once the dependency lands. When the inline load of a dependency closes a cycle that fails the stage it was reached from,
-that stage, a member of the cycle, returns the error at once and visits no further dependency: a first load fails
-`CYCLIC_DEPENDENCY` and a sibling dependency it had not reached yet stays `QUEUED` and loads through the async pipeline
-(if the sibling also depends on the failed parent, it reads the parent's fallback, like any dependent of a failed
-asset); a reload keeps its old payload, stays `LOADED` with the cycle as its last error and is not finalised again. An
-asset that only depends on a member of the cycle goes on to its other dependencies and finalises with that member's
-fallback. The walk itself fails nothing: `blocking_context::visiting` holds the slots on it, and a second visit to one
-returns `CYCLIC_DEPENDENCY` only to unwind, since that slot may have been restarted or failed after the walk entered it;
-the cycle check of the stage just decoded is what fails the members, after stale ones restart. After the first attempt,
-`load_blocking_slot` runs the slot once more when it is queued again (a refresh requested during the attempt, or a
-restart) and it is the asset asked for or its parent still waits to finalise, under the same deadline; when the parent
-was restarted too, the walk unwinds to it first, and the parent's retry or the async pipeline loads the queued child. A
-header conflict that the current record confirms re-types a slot that is not provisional and retries the stage inline
-once. A FAILED dependency never fails its dependent: the dependent finalises, reads the fallback through its ref and one
-WARN is logged per slot. `fail()` also lists the slot in `failedSlots` (once, `slot_data::inFailedList`); `failed_ids()`
-drops the slots that left `FAILED` and answers from that list, so the hot reload controller's per-frame query does not
-walk every slot.
+`load_blocking` takes over a `QUEUED` slot and loads its dependencies, depth first, before it finalises
+the slot. If a job already owns the slot, `job_system::wait_until` runs that job on the caller while it
+is still queued or waits for the worker that started it. The caller runs no unrelated jobs. Inside a
+frame, blocking loads warn once per frame. A caller that passes `blocking_load_warning::EXPECTED` skips
+the warning.
+
+`asset_manager_desc::blockingTimeoutSeconds` (default 30) sets one deadline for the whole walk. After it
+expires the caller neither runs nor waits for an unfinished job. A job still running at the deadline can
+therefore cause `TIMEOUT`. The walk removes each parent from the finalise list while it works on the
+dependencies. A timeout or a cycle reported by a dependency still in flight puts the parent back in
+order so the asynchronous pass can finish it.
+
+A second visit to a slot in `blocking_context::visiting` returns `CYCLIC_DEPENDENCY` to unwind the walk.
+The slot may already have restarted or failed. The cycle check after decoding restarts stale stages and
+fails the members of a real cycle. A member stops visiting dependencies as soon as its stage fails.
+Unvisited siblings stay queued. A first load fails, while a reload keeps the old payload and records the
+error. A dependent outside the cycle can still finalise with the failed asset's fallback.
+
+A refresh during a load can queue another read. `load_blocking_slot` makes one more attempt under the
+same deadline for the requested slot or a child whose parent still awaits finalisation. If the parent
+also restarted, the walk returns to it first. A header conflict confirmed by the current record can
+change the type of a non-provisional slot and retry the stage once.
+
+`fail` adds a failed slot to `failedSlots` once. `failed_ids()` drops entries that have left `FAILED`,
+so the hot reload controller can check for failures each frame without scanning every slot.
 
 ### 5.3 Re-typing in place
 
@@ -712,7 +714,7 @@ and `test_export_roundtrip` cover the cross-cutting topics. Everything is headle
 | File | Proves |
 |---|---|
 | `test_asset_ref`, `test_asset_handle_lifetime`, `test_asset_slot` | 24-byte layout and the reflect contract, strong count exactness, unbound behaviour, the destructor assert |
-| `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager, an unregistered type's retired payloads freed at once while another type's wait `RETIRE_FRAMES`, types registered and unregistered while 400 loads run on 4 workers, a first load queued before its source knew the uuid keeping its type (or, with no source to tell, every type) in use while its job runs; re-typing in place (a held slot switched and its old payload retired with its type, the finalise list left and rejoined once in order, a change between queue and read, a provisional bind against an untyped worker, a re-type during a reload while one reader of each type checks payloads across 65,536 switches, a pending type kept registered until its job drains, an untyped job's decoder protected across a source change, both `load_blocking` cycle cases, unloaded and failed slots refreshing their type, a repeated watcher change deferred while the new type is pending, `reload` learning an untyped asset after its first lookup missed); `release_component_values` through a holding loader (a first load and a reload waiting for finalise restarted, a loaded asset reloaded or kept by reason, retired and fallback payloads reached); the finalise queue (priority and FIFO kept as new work arrives, no allocation per update while a load waits on a shared dependency, no stale entry left by a cycle a blocking load fails); refreshing during a load (an unread queued load or reload read once, requests after the first read coalesced into one more read, a refresh surviving a failed read, a stage waiting to finalise restarted for blocking callers and dependents, `load_blocking` finishing a refresh and a retained dependency's before it returns and not retrying a failure forever, `collect` waiting for the last requested read without a handle, a reversed edge never publishing the obsolete stage, cycles through stale stages restarting them without a failure, a real cycle failing each member once across a refresh, cancellation and re-typing superseding a remembered refresh) |
+| `test_asset_manager`, `test_asset_manager_load` | Re-typing held slots, priority and FIFO order, one ready slot per update with `finaliseBudgetSeconds = 0`, allocation-free waits, blocking loads and dependency timeouts, cycles, refreshes during a load, cancellation, `release_component_values`, and 1,000 blobs through four workers. |
 | `test_asset_type_registry` | registration rules (an export inspector on an `EXCLUDE_FROM_PACK` type refused), stable description pointers, the refused removal, the hook order (`onUnregistering` with the description present, `onUnregistered` after it is gone, neither on a refusal), `is_in_use`, `find_loader_and_version`, hooks that look types up while the registry changes, lookups on workers while the main thread registers and removes types |
 | `test_asset_database`, `test_import_cache` | scan, duplicate policy, moves, `MISSING_SOURCE`, refused uuid change (and the re-created and moved-here exceptions, with the WARN for a lost meta), CSR graphs, a 200-member Tarjan component, side files, snapshot round trip and a forged record count, parallel import of 1,000 sources equal to serial byte for byte, staleness on each input, dropped sub-assets, a source rewritten mid-import, unwritable metas, paths leaving the mount; a read-only mount on its own file system (read through it and never written, refused edits, a missing or unusable meta as an ERROR, its uuid kept against a project copy, sub-assets its meta lacks) |
 | `test_asset_cache`, `test_cooked_blob` | path layout, `is_valid` per field, truncation, flipped bytes, mislabelled uuid, the wrap-around regressions, the owning parse overload |

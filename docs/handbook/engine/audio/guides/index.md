@@ -105,33 +105,38 @@ component to its `voice_id` and the clip version it started with).
 
 ### `audio_listener`
 
-`{ f32 gain = 1; bool active = true; }`. Put it on the camera entity. The first active listener in iteration
-order drives `audio_engine::set_listener()` with the entity's world position and orientation; its `gain`
-scales every voice.
+`{ f32 gain = 1; }`, 4 bytes. Put it on the camera entity. The first listener in iteration order that is switched on, on
+an entity that is enabled with all its parents, drives `audio_engine::set_listener()` with the entity's drawn position
+and orientation; its `gain` scales every voice.
+
+Both components can be switched off and keep their values (C++ guide: [Switching a component
+off](../../ecs/guides/entities-and-components.md#switching-a-component-off)). What that does to the sound is on [Playing
+sounds](playing-sounds.md#scene-sources-and-listeners).
 
 ### How the engine syncs them
 
 The `engine.audio_sync` system runs once per frame, also while the game is paused, and does this in order:
 
-1. **Listener.** Copies the first active `audio_listener` into a `listener_state` (velocity is the position
-   delta since last frame) and calls `set_listener()`.
+1. **Listener.** Copies the first `audio_listener` that is on into a `listener_state` (the velocity is measured from the
+   positions of two frames) and calls `set_listener()`. When there are listeners and none is on, nothing is heard.
 2. **Sources.** For every `audio_source`: a source without a voice that has `playOnStart` (first sight) or
    `playbackRequest == PLAY` and a loaded clip is started with `play(clip, play_params_from(source,
-   find_group(source.group)))`; `PLAY` on a playing voice replaces it (the old voice is released with a short
-   fade and a new one starts from the beginning); `STOP`, `PAUSE` and `RESUME`
-   call `stop()`, `pause()` and `resume()`. Then `playbackRequest` is reset and `isPlaying = is_playing(voice)`.
-   An edited component (`changed<audio_source>`) is pushed to its voice with `apply_source()`. A voice that
-   ended or was stolen clears `handle`; a voice playing a clip that reloads finishes on the old samples, and the next
-   `PLAY` uses the new ones.
-3. **Positions.** One `set_positions()` call with every spatial voice's world position and velocity, then
-   `update(deltaTime)`.
+   find_group(source.group)))`; `PLAY` on a playing voice replaces it (the old voice is released with a short fade and a
+   new one starts from the beginning); `STOP`, `PAUSE` and `RESUME` call `stop()`, `pause()` and `resume()`. Then
+   `playbackRequest` is reset and `isPlaying = is_playing(voice)`. The fields of every source with a voice are pushed to
+   it with `apply_source()`. A voice that ended or was stolen clears `handle.voice`; a voice playing a clip that reloads
+   finishes on the old samples, and the next `PLAY` uses the new ones.
+3. **Positions.** One `set_positions()` call with every spatial voice's drawn position and velocity. The next
+   `update()`, which the `audio_subsystem` calls at the start of each frame, uses them.
 
-At frame end, `engine.audio_finish_one_shots` calls `end_frame()` and walks `finished_voices()`: a source with
-`oneShot` has its entity destroyed, any other loses its `handle` and gets `isPlaying = false`; either way the
-voice is released. Component voices are always retained and the engine gives each one back: when it ends, when a
-`PLAY` replaces it, and when the component or its entity goes (a scene unload included), so a destroyed emitter
-stops sounding. A copied component (a duplicated entity, a prefab made from a playing source) does not share the
-original's voice: it starts its own.
+At frame end, `engine.audio_finish_one_shots` walks `finished_voices()`: it releases the voice, clears the source's
+`handle.voice` and `isPlaying`, and destroys the entity of a source with `oneShot`. The `audio_subsystem` calls
+`end_frame()` after it. When a more important sound stole the voice of a `oneShot` source, its entity goes at the end of
+the next frame that simulates, so not during a pause; a new `PLAY` or switching the source off before that keeps it.
+Component voices are always retained and the engine gives each one back: when it ends, when a `PLAY` replaces it, and
+when the component or its entity goes (a scene unload included), so a destroyed emitter stops sounding. A copied
+component (a duplicated entity, a prefab made from a playing source) does not share the original's voice: it starts its
+own.
 
 ```cpp
 #include "conjure/audio/audio_engine.h"
@@ -204,7 +209,7 @@ C++ guide: [Errors and results](../../core/guides/errors-and-results.md) for `re
 | Signature (short) | Purpose |
 |---|---|
 | `struct audio_source { asset_ref<audio_clip> clip; f32 volume, pitch; bool loop, spatial, playOnStart, oneShot; string_id group; attenuation_model attenuation; f32 minDistance, maxDistance, rolloff; ... }` | the emitter component |
-| `struct audio_listener { f32 gain; bool active; }` | the ear component |
+| `struct audio_listener { f32 gain; }` | the ear component |
 | `struct source_handle { voice_id voice; u32 clipVersion; u8 flags; }` with `started_once()`, `FLAG_STARTED_ONCE` | hidden link from a source to its voice |
 | `enum class audio_playback_request { NONE, PLAY, STOP, PAUSE, RESUME }` | script command on a source |
 | `play_params play_params_from(const audio_source &, group_id)` | the `play_params` a source describes (`retain = true`) |

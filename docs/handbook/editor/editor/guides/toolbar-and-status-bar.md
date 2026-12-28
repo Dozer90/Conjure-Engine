@@ -73,8 +73,8 @@ bool play_toggle_lit() {
 | `std::string_view toolbar_panel::STRIP_KEY` | constant | the toolbar strip's key in the frame record, `"toolbar"` |
 | `std::array<std::string_view, 4> toolbar_panel::TOOL_KEYS` | constant | the keys of Select, Move, Rotate, and Scale in the frame record (`"tool.select"`, `"tool.move"`, `"tool.rotate"`, `"tool.scale"`) |
 | `std::string_view toolbar_panel::SPACE_KEY`, `SNAP_KEY`, `SNAP_STEP_KEY`, `PLAY_KEY`, `STEP_KEY`, `STOP_KEY`, `LAYOUT_KEY` | constant | the keys of the toolbar's other controls in the frame record; the step field is recorded under its hidden label, `"##snap.step"` |
-| `std::string_view toolbar_panel::LAYOUT_MENU_KEY`, `LAYOUT_RESET_ITEM` | constant | the layouts menu and its Reset layout row |
-| `std::string_view toolbar_panel::CURRENT_LAYOUT` | constant | `"Default"`, the name Layout shows: the editor has one layout |
+| `std::string_view toolbar_panel::LAYOUT_MENU_KEY`, `LAYOUT_RESET_ITEM` | constant | the layouts menu and its Reset Layout row |
+| `std::string_view toolbar_panel::CURRENT_LAYOUT` | constant | `"Default"`, the name of the editor's own layout, which Reset Layout brings back |
 | `const char *status_bar::WINDOW_NAME` | constant | the status bar's ImGui window name, `"##conjure_status"` |
 | `std::string_view status_bar::STRIP_KEY` | constant | the status strip's key in the frame record, `"status"` |
 | `usize status_bar::FPS_FRAMES` | constant | how many of the latest frames the frame rate averages: 60 |
@@ -89,8 +89,8 @@ a `TOP` bar under the menu bar holding a `MAIN` `kit::toolbar_strip`, 41 px at 1
 is a `BOTTOM` bar, 24 px at 100 %, holding a `kit::status_strip`, and keyboard navigation does not enter it. Both
 draw inside a `kit::stock_canary_scope`, so a stock ImGui widget in them would show at once.
 
-The workspace draws both bars every frame, after the menu bar. The start screen, shown while no project is open,
-has the menu bar and the status bar but no toolbar. Both bars need a current kit context, which the editor's UI
+The workspace draws both bars every frame while a project is open, after the menu bar. The start screen, shown while
+no project is open, has the menu bar alone. Both bars need a current kit context, which the editor's UI
 layer provides: without one the toolbar draws nothing and the status bar only refreshes its texts. Once their texts
 have their capacity, drawing the bars allocates nothing.
 
@@ -106,7 +106,7 @@ protocol command reads the frame record: a client does what a control does by se
 `toolbar_panel` lays out its controls left to right, with the play group centred between Snap and Layout:
 
 ```text
-[Select Move Rotate Scale] [space] [Snap|step]      [Play/Pause Stop Step]      [Layout Default]
+[Select Move Rotate Scale] [space] [Snap|step]      [Play/Pause Stop Step]      [Layout: Default]
 ```
 
 | Control (key) | What it does |
@@ -117,7 +117,7 @@ protocol command reads the frame record: a client does what a control does by se
 | Play/Pause (`PLAY_KEY`) | one toggle. While editing it is Play, in the play colour, and starts the scene (`play.start`), as F5 does. While playing it is Pause and pauses the game (`play.pause`), as F5 does unless the game holds the mouse. While paused it is lit and resumes the game (`play.resume`), as F5 does |
 | Stop (`STOP_KEY`) | ends play (`play.stop`) and returns to the edited scene, as Shift+F5 does; [pinned](../../../project-reference/glossary.md) values are kept |
 | Step (`STEP_KEY`) | advances the game by one fixed update (`play.step {}`), as Play > Step does. A running game is paused first (`play.pause`, then `play.step`) |
-| Layout Default (`LAYOUT_KEY`) | opens the layouts menu, whose Reset layout row sends `editor.layout.reset`, so a reset always takes two clicks |
+| Layout (`LAYOUT_KEY`) | shows the layout in use: Default, one of the person's own by its name, or Custom after its own was removed. It opens the layouts menu: Default and Reset Layout send `editor.layout.reset`, so a reset always takes two clicks. Between them stand the person's own layouts, each with Update to Current, Rename..., and Remove, and Save Current Layout... ([The default layout and the menus](workspace-ui.md#the-default-layout-and-the-menus)) |
 
 The lit controls show the play state, so no text beside them repeats it:
 
@@ -130,18 +130,19 @@ The lit controls show the play state, so no text beside them repeats it:
 
 - **The gizmo controls.** The tools, the space toggle, and Snap drive the gizmo of the Scene panel, which the
   workspace passes to `draw()`. While that panel does not exist they show their defaults, disabled.
-- **Commands.** Every button and menu row sends a command from the UI client, so it is validated and announced like
-  a protocol request. The keyboard shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5, Shift+F1) belong to the workspace,
-  so they work whatever the toolbar shows. Undo and Redo live in the Edit menu, not on the toolbar.
+- **Commands.** The play controls and both resets send a command from the UI client, so it is validated and announced
+  like a protocol request. The tools, Snap, and a person's own layouts are UI state and send none. The keyboard
+  shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+D, F, F5, Shift+F5, and Shift+F1) belong to the workspace, so they work
+  whatever the toolbar shows. Undo and Redo live in the Edit menu, not on the toolbar.
 - **Pins.** No toolbar control shows the pins of a play session: the Persist panel lists them and its tab counts
   them ([Persist in the workspace](workspace-ui.md#persist-in-the-workspace)).
 
 ## The status bar
 
 `status_bar` is a 24 px strip on the theme's status fill, its segments 16 px apart without separators. It shows no
-state text: the toolbar's lit controls show the play state, the dot in the menu bar's title area marks unsaved changes
-([The title area and unsaved changes](workspace-ui.md#the-title-area-and-unsaved-changes)), and the Persist panel
-lists the pins.
+state text: the toolbar's lit controls show the play state, the dot beside the scene's name in the Hierarchy marks
+unsaved changes ([Unsaved changes](workspace-ui.md#the-title-area-and-unsaved-changes)), and the Persist panel lists the
+pins.
 
 | Segment (`status_segment`) | Shows |
 |---|---|
@@ -163,7 +164,7 @@ counts them with `protocol_server::agent_count()`, by these rules:
   carried a valid token.
 - **A stdio client** needs a token only when one was set (`--ai-token` or `--ai-inspect-token`). Then it counts
   only after a valid `session.hello` too; otherwise it counts from the poll that accepts it.
-- **In-process clients**, such as the editor's own AI session panel, never count.
+- **In-process clients**, such as the editor's own AI Session panel, never count.
 - A client the server is disconnecting no longer counts.
 
 So a connection that never says hello, such as a port scanner or a health probe, leaves the bar at the bare

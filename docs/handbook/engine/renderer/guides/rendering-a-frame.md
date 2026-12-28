@@ -145,9 +145,9 @@ fails to load. Draws of the default material batch apart from every real materia
 
 | `render_scene` member | Meaning |
 |---|---|
-| `views` | up to `MAX_VIEWS` `render_view`s: `cameraData` (`camera`), `viewFromWorld`, `cameraPosition`, `viewport` (empty = whole target), `target` (invalid = swapchain), `flags` (`DRAW_DEBUG`, `NO_POST_PROCESS`, `SKIP_SHADOWS`, `ISOLATED_SHADOWS`, `KEEP_COVERAGE_ALPHA`), `layerMask` |
-| `meshes` | `mesh_instance`: `mesh`, `materials[MAX_MATERIAL_SLOTS]`, `worldFromLocal`, `worldBounds` (used for culling: fill it), `entityId` (the id debug views show, and the tie between blended parts at the same depth), `layerMask`, `castsShadows`, `receivesShadows`; `allocate_meshes(count)` sizes the array once so jobs can fill ranges |
-| `lights` | `light`: `type` (`DIRECTIONAL`, `POINT`, `SPOT`), `position`, `direction`, `colour`, `intensity` (lux or candela), `range`, cone angles, `sourceRadius`, `castsShadows`, `filter`, `shadowResolution` (256, 512 or 1024) |
+| `views` | up to `MAX_VIEWS` `render_view`s: `cameraData` (`camera`), `viewFromWorld`, `cameraPosition`, `viewport` (empty = whole target), `target` (invalid = swapchain), `flags` (`DRAW_DEBUG`, `NO_POST_PROCESS`, `SKIP_SHADOWS`, `ISOLATED_SHADOWS`, `KEEP_COVERAGE_ALPHA`, `CLEAR_TARGET`), `layerMask`, `outline` ([Outlining a selection](#outlining-a-selection)) |
+| `meshes` | `mesh_instance`: `mesh`, `materials[MAX_MATERIAL_SLOTS]`, `worldFromLocal`, `worldBounds` (used for culling: fill it), `entityId` (the id debug views show, the tie between blended parts at the same depth, and what an outline looks up), `layerMask`, `castsShadows`, `receivesShadows`, `colour` (linear RGBA, multiplied into every slot); `allocate_meshes(count)` sizes the array once so jobs can fill ranges |
+| `lights` | `light`: `type` (`DIRECTIONAL`, `POINT`, `SPOT`), `position`, `direction`, `colour`, `intensity` (lux or candela), `range`, `innerRange`, `attenuation`, and `falloff` ([How a point light fades](#how-a-point-light-fades)), cone angles, `sourceRadius`, `castsShadows`, `filter`, `shadowResolution` (256, 512 or 1024) |
 | `sprites` | `sprite` values in `WORLD` or `SCREEN` space; sorted and batched by the renderer |
 | `particles` and `particleGroups` | World-space samples and optional bounds for culling consecutive groups |
 | `environment` | `environment_settings`: the environment id, intensity and rotation |
@@ -161,9 +161,9 @@ fails to load. Draws of the default material batch apart from every real materia
 aspect)` builds the reverse-Z projection, `frustum_from_clip` the culling planes and `ray_from_viewport` a picking
 ray from a pixel.
 
-In a perspective view `farPlane` is a distance from the camera, not a flat plane: turning the camera in place never
-changes which meshes and world sprites are in range. A mesh that reaches across the limit is drawn whole, because the
-renderer draws the view without a far plane, and debug lines have no limit. An orthographic view ends at the flat plane.
+In a perspective view `farPlane` measures distance from the camera. Turning in place preserves the range
+of meshes, world sprites, and particles. The renderer draws a mesh that reaches across the limit whole.
+Debug lines have no distance limit. An orthographic view ends at a flat plane.
 
 Everything beyond a budget is clamped and counted, never fatal: views past `MAX_VIEWS` are skipped
 (`render_stats::viewsSkipped`), lights past `MAX_LIGHTS_PER_VIEW` dropped (`lightsDropped`), sprites past
@@ -233,6 +233,28 @@ compensation changes nothing.
 > [!WARNING]
 > Exposure and light values must come from the same scale. A physically scaled scene under `MANUAL` at the default
 > EV100 of 0 blows out to white, and an EV 0 scene under a manual EV100 of 12 is black.
+
+### How a point light fades
+
+`light::range` is where a point or spot light ends. Three more fields shape a point light on the way there:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `innerRange` | `0` | metres around the light with constant brightness |
+| `attenuation` | `NATURAL` | `NATURAL` fades by the square of the distance and reaches zero at `range`; `SMOOTH` is a smooth transition from `innerRange` to `range` |
+| `falloff` | `1` | the exponent of `SMOOTH`, clamped to 0.1 to 8 |
+
+### Outlining a selection
+
+`render_view::outline` draws a line around chosen entities in one view, over its final picture. It is a shared
+`selection_outline {members, colour, width}`; the editor sets it for the Scene view, and a game's cameras have none.
+
+- `members` holds one `outline_member {entityId, group, entityGeneration}` per entity, sorted by `entityId`, each once.
+  Entities with the same `group` get one line around all of them. Groups are numbered from 1 without gaps.
+- `entityGeneration` must match the `mesh_instance`'s, so an entity that took over a destroyed one's slot is not
+  outlined.
+- `colour` is a display colour with straight alpha, and `width` is in pixels of the view's target, at most 16. An alpha
+  of 0 or a width that is not above zero draws nothing.
 
 ## The window: clearing and colour encoding
 
@@ -343,7 +365,7 @@ The renderer has two kinds of [anti-aliasing](../../../project-reference/glossar
   Views that do not post-process skip it.
 
 The value is the anti-aliasing group of the rendering settings: the project's `rendering.defaults.anti_aliasing`
-([project.json](../../engine/guides/running-the-engine.md#projectjson)), replaced by the group of a scene's
+([project file](../../engine/guides/running-the-engine.md#projectjson)), replaced by the group of a scene's
 `render_settings` component that sets `overrideAntiAliasing`, resolved into `render_scene::antiAliasing` every frame. It
 has no camera layer: one value renders every view, because the sample count fixes pipelines and targets, so a camera
 without post-processing still renders with MSAA, never with FXAA.
@@ -432,6 +454,10 @@ in `conjure/renderer/particles.h`. The renderer takes the first 16,384 entries b
 A `particle_group` can save per-particle checks for a whole spray outside a view. Give it a conservative
 world bound including the corners of the quads and an exclusive end index. Each group starts where the
 previous one ended. The renderer tests any remaining particles individually.
+In perspective the renderer rejects a group or particle only for distance when its bounds lie wholly beyond Far.
+The emitter itself can be out of view. The Scene view budgets up to 10,000 m of extra reach for each
+active emitter when fitting its automatic Far. `particle_reach` uses the longest lifetime, highest speed,
+gravity, and larger endpoint size. This cap affects the fit alone. A game camera uses its own Far.
 
 The renderer faces the quads towards each camera and draws them in the world sprite pass, after all
 world sprites. Ordinary alpha draws back to front, with input order breaking ties. Additive runs follow
@@ -727,16 +753,22 @@ is how every renderer test asserts without a GPU.
 
 ## Components
 
-`components.h` declares the reflected structs that the engine registers as ECS components.
-`register_components(core::reflect::type_registry &)` registers their descriptions.
+`components.h` declares the reflected structs the engine registers as ECS components and fills the scene from.
+`register_components(core::reflect::type_registry &)` registers their descriptions. The engine registers all nine so
+that each can be switched off on its entity (C++ guide: [Switching a component
+off](../../ecs/guides/entities-and-components.md#switching-a-component-off)).
 
 - `mesh_renderer_component` holds the `mesh` reference, `MAX_MATERIAL_SLOTS` entries in `materials`,
   `layerMask`, `castsShadows`, `receivesShadows`, and `colour`.
 - `sprite_component` supplies the sprite. [`sprite_animation_component`](#sprite-animation) can
   override its UV rectangle.
 - `camera_component` holds `cameraData`, `layerMask`, `priority`, `isMain`, and `postProcess`.
-- `light_component` holds `lightData`. The scene can also supply `environment_component`,
-  `render_settings_component`, and `post_process_component`.
+- `light_component` holds `lightData`, and `environment_component` the sky with its intensity and rotation.
+- `particle_emitter_component` holds the settings of a [spray of particles](#particle-emitters).
+- Two carry rendering settings: `render_settings_component` for the scene and `post_process_component` for one camera.
+
+The game shows one camera. `engine::find_main_camera(world)` names it: among the enabled entities whose camera is on,
+one with `isMain` comes before any other, then the highest `priority`, then the first in world order.
 
 The engine copies `mesh_renderer_component::layerMask` into each `mesh_instance` and `camera_component::layerMask`
 into each view, so those two masks alone decide which camera draws which mesh. The scene's `layer` component is a

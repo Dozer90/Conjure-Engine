@@ -216,7 +216,7 @@ labels place a small glyph at the pixel below its pen position and take the phas
 
 ## Settings
 
-The engine makes the UI's pool from two project settings, which a project's `project.json` holds under `ui.text`:
+The engine makes the UI's pool from two project settings, which the project file holds under `ui.text`:
 
 | Setting | Field | Range |
 |---|---|---|

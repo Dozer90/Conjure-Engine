@@ -6,7 +6,7 @@
 |---|---|
 | Name | The widget kit |
 | Module | Editor |
-| `#include` | `conjure/editor/kit/catalogue.h`, `conjure/editor/kit/colour_picker.h`, `conjure/editor/kit/containers.h`, `conjure/editor/kit/controls.h`, `conjure/editor/kit/fields.h`, `conjure/editor/kit/icons.h`, `conjure/editor/kit/input.h`, `conjure/editor/kit/kit.h`, `conjure/editor/kit/kit_context.h`, `conjure/editor/kit/layout.h`, `conjure/editor/kit/paint.h`, `conjure/editor/kit/popups.h`, `conjure/editor/kit/record.h`, `conjure/editor/kit/tokens.h`, `conjure/editor/kit/views.h`, `conjure/editor/kit/widget.h`, `conjure/editor/kit_panel_desc.h`, `conjure/editor/ui/panels/widget_gallery_panel.h` |
+| `#include` | `conjure/editor/kit/catalogue.h`, `conjure/editor/kit/colour_picker.h`, `conjure/editor/kit/containers.h`, `conjure/editor/kit/controls.h`, `conjure/editor/kit/fields.h`, `conjure/editor/kit/icons.h`, `conjure/editor/kit/input.h`, `conjure/editor/kit/kit.h`, `conjure/editor/kit/kit_context.h`, `conjure/editor/kit/layout.h`, `conjure/editor/kit/paint.h`, `conjure/editor/kit/popups.h`, `conjure/editor/kit/record.h`, `conjure/editor/kit/tokens.h`, `conjure/editor/kit/views.h`, `conjure/editor/kit/widget.h`, `conjure/editor/kit_panel_desc.h`, `conjure/editor/ui/panels/widget_gallery_panel.h`, `conjure/editor/ui/prompt.h` |
 | Overview | [Widget Kit](../../widget-kit.md) |
 
 <!-- doc-content:purpose:start -->
@@ -77,7 +77,8 @@ current kit context, takes a slot of that size at the layout position, opens the
 | edit a text, a number, a vector, an angle, an enum, a colour, or a path | the [fields](#fields), each returning an `edit_result` |
 | lay out a toolbar, a status bar, a panel, or an inspector | the [containers](#containers) |
 | open a menu, a list, a dialog, or a tooltip | the [popups](#popups) |
-| show many rows or tiles | `tree_view`, `grid_view`, `list_view`, `table_view` ([Views](#views)) |
+| ask the person something, or tell them | a `ui::prompt`, or a ready-made one ([Prompts](#prompts)) |
+| show many rows or tiles, or two panes side by side | `tree_view`, `grid_view`, `list_view`, `table_view`, `split_view` ([Views](#views)) |
 | add an icon | `kit_context::icons().add(name, svg)`, or a module's `kit_icon_desc` ([Icons](#icons)) |
 | add a panel or a property drawer from a module | `kit_panel_desc`, `kit_drawer_desc` ([What a module adds](#what-a-module-adds)) |
 | see what a frame drew | `kit_context::record()` ([The frame record](#the-frame-record)) |
@@ -106,7 +107,7 @@ current kit context, takes a slot of that size at the layout position, opens the
 | `usize MAX_ROW_SLOTS` | constant | 32, the most slots one `row_layout` holds; it keeps them in place, so laying out allocates nothing |
 | `u32 NO_RECORD_ITEM` | constant | the index the frame record returns when it records nothing |
 | `widget_kind widget_options::kind`; `bool interactive`, `hoverable`, `focusable`, `allowOverlap`, `pressOnClick`, `repeat`; `mouse_button_flags buttons` | public | how a widget takes part in ImGui's behaviour |
-| `bool edit_result::started`, `changed`, `committed`, `cancelled`, `submitted` | public | what a field reports in a frame |
+| `bool edit_result::started`, `changed`, `committed`, `cancelled`, `submitted`, `refused` | public | what a field reports in a frame |
 <!-- doc-content:variables:end -->
 
 <!-- doc-content:body:start -->
@@ -142,7 +143,7 @@ which is its real state plus what a `state_preview_scope` shows, and acts on its
 - **Shortcuts and state.** `shortcut(key, modifiers, route)` is true in the frame a key goes down with exactly
   those modifiers, honouring a `FOCUSED` or `GLOBAL` route; submit it every frame. `stored_f32`, `store_f32`,
   `stored_bool` and `store_bool` keep a value per window across frames. `set_clipboard_text(text)` puts text on
-  the clipboard.
+  the clipboard, and `clipboard_text()` reads it.
 
 ## Tokens
 
@@ -157,8 +158,8 @@ A [token](../../../project-reference/glossary.md) is a name a widget draws with 
   are Windows macros.
 - **Derived states** are never authored. A hovered fill moves towards the side its content lies on and a held fill
   away from it, each only as far as everything drawn on it stays readable: `CONTROL_HOVERED`, `CONTROL_HELD`,
-  `GHOST_HOVERED`, `GHOST_HELD`, `ROW_HOVERED`, `SELECTED_HOVERED`, `SELECTED_HELD`, the play, persist, and alert
-  steps, the accent fill family (`ACCENT_FILL`, `ACCENT_HOVERED`, `ACCENT_HELD`, `ACCENT_FILL_TEXT`), the disabled
+  `GHOST_HOVERED`, `GHOST_HELD`, `ROW_HOVERED`, `SELECTED_HOVERED`, `SELECTED_HELD`, the play, persist, alert, and
+  error steps, the accent fill family (`ACCENT_FILL`, `ACCENT_HOVERED`, `ACCENT_HELD`, `ACCENT_FILL_TEXT`), the disabled
   content and edge (`DISABLED_TEXT`, `DISABLED_LINE`), the popup surface and edge (`POPUP`, `POPUP_LINE`), the
   shade of a modal dim and a shadow (`SHADE`), `DIMMED_TEXT`, `DROP_LINE`, `SUNKEN_HELD`, the bands of the asset tiles
   (`BAND_SCENE` to `BAND_FILE`, the same eleven colours in every theme, moved only as far as 3:1 on `sunken` and `panel`
@@ -222,26 +223,28 @@ a `draw()` and a free function that takes an optional rectangle (a `row_layout` 
 at the layout cursor at its measured size, or where the current host puts it. Interactive controls need a key unique
 in their window; passive ones take none, except `sparkline`, whose key identifies its hover and tooltip.
 
-The pointer says what a click does. A control that presses like a button requests the hand while a click on it acts
-and the forbidden sign while it is disabled: `button`, `icon_button`, `toggle`, a `segmented` segment, `checkbox`,
-`pin_toggle`, a `BUTTON`-look `dropdown`, a docked panel's header action, a property row's or group's status pin,
-the colour picker's Before chip, `colour_swatch`, the `gradient_stops` bar while a click there adds a stop, and the
-Scene view's axis balls. A `number_field` that a drag changes requests the horizontal resize arrows at rest, and
-keeps them while the mouse holds it wherever the pointer goes; a `gradient_stops` handle does the same. A read-only
-number field requests the I-beam, since its click selects the text to copy, and every field shows the I-beam while
-you type. The `colour_picker`'s saturation and value area and its hue and alpha strips keep the arrow: the pointer
-picks a point on them and drags across, as on a slider. They show the forbidden sign while the picker is disabled.
+The pointer says what a click does. A control that presses like a button requests the hand while a click on it acts and
+the forbidden sign while it is disabled: `button`, `icon_button`, `toggle`, a `segmented` segment, `checkbox`,
+`pin_toggle`, a `BUTTON`-look `dropdown`, a docked panel's header action, a property row's or group's status pin, the
+colour picker's Before chip, `colour_swatch`, the `gradient_stops` bar while a click there adds a stop, and the Scene
+view's axis balls. The square of an `asset_slot` with `actions` requests the hand while the slot can be edited. A
+`number_field` that a drag changes requests the horizontal resize arrows at rest, and so does a `gradient_stops` handle,
+which keeps them while the mouse holds it wherever the pointer goes. While the mouse holds a number the editor hides the
+pointer and keeps it in place, so a drag goes on past the edge of the screen. A read-only number field requests the
+I-beam, since its click selects the text to copy, and every field shows the I-beam while you type. The `colour_picker`'s
+saturation and value area and its hue and alpha strips keep the arrow: the pointer picks a point on them and drags
+across, as on a slider. They show the forbidden sign while the picker is disabled.
 
-The arrow stays where a click selects, opens or carries rather than acts: an `asset_slot`'s thumbnail (its name is
-a text field and shows the I-beam, as every text field does), `FIELD`-look dropdowns and `enum_field`, tabs, section
-and group header rows, the rows of menus, lists, trees and tables, and `grid_view` tiles, which are rows laid out in
-a grid (a click selects, a double click opens, a drag carries). A sortable `table_view` header keeps it too, since a
-header cell sorts as a row selects; the resize grips at its column edges show the horizontal resize arrows, as do
-the column lines of a resizable `list_view` and a resizable grid's dividers ([Property rows](#property-rows)). The
-arrow also stays on the Hierarchy's row markers, a read-only `checkbox`, a read-only or mixed `colour_swatch`, a
-covered pin (a wider pin holds its target, so the covered one never presses) and disabled text and number fields.
-A covering window, an item that holds the mouse, and a resize grip or text field that set the pointer earlier in
-the frame take priority over the control underneath.
+The arrow stays where a click selects, opens or carries rather than acts: an `asset_slot`'s thumbnail without
+`actions` (its name is a text field and shows the I-beam, as every text field does), `FIELD`-look dropdowns and
+`enum_field`, tabs, section and group header rows, the rows of menus, lists, trees and tables, and `grid_view` tiles,
+which are rows laid out in a grid (a click selects, a double click opens, a drag carries). A sortable `table_view`
+header keeps it too, since a header cell sorts as a row selects; the resize grips at its column edges show the
+horizontal resize arrows, as do the column lines of a resizable `list_view` and a resizable grid's dividers
+([Property rows](#property-rows)). The arrow also stays on the Hierarchy's row markers, a read-only `checkbox`, a
+read-only or mixed `colour_swatch`, a covered pin (a wider pin holds its target, so the covered one never presses) and
+disabled text and number fields. A covering window, an item that holds the mouse, and a resize grip or text field that
+set the pointer earlier in the frame take priority over the control underneath.
 
 | Control | What it is | Returns |
 |---|---|---|
@@ -291,16 +294,35 @@ Without the call every frame of the drag becomes an undo step. A text field writ
 |---|---|
 | `text_field` | one line of text in a type role, a placeholder in faint while empty. It holds 1 KiB unless `unbounded`; a longer value is edited read-only. `live` follows the text as it is typed; `takeFocus` starts the edit in this frame |
 | `search_field` | a text field with a leading search icon; without an icon, the console's filter |
-| `number_field` | over `f64`, `f32`, `i64`, `i32`, or `u64`. Dragging changes the value live (`speed` per pixel, clamped to `minimum` and `maximum`); a click without a drag, a double click, Ctrl+click, or Enter edits the text. `inf`, `-inf`, and `nan` are accepted. Integers stay exact across their whole type. `unit` shows after the value at rest (`"13 px"`) |
-| `vector_field` | 2 to 4 floats, each a number field joined to its tag: `AXES` (X Y Z W), `CHANNELS` (R G B A), `RECT` (X Y W H) or `NONE`. The components abut (`GAP_VECTOR` is 0). `persisted` marks single components: bit k for component k, for a value pinned in part |
+| `number_field` | over `f64`, `f32`, `i64`, `i32`, or `u64`. Dragging changes the value live (`speed` per pixel, clamped to `minimum` and `maximum`); a click without a drag, a double click, Ctrl+click, or Enter edits the text. `inf`, `-inf`, and `nan` are accepted. Integers stay exact across their whole type. `unit` shows after the value at rest (`"13 px"`). With `rounded` a float at rest shows at most three decimals, and fewer where the field is narrow (`rounded_number`); an edit starts from its whole text |
+| `vector_field` | 2 to 4 floats, each a number field joined to its tag: `AXES` (X Y Z W), `RECT` (X Y W H), `CHANNELS` (a colour's channels, a thin line in red, green, blue, or grey instead of a letter), or `NONE`. The components lie 4 px apart (`GAP_VECTOR`), untagged ones 6 px (`GAP_ROW`). `persisted` marks single components: bit k for component k, for a value pinned in part |
 | `angle_field` | 1 to 4 angles in degrees, shown with `ANGLE_UNIT` (°); the caller converts to radians or a quaternion |
 | `enum_field` | a `FIELD` dropdown that opens a popup list of names; a chosen row reports `started` and `committed` in one frame. `enum_field_props::enabled`, one `bool` per name in the order of `names`, greys out single names: a `false` name is a disabled row of the list and cannot be chosen ([Popups](#popups)). If it is the selected name, the field still shows it as the value, in its normal look. Names past the end of `enabled` stay enabled |
 | `reference_field` | an entity reference: shows a display name at rest, edits the value itself |
 | `colour_swatch` | an 8-bit colour or 3 or 4 float channels; opens the [colour picker](#the-colour-picker), carries its colour by drag and drop, and copies or pastes its hex from its context menu |
-| `asset_slot` | a 22 px thumbnail and a text field. At rest the field shows `display` (the asset's name where the value is its guid), or the value when `display` is empty; an edit edits the value, never the display. The thumbnail shows `thumbnail`, a colour, or `icon`, the kind of the asset (faint while the value is empty: the kind it takes). With `missing` it shows `asset.problem` instead, and the name is in `WARNING`. What `dragged_tile()` carries drops anywhere on it: each frame, look at it and set `takesDrop`, or `refusal`, the short line that says why not |
+| `colour_field` | 3 or 4 float channels as numbers from 0 to 1, then the colour's swatch, which opens the picker. `alpha` false shows three of four channels and keeps the alpha; `hdr` lifts the limits, for a colour brighter than white |
+| `asset_slot` | a 22 px thumbnail and a text field. At rest the field shows `display` (the asset's name where the value is its guid), or the value when `display` is empty; an edit edits the value, never the display. The thumbnail shows `thumbnail`, a colour, or `icon`, the kind of the asset (faint while the value is empty: the kind it takes). With `missing` it shows `asset.problem` instead, and the name is in `WARNING`. What `dragged_tile()` carries drops anywhere on it: each frame, look at it and set `takesDrop`, or `refusal`, the short line that says why not. With `actions` the slot also asks for a picker and clears itself ([Asset slots with a picker](#asset-slots-with-a-picker)) |
 | `path_field` | a text field for a path (`MONO`; its placeholder a sentence in `BODY`) and a "..." button after it that asks the kit context's `path_picker` (`path_field_props`: `kind` `OPEN_FILE` or `PICK_FOLDER`, one file type as `filterName` and `extensions`, the start `folder`, `live`). The chosen path fills the field as one whole edit (`started`, `changed` and `committed` in one frame); a cancel leaves it, and only the caller acts on the path. A folder field with no `folder` opens at its own path. The button is disabled, its tooltip saying why, while the context has no picker or the marks hold `READ_ONLY`. The picker waits for the person: the frame stands still until the dialog closes |
 
 `format_number` and `parse_number` are the text rules of number fields.
+
+### Asset slots with a picker
+
+`asset_slot_props::actions` points at an `asset_slot_actions`, whose first members say what the slot shows and whose
+last three say what the person did in this frame. The picker is the caller's: the slot only says that it was asked for.
+
+| `asset_slot_actions` member | Purpose |
+|---|---|
+| `assigned` | there is something to clear, a reference to a missing asset too: the slot has a Clear button while it can be edited |
+| `preview` | the square is twice as large, and so is the slot's height |
+| `picture` | gives the texture for the square. It is called only while the slot is visible; 0 shows `thumbnail` or `icon` |
+| `object` | the slot stands for an object of the scene: its icon and its name in a dropdown, with no square and no typing |
+| `revealName` | the name leads to the thing it names: a click on it is `reveal`, the arrow beside it is `pick`, and nothing is typed there |
+| `open` | the caller's picker is up, so a dropdown shows its open look |
+| `pick`, `reveal`, `cleared` | set by the slot: open the picker, show the asset or object, the reference was cleared |
+
+Clear empties the string and returns one whole edit, for an object too; `cleared` tells it from a text that was typed
+empty. A `popup_list` with a `search` makes a simple picker ([Popups](#popups)).
 
 ### Property rows
 
@@ -325,6 +347,10 @@ props so they take the row's persisted, read-only, and mixed marks.
   keeps the click. Then call `open_popup(key)` and draw a `context_menu(key, props)` whose `target` is
   `context_target::NONE`. A text being typed does not stop the menu; the field lets go of it as after a click elsewhere,
   and a drag does stop it. `property_group` has the same call.
+- **Copying and pasting a value.** With `valueClicks`, Shift + right click on the row is `copy_requested()` instead of
+  the menu, and Shift + left click, released where it was pressed, is `paste_requested()`. A Shift drag still changes
+  the number, and the field being typed in keeps its clicks. `property_group` has both for the whole group. What is
+  copied and whether it fits is the caller's to decide.
 - **Opening what a section stands for.** `property_section::open_requested()` is true in the frame a double click on the
   header ends, when both clicks were on that header and outside its pin and checkbox. Each click folds or unfolds the
   section as one alone does, so it ends as it was.
@@ -333,12 +359,14 @@ props so they take the row's persisted, read-only, and mixed marks.
 |---|---|
 | `label` | the row's label, in `BODY` muted |
 | `hint` | the row's tooltip over its label and values, what the property does; empty: none |
-| `marks` | a `row_marks`: the status column's pin or change dot, and the persisted mark, during play |
+| `valuesHint` | the tooltip over the values instead of `hint`, for what is wrong with the value; empty: `hint` there too |
+| `marks` | a `row_marks`: the status column's pin or change dot, and the persisted mark, during play. `differs` says the value is not its default, and the label takes the text colour |
 | `pinLabel`, `changeLabel` | the status pin's accessible name and tooltip, the change dot's tooltip |
 | `lines` | how many value lines the row has (a matrix's four) |
 | `readOnly`, `mixed` | the values take `READ_ONLY` or `MIXED` (`field_marks()`) |
+| `valueClicks` | Shift + right click and Shift + left click ask to copy the value and to paste over it |
 
-A label is always one line. One wider than its slot ends in an ellipsis after its last whole word that fits, and
+A label is always one line. One wider than its slot ends in an ellipsis after the last character that fits, and
 shows whole while the pointer rests on it: in place, over the values, on a popup's surface. It takes no input, so the
 field under it is one click away, and the row's tooltip keeps clear of it. A `property_group`'s label works the same way.
 
@@ -346,13 +374,14 @@ field under it is one click away, and the row's tooltip keeps clear of it. A `pr
 `property_label_width` applies a minimum of 78 px. For long labels, pass the smaller of the widest label and `property_label_room(gridWidth, tokens)` to leave
 190 px for values where space permits (`PROPERTY_VALUES_WIDTH`).
 
-Set `property_grid_props::resizable` to `true` to let the user resize the labels, as the Inspector, Project
-settings, Themes and the Profiler do. Each open section of rows or groups then has its own label width and its own
+Set `property_grid_props::resizable` to `true` to let the user resize the labels, as the Inspector, Properties, Themes,
+and Profiler panels do. Project Settings and Preferences draw pages instead (`property_grid_props::page`), whose label
+column stays as it is. Each open section of rows or groups in a resizable grid has its own label width and its own
 divider: a 1 px `line2` line down the gap between labels and values, from just below the section's header to the
 section's bottom. The line never enters a header and keeps its colour under the pointer and while dragged; the
 horizontal resize arrows alone show that it moves. A collapsed section, or one with no row or group, draws none. A
-full-width note (`property_section::note`) or a full-width widget placed across the gap with
-`property_section::place()` covers the line, which stops at its top and goes on below it, so no text is crossed.
+full-width note (`property_section::note`) or a full-width widget placed across the gap with `property_section::place()`
+covers the line, which stops at its top and goes on below it, so no text is crossed.
 
 A drag from any part of the line resizes that section's rows alone, and a double click puts the section back on the
 grid's width. A click changes no width: nothing is stored until the pointer moves 3 px sideways, so a press that slips
@@ -364,11 +393,10 @@ width key share one width and move together. The Inspector keys a component by i
 (`script:<class>`), so a type keeps its width whichever entity shows it. Undragged sections share the grid's width, so
 at rest their lines and values line up. The window keeps the widths for the session; with
 `property_grid_props::persistScope` the kit's `width_store` also keeps them beyond it, as `table_view` and `list_view`
-do with their own `persistScope`. The Inspector, Project Settings, Themes, and the Profiler grids set one. A panel
+do with their own `persistScope`. The grids of those four panels set one. A panel
 narrowed after a drag squeezes the dragged width and gives it back when it grows. A drag can take labels down to 48 px
 and leaves 165 px for values where possible, at 100 % scale. Read `property_section::label_width()` for a section's
-width in screen pixels, as the theme editor's colour rows do to cut their labels; `property_grid::label_width()` is the
-width of an undragged section.
+width in screen pixels; `property_grid::label_width()` is the width of an undragged section.
 
 `property_grid_props::pinColumn` says pins exist (play), so section headers show their pins at their right edge;
 rows keep no pin slot either way.
@@ -407,10 +435,14 @@ colour and position under the bar. The Theme editor uses it for a theme's
 - **`panel_shell(chrome)`** is the body of every docked panel. Before `begin()` a panel sets its tab decoration
   (`set_icon`, `set_badge`, `set_status_dot`, `set_unsaved`) and shape (`set_flush`, `set_scrollable`,
   `set_floating_size`). After a visible `begin()` it adds `header_action`s, shows a `footer(start, end)`, and then
-  opens its scrolling content with `begin_content()`, which keeps the footer's height free. The dock chrome
-  (`dock_chrome`, `dockspace_scope`) draws each tab from that decoration.
+  opens its scrolling content with `begin_content()`, which keeps the footer's height free.
+  `begin_content(bottomReserve)` also keeps room for buttons pinned under the content; draw them first, inside a
+  `layout_guard`. `header_checkbox` puts a checkbox in the panel's bar, as `header_action` does a button. The dock
+  chrome (`dock_chrome`, `dockspace_scope`) draws each tab from that decoration.
 - **`property_grid`, `property_section`, `property_row`, `property_group`** are the inspector's body: a grid of
-  collapsible sections (a component each), their rows ([Property rows](#property-rows)) and nested groups. A
+  collapsible sections (a component each), their rows ([Property rows](#property-rows)) and nested groups. A section
+  with `checked` has a checkbox between its icon and its title: unticked, the title and the icon are muted. With
+  `problem` its header is tinted and shows an error sign, and `hint` says in the tooltip what is wrong. A
   `property_reveal` sends the grid to a section or a row: it opens it, scrolls it into view, and highlights it.
 - **`overlay_card`** and **`banner`** show spans of text over a picture or in the flow of a panel (the Scene view's
   stats card and cursor chip, the Inspector's prefab banner). **`picture(key, props)`** shows a texture of the ImGui
@@ -428,7 +460,9 @@ hover-open submenus, a click outside closing them, Escape closing the top one. T
 
 - **Menus.** `menu_bar` is the main menu bar; `menu(key, props)` is a title in the bar or a submenu row;
   `menu_item(key, props)` returns true in the frame it is pressed; `menu_separator()` divides groups of items. An
-  item shows an optional icon, its label, a shortcut hint or a detail, and a check mark.
+  item shows an optional icon, its label, a shortcut hint or a detail, and a check mark. A submenu row
+  with `menu_props::split` does two things: its name is a choice of its own (`menu::chosen()`), and its arrow opens the
+  submenu.
 - **Opened by a widget.** `open_popup(key)` in the frame the opener was pressed, then a `popup_menu(key)` of menu
   items or a `popup_list(key, rows, props)` of rows each frame. `context_menu(key, props)` opens on a right click
   over the last item or the window, or only by `open_popup(key)` when its `target` is `context_target::NONE`.
@@ -436,12 +470,18 @@ hover-open submenus, a click outside closing them, Escape closing the top one. T
   drawn disabled and is never chosen. It takes no hover or keyboard focus, so Up and Down skip it. If
   `popup_list_props::selected` names a disabled row, the list opens with the keyboard on the nearest enabled row (the
   earlier one when two are as near), so Enter right after opening chooses that row.
-- **Dialogs.** `modal_dialog(key, props)` dims what is behind it and opens centred. Its `buttons(row)` draws the
-  confirm, alternative, and cancel buttons and returns the `dialog_choice`. Escape cancels; Enter confirms unless the
-  confirm button is disabled or `destructive`. In a `destructive` row the keyboard focus starts on the cancel button, so
-  a second Enter cancels. The key press that opened the dialog never answers it. `dialog_props::note` is one quiet line
-  between the body and the buttons, for what the person should know before they choose. The dialog stays open until the
-  caller calls `close()`.
+- **A list with a search.** Keep one `popup_list_search` per popup and pass it as `popup_list_props::search`: a search
+  field above the rows then filters them by `text` and `detail` as it is typed, and Enter takes the first match that is
+  enabled. The list returns the row's index in the caller's rows, whatever the search left out. `keepFirst` keeps row
+  zero in every search, for a None; Enter passes over it. A row whose `emphasis` is `tone::ERR` is a choice that removes
+  something.
+- **Dialogs.** For a question or a message, use a [prompt](#prompts), which fills the dialog for you.
+  `modal_dialog(key, props)` is the dialog itself: it dims what is behind it and opens centred. Its `buttons(row)` draws
+  the confirm, alternative, and cancel buttons and returns the `dialog_choice`. Escape cancels; Enter confirms unless
+  the confirm button is disabled or `destructive`. In a `destructive` row the keyboard focus starts on the cancel
+  button, so a second Enter cancels. The key press that opened the dialog never answers it. `dialog_props::note` is one
+  quiet line between the body and the buttons, for what the person should know before they choose. The dialog stays open
+  until the caller calls `close()`.
 - **Tooltips.** `tooltip(text)` shows a tooltip for the widget submitted last, also when it is disabled, so it can
   say why it cannot be used. `show_tooltip(text)` shows one at the pointer now, for a widget that knows its own
   hover; ask `tooltip_due()` first. A long text wraps at `TOOLTIP_MAX_WIDTH` (480 px at 100 %).
@@ -455,6 +495,70 @@ The tooltip rule decides when a tooltip shows, for `tooltip()` and `tooltip_due(
 - **Never** while a mouse button is down, or while the item is held, by the pointer or by Space or Enter.
 - **Not after a press, or after a popup closed,** until the pointer moves.
 
+## Prompts
+
+`conjure/editor/ui/prompt.h`, `namespace conjure::editor::ui`. A `prompt` is the one class for every question and every
+message of the editor. It lies above the kit, in the editor's UI library, and draws itself with kit widgets. You say
+what it holds: a title with an optional icon, then lines, content boxes, and fields in the order you add them, then up
+to three buttons. The prompt decides how all of it looks, so a caller never places or colours anything.
+
+There are two ways to ask:
+
+- **Once.** `editor_workspace::show(question)` takes a finished prompt. Prompts come one after another, and each waits
+  until no other popup is open. The prompt outlives the call, so its actions must own what they use.
+- **Every frame.** When the question changes while it is up (a name that is typed, a list that grows, a button that
+  waits for a choice), make the prompt again in every frame: `kit::open_popup(key)` once, then `draw(key)` in each
+  frame. Its actions may then change the caller's own values. `prompt::close(key)` closes one whose question is gone.
+
+```cpp
+#include "conjure/editor/ui/prompt.h"
+
+#include <functional>
+#include <string>
+#include <string_view>
+
+using namespace conjure::editor;
+
+// Called in every frame, after kit::open_popup("rename") opened it once.
+void draw_rename(std::string &name, const std::string &problem, const std::function<bool()> &apply) {
+    ui::prompt question("Rename Layout");
+    question.add_text_field("Name", name, [&](std::string_view text) { name = text; });
+    question.add_problem(problem);
+    question.add_button("Rename", ui::button_look::PRIMARY, apply, !name.empty());
+    question.add_button("Cancel");
+    question.draw("rename");
+}
+```
+
+- **Buttons.** An action that returns nothing closes the prompt; one that returns `false` keeps it open, here to show
+  the problem. `add_button(label)` alone only closes. Enter presses the `PRIMARY` button, unless the prompt also has a
+  `DESTRUCTIVE` one: then it presses only the button that has the keyboard. A `DESTRUCTIVE` button never takes Enter. It
+  needs a click, or Space while it has the keyboard. Escape presses the last `PLAIN` one, or the `PRIMARY` one when
+  there is none. `set_enter_presses(false)` is for a step a person has to take on purpose, such as trusting a project.
+- **Names of files.** Build a line with a `string_builder` and name an asset with `append_asset_ref(path)`: it shows the
+  asset's icon and name, its path in a tooltip, and the file itself in the Assets panel after a click. When the
+  file is gone, the tooltip says that it is missing and a click does nothing. `append_name(name, icon)` is for what is
+  no file of the project, such as an entity or a theme.
+  `add_asset_lines` lists many paths, up to `prompt::MAX_ASSET_LINES` (500), and then says how many more there are.
+- **Long content** goes between `begin_content_box(box)` and `end_content_box()`. The box scrolls when it holds more
+  than `content_box::visibleRows` lines. Boxes don't nest, and steps and widgets of your own don't go inside one.
+- **Work that takes a while** shows an `add_progress(done, total)`, or one `add_step(step, toggled)` for each step with
+  the log it has written so far. The Export window draws its steps this way in a panel of its own, with `draw_lines()`.
+
+The questions the editor asks again and again are ready-made, in `namespace prompts`, so that they use the same words
+everywhere. Each function returns a finished prompt: show it as it is, or add lines first. `prompt_subject` (a file, a
+folder, an asset, a scene, a script, an entity, a theme, or a layout) chooses the words.
+
+| Ready-made prompt | Use it to |
+|---|---|
+| `delete_prompt({subject, names, permanent, confirm})` | ask before something is deleted. `permanent` is for what Undo can't bring back |
+| `move_prompt({subject, names, folder, confirm})` | ask before things move to another folder |
+| `recovery_prompt({files, keep, discard})` | offer files with unsaved changes that an interrupted session left behind |
+| `broken_reference_prompt({missing, users, replace, remove})` | say that an asset is gone, what uses it, and what can be done. Without an action its button is left out |
+| `message_prompt(title, text, icon)` | tell something, with one button that closes it |
+
+Use a ready-made prompt where one fits, and add a new one there when a second place asks the same question.
+
 ## Views
 
 `conjure/editor/kit/views.h`. A view opens a scrolling child window and submits only the rows it shows, through
@@ -466,8 +570,9 @@ how many rows there are, draws the rows the view asks for in a `while (view.step
 |---|---|
 | `tree_view` | a hierarchy: selection, expansion, keyboard moves, drag and drop, inline rename; `events()` reports what the user asked for. A `tree_row` ends with its count, then a pin (`pinned`) and the change dot; with `markers` it keeps the pin and dot columns even when empty, so they line up down the tree |
 | `grid_view` | tiles with thumbnails or type icons, dragged out as `GRID_DRAG_PAYLOAD`. With `bands` a tile stands on a strip in its `band` colour and its icon is large; with `notes` it has a second line, `note`; `mark` puts an icon in its corner. `toTop` and `reveal(index)` scroll. Enter activates once however long it is held |
-| `list_view` | console lines (`LOG`) or undo history entries (`HISTORY`), optionally following the bottom; with `list_view_props::resizable` a `LOG` list's time, level and category columns resize, one unbroken 1 px `line2` line down each gap, and `arrange_log_line` takes the dragged widths; a line with `log_line::pressable` shows the pointer, and `line()` returns true when it is clicked |
+| `list_view` | console lines (`LOG`) or undo history entries (`HISTORY`), optionally following the bottom; with `list_view_props::resizable` a `LOG` list's time, level and category columns resize, one unbroken 1 px `line2` line down each gap, and `arrange_log_line` takes the dragged widths; a line with `log_line::pressable` shows the pointer, and `line()` returns true when it is clicked. A line with more than one of `occurrences` shows an arrow and the count, and the caller adds a row per occurrence under it while it is `expanded`. When rows come or go above what is read, `rowShift` keeps the reader's row in place, with `first_visible()` naming the first row in view |
 | `table_view`, `table_row` | sortable, resizable columns of cells: a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `FILL` column is dragged by its leading edge |
+| `split_view` | two panes side by side with a divider to drag. Draw the first `first_width()` wide, call `second()`, and draw the second in the room left |
 | `empty_state` | an icon, one line, and an optional action where there is nothing to show |
 
 Every view scrolls under the kit's overlay scrollbar, which lies over the rows' right edge and shows while the
@@ -489,7 +594,7 @@ token by its theme name, such as `var(--accent)`) or `#rrggbb`. Anything else is
   winding. Subpaths that cross each other or themselves are drawn as their union. The hole work of one icon at one
   size is capped at 4,194,304 counted steps; past that, or with a region that cannot be cut into triangles, the icon
   is refused at that size: a crossed box and one WARN.
-- **The registry.** The kit context's `icon_registry` holds 60 built-in icons (`builtin_icon_names()`: `tool.*`,
+- **The registry.** The kit context's `icon_registry` holds 65 built-in icons (`builtin_icon_names()`: `tool.*`,
   `play.*`, `persist.pin`, `history.*`, `entity.*`, `component.*`, `space.*`, `snap.*`, `view.*`, `action.*`, `asset.*`,
   `tile.*`, `check.tick`, and others). `add(name, svg)` registers one more (`ALREADY_EXISTS`, or `INVALID_ARGUMENT` with
   the problems) and `remove(name)` drops it.
@@ -501,10 +606,10 @@ token by its theme name, such as `var(--accent)`) or `#rrggbb`. Anything else is
 
 `conjure/editor/kit/input.h` reads the pointer and the keyboard as the current ImGui frame sees them, for surfaces
 that read more than a `widget_scope` reports (the Scene panel's camera drags). `mouse_position`, `mouse_delta`,
-`mouse_wheel`, `mouse_down`, `mouse_clicked`, `mouse_dragging`, `modifiers_held`, `key_pressed`,
-`key_chord_pressed`, `text_input_active`, `window_focused`, `window_hovered`, and `framebuffer_scale` answer with a
-neutral value without an ImGui context. `leave_input_to_engine(mouse, keyboard)` lets the engine, and the game in the
-Game panel, have the next frame's events.
+`mouse_wheel`, `mouse_down`, `mouse_clicked`, `mouse_dragging`, `modifiers_held`, `key_pressed`, `key_down`,
+`key_chord_pressed`, `text_input_active`, `window_focused`, `window_hovered`, `frame_seconds`, and `framebuffer_scale`
+answer with a neutral value without an ImGui context. `leave_input_to_engine(mouse, keyboard)` lets the engine, and the
+game in the Game panel, have the next frame's events.
 
 ## The kit context and the stock style
 
@@ -517,6 +622,11 @@ frame. `current()`, `set_current()`, and `current_kit_scope` choose the context 
 sentence the disabled "..." shows when there is none. The kit knows no platform. The editor's layer fills it from
 `platform::file_picker` in a session a person runs and empties it on detach; a test sets one that answers at once, and a
 context without one keeps "..." disabled.
+
+The context also carries the click on a file's name from the text that shows it to the panel that can show the file:
+`follow_link(target)` notes it, `take_link()` takes the note, and `link_exists(target)` asks the check that
+`set_link_check` set whether the file is still there. The editor's workspace sets the check and takes the note, for the
+project's assets.
 
 `apply_theme(theme, uiScale)` resolves the tokens at `uiScale` and writes ImGui's global style through the stock
 colour table (`stock_colours()`), which puts every ImGui colour in one group: `PRIMITIVE` (a token, drawn by ImGui's
@@ -603,7 +713,7 @@ to try. The Theme dropdown names the shown theme, and its menu switches between 
 | `id_scope(std::string_view key)`, `id_scope(u64 index)`, `disabled_scope(bool disabled = true)`, `state_preview_scope(item_state_flags look)`, `layout_guard()` | scopes |
 | `bool shortcut(platform::key key, platform::key_modifier_flags modifiers = platform::key_modifier_flags::NONE, shortcut_route route = shortcut_route::FOCUSED)` | true in the frame the key goes down with exactly those modifiers |
 | `f32 stored_f32(std::string_view key, f32 fallback = 0.0f)`, `void store_f32(std::string_view key, f32 value)` | per-window state; `stored_bool` and `store_bool` alike |
-| `void set_clipboard_text(std::string_view text)` | puts text on the clipboard |
+| `void set_clipboard_text(std::string_view text)`, `std::string clipboard_text()` | puts text on the clipboard, and reads it |
 | `bool button(std::string_view key, const button_props &props, const std::optional<rect> &bounds = std::nullopt)` | a button; `icon_button`, `toggle`, `checkbox`, `pin_toggle`, and `dropdown` take a key, their own props, and the same optional rectangle |
 | `std::optional<usize> segmented(std::string_view key, const segmented_props &props, const std::optional<rect> &bounds = std::nullopt)` | the index pressed |
 | `void badge(const badge_props &props, const std::optional<rect> &bounds = std::nullopt)` | a passive control; `dot`, `label`, and `progress` alike |
@@ -612,8 +722,10 @@ to try. The Theme dropdown names the shown theme, and its menu switches between 
 | `edit_result vector_field(std::string_view key, std::span<f32> values, const vector_field_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | 2 to 4 floats; `angle_field` edits degrees alike |
 | `edit_result enum_field(std::string_view key, usize &selected, const enum_field_props &props, const std::optional<rect> &bounds = std::nullopt)` | a choice from a list of names |
 | `edit_result colour_swatch(std::string_view key, theme_colour &value, const colour_swatch_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | a colour; an overload takes `std::span<f32>` channels |
+| `edit_result colour_field(std::string_view key, std::span<f32> channels, const colour_field_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | a colour's channels as numbers, then its swatch |
 | `edit_result path_field(std::string_view key, std::string &value, const path_field_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | a path, typed or chosen in the system's dialog; its text field is keyed `key` itself, its button `"pick"` under the key |
 | `std::optional<f64> parse_number(std::string_view text)` | the text rule of number fields; `format_number` writes one |
+| `std::string_view rounded_number(f64 value, f32 width, const text_metrics &metrics, std::span<char> buffer)` | the text of a `rounded` number at rest in `width` pixels |
 | `edit_result colour_picker(std::string_view key, theme_colour &value, const colour_picker_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | the colour picker; an overload takes float channels |
 | `edit_result gradient_stops(std::string_view key, std::vector<theme_gradient_stop> &stops, const gradient_stops_props &props = {}, const std::optional<rect> &bounds = std::nullopt)` | the gradient stop editor |
 | `hsv_colour to_hsv(f32 r, f32 g, f32 b)`, `math::vec3 to_rgb(const hsv_colour &hsv)` | colour conversions |
@@ -630,13 +742,15 @@ to try. The Theme dropdown names the shown theme, and its menu switches between 
 | `popup_menu(std::string_view key, const popup_menu_props &props = {})`, `context_menu(std::string_view key = {}, const context_menu_props &props = {})` | a widget's menu and a right-click menu |
 | `std::optional<usize> popup_list(std::string_view key, std::span<const list_row> rows, const popup_list_props &props = {})` | a popup list of rows |
 | `modal_dialog(std::string_view key, const dialog_props &props)` | a modal dialog |
+| `ui::prompt(std::string_view title, prompt_icon icon = icons::NONE)` | a question or a message; the `add_` functions fill it, and `draw(key)` shows it in the frame |
+| `void editor_workspace::show(ui::prompt question)` | shows a finished prompt once, after those before it |
 | `bool tooltip(std::string_view text)`, `bool tooltip_due()`, `void show_tooltip(std::string_view text)` | tooltips |
 | `tree_view(std::string_view key, const tree_view_props &props)` | a hierarchy; `grid_view`, `list_view`, and `table_view` take a key and props alike |
 | `table_row(table_view &table, usize index, const table_row_props &props = {})` | one row of a table |
 | `bool empty_state(std::string_view key, const empty_state_props &props, const std::optional<rect> &bounds = std::nullopt)` | an empty view's icon, line, and action; true in the frame the action is pressed |
 | `icon_parse_result parse_icon_svg(std::string_view text)` | parses an icon file |
 | `core::result<void> icon_registry::add(std::string_view name, std::string_view svg)` | registers an icon; `remove(name)` drops it and `find(name)` looks it up |
-| `std::span<const std::string_view> builtin_icon_names()` | the 60 built-in icons |
+| `std::span<const std::string_view> builtin_icon_names()` | the 65 built-in icons |
 | `std::optional<math::vec2> mouse_position()`, `math::vec2 mouse_delta()`, `f32 mouse_wheel()`, `bool mouse_down(mouse_button button)` | the pointer |
 | `bool key_pressed(platform::key key, bool repeat = false)`, `bool key_chord_pressed(platform::key key, platform::key_modifier_flags modifiers = platform::key_modifier_flags::NONE)` | the keyboard |
 | `void leave_input_to_engine(bool mouse, bool keyboard)` | gives the next frame's events to the engine |

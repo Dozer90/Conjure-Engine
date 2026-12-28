@@ -125,7 +125,7 @@ class CONJURE_API managed_build_runner
 <div class="function-declaration" id="function-set-dotnet-executable-1"><pre><code><span class="k">void</span> set_dotnet_executable(
     std::string executable);</code></pre></div>
 
-<p>The dotnet program to spawn (&quot;dotnet&quot; from PATH by default).</p>
+<p>The dotnet program to spawn (&quot;dotnet&quot; from <code>PATH</code> by default).</p>
 
 #### `wait` {#function-wait}
 

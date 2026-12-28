@@ -33,7 +33,7 @@ the asset pipeline. It owns exactly one per-frame hot path, `scene.propagate_tra
 | S10 | **`scene_snapshot` is an in-memory `entity_archive` plus roots order, settings and structure version.** No file form. | Play/stop needs 10k entities captured and restored under 50 ms; `ops.copy` on typed bytes is a memcpy per column. |
 | S11 | **Asset residency belongs to `scene_manager`.** A scene asset's slot holds its dependency handles (`05_assets.md` D9); the manager holds the scene handle in an `asset_load_batch`, gates deferred loads on `is_complete()`, binds slots after instantiation (R25) and calls `collect()` after unload. | Nothing in a component owns an asset (`asset_ref` is non-owning, `05_assets.md` D2). |
 | S12 | **`model_asset -> prefab` is a `prefab_builder` in scene plus a converter in `engine`.** Scene cannot name renderer types (dependency graph, `ARCHITECTURE.md` 2.2); it offers a type-agnostic builder (`add_node`, `add_component_json`) and the engine's `renderer_subsystem` walks `model_asset` nodes into it. | Keeps the graph acyclic while the mapping is specified here. |
-| S13 | **Scene settings are an opaque `core::json::document`.** Scene stores, preserves and canonicalises it; engine subsystems read the keys they own (`ambient`, `skybox`, `gravity`, `physics_layers`); `on_settings_changed` notifies them. | Scene does not know renderer or physics settings and must not. |
+| S13 | **Scene settings are an opaque `core::json::document`.** Scene stores, preserves and canonicalises it; engine subsystems read the keys they own, and `on_settings_changed` notifies them. The one key so far is `conjure.physics.gravity`, which replaces the project's gravity in this scene; every other key belongs to the game. | Scene does not know renderer or physics settings and must not. |
 | S14 | **Transform algebra uses `math::transform` composition, not matrix decomposition.** `keepWorld` reparenting computes `newLocal = world(newParent).inverse() * world(child)` with fresh ancestor walks. | Exact for TRS without shear; avoids drift from decomposing matrices every reparent. Shear from non-uniform parent scale is unsupported (as in Unity) and documented. |
 | S15 | **`layer` is a grouping label, not a render mask.** It serves `find_by_layer`, scripts and the editor. What a camera draws is `mesh_renderer_component::layerMask & camera_component::layerMask` (the same bit numbering, so a game can keep the two in step); sprites are not masked. An index of 32 or more is `BAD_FORMAT` at both ends: every capture (`capture`, `capture_subtree` and so `duplicate_subtree`, `save_subtree` and the prefab `build_document`, `diff` and `apply`, and `save_scene`) refuses it naming the entity, and `instantiate_archive` refuses it naming the entry, next to its depth pre-check (3.9). | Making the label authoritative would be a renderer change, and OR-ing its bit into the mesh mask would not hide anything because the default mesh mask keeps bit 0. `set_layer` already refused 32 and above, but a file, a prefab or a raw write (the editor's `component.set` goes through `component_from_json`, which ignores the reflected maximum) could carry such a value. Capture refuses it too because a later instantiation would fail after content is gone: `restore` clears the scene first (play/stop), and the editor's destroy undo replays a captured subtree (code sweep 2026-11-12, F151 and F363). |
 | S16 | **`set_local_transform` also takes a `math::transform`** (forwarding to `local_transform::from_transform`), so `local_transform_of`'s result feeds the setter directly. `destroy` / `destroy_now`, `add_node(parentIndex, name)` and the getter's return type keep their names and shapes. | The asymmetric pair made every caller convert by hand (the editor did so three times). A bare `{}` argument is now ambiguous and names its type; renaming or retyping the other functions would break bindings, editor, runtime and docs for no behaviour gain (code sweep 2026-11-12, F635). |
@@ -68,7 +68,7 @@ All components are named `conjure.scene.<name>` through `CONJURE_COMPONENT` and 
 | `tag` | `core::string_id value;` | - | yes (string) | |
 | `layer` | `u8 index = 0;` | - | yes | 0..31; a grouping index for `find_by_layer`, scripts and the editor, not a render mask (S15): a camera draws a mesh when `mesh_renderer_component::layerMask & camera_component::layerMask` is non-zero (the same bit numbering), and sprites are not masked. An index of 32 or more fails a capture (naming the entity) and instantiation (naming the archive entry) with `BAD_FORMAT` (3.9, 3.14). Names live in `layer_table` (2.4). |
 | `guid` | `core::uuid value;` | - | yes (string) | Editor identity; indexed by `guid_index`. |
-| `disabled` | (tag) | - | yes (`{}`) | Self state. |
+| `disabled` | (tag) | - | yes (`{}`) | Self state of the whole entity. A single component is switched off by its own tag, `"<name>:off"` (2.3). |
 | `inactive` | (tag) | TRANSIENT, EDITOR_HIDDEN | no | On every descendant of a `disabled` entity; consumers filter `without<disabled>().without<inactive>()`. |
 | `local_bounds` | `math::aabb box;` | TRANSIENT | no | Model space. The engine's `engine.render_bounds` (8) keeps it equal to the loaded mesh asset's bounds on every `mesh_renderer_component` entity and removes it while the mesh has none; other writers (a script's `component_add`, an editor command) may put it on any entity. `scene::world_bounds` transforms it. |
 | `prefab_instance` | `assets::asset_ref<prefab_asset> prefab;` | - | yes (uuid) | On the instance root. Bound by the bind pass; declared as a dependency by the importer. |
@@ -143,7 +143,7 @@ the holes open; inserting one before the end closes them first and costs O(n) in
   "format": "conjure.scene",
   "version": 1,
   "name": "main",
-  "settings": {"ambient": [0.1, 0.1, 0.12], "gravity": [0, -9.81, 0], "skybox": "4f1b...-...-...c2"},
+  "settings": {"conjure.physics.gravity": [0, -3.7, 0], "weather": "rain"},
   "roots": ["6d2a9f0e-3b7c-4d1e-9a2f-0c5b7e8d1a21", "b1f0c3d2-aa10-4e22-8c71-2fd3e4a5b6c7"],
   "archive": {
     "entities": [
@@ -185,6 +185,11 @@ id order) loads unchanged and is reordered once, by its next save. `version` is 
 -> `UNSUPPORTED_VERSION`; wrong `format` -> `BAD_FORMAT`). A guid in `roots` absent from the archive is skipped with
 WARN; a root entry missing from `roots` is appended in archive order with WARN.
 
+A component that is switched off has a second key beside its own, `"<name>:off": {}`. One that is on has none. Two old
+forms are rewritten as a scene or a prefab is parsed (`migrate_renamed_fields`): a character controller's
+`maxSlopeAngleDegrees` becomes `maxSlopeAngleRadians`, and an audio listener's `active: false` becomes its off key.
+The next save writes the new form.
+
 A rotation in a file that is not usable (2.1) is repaired as the file is parsed (amended 2026-12-23, #105, code sweep
 F591). After the structural checks, `parse_document` and `parse_prefab` write identity over each such `local_transform`
 rotation, in place in the parsed archive while the parser still owns it (`entity_archive::mutable_component_bytes`,
@@ -220,7 +225,7 @@ scene_document { std::string name; core::json::document settings; std::vector<co
 std::shared_ptr<const ecs::entity_archive> archive; }`.
 
 `layer_table` (`scene_manager.h`): `std::array<core::string_id, 32> names`; `set_name(u8, string_id)`,
-`find(string_id) -> std::optional<u8>`, filled by the engine from `project.json`.
+`find(string_id) -> std::optional<u8>`, filled by the engine from the project file.
 
 ### 2.5 Snapshot (`scene_snapshot.h`)
 
@@ -588,13 +593,16 @@ residency on the same query: a hold names no scene, so only an unload that leave
   for such a scene. `load_file` reads the file and is not affected. Match instance entities to asset entries by
   `prefab_link::assetGuid` <-> entry `guid`; compare each non-TRANSIENT component through its
   `component_serializer::writeJson` (canonical strings) -> `MODIFIED` with component names; unmatched instance entities
-  -> `ADDED`; unmatched entries -> `REMOVED`. Baked nested instances are part of the outer diff.
+  -> `ADDED`; unmatched entries -> `REMOVED`. Baked nested instances are part of the outer diff. A component that is on
+  in one and off in the other is `MODIFIED` under its own name, once, and never under its off tag. A script's reference
+  to a living object outside the instance counts as an override too; one to a dead object compares as null.
 - `revert(scene, root)`: remember root guid, name, local transform, parent, index, owner; `destroy_now(root)`;
   `instantiate` at the same place with `KEEP` for the root guid (the rest regenerated) and the remembered
   name/transform.
 - `apply(scene, root)`: `build_document` from the instance with `prefab_link` guids written back as entry
   `guid`s (new entities get fresh ones) and `prefab_instance` dropped from the root entry; the editor writes the
-  source and reimports. `refresh_instances(scene, assetId, onlyUnmodified)` reverts every other root of that
+  source and reimports. A script's reference that leads out of the instance is null in the prefab, so on the instance it
+  stays an override. `refresh_instances(scene, assetId, onlyUnmodified)` reverts every other root of that
   prefab whose `diff` is empty.
 - `unpack(scene, root, recursive)`: remove `prefab_instance` from the root and `prefab_link` from the subtree,
   stopping at nested instance roots unless `recursive`.
@@ -616,6 +624,11 @@ As built (2026-12-25, code sweep F142 and F465), the public entry is `engine::co
 - **Shape.** A model with several roots gets one more root above them, named after the model, with the identity
   transform. It counts towards the depth limit (S2). A single root without a name takes the model's name, and a model
   without nodes is one empty root. Nodes may come in any order. A cycle or an index out of range is `BUILDER_INVALID`.
+- **Collision.** `model_prefab_options::collision` puts a Mesh Collider (`EXACT`) or a Convex Collider (`SIMPLIFIED`)
+  beside the Mesh Renderer of each authored mesh node. `collisionMeshes` gives the shape's id for every model mesh; a
+  null one leaves the node without a collider, which is how the extra material parts stay visual. A node whose scale,
+  its parents' included, is nearly zero on an axis gets none either. A build without physics answers
+  `UNKNOWN_COMPONENT`. The editor passes the model's import setting `collision` (02_renderer.md 4.2).
 - **Cameras.** `model_prefab_options::importCameras` is off by default. The editor passes the model's own import setting
   `importCameras`. The node of a camera is kept either way.
 - **When the editor writes it.** Only an import that copies a `.gltf` or `.glb` into the project and imports it as a
@@ -634,8 +647,10 @@ As built (2026-12-25, code sweep F142 and F465), the public entry is `engine::co
   be unique among siblings of its kind in both revisions. A generated child has a mesh id reserved in the
   model's sidecar as `mesh/<i>/part/<n>` with `n >= 2`. That includes parts dropped by this export. Part 1 and
   unknown ids count as authored. Thus an authored and a generated `Rig part 2` can each keep their own overrides.
-  If one replaces the other, the newcomer gets a fresh uuid. The WARN counts unmatched old nodes, including
-  removed ones. A change between one root and several leaves the prefab as it was, with a WARN.
+  If one replaces the other, the newcomer gets a fresh uuid. When only the collision setting changed, the cooked model
+  and its node order are the same, so every node keeps its uuid, siblings with equal names included.
+  The WARN counts unmatched old nodes, including removed ones. A change between one root and several leaves the prefab as
+  it was, with a WARN.
 - **Failure and undo.** A prefab that cannot be written leaves the imported model in place and says why. The model and
   its prefab are one undo step, guarded together: when either was changed outside, both stay.
 
@@ -811,6 +826,7 @@ namespace conjure::scene {
             [[nodiscard]] core::result<instantiate_report> create_entities(u32 count, ecs::entity templateEntity, ecs::entity parent, std::span<ecs::entity> out);
             // capture_subtree + instantiate_archive(REGENERATE_ALL) under `parent` (default: the root's own parent) at `index`;
             // scripts deep-copied by script_component's ops (R29). Backs entity_duplicate (R55).
+            // Links inside the copy point into the copy; links to other objects of the world stay (#447).
             [[nodiscard]] core::result<ecs::entity> duplicate_subtree(ecs::entity root, ecs::entity parent = ecs::NULL_ENTITY, u32 index = APPEND_CHILD);
             void destroy(ecs::entity target);                                   // deferred to scene.destroy_pending
             [[nodiscard]] core::result<void> destroy_now(ecs::entity target);   // immediate cascade
@@ -1107,7 +1123,7 @@ dependencies; `asset_type_registry::register_type`, `importer_registry::register
 **Offers to `engine` (06_engine_loop.md 3.1, 3.4, 8):** `scene_manager(world, assets)`, `register_components` and
 `register_asset_types` at startup step 10 (before `scan()` at 17, R33), `register_systems` (step 18), synchronous `load`
 at step 20, `unload_all` at shutdown step 2, `set_interpolation_enabled(config. interpolatePhysics)` (the editor's play
-controller sets it at each change of the play state instead, 3.4; `transform_get_interpolated` reads it, 15 3.2), `layer_table` from `project.json`, `propagation_stats` for `frame_stats`. The
+controller sets it at each change of the play state instead, 3.4; `transform_get_interpolated` reads it, 15 3.2), `layer_table` from the project file, `propagation_stats` for `frame_stats`. The
 `renderer_subsystem` owns `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`), added with or without a
 renderer (the bounds come from the mesh asset, not the GPU: the null device and rendering disabled have it, a build
 without the renderer has none): it adds or rewrites `local_bounds` from the loaded mesh asset's bounds on every

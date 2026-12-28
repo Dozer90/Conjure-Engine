@@ -9,7 +9,7 @@ through function pointers, script components that own managed instances by slot,
 frame (the game UI's events among them), hot reload with field preservation, `[EcsComponent]` mirrors registered
 into the ECS, and `dotnet build` driven from the engine. Everything on these pages is in `namespace
 conjure::scripting`; the C# side (`Conjure.Managed`: `ScriptBehaviour`, `Entity`, `Transform`, `Input`, `Time`,
-`Log`, `Physics`, `Audio`, `Prefab`, `Scene`, `UI`, `Dod.ComponentQuery<T>`; and `Conjure.Ui`, the types game code
+`Log`, `Physics`, `Audio`, `Prefab`, `Scene`, `UI`, `Save`, `Dod.ComponentQuery<T>`; and `Conjure.Ui`, the types game code
 and UI code share) is documented in the pages with the bindings that fill the rest of the table.
 <!-- doc-content:purpose:end -->
 
@@ -114,5 +114,5 @@ The engine does this in its scripting subsystem, with the bindings filling the r
 |---|---|
 | `conjure/scripting/log_category.h` | Declares the module log category used to filter its diagnostics through core logging. |
 | `conjure/scripting/scripting.h` | Convenience include for the public module APIs; individual headers can be included separately. |
-| `conjure/scripting/scripting_error.h` | Declares `script_error`, the module failure codes carried by `core::error` and `core::result<T>`. |
+| `conjure/scripting/scripting_error.h` | Declares `scripting_error`, the module failure codes carried by `core::error` and `core::result<T>`. |
 <!-- doc-content:body:end -->

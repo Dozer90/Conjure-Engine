@@ -101,7 +101,7 @@ whole system is unit-testable with static modules and zero `dlopen`.
 
 ### D8. The game project is the single `game` module, loaded last
 
-`<project>/module.json` sits beside `project.json`; a project may ship no native binary (pure C#). The
+`<project>/module.json` sits beside the project file; a project may ship no native binary (pure C#). The
 editor discovers `<engine>/plugins/*`, `<project>/modules/*` and `<project>`. Export copies
 `modules/<name>/{module.json, bin/<triplet>/, managed/}` and the runtime runs the **same** discovery,
 resolution and checks. No bypass path, one set of tests.
@@ -412,6 +412,15 @@ stores in the `reload_context` only names the module's components. A component t
 lifecycle code in the binary that closes, so `detach` strips its instances from every entity (`world::remove_from_all`),
 on a reload as on an unload: a reload loses them. An unload leaves the component type registered, so a module whose
 component changed layout is refused until the engine restarts (amended 2026-12-11).
+
+**Component Switches on Reload.** A module can add or remove `component_flags::SWITCHABLE` without
+changing the component layout. When the consumer calls `component_registry::rebind_ops`, a type that
+gains a switch gets a hidden off tag. The registry reuses a reserved tag if it has one. If a new tag
+would exceed the component limit, the rebind fails with `COMPONENT_LIMIT_REACHED` before the swap.
+
+When a type loses its switch, the registry removes its off tag from entities in every world on that
+registry. This turns the components back on with their stored values. A failure to remove a tag logs
+an error naming the type and world. The tag id stays reserved for a later reload that restores the switch.
 
 **Component code across unload and reload.** A component type registered from a module record points into the
 binary that registered it when it is not trivially copyable or has serializer hooks. The ECS consumer notes which
@@ -1053,7 +1062,7 @@ beside the executable and, without a project, no configured search paths, and sa
 skipped something. A native module's binary then loads only while the runtime host's startup window is open and only
 when the exported `project.json` lists it in `runtime_components` with a matching identity, so a load requested after
 startup fails with `BINARY_LOAD_FAILED`. A run from sources installs no list, so every module binary is admitted
-during startup (amended 2026-12-11). `project.json` gains `"modules": { "search_paths":
+during startup (amended 2026-12-11). The project file gains `"modules": { "search_paths":
 ["modules"], "engine_plugins": true, "required": [...] }` (R20). The engine's `export_pipeline` builds the
 project in Distribution, then calls `export_layout(out, DISTRIBUTION)` as step 4 of `06_engine_loop.md` 3.6 (R21).
 

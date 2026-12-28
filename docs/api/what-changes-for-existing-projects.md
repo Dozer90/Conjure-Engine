@@ -1,0 +1,153 @@
+[Create with Conjure](index.md)
+
+# What Changes for Existing Projects
+<!-- doc-template:chapter -->
+
+<!-- doc-content:purpose:start -->
+If you already have a game in Conjure, use this page to check what might look, sound, or play differently
+after an update. Keep a copy of your project before you open it in a newer editor.
+<!-- doc-content:purpose:end -->
+
+<!-- doc-content:body:start -->
+## Since the 16 December 2026 Package
+
+These changes are on the main branch. If you still use the 16 December package, check the sections
+that apply to your game before updating.
+
+### Opening The Project
+
+- **A `scripts` folder beside `assets`.** Let the editor move your scripts when it offers to. It puts them in
+  `assets/scripts` and moves `Game.csproj` up to the project folder. Check relative paths to libraries in that
+  file. Until you move them, those scripts stay out of the game and block export.
+  See [Your first C# script](first-csharp-script.md#moving-an-older-project).
+- **C# files in `assets`.** Every C# file in the `assets` folder is now part of your game. Move out any that
+  you only stored there. `Game.csproj` can no longer refer to another C# project. Put that project's scripts
+  into `assets`, or refer to its DLL.
+- **A longer first start.** Conjure imports your `.gltf` and `.glb` models and your fonts again, and rebuilds
+  your C# scripts. To compile the scripts yourself, choose **Assets** > **Compile scripts**.
+- **UI names.** If you get `UI_CONTRACT_NAME_TAKEN`, check the document's `contract.name`. A contract
+  can no longer take `Conjure`, `System`, or the name of a public, non-generic Conjure type such as
+  `Log`, `Time`, `Camera`, or `Timer`. Change it to a name such as `GameTimer`, run `ui.generate` again,
+  and use the new name in your scripts. See [Generated UI code](generated-ui-code.md#name-problems).
+- **Startup scene.** If this setting is empty, the first scene you save under the project's assets folder
+  becomes the scene the game starts in. To choose another, change **Startup scene** in
+  [Project settings](project-settings.md).
+
+### Scripts and Input
+
+- **`Timer`.** Conjure now has a type of this name. If a script also uses `System.Threading` or
+  `System.Timers`, write the full name there, such as `System.Threading.Timer`.
+- **Presses in `OnFixedUpdate`.** `Input.IsKeyPressed`, `Input.IsKeyReleased`, and the same checks for mouse
+  and gamepad buttons now report each press or release there once. Before, one could be missed or counted twice.
+- **Mouse position and screen size.** While you play in the editor, `Input.MousePosition` and `Screen` now
+  describe the picture in the Game view, not the editor window. Remove any correction your scripts made for that.
+
+### Rotations and Saved Files
+
+A script that sets an unusable rotation, such as four zeroes or a value containing `NaN`, now gets an
+error and leaves the object unchanged. Start a new transform with `TransformData.Identity`.
+Both `default(TransformData)` and `new TransformData()` give you four zeroes for the rotation.
+
+An old scene or prefab with such a rotation still opens. Conjure resets the rotation to no turn. For each
+file, the Console names the first ten affected objects and counts any others. Check which way those objects
+face, turn them if needed, and save the scene or prefab to keep the repair.
+
+A script field that points outside a prefab or to a deleted object now saves an empty reference. An
+old reference that only made sense in the previous session also appears empty when Conjure recognises
+the field. Check the script in the Inspector and assign the object again on each placed copy. Copying
+an object or using Undo in the same scene still keeps its links to other objects.
+
+The first time you save an old file, you may see many changes in version control. For example, a number
+written as `0.10000000149011612` can now read `0.1`. The value in the game is the same. Opening the file
+alone does not rewrite its numbers.
+
+### Models With More Than Eight Materials
+
+- **Copies in the scene** keep the whole mesh and its eight material slots. A surface past the eighth
+  can now share an earlier slot with the same material. Check any material you changed on that slot.
+  A material with no match still uses the last slot.
+- **To see every material**, drag the model from **Assets** into the scene again. The editor makes a prefab
+  beside the model and places a copy of it, with the extra materials on children. For example, a mesh with
+  20 different materials gets two children, for the next eight and the last four. Repeat your changes on the
+  new copy, then delete the old one. If a prefab of your own already has the model's name, rename that first.
+  See [Models and their prefabs](editor-tour.md#models-and-their-prefabs).
+- **A mesh that needs more than 32 groups of eight slots** stays whole, and the Console names the first part
+  that draws with a different material. Split the mesh in your modelling tool.
+
+### Collisions and Sound
+
+- **Child colliders.** A solid collider on a child without its own body or character controller now
+  joins the nearest active parent rigid body. A cart and its wheels can move as one. The parent's layer and
+  surface apply. Move collision callbacks to a script on the parent. For a raycast, `RaycastHit.Entity`
+  gives you the body and `RaycastHit.Part` tells you which object you hit. Give a child its own rigid
+  body to keep it separate.
+- **Exceptions.** A child trigger stays separate and ignores the body it travels with. Solid children
+  stay separate if the parent's own colliders are all triggers. A dynamic body leaves out a child's
+  mesh collider. Use simple shapes such as boxes instead.
+- **Objects switched off.** A wall that is off no longer blocks the way. Its children also stop colliding,
+  and their audio sources stop. To hide a wall and keep it solid, switch off its renderer alone.
+- **A silent game.** If every listener in a scene is off, even music falls silent. Enable a listener and
+  its object and parents. A scene with no listeners still plays sound. Old scenes keep the listener's
+  **Active** choice as its component switch. In scripts, replace `AudioListenerData.Active` with
+  `entity.IsComponentEnabled<AudioListenerData>()` to read it or
+  `entity.SetComponentEnabled<AudioListenerData>(true)` to turn it on.
+- **Moving sounds.** If you set **Doppler factor** above zero, a passing sound now changes pitch.
+  To keep the old sound, set it to zero in **Project Settings** and reopen the project.
+
+### The Camera Picture
+
+- **Far plane** on a perspective camera now measures distance from the camera. An object near the edge of the
+  picture can disappear sooner than before. Raise **Far plane** to see it again. Turning in place no longer
+  changes the distance limit. Orthographic cameras keep their flat limit.
+- **Several cameras.** An exported game now shows the same camera as the Game view: among the cameras with
+  **Is main** on, the one with the highest **Priority**. Before, a camera with a lower number could cover it.
+- **Exposure compensation** now brightens the picture above zero and darkens it below zero. To keep the
+  previous brightness, reverse the sign of a non-zero value, for example from `2` to `-2`.
+- **Automatic exposure** now measures only what the camera draws, so empty space around a scene without a sky
+  no longer brightens the picture. **Min EV100** used to act 3 higher than its number. If you set it, add 3 to
+  keep the look of dark scenes.
+- **Overlapping sprites** with the same **Layer** and **Order** now keep one fixed order, which can differ from
+  what you saw before. Give the one in front a higher **Order**.
+
+### Exporting An Existing Game
+
+- If an export stops at a font, check its licence type and supply the licence text it asks for.
+  [Fonts](fonts.md) explains what each type lets you include.
+- **Automated exports into the same folder.** The editor's `--export` option and `project.export` now refuse
+  a folder that already holds an exported game. To replace it, add `--overwrite` on the command line or pass
+  `"overwrite": true` to `project.export`.
+- **A startup check.** Both also run the copied game for 60 frames without a window. If startup fails, the
+  previous export stays in place. Check the error and fix the game before shipping it. For a copy you cannot
+  run on that computer, use `--no-check-startup` or pass `"checkStartup": false`.
+- **The program's name.** The exported program now takes the game's name instead of `conjure_runtime`, for
+  example `MyGame.exe` on Windows or `MyGame` on Linux. Update any shortcuts or launch scripts. The game's log
+  is no longer beside the game but in the player's account.
+  [Exporting](exporting.md#what-the-folder-holds) lists the folders.
+
+### Plugins and Tools
+
+- **Native plugins** need rebuilding against this version. Ask the publisher for a matching build if
+  you did not write the plugin. A plugin that adds an engine subsystem is refused. If your game requires
+  it, the project cannot start until the plugin changes. Use components and systems instead.
+- If you maintain a plugin, check the results of JSON edits and log level changes. An ignored result can
+  stop a build that treats warnings as errors. A monitor's work area now has a separate position and size.
+  On Windows, the position is negative for screens to the left of or above the main one. If your own program
+  loads modules, its frame check now receives a pointer that you supply, and searching a folder returns both
+  the number of modules added and the rejected ones.
+  See [Creating a Module](../handbook/extensions/creating-a-module.md).
+- On **Windows**, Conjure looks for a tool named without a path beside the running program and in
+  folders with absolute paths on `PATH`. For a tool in the working folder, give its path, for example
+  `./tool.exe`.
+
+## Coming in a Later Update
+
+### Project Files Ending In .cnjr
+
+When you open an older project, the editor will ask before renaming `project.json` to a file such as
+`MyGame.cnjr`. The contents stay the same, but older editors cannot open the project after that. Cancelling
+leaves the file alone, and the project stays closed. Keep the file beside `assets`. If a folder has more than
+one `.cnjr` file, choose the one to open.
+
+An export from the command line cannot ask, so open the project in the editor once before you run it. Update any
+tools that refer to `project.json` by name. Leave the `project.json` in an exported game as it is.
+<!-- doc-content:body:end -->

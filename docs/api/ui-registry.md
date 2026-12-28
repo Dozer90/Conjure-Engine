@@ -47,7 +47,7 @@ values: a score your script writes to `Hud` does not change `SecondHud`.
 
 ## Telling the project which registry to use
 
-`project.json` names the registry in its `ui` section, beside the font that labels use when they name none:
+The project file names the registry in its `ui` section, beside the font that labels use when they name none:
 
 ```json
 "ui": {

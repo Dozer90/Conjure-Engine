@@ -81,12 +81,12 @@ Types, fields, and state are described in the reference sections below.
 <!-- doc-content:body:start -->
 ## Why deferred changes exist
 
-A view hands you references into chunk columns. If a callback could destroy an entity or add a component, rows
-would move under every other reference in flight, and a system on another thread would read freed memory. So the
-world is **locked** during iteration and during system stages: structural calls (`create_entity`,
-`create_entities`, `destroy_entity`, `add`, `remove`, `add_raw`, `remove_raw`, `remove_from_all`, `flush`,
-`clear`, `instantiate` without a buffer, observer registration) fail with `STRUCTURE_LOCKED` and assert in Debug.
-`set`, `get`, `has`, `is_alive` and `mask_of` are not structural and keep working.
+A view hands you references into chunk columns. If a callback could destroy an entity or add a component, rows would
+move under every other reference in flight, and a system on another thread would read freed memory. So the world is
+**locked** during iteration and during system stages: structural calls (`create_entity`, `create_entities`,
+`destroy_entity`, `add`, `remove`, `add_raw`, `remove_raw`, `set_component_enabled`, `remove_from_all`, `flush`,
+`clear`, `instantiate` without a buffer, observer registration) fail with `STRUCTURE_LOCKED` and assert in Debug. `set`,
+`get`, `has`, `is_alive` and `mask_of` are not structural and keep working.
 
 A `command_buffer` records the change now and the world applies it later, in one pass, when nobody is iterating.
 
@@ -104,6 +104,7 @@ belongs to one thread at a time, but different threads may each own a buffer on 
 | `set<T>(id, value)` | replacing the value of a `T` the entity has at flush |
 | `remove<T>(id)` | removing `T`; cancels a pending `add<T>` in this buffer |
 | `add_raw(id, componentId, bytes = {})`, `set_raw(...)`, `remove_raw(id, componentId)` | the same by id; with empty bytes, `add_raw` records no value: a component the entity already holds at flush keeps its value (pass the default bytes to reset it) |
+| `set_component_enabled(id, componentId, enabled)` | switching a component off or on; the last switch in the buffer wins, and it has no effect when the entity does not hold the component once the buffer has been applied |
 | `instantiate(archive)` | one copy of an `entity_archive`; the root id is returned now (and stays dead for good if the copy never applies) |
 | `append(std::move(other))` | every command of `other`, in order, behind this buffer's |
 | `empty()`, `command_count()`, `reserved_count()`, `clear()`, `target()` | inspection and reset |
@@ -114,12 +115,12 @@ see it once the flush runs. Each buffer reserves ids in blocks of `RESERVE_BLOCK
 threads costs one lock per 64 entities.
 
 > [!WARNING]
-> A buffer destroyed with commands still in it logs a `WARN`, destroys the payloads and applies nothing. Flush
-> it, or `clear()` it on purpose. Typed `add`/`set`/`remove` of a type the registry does not know assert and
-> record nothing. The ids of an `instantiate` that never applies (cleared, destroyed, or skipped by a failed
-> flush) are released with a bumped generation, so the root you were handed never names a later entity; clear or
-> destroy such a buffer on the world's owner thread. Off it, the buffer asserts and keeps those ids reserved for
-> good instead of touching the world's record table.
+> A buffer destroyed with commands still in it logs a `WARN`, destroys the payloads and applies nothing. Flush it, or
+> `clear()` it on purpose. Typed `add`/`set`/`remove` of a type the registry does not know, and a switch of a type that
+> is not `SWITCHABLE`, assert and record nothing. The ids of an `instantiate` that never applies (cleared, destroyed, or
+> skipped by a failed flush) are released with a bumped generation, so the root you were handed never names a later
+> entity; clear or destroy such a buffer on the world's owner thread. Off it, the buffer asserts and keeps those ids
+> reserved for good instead of touching the world's record table.
 
 ## Applying: `world::flush`
 
@@ -211,7 +212,9 @@ costs one bit test, so observers on rare components do not slow down every other
 
 > [!NOTE]
 > Observers fire for the **difference** between the old and the new component set. A `set` fires nothing; a
-> flush that adds and removes the same component fires nothing; `world::clear()` fires `REMOVED` and destroyed
+> flush that adds and removes the same component fires nothing; switching a component off fires `REMOVED` while its
+> value can still be read, switching it on fires `ADDED`, and adding, removing, or destroying one that is off fires
+> nothing for it; `world::clear()` fires `REMOVED` and destroyed
 > observers for every entity; the world's destructor fires nothing.
 
 ## The iteration lock and the owner thread
@@ -262,6 +265,7 @@ runs. Call it while no structural change is in flight.
 | `entity create_entity()` / `void destroy_entity(entity)` | lifecycle commands |
 | `void add<T>(entity, T = {})` / `set<T>(entity, T)` / `remove<T>(entity)` | typed component commands |
 | `void add_raw(entity, component_id, span<const byte> = {})` / `set_raw(entity, id, bytes)` / `remove_raw(entity, id)` | untyped commands |
+| `void set_component_enabled(entity, component_id, bool)` | deferred switch of a `SWITCHABLE` component |
 | `result<entity> instantiate(shared_ptr<const entity_archive>)` | deferred archive copy |
 | `void append(command_buffer &&)` / `bool empty()` / `u32 command_count()` / `u32 reserved_count()` / `void clear()` / `world &target()` | buffer management |
 | `flush_report world::flush(command_buffer &)`; `struct flush_report { u32 applied; u32 skipped; }` | applying |

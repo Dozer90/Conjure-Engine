@@ -12,9 +12,14 @@ the engine itself.
 ## What is here
 
 - **Start here**, and **Getting Conjure**: downloading and installing the editor.
+- [What Changes for Existing Projects](what-changes-for-existing-projects.md) explains what to check after an update.
 - **The editor tour**: the panels, the viewport and the toolbar, and what each is for.
 - **Your first C# script**: from an empty project to something moving on screen.
 - [Sprite Sheets And Clips](sprite-sheets.md) shows how to name poses and play a clip from C#.
+- [Characters, Moving Platforms, and Crates](characters-moving-platforms-and-crates.md) takes a rider across
+  a gap to push a crate onto a pressure plate.
+- [Driving the Editor from an Agent](driving-the-editor-from-an-agent.md) shows how to play a scene, send
+  input, and check what happened without opening a window.
 - **Make it yours**: themes, layouts and the settings you can change.
 - [Particle Emitter](particle-emitter.md) covers trails, sprays, and bursts triggered from C#.
 - **Game UI** covers documents, elements, fonts, the UI registry, generated C# code, screen and button scripts,
@@ -24,8 +29,8 @@ the engine itself.
 
 ## What is coming
 
-More pages are being written, with a screenshot of the editor wherever one helps: building worlds, driving the
-editor from scripts and AI agents, and tutorials built around the demo games.
+More pages are being written on building worlds and making the demo games, with a screenshot of the editor
+wherever one helps.
 
 The [C# API reference](csharp/index.md), at the end of this set, is already here: every type your scripts can use,
 with what each of its members does.

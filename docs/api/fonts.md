@@ -344,7 +344,7 @@ A licence or NOTICE file that cannot be read is a warning at the import. One tha
 
 A `DYNAMIC` font draws each character at the size it is shown and keeps the picture in a pool of pages that all such
 fonts share. Baked fonts have pages of their own and need no settings here. Two settings in the `ui.text` section of
-`project.json` size that work:
+the project file set the size of the pool and how fast it fills.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -385,14 +385,14 @@ empty too, the label's text has no font:
 - **While you play in the editor**, the text draws as boxes, and the Console shows one error, under the category `ui`:
 
   ```text
-  a label with no font of its own finds no default font, so its text draws as boxes: set ui.default_font in project.json, or give the label a font
+  a label with no font of its own finds no default font, so its text draws as boxes: set ui.default_font in the project file, or give the label a font
   ```
 
 - **When you export**, the export stops with `UI_NO_FONT` and writes no pack. The message names every label without a
   font, by its node's name and its document, or by the node's number when it has no name:
 
   ```text
-  UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set a font on the node, or name a font document in project.json ui.default_font
+  UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set a font on the node, or name a font document in MyGame.cnjr ui.default_font
   ```
 
 The two fixes are the ones the message gives: give each named label a `font`, or set `ui.default_font` to a font
@@ -417,7 +417,7 @@ The Console then says why the default font and the engine font are in the pack, 
 as this one, where `<size>` is the cooked font's size:
 
 ```text
-export: 'engine://fonts/inter/inter.font.json' (<size> bytes cooked) is in the pack because node 'Score' of 'assets://ui/hud.ui.json' has no font and project.json ui.default_font names it
+export: 'engine://fonts/inter/inter.font.json' (<size> bytes cooked) is in the pack because node 'Score' of 'assets://ui/hud.ui.json' has no font and MyGame.cnjr ui.default_font names it
 ```
 
 [Why something shipped](exporting.md#why-something-shipped) lists the other reasons a line can give.

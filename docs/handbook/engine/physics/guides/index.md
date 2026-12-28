@@ -4,7 +4,7 @@
 <!-- doc-template:guide-index -->
 
 <!-- doc-content:purpose:start -->
-Rigid bodies, colliders, a character controller, layers, collision events and spatial queries, simulated by
+Rigid bodies, colliders, joints, a character controller, layers, collision events, and spatial queries, simulated by
 Jolt Physics behind a small engine-side API. You describe bodies with components on scene entities; the
 `physics_world` creates the Jolt bodies for you, steps them at the fixed rate and writes the results back into
 the entities' transforms. Everything on these pages is in `namespace conjure::physics`; no Jolt type appears in
@@ -14,9 +14,10 @@ any header.
 <!-- doc-content:body:start -->
 ## The mental model in five sentences
 
-1. An entity becomes a body when it carries a `rigid_body` (or a `character_controller`) plus one or more
-   colliders (`box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`). Colliders
-   without a `rigid_body` make a static body.
+1. An entity becomes a body when it carries a `rigid_body` and it or its children carry one or more colliders
+   (`box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`). A
+   `character_controller` needs none: it brings its own capsule. Colliders without a `rigid_body` join the body of a
+   parent that has one, and make a static body otherwise.
 2. The world is stepped four times per fixed step: `push_transforms` (create, rebuild and re-pose bodies from the
    components, apply queued commands), `step` (Jolt), `pull_transforms` (write poses and velocities back into
    `local_transform` and the components) and `collect_contact_events`. The engine's four systems do this for
@@ -29,25 +30,25 @@ any header.
 5. Queries (`raycast`, `overlap_sphere`, `overlap_box`, `shape_cast`) are entity-keyed, layer-filtered and
    allocation-free: you pass the span to fill.
 
-Layers are 32 named groups from `project.json` (`physics_layer_table`); a `query_filter` and every body
+Layers are up to 32 named groups from the project file (`physics_layer_table`); a `query_filter` and every body
 reference them by index or mask.
 
 ## Where to go next
 
 | Page | Read it when you want to... |
 |---|---|
-| [Bodies, colliders and characters](bodies-and-colliders.md) | give an entity a body and shapes, choose motion types and flags, author materials, set up layers, use the character controller, use collision mesh assets |
+| [Bodies, colliders and characters](bodies-and-colliders.md) | give an entity a body and shapes, choose motion types and flags, build a body from several objects, connect bodies with joints, carry loads on a moving platform, author materials, set up layers, use the character controller, use collision mesh assets |
 | [The physics world and queries](physics-world-and-queries.md) | create and step the world, apply forces and impulses, teleport and move kinematics, read contact events, cast rays and shapes, tune `physics_settings`, draw debug shapes |
 
 ## Headers
 
 | Header | What it holds |
 |---|---|
-| `conjure/physics/components.h` | `rigid_body`, `motion_type`, `rigid_body_flags`, `box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`, `physics_material` |
-| `conjure/physics/character_controller.h` | `character_controller`, `ground_state`, `character_flags` |
+| `conjure/physics/components.h` | `rigid_body`, `motion_type`, `rigid_body_flags`, `box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`, `physics_material`, `joint` (`joint_kind`, `joint_drive`, `joint_body`), `moving_platform` |
+| `conjure/physics/character_controller.h` | `character_controller`, `ground_state`, `character_flags`, `platform_leave` |
 | `conjure/physics/physics_layers.h` | `physics_layer_mask`, `physics_layer_table`, `MAX_PHYSICS_LAYERS` |
 | `conjure/physics/physics_settings.h` | `physics_settings` (`validate()`, `from_json()`) |
-| `conjure/physics/physics_world.h` | `physics_world`, `physics_stats` |
+| `conjure/physics/physics_world.h` | `physics_world`, `physics_stats`, `joint_placement`, `switched_off_part` |
 | `conjure/physics/queries.h` | `query_filter`, `raycast_hit`, `shape_cast_hit`, the shape descriptions |
 | `conjure/physics/contact_events.h` | `contact_event`, `contact_kind` |
 | `conjure/physics/collision_mesh_asset.h` | `collision_mesh_asset` (`conjure.physics.collision_mesh`) |
@@ -95,7 +96,9 @@ core::result<void> drop_a_crate(ecs::world &world, core::jobs::job_system &jobs,
 |---|---|
 | Fixed step | the physics tick; the engine runs the four physics systems once per fixed step in the `PHYSICS_STEP` and `FIXED_END` phases |
 | Motion type | `STATIC` (never moves), `KINEMATIC` (moved by you, pushes others), `DYNAMIC` (simulated) |
-| Layer | one of 32 named groups; the `physics_layer_table` says which pairs collide |
+| Joint | a `joint`: leaves two bodies, or a body and the world, only some of their movement (a hinge, a slider, a rope) |
+| Moving platform | a body with `moving_platform`: what stands on it starts, turns, and stops with it |
+| Layer | one of up to 32 named groups; the `physics_layer_table` says which pairs collide |
 | Trigger | a collider with `isTrigger`: reports `TRIGGER_ENTER` / `TRIGGER_EXIT` and never pushes |
 | Interpolation | `scene::interpolated_transform` holds the last two fixed-step poses so rendering can blend between them; physics adds and writes it |
 

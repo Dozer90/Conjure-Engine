@@ -40,8 +40,11 @@ editor scans it, the database writes `robot.gltf.meta` next to it: a small JSON 
 they are what keeps references stable. Delete one and the asset gets a new identity, which breaks every scene
 that referenced it.
 
-A source can produce several assets. A glTF yields a model plus meshes, materials and textures; each
-**sub-asset** gets its own uuid, recorded in the owner's `.meta` under a stable sub path such as `mesh/Body`.
+A source can produce several assets. A glTF yields a model plus meshes, materials, and textures, and collision meshes
+when its Collision setting asks for them. Each **sub-asset** gets its own uuid, recorded in the owner's `.meta` under a
+stable sub path such as `mesh/0`.
+
+A folder is no asset: it has no uuid and no `.meta`, so an empty one is not known to the database.
 
 ### Identity: uuids and asset paths
 
@@ -50,7 +53,7 @@ its uuid, so nothing that referenced it breaks. Paths exist for people and tools
 
 ```
 assets://models/robot.gltf               the primary asset of a source in the project's assets directory
-assets://models/robot.gltf#mesh/Body     a sub-asset of it
+assets://models/robot.gltf#mesh/0        a sub-asset of it
 engine://fonts/inter/inter.font.json     engine content: the engine font
 ```
 
@@ -79,18 +82,18 @@ for the moments where a hitch is acceptable.
 
 ### Hot reload
 
-In the editor a `file_watcher` polls the mounted directories. When a source, its `.meta` or a side file changes,
-the `hot_reload_controller` re-imports it and reloads the asset through the normal pipeline; types flagged
-`RELOAD_WITH_DEPENDENCIES` (materials) are reloaded after the assets they depend on. Everything else notices a
-change by comparing `ref.version()`.
+In the editor a `file_watcher` polls the mounted directories. When a source, its `.meta` or a side file changes, the
+`hot_reload_controller` re-imports it and reloads the asset through the normal pipeline; types flagged
+`RELOAD_WITH_DEPENDENCIES` (materials, models, and fonts) are reloaded after the assets they depend on. Everything else
+notices a change by comparing `ref.version()`.
 
 ### Packs
 
-Exporting cooks the closure of your scenes into one `content.cpak` plus a `manifest.json`. Fonts and UI documents
-ship only when that closure reaches them, and each asset type can credit, refuse or ask for a runtime component
-for what it ships ([Cooking, caches and packs](cooking-and-packs.md#the-cooker)). The runtime opens the pack with
-`pack_reader` and loads from it through exactly the same manager and loaders as the editor. Two exports of
-identical content are byte-identical.
+Exporting cooks the closure of your scenes into one `content.cpak` plus a `manifest.json`. Fonts, UI documents, and the
+engine's starting shapes and skies ship only when that closure reaches them, and each asset type can credit, refuse or
+ask for a runtime component for what it ships ([Cooking, caches and packs](cooking-and-packs.md#the-cooker)). The
+runtime opens the pack with `pack_reader` and loads from it through exactly the same manager and loaders as the editor.
+Two exports of identical content are byte-identical.
 
 ## Quick example
 
@@ -119,9 +122,9 @@ core::result<void> run(core::vfs::file_system &files, core::jobs::job_system &jo
     asset_manager manager(std::move(desc));
     CONJURE_TRY(register_binary_asset_type(manager.types()));
 
-    const std::optional<asset_id> id = manager.find("assets://data/loot.bin");
+    const std::optional<asset_id> id = manager.find("assets://data/loot.bytes");
     if (!id.has_value()) {
-        return make_asset_error(asset_error_code::NOT_FOUND, "loot table missing from the pack");
+        return core::make_error(assets_error::NOT_FOUND, "loot table missing from the pack");
     }
     const asset_ref<binary_asset> table = manager.bind<binary_asset>(*id);   // store this in a component
     asset_handle keepResident = manager.load(*id);                           // keep this while in use
@@ -155,7 +158,7 @@ core::result<void> run(core::vfs::file_system &files, core::jobs::job_system &jo
 Errors from this module are `core::error` values in the `"assets"` category (`conjure/assets/assets_error.h`):
 `NOT_FOUND`, `NO_IMPORTER`, `META_INVALID`, `CACHE_MISS`, `CACHE_CORRUPT`, `LOAD_FAILED`, `FINALISE_FAILED`,
 `TYPE_MISMATCH`, `CYCLIC_DEPENDENCY`, `PACK_CORRUPT`, `SHUTTING_DOWN`, `TIMEOUT` and a few more. Test them with
-`error.is(asset_error_code::CACHE_MISS)`; see C++ guide: [Errors and results](../../core/guides/errors-and-results.md).
+`error.is(assets_error::CACHE_MISS)`; see C++ guide: [Errors and results](../../core/guides/errors-and-results.md).
 
 ## See also
 

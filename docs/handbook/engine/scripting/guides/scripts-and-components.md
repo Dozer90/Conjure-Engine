@@ -54,6 +54,7 @@ core::result<void> give_player_script(scripting::script_runtime &runtime, ecs::e
 | List an entity's scripts | `runtime.scripts_of(entity)`, `runtime.entry(id)` |
 | Read a script's fields (inspector) | `runtime.collect_entry_fields(id)` |
 | Write one field | `runtime.set_field(id, fieldHash, value)` |
+| Switch one script on or off | `runtime.set_entry_enabled(entity, index, enabled)` |
 | Save / load all scripts of an entity as JSON | `runtime.serialize_entity_scripts(entity)` / `deserialize_entity_scripts(entity, value)` |
 | Start and stop play | `runtime.set_mode(script_mode::PLAY)` / `set_mode(script_mode::EDIT)` |
 | Run the phases by hand (tools, tests) | `runtime.run_phase(script_phase::UPDATE, deltaTime)`; `flush_pending()` |
@@ -77,11 +78,13 @@ Types, fields, and state are described in the reference sections below.
 `script_component {u32 setHandle}` is 4 bytes and points into the runtime's `script_store`. A `script_set` is the
 entity plus up to `MAX_SCRIPTS_PER_ENTITY` (8) `script_entry {classHash, managedSlot, fields, flags}` values;
 `script_entry_id {setHandle, entryIndex}` names one. The component registers with hooks that deep-copy the set
-on copy, free it on destruction and write / read the set as `{"scripts":[{"class","hash","fields"}]}` JSON, so
+on copy, free it on destruction and write / read the set as `{"scripts":[{"class","hash","fields"}]}` JSON (a
+switched-off script also has `"enabled": false`, a missing one is on), so
 every ECS path (archives, prefabs, scene files, snapshots, `duplicate_subtree`) carries scripts without
 aliasing a store entry. `script_entry_flags`: `STARTED` (`OnStart` ran), `FAULTED` (a callback was disabled
 after three consecutive faults, or every callback because `OnCreate` threw; logged as a WARN either way),
-`CLASS_MISSING` (no class for the hash in the active registry; the JSON is preserved).
+`CLASS_MISSING` (no class for the hash in the active registry; the JSON is preserved), `CREATED` (`OnCreate` returned,
+so a reload runs `OnReload`), `INACTIVE` (the instance sleeps), and `SWITCHED_OFF` (the script's own saved switch).
 
 A scene or prefab that loads on a worker does not touch that store. Its sets go into a separate table of immutable sets,
 which the parsed archive owns until it is destroyed, and spawning copies one into a new set of the store on the main
@@ -104,6 +107,12 @@ are authoritative and the JSON is a snapshot refreshed on demand. `set_mode(PLAY
 attached world in one batch (`OnCreate` for each), `set_mode(EDIT)` destroys them with `OnDestroy` and clears
 `STARTED` and `FAULTED`, so the next play runs `OnStart` again.
 
+A script runs while its own switch is on and its entity is active. `set_entry_enabled(entity, index, enabled)` sets the
+saved switch, and C#'s `Enabled` sets it through `set_slot_enabled(slot, enabled)`, also inside `OnCreate`. The switch
+reads back at once. `OnEnable` or `OnDisable` runs at the next activity point, as after a change of the entity:
+the end of the phase that made it, else the next flush, phase start, or collision dispatch. An instance made switched
+off gets no `OnEnable` until it is on, and its `OnStart` waits for that too.
+
 Unloading a scene destroys the scripts on the outgoing subtrees.
 The engine calls `destroy_entities(entities, true)` for the
 unloading entities just before the scene goes: an active instance gets `OnDisable`, then every one gets `OnDestroy`
@@ -111,8 +120,26 @@ with its entity still alive, and the scripts of every other entity keep running 
 leaves nothing alive does it call `destroy_all(true)` instead.
 A [kept root](../../scene/guides/scene-files-and-prefabs.md#keep-a-root-across-loads)
 and its children keep their instances across replacement. Clearing a keep mark in `OnDestroy`
-affects the next transition. Release script-loaded assets explicitly when the survivor finishes
-using them.
+affects the next transition. The engine retains assets referenced by fields through the outgoing callbacks.
+A script remains responsible for balancing any explicit load with a release.
+
+### Script Asset Fields
+
+Before creating instances, `script_asset_holds::prepare` collects the asset IDs in their fields and lists. It
+submits each level of nested prefabs together, visits a given asset once per pass, and shares a deadline across
+the initial batches. A slow load can still be pending at `OnCreate`. A scene ID never requests a level or its
+dependencies through this walk. The export follows scene IDs independently.
+
+While scripts run, changes to fields and lists request assets asynchronously. The scripting subsystem updates
+its holds at the beginning and end of a frame. In particular, it sees changes reported by managed EndFrame,
+including edits inside a list. To defer a large asset, leave the field empty and assign it when needed.
+Avoid putting it in an initial list or a prefab reached from another field.
+
+During a replacement, the subsystem retains the holds through the last `OnDestroy`, even for objects spawned
+outside the scene roots. It refreshes surviving references before collecting unused assets. An assignment
+to a kept object's field during a callback can therefore change which assets stay resident.
+
+### Script Phases
 
 `run_phase(phase, deltaTime)` writes the frame block, makes one managed call for the phase
 (`FIXED_UPDATE`, `UPDATE` or `LATE_UPDATE`), force-closes any query scope a script left open (WARN), flushes the
@@ -133,7 +160,10 @@ world directly:
 | `scripting.collision_dispatch`, then `scripting.fixed_update` | `FIXED_UPDATE` | the previous step's contacts, then `OnFixedUpdate` |
 | `scripting.ui_dispatch`, then `scripting.update` | `UPDATE` | the game UI's events, then `OnUpdate` |
 | `scripting.late_update` | `LATE_UPDATE` | `OnLateUpdate` |
-| `scripting.frame_end` | `FRAME_END` | a flush |
+| `scripting.frame_end` | `FRAME_END` | a flush, then `flush_saved_data(false)` |
+
+`flush_saved_data(force)` lets the C# `Save` write the settings a script changed: at most once a second from the frame
+end, and at once when forced, which the engine does after a scene loaded, before one unloads, and when Play ends.
 
 None of them runs while the engine is `PAUSED`, so the game UI's events stay queued in their source until play
 resumes. The runtime and the controller must outlive the scheduler; a second call on one scheduler returns
@@ -314,6 +344,8 @@ buffer the bindings route structural requests into while the world is locked. A 
 | `void set_ui_event_source(ui_event_source *)`, `void dispatch_ui_events()`; `ui_event_source::take_ui_events()`, `ui_events_dispatched(span<const conjure_ui_event_record>, i32 result)`; `ui_event_batch {records, payload}` | game UI events |
 | `void set_time_scale_source(function<f32()>)` | the pending time scale |
 | `script_entry_id add_script(entity, u64 classHash, const json::value &fields, span<const string> entityFields = {})`, the same with `string_view className`, `void remove_script(entity, script_entry_id)` | scripts |
+| `result<void> set_entry_enabled(entity, u32 index, bool enabled)`, `result<void> set_slot_enabled(i32 slot, bool enabled)`, `bool is_slot_enabled(i32 slot) const`, `bool set_component_enabled(entity, component_id, bool enabled)` | a script's own switch, a component's switch |
+| `void flush_saved_data(bool force)`, `void request_play_stop()`, `bool play_stop_requested() const` | writing the game's settings; the end of Play a script asked for |
 | `void set_entity_name(entity, string_view)`, `string_view entity_name(entity) const`, `entity find_entity_by_name(string_view) const`, `void set_entity_name_source(entity_name_source *)` | names |
 | `result<void> set_field(script_entry_id, u64 fieldHash, const json::value &)`, `result<json::document> collect_entry_fields(script_entry_id)` | fields |
 | `result<json::document> serialize_entity_scripts(entity)`, `result<void> deserialize_entity_scripts(entity, const json::value &)`, `void remap_entity_fields(entity, const function<entity(entity)> &)` | JSON |

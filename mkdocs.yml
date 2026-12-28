@@ -77,6 +77,7 @@ nav:
       - api/index.md
       - api/start-here.md
       - api/getting-conjure.md
+      - api/what-changes-for-existing-projects.md
       - api/editor-tour.md
       - api/first-csharp-script.md
       - api/sprite-sheets.md

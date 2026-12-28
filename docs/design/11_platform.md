@@ -36,7 +36,7 @@ test harness's `input_script` - consumes these three types and nothing else.
 | P14 | Naming: struct fields camelCase (R31), class members `mCamelCase`, flags `enum class <x>_flags : uN { NONE = 0, ... }` + `CONJURE_ENUM_FLAGS`, no enumerator named after a Windows macro (`key::DEL`, not `DELETE`; R56 - the C# `Key.Delete` name is unaffected). The ABI enums of `15_bindings.md` 2.4 (`conjure_button_action`, `conjure_cursor_mode`) carry exactly these enumerator values. Public classes with out-of-line members and `create_window` carry `CONJURE_API` (`07_modules.md` D1). | CONVENTIONS 1 and 3; GLFW is linked exactly once into `conjure_shared`. |
 | P15 | Window icons (added 2026-11-13): `set_icon(std::span<const core::image>)` takes up to 16 RGBA8 images of at most 256 x 256, checked by `validate_window_icon` on both backends before anything else (`INVALID_ARGUMENT`, icon unchanged); an empty span restores the default icon. Cocoa and Wayland windows have no icon of their own, so glfw answers `FEATURE_UNAVAILABLE` there without calling GLFW and without a log line; the null backend keeps copies (`icons()`). | The editor sets its icon at every start: an expected platform limit must not print an error, and one validation keeps the two backends' contracts identical. 256 px is the largest icon Windows draws and keeps a full set inside one X11 property. |
 | P16 | Per-user folders (added 2026-11-16 for the editor's user settings, 04_editor.md 3.15): `user_config_directory() -> result<std::filesystem::path>` in `user_directories.h` names `%APPDATA%/Conjure` on Windows (`%USERPROFILE%/AppData/Roaming/Conjure` when `APPDATA` is unset or relative), `$XDG_CONFIG_HOME/conjure` on Linux (`~/.config/conjure` when the variable is unset, empty or relative: the XDG Base Directory specification makes a relative value invalid) and `~/Library/Application Support/Conjure` on macOS, where `~` is `$HOME` or, when that is unset or relative, the user database's entry (`getpwuid_r`). The path is absolute and lexically normal and nothing is created; `core::error_code::NOT_FOUND` when no home is found. Windows reads the environment through the wide API and ignores a value that is not well-formed UTF-16. The OS calls sit in `user_directories_windows.cpp` / `user_directories_posix.cpp` (CMake picks one; macOS differs inside the POSIX file); the rule is a private pure resolver taking the values as arguments that judges "absolute" by the target system, not the host. Main thread only (P8). | Per-user preferences must never live in a project (04_editor.md D12), and the rule of every system must be testable on every host, where tests may not read the environment. A generic error code instead of a `platform_error` enumerator keeps that enumeration's numbering and name table unchanged. |
-| P17 | Action maps (added 2026-12-08, owner): gameplay input action maps, when they are built (roadmap Step 2a), extend the game UI module's `ui.input` action map in `project.json`, sharing its dead zone, repeat and rebinding. There is one action-map system. The platform layer still applies no dead zone (P11). | Players get one rebinding story and authors one map format; two systems would have to be merged later. |
+| P17 | Action maps (added 2026-12-08, owner): gameplay input action maps, when they are built (roadmap Step 2a), extend the game UI module's `ui.input` action map in the project file, sharing its dead zone, repeat and rebinding. There is one action-map system. The platform layer still applies no dead zone (P11). | Players get one rebinding story and authors one map format; two systems would have to be merged later. |
 
 What was rejected: a callback-based event API (hides ordering, allocates closures, forces re-entrancy rules on
 every consumer); per-event heap allocation or `std::function` sinks; SDL (GLFW is a fixed decision); a platform
@@ -87,7 +87,7 @@ namespace conjure::platform {
 
 Each enum header offers `[[nodiscard]] std::string_view to_string(<enum>) noexcept` (enumerator name, `""` for
 unknown values) and `[[nodiscard]] std::optional<<enum>> parse_<enum>(std::string_view) noexcept` (case-insensitive;
-used by the editor protocol's `input.inject` and by `project.json`). `key.h` additionally has
+used by the editor protocol's `input.inject` and by the project file). `key.h` additionally has
 `[[nodiscard]] constexpr bool is_valid_key(u32 code) noexcept` (`0 < code <= LAST`).
 
 ### 2.2 Events (`event.h`)
@@ -386,7 +386,7 @@ classes with out-of-line definitions and on free functions defined in `.cpp`.
 | `window.h` | `window_flags`, `display_server_hint`, `cursor_mode`, `cursor_shape`, `window_desc`, `class window`, `create_window` |
 | `null_backend.h` | `class null_backend final : public window` with the simulation controls of 3.5 |
 | `user_directories.h` | `[[nodiscard]] core::result<std::filesystem::path> user_config_directory()` (P16) |
-| `file_opener.h` | `[[nodiscard]] core::result<void> open_with_default_program(window &, std::string_view path)`, `show_in_file_manager(window &, std::string_view path)`, 4.7 (added 2026-12-26, #422) |
+| `file_opener.h` | `[[nodiscard]] core::result<void> open_with_default_program(window &, std::string_view path)`, `open_folder(window &, std::string_view path)`, `show_in_file_manager(window &, std::string_view path)`, 4.7 (added 2026-12-26, #422) |
 | `file_picker.h` | `file_picker_kind`, `file_picker_filter`, `file_picker_request`, `class file_picker` (`pick`, `available`, `unavailable_reason`), 4.6 (added 2026-12-23, #316) |
 | `platform.h` | umbrella include; `[[nodiscard]] std::string_view backend_version_string(backend_kind) noexcept` (`glfwGetVersionString()` / `"null"`) |
 
@@ -447,6 +447,7 @@ namespace conjure::platform {
 
             [[nodiscard]] virtual math::uvec2 framebuffer_size() const noexcept = 0;   // pixels
             [[nodiscard]] virtual math::uvec2 window_size() const noexcept = 0;        // logical
+            [[nodiscard]] virtual math::uvec2 windowed_size() const noexcept = 0;      // logical; the last outside fullscreen, never 0 x 0
             [[nodiscard]] virtual math::vec2 content_scale() const noexcept = 0;
             [[nodiscard]] virtual bool is_minimised() const noexcept = 0;
             [[nodiscard]] virtual bool is_focused() const noexcept = 0;
@@ -591,17 +592,19 @@ which `editor_layer` fills.
 ### 4.7 `file_opener.h` (added 2026-12-26, #422)
 
 `open_with_default_program(window &, path)` opens a file with the program the person set for its kind;
-`show_in_file_manager(window &, path)` shows it in the file manager. Main thread, absolute UTF-8 paths. They check the
-path first: `INVALID_ARGUMENT` when it is relative, `NOT_FOUND` when no file is there, `FEATURE_UNAVAILABLE` for a window
-of the null backend.
+`show_in_file_manager(window &, path)` shows it in the file manager, and `open_folder(window &, path)` opens a folder
+there. Main thread, absolute UTF-8 paths. They check the path first: `INVALID_ARGUMENT` when it is relative, `NOT_FOUND`
+when no file is there, or no folder for `open_folder`, `FEATURE_UNAVAILABLE` for a window of the null backend.
 
 - **Windows:** `ShellExecuteExW` with the verb `open`. When no program is set, or the one set is gone, it runs
   `openas`, the system's own choice of programs; closing that is no failure. A failure is told in the system's words.
-  The file manager is `SHOpenFolderAndSelectItems`, with the file selected. Both run on a `dedicated_thread` with a
-  single-threaded apartment, while the window's events are served as during a pick.
+  The file manager is `SHOpenFolderAndSelectItems`, with the file selected. `open_folder` gives the shell the folder's
+  own identity (`SHParseDisplayName`) and not its path, because a path `Tools` may start a `Tools.exe` beside it. All
+  run on a `dedicated_thread` with a single-threaded apartment, while the window's events are served as during a pick.
 - **Linux and macOS:** `xdg-open` or `open` through `core::process::start_detached`, never a shell. xdg-open cannot
-  select a file, so it gets the folder. A program that is not installed is `FEATURE_UNAVAILABLE` ("No program could be
-  started for .cs files (xdg-open wasn't found)."). A failure inside xdg-open is not reported.
+  select a file, so it gets the folder. `open_folder` hands over its folder on both. A program that is not installed is
+  `FEATURE_UNAVAILABLE` ("No program could be started for .cs files (xdg-open wasn't found)."). A failure inside
+  xdg-open is not reported.
 
 No program can be given a line this way, so a file opens at its start.
 
@@ -613,7 +616,7 @@ No program can be given a line this way, so a file opens at its start.
 reference count, error callback, last error, joystick dispatch), `glfw/glfw_native.cpp` (the only file including
 `glfw3native.h`, one `#if CONJURE_PLATFORM_*` block per OS, CONVENTIONS 3), `user_directories.cpp` +
 `user_directories_internal.h` (the pure resolver of P16) with `user_directories_windows.cpp` or
-`user_directories_posix.cpp`, `file_opener.cpp` + `file_opener_internal.h` with `file_opener_windows.cpp` or
+`user_directories_posix.cpp`, `file_opener.cpp` + `file_opener_internal.h` with `file_opener_windows.{h,cpp}` or
 `file_opener_posix.cpp`, `file_picker.cpp` + `file_picker_internal.h` (the argument lists, the output and exit-code
 rules and the input filter, tested without a dialog) with `file_picker_windows.cpp` or `file_picker_posix.cpp` (all
 pairs picked by `if(WIN32)`), `README.md`. CMake:
@@ -780,7 +783,7 @@ fixture owns a `memory_guard` and a `log_capture`; no test needs a display unles
 | `test_window.cpp` | `window_desc` defaults; `INVALID_DESC` for zero size and long title; `create_window(NULL_BACKEND)` happy path; `as_null()` non-null; title/size/cursor/clipboard round trips; `set_fullscreen` resizes to the virtual mode and `MONITOR_NOT_FOUND` for index 1; `required_vulkan_instance_extensions` empty; `create_vulkan_surface` -> `VULKAN_UNSUPPORTED`; second window asserts (`CONJURE_CHECK_ASSERTS`) |
 | `test_null_backend.cpp` | 1280x720 under headless size; `pump_events` empty by default; `push_event` delivered exactly once on the next pump and the span invalidated by the following pump; `simulate_resize` -> one `framebuffer_resized_event` with `framebuffer == round(size * scale)`; `simulate_content_scale`; `simulate_focus(false)` -> `focus_event`; `simulate_minimise`; `simulate_close` -> `close_event` and `should_close()`; `simulate_drop_files` paths valid until next pump; pump after the first frame allocation-free |
 | `test_platform.cpp` | umbrella compiles alone; `backend_version_string(NULL_BACKEND) == "null"` |
-| `test_file_opener.cpp` | what is refused before the desktop is asked: a relative path, a missing file, a folder, a window of the null backend; the arguments of xdg-open and open; the message without xdg-open; which Windows errors ask for a program; the error inside an HRESULT |
+| `test_file_opener.cpp` | what is refused before the desktop is asked: a relative path, a missing file, a folder where a file belongs and the reverse, a window of the null backend; on Windows the folder's identity in the request; the arguments of xdg-open and open; the message without xdg-open; which Windows errors ask for a program; the error inside an HRESULT |
 | `test_file_picker.cpp` | a null-backend window has no picker, says why and never opens; the presses, text and scrolls a waiting picker drops and the newest pointer move it keeps, in order; extension patterns; the zenity and kdialog argument lists and the X11 parent; the answer without its final break; the exit-code WARN text; a relative start folder made absolute; a pick that does not exist is logged and no pick |
 | `test_user_directories.cpp` | the rule of each convention through the private resolver with the environment given as values: APPDATA and the USERPROFILE fallback, backslashes and UNC folders, XDG_CONFIG_HOME absolute / relative / unset, the user database's home, macOS ignoring XDG_CONFIG_HOME, user names outside ASCII, lexical normalisation, `NOT_FOUND`; `is_absolute_for` on every host; the host's own answer is absolute, normal and named Conjure / conjure, or `NOT_FOUND` |
 | `test_window_events.cpp` | full frame of 3.1 against a null window: resize delivered and coalesced (two `simulate_resize` -> last size only), focus loss releases held keys through `input::apply`, close requested, drop files |

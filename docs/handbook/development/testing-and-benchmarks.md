@@ -264,7 +264,7 @@ instead use a staged `managed/Game.dll`. The helpers in `conjure/testing/sample_
   with its metadata. Supply `gameAssembly` to copy the DLL and any adjacent `.pdb` and `.deps.json` into
   `managed/`. Supply `pluginDirectory` to populate `modules/sample_plugin/`.
 - `stage_downloaded_asset_project(options)` writes the smallest project one downloaded asset imports in: a
-  `project.json` with the assets root `assets` and the one file, so every record of the startup scan belongs to it.
+  `project.cnjr` with the assets root `assets` and the one file, so every record of the startup scan belongs to it.
   The [downloaded-asset tests](#downloaded-asset-tests) use it.
 
 Both return `NOT_FOUND` naming `python tools/download_test_assets.py` when a downloaded file is missing. On any error
@@ -837,7 +837,7 @@ the goldens in steps of their own, and the nightly runs run the `[dotnet][slow]`
 `tests/assets/projects/ui_hud/` is a small game UI project shaped like an arcade game's HUD. `tests/assets/README.md`
 describes every file and how to change it; in short:
 
-- `project.json` turns scripting on (`managed/Game.dll`), names the registry `assets://ui/hud.uiregistry.json` as
+- `ui_hud.cnjr` turns scripting on (`managed/Game.dll`), names the registry `assets://ui/hud.uiregistry.json` as
   `ui.registry` and the engine's Inter (`engine://fonts/inter/inter.font.json`) as `ui.default_font`.
 - `assets/ui/hud.ui.json` is the screen. Its contract `ScoreHud` has the properties `Score`, `MaxScore` and `Paused`
   and the event `PauseRequested`. It draws an opaque root panel, a translucent backdrop, an icon image, the label
@@ -926,7 +926,7 @@ Both cases export with a stand-in distribution folder that holds the build's own
 - the folder has no `engine/` folder and no `.ttf` file;
 - `conjure_freetype` lies in the folder, and the notices name "The FreeType Project";
 - the export report's first note names the label (`node 'ScoreLabel'`), the engine font's document
-  (`engine://fonts/inter/inter.font.json`) and `project.json ui.default_font`.
+  (`engine://fonts/inter/inter.font.json`) and `ui_hud.cnjr ui.default_font`.
 
 Where the renderer is built, each case boots the exported folder in process at 960 x 540 with the renderer on the
 null device. A cooked game reads its assets from its pack alone, so the label's text can come only from the pack's

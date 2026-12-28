@@ -50,7 +50,7 @@ whole-archives every library registered through `conjure_register_static_library
 | [`renderer`](../engine/renderer.md) | `conjure::renderer` | render graph over rhi, `render_scene` contract, PBR/IBL/shadows/SSAO/HDR, 2D, ImGui backend, glTF import |
 | [`physics`](../engine/physics.md) | `conjure::physics` | Jolt world, body/collider/character components, layers, queries, contact events |
 | [`scripting`](../engine/scripting.md) | `conjure::scripting` |.NET host, native/managed tables, script components, hot reload |
-| [`engine`](../engine/engine.md) | `conjure::engine` | application, frame loop, subsystems, `project.json`, export pipeline, layers |
+| [`engine`](../engine/engine.md) | `conjure::engine` | application, frame loop, subsystems, the project file, export pipeline, layers |
 | [`bindings`](../engine/bindings.md) | `conjure::bindings` | the non-core native table entries, C# facades, `[NativeComponent]` mirrors, call counters |
 | [`editor_core`, `editor_ui`](../editor/editor.md) | `conjure::editor` | commands, undo, protocol, headless runner; the ImGui workspace drawn with the widget kit |
 | [`editor_kit`](../editor/widget-kit.md) | `conjure::editor::kit` | the widget kit: tokens, typography, icons, painter, widgets, containers, popups, and views |

@@ -32,7 +32,7 @@ loop and an export with its module.
 
 | Id | Decision |
 |---|---|
-| G1 | Five demos under `samples/games/`: three 2D (Grid Sweeper: small, one mechanic; Barrage: small, data-oriented C#; Colony: the flagship, C# plus one native plugin module) and two 3D (larger, several systems each). Each is a complete Conjure project that opens and runs in place: `project.json`, scenes, prefabs where the demo uses them, C# scripts (and for Colony one native plugin module), assets, README, and a CTest entry that boots it headless for N frames with `Conjure.Diagnostics.Check` assertions. Each demo's UI is built with the UI module as a worked example of the features in its row of 19's coverage matrix (`19_ui_system.md` section 28, D47). |
+| G1 | Five demos under `samples/games/`: three 2D (Grid Sweeper: small, one mechanic; Barrage: small, data-oriented C#; Colony: the flagship, C# plus one native plugin module) and two 3D (larger, several systems each). Each is a complete Conjure project that opens and runs in place: the project file, scenes, prefabs where the demo uses them, C# scripts (and for Colony one native plugin module), assets, README, and a CTest entry that boots it headless for N frames with `Conjure.Diagnostics.Check` assertions. Each demo's UI is built with the UI module as a worked example of the features in its row of 19's coverage matrix (`19_ui_system.md` section 28, D47). |
 | G2 | Every demo is also a **Create with Conjure tutorial** (`docs/api/tutorials/<demo>.md`): the order in which it was built, the engine features it shows, and links to the API pages used. Grid Sweeper and Barrage are the "first hour" path; Colony and the 3D demos are the "first weekend" path. |
 | G3 | Demos are built through the public surface only: the editor protocol, the C# scripting API, project files and, where a demo's row says so, a native module inside the demo's own project, built with `conjure_add_game_module` (`cmake/ConjureModule.cmake`) against the public headers under `engine/include/conjure` and registered through the module system (`modules::module_registrar`). Demo code, its tests and its benchmark executable live entirely under `samples/games/<demo>` and never include `engine/src`. No file under `engine/`, `managed/Conjure.Managed`, `editor/`, `runtime/` or `tests/` may be added or changed for a demo; a missing capability is an engine bug (fixed as an engine change of its own, with its own tests, section 4.1) or a scoped follow-up, recorded in the demo README together with the way around it. |
 | G4 | Assets: the customer supplies CC0 packs under `samples/assets/` (ignored by git; layout, licences and the demo-to-kit mapping are in `samples/assets/README.md`): the Kenney all-in-one bundle (GLB models, PNG spritesheets with XML atlases, OGG audio) and Poly Haven 4K `.hdr` skies. Demos reference them through stable asset ids and ship with generated placeholders (primitive meshes, flat-colour sprites, synthesised tones) behind the same ids, so a clone without the packs still runs every demo and its tests; the README of each demo lists the slots. The CTest runs use placeholders only, so they never depend on the packs. Pack art never overwrites a tracked placeholder: `samples/tools/use_packs.py <demo>` (wave 6, project tooling, not engine code) copies the demo project to the git-ignored `samples/games_packed/<demo>/` and replaces each slot's source file there, keeping the `.meta` id; tests always run the tracked project. |
@@ -194,7 +194,7 @@ Bullet against player is one circle test per bullet inside the loop that already
 against the boss are at most 36 tests. About 4,200 one-to-many tests per step need no broad phase. With Jolt each
 bullet would be a sensor body: 2,000 body creations and removals per second, `physics.step_10k_active` at 3.9 ms per
 10,000 bodies (about 1.6 ms for 4,096) and trigger callbacks one fixed step late. The project disables physics
-(`project.json`; `headless_engine_options::enablePhysics = false` in tests).
+(the project file; `headless_engine_options::enablePhysics = false` in tests).
 
 #### 2.3.6 Determinism
 
@@ -217,7 +217,7 @@ bullet would be a sensor body: 2,000 body creations and removals per second, `ph
 | All gameplay (input, boss, patterns, bullet integration, collision, spawn and destroy, HUD) | C#: `BarrageDirector : ScriptBehaviour`, static helpers `Patterns`, `BulletSim`, `DirectionTable`, the component structs |
 | Transform propagation, sprite extraction, batching, drawing | existing engine systems, untouched |
 | Native module | none |
-| Project data | `project.json` (physics off, `maxFixedStepsPerFrame` 2), `scenes/barrage.scene.json`, `scenes/soak.scene.json`, `scenes/soak_burst.scene.json`, built by the protocol command file `commands/build_barrage.json` |
+| Project data | the project file (physics off, `maxFixedStepsPerFrame` 2), `scenes/barrage.scene.json`, `scenes/soak.scene.json`, `scenes/soak_burst.scene.json`, built by the protocol command file `commands/build_barrage.json` |
 
 The soak scenes set the director's serialised `Soak` flag: the boss is pinned in phase 3 with no health loss and no
 step cap, and the player takes no hits. `soak_burst` also sets `BurstPeriod = 200` (a `ClearBullets` every 200 steps);
@@ -243,7 +243,7 @@ are confirmed then.
 | managed bytes per frame, main thread | | 0 | 0 |
 
 - `ci` class thresholds are three times the desktop times; allocation gates are the same.
-- The budgets are for one fixed step per frame (the headless case). `project.json` sets `maxFixedStepsPerFrame` to 2
+- The budgets are for one fixed step per frame (the headless case). The project file sets `maxFixedStepsPerFrame` to 2
   (engine default 8, `engine/include/conjure/engine/engine_config.h`) so a hitch in windowed play cannot multiply the
   step cost.
 - Managed rules: no LINQ, lambdas, `foreach` over interfaces, string building or boxing in step code; arrays allocated
@@ -479,7 +479,7 @@ caller's. Switching later is confined to the steer kernels and `apply_intents`. 
 
 ```
 samples/games/colony/
-  project.json            window 1280 x 720 not resizable, fixed step 1/60, maxFixedStepsPerFrame 2, physics off,
+  <name>.cnjr             window 1280 x 720 not resizable, fixed step 1/60, maxFixedStepsPerFrame 2, physics off,
                           modules search path "modules", required ["conjure.samples.colony_sim"], game assembly
   module.json             kind "game", no binary, managed ["managed/Colony.dll"],
                           dependencies [{ "name": "conjure.samples.colony_sim", "version": "^1.0.0" }]

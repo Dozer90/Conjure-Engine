@@ -88,7 +88,7 @@ wave 3  scene       scene = ecs world + hierarchy (parent/children, local/world 
                     collectible ALC hot reload, script_component, serialised script fields, batched update
 wave 4  engine      application + layer stack, engine loop (fixed update / variable update / render),
                     system registration for all modules, component <-> renderer/physics/audio sync,
-                    project (project.json), export/cook pipeline, headless mode
+                    project (.cnjr), export/cook pipeline, headless mode
         bindings    native binding tables for scripting (entities, components, transform, input,
                     physics, audio, prefab spawn, scene load, logging), generated C# counterparts,
                     DOD escape hatch (Span<T> over component arrays)

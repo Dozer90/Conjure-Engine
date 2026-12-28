@@ -13,10 +13,10 @@
 The C# API spans `Conjure.Managed` and `Conjure.Ui`. The native entries are declared by
 `conjure/bindings/native_api_entries.h` and counted by `conjure/bindings/call_counters.h`.
 
-The game template puts `Game.csproj` beside `project.json`. Its `Compile` item takes `assets/**/*.cs`,
+The game template puts `Game.csproj` beside the project's `.cnjr` file. Its `Compile` item takes `assets/**/*.cs`,
 excluding `bin` and `obj` at every depth. The engine substitutes the configured assets folder when writing
-the template. `script.create` defaults to `assets://scripts`. The class's full name identifies it on an entity,
-so you can move its file within the assets without changing the component.
+the template. `script.create` writes into its `location`, `assets://scripts` without one. The class's full name
+identifies it on an entity, so you can move its file within the assets without changing the component.
 
 `ConjureManagedDir` names the directory containing `Conjure.Managed.dll` and `Conjure.Ui.dll`. An editor
 compile writes this setting to `.conjure/scripts/Conjure.props` for the IDE. On a fresh checkout, build the
@@ -39,6 +39,10 @@ Usage and complete examples are described in the reference sections below.
 | Move something | `Transform.Position / Rotation / Scale / Local / World`, `Translate`, `Rotate`, `LookAt` |
 | Parent and children | `Transform.SetParent(parent, keepWorld, index)`, `Transform.Parent`, `GetChildren(span)`, `Entity.Root` |
 | Read or write a native component | `GetComponent<T>()`, `SetComponent(in value)`, `AddComponent`, `RemoveComponent`, `HasComponent`, `TryGetComponent` |
+| Switch a script or a component on or off | `Enabled` of the script, `SetComponentEnabled<T>(enabled)`, `IsComponentEnabled<T>()`, `Enabled` of a facade |
+| Call something later or again and again | `After(seconds, callback)`, `Every(seconds, callback)`, `Timer.Stop()` |
+| Change a mesh, a material, or its colour | `new MeshRenderer(entity).Mesh`, `SetMaterial(slot, material)`, `Colour`, `CastsShadows`, `ReceivesShadows` |
+| Turn a screen position into a ray or a point | `Camera.Main.ScreenPointToRay`, `ScreenToPlane`, `ScreenToWorld2D`, `WorldToScreen` |
 | Apply forces, move a kinematic body | `new Rigidbody(entity).AddForce(force, mode)`, `AddTorque`, `MoveKinematic`, `Teleport`, `LinearVelocity` |
 | Walk a character | `new CharacterController(entity).Move(velocity)`, `IsGrounded`, `Velocity` |
 | Query the world | `Physics.Raycast`, `RaycastAll`, `SphereCast`, `BoxCast`, `CapsuleCast`, `OverlapSphere`, `OverlapBox`, `Physics.Gravity`, `LayerMask` |
@@ -47,6 +51,9 @@ Usage and complete examples are described in the reference sections below.
 | Spawn a prefab, load a scene | `Prefab.Find(path).Instantiate(parent)`, `InstantiateMany`, `Scene.Load(path, additive)`, `Scene.Unload`, `Scene.IsLoaded` |
 | Reference an asset | `AssetRef<T>`: `Load`, `LoadBlocking`, `Release`, `IsLoaded`, `State`, `AssetRef<T>.Find(path)` |
 | Set the anti-aliasing from an options menu | `Rendering.AntiAliasing = new AntiAliasingSettings { ... }`, `Rendering.SupportedMsaaSampleCounts` |
+| Keep data for the next game | `Save.Set(key, value)`, `Save.GetInt(key, fallback)`, `Save.WriteText(name, text)`, `Save.ReadText(name, fallback)` |
+| Roll dice, ease a movement | `Rng.Range`, `Rng.Chance`, `Rng.Pick`; `Ease.InOut`, `Ease.MoveTowards` |
+| End the game, change its window | `Application.Quit()`, `GameWindow.Size`, `GameWindow.Title`, `GameWindow.IsFullscreen` |
 | Report a self-check, read frame statistics | `Diagnostics.Check(name, passed, detail)`, `Diagnostics.Stats`, `Diagnostics.LastError` |
 | See which modules are loaded | `Modules.Registry` (read-only `ModuleInfo` list) |
 | Iterate thousands of components without per-entity calls | `ComponentQuery.Begin<T1, T2>()`, `NextChunk`, `ChunkView.Get<T>(column)` |
@@ -66,12 +73,12 @@ Types, fields, and state are described in the reference sections below.
 A script is a class deriving from `ScriptBehaviour`. The engine instantiates it when its entity gets the
 script component (from a scene file, a prefab or `entity.AddScript<T>()`) and calls, in order, `OnCreate` (once
 per entity lifetime: a hot reload runs `OnReload` instead, see [Hot reload](#hot-reload)), `OnEnable` (right
-after `OnCreate` when the entity is active, and each time it, or the ancestor that disabled it, is enabled again),
+after `OnCreate` when the script is switched on and its entity active, and each time it becomes active again),
 `OnStart` (once, before the first `OnFixedUpdate`, `OnUpdate` or `OnLateUpdate`; after the first activation for
-an instance created on an inactive entity), then per fixed step `OnFixedUpdate`, per frame `OnUpdate` and
-`OnLateUpdate`, `OnDisable` when the entity or an ancestor is disabled (and before `OnDestroy` when an active
-script is destroyed), and `OnDestroy` when the entity or the script goes away. A disabled script gets no update or
-collision callback until its `OnEnable`. A script created during `OnUpdate` therefore skips that frame's
+an instance created inactive), then per fixed step `OnFixedUpdate`, per frame `OnUpdate` and
+`OnLateUpdate`, `OnDisable` when the script, the entity, or an ancestor is switched off (and before `OnDestroy` when an
+active script is destroyed), and `OnDestroy` when the entity or the script goes away. A disabled script gets no update
+or collision callback until its `OnEnable`. A script created during `OnUpdate` therefore skips that frame's
 `OnLateUpdate`: its `OnStart` runs at the next fixed step or update, its first `OnLateUpdate` after that. Collision
 callbacks (`OnCollisionEnter(in Collision)`, `OnCollisionStay(in Collision)`, `OnCollisionExit(in Collision)`,
 `OnTriggerEnter(Entity other)`, `OnTriggerStay(Entity other)`, and `OnTriggerExit(Entity other)`)
@@ -90,11 +97,25 @@ touching it. The handle never matches an entity created later, so a script that 
 use it to remove the right one.
 `Entity`, `Transform`, `GetComponent<T>()`, `HasComponent<T>()` and `Destroy()` are available on the base class.
 
+**Switches.** A script's `Enabled` is its own switch, saved with the scene. It reads back at once, and `OnEnable` or
+`OnDisable` runs at the end of the phase. `IsActive` says whether the script runs now: its switch, its entity, and every
+ancestor are on. `SetComponentEnabled<T>(enabled)` switches a component without removing its data: `HasComponent`,
+`GetComponent`, and `SetComponent` still work on it. Inside a `ComponentQuery` scope the switch waits for the outermost
+scope to close. It throws `EntityNotAliveException` for a dead entity, and `InvalidOperationException` for a component
+that is missing or has no switch. `ComponentQuery` skips entities whose required components are switched off, unless you
+ask for `QueryExclude.NothingSwitchedOff` or `AndKeepSwitchedOff()`.
+
+**Timers.** `After(seconds, callback)` calls once and `Every(seconds, callback)` again and again, at most once per
+frame. Both run in `UPDATE`, after `OnStart` and before `OnUpdate`, and return a `Timer` with `IsRunning` and `Stop()`.
+They count game time, or real time with `unscaled: true`, and wait while the script is inactive. The third exception in
+a row ends all timers of the script. A hot reload ends every timer, with one warning, so start them again in `OnReload`.
+
 Public fields and `[SerializeField]` private fields are saved with the scene, shown in the inspector and preserved
 across hot reloads; everything else resets. The inspector lists every field of the class, while editing with the
 entry's own value or else the class default, in play with the live value; a `[HideInInspector]` field is left out of
-both. It does not read `[Range]` and `[Tooltip]` yet: a `[Range]` field is a plain number field that nothing clamps,
-and a `[Tooltip]` shows no tooltip. While an assembly loads, the managed side writes each field's tooltip text, finite
+both. A `[Tooltip]` is the text its label shows, and a valid `[Range]` limits what the Inspector writes into a number or
+a list of numbers. A value set anywhere else, such as in code or in the scene file, is not clamped. While an assembly
+loads, the managed side writes each field's tooltip text, finite
 `[Range]` bounds and hidden flag into its metadata (`tooltip`, `min`, `max`, `hidden`) in the native script class
 registry. An enum
 field is stored as a 32-bit integer, so an enum backed by `long` or `ulong` is not serialised (an INFO log names
@@ -185,17 +206,18 @@ after every runtime re-initialisation (`ComponentType<T>`). A mismatch is logged
 then throw `InvalidOperationException` naming the struct. The assembly itself loads, so a stale mirror fails when
 a script first touches it, not at start-up. The mirrors shipped:
 `LocalTransform`, `WorldTransform`, `InterpolatedTransform`, `Parent`, `Name`, `Tag`, `Layer`, `EntityGuid`,
-`Disabled`, `TransformDirty`, `PrefabInstance` (scene); `RigidBodyData`, `BoxColliderData`, `SphereColliderData`,
-`CapsuleColliderData`, `ConvexColliderData`, `MeshColliderData`, `PhysicsMaterialData`, `CharacterControllerData`
-(physics); `AudioSourceData`, `AudioListenerData` (audio). `GetComponent<T>()` copies the struct out,
-`SetComponent(in value)` copies it back, `AddComponent` / `RemoveComponent` change the archetype at once outside a
-query scope and at the end of the phase inside one. A struct of your own marked `[EcsComponent]` becomes a
-dynamic ECS component the editor can show and scene files can save. Change the struct and reload: every field that
-still has its name and type keeps its value on every object, and a warning names the fields that lost theirs. Its fields
-may be `bool`, the integers, `float`, `double`, `Vector2/3/4`, `Quaternion`, `Matrix4x4`, `TransformData`, `Entity` / `EntityHandle`,
-`StringId`, `AssetId`, `NativeBool` or an enum (stored as its underlying integer); a struct with an `AssetRef<T>`
-or a nested struct field is skipped at load with a warning naming the field. Every field counts, including one
-named like mirror padding (`Pad1`): only a `[NativeComponent]` mirror treats `Pad<digits>` fields as padding.
+`Disabled`, `Inactive`, `TransformDirty`, `PrefabInstance` (scene); `RigidBodyData`, `BoxColliderData`,
+`SphereColliderData`, `CapsuleColliderData`, `ConvexColliderData`, `MeshColliderData`, `PhysicsMaterialData`,
+`CharacterControllerData`, `MovingPlatformData`, `JointData` (physics); `AudioSourceData`, `AudioListenerData` (audio);
+`Sprite`, `CameraSettings`, `Light`, `RenderSettingsData`, `PostProcessData` (renderer). `GetComponent<T>()` copies the
+struct out, `SetComponent(in value)` copies it back, `AddComponent` / `RemoveComponent` change the archetype at once
+outside a query scope and at the end of the phase inside one. A struct of your own marked `[EcsComponent]` becomes a
+dynamic ECS component the editor can show and scene files can save. Change the struct and reload: every field that still
+has its name and type keeps its value on every object, and a warning names the fields that lost theirs. Its fields may
+be `bool`, the integers, `float`, `double`, `Vector2/3/4`, `Quaternion`, `Matrix4x4`, `TransformData`, `Entity` /
+`EntityHandle`, `StringId`, `AssetId`, `NativeBool` or an enum (stored as its underlying integer); a struct with an
+`AssetRef<T>` or a nested struct field is skipped at load with a warning naming the field. Every field counts, including
+one named like mirror padding (`Pad1`): only a `[NativeComponent]` mirror treats `Pad<digits>` fields as padding.
 
 `AddComponent` and `SetComponent` check a `LocalTransform` by the rules above and throw `InvalidOperationException` for
 an invalid one, "... rejected LocalTransform: rotation (0, 0, 0, 0) is not a rotation", with the same check for a mirror
@@ -217,10 +239,10 @@ transform. To change its speed or spin, set `Rigidbody.LinearVelocity` or `Rigid
 finite value. The component keeps the change for the
 [next active step](../../physics/guides/bodies-and-colliders.md#switching-an-object-off-and-on).
 
-`AddForce`, `AddForceAtPosition`, `AddTorque`, `MoveKinematic`, `Teleport`, `Sleep`, `WakeUp`, and
-`CharacterController.Move` have no effect while off. They never run later. Pose validation still applies.
-The first ignored call warns with the entry, the object's name and ID, and the reason. The object warns
-once until it is on again.
+`AddForce`, `AddForceAtPosition`, `AddTorque`, `MoveKinematic`, `Teleport`, `WakeUp`, `Sleep`, and
+`CharacterController.Move` have no effect while off. They never run later. Pose validation still applies. The first
+ignored call warns with the entry, the object's name and ID, and the reason. The object warns once until it is on again.
+The same holds for a `Rigidbody` or `CharacterController` whose own `Enabled` is false.
 [Ray hits](../../physics/guides/physics-world-and-queries.md#queries) stop immediately and return on the first
 physics push after you enable the object.
 
@@ -261,6 +283,9 @@ hits nothing. Queries skip triggers and include static bodies by default. Pass `
 `QueryFlags.ExcludeStatic`, or both after the output argument to change that.
 `SphereCastAll`, `BoxCastAll`, and `CapsuleCastAll` keep one hit per part.
 [The count can exceed the span length](../../../../api/csharp/Conjure/Physics.md#find-several-hits-in-one-sweep).
+`RaycastHit.Entity` names the body,
+`Part` the entity whose collider was hit, and `IsTrigger` a trigger volume. An overlap has an overload that fills a
+second span with the parts.
 `maxDistance` must be finite and non-negative
 (`ArgumentException` otherwise); there is no infinite ray, pass a world-sized distance. The casts and overlaps check
 their shapes before the physics world sees them: a non-finite origin, centre, half extent, half height or radius throws
@@ -295,6 +320,24 @@ Bindings add `CursorMode`, `GamepadName(index)`, `Clipboard`, and `Input.Inject.
 mouse moves, and gamepad events a script or a test feeds into the next frame).
 `Clipboard` reads `""` when the clipboard is empty or
 the system refused the read, on every platform; without a window it throws `NotSupportedException`.
+
+## Saved data, the window, and quitting
+
+`Save` keeps settings (`Set`, `GetBool`, `GetInt`, `GetFloat`, `GetString`, `Has`, `Delete`) and whole UTF-8 text files
+(`WriteText`, `ReadText`). A getter takes the fallback for a missing value. The editor's Play saves under
+`.conjure/play-data` in the project, an exported game under `Games/<project name>` in the player's configuration folder.
+Changed settings are written at the frame's end, at most once a second, and at once when a scene loads or unloads and
+when the game ends; `WriteText` writes its file at once and returns false when it cannot. `settings.json` is limited
+to 1 MiB, a text file to 8 MiB. A file that cannot be read or written is a warning, never an exception. Calls from another
+thread do nothing and return the fallback.
+
+`GameWindow.Size`, `Title`, and `IsFullscreen` read and change the game's window, in logical units; `Screen` gives the
+picture's pixels. A size set in fullscreen waits until the game leaves it. In the editor's Play the values start at the
+project's, last until Stop, and never change the editor's window. `Application.Quit()` ends an exported game after the
+script returns, and stops Play in the editor. `OnDestroy` still runs.
+
+`Rng` is one random stream for the game: it starts afresh with each Play, continues across a hot reload, and
+`Rng.Seed(seed)` makes it repeat. `Ease` shapes a value from 0 to 1 and takes steps toward a goal.
 
 ## Rendering settings
 
@@ -525,8 +568,8 @@ scripts](../../../editor/editor/guides/ai-protocol.md#working-with-script-assets
 build and ignores an IDE's output.
 
 The runtime loads the replacement assembly and stages its classes first. If loading fails, the old game keeps
-running. Otherwise the runtime saves the serialised fields, destroys the old instances without `OnDisable` or
-`OnDestroy`, unloads the old assembly and recreates the instances with their saved fields.
+running. Otherwise the runtime ends every timer, saves the serialised fields, destroys the old instances without
+`OnDisable` or `OnDestroy`, unloads the old assembly and recreates the instances with their saved fields.
 
 An instance whose `OnCreate` completed gets `OnReload` and skips `OnEnable`. One whose creation was queued or
 whose `OnCreate` threw gets `OnCreate`. An attempted `OnStart` never repeats. A class that vanished keeps its
@@ -543,13 +586,17 @@ that keeps a reference alive can prevent unloading.
 | Member (short) | Purpose |
 |---|---|
 | `ScriptBehaviour`: `OnCreate`, `OnStart`, `OnFixedUpdate(float)`, `OnUpdate(float)`, `OnLateUpdate(float)`, `OnDestroy`, `OnCollisionEnter/Exit(in Collision)`, `OnTriggerEnter/Stay/Exit(Entity)` | the callbacks |
-| `ScriptBehaviour.OnEnable` | when the script becomes active: right after `OnCreate` when the entity is active, and each time the entity (or the ancestor that disabled it) is enabled again; not after `OnReload` |
-| `ScriptBehaviour.OnDisable` | when the entity or an ancestor is disabled, at the end of that phase, and before `OnDestroy` when an active script is destroyed; not on a hot reload |
+| `ScriptBehaviour.OnEnable` | when the script becomes active: right after `OnCreate` when the script is switched on and its entity active, and each time it becomes active again; not after `OnReload` |
+| `ScriptBehaviour.OnDisable` | when the script, the entity, or an ancestor is switched off, at the end of that phase, and before `OnDestroy` when an active script is destroyed; not on a hot reload |
 | `ScriptBehaviour.OnReload` | on each instance a hot reload recreated, in place of `OnCreate`, after its serialised fields were restored; `OnEnable` and `OnStart` do not run again |
 | `ScriptBehaviour.OnCollisionStay(in Collision)` | every fixed step a solid contact persists after `OnCollisionEnter` (impulse 0); not for triggers, and only while some loaded script overrides it |
+| `ScriptBehaviour.Enabled`, `IsActive`, `SetComponentEnabled<T>(bool)`, `IsComponentEnabled<T>()` | switches |
+| `ScriptBehaviour.After(float, Action, bool)`, `Every(float, Action, bool)`, `Timer` (`IsRunning`, `Stop`) | timers |
 | `Entity`: `Create`, `Find`, `FindByGuid`, `FindByTag`, `FindByLayer`, `CreateMany`, `IsAlive`, `Name`, `Destroy`, `AddScript<T>`, `GetScript<T>`, component accessors, `Parent`, `Root`, `Enabled`, `Tag`, `Layer`, `Guid`, `Duplicate` | entities |
 | `Transform`: `Position`, `Rotation`, `Scale`, `Local`, `World`, `WorldMatrix`, `Forward/Right/Up`, `SetParent`, `GetChildren`, `Translate`, `Rotate`, `LookAt`, `Interpolated`; `TransformData` | transforms |
-| `Rigidbody`, `ForceMode`, `CharacterController`, `Physics`, `LayerMask`, `RaycastHit` | physics |
+| `Rigidbody`, `ForceMode`, `CharacterController`, `Physics`, `QueryFlags`, `LayerMask`, `RaycastHit` | physics |
+| `MeshRenderer`, `Camera`, `Rendering`, `RenderSettings` | what is drawn |
+| `Save`, `Application`, `GameWindow`, `Screen`, `Rng`, `Ease` | saved data, the game and its window, helpers |
 | `AudioSource`, `Audio` | audio |
 | `Input` (+ `Input.Inject`, `ButtonAction`), `Key`, `MouseButton`, `GamepadButton`, `GamepadAxis`, `CursorMode` | input |
 | `AssetRef<T>`, `AssetId`, `AssetState`, `AssetLoadPriority`, the asset tags, `Prefab`, `Scene` | assets, scenes, prefabs |

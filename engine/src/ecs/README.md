@@ -161,6 +161,16 @@ reused, so a stale id can never alias another type and every world on the same r
   table keeps a per-event interest mask, so an event for a component nobody observes costs one bit test
   instead of a scan over every observer slot. `add<T>` / `add_raw` return nullptr when an `ADDED`
   observer's deferred work removed the component again or destroyed the entity.
+- **The component switch.** A type registered `SWITCHABLE` can be switched off on one entity and keep its value there
+  (`set_component_enabled` on the world and on a command buffer). The state is a tag of its own, `"<name>:off"`, which
+  the registry registers with the type, so a switch is a move to another archetype and costs a query nothing. Access by
+  id (`get`, `has`, `set`) finds the component on or off. Queries and views go by "on": `with` skips an entity whose
+  component is off, `maybe<T>` is null there, `without` excludes it all the same (a loop that adds what is missing must
+  not overwrite an off value), and `withoutEnabled` and `including_off()` look past the switch. Observers go by "on"
+  too: off fires `REMOVED` while the value can still be read, on fires `ADDED`, and adding, removing, or destroying a
+  component that is off fires nothing for it. Removing a component takes its switch along. A tag or a `TRANSIENT` type
+  can't be switchable. The flag is no part of the layout: a reload may add it, and one that drops it switches the type
+  on in every world.
 - **Change detection** is chunk-granular. The world version starts at 1 and is bumped at the start of
   every structural call, every flush and every system run. Non-const spans from `chunk_view`,
   `world::get<T>()`, `get_raw(..., true)`, `component_ref::write()`, `set` and `component_from_json`
@@ -297,6 +307,9 @@ reused, so a stale id can never alias another type and every world on the same r
   message. A failed `write_archive_json` leaves the writer with partial, unbalanced output.
   Types without custom hooks serialise through their reflection description (dynamic types included);
   `make_default_serializer<T>` wraps the same walker for C++ types.
+  A component that is off has a second key beside its own, `"<name>:off": {}`; one that is on has none. Beside a
+  preserved component of an unknown type the key is preserved too. Without its component, or for a type that has no
+  switch, it is dropped with a `WARN`.
 - **`component_from_json` is all or nothing** for a reflected type. The JSON is read into a copy of the
   component (`ops.copy`, or the bytes of a trivial type) on the stack, and the copy takes the component's
   place only when all of it was read; a failure leaves every member as it was and does not stamp the
@@ -394,6 +407,7 @@ reused, so a stale id can never alias another type and every world on the same r
   `read_archive_json` keeps such a type's data as an unresolved component. Before a binary closes,
   `entity_archive::without_components` gives the holder of an archive a copy without that module's values, so
   dropping the old archive destroys them with the module's own ops (the engine's asset payloads, before-U0 W1 S3).
+  The switches of those components go with them.
 - **`world_hash`** visits archetypes in ascending order of their mask hash, entities in chunk order,
   and hashes the entity id plus every component (name hash combined with the bytes of every reflected
   field for trivial types, nested structs walked, so padding never takes part, and an `ASSET_REF` field

@@ -20,20 +20,23 @@ and outside `kit/` only the files listed under `kit_only_exceptions` in `tools/s
 ## Layout
 
 ```
-core/                  editor_context, background_imports, command_dispatcher, command_registry, undo_stack,
-                       undo_payload_store (private), script_build (private), play_controller,
-                       persist_list, play_edit_log, picker, screenshot_service, headless_runner, editor_application,
+core/                  editor_context, background_imports, scene_assets, command_dispatcher, command_registry,
+                       undo_stack, undo_payload_store (private), script_build and script_move (private),
+                       scene_autosave, project_rename and project_lists (private), play_controller, persist_list,
+                       play_edit_log, picker, screenshot_service, headless_runner, editor_application,
                        editor_module_consumer, user_settings, editor_ui_host, theme, theme_library,
                        theme_colour_math (private), scene_view, overlay_shapes, object_shapes, box_select and
                        view_range (private), ...
 core/themes/           the built-in themes (*.conjure-theme.json) and embed_builtin_themes.cmake, which writes them
                        into builtin_theme_data.cpp in the build tree at build time (core/builtin_theme_data.h)
 core/commands/         one file per command group (session, editor, theme, history, console, project, scene,
-                       entity, component, asset, prefab, script, play, input, view, physics, selection,
-                       reflection, modules, profiler) plus command_support.{h,cpp}
+                       entity, component, asset, prefab, script, play, input, view, render, physics, selection,
+                       reflection, modules, profiler, game_ui) plus command_support.{h,cpp}; asset_usage (who names an
+                       asset), asset_resolution* (deleting with those users rewritten), asset_move*, asset_duplicate*,
+                       asset_undo_files, material_edit and model_prefab hold the larger asset commands
 core/game_ui/          game_ui_codegen (private): the C# facades of the project's UI documents (below)
 core/commands/commands_project  project.create writes an optional Simple or Empty startup scene in a private world
-                       before project.json. Both New forms choose Simple by default when supported and call
+                       before the project file. Both New forms choose Simple by default when supported and call
                        project.open separately through the existing trust and unsaved changes flow.
                        Simple has a ground, a sky, a sun with shadows, and a camera whose picture is 1.5 stops
                        brighter than automatic exposure alone makes it. These live in the scene, so older
@@ -67,16 +70,18 @@ kit/text/              the typography's font files (font_loader: conjure_text's 
 kit/icons/             the built-in icons (*.svg) and embed_builtin_icons.cmake, which embeds them at build time
 ui/                    editor_layer, editor_workspace (+ editor_workspace_layout.cpp: the layout file and the
                        default layout; editor_workspace_menus.cpp: menus, shortcuts, dialogs, the unsaved-changes
-                       question; editor_workspace_script_menus.cpp: Assets' Compile scripts, the New script dialog,
-                       Entity's Attach script... and Create prefab..., their dialogs and the answers they wait
+                       question; editor_workspace_script_menus.cpp: Assets' Compile scripts, the New Script dialog,
+                       Entity's Attach Script... and Create Prefab..., their dialogs, and the answers they wait
                        for through support::tracked_command), editor_panel, hierarchy_cache,
                        property_drawer, gizmo_controller, imgui_frame_scope, start_screen, status_bar,
-                       theme_applier, editor_icon (+ generated
+                       prompt (every question the editor asks), theme_applier, editor_icon (+ generated
                        editor_icon_data.cpp, see docs/handbook/brand.md); private: ui_common (helpers without
                        ImGui), ui_forms (the kit forms of dialogs), project_flow (typed project paths, where a new
                        project goes), new_project_form (name, location and template: the start screen's New Project
                        tab and File > New Project), project_icon (the icon of a project: its picture, or Conjure's),
                        safe_mode_bar (the line under the toolbar in Safe Mode),
+                       own_layouts (layouts.json), folder_picker (name and folder of a new asset), asset_picker,
+                       asset_pictures and clip_kinds (what the Assets panel shows of a file), light_handles,
                        scene_picture and scene_overlays (the Scene and Game pictures), module_compat (COMPAT for
                        legacy module panels), display_text.h, path_text.h
 ui/panels/             one file per panel; toolbar_panel is the fixed strip under the menu bar, not a dock panel;
@@ -147,13 +152,21 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    Tiles send the same preview on Del or Delete. The dry command writes nothing. Before offering Undo
    and again on first execution, the editor checks that it can create and remove an empty directory
    in the actual Undo session. A later refusal never upgrades a reversible choice
-   to permanent removal. An unused empty folder with Undo available goes immediately. The one question
-   for a nonempty folder names uses and warns about Missing Script. The panel opens the parent if
+   to permanent removal. An unused empty folder with Undo available goes immediately. For any other the one question
+   names uses, warns about Missing Script, and takes the choices below. The panel opens the parent if
    the open folder goes. Undo waits for a free name and recreates missing parent folders, refusing
    links along the route. It restores records directly. A watcher can then reimport a model whose
    side files came back. A separate assets root or a refusal by the Undo store requires explicit
    consent for permanent deletion. That path first stages the entire tree
    beside its old name. A partial cleanup names the remaining folder for removal at the next start.
+
+   Both deletes can rewrite the files' users (#484, `asset_resolution*`). A `dryRun` with `resolutions: []` lists the
+   used files in `referenceRows`. One choice per file (`clear`, `replace`, and in a folder `keep` and `move`) makes the
+   preview `ready`, and the request with its `expected` writes the users, the open scene included, and deletes the files
+   as one history step. `STALE_STATE` means that files or users changed since the preview. Applying needs the editing
+   state. The Assets panel always sends the preview first. It asks when something uses the file, for the open scene, and
+   for a folder that holds files. `asset.duplicate` copies files and folders to free sibling names in frames of its own;
+   each copy gets new ids.
 
    If its source is gone, `asset.delete` can forget a record and any surviving sidecar. References in
    scenes or prefabs require `force`. A refusal reports the full count with up to 20 sorted paths.
@@ -171,22 +184,19 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    with its unsaved changes and its history (and should the close fail, the file is put back through the
    delete's own inverse). Closing clears the undo history, so that path is refused inside a batch, an open
    transaction, an undo or redo step and during play; the asset browser's confirmation dialog is the UI's way
-   to send the flag, and it disables its "Close and Delete" while playing or paused instead of sending a request
-   that would be refused. Both ask `editor_context::is_open_scene`, which compares files rather than spellings
-   (`names_asset`: a scene opened as `Scenes/Main` on a volume that ignores case is the asset registered as
-   `scenes/main`). Deleting the project's startup scene emits `warning {code: "STARTUP_SCENE_DELETED"}`, and a
-   `project.set_settings` that changes the startup scene to a path the editor's assets do not hold, or to an asset
-   that was imported as something else than a scene, is saved and emits `warning {code: "STARTUP_SCENE_UNKNOWN"}`
-   (`warn_about_unknown_startup_scene`, code sweep F651). Each of
-   the two also logs its message at WARN: an event reaches protocol clients only, and the Console is what shows it
-   to someone who works in the window.
-   Every command that replaces or closes the open scene (`scene.new`, `scene.open`, `scene.close`,
-   `project.open`) passes `support::require_clean_or_discard` first: a scene with unsaved changes is
-   `INVALID_ARGS` unless `discard: true` (code sweep F103). `editor.quit` takes `saveChanges` or `discard`
-   instead, and refuses `saveChanges` on a scene without a file. The workspace asks Save / Discard / Cancel with
-   its unsaved-changes modal ("The scene '<path>' has unsaved changes. Do you wish to save before <action>?", the
-   action the phrase of its trigger: `editor_workspace::unsaved_prompt_action`, a switch with no default) and sends
-   what follows the answer with `discard: true`; `project_flow::open_project`
+   to send the flag, and it disables its Delete while playing or paused instead of sending a request that would be
+   refused. Both ask `editor_context::is_open_scene`, which compares files rather than spellings (`names_asset`: a scene
+   opened as `Scenes/Main` on a volume that ignores case is the asset registered as `scenes/main`). Deleting the
+   project's startup scene emits `warning {code: "STARTUP_SCENE_DELETED"}`, and a `project.set_settings` that changes
+   the startup scene to a path the editor's assets do not hold, or to an asset that was imported as something else than
+   a scene, is saved and emits `warning {code: "STARTUP_SCENE_UNKNOWN"}` (`warn_about_unknown_startup_scene`, code sweep
+   F651). Each of the two also logs its message at WARN: an event reaches protocol clients only, and the Console is what
+   shows it to someone who works in the window. Every command that replaces or closes the open scene (`scene.new`,
+   `scene.open`, `scene.close`, `project.open`) passes `support::require_clean_or_discard` first: a scene with unsaved
+   changes is `INVALID_ARGS` unless `discard: true` (code sweep F103). `editor.quit` takes `saveChanges` or `discard`
+   instead, and refuses `saveChanges` on a scene without a file. The workspace asks Save / Don't Save / Cancel
+   (`editor_workspace::guard_action`) and sends what follows the answer with `discard: true`;
+   `project_flow::open_project`
    sends it too, because its callers settled the scene first.
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
@@ -350,16 +360,17 @@ message}` that says how many of its first commands no longer fit (`editor_contex
 does not fit even alone, because a limit was lowered meanwhile, the history starts new there; the message says so, and
 `UNDO_HISTORY_RESET` follows without a `cmd`.
 
-The window asks about such a change of its own ("Continue without undo?"). In a session run by a person the dispatcher
-hands a refused request of client 0 that `allowUnrecorded` would let run to the context
-(`editor_context::raise_unrecorded_prompt`), marks the answer `protocol_response::asked`, and nobody logs the refusal.
-`editor_workspace::draw_unrecorded_prompt` shows the question, after the trust question, after a drop's import and after
-the question of an action that is held, such as a Quit. It names the least Size that would keep the change undoable, in
-the whole MiB its field takes. **Continue** sends the kept request with `allowUnrecorded` as if it had been sent when
-the question came: another scene or a change of play refuses a scene edit, and unsaved changes made meanwhile are not
-discarded; a message then says why nothing happened. **Cancel** leaves no trace. A second refusal while the question is
-up is only logged. "Don't show this again" sets `warnUnrecorded` false once the person continues, and such changes then
-run at once; the commands flagged `deletes` always ask, so their question has no such box.
+The window asks about such a change of its own. In a session run by a person the dispatcher hands a refused request of
+client 0 that `allowUnrecorded` would let run to the context (`editor_context::raise_unrecorded_prompt`), marks the
+answer `protocol_response::asked`, and nobody logs the refusal. `editor_workspace::draw_unrecorded_prompt` shows the
+question, after the trust question, a drop's import, the question about scripts outside `assets/`, and the question of
+an action that is held, such as a Quit. It says what the change needs and what the limit is, and
+**Change Limit...** opens the undo history's limits with the size that would keep it, in the whole MiB the field takes.
+**Continue**, or **Delete** for a command flagged `deletes`, sends the kept request with `allowUnrecorded` as if it had
+been sent when the question came: another scene or a change of play refuses a scene edit, and unsaved changes made
+meanwhile are not discarded; a message then says why nothing happened. **Cancel** leaves no trace. A second refusal
+while the question is up is only logged. "Don't Ask Again" sets `warnUnrecorded` false once the person continues, and
+such changes then run at once; the commands flagged `deletes` always ask, so their question has no such box.
 
 Before Undo cleans up, expires a copy or rescues a file, it checks every directory below the project. If a link
 or junction redirects the route, Undo leaves the files there and warns once per store. Recovery moves to a free
@@ -444,11 +455,12 @@ dispatcher sorts what a handler returned by the command's flags while the stack 
 - no `ON_DISK`: a scene edit. Not recorded; `play_controller::note_unrecorded_edit` warns once per session
   (`UNRECORDED_PLAY_EDIT`).
 - `ON_DISK` (`asset.import`, `asset.reimport`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`,
-  `asset.restore`, `prefab.apply`, `project.set_settings`, `script.create`, `script.write`, `script.delete`): a
-  file edit. `play_controller::keep_file_edit` collects the inverse and replay (warning `PLAY_FILE_EDIT` once per
-  session), and `play_controller::stop` pushes them as one undo entry, `File changes during play`; `play.stop`
-  answers the count as `fileChanges`. A batch marks its `ON_DISK` children in `batch_state::fileCommands` and
-  hands them over only when it did not roll back.
+  `asset.restore`, `prefab.apply`, `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`,
+  `script.delete`, `ui.create`, `ui.edit`, `ui.generate`, `asset.delete_folder`, `asset.move`, and `asset.duplicate`,
+  the last two only while editing): a file edit. `play_controller::keep_file_edit` collects the inverse and replay
+  (warning `PLAY_FILE_EDIT` once per session), and `play_controller::stop` pushes them as one undo entry, `File changes
+  during play`; `play.stop` answers the count as `fileChanges`. A batch marks its `ON_DISK` children in
+  `batch_state::fileCommands` and hands them over only when it did not roll back.
 - After `scene.save` or `scene.save_as` writes an asset, the editor sets an empty `startup_scene` through the
   settings writer without a history step. A settings failure leaves the scene saved, warns and retries on the next
   save. A scene outside the project's assets does not change this setting.
@@ -615,10 +627,14 @@ commands flagged `command_flags::READ_ONLY` and no others: `required_access(flag
 `command_dispatcher::dispatch_internal` applies it before the arguments are validated. Flag a new command only
 if it changes nothing clients share, starts no program and loads no code, and add it to the pinned list in
 `tests/editor/test_command_catalogue.cpp`. Every request of a transport client is appended to
-`<project>/.conjure/ai_audit.log` (`protocol/audit_log.h`: one JSON line, tokens kept out, at most 4 MiB per
-file and one previous file); the editor's own requests are not recorded.
+`<project>/.conjure/ai_audit.log`. The logger withholds tokens, rotates at 4 MiB, and keeps one previous file.
+Asynchronous work has an acceptance and an outcome with the same `asyncId`. The editor's own requests stay out.
 
 ## Which projects are opened
+
+A project is a `.cnjr` file (#471); `engine::project::locate` finds the one of a folder. A `project.json` of an older
+project is renamed by `core/project_rename` alone, after the window's own question, which comes before the trust
+question. No command answers it, and `project.open` refuses such a project with the name to give the file.
 
 Opening a project runs its native modules and scripts, so the editor opens one only after somebody answered for
 it (04_editor.md D27; handbook section 5.1). `project_trust` holds the answers: for the session in memory,
@@ -660,11 +676,12 @@ Per-user preferences (04_editor.md D12, 3.15) live in `<user config>/editor_sett
 `core/user_settings.cpp` (`conjure/editor/user_settings.h`) parses, serialises and saves `editor_user_settings`
 (`activeTheme`, `recentProjects`, `uiScale` 50 to 300 %, `codeLigatures`, `undoSteps` 16 to 10000 and `undoSizeMib` 64
 to 65536 (the limits of the undo history), `warnUnrecorded` (ask before a change too large to undo), `columnWidths` the
-dragged widths, `assetsView` the Assets panel's `list` or `tiles`, `boxSelection` what a box in the Scene view
-selects: `intersect`, `origin` or `encompass`). Loading never fails (defaults plus one WARN for a
-file it cannot use); every change is `update_user_settings`, an atomic read-modify-write that keeps unknown members,
-copies an unusable file to `editor_settings.json.bak` first and never writes over an unreadable one, because several
-editors share the file.
+dragged widths, `valueForms` with `rotationForm` and `colourForm` how the Inspector shows a value, `assetsView` the
+Assets panel's `list` or `tiles`, `boxSelection` what a box in the Scene view selects: `intersect`, `origin` or
+`encompass`, and the panels' check boxes `consoleLevels`, `groupDuplicates`, `showOnPlay`, `checkGameStartup` and
+`matchGameExposure`). Loading never fails (defaults plus one WARN for a file it cannot use); every change is
+`update_user_settings`, an atomic read-modify-write that keeps unknown members, copies an unusable file to
+`editor_settings.json.bak` first and never writes over an unreadable one, because several editors share the file.
 `editor_application::boot_engine` resolves the folder (`user_config_directory_for`: `--user-config`, else
 `platform::user_config_directory()`, else memory only after one WARN) and loads it once, when it creates the context,
 before the UI factory runs. `remember_open_project` records the project of a windowed session that is not `--exec` or
@@ -745,17 +762,17 @@ the renderer at the end of the frame, and `ready_glyphs` keeps room for the next
 `fill-rule` (`icon_fill_rule`, NONZERO or EVENODD, inherited as SVG inherits it): an element with one ring, or with
 several rings and no hole, is drawn through ImGui's concave fill as before; rings with holes are bridged and ear-clipped
 by the private `kit/icon_fill`, under one work budget per icon mesh (`ICON_FILL_WORK_BUDGET`), and crossing rings fall
-back to the per-subpath union. A property row's or group's label is one line: its slot cuts it after a whole word
-(`text_cut::WORDS`), and `detail::reveal_label` (`kit/popups.cpp`) shows it whole in place while the pointer rests on
-it. The kit's tests are `tests/editor/kit/` (goldens labelled `kit_visual`, the conformance suite `kit_conformance`).
-Handbook: `docs/handbook/editor/widget-kit.md` ("Typography", "Icons").
+back to the per-subpath union. A property row's or group's label is one line: its slot cuts it after the last character
+that fits, and `detail::reveal_label` (`kit/popups.cpp`) shows it whole in place while the pointer rests on it. The
+kit's tests are `tests/editor/kit/` (goldens labelled `kit_visual`, the conformance suite `kit_conformance`). Handbook:
+`docs/handbook/editor/widget-kit.md` ("Typography", "Icons").
 
 ## Scripts of an old project
 
 Scripts lie in the project's assets (`conjure/engine/project_scripts.h`). Earlier editors kept them, `Game.csproj` and
 the build in `<project>/scripts`. `editor_context::look_for_old_scripts` runs when a project has opened: the window asks
 (`script_move_prompt`, drawn by the workspace), and a run without a person logs one warning. `project.move_scripts` is
-the only code that moves them. The first move checks the script assembly in project.json against the opened value,
+the only code that moves them. The first move checks the script assembly in the project file against the opened value,
 so an outside edit cannot redirect the migration. `src/editor/core/script_move.{h,cpp}` plans the whole move and can
 refuse it before the first write. A file that fails later takes the earlier ones back. `Game.csproj` goes last, so a
 move that was cut off is offered again. Undo checks each hash and leaves an externally changed file in place.
@@ -860,6 +877,14 @@ drawn, or Conjure's icon. No recent project is open, so there is no asset databa
 and the picture it names, one project after the other, and only a picture inside the project's own folder, since
 nobody answered for the projects in that list.
 
+A question is a `prompt` (`conjure/editor/ui/prompt.h`), never a dialog drawn by hand: fill in its title, lines, fields
+and buttons and hand it to `editor_workspace::show()`, which puts it up when no other popup is open. `prompts` holds the
+ones that several places ask. Enter presses the PRIMARY button, never a DESTRUCTIVE one, and Escape the last PLAIN one.
+
+A person's own layouts (`ui/own_layouts`, 04_editor.md 3.14) are the entries of `<user config>/layouts.json`: a tree of
+splits and tabs by panel name, written under `layouts.lock`. The project's layout file stores the id of the one in use.
+A file that is damaged or was changed by another editor turns saving off instead of being replaced.
+
 Only the Scene panel supplies a `selection_outline` with its picture. Each outermost selected entity and
 its active descendants share a group. The panel resolves their membership again on every update and reuses
 the request when it is unchanged. Consecutive meshes sharing an asset need one lookup per picture. A
@@ -952,8 +977,8 @@ The shell after editor UX round 2 (2026-12-09):
 - Toolbar (`toolbar_panel`): Select (no transform handles, Q), Move, Rotate, Scale (the universal gizmo stays off the
   toolbar); the local/global space toggle (18 px icons); Snap; then Play/Pause (one toggle, lit in the play tone while
   paused), Stop and Step (Step pauses first when playing), all laid out in `draw_play_controls`. No state text, no
-  undo/redo buttons, no Persist pill. Play, Pause and Resume use the same hand cursor as Stop and Step.
-  A disabled control shows the forbidden cursor.
+  undo/redo buttons, no Persist pill. The Layout dropdown at the end names the layout in use. Play, Pause and Resume use
+  the same hand cursor as Stop and Step. A disabled control shows the forbidden cursor.
 - Status bar (`status_bar`): the AI port segment leads, with its dot, only while a TCP or stdio transport is open;
   while files wait for their import a count follows it ("Importing 1220 of 3400"); the configuration/backend/GPU and fps
   segments trail. There is no state, scene or pins text.
@@ -974,7 +999,7 @@ The shell after editor UX round 2 (2026-12-09):
   colour under the pointer and while dragged; dragging it resizes that component's rows alone, kept by the component's
   type (a script's by its class) for the session whichever entity is selected; double-click puts it back on the
   default. Themes and Profiler resize per section the same way, the Assets and Persist tables by the
-  ruled grips in their headers, and the Console and AI session columns by the rules between them, all in line2.
+  ruled grips in their headers, and the Console and AI Session columns by the rules between them, all in line2.
   Script enums and their list elements use the class's signed values. Flag checkboxes preserve unnamed bits.
   Each choice gets a separate Undo step. Missing enum metadata leaves the field read-only.
   Entity rows show the object's icon and name, None, or Missing Object. A click on the name reveals it in the
@@ -983,6 +1008,11 @@ The shell after editor UX round 2 (2026-12-09):
   missing field paths alongside the normal GUID or null representation of reflected components.
   Each opening builds one snapshot. Duplicate names show their parent paths, with numbers in tree order
   when those paths also match. An explicit reveal scrolls even when the object is already selected.
+- Export (`export_dialog`): the form's choices are arguments of `project.export`, and the running export's steps come
+  from `progress` events and the Console's lines, also for a client's export. `editor_context::set_export_review` ties
+  the question about a game that did not start to the window's own export.
+- AI Session (`session_actions`, `session_view`): one row per request, settled by its reply, with the JSON of both kept
+  for Copy. The transcript keeps the newest 500.
 - Console Auto-scroll uses the kit's following list. It keeps the newest row visible as the panel grows or
   returns from a hidden tab. Scrolling up pauses it until the reader returns to the bottom.
 - Shading > Match game exposure is on by default and saved with the user's view preferences.
@@ -1042,7 +1072,7 @@ is pure and all or nothing: a broken document, a contract name two documents sha
 SDK are reserved, because a facade in the root namespace would hide them from the game's scripts, and a test holds that
 list to `docs/generated/csharp_api.json`), a member named like one the facade declares or inherits, a registration named
 like a member of `UiInstances` and a registration naming no document produce diagnostics and no file.
-`collect_project_sources` reads the `assets` mount's documents and the registry project.json names.
+`collect_project_sources` reads the `assets` mount's documents and the registry the project file names.
 `write_generated_files` first removes the generated files no document produces any more (so a facade renamed only in
 case survives a file system that ignores case), then replaces only the files whose text changed; a change that fails
 puts back the ones before it. It returns the earlier state of each file it changed, which `apply_generated_files` (as
@@ -1073,11 +1103,12 @@ beside the file, so an export of the same project from another editor gets no lo
 
 A client's `editor.quit` or `project.open` waits in `editor_context::mHeldRequests` meanwhile (`hold_request`), with
 what the client sends after it; its token is checked and the audit log written as it is held, because the client may
-have left when it runs. `protocol_request::waited` then keeps the dispatcher from a second audit line and has it log a
-refusal. When `scene_edits()` moved meanwhile, `protocol_request::changedScene` names the scene, and
-`require_current_discard` refuses a `discard: true`: the person's newer changes are not the client's to drop. The window asks instead: `editor_workspace::guard_action` puts "An export is running. Stop it?"
-before a quit or a project switch, ahead of the question about unsaved changes. The answer cancels nothing: the export
-ends with the engine (`export_task::release_engine`), so taking the action back keeps it.
+have left when it runs. Its outcome uses the acceptance's `asyncId` even after disconnect.
+When `scene_edits()` moved meanwhile, `protocol_request::changedScene` names the scene, and
+`require_current_discard` refuses a `discard: true`: the person's newer changes are not the client's to drop. The window
+asks instead: `editor_workspace::guard_action` asks whether to stop the export before a quit or a project switch, ahead
+of the questions about waiting settings and unsaved changes. The answer cancels nothing: the export ends with the engine
+(`export_task::release_engine`), so taking the action back keeps it.
 
 Every export builds the game's C++ add-ons first; only a client can leave that out (`buildNativeModule: false`), and the
 export then warns that the last build was copied. `steps_with_work` says whether there is one to build, also when its
@@ -1090,7 +1121,7 @@ form.
 
 The export runs with the current editor project and its managed publish options. Changes to `assets_root` or
 `modules` need a reopen first, as the asset database and module manager belong to the running application.
-`project.set_settings` and the first `ui.create` check the settings they write against the current project.json.
+`project.set_settings` and the first `ui.create` check the settings they write against the current project file.
 A patch keeps outside edits to other keys, including unknown nested members and unrounded fixed rates.
 Known values compare as the project reader interprets them, including the first occurrence of a repeated key.
 History accepts a setting already at the requested value. A missing or unreadable project keeps the step

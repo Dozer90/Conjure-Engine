@@ -24,7 +24,9 @@ Design: `docs/design/10_core.md` section 2.8.
 - **`document`** owns a `yyjson_mut_doc`. A default document has a null root that becomes an
   object on the first `set()` or an array on the first `push_back()`. Mutation through a root of
   the wrong kind asserts and does nothing. `set()` replaces an existing member in place so member
-  order is preserved. Non-negative integers are stored unsigned, negative ones signed; non-finite
+  order is preserved. `replace(target, item)` puts a copy of a document where a value stands and
+  `value::at_pointer()` resolves from any value, so a walk over a long array never counts from the
+  root again. Non-negative integers are stored unsigned, negative ones signed; non-finite
   reals assert and are stored as null so a document is always serialisable; a null `const char *`
   stores JSON null everywhere (mutation API, builders, writer). The fixed-width overloads are
   backed by a constrained template so `long`, `size_t`, `i8`, `short` and friends widen to

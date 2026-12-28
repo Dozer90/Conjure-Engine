@@ -106,12 +106,12 @@ PascalCase unless `contract` names one. It refuses, before writing anything:
 - a contract name the generated code or the UI library takes (`reserved_contract_name_reason`), or that another
   document of the project already uses, compared without case: `UI_CONTRACT_NAME_TAKEN`, naming the other document.
 
-A document created while `project.json`'s `ui.registry` is empty brings the rest: `ui.create` writes the empty registry
-`assets://ui/project.uiregistry.json` (unless that file exists already; `registryCreated` says which), sets
+A document created while the project's `ui.registry` setting is empty brings the rest: `ui.create` writes the empty
+registry `assets://ui/project.uiregistry.json` (unless that file exists already; `registryCreated` says which), sets
 `ui.registry` to it, and sets `ui.default_font` to the engine font `engine://fonts/inter/inter.font.json` when it is
 empty. A document created while `ui.registry` names a registry changes no setting, so a default font cleared on purpose
-stays cleared. The next [export](../../../engine/engine/guides/export-and-diagnostics.md#the-game-ui-in-an-export)
-uses that registry. Add the document to its `instances` to ship it with the registry.
+stays cleared. The next [export](../../../engine/engine/guides/export-and-diagnostics.md#the-game-ui-in-an-export) uses
+that registry. Add the document to its `instances` to ship it with the registry.
 
 One Undo removes the files the command created and restores
 [the previous project settings](ai-protocol.md#project-settings-and-undo). Redo restores the same asset bytes
@@ -266,12 +266,12 @@ which is the one the commands write to:
 'modules://extras/hud.ui.json' lies in the modules:// mount (a module's content), which no command changes; edit the file in the module's own folder
 ```
 
-A path of no known mount passes, so the command's own checks answer for it. Every command that writes asset files
-calls it before its first write, and so changes nothing when it refuses: `ui.create`, `ui.edit`, `asset.set`,
-`asset.delete`, `asset.restore`, `asset.create_folder`, `asset.create_material`, `asset.import`, `asset.reimport`
-with an `importer`, `prefab.create`, `prefab.apply`, `scene.save` and `scene.save_as`. `ui.get` uses it for
-`readOnly`. `asset.reimport` without an `importer` still runs on an engine asset: its output goes to the import cache,
-and the mount's `.meta` files are only read.
+A path of no known mount passes, so the command's own checks answer for it. Every command that writes asset files calls
+it before its first write, and so changes nothing when it refuses: `ui.create`, `ui.edit`, `asset.set`, `asset.move`,
+`asset.duplicate`, `asset.delete`, `asset.delete_folder`, `asset.restore`, `asset.create_folder`,
+`asset.create_material`, `asset.import`, `asset.reimport` with an `importer`, `prefab.create`, `prefab.apply`,
+`scene.save`, and `scene.save_as`. `ui.get` uses it for `readOnly`. `asset.reimport` without an `importer` still runs on
+an engine asset: its output goes to the import cache, and the mount's `.meta` files are only read.
 
 The asset commands read a record's source through its own mount's file system (`support::source_files`), since the
 engine's content lies in a file system of its own. An `asset.delete` of a file no importer reads is undoable too: the

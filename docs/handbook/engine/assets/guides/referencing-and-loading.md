@@ -140,7 +140,7 @@ script loads it, as in an exported game. See C++ guide: [Reflection](../../core/
 `asset_manager` owns every slot and payload and runs the load pipeline. Construct it once with an
 `asset_manager_desc`: a `core::jobs::job_system *` (required; 0 workers runs loads inline, which tests use), the
 primary `asset_source` (a cache in the editor, a pack at runtime), `maxJobsInFlight` (8), the per-`update()`
-`finaliseBudget` (2 ms) and `blockingTimeout` (30 s). Register asset types through `manager.types()` before
+`finaliseBudgetSeconds` (0.002) and `blockingTimeoutSeconds` (30). Register asset types through `manager.types()` before
 loading. The engine ticks it for you: `begin_frame()`, `update()` and `end_frame()` once per frame.
 
 ```cpp
@@ -310,14 +310,14 @@ payload published, so a complete batch stays complete (and `loaded_count()` coun
 handle or the error (the slot is then `FAILED`, or still `LOADED` with its old payload when a reload failed). When a
 load job already owns the slot (or one of its dependencies), a job still queued runs on the calling thread, as an inline
 load would, and only a job that a worker has already started is waited for, asleep, until the call's deadline. That
-deadline, `blockingTimeout` after the call began, is one for the asset and all its dependencies, and the call fails with
-`TIMEOUT` in two cases: a worker is still running a load at the deadline, or the deadline has already passed when the
-call reaches a slot whose job is unfinished (at once with a timeout of 0, or because earlier loads of the same call used
-the time up), and that job is then neither run nor waited for. The slot stays in the normal pipeline, which finishes it
-on a later `update()`. A load that runs on the calling thread is never cut short, so the call can end past its deadline.
-Inside a frame it is allowed but logs one WARN per frame: it is a hitch, not a hazard. Outside a frame it logs nothing.
-When `reload()` was called for the asset, or for one of its dependencies, while it loaded, `load_blocking` reads it
-again inline before it returns, under the same deadline, so a handle it returns has the newest data. If that
+deadline, `blockingTimeoutSeconds` after the call began, is one for the asset and all its dependencies, and the call
+fails with `TIMEOUT` in two cases: a worker is still running a load at the deadline, or the deadline has already passed
+when the call reaches a slot whose job is unfinished (at once with a timeout of 0, or because earlier loads of the same
+call used the time up), and that job is then neither run nor waited for. The slot stays in the normal pipeline, which
+finishes it on a later `update()`. A load that runs on the calling thread is never cut short, so the call can end past
+its deadline. Inside a frame it is allowed but logs one WARN per frame: it is a hitch, not a hazard. Outside a frame it
+logs nothing. When `reload()` was called for the asset, or for one of its dependencies, while it loaded, `load_blocking`
+reads it again inline before it returns, under the same deadline, so a handle it returns has the newest data. If that
 second read fails, it returns the error, and a payload that was already published stays. Other queued work is left to
 `update()`.
 
@@ -332,6 +332,18 @@ The second argument, a `blocking_load_warning`, says in whose words that WARN is
 The two WARN kinds share one flag per frame, so a frame logs one hitch WARN whoever the caller is, and an `EXPECTED`
 call does not use it up.
 
+### Hooks before and after a read
+
+A tool can stand in front of the source. `set_load_hook(hook)` sets a function that gets the ids of every `load()`,
+`load_batch()`, and `load_blocking()`, and the dependencies of each asset just read, before the source is asked for
+them. The engine uses it while [imports are deferred](database-and-import.md#deferred-imports), so that a load imports
+its asset first and never finds it missing. `set_cache_repair_hook(hook)` sets one that runs when a read fails with
+`CACHE_CORRUPT`; where hot reload is off, the engine passes the id to `asset_database::request_cache_repair()`.
+
+Both hooks run on the main thread, must not call the manager, and end with an empty function or with `shutdown()`. What
+they capture has to outlive them. The load hook also hears of assets that are loaded already, so it has to be quick when
+there is nothing to do.
+
 ### Fallbacks, errors and queries
 
 | Signature (short) | Purpose |
@@ -340,8 +352,10 @@ call does not use it up.
 | `T *get_or_fallback(const asset_ref<T> &)` | `ref.get()`, or the fallback of `T` while nothing of that type is published |
 | `const core::error *last_error(id)` | why a slot is FAILED (or why its last reload failed, until `collect()` unloads it); valid until the slot changes state |
 | `asset_state state_of(id)` | `UNLOADED` for unknown uuids |
-| `std::vector<asset_id> failed_ids(asset_error_code)` | every FAILED slot with that code; main thread |
+| `std::vector<asset_id> failed_ids(assets_error)` | every FAILED slot with that code; main thread |
 | `std::optional<asset_id> find(std::string_view assetPath)` | `"mount://path#sub"` to uuid through the sources |
+| `std::optional<asset_type_id> type_of(id)` | the type the slot records, or the one the first source that has the asset names; never binds |
+| `const asset_slot *find_slot(id)` | the slot, or `nullptr` until something binds the uuid; makes none |
 | `asset_manager_stats stats()` | `slots`, `loaded`, `pending`, `failed`, `retired`, `jobsInFlight`, `bytesResident` (of the published payloads), `frameIndex` |
 
 An unknown uuid ends `FAILED` with `NOT_FOUND` and one ERROR log per uuid; a corrupt blob, a missing loader or a
@@ -469,14 +483,16 @@ point.
 
 ## The slot
 
-`asset_slot` (`conjure/assets/asset_slot.h`) is what both reference types point at: one per uuid, created on
-first `bind` or `load`, never freed before the manager shuts down, so the pointer stays valid for the manager's
-lifetime. It is read-only outside the module: `object` (the published payload or `nullptr`), `version`,
-`state`, `strongRefs`, `type`, `id` and `index`, all atomics apart from `id` and `index`. `type` can change, but
-only while `object` is `nullptr`; read the two together only on the main thread, and use `asset_ref<T>::get()`
-elsewhere. `bind_slot(id)` is the untyped bind the scene bind pass uses; `make_handle(id)` binds and returns a handle
-without loading. A slot bound before its asset exists learns its type later: an untyped bind (`bind_slot`,
-`make_handle`), `load` or `pin` of a uuid that no source can type asks the sources again on each call, until one can.
+`asset_slot` (`conjure/assets/asset_slot.h`) is what both reference types point at: one per uuid, created on first
+`bind` or `load`, never freed before the manager shuts down, so the pointer stays valid for the manager's lifetime. It
+is read-only outside the module: `object` (the published payload or `nullptr`), `version`, `state`,
+`componentValuesStripped`, `strongRefs`, `type`, `id` and `index`, all atomics apart from `id` and `index`.
+`componentValuesStripped` is true while the payload lacks the values of a module that changed ([A module's component
+values](#a-modules-component-values)). `type` can change, but only while `object` is `nullptr`; read the two together
+only on the main thread, and use `asset_ref<T>::get()` elsewhere. `bind_slot(id)` is the untyped bind the scene bind
+pass uses; `make_handle(id)` binds and returns a handle without loading. A slot bound before its asset exists learns its
+type later: an untyped bind (`bind_slot`, `make_handle`), `load` or `pin` of a uuid that no source can type asks the
+sources again on each call, until one can.
 
 ## Ids, states and flags
 
@@ -489,7 +505,7 @@ without loading. A slot bound before its asset exists learns its type later: an 
 | `asset_state`, `is_terminal(state)`, `to_string(state)` | `UNLOADED`, `QUEUED`, `LOADING`, `FINALISING`, `LOADED`, `RELOADING`, `FAILED` |
 | `asset_load_priority` | `LOW`, `NORMAL`, `HIGH`; FIFO within a level |
 | `asset_type_flags` | `RELOAD_WITH_DEPENDENCIES`, `EXCLUDE_FROM_PACK`, `PINNED_FALLBACK`, `COOK_WHEN_REFERENCED` (a flag enumeration) |
-| `RETIRE_FRAMES` (2), `MAX_ASSET_TYPES` (256), `DEFAULT_MAX_JOBS_IN_FLIGHT` (8), `DEFAULT_WATCH_INTERVAL` (500 ms) | constants |
+| `RETIRE_FRAMES` (2), `MAX_ASSET_TYPES` (256), `DEFAULT_MAX_JOBS_IN_FLIGHT` (8), `DEFAULT_WATCH_INTERVAL_SECONDS` (0.5) | constants |
 | `asset_type_traits<T>`, `CONJURE_DECLARE_ASSET_TYPE(type, "name")`, `declared_asset_type` | how a C++ type is tied to its asset type name; see [Database, importers and hot reload](database-and-import.md) |
 <!-- doc-content:body:end -->
 
@@ -500,7 +516,7 @@ without loading. A slot bound before its asset exists learns its type later: an 
 
 | Signature (short) | Purpose |
 |---|---|
-| `explicit asset_manager(asset_manager_desc)` | `jobs`, `source`, `maxJobsInFlight`, `finaliseBudget`, `blockingTimeout` |
+| `explicit asset_manager(asset_manager_desc)` | `jobs`, `source`, `maxJobsInFlight`, `finaliseBudgetSeconds`, `blockingTimeoutSeconds` |
 | `asset_type_registry &types()` | register types here before loading ([The type registry](#the-type-registry)) |
 | `void add_source(unique_ptr<asset_source>)` / `void swap_source(unique_ptr<asset_source>)` | plugin packs searched after the primary; replace the primary (loaded payloads stay) |
 | `asset_ref<T> bind<T>(id)` / `const asset_slot *bind_slot(id)` / `asset_handle make_handle(id)` | bind without loading |
@@ -510,6 +526,7 @@ without loading. A slot bound before its asset exists learns its type later: an 
 | `T *fallback<T>()` / `T *get_or_fallback(ref)` / `const error *last_error(id)` / `asset_state state_of(id)` | queries |
 | `void begin_frame(u64)` / `void update()` / `void end_frame()` / `u32 collect()` / `void flush()` / `void shutdown()` | frame and lifetime |
 | `bool cancel_load(const asset_id &)` | give up a first load nothing waits for; main thread |
+| `void set_load_hook(asset_load_hook)` / `void set_cache_repair_hook(cache_repair_hook)` | run before a source is asked for assets, and after a damaged cached file was read ([Hooks before and after a read](#hooks-before-and-after-a-read)); main thread |
 | `u32 release_component_values(span<const u16>, component_release_reason)` | before a module's binary closes: destroy its component values in every payload ([A module's component values](#a-modules-component-values)); main thread |
 | `asset_subscription subscribe(asset_event_callback)` / `void unsubscribe(asset_subscription)` | events |
 | `asset_manager_stats stats()` / `u64 frame_index()` / `bool is_shut_down()` | statistics |

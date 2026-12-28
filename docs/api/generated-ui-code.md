@@ -13,7 +13,7 @@ for each event, and each registry entry becomes a property of `UI.Instances`: th
 ## Generating the code
 
 The editor command `ui.generate` writes the code. This version of the editor has no menu item for it: type
-`ui.generate` in the **AI session** panel (**Window** > **AI session**) and press Enter, or have an agent send it
+`ui.generate` in the **AI Session** panel (**Window** > **AI Session**) and press Enter, or have an agent send it
 ([Authoring UI with an agent](authoring-ui-with-an-agent.md)). The editor then compiles the new code by itself, as after
 every change to your scripts ([Your first C# script](first-csharp-script.md#compile-your-scripts)).
 

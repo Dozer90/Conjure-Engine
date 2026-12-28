@@ -48,7 +48,7 @@ types live in `namespace conjure::editor`, the UI in `conjure::editor::ui` and t
 | [Access tokens and the audit log](access-and-audit.md) | let a program connect, give it full control or inspect-only access, read what clients did; the C++ token helpers and `audit_log` |
 | [Game UI authoring and generated C#](game-ui-authoring.md) | create, read and edit game UI documents with the `ui.*` commands, generate the C# facades scripts use, and keep the engine's own content read-only (`READ_ONLY_MOUNT`) |
 | [Headless mode and the command model](headless-and-commands.md) | embed or extend the editor from C++: `editor_application` and its startup order, `editor_context`, the dispatcher and registry, undo, play and play-mode persist, picking, screenshots, the user's settings, module commands and panels; which projects the editor opens (project trust) |
-| [The workspace UI](workspace-ui.md) | the Dear ImGui workspace: the default layout and its file, the menus and dialogs, the start screen, the panels, the Scene and Game panels, the Project Settings window, the inspector's property drawers, the gizmo, persist in the UI, writing a panel |
+| [The workspace UI](workspace-ui.md) | the Dear ImGui workspace: the default layout and its file, the menus and dialogs, prompts, autosave and recovery, the start screen, the panels, moving and deleting files, the Scene and Game panels, the Project Settings window, the inspector's property drawers, the gizmo, persist in the UI, writing a panel |
 | [The toolbar and the status bar](toolbar-and-status-bar.md) | the two fixed bars around the dockspace, drawn with the widget kit: every control, segment and key |
 | [Themes](themes.md) | the look of the editor as data: the theme file, its readability rules, the built-in themes, user themes and the `editor.theme.*` commands |
 | [Fonts and code ligatures](fonts.md) | the editor's fonts, the size of its text and the UI scale, the code font's ligatures and `editor.preferences.*` |
@@ -67,7 +67,7 @@ Every public header of the editor, by include path, and the page that covers it.
 | `conjure/editor/command_dispatcher.h`, `conjure/editor/command_registry.h`, `conjure/editor/editor_command.h`, `conjure/editor/builtin_commands.h`, `conjure/editor/schema_validator.h` | the command model | [Headless mode and the command model](headless-and-commands.md#the-command-model) |
 | `conjure/editor/undo_stack.h`, `conjure/editor/selection_set.h`, `conjure/editor/play_controller.h`, `conjure/editor/picker.h`, `conjure/editor/screenshot_service.h`, `conjure/editor/editor_camera.h`, `conjure/editor/console_buffer.h` | the editor services | [Headless mode and the command model](headless-and-commands.md#undo-selection-play) |
 | `conjure/editor/persist_list.h`, `conjure/editor/play_edit_log.h` | values kept from play, and who changed what during play | [Headless mode and the command model](headless-and-commands.md#play-mode-persist) |
-| `conjure/editor/user_settings.h`, `conjure/editor/editor_ui_host.h` | the user's own settings (theme, recent projects, UI scale, code ligatures), and what the windowed UI does for core commands | [Headless mode and the command model](headless-and-commands.md#user-settings-and-the-ui-host) |
+| `conjure/editor/user_settings.h`, `conjure/editor/editor_ui_host.h` | the user's own settings (theme, recent projects, UI scale, undo limits, what panels remember), and what the windowed UI does for core commands | [Headless mode and the command model](headless-and-commands.md#user-settings-and-the-ui-host) |
 | `conjure/editor/theme.h`, `conjure/editor/theme_library.h` | themes as data: the model, the file and its rules, the built-in and user themes | [Themes](themes.md) |
 | `conjure/editor/entity_ref.h`, `conjure/editor/reflection_path.h`, `conjure/editor/event_broadcaster.h` | addressing and events | [Headless mode and the command model](headless-and-commands.md#addressing-and-events) |
 | `conjure/editor/editor_error.h` | the protocol's error codes | [The AI control protocol](ai-protocol.md#the-wire) |
@@ -75,8 +75,8 @@ Every public header of the editor, by include path, and the page that covers it.
 | `conjure/editor/kit_panel_desc.h` | the kit records a module adds: panels, icons and property drawers | [The widget kit](widget-kit.md) |
 | `conjure/editor/protocol/protocol_message.h`, `conjure/editor/protocol/protocol_server.h`, `conjure/editor/protocol/protocol_transport.h`, `conjure/editor/protocol/loopback_transport.h`, `conjure/editor/protocol/line_splitter.h` | the wire and the server | [The AI control protocol](ai-protocol.md#server-and-transports-from-c) |
 | `conjure/editor/protocol/access_token.h`, `conjure/editor/protocol/audit_log.h` | the two tokens and the audit log | [Access tokens and the audit log](access-and-audit.md) |
-| `conjure/editor/ui/editor_layer.h`, `conjure/editor/ui/editor_workspace.h`, `conjure/editor/ui/editor_panel.h`, `conjure/editor/ui/editor_icon.h`, `conjure/editor/ui/start_screen.h`, `conjure/editor/ui/property_drawer.h`, `conjure/editor/ui/gizmo_controller.h`, `conjure/editor/ui/hierarchy_cache.h`, `conjure/editor/ui/imgui_frame_scope.h` | the workspace | [The workspace UI](workspace-ui.md) |
-| `conjure/editor/ui/panels/ai_session_panel.h`, `conjure/editor/ui/panels/asset_browser_panel.h`, `conjure/editor/ui/panels/console_panel.h`, `conjure/editor/ui/panels/export_dialog.h`, `conjure/editor/ui/panels/game_panel.h`, `conjure/editor/ui/panels/hierarchy_panel.h`, `conjure/editor/ui/panels/history_panel.h`, `conjure/editor/ui/panels/inspector_panel.h`, `conjure/editor/ui/panels/persist_panel.h`, `conjure/editor/ui/panels/profiler_panel.h`, `conjure/editor/ui/panels/project_settings_panel.h`, `conjure/editor/ui/panels/viewport_panel.h` | the built-in panels | [The workspace UI](workspace-ui.md#panels) |
+| `conjure/editor/ui/editor_layer.h`, `conjure/editor/ui/editor_workspace.h`, `conjure/editor/ui/editor_panel.h`, `conjure/editor/ui/editor_icon.h`, `conjure/editor/ui/start_screen.h`, `conjure/editor/ui/prompt.h`, `conjure/editor/ui/property_drawer.h`, `conjure/editor/ui/gizmo_controller.h`, `conjure/editor/ui/hierarchy_cache.h`, `conjure/editor/ui/imgui_frame_scope.h` | the workspace | [The workspace UI](workspace-ui.md) |
+| `conjure/editor/ui/panels/ai_session_panel.h`, `conjure/editor/ui/panels/asset_browser_panel.h`, `conjure/editor/ui/panels/asset_properties_panel.h`, `conjure/editor/ui/panels/console_panel.h`, `conjure/editor/ui/panels/export_dialog.h`, `conjure/editor/ui/panels/game_panel.h`, `conjure/editor/ui/panels/hierarchy_panel.h`, `conjure/editor/ui/panels/history_panel.h`, `conjure/editor/ui/panels/inspector_panel.h`, `conjure/editor/ui/panels/persist_panel.h`, `conjure/editor/ui/panels/profiler_panel.h`, `conjure/editor/ui/panels/project_settings_panel.h`, `conjure/editor/ui/panels/viewport_panel.h` | the built-in panels | [The workspace UI](workspace-ui.md#panels) |
 | `conjure/editor/ui/panels/toolbar_panel.h`, `conjure/editor/ui/status_bar.h` | the two fixed bars around the dockspace | [The toolbar and the status bar](toolbar-and-status-bar.md) |
 | `conjure/editor/ui/theme_applier.h`, `conjure/editor/ui/panels/theme_editor_panel.h` | how the editor shows a theme, and the Themes panel | [Themes](themes.md) |
 | `conjure/editor/kit/kit.h`, `conjure/editor/kit/catalogue.h`, `conjure/editor/kit/colour_picker.h`, `conjure/editor/kit/containers.h`, `conjure/editor/kit/controls.h`, `conjure/editor/kit/fields.h`, `conjure/editor/kit/icons.h`, `conjure/editor/kit/input.h`, `conjure/editor/kit/kit_context.h`, `conjure/editor/kit/layout.h`, `conjure/editor/kit/paint.h`, `conjure/editor/kit/popups.h`, `conjure/editor/kit/record.h`, `conjure/editor/kit/tokens.h`, `conjure/editor/kit/views.h`, `conjure/editor/kit/widget.h` | the widget kit (`kit.h` includes the rest) | [The widget kit](widget-kit.md) |
@@ -97,7 +97,7 @@ On Windows only the first line runs `conjure_editor`, the GUI program. The headl
 PowerShell returns at once from a GUI one.
 
 Opening a project runs its scripts and native modules, so the editor opens one only after you answered for it.
-The window asks the first time, in a dialog titled "Trust this project?", and remembers the answer for you on this
+The window asks the first time, in a dialog titled "Trust This Project", and remembers the answer for you on this
 machine, outside the project. A headless run cannot ask: `--trust-project` answers for that run, and without an
 answer it exits with 2. `--safe-mode` opens the project without running any of it, and needs no answer. A project the
 editor created itself in a new folder is trusted from the start
@@ -113,7 +113,8 @@ warning that the runtime executable, library and shaders were not copied. A clie
 with `copyRuntime` set made that choice itself and gets no such warning.
 
 An export into a folder that already holds an exported game is refused; add `--overwrite` to replace it. The earlier
-game stays whole until the new one is complete.
+game stays whole until the new one is complete. An export that has a runtime starts the copied game once for a few
+frames without a window and fails when it does not run; `--no-check-startup` leaves that out.
 
 ```
 -> {"id":1,"cmd":"session.hello","args":{"clientName":"my-agent"}}
@@ -127,7 +128,7 @@ game stays whole until the new one is complete.
 
 | Term | Meaning here |
 |---|---|
-| command | a named request with a JSON schema for its arguments and its result, flags and a handler; 128 built in |
+| command | a named request with a JSON schema for its arguments and its result, flags, and a handler; 139 built in |
 | inverse | the command that undoes a mutating command; stored by the undo stack |
 | revision | a counter bumped by every mutation; every mutating result carries it |
 | transport | where request lines come from: TCP (`--ai-port`), stdio (`--ai-stdio`), the in-process loopback (tests), or the local UI |

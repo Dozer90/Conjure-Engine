@@ -124,13 +124,15 @@ keeps its place. The built-in panels, in the Window menu's order:
 | Game | `game` | yes | what the player would see |
 | Hierarchy | `hierarchy` | yes | the scene tree, in a keyed `kit::tree_view` over `hierarchy_cache`'s rows |
 | Inspector | `inspector` | yes | the primary selection's components through the property drawers, in a `kit::property_grid` |
+| Properties | `asset_properties` | no | the selected asset's import settings, or a material's values, what was cooked from it, and its last import's messages |
 | Project Settings | `project_settings` | no | the open project's settings, in a window of its own that is never docked |
-| Assets | `assets` | yes | the asset database's primary assets in a `kit::table_view` |
+| Preferences | `preferences` | no | what one person chose for the editor, in a window of its own that Edit > Preferences... opens; the Window menu does not list it |
+| Assets | `assets` | yes | the project's folders in a `kit::tree_view`, beside what the open one holds, as a `kit::table_view` or a `kit::grid_view` |
 | Persist | `persist` | yes | the pins of the play session |
 | Console | `console` | yes | the console ring's lines in a `kit::list_view` |
 | History | `history` | no | the undo stack |
 | Profiler | `profiler` | no | the engine's frame statistics |
-| AI session | `ai_session` | no | an in-process protocol session over the loopback transport |
+| AI Session | `ai_session` | no | what the connected agents did, and an in-process protocol session over the loopback transport |
 | Export | `export` | no | the export dialog |
 | Themes | `theme_editor` | no | the Theme editor |
 | Widget gallery | `widget_gallery` | no | every kit widget in every state, described in [The Widget gallery](widget-kit.md#the-widget-gallery) |
@@ -166,42 +168,41 @@ and factory per panel), the instances and `draw()`; `ui/editor_workspace_layout.
 layout and the open-panel section of the layout file; `ui/editor_workspace_menus.cpp` the menu bar, the global
 shortcuts, Save scene as, the unsaved-changes question and the dialogs the menus open;
 `ui/editor_workspace_script_menus.cpp` the Assets menu's Compile scripts and the dialog of its Create > Script..., the
-Entity menu's Attach script... and Create prefab..., their dialogs, and the answers they wait for. The toolbar
+Entity menu's Attach Script... and Create Prefab..., their dialogs, and the answers they wait for. The toolbar
 (`ui/panels/toolbar_panel`), the status bar (`ui/status_bar`), the start screen (`ui/start_screen`) and the private
 `ui/project_flow` complete it. The menus, dialogs, bars and the start screen draw with the kit alone; the form
-helpers they share are in the private `ui/ui_forms.h`.
+helpers they share are in the private `ui/ui_forms.h`. Every question and message is a `ui::prompt`
+([Prompts](editor/guides/workspace-ui.md#prompts)).
 
 A frame of `editor_workspace::draw` with a project open runs in this order:
 
 1. load the layout if the layer has not (a workspace drawn without a layer), consume a layout reset, and build the
    default layout when it is due;
 2. submit the dockspace, inside a `kit::dockspace_scope`, under a fixed id;
-3. draw the menu bar with its title area, the toolbar and the status bar;
-4. handle the global shortcuts;
-5. draw the panels by index, never by iterator, because a panel may open another one while it draws;
-6. take a scene the Assets panel asked to open through the unsaved-changes question, take the Persist panel's go-to
-   request (the Inspector is brought forward and sent to the pin), bring the Persist panel forward when a pin was
-   added, hide the panels the Window menu closed, and settle the default layout's front tabs and the panel being
-   brought forward;
-7. draw the tab's context menu, Save scene as, the dialogs and the project trust question;
+3. draw the menu bar, the toolbar, the Safe Mode bar while the project is open without its code, and the status bar;
+4. draw the panels by index, never by iterator, because a panel may open another one while it draws;
+5. take a scene the Assets panel asked to open through the unsaved-changes question, then handle the global shortcuts;
+6. bring Properties forward when the Assets panel asked for it, take the Persist panel's go-to request (the Inspector is
+   brought forward and sent to the pin), bring the Persist panel forward when a pin was added, hide the panels the
+   Window menu closed, and settle the default layout's front tabs and the panel being brought forward;
+7. draw the tab's context menu, Save scene as, the dialogs, the project trust question, the questions about moving
+   scripts, about a change too large to undo, and about a person's own layout, the waits for an import and for a
+   compile, the scene recovery question and, when no other popup is open, the next prompt somebody handed to `show()`;
 8. paint the dock chrome over every tab bar ImGui laid out this frame, and retire the tabs of panels hidden in it;
 9. write the layout when a default was just built, or when ImGui reports a change (`io.WantSaveIniSettings`).
 
 **Menus and shortcuts.** The menu bar holds File, Edit, Assets, Entity, Play, Window and Help, drawn with
-`kit::menu_bar`, `kit::menu` and `kit::menu_item`, then its title area: the project's name in muted text, "/" in
-faint and the scene's file name in strong (without its folders or `assets://`; the scene's own name while it has no
-file, "Untitled" while that is empty too), passive kit labels keyed `TITLE_PROJECT_KEY`, `TITLE_DIVIDER_KEY` and
-`TITLE_SCENE_KEY` in the frame record. Without a scene the title area shows the project's name alone. A menu's or
-item's key is its label, so ids are the ones ImGui's `BeginMenu` and `MenuItem` give the same labels, and tests
-activate items by id. A disabled kit item never presses, not even through `ActivateItemByID`, and a menu whose items
-are all disabled shows its title disabled. Edit > Preferences holds Themes, which opens the Theme editor, and Code
-ligatures, which sends `editor.preferences.set` from the UI client. The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S,
-F5, Shift+F5) are `kit::shortcut`s on ImGui's global route, submitted every frame so the route stays claimed. A modal
-popup does not block a global route, so the shortcuts wait while a workspace dialog, Save scene as or the trust
-question is up. `play_action(state, hasScene)` in `editor_workspace_menus.cpp` is the one rule for Play:
-`play.start` while editing with a scene, `play.resume` while paused, and nothing while playing; F5 and the Play
-menu's Play follow it. The toolbar's Play/Pause toggle does the same while editing or paused, and while playing it is
-Pause (`play.pause`).
+`kit::menu_bar`, `kit::menu`, and `kit::menu_item`. A menu's or item's key does not change with its label, and tests
+activate items by id. A disabled kit item never presses, not even through `ActivateItemByID`, and a menu whose items are
+all disabled shows its title disabled. Edit > Preferences... opens the Preferences window, whose settings send
+`editor.preferences.set` from the UI client and whose Themes page opens the Theme editor. The global shortcuts (Ctrl+Z,
+Ctrl+Y, Ctrl+S, Ctrl+D, F, F5, Shift+F5, Shift+F1) are `kit::shortcut`s on ImGui's global route, submitted every frame
+so the route stays claimed. A modal popup does not block a global route, so all but Shift+F1, which only gives the mouse
+back, wait while a workspace dialog, Save scene as, or the trust question is up. `play_action(context)` in
+`editor_workspace_menus.cpp` is the one rule for Play: `play.start` while editing with a scene and outside Safe Mode,
+`play.resume` while paused, and nothing while playing. The Play menu's Play follows it. F5 and the toolbar's Play/Pause
+toggle do the same while editing or paused, and pause the game while it plays (`play.pause`); F5 stays the game's while
+the game holds the mouse.
 
 **Script and prefab items.** Assets > Create > Script needs a project. In a build with scripting, the Assets
 menu also offers Compile scripts. It requires a script asset and no pending compile or outstanding menu request.
@@ -209,21 +210,21 @@ The command can create `Game.csproj`. Entity > Attach script requires a primary 
 `editor_context::can_run_scripts()`, including during Play. Create prefab requires a primary selection, the
 editing state, an asset database, and no pending prefab request.
 
-- *New script* checks the name with `is_valid_identifier` before sending `script.create {name, template}`.
+- *New script* checks the name with `is_valid_identifier` before sending `script.create {name, template, location}`.
   The template defaults to `Behaviour`. The other choice is `Empty`. The new class belongs to `Game` and its
-  file is `assets://scripts/<name>.cs`.
-- *Script errors* shows error and warning counts above a `kit::list_view` of codes, locations, and messages.
-  Locations inside the project are relative to its root. After `MAX_ERROR_ROWS` (10) the list scrolls.
-  Clicking a diagnostic for a C# file within the assets calls `script.open`.
+  file is `<name>.cs` in the chosen assets folder, `scripts` to begin with.
+- *Script Errors* says how many errors there are above a `kit::list_view` of files, lines, and messages, the warnings
+  among them. After `MAX_ERROR_ROWS` (10) the list scrolls. Clicking a diagnostic for a C# file within the assets, or
+  Open Script, calls `script.open`.
 - *Attach script* lists the sorted, de-duplicated union of the scripts among `script.list`'s
   `scripts[].classes[]` and its `loadedClasses`, read once as the dialog opens, and sends
   `script.attach {entity, className}`. With no class, Attach is disabled and a hint says that no script was found,
-  what a script is, how to make one, and to compile first when its base class comes from a library. When `script.list` was refused, its message
-  shows in the problem line instead and the hint is left out.
-- *Create prefab* has a Path field filled with `prefabs/<entity name>`: every character but an ASCII letter, a
-  digit, `-`, `_`, and a space becomes `_`, and a name that is empty or all spaces gives `prefabs/prefab`. It sends
-  `prefab.create {entity, path}`, never wrapped in `editor.batch`, so the main thread stays free while the new
-  prefab loads.
+  what a script is, how to make one, and to compile first when its base class comes from a library. When `script.list`
+  was refused, its message shows in the problem line instead and the hint is left out.
+- *Create Prefab* takes a name, filled in from the entity's, and a folder of the assets, `prefabs` to begin with. In
+  the filled-in name every character but an ASCII letter, a digit, `-`, `_`, and a space becomes `_`, and a name that is
+  empty or all spaces gives `prefab`. It sends `prefab.create {entity, path}`, never wrapped in `editor.batch`, so the
+  main thread stays free while the new prefab loads.
 
 Attach script and Create prefab act on the entity that was primary as they opened; when it was destroyed meanwhile
 they say "The entity is gone: select another one." Compile scripts and Create prefab wait for their answers through
@@ -240,14 +241,15 @@ two `support::tracked_command`s, which `poll_script_requests` takes once per fra
 - What an answer opens (a message or Script errors) waits while another workspace dialog, Save scene as, or the
   trust question is up, and they open one at a time.
 
-**Unsaved changes.** While the open scene has unsaved changes (`editor_context::scene_dirty`, set by the rule in
-[Scene dirty state](editor.md#scene-dirty-state)), the title area shows
-a 7 px dot in the play tone after the scene's name, with the tooltip "Unsaved changes" and no text beside it
-(`TITLE_UNSAVED_KEY`). It is the editor's one unsaved-changes indicator: the status bar does not show the scene.
-Opening a project or a scene, New scene, Quit and closing the window ask first while the scene has unsaved changes:
-Save, Discard or Cancel. The workspace holds a `pending_action` meanwhile and performs it after the answer. Saving
-while playing sends `play.stop` first, because saving is an editing-state command and the scene to keep is the edited
-one with the pins applied; a scene without a file goes through Save scene as, which carries the pending action.
+**Unsaved changes.** While the open scene has unsaved changes (`editor_context::scene_dirty`, set by the rule in [Scene
+dirty state](editor.md#scene-dirty-state)), the Hierarchy's scene row shows a dot beside the scene's name
+(`hierarchy_panel::UNSAVED_KEY`), and its tooltip says "Unsaved changes". It is the editor's one unsaved-changes
+indicator: the status bar does not show the scene. A windowed editor also keeps a recovery copy of such a scene
+([Autosave and recovery](editor/guides/workspace-ui.md#autosave-and-recovery)). Opening a project or a scene, New scene,
+Quit and closing the window ask first while the scene has unsaved changes: Save, Don't Save, or Cancel. The workspace
+holds a `pending_action` meanwhile and performs it after the answer. Saving while playing sends `play.stop` first,
+because saving is an editing-state command and the scene to keep is the edited one with the pins applied; a scene
+without a file goes through Save scene as, which carries the pending action.
 
 **The toolbar and the status bar** are fixed bars, not dock nodes: each opens a `kit::viewport_bar` (a borderless
 window across the main viewport that reserves its strip of the work area from the next frame on) inside a
@@ -265,55 +267,64 @@ window across the main viewport that reserves its strip of the work area from th
   while snapping is on; its step field sets `joinedLeft`, so Snap draws the column they share, is disabled while
   snapping is off, and edits the step of the gizmo's current tool (Select snaps with the translate step).
 - Play/Pause is one toggle: Play while editing (`play.start`, disabled without a scene), Pause while playing
-  (`play.pause`), and lit while paused, when it resumes the game (`play.resume`). Stop sends `play.stop`. Step pauses
-  a running game first (`play.pause`, which is synchronous) and then sends `play.step` without a count. Layout opens
-  a menu with Reset layout (`editor.layout.reset`). Undo and Redo live in the Edit menu and on Ctrl+Z and Ctrl+Y only,
-  no text repeats the play state (the lit play controls show it), and the pins of a play session are the Persist
-  panel's, not a toolbar control's.
+  (`play.pause`), and lit while paused, when it resumes the game (`play.resume`). Stop sends `play.stop`. Step pauses a
+  running game first (`play.pause`, which is synchronous) and then sends `play.step` without a count. Layout opens a
+  menu with Default and Reset Layout (`editor.layout.reset`), the person's own layouts, and an item that saves one. Undo
+  and Redo live in the Edit menu and on Ctrl+Z and Ctrl+Y only, no text repeats the play state (the lit play controls
+  show it), and the pins of a play session are the Persist panel's, not a toolbar control's.
 - The status bar shows no state text, no scene and no pins. Its leading segment, the AI port after the online dot,
   exists only while an AI transport is open: "AI port 47820" while the TCP port listens, "AI stdio" while a stdio
   agent is connected without it, then ", 1 client" or ", N clients" from `protocol_server::agent_count()` (TCP and
   stdio clients, counted once their `session.hello` passed where a token is required, never the in-process AI
-  session panel). Otherwise nothing leads. The build, backend and GPU (`Debug · D3D12 · <adapter>`, with `no GPU`
+  Session panel). Otherwise nothing leads. The build, backend, and GPU (`Debug · D3D12 · <adapter>`, with `no GPU`
   in place of an unknown adapter) and the frame rate over the last `FPS_FRAMES` (60) frames, in `MONO_SMALL`, trail
   from the right. The texts are rebuilt into the same strings every frame, so steady frames allocate nothing.
 
 **The layout file.** The layout is kept in `project://.conjure/editor_layout.ini` (`LAYOUT_FILE`), read with
 `LoadIniSettingsFromMemory` and written with `SaveIniSettingsToMemory` and the virtual file system's
-`write_file_atomic`; `io.IniFilename` stays null, so ImGui never touches a file itself. ImGui's ini keeps where a
-window is, not whether it is open, so the workspace registers an `ImGuiSettingsHandler` of type `ConjurePanels` whose
-`[ConjurePanels][Open]` section holds one `<name>=0|1` line per panel. The handler is registered with an
-`ImGuiContextHookType_Shutdown` hook, so a workspace that outlives its ImGui context never touches it again. A project
-without the file, or whose file holds no dock state for the dockspace, gets the default layout, built with ImGui's
-`DockBuilder` on the first draw whose display is not degenerate; nothing is saved until then, because an empty
-dockspace node in the file would stop every later session from building it. The default layout docks Scene and Game
-in the centre, Hierarchy on the left, the Inspector on the right, and along the bottom Assets,
-Persist, Profiler and History beside Console and AI session. Its regions are 262 px (left), 340 px (right) and 236 px
-(bottom) wide or tall at 100 %, grown with the kit's scale, and computed for the work area the bars will leave,
-because this frame's bars are not submitted yet. Window > Reset layout and `editor.layout.reset` rebuild it.
+`write_file_atomic`; `io.IniFilename` stays null, so ImGui never touches a file itself. ImGui's ini keeps where a window
+is, not whether it is open, so the workspace registers an `ImGuiSettingsHandler` of type `ConjurePanels` whose
+`[ConjurePanels][Open]` section holds one `<name>=0|1` line per panel, and whose `[ConjurePanels][Preset]` section holds
+the id of the person's own layout in use. The handler is registered with an `ImGuiContextHookType_Shutdown` hook, so a
+workspace that outlives its ImGui context never touches it again. A project without the file, or whose file holds no
+dock state for the dockspace, gets the default layout, built with ImGui's `DockBuilder` on the first draw whose display
+is not degenerate; nothing is saved until then, because an empty dockspace node in the file would stop every later
+session from building it. The default layout docks Scene and Game in the centre, Hierarchy on the left, Inspector and
+Properties on the right, and along the bottom Assets, Persist, Profiler, and History beside Console and AI Session. Its
+regions are 262 px (left), 340 px (right), and 236 px (bottom) wide or tall at 100 %, grown with the kit's scale, and
+computed for the work area the bars will leave, because this frame's bars are not submitted yet. Window > Reset layout
+and `editor.layout.reset` rebuild it.
+
+**A person's own layouts** are in `layouts.json` in the user configuration folder, not in the project. The private
+`ui/own_layouts.h` reads and writes them: each has an id, a name, and which panels stand where, by their registry names
+and as shares of the window, floating ones included. A damaged file is kept as it is, and saving stays off until it is
+repaired and a project is opened again.
 
 **The tab's context menu.** Panel tabs have no close button. A right click on a panel's tab (its header when it is
-alone in its node, its title bar while it floats) opens a kit menu with Close, Close others, Undock and Reset layout,
-each disabled where it cannot act.
+alone in its node, its title bar while it floats) opens a kit menu with Close, Close others, Undock, and Reset layout,
+each disabled where it cannot act. The Game panel's also has Show on Play.
 
-**The start screen.** Without a project, `draw()` shows the menu bar, the status bar and the `start_screen` in place
-of the dockspace and the panels; the Theme editor can still be opened, since themes belong to the user. The start
-screen (`conjure/editor/ui/start_screen.h`) lists the recent projects of the user settings, most recent first, marks
-one whose folder no longer holds a `project.json` as missing, and offers Open (`project.open`) and New
-(`project.create`, then `project.open`). `ui/project_flow` checks a typed path first, so a typo gets a sentence
-instead of a command error, and accepts a path pasted with quotes around it. A windowed editor whose `--project`
+**The start screen.** Without a project, `draw()` shows the menu bar and the `start_screen` in place of the two bars,
+the dockspace, and the panels; Preferences and the Theme editor can still be opened, since both belong to the user. The
+start screen (`conjure/editor/ui/start_screen.h`) has two tabs. Recent Projects lists the recent projects of the user
+settings, most recent first, and marks one whose folder no longer holds a project file as missing. New Project creates
+one (`project.create`, then `project.open`). Open Project... beside the tabs asks the system's file window for a `.cnjr`
+file (`project.open`). `ui/project_flow` checks a path first, so a typo gets a sentence instead of a command error, and
+accepts a path pasted with quotes around it. A windowed editor whose `--project`
 could not be opened also starts here, and the first draw shows `editor_host::startup_problem()` as the Open
 problem. An open or a create that the trust question now asks about (`PROJECT_NOT_TRUSTED` while
 `editor_context::trust_prompt()` names that folder) is no failure: no problem line is shown, and Open in Safe Mode or
 Trust and Open completes the open.
 
 **The project trust question** is a kit modal dialog drawn by `editor_workspace::draw_trust_prompt` while
-`editor_context::trust_prompt()` names a project, over the start screen or the panels. It asks "Do you trust the
-authors of this project?", shows the folder and offers Trust and Open, which sends `project.trust` and then
-`project.open`; Open in Safe Mode, which sends `project.open` with `safeMode`; and Cancel, which dismisses the
-question. Escape answers Cancel, and Enter presses no other button. The dialog closes by itself when somebody else
-answers, for example a protocol client sending `project.trust`. While a project is open in Safe Mode,
-`ui/safe_mode_bar` draws a bar under the toolbar, whose Trust and Reload trusts the project and opens it again.
+`editor_context::trust_prompt()` names a project, over the start screen or the panels, once a held action's question and
+Save scene as are answered. Titled "Trust This Project", it names the folder, says that the project can run any code on
+the computer, and offers Open in Safe Mode, which sends `project.open` with `safeMode`; Trust and Open, which sends
+`project.trust` and then `project.open`; and Cancel, which dismisses the question. Escape answers Cancel, and Enter
+presses no other button. The dialog closes by itself when somebody else answers, for example a protocol client sending
+`project.trust`. While a project is open in Safe Mode, `ui/safe_mode_bar` draws a bar under the toolbar, whose Trust and
+Reload trusts the project and opens it again. For a project that still has a `project.json`, the same dialog first asks
+to rename that file to `<name>.cnjr`.
 
 **The question before a change too large to undo** is a kit modal dialog too, drawn by
 `editor_workspace::draw_unrecorded_prompt` once the trust question is answered ([The
@@ -355,16 +366,18 @@ alone and never into the renderer's debug draw, so the Game view, screenshots an
 
 **The options strip.** The 32 px strip above the picture (`draw_options_strip`) holds controls 24 px tall: a button with
 text, then icons, whose accessible names are their tooltips (in 2D, Orthographic's adds that it is always on). From the
-left: the button that says 2D or 3D, the view it is in, and is lit in 2D (`view.set_mode`; its accessible name is that
-text, its tooltip "2D view" or "3D view"), Orthographic (`view.set_camera`, locked on in 2D), Shaded, a spacer, the
-Grid, Bounds, Physics, Gizmos and Info toggles of `editor_context::debug_draw_flags` (`view.debug_draw`), a separator,
-and Focus (`view.focus`, F). Shaded is an icon button with a dropdown arrow whose menu chooses Lit or Ambient occlusion
-through `view.set_debug_view`; it shows `view.shading` while the view is lit and `view.shading.occlusion`, in the accent
-tone, while Ambient occlusion is on. The flags live in memory only, never on disk. Info is off by default; on, it shows
-the stats card (the play session's frame and time, the frame's CPU time, the GPU time of this view's passes where a GPU
-timed them and the draw calls the renderer recorded for it, the scene's sprites and entities) and the cursor chip (the
-world point under the pointer and, in 2D, the view's zoom). The card's line saying that Bounds or Physics left shapes
-out shows with Info off too, alone on the card, so a missing shape is never silent.
+left: the button that says 2D or 3D, the view it is in (`view.set_mode`; its accessible name is that text, its tooltip
+"2D view" or "3D view"), Orthographic (`view.set_camera`, locked on in 2D), Shaded, in 3D the fly speed where there is
+room for it, and at the right the Grid, Bounds, Physics, Icons, Gizmos, and Info toggles of
+`editor_context::debug_draw_flags` (`view.debug_draw`). F focuses (`view.focus`). Shaded is an icon button with a
+dropdown arrow whose menu chooses Lit or Ambient occlusion through `view.set_debug_view`; it shows `view.shading` while
+the view is lit and `view.shading.occlusion`, in the accent tone, while Ambient occlusion is on. The menu's Match game
+exposure (`matchGameExposure` in the user settings, on by default) gives the lit 3D view the game camera's exposure. The
+flags live in memory only, never on disk. Info is off by default; on, it shows the stats card (the play session's frame
+and time, the frame's CPU time, the GPU time of this view's passes where a GPU timed them and the draw calls the
+renderer recorded for it, the scene's sprites and entities) and the cursor chip (the world point under the pointer and,
+in 2D, the view's zoom). The card's line saying that Bounds or Physics left shapes out shows with Info off too, alone on
+the card, so a missing shape is never silent.
 
 The overlays stack in the options strip's order. The Grid lies under the scene. Over the picture, the bounds (muted, a
 selected entity's in the accent) come first and the colliders over them, so a collider as large as its entity's bounds
@@ -497,7 +510,7 @@ one. `editor_layer` owns it, next to its kit context.
   context's hover before drawing; each draw sets the style from the shown theme in the highlight's role: accent while
   editing, and play or persist while playing or paused, persist when every dragged entity has an entity pin of its
   own.
-- **The Theme editor** (`ui/panels/theme_editor_panel`, opened from Edit > Preferences > Themes) lists every theme,
+- **The Theme editor** (`ui/panels/theme_editor_panel`, opened from the Themes page in Preferences) lists every theme,
   sets the active one, and edits a working copy: Duplicate makes a copy under a new name, and changing a built-in
   makes a duplicate, since built-ins are read-only. While it has a copy, the whole editor previews the last version of
   it that passes `validate_theme`, so a value typed half-way never makes the editor unreadable. Everything that lasts

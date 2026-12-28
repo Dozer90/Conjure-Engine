@@ -19,7 +19,7 @@ sheet through an agent connected to the editor, give it the file name and a requ
 > through frame 4 at 8 frames per second.
 
 The editor command is `asset.import`, which you can also send yourself from the
-[AI session](editor-tour.md#ai-session) panel. Its `options.spriteSheet` setting describes the layout, names,
+[AI Session](editor-tour.md#ai-session) panel. Its `options.spriteSheet` setting describes the layout, names,
 and clips, as in [this complete example](../handbook/engine/assets/guides/database-and-import.md#sprite-sheet-settings).
 If the sheet has no names yet, you can omit them to get `Frame 1`, `Frame 2`, and so on.
 

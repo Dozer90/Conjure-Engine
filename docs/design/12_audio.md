@@ -23,7 +23,7 @@ The module plays `audio_clip` assets through **voices**, mixes voices into **gro
 | A5 | Every voice is **retained or one-shot** (`play_params.retain`, default `false` = one-shot). One-shot voices are released by `audio_engine::end_frame()` once finished; retained voices live until `release(voice)`. `end_frame()` publishes the finished list for the engine's `engine.audio_finish_one_shots` system (FRAME_END). | Fire-and-forget sounds need no bookkeeping by callers; components that keep a handle get an explicit lifetime. |
 | A6 | PCM lives in `pcm_buffer` objects shared through `std::shared_ptr<const pcm_buffer>`. The clip payload holds one; every playing voice holds a copy (acquired and released on the main thread only). The callback reads the raw pointer. | A pointer from `asset_ref::get()` is valid only until the end of the next frame (`05_assets.md` D4); a voice plays for minutes. Hot reload swaps the clip, playing voices finish on the old data, no dangling pointer, no `asset_handle` plumbing. |
 | A7 | Clip storage is **`PCM`** (decoded `f32` at import, mixed directly) or **`STREAMED`** (compressed bytes kept in memory, decoded incrementally into a per-voice ring as in A18). The import setting `storage: auto \| pcm \| streamed` uses `STREAMED` above `streamThresholdSeconds` (10 s) in `auto` mode. Decoding never happens inside the callback. | Music does not need 50 MB of PCM. Short effects do not need a decoder per voice. |
-| A8 | Decoding goes through miniaudio's decoders (`ma_decoder`, built with `MA_NO_ENGINE`, `MA_NO_NODE_GRAPH`, `MA_NO_GENERATION`): WAV, MP3 and FLAC are built in; **Ogg Vorbis requires `stb_vorbis` compiled into the miniaudio translation unit** (`third_party/src/miniaudio_impl.c` gains `#define STB_VORBIS_HEADER_ONLY` + `extras/stb_vorbis.c` before `miniaudio.h` and the implementation after it). Decoding is identical on both backends ("decoding runs for real", `08_testing.md` 8.4). Since miniaudio 0.11.26 the decoder reads a WAV's declared data size itself, so a clip reports its declared length, a header declaring more frames than the file can hold is `DECODE_FAILED`, and a stream refuses a seek past the frames the data holds (the engine's WARN names the frame audio resumes from); an MP3's Xing or Info frame count is bounded by the file size (`DECODE_FAILED` beyond it), its length excludes LAME's encoder delay and padding, and a failed seek restores the position. | The brief requires `.wav .ogg .mp3`; without stb_vorbis miniaudio rejects `.ogg`. |
+| A8 | Decoding goes through miniaudio's decoders (`ma_decoder`, built with `MA_NO_ENGINE`, `MA_NO_NODE_GRAPH`, `MA_NO_GENERATION`): WAV, MP3 and FLAC are built in; **Ogg Vorbis requires `stb_vorbis` compiled into the miniaudio translation unit** (`third_party/src/miniaudio_impl.c` gains `#define STB_VORBIS_HEADER_ONLY` + `extras/stb_vorbis.c` before `miniaudio.h` and the implementation after it). Decoding is identical on both backends ("decoding runs for real", `08_testing.md` 8.4). Since miniaudio 0.11.26 the decoder reads a WAV's declared data size itself, so a cut clip reports the whole frames it can play (its declared count only when no whole frame is left), a header declaring more frames than the file can hold is `DECODE_FAILED`, and a stream refuses a seek past the frames the data holds (the engine's WARN names the frame audio resumes from); an MP3's Xing or Info frame count is bounded by the file size (`DECODE_FAILED` beyond it), its length excludes LAME's encoder delay and padding, and a failed seek restores the position. | The brief requires `.wav .ogg .mp3`; without stb_vorbis miniaudio rejects `.ogg`. |
 | A9 | Cooked PCM keeps the **source sample rate** (optionally resampled at import by setting `sampleRate`); the per-voice linear resampler that already implements pitch absorbs `clipRate / mixRate`. No conversion at load. | Cooked blobs stay independent of the device; one resampler instead of two. |
 | A10 | Spatialisation v1: distance attenuation (`NONE, INVERSE, LINEAR, EXPONENTIAL` with `minDistance`, `maxDistance`, `rolloff`), constant-power stereo pan from listener-space azimuth, optional Doppler (`audio_settings.dopplerFactor`, default 0 = off). Stereo clips played as 3D voices are downmixed to mono before panning. No HRTF, reverb or occlusion. | Covers PacMan through a third-person 3D game; everything else is in section 11. |
 | A11 | Groups form a tree (`MAX_GROUPS = 32`, depth <= 8) with `MASTER_GROUP` always present. The main thread computes each group's **effective gain** (product up the chain) whenever a gain changes and sends it per group; a voice's final gain is `volume * effectiveGroupGain * attenuation`. Amended 2026-12-23 (code sweep F320): a changed effective gain ramps over `DEFAULT_RAMP_SECONDS` in the mixer (3.5). | The callback multiplies one number per voice. |
@@ -171,7 +171,8 @@ u16 channels; }` with `step = pitch * clipRate / mixRate`. Main-thread slot (`vo
 
 ### 2.4 Groups (`mix_groups.h`)
 
-`struct group_desc { core::string_id name; group_id parent = MASTER_GROUP; f32 gain = 1.0f; }` and
+`struct group_desc { core::string_id name; group_id parent = MASTER_GROUP; core::string_id parentName;
+f32 gain = 1.0f; }` (`parentName` names the parent where no id exists yet, as in settings; null means `parent`) and
 `struct group_info { group_id id; core::string_id name; group_id parent; f32 gain; f32 effectiveGain; bool paused;
 bool effectivePaused; }` (`paused` is the group's own flag, `effectivePaused` its own flag or any ancestor's, A17).
 The main thread owns `std::array<group_slot, MAX_GROUPS>`; the mixer owns `std::array<f32, MAX_GROUPS>` of effective
@@ -243,9 +244,8 @@ namespace conjure::audio {
         source_handle handle = {};         // CONJURE_FIELD_HIDDEN; TRANSIENT at ECS registration
     };
 
-    struct audio_listener {
+    struct audio_listener {                // 4 bytes; on or off is the component switch, not a field
         f32 gain = 1.0f;
-        bool active = true;
     };
 }
 CONJURE_REFLECT_STRUCT(conjure::audio::audio_source, "conjure.audio.audio_source",
@@ -255,7 +255,7 @@ CONJURE_REFLECT_STRUCT(conjure::audio::audio_source, "conjure.audio.audio_source
     CONJURE_FIELD(maxDistance, .min = 0.01), CONJURE_FIELD(rolloff, .min = 0.0, .max = 10.0),
     CONJURE_FIELD_HIDDEN(playbackRequest), CONJURE_FIELD_HIDDEN(isPlaying), CONJURE_FIELD_HIDDEN(handle))
 CONJURE_REFLECT_STRUCT(conjure::audio::audio_listener, "conjure.audio.audio_listener",
-    CONJURE_FIELD(gain, .min = 0.0, .max = 2.0), CONJURE_FIELD(active))
+    CONJURE_FIELD(gain, .min = 0.0, .max = 2.0))
 CONJURE_REFLECT_ENUM(conjure::audio::attenuation_model, "conjure.audio.attenuation_model",
     NONE, INVERSE, LINEAR, EXPONENTIAL)
 ```
@@ -372,11 +372,11 @@ the time to go back.
 
 Amended 2026-12-29 (#461). A source fade tracks the voice's played frames. Audio sync interpolates
 from the current volume to the clamped target (0–2) over the requested playback time. A pause holds
-the ramp. A fade requested while a PLAY is queued starts with the new voice. One requested before a
-first Play On Start also waits for the clip to load. Otherwise, a PLAY that finds its clip unloaded at
-the sync starts no voice and drops the fade. A copied handle must not advance a new source's fade.
-Changing the volume or clip, replacing a playing voice, or stopping cancels the fade. The source stays in
-playback at zero volume. See `15_bindings.md` 3.8.
+the ramp. If the clip for a manual Play is loading, the request and its fade wait together. The first
+Play On Start can wait too. A pending pause holds playback until resume. Start counting from the new
+voice's played frames, never from an old or copied handle. A volume edit cancels the fade alone. Stop,
+removing the source, or changing its clip cancels a waiting play and its fade. Replacing a playing voice
+ends its old ramp. Reaching zero volume leaves playback running. See `15_bindings.md` 3.8.
 
 ### 3.5 Group gains and group pause
 
@@ -402,6 +402,11 @@ whose effective flag changed (none when the flag is unchanged, or when an ancest
 subtree of each reparented child against its new parent, sends the groups that changed, and clears the retired
 slot's bit for its next occupant. Releasing a child under a paused parent clears only its own flag; it plays once
 every ancestor is released too.
+
+`replace_project_groups(groups)` swaps the groups that settings declared for a new list, between two sessions of Play.
+It checks the whole tree, the free slots, and the names of groups that code created before it touches a voice. An
+unchanged list keeps its ids. A changed one removes the old groups, each by `remove_group`, and creates the new ones,
+parents first, so every old id expires.
 
 Every effective flag changed by one `set_group_paused` call takes the requested value. The main thread sends
 those commands consecutively with the same fade duration, setting `moreGroupPauses` on all but the last.
@@ -592,7 +597,11 @@ namespace conjure::audio {
             [[nodiscard]] std::string_view id() const noexcept override;        // "conjure.audio.clip"
             [[nodiscard]] u32 version() const noexcept override;                // 1
             [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override;
-            [[nodiscard]] core::json::value default_settings() const override;
+            [[nodiscard]] core::json::document default_settings() const override;
+            [[nodiscard]] core::json::document describe_settings() const override;   // The options in Properties
+            [[nodiscard]] core::result<std::vector<assets::import_fact>> describe_cooked(
+              core::vfs::file *file, u64 offset, u64 size
+            ) const override;                                                   // Reads the 32-byte header only
             [[nodiscard]] core::result<assets::import_output> import(assets::import_context &context) const override;
     };
 
@@ -748,6 +757,7 @@ namespace conjure::audio {
             [[nodiscard]] const listener_state &listener() const noexcept;
             // Groups
             [[nodiscard]] core::result<group_id> create_group(const group_desc &desc);
+            [[nodiscard]] core::result<void> replace_project_groups(std::vector<group_desc> groups);   // 3.5
             [[nodiscard]] core::result<void> remove_group(group_id group);
             [[nodiscard]] group_id find_group(core::string_id name) const noexcept;   // Null name = MASTER
             void set_group_gain(group_id group, f32 gain);
@@ -801,7 +811,7 @@ shared between clips and voices (A6); clips are owned by `asset_slot`s; `voice_i
 
 | Situation | Behaviour |
 |---|---|
-| `audio_settings::validate()` fails (rate outside 8000..192000, period 0, unknown or cyclic group parent) | engine constructs on the `null` backend, `last_backend_error()` = `INVALID_SETTINGS`, ERROR log; the engine's `project.json` validation catches it earlier |
+| `audio_settings::validate()` fails (rate outside 8000..192000, period 0, unknown or cyclic group parent) | engine constructs on the `null` backend, `last_backend_error()` = `INVALID_SETTINGS`, ERROR log; the engine's project file validation catches it earlier |
 | Backend init or device start fails (`MINIAUDIO` or `AUTO`) | `null` backend stands in, WARN with miniaudio's result name, `fellBackToNull = true`; the device is tried again every 5 s (3.8); construction never fails (A1) |
 | Requested `deviceName` not found | default device used, WARN once it runs |
 | Device lost or stopped by the OS | `device_state::LOST`; voices frozen; recovery per 3.8, WARN when the first restart is due; after `maxRecoveryAttempts` -> `null` backend, WARN, until a device opens |
@@ -855,15 +865,19 @@ warnings stay suppressed. Only `miniaudio_backend.cpp` and `decoder_impl.cpp` in
 
 **Offers to `engine` (wave 4, `audio_subsystem`, R7).**
 - Startup step 11: map `engine::audio_config` (`enabled`, `backend`, `sampleRate`, `deviceName`, `masterGain`,
-  `dopplerFactor`, `speedOfSound`, `groups[] { name, parent, gain }`; `project.json` `"audio"` keys in snake_case,
+  `dopplerFactor`, `speedOfSound`, `groups[] { name, parent, gain }`; the project file's `"audio"` keys in snake_case,
   `06_engine_loop.md` 2.3/2.10, R52) to `audio::audio_settings` with `jobs = &context.jobs`; construct `audio_engine`;
   call `audio::register_asset_types(assets.types(), importers)`; register `audio_source` (field `handle` `TRANSIENT`)
-  and `audio_listener` into the `component_registry` from their reflection descriptions; set `engine_context::audio`.
+  and `audio_listener` into the `component_registry` from their reflection descriptions, both `SWITCHABLE`; set
+  `engine_context::audio`. Older scene and prefab files hold a listener's switch as an `active` field: reading one
+  drops the field, and `false` becomes the off tag.
 - Project settings for Doppler factor and speed of sound are read at construction. Changes take effect on
-  the next project open. Each frame starts with the unscaled audio update (3.2).
+  the next project open. The group list also takes effect at the next play.start, which hands it to
+  `replace_project_groups` (3.5) before any script runs and fails when the list is refused. Each frame starts with the
+  unscaled audio update (3.2).
 - `engine.audio_sync` (SYNC, `RUNS_WHILE_PAUSED`) reads `render_world_transform`, `audio_listener`,
   `disabled`, `inactive`, and `name`, and writes `audio_source`.
-  1. Choose the first enabled, active listener on an enabled object with enabled ancestors. Submit its
+  1. Choose the first listener that is switched on, on an enabled object with enabled ancestors. Submit its
      drawn pose, velocity, and gain before starting voices. A different listener starts a fresh motion
      sample. Losing the listener clears its
      measured velocity. With no listener components, retain the last pose and gain, initially the defaults.
@@ -878,7 +892,7 @@ warnings stay suppressed. Only `miniaudio_backend.cpp` and `decoder_impl.cpp` in
      on between syncs leaves playback unchanged. Switching the source component off directly releases
      the voice at REMOVED, even if it comes back on before SYNC. An off and on pair in a single command
      buffer leaves the component on throughout.
-  4. For an active source, PLAY replaces the voice. STOP, PAUSE, and RESUME act on the current voice.
+  4. For a source that is on, PLAY replaces the voice. STOP, PAUSE, and RESUME act on the current voice.
      A fresh `playOnStart` source tries to start when its clip is ready. Apply the component's parameters
      to its live voice, update `isPlaying`, and submit the spatial voices together with `set_positions`.
   5. Keep motion samples per owned voice and for the selected listener. Divide the change in drawn position
@@ -896,7 +910,9 @@ warnings stay suppressed. Only `miniaudio_backend.cpp` and `decoder_impl.cpp` in
   asynchronously, so the same fade has no fixed alignment with game frames.
 - `engine.audio_finish_one_shots` (FRAME_END) releases finished component voices and clears `handle.voice`
   and `isPlaying`. It preserves the started flag so `playOnStart` cannot restart a finished clip. Switching
-  off clears the entire handle. Only a finished voice still owned by its source can destroy a `oneShot` entity.
+  off clears the entire handle. A finished voice destroys its `oneShot` entity only while its source still owns it.
+  When a more important sound stole the voice (3.6), SYNC remembers the entity, and it is destroyed at the end of the
+  next frame that simulates, so not during a pause. A new PLAY or switching the source off cancels that.
   `audio_subsystem::end_frame` calls `end_frame()` after this processing.
 - Voice ownership (code sweep F144; none of the releases above existed, so every component voice stayed in the
   table and a destroyed emitter played on). The subsystem records which voice each entity owns (`entity -> voice_id`)
@@ -973,7 +989,7 @@ tests use `tests/.downloaded/audio/tone.{ogg,mp3,flac}` behind `precondition::DO
 | `test_clip_asset.cpp` | importer: `.wav` -> PCM blob with a correct header; `storage: streamed` keeps the original bytes byte-identical; `auto` switches at the threshold; `forceMono` / `sampleRate` / `normalize`; corrupt input -> `IMPORT_FAILED` with a message; unknown extension not claimed; `default_settings` round trips through JSON; two imports byte-identical. Loader: blob -> `audio_clip` via `memory_asset_source` + `load_blocking`; bad magic / version / size -> `INVALID_CLIP`; fallback served for a FAILED slot; reload publishes a new `pcm` pointer while an old `shared_ptr` stays valid |
 | `test_voice.cpp` | `play_params` defaults; clamping of every field (volume 5 -> 2, pitch 0 -> 0.25, NaN -> default, `maxDistance < minDistance` fixed up); `voice_info` defaults |
 | `test_mix_groups.cpp` | MASTER exists; `create_group` by name with parent; `find_group`; effective gain is the product up the chain; a parent gain change updates children in `null_backend_stats::groups`; a voice at volume 0.5 in `Music` (0.5) under master (0.5) renders at 0.125 (capture); `GROUP_LIMIT_REACHED` at 33; `DUPLICATE_GROUP`; `GROUP_CYCLE`; `remove_group` moves voices and children; `remove_group(MASTER)` refused; `set_group_paused` freezes cursors; hierarchical pause (A17, `regression - code sweep F319`): a paused group freezes its descendants' voices, `MASTER_GROUP` freezes every group without setting `is_paused()`, a group created under a paused group starts frozen, `remove_group` lifts an inherited pause from the whole reparented subtree and keeps a remaining ancestor's or the child's own; own against effective flag, through `group()` and `groups()`; one `SET_GROUP_PAUSED` per changed group and none for an unchanged flag or a stale id (also once its slot is reused); a split pause or resume holds back every changed flag until the same block, including after an empty block and a spill, with an independently paused child and an unrelated voice unchanged; a removed paused group's slot is reused unpaused; the deepest chain; a voice moved between groups; `stop` under a paused ancestor; both flags in `null_backend_stats::groups` |
-| `test_components.cpp` | `audio_source` / `audio_listener` trivially copyable; `sizeof(audio_source) == 88`; reflection lists the fields in order with offsets equal to `offsetof`; `playbackRequest`, `isPlaying`, `handle` hidden and absent from JSON; `clip` kind `ASSET_REF`; ranges present; JSON round trip of a source with a uuid clip; `attenuation_model` and `audio_playback_request` reflected |
+| `test_components.cpp` | `audio_source` / `audio_listener` trivially copyable; `sizeof(audio_source) == 88`, `sizeof(audio_listener) == 4`; reflection lists the fields in order with offsets equal to `offsetof`; `playbackRequest`, `isPlaying`, `handle` hidden and absent from JSON; `clip` kind `ASSET_REF`; ranges present; JSON round trip of a source with a uuid clip; `attenuation_model` and `audio_playback_request` reflected |
 | `test_audio_device.cpp` | `backend_desc` defaults; `audio_device_info` of the null backend (`"Null Output"`, default) |
 | `test_audio_backend.cpp` | `create_backend(NULL_BACKEND)` succeeds; `create_backend(AUTO)` never fails; `start` with a null callback -> `INVALID_SETTINGS`; `state()` STOPPED -> RUNNING -> STOPPED |
 | `test_null_backend.cpp` | `update(1/60)` renders 800 frames at 48 kHz with the fractional remainder carried (60 updates = exactly 48000 frames); callback invoked in `MIX_BLOCK_FRAMES` blocks; `renderCalls`; capture of a 1 kHz sine at gain 0.5 peaks at 0.5 +/- 1e-3; `virtual_time()` accumulates; `stats()` voice entry reflects the cursor advance; rendering 256 voices is allocation-free (`allocation_scope`) |

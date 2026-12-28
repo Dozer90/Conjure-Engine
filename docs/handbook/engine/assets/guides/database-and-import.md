@@ -79,6 +79,9 @@ core::result<void> open_project(
 | Change an asset's import settings | `read_meta(id)`, edit `settings`, `write_meta(id, meta)` |
 | Import a file with an importer other than its extension's | `set_importer(id, importerId)`, then `import` |
 | Rename, create or delete an asset from a tool | `move_asset`, `create_asset`, `delete_asset`, `delete_assets` ([Deleting assets](#deleting-assets)) |
+| Move several files at once, side files among them | `relocate_sources` ([Moving files from a tool](#moving-files-from-a-tool)) |
+| Take a whole folder out of the project, and put it back | `capture_folder`, `move_folder`, `discard_folder` ([Whole folders](#whole-folders)) |
+| Let people edit an importer's settings, and show facts about the result | `asset_importer::describe_settings`, `describe_cooked` ([Settings and facts](#settings-and-facts)) |
 | Pick up file changes while the editor runs | `polling_file_watcher` plus `hot_reload_controller::update()` each frame |
 <!-- doc-content:at_a_glance:end -->
 
@@ -99,14 +102,19 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 
 | Signature (short) | Purpose |
 |---|---|
-| `result<void> add_mount(name, rootPath)` / `add_mount(name, rootPath, fileSystem, readOnly)` / `span<const asset_mount> mounts()` | roots, scanned in the order added; the second form mounts a directory of another file system ([Mounts](#mounts)) |
+| `result<void> add_mount(name, rootPath)` / `add_mount(name, rootPath, fileSystem, readOnly, pathAccess = {})` / `span<const asset_mount> mounts()` | roots, scanned in the order added; the second form mounts a directory of another file system ([Mounts](#mounts)) |
 | `core::vfs::file_system &vfs()` | the database's own file system: the cache, the snapshot and every mount added without one |
 | `result<void> open(cacheRoot, platform)` / `bool is_open()` / `const asset_cache *cache()` | opens the blob cache and the snapshot |
 | `result<scan_report> scan()` | walk every mount, create missing `.meta` files, hash changed sources, compute the stale set |
 | `vector<asset_id> stale_ids()` / `bool is_stale(id)` / `result<import_report> import_stale(jobs)` / `result<import_report> import(ids, jobs)` | cook sources into the cache, one job per source |
-| `result<asset_id> add_file(assetPath)` / `result<asset_id> create_asset(assetPath, importerId, bytes)` | register a new source (and write it); `create_asset` removes the source again when its `.meta` cannot be written |
+| `void defer_stale_imports()` / `result<import_report> import_deferred(limits, jobs)` / `import_deferred_for(ids, jobs)` / `import_deferred_closure(root, jobs)` | import the stale sources in batches, after the start ([Deferred imports](#deferred-imports)) |
+| `result<void> request_cache_repair(id)` | marks the source of a cached file that failed validation for an import, by the next `import_stale()` or start |
+| `import_diagnostics last_import(id)` | the messages of the source's most recent import: `failure` (empty after a success), `warnings`, and `attempt`, which changes with every completed import. Empty until the first import since the database was made. Any thread |
+| `result<asset_id> add_file(assetPath, policy = CREATE_IF_MISSING)` / `result<asset_id> create_asset(assetPath, importerId, bytes)` | register a new source (and write it); `create_asset` removes the source again when its `.meta` cannot be written. With the `meta_policy` `REQUIRE_EXISTING`, `add_file` answers `NOT_FOUND` for a source without a `.meta` instead of writing one; `MATCH_REFUSED_UUID` is hot reload's, for a file that was refused as a copy |
 | `result<void> move_asset(id, newAssetPath)` / `result<void> delete_asset(id)` | rename keeps every uuid; delete removes source, `.meta`, blobs and records |
-| `result<void> delete_assets(ids, keeper)` | several primaries together, all or none; `keeper` may move the sources away instead ([Deleting assets](#deleting-assets)) |
+| `result<void> relocate_sources(paths, rewritten, move)` | several sources and their side files, all or none ([Moving files from a tool](#moving-files-from-a-tool)) |
+| `result<void> delete_assets(ids, keeper = nullptr, outUnchanged = nullptr)` | several primaries together, all or none; `keeper` may move the sources away instead ([Deleting assets](#deleting-assets)) |
+| `result<folder_records> capture_folder(assetPath)` / `result<void> check_folder_restore(folder)` / `result<void> move_folder(folder, restore, move)` / `result<string> discard_folder(folder)` | a folder of `assets://` with everything in it ([Whole folders](#whole-folders)) |
 | `result<vector<byte>> capture_missing_asset(id)` / `result<void> restore_missing_asset(id, assetPath, backup)` | the records and the `.meta` of an asset whose file is gone, kept for an undo ([Forgetting a missing asset](#forgetting-a-missing-asset)) |
 | `result<asset_meta> read_meta(id)` / `result<void> write_meta(id, meta)` | the sidecar; a changed uuid is refused; a new importer or new settings make the asset stale |
 | `result<void> set_importer(id, importerId)` | "import as": the `.meta` names another registered importer and takes its default settings, the uuid is kept and the asset is stale; `NO_IMPORTER` for an unknown id. For an importer that reads a format without claiming its extension (a `.glb` as `conjure.physics.collision_mesh_importer`). A loaded asset keeps its slot, its handles and its pin; the reload after the import re-types it in place (C++ guide: [Changing an asset's type](referencing-and-loading.md#changing-an-assets-type)) |
@@ -116,12 +124,13 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 | `bool has_open_batch()` | an import runs, or a caller holds the snapshot ([Many edits in one go](#many-edits-in-one-go)) |
 | `void hold_cycle_check()` / `void release_cycle_check()` | many `add_file()` calls for moved sources, one check for dependency cycles |
 | `void remember_taken_uuid(id, originalPath)` / `bool was_uuid_taken_from(id, assetPath)` / `void forget_left_out(assetPaths)` | what hot reload notes about copies ([Moving and copying files](#moving-and-copying-files)) |
-| `bool is_editor_path(filePath)` | the same for the cache and the folder `.conjure` at the root of a mount ([Mounts](#mounts)) |
 | `bool is_cache_path(filePath)` | whether a path of the database's own file system lies in the cache, which is never a source ([Mounts](#mounts)) |
+| `bool is_editor_path(filePath)` | the same for the cache and the folder `.conjure` at the root of a mount ([Mounts](#mounts)) |
 | `vector<asset_record> records()` / `usize record_count()` / `optional<asset_record> find(id)` | browse |
 | `bool contains(id)` / `optional<asset_type_id> type_of(id)` / `optional<asset_record_status> status_of(id)` | allocation-free lookups |
 | `optional<asset_id> find_by_path(assetPath)` / `find_by_file_path(filePath)` / `optional<string> asset_path_of(id)` / `file_path_of(id)` | path conversions; `find_by_file_path` takes a path of the database's own file system and searches only its mounts, and `file_path_of` returns the path inside the record's mount's file system |
 | `vector<asset_id> dependencies_of(id)` / `dependents_of(id)` / `owners_of_side_file(assetPath)` | the graph |
+| `vector<string> side_files_of(id)` | the paths a source watches beside its own: the side files it read or asked for |
 | `result<vector<asset_id>> dependency_closure(roots)` / `void collect_dependents(roots, outOrdered)` | transitive closure (uuid order); transitive dependents (depth order, roots first) |
 
 `add_file`, `create_asset` and `move_asset` refuse a path that leaves its mount (`"assets://../x"`,
@@ -134,6 +143,11 @@ or its folder, has to be renamed.
 A record marked `MISSING_SOURCE` does not keep its path. `add_file` accepts a new source there when the source has a
 `.meta` with a uuid no other asset uses, and the path then finds the new asset. The missing one keeps its uuid, and the
 path finds it again once the new asset is gone. Without such a `.meta`, `add_file` answers `ALREADY_EXISTS`.
+
+Suppose your importer gives a wheel the sub-path `Wheel`. If a car replaces a missing car at the same path
+and both have that part, `find_by_path("assets://car.model#Wheel")` finds the new wheel. If only the missing
+car has it, the path still finds the old wheel with status `MISSING_SOURCE`. A reference by uuid keeps pointing
+to its original part.
 
 An import stages every cached file of a source before it replaces any: only when all of them are on disk are they put in
 place, sub-assets first and the primary last. A write that fails, a full disk for one, keeps the previous version of
@@ -215,6 +229,57 @@ at a start where the copy was new to the scan. An old version put back at the ol
 scan has seen the copy change while the asset was away. And when a parent folder is renamed while the editor is closed,
 the shorter path wins.
 
+### Moving files from a tool
+
+`move_asset(id, newAssetPath)` renames one source and its `.meta`, and knows nothing of side files. To move several
+files, or a model with the buffers and images beside it, call `relocate_sources(paths, rewritten, move)` on the main
+thread:
+
+- `paths` holds pairs of an old and a new name, relative to `assets://`, side files included.
+- `move` is called once, after every check. It moves the files and their `.meta` files on disk. When it fails it has to
+  put them back and return the error, and the records keep their old paths. It must not call the database.
+- `rewritten` holds the old names of the sources whose content the caller changed so that they name the new paths. They
+  are stale afterwards, and the next import takes them.
+
+On success all paths change in one step, those of the side files too. Uuids, sub-assets, cached files, the dependency
+graph, and loaded payloads stay, and the call imports nothing.
+
+| Refused before anything moves | Error |
+|---|---|
+| an import runs, someone holds the snapshot, or deferred imports are left | `INVALID_STATE` |
+| a source in `paths` is `MISSING_SOURCE`, `META_INVALID`, or `DUPLICATE_UUID` | `INVALID_STATE` |
+| a name leaves the mount, is not portable, lies in the cache or in `.conjure`, belongs to a file left out as a copy, or occurs twice among the old or the new ones | `INVALID_ARGUMENT` |
+| an asset has one of the new names | `ALREADY_EXISTS` |
+
+Assets name each other by uuid, so scenes and prefabs need no change. What names a file by its path does, and rewriting
+it is the caller's part. The editor's `asset.move` does it for the project file, glTF models, and UI documents ([The AI
+control protocol](../../../editor/editor/guides/ai-protocol.md#moving-and-duplicating)).
+
+### Whole folders
+
+The database knows files only. A folder has no uuid, no `.meta`, and no record, so a scan never reports an empty one.
+
+Three calls take a folder below `assets://` out of the project and put it back without an import. All are main-thread
+only:
+
+1. `capture_folder(assetPath)` copies the records below the folder, sub-assets included, into `folder_records`. It
+   copies no file contents. `memory()` says about how many bytes the records take, and only the same database accepts
+   them.
+2. `move_folder(folder, false, move)` checks that the records are still as they were captured, calls `move` once, and
+   takes the records out. `move` moves the folder on disk and leaves it in place when it fails.
+3. `move_folder(folder, true, move)` puts the folder and its records back. `check_folder_restore(folder)` makes the
+   check for that alone: `ALREADY_EXISTS`, with the path, when another asset has a path in the folder or one of the
+   uuids. A missing asset does not stand in the way.
+
+`move_folder` answers `INVALID_STATE` when the records have changed, while an import runs or the snapshot is held, and
+while deferred imports are left.
+
+`discard_folder(folder)` deletes a captured folder for good, for a caller that cannot keep it. It works only on a folder
+on disk, and answers `PERMISSION_DENIED` otherwise. It first moves the folder into a new one beside it,
+`.conjure-folder.tmp-delete-<uuid>`, whose content is no source, and then removes it. After that move the folder stays
+deleted: when something cannot be removed, the call still succeeds and returns a message that names what is left, and
+the first scan of the next start tries again. The message is empty when everything is gone.
+
 ### Deleting assets
 
 `delete_assets(ids)` deletes several primary assets, and `delete_asset(id)` is the same call for one. An empty list, an
@@ -232,6 +297,14 @@ The files go in two steps, so that a failure can be taken back:
 A `deleted_source_keeper` gets each source in the second step in place of its removal: `keep` moves the file away and
 answers true, or leaves it to be removed with false. An error from it puts the whole deletion back, and `give_back`
 returns the files it had moved. The editor's undo keeps deleted files this way.
+
+With a keeper, the database checks every source for readability. Beyond the first 256 entries it closes each
+large source's read handle after that check. The staged name protects the file until the keeper moves it.
+Large `.meta` files keep their handles. All moves to the keeper and any remaining opens finish before the first
+removal, so running out of handles at that point only requires moving files back.
+
+`outUnchanged` tells a caller what a failure left behind: true when the deletion was refused before any change, or when
+every file is back in its place.
 
 When a rename or a removal fails, the files already handled get their names and contents back, and the records stay. If
 that fails as well, the error names the file and the copy that is left. An editor that is killed in between can leave
@@ -299,12 +372,12 @@ renewal, [Prefabs](../../scene/guides/scene-files-and-prefabs.md#prefabs) what t
 
 ### Mounts
 
-An `asset_mount` (`name`, `rootPath`, `fileSystem`, `readOnly`) addresses a directory as `<name>://`.
+An `asset_mount` (`name`, `rootPath`, `fileSystem`, `readOnly`, `pathAccess`) addresses a directory as `<name>://`.
 `add_mount(name, rootPath)` mounts a directory of the database's own file system, writable.
-`add_mount(name, rootPath, fileSystem, readOnly)` mounts a directory of another file system, which must outlive the
-database. The mount's sources, `.meta` files and side files are read through that file system, while the cache and
-`db.bin` stay in the database's own. Both forms refuse a repeated name with `ALREADY_EXISTS` and an empty or malformed
-one (such as one holding `://`) with `INVALID_ARGUMENT`.
+`add_mount(name, rootPath, fileSystem, readOnly, pathAccess)` mounts a directory of another file system, which must
+outlive the database. The mount's sources, `.meta` files and side files are read through that file system, while the
+cache and `db.bin` stay in the database's own. Both forms refuse a repeated name with `ALREADY_EXISTS` and an empty or
+malformed one (such as one holding `://`) with `INVALID_ARGUMENT`.
 
 Add a new mount after the others. `open()` uses a `db.bin` whose mounts are the first ones configured, in the same
 order, and ignores any other, so a mount added elsewhere makes the next start import everything again. The engine adds
@@ -357,6 +430,15 @@ A read-only mount is never written:
 Its uuids are claimed before any writable mount's. A copy of an engine file placed in the project together with its
 `.meta` is therefore the `DUPLICATE_UUID` record, and the engine's file keeps its uuid. `move_asset` between two
 mounts on different file systems is `INVALID_ARGUMENT`, since a rename cannot cross file systems.
+
+A mount that holds folders of several owners can pass `pathAccess`, a function that returns a `meta_access` for a path
+relative to the mount. It must not call the database. `modules` uses it, with one answer per module:
+
+| `meta_access` | For | What the database writes |
+|---|---|---|
+| `WRITABLE` | a module folder inside the project | everything, as in `assets` |
+| `CREATE_MISSING` | a plugin linked into the project whose files lie outside it | a `.meta` that is missing, and into that `.meta` the sub-asset uuids of the first import, if nobody has changed it since. Every edit is refused with `PERMISSION_DENIED` |
+| `READ_ONLY` | any other module | nothing, as on a read-only mount. A `.meta` that is missing or does not parse is a WARN here, not an ERROR |
 
 > [!IMPORTANT]
 > Every file installed into a read-only mount needs a committed `.meta` with a fixed uuid naming its importer, and
@@ -495,24 +577,54 @@ ignoring case), optional `default_settings()` (written into new `.meta` files) a
 `import_output` with exactly one `imported_asset` whose `subPath` is empty plus any sub-assets. Each
 `imported_asset` has a `type`, a `displayName`, a sorted `dependencies` list and the `payload` bytes. An importer whose
 assets are all of `EXCLUDE_FROM_PACK` types can return true from `never_packed()`: a cook then leaves its files out
-whatever their records say (C++ guide: [Cooking, caches and packs](cooking-and-packs.md#the-cooker)).
+whatever their records say (C++ guide: [Cooking, caches and packs](cooking-and-packs.md#the-cooker)). Two more optional
+functions describe the settings and the result to people ([Settings and facts](#settings-and-facts)).
 
 The context offers `source_path()`, `source_bytes()`, `settings()`, `platform()`, `primary_id()`,
 `read_side_file(relativePath)` (a file next to the source; it becomes part of the source hash and is watched, even when
 it is missing, so its appearance re-imports a source whose import failed for want of it; the error is `NOT_FOUND` for a
 missing file and `IO_ERROR` for one that is there and cannot be read), `sub_asset_id(subPath)` (a uuid that stays the
-same on every import), `find_asset_by_path(path)` (the uuid of another source, by asset path or relative to this
+same on every import), `has_sub_asset(subPath)` (whether an earlier import gave that part a uuid, also when the part is
+gone since), `find_asset_by_path(path)` (the uuid of another source, by asset path or relative to this
 source), `watch_path(path)` (for an importer that found no asset there: the source is imported again when the file
 appears) and `add_warning(message)`.
 
 `importer_registry`: `register_importer(unique_ptr)`, `unregister_importer(id)` (refused while imports run),
-`find(id)`, `find_for_extension(ext)`, `importers()`.
+`find(id)`, `find_for_extension(ext)`, `find_for_path(path)` (the longest registered ending of the file name wins, so an
+importer for `.scene.json` comes before one for `.json`), `fact_reader(id)` ([Settings and facts](#settings-and-facts)),
+`importers()`.
 
 > [!TIP]
-> Declare dependencies from the importer (`find_asset_by_path` for an external texture a model cites,
-> `sub_asset_id` for one it embeds). The manager then loads them before your asset finalises, hot reload
-> propagates through them and the cooker ships them with it. Anything you resolve at load time instead is
-> invisible to all three.
+> Declare dependencies from the importer (`find_asset_by_path` for another file the source names by its path, such as a
+> font document's fallback font, `sub_asset_id` for a part the source produces itself). The manager then loads them
+> before your asset finalises, hot reload propagates through them and the cooker ships them with it. Anything you
+> resolve at load time instead is invisible to all three.
+
+### Settings and facts
+
+`describe_settings()` tells the editor which settings the `.meta` can hold. It returns a JSON array, and the editor's
+Properties shows the settings in that order. The default describes none. Each entry is an object:
+
+| Field | Meaning |
+|---|---|
+| `key` | the setting's name in the `.meta` |
+| `label` | the text beside the control |
+| `kind` | `switch`, `integer`, `number`, or `choice` |
+| `min`, `max`, `step`, `unit` | for an `integer` or a `number`, each optional |
+| `choices` | objects with a `value` and a `title`: the options of a `choice`, or presets for an `integer` or a `number`. A preset may lie outside `min` and `max` |
+| `onlyWhile` | `{key, values}`: this setting counts only while the setting `key` has one of `values`. With `automatic` and `fact` as well, a `key` that has the value `automatic` is judged by the fact of that name, and the setting counts while there is no fact yet |
+
+An entry only describes. The importer still reads `settings()` itself and has to refuse a value it cannot use. When a
+`.meta` holds a key that the description lacks, each import warns `Unknown import setting '<key>' in the .meta`, and the
+importer gets the settings unchanged. An importer that describes no settings gives no such warning.
+
+`describe_cooked(file, offset, size)` returns `import_fact` rows (`key`, `label`, `text`) about the cooked result, such
+as a texture's dimensions or a clip's length. It runs on a worker and reads them from the header of the payload, which
+starts at `offset` in `file` and is `size` bytes long. With a null `file` it returns the same keys and labels with empty
+texts, at once and without reading. A row without a label is not shown and only supplies its value, as to `onlyWhile`.
+
+`importer_registry::fact_reader(id)` returns a `cooked_fact_reader`, a copy of which a job can keep: once the importer
+is unregistered, it answers `NOT_FOUND`. It is empty for an unknown importer. Main thread.
 
 ### Loaders and payloads
 
@@ -572,15 +684,16 @@ main-thread only (C++ guide: [Referencing and loading](referencing-and-loading.m
 
 | Flag | Effect |
 |---|---|
-| `RELOAD_WITH_DEPENDENCIES` | hot reload reloads instances of this type when one of their dependencies changed (materials) |
-| `EXCLUDE_FROM_PACK` | never cooked into `content.cpak` (script sources) |
+| `RELOAD_WITH_DEPENDENCIES` | hot reload reloads instances of this type when one of their dependencies changed (materials, models, and fonts) |
+| `EXCLUDE_FROM_PACK` | never cooked into `content.cpak` (script sources, font files and their licences, and the UI's contracts manifest) |
 | `PINNED_FALLBACK` | the fallback is created at registration instead of on first use |
 | `COOK_WHEN_REFERENCED` | an export cooks the type's assets only when the closure of its roots reaches them or the cook names them, never as an `engine://` root or under `includeAll` (fonts, UI documents and registries; C++ guide: [Cooking, caches and packs](cooking-and-packs.md#cooked-only-when-reached)) |
 
 `binary_asset` (`conjure/assets/binary_asset.h`) is the one built-in type: `struct binary_asset { std::vector<std::byte>
-bytes; }`, imported verbatim from `.bin`, `.dat`, `.bytes` and `.raw` by `binary_importer`, loaded by `binary_loader`
-(fallback: an empty asset). `register_binary_asset_type(types, &importers)` registers both; pass `nullptr` for the
-importers at runtime. It is also the simplest complete example of the three pieces above.
+bytes; }`, imported verbatim from `.dat`, `.bytes` and `.raw` by `binary_importer`, loaded by `binary_loader`
+(fallback: an empty asset). It does not claim `.bin`, since those are the buffers beside a glTF: name raw data `.bytes`.
+`register_binary_asset_type(types, &importers)` registers both; pass `nullptr` for the importers at runtime. The type is
+also the simplest complete example of the three pieces above.
 
 ## Hot reload
 
@@ -608,7 +721,7 @@ class editor_reload {
           asset_database &database,
           asset_manager &manager
         ) :
-            mWatcher(files, jobs),                                   // DEFAULT_WATCH_INTERVAL, 500 ms
+            mWatcher(files, jobs),                                   // DEFAULT_WATCH_INTERVAL_SECONDS, 0.5
             mController(database, manager, mWatcher, jobs) {
             for (const asset_mount &mount : database.mounts()) {
                 if (mount.fileSystem == &database.vfs()) {           // the watcher sees the database's files only
@@ -669,6 +782,27 @@ snapshot once. `save_snapshot()` always writes.
 
 `has_open_batch()` is true while someone holds the snapshot or an importer runs, so also between two files of an import
 that takes several frames. The editor asks it before it unloads unused assets. Main thread.
+
+### Deferred imports
+
+A project with many new files need not wait for all of them at the start. `defer_stale_imports()`, called in place of
+`import_stale()`, lists every stale source for later, the smallest file first (a source that has lost a sub-asset to
+another goes before them). The sources stay stale until their turn. The engine does this when
+`assets_settings::deferStartupImports` is set, and then imports the startup scene and everything it uses at once. The
+editor sets it when a person starts it. All of these are main-thread only:
+
+| Call | What it does |
+|---|---|
+| `import_deferred(limits, jobs)` | imports the next batch. `deferred_import_limits` holds `sources` (1) and `sourceBytes` (128 MiB); a batch has at least one source, whatever its size |
+| `import_deferred_for(ids, jobs)` | imports those of `ids` that wait, now, for something that needs them |
+| `import_deferred_closure(root, jobs)` | the same for an asset and everything it uses, round by round |
+| `advance_deferred(ids)` | puts sources at the head of the list |
+| `next_deferred(limits)` / `deferred_used_by(root)` | which sources the next batch takes, and which ones an asset still needs |
+| `deferred_imports()` / `is_import_deferred(id)` | how many there were and how many wait, and whether one does |
+| `stop_deferring_imports()` | ends the list early; what is left stays stale for the next start |
+
+A source leaves the list when its import has been tried, also when it failed. The import log is written once, at the
+end.
 <!-- doc-content:body:end -->
 
 ## Functions
@@ -679,11 +813,11 @@ that takes several frames. The editor asks it before it unloads unused assets. M
 | Signature (short) | Purpose |
 |---|---|
 | `asset_database(fs, importers, types, jobs = nullptr)` | the project's sources; see the table in [The database](#the-database) |
-| `struct asset_mount { name, rootPath, fileSystem, readOnly }`, `add_mount(name, rootPath, fileSystem, readOnly)` | a mount over another file system, optionally never written ([Mounts](#mounts)) |
+| `struct asset_mount { name, rootPath, fileSystem, readOnly, pathAccess }`, `add_mount(name, rootPath, fileSystem, readOnly, pathAccess = {})` | a mount over another file system, optionally never written ([Mounts](#mounts)) |
 | `struct asset_meta`, `read_asset_meta`, `write_asset_meta`, `canonical_settings_hash` | the sidecar |
-| `class asset_importer`: `id`, `version`, `extensions`, `default_settings`, `never_packed`, `import(import_context &)` | source to cooked payload |
-| `class import_context`: `source_bytes`, `settings`, `read_side_file`, `sub_asset_id`, `find_asset_by_path`, `watch_path`, `add_warning` | what an importer may touch |
-| `class importer_registry`: `register_importer`, `unregister_importer`, `find`, `find_for_extension` | importers by id and extension |
+| `class asset_importer`: `id`, `version`, `extensions`, `default_settings`, `describe_settings`, `describe_cooked`, `never_packed`, `import(import_context &)` | source to cooked payload |
+| `class import_context`: `source_bytes`, `settings`, `read_side_file`, `sub_asset_id`, `has_sub_asset`, `find_asset_by_path`, `watch_path`, `add_warning` | what an importer may touch |
+| `class importer_registry`: `register_importer`, `unregister_importer`, `find`, `find_for_extension`, `find_for_path`, `fact_reader` | importers by id, extension, and file name |
 | `class asset_loader` / `typed_asset_loader<T, Intermediate>`: `load_cpu[_typed]`, `finalise[_typed]`, `create_fallback[_typed]` | cooked payload to published value |
 | `bool asset_loader::release_component_values(asset_payload &, asset_payload_stage, span<const u16>) const` | destroy a module's component values inside a payload before its binary closes; default `false` |
 | `asset_payload`, `make_payload`, `make_null_payload`, `payload_as<T>` | the one type erasure |

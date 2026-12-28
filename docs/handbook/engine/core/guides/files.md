@@ -64,6 +64,8 @@ normally receives a `vfs::file_system &` (the mount table) and never touches `st
 | Ask what is there, a link not followed | `vfs::native_kind_of(path)` |
 | Ask whether a program keeps a file there from being replaced | `vfs::is_file_in_use(path)` |
 | Move a file, a folder or a link there without replacing anything | `vfs::move_native_entry(from, to)` |
+| Move or remove below a folder you trust, never through a link | `vfs::move_native_entry_below(root, from, to)`, `vfs::remove_native_entry_below(root, name)` |
+| Tell a file and its state from another one without reading it | `vfs::identify_native_file(path)` |
 | Make sure a power cut does not lose a file that is there | `vfs::flush_native_file(path)` |
 | Keep a secret other accounts of the machine must not read | `vfs::write_private_file(path, bytes)` on an on-disk path: a new file created owner-only (mode 0600; on Windows an access control list naming the process user alone) replaces `path`; `UNSUPPORTED` on FAT and exFAT; not flushed. `vfs::is_private_file(path)` checks an existing file |
 | Check a name the user typed before creating it | `vfs::path_utils::is_portable_name(name)` |
@@ -247,6 +249,30 @@ nothing is there; when it cannot look (a share that does not answer, a folder th
 link, a broken one too. It replaces nothing: something at `to` is `ALREADY_EXISTS`, nothing at `from` is `NOT_FOUND`,
 and another volume is `IO_FAILURE`, never a copy. On Windows a virus scanner or an indexer can hold a file for a moment,
 so a move that is refused for that reason is tried again for about half a second.
+
+`vfs::create_native_directory(path)` makes one folder, whose parent must be there, and answers `ALREADY_EXISTS` when
+anything has the name.
+
+`vfs::move_native_entry_below(root, from, to, mode)` and `vfs::remove_native_entry_below(root, name, how)` do the same
+work below a folder you trust. Their names are relative to `root`. An empty or absolute name, `.`, `..`, or a way
+through a link or a junction is `INVALID_ARGUMENT`, so nothing outside `root` moves or goes. A link at the end of the
+name is the entry itself.
+
+- The move copies nothing, replaces nothing (`ALREADY_EXISTS`), and does not cross into a mounted volume. Both folders
+  above the names must be there. `native_move::CHECK` says whether the move would be allowed and writes nothing, also
+  when the target's folder is still missing; `native_move::COMMIT`, the default, moves; `native_move::STORE` is for a
+  move into a private store of your own, and may fall back to an ordinary rename on a system that has no rename that
+  refuses to replace.
+- The removal succeeds when nothing is there and stops at the first failure. With `native_cleanup::ENTRY` it removes one
+  name and refuses a folder that is not empty; `native_cleanup::TREE` removes the contents too, read-only files
+  included.
+
+Neither locks the folders it has checked, so another program can still swap one for a link meanwhile.
+
+`vfs::identify_native_file(path)` answers a `native_file_identity`: the volume, the file's number on it, its size, and
+its times. `same_file_and_time()` compares two of them, so you can tell that a file is still the one you saw without
+reading it. `stableFileNumber` is false on a file system such as FAT, where a move can change the number.
+`vfs::identify_native_directory(path)` does it for a folder, whose size and times change with its contents.
 
 `vfs::flush_native_file(path)` has the system push a file's contents to its storage device, as `write_file_atomic()`
 does with the files it writes, and with the same limits. Call it on files that another function or program wrote, before
@@ -443,6 +469,9 @@ file system. `file::read_at()` is safe from several threads on one handle.
 | `result<void> remove_native_entry(const path &, read_only_files = REFUSE)` | remove an on-disk entry (a folder whole); links never followed |
 | `result<native_entry_kind> native_kind_of(const path &)` | what an on-disk entry is by itself; `NOT_FOUND` only for nothing, `IO_FAILURE` when the system cannot look |
 | `result<void> move_native_entry(const path &, const path &)` | move an on-disk entry on its volume, a link as a link; replaces nothing |
+| `result<void> move_native_entry_below(const path &root, const path &from, const path &to, native_move = COMMIT)` / `result<void> remove_native_entry_below(const path &root, const path &relative, native_cleanup)` | move or remove by names below a trusted folder, never through a link |
+| `result<void> create_native_directory(const path &)` | one new folder; `ALREADY_EXISTS` when the name is taken |
+| `result<native_file_identity> identify_native_file(const path &)` / `identify_native_directory(const path &)` | which file or folder this is, and in which state |
 | `result<void> flush_native_file(const path &)` | push a file's contents to its storage device, whoever wrote them |
 | `result<bool> is_file_in_use(const path &)` | whether an open handle or a running program keeps a file from being replaced (Windows) |
 | `memory_file_system()` / `void set_read_only(bool)` / `u64 write_counter() const` | in-memory tree |

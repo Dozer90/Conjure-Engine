@@ -68,6 +68,7 @@ registry must outlive every world built on it.
 | Ask without failing on a stale id | `world.is_alive(id)`, `world.has<T>(id)`, `world.get<T>(id)` (nullptr) |
 | Hold "an entity plus its world" in one object | `world.handle(id)` returns an `entity_handle` |
 | Keep a reference to one component of one entity | `handle.component<T>()` returns a `component_ref<T>` |
+| Switch a component off and keep its value | `world.set_component_enabled(id, componentId, false)` ([Switching a component off](#switching-a-component-off)) |
 | Work by id instead of type (bindings, tools) | `add_raw`, `get_raw`, `has_raw`, `remove_raw` with a `component_id` |
 | Export component types from a module | `describe_component<T>()` and `component_type_desc` |
 <!-- doc-content:at_a_glance:end -->
@@ -185,6 +186,27 @@ mutating calls return `ENTITY_NOT_ALIVE`.
 > [!TIP]
 > Call `get<const T>` (or `get<T>` through a `const world &`, or `component_ref::read()`) when you only read. A
 > non-const `T` stamps the chunk as changed, which makes every `changed<T>` filter downstream revisit it.
+
+## Switching a component off
+
+A type registered with `component_flags::SWITCHABLE` can be switched off on one entity and keeps its value there. The
+engine registers its renderer and audio components this way: a light that is off gives no light, and gives it again with
+the same colour and range once it is on.
+
+| You want to... | Use | Notes |
+|---|---|---|
+| Allow it for a type | `register_component<T>(component_flags::SWITCHABLE)` | `INVALID_ARGUMENT` for a tag, which has no value to keep, and for a `TRANSIENT` type |
+| Switch it off or on | `set_component_enabled(id, componentId, enabled)` | structural; the state it already has is a success that changes nothing; `COMPONENT_NOT_SWITCHABLE`, `COMPONENT_NOT_PRESENT` |
+| Ask | `is_component_enabled(id, componentId)` | a type without a switch is on wherever it is held |
+| Read it only while it is on | `get_enabled<T>(id)` | nullptr when it is off |
+
+`get`, `set`, and `has` work on a component that is off as on any other. Views and queries skip it unless they ask for
+it ([Queries, views and systems](queries-views-and-systems.md#views)), and observers hear `REMOVED` when it goes off and
+`ADDED` when it comes on ([Command buffers and observers](command-buffers-and-observers.md#reacting-observers)).
+Removing a component takes its switch along, so one that is added again is on.
+
+The state is a tag of its own, `"<name>:off"`, which the registry registers together with the type, so a switchable type
+takes two of the 1024 ids. A switch is therefore a move to another archetype and costs a query nothing.
 
 ## The handle facade: `entity_handle` and `component_ref`
 
@@ -338,7 +360,7 @@ member renamed, moved or retyped in the rebuilt module needs an engine restart. 
 |---|---|
 | `struct entity { u32 index; u32 generation; }` with `is_null()`, `to_u64()`, `from_u64()`; `NULL_ENTITY` | the id |
 | `CONJURE_COMPONENT(Type, "module.name")` | names a component type (global scope) |
-| `enum class component_flags { TAG, TRIVIAL, DYNAMIC, TRANSIENT, EDITOR_HIDDEN }` | type properties; `TAG`/`TRIVIAL` are derived from the type |
+| `enum class component_flags { TAG, TRIVIAL, DYNAMIC, TRANSIENT, EDITOR_HIDDEN, SWITCHABLE }` | type properties; `TAG`/`TRIVIAL` are derived from the type |
 | `struct component_id { u16 value; }` with `is_valid()`; `class component_mask` | dense type id and id set |
 | `result<component_id> component_registry::register_component<T>(flags = {})` | registers a C++ type |
 | `component_id id_of<T>()` / `find(string_id)` / `const component_info &info(id)` / `types()` | lookups |
@@ -352,6 +374,7 @@ member renamed, moved or retyped in the rebuilt module needs an engine restart. 
 | `bool is_alive(entity)` / `u32 entity_count()` / `component_mask mask_of(entity)` | queries |
 | `result<T *> add<T>(entity, T = {})` / `result<void> remove<T>(entity)` / `result<void> set(entity, T)` | typed structural and value calls |
 | `T *get<T>(entity)` / `const T *get<T>(entity) const` / `bool has<T>(entity)` | typed access |
+| `result<void> set_component_enabled(entity, component_id, bool)` / `bool is_component_enabled(entity, component_id)` / `const T *get_enabled<T>(entity)` | the switch of a `SWITCHABLE` component |
 | `result<void *> add_raw(entity, component_id, span<const byte> = {})` / `remove_raw` / `get_raw(entity, id, bool forWrite)` / `has_raw` / `instance_count(id)` / `remove_from_all(id)` | untyped access |
 | `entity_handle handle(entity)` / `world_stats stats()` / `result<void> validate()` / `void clear()` | facade and housekeeping |
 | `class entity_handle`: `id()`, `is_alive()`, `add<T>()`, `component<T>()`, `has<T>()`, `remove<T>()`, `destroy()` | object-style facade |

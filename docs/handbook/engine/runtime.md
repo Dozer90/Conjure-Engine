@@ -39,7 +39,7 @@ check and its tests. `runtime/README.md` carries the finer notes.
 - [4. Build and linkage](#4-build-and-linkage)
 - [5. Distribution stripping check](#5-distribution-stripping-check)
 - [6. Tests](#6-tests)
-- [7. Runtime behavior](#7-runtime-behavior)
+- [7. Runtime Behaviour](#7-runtime-behavior)
 - [Related](#related)
 
 ### What main.cpp does
@@ -49,22 +49,18 @@ check and its tests. `runtime/README.md` carries the finer notes.
    `engine::parse_command_line`. `--help` prints the runtime's usage line plus `engine::command_line_help()` on
    standard output and exits 0 before anything is loaded; when nothing reads standard output (the console-less
    Distribution build, double-clicked or started from a terminal) it also shows that text in an information box.
-2. Refuses the unknown options the engine left for the executable (the runtime consumes none; the editor owns
-   `--exec` / `--export`).
-3. Without `--project` it runs the `project.json` next to the executable (`core::executable_directory()`, the
-   double-click launch of an exported folder); only when there is none does it exit 3 with the usage text.
-4. In Distribution, without `--log-file`, the log file defaults to `conjure_runtime.log` in the project directory
-   (when it exists) or next to the executable.
-5. `application_desc::from_options(options, engine_config::defaults())`: the whole merge of defaults < `--headless`
-   < `project.json` < flags, validated once. A project error exits 2; an `INVALID_CONFIG` exits 2 when the
-   project's own settings fail the same validation without any flag (the merge of `--project` and the `--headless`
-   mode alone), else 3 with the help hint. `--headless` leaves scripting off whatever the project says and
-   `--scripting`, one of the flags, turns it on again: the runtime adds nothing to that rule.
-6. `application app(desc)`; `add_subsystem(bindings::scripting_bindings_subsystem)` when the bindings module is
-   built (`CONJURE_RUNTIME_WITH_BINDINGS`, startup step 16); `layers().push_layer(game_layer)` (quits on the
-   window's close event).
-7. `initialise()`; on failure the engine has logged the step and the runtime exits 1 with its summary.
-8. `return app.run()`; a non-zero result is named through the same channel before the code is returned.
+2. Takes `--startup-report` for the export check and rejects any remaining unrecognised arguments.
+3. `--project` accepts a `.cnjr` file, a cooked `project.json`, or a project folder. In a folder with several
+   `.cnjr` files, name the file explicitly. Without `--project`, the runtime looks only for `project.json`
+   beside the executable. This lets a player start an exported game by double-clicking its program.
+4. `application_desc::from_options` applies headless defaults, project settings, and the remaining flags
+   in that order over the base configuration. It validates the result. If validation fails, the runtime
+   tries the project again with only the headless choice retained to distinguish a bad setting from a bad flag.
+5. Sets the Distribution log path and attaches the startup reporter if requested.
+6. Constructs the application. With bindings built, it checks for a required .NET runtime on interactive
+   launches and adds `bindings::scripting_bindings_subsystem`. It pushes `game_layer` onto the layer stack.
+7. Calls `initialise()` and then `run()`. A failed start exits with code 1. A failed run reports its exit code.
+8. After a successful run, finishes the startup report if requested. A failed check exits with code 2.
 
 Messages the runtime prints itself go to standard error as `conjure_runtime: <message>`; everything else is the
 engine's console log. Section 3 says where they go when there is no console.
@@ -74,29 +70,39 @@ engine's console log. Section 3 says where they go when there is no console.
 | Code | Name | Cause |
 |---|---|---|
 | 0 | `OK` | `run()` finished (`--frames` reached, window closed, `--help`) |
-| 1 | `INIT_FAILURE` | `application::initialise()` failed (startup unwound; the error names the step) |
-| 2 | `RUNTIME_FAILURE` | a frame failed, or `project.json` is missing, malformed, invalid or too new, or the project's own settings do not validate |
-| 3 | `BAD_ARGUMENTS` | an unknown flag, a flag without its value, a bad value, a merged configuration a flag made invalid, no `--project` and no `project.json` next to the executable |
+| 1 | `INIT_FAILURE` | Required .NET runtime missing or `application::initialise()` failed |
+| 2 | `RUNTIME_FAILURE` | Project missing, unreadable, malformed, invalid, or too new. Also a failed frame or startup report. |
+| 3 | `BAD_ARGUMENTS` | Invalid arguments, a flag that makes the configuration invalid, or neither `--project` nor an adjacent `project.json` |
 | 4 | `DEVICE_LOST` | the graphics device was lost during a frame (no recovery in v1) |
 
 ### Diagnostics without a console
 
-`WIN32_GUI` hides the console in Distribution, so a player who double-clicks an exported game would otherwise see
-an exit code and nothing else. `main.cpp` therefore routes every runtime message through three channels, and the
-`--help` text through a fourth:
+The runtime writes `conjure_runtime: <message>` to standard error. When a log file is available, the runtime
+also records the error in the `runtime` category. A parsed `--log-file` overrides the defaults.
+Debug and Development have no default file. In Distribution, a source project keeps `conjure_runtime.log` in its root folder.
 
-| Channel | When | What |
-|---|---|---|
-| standard error | always | the plain `conjure_runtime: <message>` line (what scripts, CI and the tests read) |
-| the log file | `--log-file`, or in Distribution the default `<project dir>/conjure_runtime.log` (else `<executable dir>/conjure_runtime.log`) | the same line logged through `core::log` (category `runtime`, level ERROR). The engine's `file_log_sink` lives only between startup step 1 and `stop_core`, so the runtime opens its own sink in append mode for the line; a failed start leaves the engine's lines of the failed step followed by the runtime's summary, and a failure before the application exists (a missing `project.json`, a bad flag) still leaves a file naming it |
-| a message box | `runtime::has_standard_error()` is false: no console, no pipe, no redirection (the console-less Distribution build on Windows, double-clicked or started from a terminal) | `MessageBoxW` with the message and the log file's path; a process spawned by `core::process` (a pipe), a redirected one, or a Debug/Development build has a standard error and never sees it |
-| an information box (`--help` only) | `runtime::has_standard_output()` is false: the Distribution build on Windows, double-clicked or started from a terminal (a GUI-subsystem process cannot write to the terminal's console) | `runtime::show_info_dialog` shows the usage text with `MessageBoxW` and `MB_ICONINFORMATION`; a piped `--help` (the tests, scripts) never opens it |
+An exported game in Distribution writes `games/<stem>-<hash>/conjure_runtime.log` under the player's state
+directory. `game_file_stem` makes the game name safe for a filename. The 16 hexadecimal digits of the
+FNV-1a hash of the full name separate games whose names give the same stem. Before the project loads,
+the runtime uses the program name instead. If it cannot open a safe log there, it warns on standard error
+and can still start the game.
 
-The platform-specific pieces (`utf8_arguments`, `has_standard_error`,
-`has_standard_output`, `show_error_dialog`, `show_info_dialog`) live behind `runtime/src/runtime_platform.h`, with
-`runtime_platform_windows.cpp` and `runtime_platform_posix.cpp` selected by `runtime/CMakeLists.txt` the way
-`core/system` selects its backends (no platform `#if` outside backend files). The POSIX
-backend probes both streams with `fcntl` and has no dialogs.
+| Platform | State Directory |
+|---|---|
+| Windows | `Conjure` under Local AppData |
+| Linux | `$XDG_STATE_HOME/conjure` if the variable gives an absolute path, otherwise `$HOME/.local/state/conjure` |
+| macOS | `$HOME/Library/Application Support/Conjure` |
+
+On Windows, an ordinary error also opens a message box if there is no standard error handle. The box
+includes the log path when set. `--help` uses an information box if standard output is unavailable.
+
+A game with enabled, required, framework-dependent scripts on the .NET host needs the .NET 10 Runtime.
+On an interactive launch, the runtime checks for `hostfxr` before initialising the application. If it is
+missing, or startup reports `SCRIPT_RUNTIME_NOT_FOUND`, the error includes Microsoft's download address.
+Windows shows it in a message box when there is no standard error or the game has a console to itself.
+On a Linux desktop with no terminal on standard error, the runtime tries `zenity`, `kdialog`, then `notify-send`.
+Headless runs and runs with `--frames` skip the early probe and the dependency dialog. They still give
+the remedy on standard error and in any available log if startup finds the required runtime missing.
 
 On Windows the executable also embeds `runtime/src/conjure_runtime.manifest`, whose `activeCodePage` makes UTF-8
 the process code page (Windows 10 1903+): the engine turns the UTF-8 arguments into `std::filesystem::path`
@@ -160,18 +166,15 @@ job runs it after building `windows-msvc-dist` and `linux-gcc-dist`.
 python tools/check_distribution_symbols.py --build-dir build/windows-msvc-dist
 ```
 
-### Runtime behavior
+### Runtime Behaviour
 
-- A missing `project.json` exits with code 2. The four project errors and an `INVALID_CONFIG` caused by the
-  project map to `RUNTIME_FAILURE`; other command-line parsing failures map to `BAD_ARGUMENTS`.
-- A bare `conjure_runtime` runs the `project.json` next to the executable. It exits with code 3 and usage text
-  when there is none.
-- In Distribution, the runtime defaults `logFile` to `conjure_runtime.log`, logs its messages there, and falls
-  back to a message box because `WIN32_GUI` leaves a shipped build without a console. Debug and Development
-  leave `logFile` empty unless `--log-file` is given.
-- `test_runtime_boot` and `test_missing_project` cover startup and a missing project. The remaining exit codes
-  are covered by `test_exit_codes.cpp`, with fixtures in `runtime_test_support.{h,cpp}`.
-- The Windows build embeds an application manifest with `activeCodePage` set to UTF-8.
+- A folder with one `.cnjr` file opens that file even beside `project.json`. For an older, uncooked
+  `project.json`, the error suggests a new name. Open it in the editor to rename it, or rename it yourself.
+- `--headless` leaves scripts off unless `--scripting` is given. The export check adds this flag when the
+  exported project enables scripts.
+- `--startup-report` takes an absolute path to a new file and requires `--headless`, `--frames 60`, and
+  `--log-file`. The JSON records progress, completed frames, scene and script states, and completion.
+  Quitting early or a script exception fails the check even if `run()` returned zero.
 
 ### Related
 
@@ -200,35 +203,17 @@ module carries the `process` label: the default presets skip it and CI runs
 `-L "downloaded|process"` in its own step (🛠 Handbook: [Continuous Integration](../development/continuous-integration.md)).
 The test files:
 
-- `test_runtime_boot.cpp`: the exported folder boots headless for 60 frames with exit 0, with the build's runtime
-  and with the copy the pipeline placed into the folder; that copy also runs without `--project` (and in
-  Distribution leaves the default log file next to the project); a development project boots directly;
-  `--log-level`, `--width` / `--height` (the platform subsystem's window line echoes the size) and `--jobs
-  0|auto|abc|300` reach the configuration or are refused with the right code on standard error; a project path
-  outside the active code page loads; `--help` -> 0 with every option line on the piped standard output and no
-  information box (a box would block the child until the case times out; the box itself needs a desktop and is not
-  automated). The `--scripting` cases: a scripted project whose game assembly is missing boots with plain
-  `--headless` and logs the `--scripting` hint; with `--headless --scripting` the same project fails the start in
-  the scripting subsystem with exit 1 (which of `SCRIPT_RUNTIME_NOT_FOUND`, `SCRIPT_RUNTIME_INIT_FAILED` or
-  `SCRIPT_ASSEMBLY_LOAD_FAILED` depends on what the machine has; with the child's `DOTNET_ROOT` pointed at an empty
-  directory it is `SCRIPT_RUNTIME_NOT_FOUND`, the start on a machine without .NET, and a host that finds a runtime
-  all the same makes that subcase report a `MESSAGE` and return), and `--scripting --no-scripting` exits 3; the
-  `[dotnet]` case runs the probe on the real CLR and finds its `OnDestroy` line on the output. That case is compiled
-  only in a build with the scripting module, the managed SDK and the test scripts
-  (`CONJURE_RUNTIME_TEST_HAS_DOTNET`), so a build without them has no entry to skip; where it is compiled it is
-  skipped only without `precondition::DOTNET_RUNTIME` (no .NET runtime installed, or `managed/` missing next to the
-  runtime). The two others report a `MESSAGE` and return in a build without the scripting module. The case
-  holds an MSVC Distribution build to 06: the build's `bin/` holds `vcruntime140.dll` and `msvcp140.dll`, the
-  exported folder holds every `vcruntime140*.dll` and `msvcp140*.dll` of `bin/` at full size, and the exported
-  runtime boots; in every other build it reports a `MESSAGE` and returns (the copy itself is covered on all
-  platforms by `tests/engine/test_export.cpp`). The case holds every build to 06: `THIRD_PARTY_NOTICES.txt`
-  lies next to the runtime, opens with Conjure's notice and licence, carries the licence text of yyjson (linked by
-  every build), names Jolt and Dear ImGui exactly when the build links them and never doctest, and an export with
-  the runtime carries the same bytes while one without it carries no file.
-- `test_missing_project.cpp`: missing, malformed, invalid and too-new `project.json` -> 2 named on standard error
-  without the help hint; a project whose own settings do not validate -> 2; `--log-file` names a missing project.
-- `test_exit_codes.cpp`: bad arguments -> 3 with `conjure_runtime:` plus the usage text or the help hint on
-  standard error; a failed startup -> 1; `--log-file` holds the engine's failed step and the runtime's summary.
+- `test_runtime_boot.cpp` runs both the build's player and the exported copy. It checks the no-argument
+  project lookup, the player's state directory, and explicit log paths. It covers the headless startup
+  report, including early exits and script faults. It also checks the command-line overrides, paths outside
+  the active code page, and piped help.
+- Its scripting cases check the `--scripting` hint, conflicting flags, the missing runtime remedy, and
+  the separate error for a missing game assembly. The `[dotnet]` cases use the real CLR. The packaging
+  cases cover the Visual C++ runtime in MSVC Distribution builds, licence notices, and runtime components.
+- `test_missing_project.cpp` checks missing projects, malformed, invalid, and too-new `.cnjr` files,
+  invalid settings, and the log message for a missing project.
+- `test_exit_codes.cpp` checks exits 3 and 1 for bad arguments and failed startup respectively.
+  It also checks that `--log-file` captures both the engine's failed step and the runtime's summary.
 
 `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, so `ctest -L downloaded` runs it) exports a staged
 copy of `samples/feature_test` with its downloaded assets, checks that the startup scene, the sub-scene that a

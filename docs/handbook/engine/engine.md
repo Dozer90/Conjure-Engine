@@ -14,12 +14,9 @@ kind: module
 | Source Folder Path | `engine/src/engine` |
 
 <!-- doc-content:purpose:start -->
-`conjure::engine` (target `conjure_engine`, alias `conjure::engine`) is the module that owns every other
-module object and runs the frame: `application` with its twenty startup steps and reverse unwind, the frame loop
-over the ECS scheduler phases, the subsystem adapters that bind platform, rhi, assets,
-ecs, scene, audio, physics, renderer, ui, scripting and modules into one process, the runtime components, the layer
-stack, `project.json`, the export pipeline and the module consumers. This chapter is for people changing the engine or adding a
-subsystem.
+`conjure::engine` (target `conjure_engine`) runs the frame loop and coordinates the subsystems.
+`application` starts them in order and unwinds them on failure. This chapter covers startup, the ECS
+scheduler phases, the layer stack, runtime components, project files, and the export pipeline.
 
 See `engine/src/engine/README.md` for additional implementation notes.
 <!-- doc-content:purpose:end -->
@@ -231,7 +228,7 @@ deferred to `layer_stack::apply_pending` like any other.
 | `rhi_subsystem` | the device (`AUTO` tries the platform default then the other compiled backend), the swapchain (not headless; `RGBA8_UNORM` for the editor and the runtime alike: `swapchain_format()`, which takes no argument), the shader library | nothing per frame; the frame loop resizes the swapchain ([Swapchain resizes](#swapchain-resizes)) |
 | `assets_subsystem` | importer registry, `asset_manager`, `asset_database` (development) or `pack_reader` (cooked), the file watcher and `hot_reload_controller` when `assets_settings::hotReload` is set (off in `headless_defaults()`: the watcher's stat pass allocates on a job thread) | `begin_frame` (manager begin + update + hot reload), `end_frame` |
 | `ecs_subsystem` | `component_registry`, `world`, `scheduler` | nothing per frame; the scheduler runs the phases |
-| `scene_subsystem` | `scene_manager`, the layer table from `project.json` | registers the four scene systems, loads the startup scene, `time.interpolatePhysics` -> `transform_system::set_interpolation_enabled` |
+| `scene_subsystem` | `scene_manager` and the layer names from the project file | Registers the scene systems and sets transform interpolation from `time.interpolatePhysics`. `application` loads the startup scene. |
 | `audio_subsystem` | `audio_engine` (`engine::audio_config` mapped field by field onto `audio::audio_settings`, `NULL_DEVICE` -> null backend) | registers the audio components and `engine.audio_sync` (SYNC) / `engine.audio_finish_one_shots` (FRAME_END); owns the component voices through an `entity -> voice_id` record and releases each when it ends, is replaced by a `PLAY` or loses its component (a `REMOVED` observer on `audio_source`), and resets a component whose handle names a voice its entity does not own |
 | `physics_subsystem` | `physics_world` from `physics::physics_settings::from_json(project.physics, extensions.physics_layers)`; `engine::physics_config` supplies `enabled`, and `gravity` / `maxBodies` when the section does not name them | attaches the world, registers the physics systems and asset types, forwards `RELOADED`, and after a scene unload (`on_before_unload`) runs `collect_shapes()` at the next `end_frame` |
 | `renderer_subsystem` | `renderer`, `debug_draw` | registers the renderer components; adds `engine.render_bounds` (SYNC, main thread, runs while paused) with or without a renderer, so the null device and rendering disabled have it too: it adds or rewrites `local_bounds` from the loaded mesh asset's bounds, removes them while the mesh is null, unloaded or has no valid bounds, and once the mesh renderer goes removes only the bounds it wrote itself (another writer's stay; it remembers the entities it wrote and sweeps dead or bare entries before it queues the frame's adds, which land at the end of the system's stage, so bounds it queued this frame stay its own); adds `engine.render_sync` / `engine.render_extract` only when a renderer exists; drives `upload_*` / `release_*` from asset events, converts `model_asset` to prefabs; submits camera views only for a runtime with a swapchain (`presents_cameras`) and gives the editor's renderer a back-buffer clear (`default_back_buffer_clear`) |
@@ -275,20 +272,19 @@ use-after-free. Services a module entry may require: `engine::engine_context`, `
 
 ### Configuration, project and command line
 
-`engine_config` is merged by `application_desc::from_command_line` in the fixed order defaults, `--headless`
-(`headless_defaults()` before everything else), `project.json` (`project::apply_to`, which leaves headless, frame count,
-jobs, memory, pacing and log settings alone, and under `headless` also the null backends, the window size, the disabled
-scripting and the disabled asset hot reload), the flags, `validate()`. Scripting is the one headless default a flag
-brings back: `--scripting` sets `scripting.enabled` after the project, so `--headless --scripting` runs C# (and fails
-with `SCRIPT_RUNTIME_NOT_FOUND` without .NET while `scripting.required` is true), a plain `--headless` boot needs no
-.NET, and `--scripting` with `--no-scripting` is `BAD_ARGUMENTS`. When a headless run leaves a scripted
-project's scripts off, `scripting_subsystem` logs an INFO line that names the flag
-(`scripting_subsystem::headless_holds_scripts_back`; scripted means scripting enabled and a game assembly named, so
-a `project.json` without a `scripting` section gets the plain line). A build without `CONJURE_WITH_SCRIPTING` logs
-a WARN instead of starting a subsystem it does not have (`asks_for_missing_scripting_module`,
-`engine/src/engine/scripting_request.h`). The sections of `engine_config` are `*_settings` structs except
-`physics_config` and `audio_config`, named apart from `physics::physics_settings` and `audio::audio_settings`, which
-they feed.
+`application_desc::from_command_line` parses the arguments and calls `from_options`. This applies headless
+defaults, project settings, and the remaining flags to the base `engine_config`, then calls `validate()`.
+
+`--project` accepts a source `.cnjr` file, an exported `project.json`, or a folder. For a folder,
+`project::locate` prefers a single `.cnjr` and lists the choices if several exist. `project::load`
+accepts `project.json` only for cooked games. For an older source project, it suggests a `.cnjr` name.
+
+`project::apply_to` leaves jobs, memory, pacing, and logging to the host. In headless mode it also
+preserves the null backends, window size, and disabled scripting and asset hot reload. Use
+`--headless --scripting` to run C# without a window. Combining `--scripting` and `--no-scripting`
+gives `BAD_ARGUMENTS`. If headless mode leaves scripts off in a game that enables scripting and names
+an assembly, `scripting_subsystem` logs the flag to use. In a build without the scripting module,
+`application` warns when `asks_for_missing_scripting_module` detects a request for scripts.
 
 `project` parses schema version 1 with snake_case keys, keeps unknown top-level keys in `extensions` (never over a
 member `extensions` already has), writes every float as the shortest decimal that reads back as the same `f32`,
@@ -301,21 +297,34 @@ renders on the null device).
 
 ### Export pipeline
 
-`export_pipeline::run` performs six export steps through the context's project, database, module manager
-and jobs: the game's C++ add-ons in Distribution through CMake, `asset_cooker::cook` into `cooked/content.cpak` +
-`manifest.json`, `dotnet publish` / `dotnet build`
-into `managed/` (then every XML documentation file there, an `.xml` beside a `.dll` of its stem, is removed: only IDEs
-read them, and a file that cannot be removed fails the step), `module_manager::export_layout`, the copy of the
-Distribution `conjure_runtime`, `conjure_shared` and `shaders/` (with the licence notices, and from an MSVC build also
-`nethost.dll` and the Visual C++ runtime DLLs, both below), and `project.json` with `cooked: true`.
-`export_report::steps` lists the steps that did work and `skippedSteps` those that had nothing to do. `EXPORT_FAILED`
-names the step, and the output is as it was before the export: the steps write into a folder of their own, and what
-they wrote moves into the output at the very end ([Exporting into the same folder
-again](engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)). Step 5 copies file by file
-(`std::filesystem::copy_file`, so a folder where a file belongs is an error). The output may not be the project
-directory itself or another project's (step 6 would replace the source `project.json`) nor lie inside the assets root
-or a loaded module's content folder (the next scan would import it): each is `BAD_ARGUMENTS`. The editor's `--export`
-and `project.export` do the same steps over many frames instead, with `begin()` and `export_run::advance()`.
+`export_pipeline::run` performs the export synchronously. A host can spread the work over frames
+with `begin()` and `export_run::advance()`. `export_report::steps` and `skippedSteps` distinguish
+the steps that did work from those that had nothing to do.
+
+1. Build the game's C++ add-ons in Distribution, if it has any to build, unless `buildNativeModule` is false.
+2. Cook the assets into `cooked/content.cpak` and write the manifest.
+3. Prepare `managed/` for scripted games. Use the prebuilt SDK if supplied, otherwise publish the
+   bootstrap project. Build the game scripts and leave out assembly XML documentation.
+4. Export the module layout with `module_manager::export_layout`.
+5. Copy the requested runtime files and shaders. The player takes its name from `game_file_stem`
+   applied to the game name, with `.exe` on Windows. `export_report::runtimeFile` gives the resulting
+   filename. It is empty when no player was copied.
+6. Write `project.json` with `cooked` set to `true`. Finish any requested startup check before moving
+   the staged files into place.
+
+`export_settings::checkStartup` defaults to `false` in C++. The editor command `project.export`
+requests it by default. The check starts the staged player headless for 60 frames, with `--scripting`
+if the exported game enables scripts. A pass requires a clean exit and a complete report confirming
+the frames and the expected scene and script states. Inspect `export_report::startupCheck` for the
+outcome, or `export_run::startup_check()` when the export failed and gave no report. With no player the
+status is `noPlayer`. A staged program path too long for Windows gives `skipped` and a warning.
+
+A failed check normally stops publication. In polling mode a host with an `export_review` can ask
+whether to keep or discard the staged game. The pipeline rejects a source project folder, the assets
+root and its descendants, and a loaded module's content tree as destinations. Replacing an earlier
+export needs permission. See [Exporting into the same folder
+again](engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again).
+
 `tests/runtime/test_runtime_boot.cpp` and `tests/downloaded/test_export_roundtrip.cpp` prove the round trip. The second
 (label `downloaded`, tagged `[slow]`) exports the staged `samples/feature_test`, checks that both roots (the startup
 scene and `sub_scene`) were cooked and boots the exported runtime headless for 60 frames; the CI Development export

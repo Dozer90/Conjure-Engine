@@ -186,6 +186,12 @@ existing index while `-` or an index equal to the current size appends. It retur
 scalar parent or an index past the end. Both functions are `[[nodiscard]]`, so the compiler
 makes you look at the answer.
 
+A pointer into an array counts to its index from the start, so a walk over a long array by pointers gets slower with
+every element. Iterate instead: `value::at_pointer()` starts at the value you hold (`""` is that value), and
+`replace(target, item)` puts a copy of the document `item` where `target`, a value of this document, stands. `target`
+then shows the new value, and every other value stays valid except those inside the old one. It returns `false` when
+either is invalid.
+
 `merge_patch()` applies an RFC 7386 patch: object members merge recursively, a `null` member removes the
 target member, anything else replaces the target. This is the right tool for "apply the user's overrides
 on top of the defaults". It returns `false` only when memory runs out; the document is then unchanged.
@@ -312,7 +318,8 @@ reads or mutates it is a data race: guard it. A `writer` belongs to one thread.
 | `value document::root() const` | view of the root |
 | `void document::set(string_view key, T item)` / `set_null(key)` / `bool erase(key)` | object mutation |
 | `void document::push_back(T item)` / `bool erase(usize index)` / `void clear()` | array mutation |
-| `value document::at_pointer(string_view) const` / `bool set_pointer(string_view, T)` | RFC 6901 access |
+| `value document::at_pointer(string_view) const` / `value value::at_pointer(string_view) const` / `bool set_pointer(string_view, T)` | RFC 6901 access from the root or from any value |
+| `bool document::replace(const value &target, const document &item)` | a copy of `item` in the place of `target` |
 | `bool document::merge_patch(const value &)` / `(const document &)` | RFC 7386 merge patch |
 | `std::string document::to_string(bool pretty = false) const` | document-order text |
 | `std::string document::to_canonical_string() const` | sorted, platform-stable text |

@@ -194,6 +194,9 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
 - No C++ and no engine internals ("Rules that the tools enforce" lists what fails the check). How the engine
   works inside, and every C++ API, belongs in Learn the Source; link there instead of explaining it, for example
   in one line for people who want to build from source.
+- Someone with an older project reads "What Changes for Existing Projects"
+  (`docs/api/what-changes-for-existing-projects.md`). When a change makes an existing game look, sound, play, open, or
+  export differently, add it there in the same change: what differs, and what to do about it.
 - Pages are plain chapters for now: a title, a purpose region and a body region (template kind `chapter`), with
   the trail from the Create home page that `regenerate` writes. Page templates for Create come later. The
   generated C# API reference is the last section of the set (next section).

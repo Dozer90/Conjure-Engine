@@ -107,6 +107,22 @@ core::result<std::filesystem::path> settings_path() {
 > Keep per-user preferences here and never inside a project folder: a project is shared, and one person's theme
 > or recent-project list should not travel with it.
 
+## Files and folders on the desktop
+
+Three calls hand a path to the desktop. All take the window and an absolute UTF-8 path, and none waits for the program
+that opens.
+
+| Call | What opens |
+|---|---|
+| `open_with_default_program(window, path)` | the file, in the program set for its kind |
+| `show_in_file_manager(window, path)` | the file manager, with the file selected (Windows and macOS) or at its folder (Linux) |
+| `open_folder(window, path)` | the folder itself, in the file manager |
+
+They fail with `INVALID_ARGUMENT` for a relative path, `NOT_FOUND` when no such file is there, or no such folder for
+`open_folder()`, `FEATURE_UNAVAILABLE` for a window of the null backend or a desktop with nothing to open files with,
+and `IO_FAILURE` when the system refuses. The full reference is on the 🛠 Handbook: [file_opener](../file-opener.md)
+page.
+
 ## Pages
 
 | Page | Covers |

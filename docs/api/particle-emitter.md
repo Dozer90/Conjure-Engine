@@ -89,6 +89,17 @@ that missed its first frame gets one chance to appear at its starting position, 
 Continuous emission gets no such extra frame. These flashes share spare places with particles in the last
 moment of their lives, oldest first. If the frame is full, they disappear without a warning.
 
+## Viewing Distance
+
+A perspective camera measures **Far plane** from the camera in every direction. A particle can leave that
+range even while the emitter is visible. Turning the camera in place cannot bring it back into range.
+For a game camera, increase **Far plane** if a distant spray disappears. An orthographic camera cuts the
+view at a flat plane.
+
+The Scene view estimates how far the spray can travel from its speed, lifetime, variation, gravity, and size.
+It allows up to 10,000 metres beyond the emitter for that estimate. A very long trail can still run out of
+view. This automatic fit leaves your game camera's settings alone.
+
 ## What Draws In Front
 
 Particles face the camera. Opaque surfaces can hide them. Particles draw over transparent meshes and

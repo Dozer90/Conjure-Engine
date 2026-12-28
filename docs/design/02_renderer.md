@@ -73,9 +73,9 @@ has a board ticket.
 `constexpr std::uint32_t` in `namespace conjure::renderer`: `MAX_VIEWS = 8`, `MAX_LIGHTS_PER_VIEW = 1024`,
 `MAX_LIGHTS_PER_TILE = 64`, `LIGHT_TILE_SIZE = 16`, `MAX_SHADOW_CASCADES = 4`,
 `MAX_SPRITES_PER_FRAME = 65536`, `MAX_DEBUG_VERTICES = 1 << 20`, `MAX_MATERIAL_SLOTS = 8`,
-`INVALID_INDEX = 0xFFFFFFFFu`, `MAX_PASSES_PER_VIEW = MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 20`
-(35: the twenty single passes include the two MSAA resolves, `fxaa` and, since U0, `ui_pass`, 3.3; CPU-only, not
-mirrored in `gpu_types.hlsli`; it sizes `render_stats::passNames`). The other values are
+`INVALID_INDEX = 0xFFFFFFFFu`, `MAX_PASSES_PER_VIEW = MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 22`
+(37: the 22 single passes include the two MSAA resolves, `fxaa`, the two selection passes and `ui_pass`, 3.3; CPU-only,
+not mirrored in `gpu_types.hlsli`; it sizes `render_stats::passNames`). The other values are
 `#define`d in `gpu_types.hlsli` and compared by `test_gpu_types`.
 
 ### 2.2 GPU ids (`gpu_ids.h`)
@@ -123,10 +123,13 @@ struct mesh_instance {
     std::array<gpu_material_id, MAX_MATERIAL_SLOTS> materials = {};
     math::mat4 worldFromLocal = math::mat4(1.0f);
     math::aabb worldBounds = {};                    // computed by extraction from mesh bounds
-    std::uint32_t entityId = 0;                     // debug visualisation only; picking is CPU-side in the editor (R11)
+    std::uint32_t entityId = 0;                     // debug views, blended depth ties, the selection outline (3.3);
+                                                    // picking is CPU-side in the editor (R11)
     std::uint32_t layerMask = 1;
     bool castsShadows = true;
     bool receivesShadows = true;
+    std::uint32_t entityGeneration = 0;             // tells a new entity from the one its slot held before
+    math::vec4 colour = math::vec4(1.0f);           // linear RGBA multiplier for this object alone
 };
 
 struct sprite {
@@ -138,6 +141,9 @@ struct sprite {
     sprite_space space = sprite_space::WORLD;
     std::int16_t layer = 0;
     std::int16_t order = 0;
+    std::uint32_t textureKey = 0;                   // groups sprites of one texture within a layer and order
+    std::uint32_t entityId = 0;                     // with the generation: the selection outline (3.3)
+    std::uint32_t entityGeneration = 0;
 };
 
 struct render_view {
@@ -151,6 +157,7 @@ struct render_view {
     std::uint32_t layerMask = 0xFFFFFFFFu;
     // As built, also: settingsOverride, debugMode, postProcess, ssao (the per-view settings) and
     core::rgba8 background = {};                    // display colour where nothing drew (see below)
+    std::shared_ptr<const selection_outline> outline = {};   // the Scene panel's selection (3.3); null = none
 };
 
 struct render_scene {
@@ -163,7 +170,11 @@ struct render_scene {
     environment_settings environment = {};          // gpu_environment_id, intensity, rotation
     post_process_settings postProcess = {};
     shadow_settings shadows = {};
+    ssao_settings ssao = {};
+    anti_aliasing_settings antiAliasing = {};
     debug_draw_buffer debugDraw = {};
+    std::vector<ui_draw_list> uiLists;              // the game UI's lists; the first uiListCount are this frame's
+    std::uint32_t uiListCount = 0;
 
     /// <summary>Resizes the mesh array once and returns the whole span so jobs can fill disjoint ranges.</summary>
     [[nodiscard]] std::span<mesh_instance> allocate_meshes(std::uint32_t count);
@@ -191,6 +202,7 @@ rendering of frame N-1 never touch the same slot (debug-only owner-thread assert
 
 ```cpp
 enum class light_type : std::uint8_t { DIRECTIONAL, POINT, SPOT };
+enum class light_attenuation : std::uint8_t { NATURAL, SMOOTH };
 enum class shadow_filter : std::uint8_t { DEFAULT, HARD, PCF, PCSS };
 
 struct light {
@@ -200,25 +212,33 @@ struct light {
     math::vec3 colour = math::vec3(1.0f);           // linear
     float intensity = 10.0f;                        // lux (directional) or candela (point/spot), glTF units
     float range = 10.0f;
+    float innerRange = 0.0f;                        // point lights: metres of constant brightness
+    light_attenuation attenuation = light_attenuation::NATURAL;   // point lights only
+    float falloff = 1.0f;                           // exponent for SMOOTH, clamped to [0.1, 8]
     float innerConeRadians = 0.4f;
     float outerConeRadians = 0.6f;
     float sourceRadius = 0.05f;                     // PCSS penumbra; angular radius for directional
     bool castsShadows = false;
     shadow_filter filter = shadow_filter::DEFAULT;
     std::uint16_t shadowResolution = 512;           // atlas tile request, clamped to {256, 512, 1024}
+    std::uint32_t entityId = 0;                     // runtime only: keeps the light's atlas tile across frames
 };
 ```
+
+A point light shines at the brightness it has at `innerRange` everywhere inside it, then fades to nothing at `range`,
+by `NATURAL` (the windowed inverse square) or `SMOOTH` (a smooth step raised to `falloff`). 3.5 has the formulas. The
+two ranges and the cones have handles in the Scene view (`04_editor.md`).
 
 ### 2.5 GPU-side structures (`engine/shaders/shared/gpu_types.hlsli` mirrored by `src/renderer/gpu_types.h`, `static_assert` on `sizeof`)
 
 | Struct | Size | Binding | Contents |
 |---|---|---|---|
 | `gpu_view_constants` | 1024 B | volatile CB `b0, space0` (`maxVersions = MAX_VIEWS * 3`) | viewFromWorld, clipFromView, clipFromWorld, worldFromClip, cameraPosition, viewportSize, invViewportSize, nearFar, exposure, frameIndex, tileCountX/Y, lightCount, ssao params, iblIntensity, skyRotation, directional light, 4 cascade clipFromWorld + split depths, postProcess flags |
-| `gpu_instance` | 96 B | structured `t0, space0` | worldFromLocal (3x4), normalFromLocal (3x3 padded), entityId, flags (receivesShadows) |
-| `gpu_light` | 64 B | structured `t1, space0` | position, range, direction, spotCosOuter, colour, intensity, spotCosInner, type, shadowTileIndex or cascade marker, filter, atlas uv rect, lightFromWorld index |
-| `gpu_shadow_matrix` | 64 B | structured `t2, space0` | one `clipFromWorld` per atlas tile (6 per point light) |
+| `gpu_instance` | 112 B | structured `t0, space0` | worldFromLocal (3x4), normalFromLocal (3x3), entityId, flags (receivesShadows), the selection group (3.3), and the object's colour, which the forward, depth, and shadow shaders multiply the vertex colour by |
+| `gpu_light` | 64 B | structured `t1, space0` | position, range, direction, spotCosOuter, colour, intensity, spotCosInner, type, shadowTileIndex, filter. A point light has no direction or cone and stores innerRange and the Smooth exponent (0 = Natural) in their place |
+| `gpu_shadow_tile` | 96 B | structured `t2, space0` | one `clipFromWorld` per atlas tile (6 per point light), its atlas uv rect, texel sizes, source radius, filter |
 | `gpu_material_constants` | 64 B | static CB `b0, space1` | baseColourFactor, emissiveFactor + strength, metallic, roughness, normalScale, occlusionStrength, alphaCutoff, textureFlags, flags (DOUBLE_SIDED, UNLIT, and the renderer-internal DIFFUSE_ONLY of the default material, 2.2), pad |
-| `gpu_draw_constants` | 16 B | push constants `b1, space0` | firstInstance, materialSlot, viewIndex, pad |
+| `gpu_draw_constants` | 16 B | push constants `b1, space0` | firstInstance, flags, two parameters of the pass |
 | `imgui_constants` | 32 B | push constants `b1, space0` (imgui.hlsl only) | display rectangle (scale, translate), flags (`IMGUI_FLAG_ENCODE_SRGB`), pad |
 | `gpu_sprite_vertex` | 32 B | vertex stream | position (xyz), uv, colour (RGBA8), pad |
 | `gpu_debug_vertex` | 16 B | vertex stream | position, colour (RGBA8) |
@@ -243,6 +263,10 @@ the GPU path is upload-only. Fallback textures: slot 0 white, 1 flat normal (0.5
 (`material_asset::fallback()`: base colour (1, 0, 1), unlit, the material loader's fallback too), which stale ids
 and broken materials draw, and the default material that an empty slot draws (2.2). A device that refuses either
 fails `create` with `RESOURCE_CREATION_FAILED`.
+
+`renderer::preview_material(asset, desc)` shows other numbers and colours for one uploaded material in every view, while
+the editor's material fields are being dragged. The next flush writes them into the same constant buffer; textures and
+draw state stay the material's own. A null asset puts the uploaded values back.
 
 ### 2.7 Render graph (private, `src/renderer/render_graph.h`)
 
@@ -272,8 +296,9 @@ Transient textures are created with `keepInitialState = true` and `initialState 
 known state without `beginTrackingTextureState` calls.
 
 `transient_pool`: `std::unordered_map<std::uint64_t, std::vector<pooled_texture>>` keyed by
-`hash(graph_texture_desc)` without the debug name; a texture is never handed out twice in one frame;
-textures unused for 120 frames are released in `end_frame()`.
+`hash(graph_texture_desc)` without the debug name; the key includes the optimised clear colour, so a target that clears
+to another colour is another texture. A texture is never handed out twice in one frame. `end_frame()` releases textures
+unused for more than 120 frames, and multisampled or short-lived ones (the selection masks) after 3.
 
 ### 2.8 Draw lists (private, `draw_list_builder`)
 `draw_item { std::uint64_t sortKey; std::uint32_t instanceIndex; }`. Opaque/masked key =
@@ -373,7 +398,9 @@ whichever of its sprites are out (3.9). Debug lines have no far limit in a persp
 has its far plane at infinity (`clip.z = near`, so depth is near / view depth): what the distance test keeps is drawn
 whole, and depth 0 means only "nothing drawn". Code that turns depth 0 back into a point has to expect `w = 0`.
 `nearFarExposure.y` is still the camera's Far. The editor's Scene view fits its automatic Far to the distance of the
-furthest object, not to its depth.
+furthest object in perspective. A live emitter contributes its distance plus at most 10,000 m of estimated
+travel, including speed and lifetime variation, gravity, and size. `editor_camera::fit_far` adds 1% headroom
+to the largest reach and clamps the result to 1,000–65,504 m. An explicit Far bypasses the fit.
 `parallel_for` in chunks of
 1024 instances when `meshes.size() > 2048`, otherwise serial; each job appends to its own
 `small_vector`, concatenated afterwards (no atomics). Cascade culling uses 5 planes (no far plane)
@@ -400,6 +427,7 @@ so casters behind the camera still cast. Layer masks are tested first.
 | `bloom_up[4..0]` | COMP | mip N+1, mip N | mip N | 3x3 tent, additive |
 | `tonemap` | GFX | `hdr`, `bloom_mip[0]`, `exposure_state` | `ldr` RGBA8_SRGB | operator by uniform; `NONE` = clamp; composites `render_view::background` by the HDR coverage and writes alpha 1 (an opaque image), or with `KEEP_COVERAGE_ALPHA` writes the coverage as alpha and composites nothing (as built, 3.8) |
 | `screen_sprites` | GFX | sprite vertices | `ldr` | pixel-space ortho, y down |
+| `selection_mask`, `selection_edge` | GFX | the view's draw list and sprites, `depth` | the mask (R32F, a depth of its own), then the view's image | only in a view with an `outline` whose members are in the picture: the Scene panel's selection. Members of one group share one silhouette, and an edge that something nearer hides is dimmed. Their pipelines are built at the first request (renderer README, "Scene selection") |
 | `blit` | GFX | `ldr` | swapchain or `render_target` colour | culled when `ldr` is the target texture itself (an `RGBA8_SRGB` target); never for the swapchain or a headless runtime's off-screen target, both `RGBA8_UNORM` (the runtime's since U0), so a game's frame always blits (3.11, 7) |
 | `ui_pass` | GFX | the view's game UI lists (vertices, indices, glyph pages and textures) | the view's target colour (display-referred: `RGBA8_UNORM` or `BGRA8_UNORM`) | as built (U0, 19_ui_system.md 13.3): only in the last view of the frame into a list's target, and only when step 2 gave it lists, so a frame without UI keeps its pass stream; one vertex and one index write per list, then per command a scissor (`ui_command_scissor`) and one draw; no depth, premultiplied blend. As built since U1 (amended 2026-12-16; 19_ui_system.md 13.1, 13.3, 13.18): the materials are SOLID, IMAGE, SDF_TEXT and COVERAGE_TEXT (DYNAMIC text: the vertex colour, its alpha times an R8 coverage page); both text materials sample with the linear sampler; an IMAGE command whose texture does not resolve draws its vertex colour and a text command whose page does not resolve draws nothing, as `soft_raster` does; a game picture no camera view renders into gets the pass in a UI-only view |
 
@@ -470,7 +498,10 @@ Cook-Torrance: GGX NDF, height-correlated Smith visibility, Schlick Fresnel with
 `F0 = lerp(0.04, baseColour, metallic)`; Lambert diffuse scaled by `(1 - F) * (1 - metallic)`;
 roughness clamped to `[0.045, 1]`. Punctual lights: `radiance = intensity / d^2` windowed by
 `saturate(1 - (d / range)^4)^2`; spot cone smoothstep between cos(outer) and cos(inner); directional
-`radiance = intensity` (lux). Ambient: `irradianceSH9(n) * diffuseColour` and
+`radiance = intensity` (lux). A point light with an inner range, or with `SMOOTH`, fades over
+`t = saturate((d - innerRange) / (range - innerRange))` instead: `NATURAL` is
+`intensity * saturate(1 - t^4)^2 / max(d, innerRange)^2`, `SMOOTH` is `intensity * (1 - smoothstep(0, 1, t))^falloff`,
+and both are 0 from `range` on. Ambient: `irradianceSH9(n) * diffuseColour` and
 `prefiltered.SampleLevel(r, roughness * 5) * (F0 * lut.x + lut.y)` with multiple-scattering
 compensation. Material occlusion multiplies ambient only; SSAO multiplies ambient and specular
 ambient. Emissive adds `emissiveFactor * emissiveStrength * emissiveTexture`. All inputs linear;
@@ -644,7 +675,8 @@ sample in a running, rendered game, it can instead contribute at birth once. Rat
 forced steps do not get this exception. Live samples take priority. Tails and missed flashes share
 remaining places in birth order up to the same frame limit, with no warning for skipped extras.
 
-Each view culls groups and individual particles before building camera-facing quads. `world_sprites`
+Perspective views use the radial Far limit on group bounds and on each particle's enclosing sphere. A group
+crossing the limit still needs individual tests. Orthographic views use the far plane. `world_sprites`
 runs after the blended meshes and draws particles after all world sprites. Alpha particles sort by view
 depth, far to near, then input index. Additive particles can group by texture. Their blend adds RGB
 and preserves destination alpha, so they add no surface weight for metering. Screen sprites follow
@@ -1070,9 +1102,9 @@ next compiled backend and finally `NULL_DEVICE` in headless mode.
 | `limits.h` | constants from 2.1 |
 | `gpu_ids.h` | `gpu_mesh_id`, `gpu_texture_id`, `gpu_material_id`, `gpu_environment_id`, `render_target_id`, `failed_material_id()` (2.2) |
 | `camera.h` | `enum class projection_type : std::uint8_t { PERSPECTIVE, ORTHOGRAPHIC }`, `struct camera`, projection helpers |
-| `light.h` | `light_type`, `shadow_filter`, `struct light` |
-| `render_settings.h` | `enum class tonemap_operator : std::uint8_t { ACES_FITTED, REINHARD_EXTENDED, AGX, NONE }`, `enum class exposure_mode : std::uint8_t { AUTOMATIC, MANUAL }`, `struct post_process_settings`, `struct shadow_settings`, `struct ssao_settings`, `struct environment_settings` |
-| `render_scene.h` | `mesh_instance`, `sprite`, `sprite_space`, `view_flags`, `render_view`, `render_scene`, `class render_scene_pair` |
+| `light.h` | `light_type`, `light_attenuation`, `shadow_filter`, `struct light` |
+| `render_settings.h` | `enum class tonemap_operator : std::uint8_t { ACES_FITTED, REINHARD_EXTENDED, AGX, NONE }`, `enum class exposure_mode : std::uint8_t { AUTOMATIC, MANUAL }`, `struct post_process_settings`, `struct shadow_settings`, `struct ssao_settings`, `struct anti_aliasing_settings`, `struct environment_settings` |
+| `render_scene.h` | `mesh_instance`, `view_flags`, `view_debug_mode`, `outline_member`, `selection_outline`, `render_view`, `render_scene`, `class render_scene_pair` |
 | `render_target.h` | `struct render_target_desc { math::uvec2 size; rhi::texture_format colourFormat = RGBA8_SRGB; bool withDepth = true; }`, `class render_target` |
 | `renderer.h` | `struct renderer_desc`, `struct render_stats`, `class renderer` |
 | `mesh_asset.h` | `enum class tangent_generation : std::uint8_t { FROM_UVS, FROM_NORMAL }` (R20), `struct mesh_streams`, `struct submesh`, `class mesh_asset` (`cpu_geometry()` keeps positions + indices in Debug/Development for the editor's CPU picking, R11) |
@@ -1081,12 +1113,12 @@ next compiled backend and finally `NULL_DEVICE` in headless mode.
 | `environment_asset.h` | `using sh9 = std::array<math::vec3, 9>;`, `class environment_asset`, `MAX_ENVIRONMENT_RADIANCE` |
 | `shader_asset.h` | `struct shader_program_desc { std::string name, vertexEntry, pixelEntry, computeEntry, pixelDefines, vertexDefines; }`, `class shader_asset` (v1: built-in programs only: `built_in_programs()` is the list the renderer loads (R18), `find_built_in(name, pixelDefines, vertexDefines)`, `validate(rhi::shader_library&)`) |
 | `model_asset.h` | `struct model_node`, `class model_asset` (glTF node tree that `scene` turns into a prefab) |
-| `gltf_importer.h` | `struct gltf_import_options`, `struct gltf_import_result`, `class gltf_importer` |
+| `gltf_importer.h` | `enum class model_collision : u8 { NONE, EXACT, SIMPLIFIED }`, `gltf_collision_cooker`, `struct gltf_import_options`, `struct gltf_import_result`, `class gltf_importer`, `class gltf_asset_importer` |
 | `components.h` | `mesh_renderer_component`, `sprite_component`, `camera_component`, `light_component`, `environment_component`, `render_settings_component`, `post_process_component`, `sprite_animation_component`, `sprite_playback`, `sprite_playbacks`, `particle_emitter_component`, and `register_components()` |
 | `sprite_sheet.h` | `sprite_grid`, `sprite_clip`, and `sprite_sheet` |
 | `particles.h` | `particle_request`, `particle_history`, `particle_simulation`, `particle_reach()`, and `MAX_WORLD_PARTICLES` |
 | `debug_draw.h` | `struct debug_vertex`, `class debug_draw_buffer`, `class debug_draw` (facade with timed entries) |
-| `sprite_batch.h` | `struct sprite_vertex`, `struct sprite_run`, `class sprite_batcher` |
+| `sprite_batch.h` | `sprite_space`, `struct sprite`, `struct sprite_vertex`, `struct sprite_run`, `class sprite_batcher` |
 | `ui_draw_list.h` | as built (U0, 19_ui_system.md 13.1-13.3): `enum class ui_material`, `struct ui_vertex`, `struct ui_draw_command`, `struct ui_draw_list`, `UI_MAX_EDGE_GAIN`, `ui_target_is_display_referred`, `ui_command_scissor` (`render_scene::add_ui_list` / `ui_lists` fill and read the scene's lists); since U1 `ui_material::COVERAGE_TEXT` and `ui_draw_list::gamePicture` (19_ui_system.md 13.1, 13.4) |
 | `imgui_renderer.h` | `class imgui_renderer` (`#if !CONJURE_DISTRIBUTION`; forward-declares `ImDrawData`) |
 
@@ -1231,8 +1263,11 @@ namespace conjure::renderer {
             /// <summary>Editor builds: draw data produced by engine::imgui_layer, consumed in step 4 of 3.1 (R9).</summary>
             void set_imgui_draw_data(ImDrawData *drawData) noexcept;
 
-            /// <summary>Registers this module's asset types and importers; called by the engine's renderer_subsystem.</summary>
-            static void register_asset_types(assets::asset_type_registry &types, assets::importer_registry &importers);
+            /// <summary>Registers this module's asset types and importers; called by the engine's renderer_subsystem.
+            /// 'cookCollision' gives the glTF importer its Collision choice (model collision, below).</summary>
+            [[nodiscard]] static core::result<void> register_asset_types(
+              assets::asset_type_registry &types, assets::importer_registry &importers,
+              core::jobs::job_system *jobs = nullptr, gltf_collision_cooker cookCollision = nullptr);
 
             /// <summary>Synchronous readback (waits for idle). Used for screenshots and the AI agent.</summary>
             [[nodiscard]] core::result<core::image> read_back(render_target_id target);
@@ -1264,7 +1299,8 @@ namespace conjure::renderer {
 `alphaCutoff` 0.5, `alphaMode` OPAQUE, `doubleSided` false, `unlit` false) and five
 `assets::asset_ref<texture_asset>` slots (base colour, metallic-roughness, normal, occlusion,
 emissive). `gltf_import_options { bool generateTangents = true; float scale = 1.0f; bool importCameras
-= false; bool importLights = true; }` (`generateTangents`: R20). `gltf_import_result` holds
+= false; bool importLights = true; model_collision collision = NONE; }` (`generateTangents`: R20; `collision`: below).
+`gltf_import_result` holds
 `std::vector` of `mesh_asset`, `material_asset`, `texture_asset`, a `model_asset` (node tree
 referencing them by index) and `warnings`.
 
@@ -1310,19 +1346,34 @@ The limit is 32 parts per mesh, including part 1. If the mesh needs more, emit o
 once about the first substitution, naming both materials and the slot (`Materials [7]`). The tangent warning
 (R20) follows the material the model actually draws. Version 5 invalidates older cached imports.
 
+**Model collision.** The `collision` option (`none`, `exact`, `simplified`) also cooks each whole mesh, never a part,
+into a `conjure.physics.collision_mesh` asset at `collision/<i>`. The renderer doesn't know physics: the engine passes
+a `gltf_collision_cooker` to `register_asset_types` in builds with physics, and without one the choice is greyed out
+and an import that asks for it fails. The cooker welds the vertices that seams split and drops triangles with no area.
+A mesh with no usable triangle left gets no shape and a warning; with `exact`, a mesh that lost some gets a warning with
+the count. `exact` and `simplified` cook the same data. The generated prefab decides: a Mesh Collider for `exact`, a
+Convex Collider for `simplified`, on every node with a mesh (`13_scene.md` 3.13 has the exceptions). An id once issued keeps its data when the choice goes back
+to `none`, so placed copies keep their shape.
+
 `components.h` holds plain structs registered with `core::reflect` through
 `register_components()`; the renderer does not depend on `ecs`. The engine's `renderer_subsystem` registers them
-as ECS components (the `CONJURE_COMPONENT` name specialisations live in `renderer_subsystem.cpp`) and owns the
+as ECS components (the `CONJURE_COMPONENT` name specialisations live in `engine/src/engine/subsystems/renderer_components.h`) and owns the
 `engine.render_bounds` (SYNC; with or without a renderer, it keeps `scene::local_bounds` equal to the loaded mesh
 asset's bounds), `engine.render_sync` (SYNC) and `engine.render_extract` (EXTRACT) systems (R7).
 `mesh_renderer_component` (`asset_ref<mesh_asset> mesh`, `std::array<asset_ref<material_asset>, MAX_MATERIAL_SLOTS>
-materials`, `layerMask = 1`, `castsShadows = true`, `receivesShadows = true`); `sprite_component`
+materials`, `layerMask = 1`, `castsShadows = true`, `receivesShadows = true`, `colour = 1`); `sprite_component`
 (`asset_ref<texture_asset> texture`, `uvRect`, `colour`, `size`, `space`, `layer`, `order`, same
 defaults as `sprite`); `camera_component` (`camera cameraData`, `layerMask = 0xFFFFFFFFu`,
 `priority = 0`, `isMain = true`, `postProcess = true`); `light_component` (`light lightData`);
 `environment_component` (`asset_ref<environment_asset> environment`, `intensity = 1.0f`,
 `rotationRadians = 0.0f`). The engine's extraction system maps these 1:1 onto the `render_scene`
-structs (2.3), resolving asset refs to gpu ids through `renderer::find_*`.
+structs (2.3), resolving asset refs to gpu ids through `renderer::find_*`. It takes the first active environment it
+finds and renders one camera, the one `engine::find_main_camera` names. `render_settings_component` replaces groups of
+the project's rendering settings for the scene, and `post_process_component` for the view of the camera it sits on.
+
+Every one of these seven components can be switched off on its entity (`ecs::component_flags::SWITCHABLE`, `01_ecs.md`), and
+then adds nothing to the picture: `find_main_camera` moves on to the next camera, and a camera whose `post_process` is
+off has the scene's settings. A mesh renderer that is off keeps its `scene::local_bounds` up to date.
 
 #### Sprite Animation
 
