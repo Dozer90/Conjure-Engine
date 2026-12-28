@@ -258,11 +258,14 @@ While it is on:
 Trust alone does not end Safe Mode: send `project.trust`, then `project.open` for the same project. *Trust and Reload*
 in the window does both.
 
-Two things about a project's files need its trust:
+Three things about a project's files need its trust:
 
 - A project whose assets folder lies outside its own folder does not open in Safe Mode, because opening it writes
   `.meta` files there. `project.open` answers `INVALID_ARGS`. The check comes before an old `project.json` gets its new
   name, so a project that is refused keeps the file as it was.
+- A project whose `.conjure` folder is a link, or that has a link at `.conjure/cache` or anywhere in it, does not open in
+  Safe Mode either. Opening a project writes the asset cache and deletes leftover files in it, and a link could lead both
+  to any folder of the machine. `project.open` answers `INVALID_ARGS` and names the link.
 - When an editor stopped in the middle of moving assets, the next opening puts the files back. In Safe Mode an untrusted
   project keeps them where they are, with a warning in the Console, until it is trusted and opened again.
 

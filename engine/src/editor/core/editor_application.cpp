@@ -15,6 +15,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/command_line.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
@@ -157,11 +158,45 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// Refuses Safe Mode for the project in the folder 'project' when its assets lie outside of it, links followed.
-        /// The start makes the assets folder and writes a .meta beside the files in it, and a project nobody answered
-        /// for can name any folder of the machine. INVALID_ARGS naming that folder.
+        /// The first link found at 'path' or anywhere below it, where no link is followed. Empty when there is none.
         /// </summary>
-        [[nodiscard]] core::result<void> require_own_assets(
+        [[nodiscard]] std::filesystem::path find_link(const std::filesystem::path &path) {
+            const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(path);
+            if (!kind.has_value()) {
+                return {};
+            }
+            if (kind.value() == core::vfs::native_entry_kind::LINK) {
+                return path;
+            }
+            std::vector<std::filesystem::path> folders = {path};
+            while (!folders.empty()) {
+                const std::filesystem::path folder = std::move(folders.back());
+                folders.pop_back();
+                const core::result<std::vector<core::vfs::native_entry>> entries =
+                  core::vfs::list_native_directory(folder);
+                if (!entries.has_value()) {
+                    continue;
+                }
+                for (const core::vfs::native_entry &entry : entries.value()) {
+                    if (entry.kind == core::vfs::native_entry_kind::LINK) {
+                        return entry.path;
+                    }
+                    if (entry.kind == core::vfs::native_entry_kind::DIRECTORY) {
+                        folders.push_back(entry.path);
+                    }
+                }
+            }
+            return {};
+        }
+
+        /// <summary>
+        /// Refuses Safe Mode for the project in the folder 'project' when opening it would write outside of that
+        /// folder. The start makes the assets folder and writes a .meta beside the files in it, so the assets must lie
+        /// in the project, links followed. It also fills the asset cache and deletes leftover files there, so no link
+        /// may lead to the cache or out of it. A project nobody answered for can bring both, to any folder of the
+        /// machine. INVALID_ARGS naming the folder or the link.
+        /// </summary>
+        [[nodiscard]] core::result<void> require_own_folders(
           const std::filesystem::path &project,
           const std::filesystem::path &assets
         ) {
@@ -170,17 +205,35 @@ namespace conjure::editor {
             const std::filesystem::path folder =
               error ? std::filesystem::path() : core::canonical_path(assets, error);
             const std::filesystem::path relative = error ? std::filesystem::path() : folder.lexically_relative(root);
-            if (!relative.empty() && *relative.begin() != std::filesystem::path("..")) {
-                return core::result<void>::success();
+            if (relative.empty() || *relative.begin() == std::filesystem::path("..")) {
+                return core::make_error(
+                  protocol_error_code::INVALID_ARGS,
+                  std::format(
+                    "Safe Mode opens only a project that keeps its assets in its own folder. This one keeps them in "
+                    "'{}'. Trust the project to open it.",
+                    editor_application_utf8_text(assets)
+                  )
+                );
             }
-            return core::make_error(
-              protocol_error_code::INVALID_ARGS,
-              std::format(
-                "Safe Mode opens only a project that keeps its assets in its own folder. This one keeps them in '{}'. "
-                "Trust the project to open it.",
-                editor_application_utf8_text(assets)
-              )
-            );
+            // The cache is in the project's .conjure, or in one in the assets folder when the project file reaches that
+            // folder by a path outside the project. Whatever else is written in .conjure checks for links itself.
+            for (const std::filesystem::path &owner : {project, assets}) {
+                const std::filesystem::path state = owner / ".conjure";
+                const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(state);
+                const bool linked = kind.has_value() && kind.value() == core::vfs::native_entry_kind::LINK;
+                const std::filesystem::path link = linked ? state : find_link(state / "cache");
+                if (!link.empty()) {
+                    return core::make_error(
+                      protocol_error_code::INVALID_ARGS,
+                      std::format(
+                        "Safe Mode doesn't open a project with a link where Conjure saves its own files. This one has "
+                        "'{}'. Trust the project to open it.",
+                        editor_application_utf8_text(link)
+                      )
+                    );
+                }
+            }
+            return core::result<void>::success();
         }
 
         /// <summary>
@@ -345,7 +398,7 @@ namespace conjure::editor {
         }
         if (mode == project_open_mode::SAFE_MODE && desc.project.has_value()) {
             // Here, where the description of every opening is made, also the one after a repair changed project.json.
-            CONJURE_TRY(require_own_assets(desc.project->root_directory(), desc.project->assets_directory()));
+            CONJURE_TRY(require_own_folders(desc.project->root_directory(), desc.project->assets_directory()));
             // The one switch of Safe Mode. The engine brings its own null script host, which keeps the script
             // components of a scene; a null host asked for here would count as one that may run scripts.
             desc.config.runsProjectCode = false;
@@ -592,7 +645,7 @@ namespace conjure::editor {
             CONJURE_TRY(require_trusted(target.root_directory()));
         } else {
             // The restart asks again. Told here, whoever asked hears why, and the open project stays untouched.
-            CONJURE_TRY(require_own_assets(target.root_directory(), target.assets_directory()));
+            CONJURE_TRY(require_own_folders(target.root_directory(), target.assets_directory()));
         }
         mPendingProject = target.file_path();
         mPendingMode = mode;
@@ -614,7 +667,7 @@ namespace conjure::editor {
             CONJURE_TRY(require_trusted(folder));
         } else {
             // The start would refuse it as well, but by then the file would have its new name.
-            CONJURE_TRY(require_own_assets(folder, request->assets));
+            CONJURE_TRY(require_own_folders(folder, request->assets));
         }
         CONJURE_TRY(request->verify());
         mPendingProject = request->target;
@@ -785,7 +838,7 @@ namespace conjure::editor {
             if (!offer.has_value()) {
                 reason = offer.get_error();
             } else if (options.safeMode && offer.value() != nullptr) {
-                const auto own = require_own_assets(file.value().parent_path(), offer.value()->assets);
+                const auto own = require_own_folders(file.value().parent_path(), offer.value()->assets);
                 if (!own.has_value()) {
                     // A new name would not help.
                     reason = own.get_error();
@@ -925,7 +978,7 @@ namespace conjure::editor {
         if (mode != project_open_mode::SAFE_MODE) {
             allowed = require_trusted(next.parent_path());
         } else if (rename) {
-            allowed = require_own_assets(next.parent_path(), rename->assets);
+            allowed = require_own_folders(next.parent_path(), rename->assets);
         }
         if (!allowed.has_value()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "project.open dropped: {}", allowed.get_error().message());

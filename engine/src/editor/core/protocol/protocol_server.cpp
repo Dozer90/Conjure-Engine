@@ -13,7 +13,6 @@
 #include <array>
 #include <cstddef>
 #include <format>
-#include <fstream>
 #include <iostream>
 #include <span>
 #include <system_error>
@@ -672,13 +671,16 @@ namespace conjure::editor {
         // The tokens first: a client that finds the port file can then read a token beside it.
         write_token_files(directory);
         mPortFile = directory / std::filesystem::path(PORT_FILE_NAME);
-        std::ofstream stream(core::native_path(mPortFile), std::ios::binary | std::ios::trunc);
-        if (!stream.is_open()) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "ai protocol: cannot write {}", mPortFile.generic_string());
+        // Replaced, never written through: a project can bring a link here that names any file of this user.
+        const std::string content = std::format("{}\n", mBoundPort);
+        const core::result<void> written = core::vfs::write_native_file_atomic(
+          mPortFile,
+          std::as_bytes(std::span<const char>(content.data(), content.size()))
+        );
+        if (!written.has_value()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "ai protocol: {}", written.get_error().message());
             mPortFile.clear();
-            return;
         }
-        stream << mBoundPort << '\n';
     }
 
     void protocol_server::rewrite_token_files() {

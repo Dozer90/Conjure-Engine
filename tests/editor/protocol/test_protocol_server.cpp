@@ -946,6 +946,37 @@ TEST_SUITE("editor/protocol/protocol_server") {
         server.stop();
     }
 
+    TEST_CASE("protocol_server - a link where the port file belongs is replaced, never written through") {
+        CONJURE_TEST_REQUIRE(testing::precondition::LOOPBACK_TCP);
+        const testing::temp_directory project = {};
+        CONJURE_REQUIRE_OK(project.write_text("victim.txt", "untouched"));
+        const std::filesystem::path victim = project.file("victim.txt");
+        const std::filesystem::path portFile = project.path() / ".conjure" / "ai_port";
+        std::filesystem::create_directories(portFile.parent_path());
+        std::error_code linkError = {};
+        SUBCASE("a hard link") {
+            std::filesystem::create_hard_link(victim, portFile, linkError);
+            REQUIRE_MESSAGE(!linkError, linkError.message());
+        }
+        SUBCASE("a symbolic link") {
+            std::filesystem::create_symlink(victim, portFile, linkError);
+            if (linkError) {
+                // Windows creates symbolic links only for administrators or in developer mode.
+                MESSAGE("this account cannot create a symbolic link (" << linkError.message() << "): not checked");
+                return;
+            }
+        }
+        event_broadcaster events = {};
+        protocol_server server(events);
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<tcp_transport>(u16{0}, u16{0})));
+        server.set_project_root(project.path());
+        CHECK(server.port_file() == portFile);
+        CHECK(editor_test::read_text_file(portFile) == std::format("{}\n", server.bound_port()));
+        CHECK(editor_test::read_text_file(victim) == "untouched");
+        server.stop();
+        CHECK(editor_test::read_text_file(victim) == "untouched");
+    }
+
     TEST_CASE("protocol_server - set_project_root writes no port file without a TCP transport") {
         server_fixture fixture = {};
         testing::temp_directory project = {};

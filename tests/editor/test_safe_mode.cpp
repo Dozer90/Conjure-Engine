@@ -24,6 +24,7 @@
 
 #include <array>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -513,6 +514,63 @@ TEST_SUITE("editor/safe_mode") {
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->description().name == "outside");
         CHECK(std::filesystem::exists(meta));
+    }
+
+    TEST_CASE("safe_mode - a project with a link where the asset cache is written is refused, and nothing behind the "
+              "link changes") {
+        const testing::temp_directory directory("safe_mode_linked_cache");
+        const std::filesystem::path project = directory.path() / "project";
+        const std::filesystem::path shared = directory.path() / "shared";
+        // The start deletes files of this name in the cache, and makes the cache's folders where they are missing.
+        const std::filesystem::path leftover = shared / "notes.cab.tmp";
+        editor_test::write_file_with_folders(leftover, "somebody's own");
+        editor_test::write_file_with_folders(
+          project / "project.cnjr",
+          R"({"schema_version": 1, "name": "linked", "assets_root": "assets"})"
+        );
+        std::filesystem::create_directories(project / "assets");
+        std::filesystem::path link = project / ".conjure";
+        SUBCASE("the state folder itself") {}
+        SUBCASE("the cache") {
+            link /= "cache";
+        }
+        SUBCASE("a platform's files") {
+            link /= "cache/windows/blobs";
+        }
+        SUBCASE("a folder among those files") {
+            link /= "cache/windows/blobs/ab";
+        }
+        SUBCASE("in the assets folder, which the project file reaches by a path outside the project") {
+            const std::string failure = testing::link_folder(project, directory.path() / "door");
+            REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+            editor_test::write_file_with_folders(
+              project / "project.cnjr",
+              R"({"schema_version": 1, "name": "linked", "assets_root": "../door/assets"})"
+            );
+            link = project / "assets/.conjure/cache";
+        }
+        std::filesystem::create_directories(link.parent_path());
+        const std::string failure = testing::link_folder(shared, link);
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+
+        // --safe-mode: no engine starts over it.
+        editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
+        options.projectPath = project;
+        options.safeMode = true;
+        project_trust trust = {};
+        const core::result<startup_plan> planned = editor_application::plan_startup(options, trust);
+        CONJURE_CHECK_ERROR(planned, protocol_error_code::INVALID_ARGS);
+        REQUIRE_FALSE(planned.has_value());
+        CHECK(planned.get_error().message().find("a link where Conjure saves its own files") != std::string_view::npos);
+
+        // project.open: refused at once.
+        editor_test::headless_editor editor = {};
+        CHECK(editor.fail("project.open", open_args(project, true)) == protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        CHECK(editor_test::read_text_file(leftover) == "somebody's own");
+        std::error_code error = {};
+        CHECK(std::distance(std::filesystem::directory_iterator(shared, error), {}) == 1);
+        CHECK_FALSE(error);
     }
 
     TEST_CASE("safe_mode - an old project whose assets lie outside its own folder is refused before its file is "
