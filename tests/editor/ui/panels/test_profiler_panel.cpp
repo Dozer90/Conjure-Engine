@@ -513,7 +513,7 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
     }
 
     TEST_CASE("profiler_panel - a section's divider shows at rest, drags its section's rows and is kept on reopen") {
-        // #327, the owner's failed Inspector check (form 17c): Project settings, Themes and Profiler resize as the
+        // #327, the owner's failed Inspector check (form 17c): Project Settings, Themes, and Profiler resize as the
         // Inspector does, and the divider shows at rest. His round 5 look made the width and the line per section:
         // "I think width should be per component, a single line running from the header bar to the bottom of it's
         // panel, so you can then resize individual components rather than the whole inspector."

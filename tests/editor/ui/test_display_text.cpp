@@ -80,8 +80,8 @@ TEST_SUITE("editor/ui/display_text") {
         CHECK(display::time_ago(std::numeric_limits<i64>::max(), NOW) == "just now");
     }
 
-    TEST_CASE("regression - real-window v13-4: a unit symbol in a name keeps its case, Project settings' Fixed Hz") {
-        // The real window: Project settings read "Fixed hz" for time.fixed_hz. A unit symbol is written as the symbol
+    TEST_CASE("regression - real-window v13-4: a unit symbol in a name keeps its case, Project Settings' Fixed Hz") {
+        // The real window: Project Settings read "Fixed hz" for time.fixed_hz. A unit symbol is written as the symbol
         // is, wherever it stands in the name, first too; the other words keep sentence case.
         CHECK(display::field_title("fixed_hz") == "Fixed Hz");
         CHECK(display::sentence_words("sampleRateHz") == "Sample rate Hz");
@@ -95,7 +95,7 @@ TEST_SUITE("editor/ui/display_text") {
     }
 
     TEST_CASE("sentence_words - the rendering acronyms keep their capitals") {
-        // The rendering settings' fields and enumerators, as the Project settings panel's Defaults rows and the
+        // The rendering settings' fields and enumerators, as the Project Settings window's Defaults rows and the
         // Inspector show them: an acronym reads in capitals wherever it stands, first or not, in camelCase or in upper
         // case.
         constexpr std::array<std::pair<std::string_view, std::string_view>, 12> NAMES = {{

@@ -2,19 +2,16 @@
 
 #include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/tokens.h"
-#include "conjure/editor/kit/widget.h"
 
 #include "conjure/core/types.h"
 
-#include <string>
 #include <string_view>
 
 // The form helpers of the surfaces drawn with the widget kit (docs/design/04b_editor_widget_kit.md 3.16.11): the
-// sentences and the labelled fields of the workspace's dialogs, the start screen and the Export dialog, and the wrapped
-// notes of a property section (Project Settings, the Theme editor). They draw with
-// the kit alone, at the layout cursor of the current window, so a surface held to the kit-only rule of
-// tools/check_style.py may include this header; ui_forms.cpp defines it. Main thread, inside an ImGui frame and window,
-// with a current kit context.
+// sentences of the workspace's dialogs, the start screen, and the Export window, and the wrapped notes of a property
+// section (Project Settings, the Theme editor). They draw with the kit alone, at the layout cursor of the current
+// window, so a surface held to the kit-only rule of tools/check_style.py may include this header; ui_forms.cpp defines
+// it. Main thread, inside an ImGui frame and window, with a current kit context.
 
 namespace conjure::editor {
     class editor_context;
@@ -101,21 +98,4 @@ namespace conjure::editor::ui::support {
     /// text.
     /// </summary>
     void warning_line(std::string_view text);
-
-    /// <summary>
-    /// A text field across the width left on the line (field_height::REGULAR) under its label (BODY in MUTED): what
-    /// the dialogs, the start screen and the Export dialog ask for. 'role' is the field's text role (MONO for paths);
-    /// its placeholder is a sentence in BODY, as kit::path_field's. The field is keyed 'key' (its ImGui id is
-    /// kit::field_id(key)) and reports what kit::text_field reports; 'value' changes only when an edit commits.
-    /// 'takeFocus' starts its edit in this frame (text_field_props::takeFocus): a dialog's first field as the dialog
-    /// appears.
-    /// </summary>
-    [[nodiscard]] kit::edit_result labelled_field(
-      std::string_view key,
-      std::string_view label,
-      std::string &value,
-      std::string_view placeholder,
-      kit::type_role role = kit::type_role::BODY,
-      bool takeFocus = false
-    );
 }

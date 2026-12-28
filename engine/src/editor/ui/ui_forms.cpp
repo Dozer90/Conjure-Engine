@@ -3,12 +3,13 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/controls.h"
-#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/ui/prompt.h"
 
 #include <algorithm>
+#include <string>
 
 namespace conjure::editor::ui::support {
 
@@ -210,24 +211,5 @@ namespace conjure::editor::ui::support {
             return;
         }
         paragraph(text, kit::type_role::BODY, kit::colour_token::WARNING);
-    }
-
-    kit::edit_result labelled_field(
-      std::string_view key,
-      std::string_view label,
-      std::string &value,
-      std::string_view placeholder,
-      kit::type_role role,
-      bool takeFocus
-    ) {
-        kit::label({.text = label, .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
-        const kit::text_field_props props = {
-          .placeholder = placeholder,
-          .role = role,
-          .placeholderRole = kit::type_role::BODY,
-          .height = kit::field_height::REGULAR,
-          .takeFocus = takeFocus,
-        };
-        return kit::text_field(key, value, props);
     }
 }

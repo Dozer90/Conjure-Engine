@@ -458,7 +458,7 @@ TEST_SUITE("editor/editor_application") {
 
     TEST_CASE("regression - #406 editor_application::make_engine_desc - a project with rendering off opens an editor "
               "that draws") {
-        // One check box in the Project settings left an empty window from the next opening on.
+        // One check box in Project Settings left an empty window from the next opening on.
         testing::temp_directory directory = {};
         write_project(directory.path(), "undrawn", R"("rendering": {"enabled": false})");
         const auto rendersWith = [&directory](bool headless, std::vector<std::string> arguments) {
