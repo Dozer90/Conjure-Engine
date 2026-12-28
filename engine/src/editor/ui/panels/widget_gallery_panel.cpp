@@ -870,6 +870,10 @@ namespace conjure::editor::ui {
         state_row("integer", "Integer", [&](usize, const kit::rect &cell) {
             (void) kit::number_field("integer", mCount, {.speed = 0.1, .minimum = 0.0}, across(cell, small));
         });
+        state_row("track", "Number, Track", [&](usize, const kit::rect &cell) {
+            const kit::number_field_props props = {.minimum = 0.0, .maximum = 1.0, .track = true};
+            (void) kit::number_field("share", mShare, props, across(cell, small));
+        });
         state_row("vector", "Vector", [&](usize, const kit::rect &cell) {
             (void) kit::vector_field("position", mPosition, {}, across(cell, small));
         });

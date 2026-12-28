@@ -61,6 +61,16 @@ namespace conjure::editor::kit {
     /// </summary>
     inline constexpr usize EDIT_BUFFER_SIZE = 1024;
 
+    /// <summary>
+    /// What holds a number field by its track (number_field_props::track): nothing, the pointer on the track, or a
+    /// Left or Right arrow pressed while the keyboard was on the field.
+    /// </summary>
+    enum class track_hold : u8 {
+        NONE = 0,
+        POINTER,
+        ARROWS
+    };
+
     class edit_session {
         private:
             // At least EDIT_BUFFER_SIZE; an unbounded edit grows it, and the memory is kept for the next edits.
@@ -75,6 +85,9 @@ namespace conjure::editor::kit {
             u32 mPendingOwner = 0;
             u32 mHeldNumber = 0;                // mouse hold, even before the first change
             i32 mHeldNumberFrame = -1;
+            u32 mTrackItem = 0;                 // the number field last held by its track
+            std::optional<f32> mTrackGrab = {};  // the press on the knob, this far right of its middle
+            track_hold mTrackHold = track_hold::NONE;
             u32 mDragOwner = 0;
             u32 mDragItem = 0;                 // active item of a surface that reported a drag
             u64 mDrags = 0;                     // how many drags reported a change since the session was made
@@ -217,8 +230,28 @@ namespace conjure::editor::kit {
             void hold_number(u32 id) noexcept;
 
             /// <summary>
+            /// Notes how the number field that just became active is held: by its track, taken on the knob 'grab'
+            /// pixels right of its middle (nullopt: beside it), or not (NONE: a scrub of its value, or a tweak that
+            /// Space started).
+            /// </summary>
+            void hold_track(u32 id, track_hold hold, std::optional<f32> grab = std::nullopt) noexcept;
+
+            /// <summary>
+            /// How the number field 'id' is held by its track; NONE as soon as it is no longer ImGui's active item.
+            /// </summary>
+            [[nodiscard]] track_hold track_held(u32 id) const noexcept;
+
+            /// <summary>
+            /// How far right of its middle the pointer took the knob; nullopt when it pressed the track beside it.
+            /// </summary>
+            [[nodiscard]] std::optional<f32> track_grab() const noexcept {
+                return mTrackGrab;
+            }
+
+            /// <summary>
             /// The click in logical window coordinates while this frame's number still owns the mouse. Ask for an
             /// existing hold only while locked, so losing the lock cannot start it again without a fresh press.
+            /// nullopt for a number held by its track: the knob follows the pointer, which stays in sight.
             /// </summary>
             [[nodiscard]] std::optional<math::vec2> number_press(bool includeHeld) const noexcept;
 
@@ -297,6 +330,11 @@ namespace conjure::editor::kit {
             void reset() noexcept;
 
         private:
+            /// <summary>
+            /// number_press, whatever part of the number the pointer holds.
+            /// </summary>
+            [[nodiscard]] std::optional<math::vec2> held_press(bool includeHeld) const noexcept;
+
             /// <summary>
             /// Draws the edit's text with the code ligatures and the accents stored apart on their letters over the
             /// edit ImGui ran (transparent) this frame: at ImGui's text origin ('origin', the frame's corner plus the

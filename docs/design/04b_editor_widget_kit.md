@@ -2921,6 +2921,20 @@ half of their space, and `hint` is the tooltip of both.
     both;
   - what a prompt looks like, and the steps of an export, are not settled here: they wait for the owner's approval.
 
+- **A range has a slider (owner, 2026-12-29).** A script value with `[Range]` was a plain number field that stopped at
+  its limits, and nothing on it said that it had any:
+  - the value stands at the left of its field, and a track beside it runs from the minimum to the maximum
+    (`number_field_props::track`, for both limits finite and in order). At rest the knob is small and in accent, as the
+    filled part is; hovered or held it is larger and in strong; a disabled one is grey;
+  - a press on the track brings the knob there and drags it, and a press on the knob only takes hold of it. The pointer
+    stays in sight. Left and Right step the value while the keyboard is on the field. All of it is one undo step per
+    drag or key press, and Escape takes a drag back;
+  - the rest of the field is what it was: a click on the value types, and a drag from it scrubs;
+  - a drag writes no more digits than one pixel tells from the next, and the limits exactly. A value outside the range
+    stays as it is until somebody changes it, with the knob at the nearer end;
+  - fields of one width start their tracks at the same place, whatever their values. Where a column has no room for the
+    value and 40 px of track, the plain field stays.
+
 ## 3.16.13 Risks
 
 | Risk | Impact | Mitigation |

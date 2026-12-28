@@ -14,6 +14,7 @@
 
 #include "editor/core/component_access.h"
 #include "editor/core/property_help.h"
+#include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/panels/asset_parts.h"
@@ -3488,7 +3489,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(own_fields(editor, first).root()["steps"].as_i64() == 45);
         type_into(editor, panel, scope, number_in(SCRIPT_SECTION, STEPS, 0).id, "-10");
         CHECK(own_fields(editor, last).root()["steps"].as_i64() == -2);
-        drag_number(editor, panel, scope, number_in(SCRIPT_SECTION, STEPS, 0));
+        // The value itself scrubs as before, held at the limit. The middle of the field is the track's.
+        const auto &scrubbed = number_in(SCRIPT_SECTION, STEPS, 0);
+        drag_number(editor, panel, scope, scrubbed, 10.0f - scrubbed.bounds.width() * 0.5f);
         CHECK(own_fields(editor, last).root()["steps"].as_i64() == 3);
         const auto typeField = [&](std::string_view name, const char *text) {
             const std::string row = std::format("/scripts/0/fields/{}", name);
@@ -3626,6 +3629,159 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
             draw(editor, panel, scope);
             CHECK(own_fields(editor, guid).root()[name].as_f64() == 2.0);
+        }
+    }
+
+    TEST_CASE("inspector_panel - script values with a range slide on a track, in every number type and in lists") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Mixer", {
+          {"steps", kind::INT32, "5"},
+          {"length", kind::INT64, "50"},
+          {"weight", kind::FLOAT, "0.25"},
+          {"speed", kind::DOUBLE, "0.5"},
+          {"weights", kind::LIST, "[0.25,0.5]", false, kind::DOUBLE},
+          {"counts", kind::LIST, "[1,2]", false, kind::INT64},
+          {"free", kind::FLOAT, "0.25"},
+        });
+        type.fields[0].meta = core::json::object({{"min", -10}, {"max", 10}});
+        type.fields[1].meta = core::json::object({{"min", 0}, {"max", 100}});
+        type.fields[2].meta = core::json::object({{"min", 0}, {"max", 0.3}});
+        type.fields[3].meta = core::json::object({{"min", -1}, {"max", 1}});
+        type.fields[4].meta = core::json::object({{"min", 0}, {"max", 1}});
+        type.fields[5].meta = core::json::object({{"min", 0}, {"max", 8}});
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Mixer");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Mixer"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto wait = [&] {
+            for (int frame = 0; frame < 20; ++frame) {
+                draw(editor, panel, scope);
+            }
+        };
+        constexpr std::string_view FIELDS = "/scripts/0/fields/";
+        const auto place = [&](std::string_view name, f32 share) {
+            const kit::rect bounds = number_in(SCRIPT_SECTION, std::string(FIELDS).append(name), 0).bounds;
+            const kit::rect track = kit::arrange_number_track(bounds, 0.0f, kit::current()->tokens());
+            REQUIRE_FALSE(track.empty());
+            return math::vec2(track.min.x + track.width() * share, bounds.centre().y);
+        };
+        const auto point = [&](math::vec2 at, bool down) {
+            ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+            draw(editor, panel, scope);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            draw(editor, panel, scope);
+        };
+        // From one end of the track past the other, in one press.
+        const auto slide = [&](std::string_view name, f32 from, f32 to) {
+            const auto before = editor.context().undo().size();
+            const math::vec2 start = place(name, from);
+            const math::vec2 middle = place(name, 0.5f);
+            const math::vec2 end = place(name, to);
+            point(start, true);
+            point(middle, true);
+            point(end, true);
+            point(end, false);
+            CHECK(editor.context().undo().size() == before + 1);
+            wait();
+        };
+        const auto press_at = [&](std::string_view name, f32 share) {
+            const math::vec2 at = place(name, share);
+            point(at, true);
+            point(at, false);
+            wait();
+        };
+        // Drawing the tracks wrote nothing.
+        CHECK(own_fields(editor, guid).root().size() == 0);
+
+        SUBCASE("every type to its limits, one Undo a drag") {
+            slide("steps", 0.0f, 1.2f);
+            CHECK(own_fields(editor, guid).root()["steps"].as_i64() == 10);
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(own_fields(editor, guid).root().contains("steps"));
+            draw(editor, panel, scope);
+            slide("steps", 1.0f, -0.2f);
+            CHECK(own_fields(editor, guid).root()["steps"].as_i64() == -10);
+            slide("length", 0.0f, 1.2f);
+            CHECK(own_fields(editor, guid).root()["length"].as_i64() == 100);
+            slide("weight", 0.0f, 1.2f);
+            CHECK(own_fields(editor, guid).root()["weight"].as_f32() == 0.3f);
+            slide("speed", 1.0f, -0.2f);
+            CHECK(own_fields(editor, guid).root()["speed"].as_f64() == -1.0);
+
+            // A press alone puts the value where it is on the track, to the pixel.
+            for (const std::string_view name : {"steps", "length", "weight", "speed"}) {
+                press_at(name, 0.25f);
+            }
+            const auto own = own_fields(editor, guid);
+            CHECK(own.root()["steps"].as_i64() == -5);
+            CHECK(own.root()["length"].as_i64() >= 24);
+            CHECK(own.root()["length"].as_i64() <= 25);
+            CHECK(own.root()["weight"].as_f64() == doctest::Approx(0.075).epsilon(0.04));
+            CHECK(own.root()["speed"].as_f64() == doctest::Approx(-0.5).epsilon(0.04));
+        }
+        SUBCASE("one element of a list") {
+            slide("weights/1", 0.0f, 1.2f);
+            slide("counts/0", 0.0f, 1.2f);
+            const auto own = own_fields(editor, guid);
+            CHECK(own.root()["weights"][0].as_f64() == 0.25);
+            CHECK(own.root()["weights"][1].as_f64() == 1.0);
+            CHECK(own.root()["counts"][0].as_i64() == 8);
+            CHECK(own.root()["counts"][1].as_i64() == 2);
+        }
+        SUBCASE("Reset goes back to the code, and the track follows the code's new limits") {
+            slide("weight", 0.0f, 1.2f);
+            const std::string row = std::string(FIELDS).append("weight");
+            open_field_menu(editor, panel, scope, SCRIPT_SECTION, kit::widget_kind::PROPERTY_ROW, row);
+            REQUIRE(can_choose(RESET_VALUE_ITEM));
+            click_menu_item(editor, panel, scope, RESET_VALUE_ITEM);
+            CHECK_FALSE(own_fields(editor, guid).root().contains("weight"));
+            type.fields[2].defaultValue = core::json::document::parse("0.75").value();
+            type.fields[2].meta = core::json::object({{"min", 0.5}, {"max", 2}});
+            load_script_classes(editor, {type});
+            draw(editor, panel, scope);
+            CHECK(text_of(number_in(SCRIPT_SECTION, row, 0)) == "0.75");
+            CHECK_FALSE(own_fields(editor, guid).root().contains("weight"));
+            wait();
+            slide("weight", 1.0f, -0.2f);
+            CHECK(own_fields(editor, guid).root()["weight"].as_f32() == 0.5f);
+        }
+        SUBCASE("a Shift click on the track pastes and moves no knob") {
+            capture_clipboard();
+            gClipboard = "0.125";
+            const auto before = editor.context().undo().size();
+            shift_click(editor, panel, scope, place("speed", 0.25f), ImGuiMouseButton_Left);
+            CHECK(own_fields(editor, guid).root()["speed"].as_f64() == 0.125);
+            CHECK(editor.context().undo().size() == before + 1);
+        }
+        SUBCASE("in Play the running value follows, and stopping puts the old one back") {
+            (void) editor.ok("play.start");
+            editor.pump(2);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            point(place("weight", 0.0f), true);
+            const math::vec2 end = place("weight", 1.2f);
+            point(end, true);
+            CHECK(kit::current()->edits().holds_value());
+            CHECK(own_fields(editor, guid).root()["weight"].as_f32() == 0.3f);
+            point(end, false);
+            CHECK_FALSE(kit::current()->edits().holds_value());
+            CHECK(own_fields(editor, guid).root()["weight"].as_f32() == 0.3f);
+            (void) editor.ok("play.stop");
+            CHECK_FALSE(own_fields(editor, guid).root().contains("weight"));
+        }
+        SUBCASE("a number without a range has no track") {
+            const math::vec2 at = place("free", 0.75f);
+            point(at, true);
+            CHECK_FALSE(own_fields(editor, guid).root().contains("free"));
+            point(at, false);
+            CHECK(kit::current()->edits().owns(number_in(SCRIPT_SECTION, std::string(FIELDS).append("free"), 0).id));
         }
     }
 

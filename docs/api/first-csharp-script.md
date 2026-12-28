@@ -483,8 +483,13 @@ An enum backed by `long` or `ulong` is not saved. A field of any other type is n
 line such as `Game.Mover.Pose has an unsupported field type Matrix4x4; not serialised`.
 
 A field marked `[HideInInspector]` is saved but never listed. Hover over a field's name to read its
-`[Tooltip("...")]`. A valid `[Range(min, max)]` limits edits to numbers, including numbers in a list.
-It leaves a value outside the range alone until you edit it. Your script can still assign a value outside the range.
+`[Tooltip("...")]`.
+
+A valid `[Range(min, max)]` limits edits to numbers, including numbers in a list, and puts a slider beside the value.
+Drag the slider, or press Left or Right while the field has the keyboard. Click the value to type one. In a narrow
+Inspector only the value stays.
+
+A value outside the range stays as it is until you edit it. Your script can still assign one.
 
 ### When An Asset Loads
 

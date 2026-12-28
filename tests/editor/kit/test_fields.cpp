@@ -31,11 +31,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <span>
@@ -268,6 +270,115 @@ namespace {
         constexpr int SLACK = 2;
         return std::abs(pixel.r - colour.r) <= SLACK && std::abs(pixel.g - colour.g) <= SLACK &&
           std::abs(pixel.b - colour.b) <= SLACK && std::abs(pixel.a - colour.a) <= SLACK;
+    }
+
+    /// <summary>
+    /// A number field with a track from 0 to 1 in a kit frame, as large as the owner's drawing of it: 190 x 22 px at
+    /// (20, 100), its value from 26 on and its track from 80 to 200. Texts measure 7.2 px a character.
+    /// </summary>
+    template <typename ValueType>
+    class track_probe {
+        private:
+            fixed_text_metrics mMetrics = fixed_text_metrics();     // outlives the frame that measures with it
+
+        public:
+            kit_test::kit_test_frame frame;
+            number_field_props props = {.minimum = 0.0, .maximum = 1.0, .track = true};
+            rect bounds = rect::at(math::vec2(20.0f, 100.0f), math::vec2(190.0f, 22.0f));
+            item_state_flags look = item_state_flags::NONE;         // as the Widget Gallery's columns preview it
+            edit_log log = {};
+            std::function<void()> draw = {};
+            const ImGuiWindow *window = nullptr;
+            ValueType value = {};
+            u32 id = 0;
+            bool disabled = false;
+
+        public:
+            explicit track_probe(ValueType start) :
+                value(start) {
+                frame.kit().set_metrics(&mMetrics);
+                draw = [this] {
+                    window = frame.frame([this] {
+                        const state_preview_scope preview(look);
+                        const disabled_scope off(disabled);
+                        id = field_id("share");
+                        log.add(number_field("share", value, props, bounds));
+                    });
+                };
+                draw();
+            }
+
+            ~track_probe() = default;
+
+            track_probe(const track_probe &) = delete;
+            track_probe &operator=(const track_probe &) = delete;
+            track_probe(track_probe &&) = delete;
+            track_probe &operator=(track_probe &&) = delete;
+
+        public:
+            /// <summary>
+            /// The left button at 'x' in the field's middle for one frame.
+            /// </summary>
+            void point(f32 x, bool down) {
+                frame.set_mouse(math::vec2(x, 111.0f), down);
+                draw();
+            }
+
+            /// <summary>
+            /// Hovers 'x', then presses there. A press right after another one's release is its double click.
+            /// </summary>
+            void press_at(f32 x) {
+                press(frame, math::vec2(x, 111.0f), draw);
+            }
+
+            [[nodiscard]] std::string_view text() {
+                return frame.kit().record().text_of(recorded(frame, "##share"));
+            }
+
+            [[nodiscard]] usize count(const theme_colour &colour) const {
+                return kit_test::count_vertices(kit_test::window_draw_list(window), colour);
+            }
+
+            [[nodiscard]] rect painted(const theme_colour &colour) const {
+                return kit_test::vertex_bounds(kit_test::window_draw_list(window), colour);
+            }
+
+            /// <summary>
+            /// The empty part of the line, a colour nothing else in the field takes: whether the track is drawn.
+            /// </summary>
+            [[nodiscard]] theme_colour line() {
+                constexpr f32 TOWARDS_FAINT = 0.3f;
+                const theme_colour edge = colour_of(frame, colour_token::CONTROL_LINE);
+                return mix_theme_colours(edge, colour_of(frame, colour_token::FAINT), TOWARDS_FAINT);
+            }
+    };
+
+    /// <summary>
+    /// The value of a field with a track after the pointer pressed the first of 'places' and went to the others, the
+    /// button then up. The last value is the one committed, in one edit.
+    /// </summary>
+    template <typename ValueType>
+    [[nodiscard]] ValueType slide(
+      ValueType start,
+      f64 minimum,
+      f64 maximum,
+      f32 width,
+      std::initializer_list<f32> places
+    ) {
+        track_probe<ValueType> probe(start);
+        probe.props.minimum = minimum;
+        probe.props.maximum = maximum;
+        probe.bounds.max.x = probe.bounds.min.x + width;
+        probe.press_at(*places.begin());
+        for (const f32 x : places) {
+            probe.point(x, true);
+        }
+        const ValueType last = probe.value;
+        probe.point(*(places.end() - 1), false);
+        CHECK(probe.log.started == 1);
+        CHECK(probe.log.committed == 1);
+        CHECK(probe.value == last);
+        return probe.value;
     }
 
     /// <summary>
@@ -2154,6 +2265,7 @@ TEST_SUITE("editor/kit/fields") {
                 (void) text_field("text", text, {.marks = field_mark_flags::PERSISTED});
                 (void) search_field("search", search, {.placeholder = "Search entities"});
                 (void) number_field("number", number);
+                (void) number_field("track", number, {.minimum = 0.0, .maximum = 1.0, .track = true});
                 (void) vector_field("size", size);
                 (void) colour_swatch("colour", colour);
                 (void) asset_slot("asset", text);
@@ -2192,12 +2304,15 @@ TEST_SUITE("editor/kit/fields") {
         std::string text = "Cell (19)";
         f64 number = -1.25;
         std::array<f32, 3> position = {-1.25f, -0.5f, 0.0f};
-        const std::array<std::function<void()>, 3> bodies = {
+        const std::array<std::function<void()>, 4> bodies = {
             [&] {
                 (void) text_field("text", text);
             },
             [&] {
                 (void) number_field("number", number);
+            },
+            [&] {
+                (void) number_field("track", number, {.minimum = -2.0, .maximum = 2.0, .track = true});
             },
             [&] {
                 (void) vector_field("position", position);
@@ -5461,5 +5576,425 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(value == "/picked");
         CHECK(active_id() == 0);
         frame.kit().set_metrics(nullptr);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // A number field's track
+
+    TEST_CASE("arrange_number_track - 60 px in at 100 %, to 10 px before the edge, and nowhere under 40 px") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const rect drawn = rect::at(math::vec2(20.0f, 100.0f), math::vec2(190.0f, 22.0f));
+        const rect track{math::vec2(80.0f, 110.0f), math::vec2(200.0f, 113.0f)};
+        CHECK(arrange_number_track(drawn, 0.0f, tokens) == track);
+        // Six characters of a limit move nothing. A longer one starts the track where it no longer touches the knob.
+        CHECK(arrange_number_track(drawn, 43.2f, tokens) == track);
+        CHECK(arrange_number_track(drawn, 72.0f, tokens).min.x == 108.0f);
+        CHECK(arrange_number_track(drawn, 72.0f, tokens).max.x == 200.0f);
+        const auto wide = [&](f32 width) {
+            return arrange_number_track(rect::at(drawn.min, math::vec2(width, 22.0f)), 0.0f, tokens);
+        };
+        CHECK(wide(110.0f).width() == 40.0f);
+        CHECK(wide(109.0f).empty());
+        CHECK(wide(0.0f).empty());
+        const token_set large = make_token_set(kit_test::builtin("Midnight"), 2.0f);
+        const rect twice = rect::at(math::vec2(20.0f, 100.0f), math::vec2(380.0f, 44.0f));
+        CHECK(arrange_number_track(twice, 0.0f, large) == rect{math::vec2(140.0f, 119.0f), math::vec2(380.0f, 125.0f)});
+    }
+
+    TEST_CASE("number_field - a track's line, filled part, and knob at rest, hovered, dragged, and disabled") {
+        track_probe<f32> probe(0.6f);
+        const theme_colour accent = colour_of(probe.frame, colour_token::ACCENT);
+        const theme_colour strong = colour_of(probe.frame, colour_token::STRONG);
+        const theme_colour grey = colour_of(probe.frame, colour_token::DISABLED_TEXT);
+        const rect line{math::vec2(80.0f, 110.0f), math::vec2(200.0f, 113.0f)};
+        const rect filled{line.min, math::vec2(152.0f, 113.0f)};
+        // The knob's middle is at 152: 9 px wide from 148 on at rest, 11 px from 147 on otherwise. Its outermost
+        // opaque vertices lie half a pixel inside.
+        constexpr f32 SMALL_END = 156.5f;
+        constexpr f32 LARGE_END = 157.5f;
+        constexpr f32 SLACK = 0.3f;
+        probe.draw();
+        SUBCASE("at rest: a small knob in accent, the value at the left") {
+            CHECK(probe.text() == "0.6");
+            CHECK(kit_test::near(probe.painted(probe.line()), line));
+            const rect part{math::vec2(80.5f, 107.5f), math::vec2(SMALL_END, 115.5f)};
+            CHECK(kit_test::near(probe.painted(accent), part, SLACK));
+            const rect text = probe.painted(strong);
+            CHECK(text.min.x >= 26.0f);
+            CHECK(text.max.x < 74.5f);
+        }
+        SUBCASE("hovered, wherever on the field: a larger one in strong") {
+            probe.point(30.0f, false);
+            probe.point(30.0f, false);
+            CHECK(kit_test::near(probe.painted(accent), filled));
+            CHECK(std::abs(probe.painted(strong).max.x - LARGE_END) <= SLACK);
+        }
+        SUBCASE("the gallery's previews show it too") {
+            for (const item_state_flags look : {item_state_flags::HOVERED, item_state_flags::HELD}) {
+                probe.look = look;
+                probe.draw();
+                CHECK(std::abs(probe.painted(strong).max.x - LARGE_END) <= SLACK);
+            }
+        }
+        SUBCASE("dragged: the same, with the pointer off the field") {
+            probe.press_at(152.0f);
+            probe.frame.set_mouse(math::vec2(400.0f, 300.0f), true);
+            probe.draw();
+            CHECK(probe.value == 1.0f);
+            CHECK(std::abs(probe.painted(strong).max.x - 205.5f) <= SLACK);
+            CHECK(recorded(probe.frame, "##share").line == colour_token::ACCENT);
+        }
+        SUBCASE("disabled: in grey, without accent") {
+            probe.disabled = true;
+            probe.point(152.0f, false);
+            probe.point(152.0f, false);
+            CHECK(probe.count(accent) == 0);
+            CHECK(probe.count(strong) == 0);
+            CHECK(probe.count(probe.line()) == 0);
+            CHECK(std::abs(probe.painted(grey).max.x - SMALL_END) <= SLACK);
+            const theme_colour dimmed = colour_of(probe.frame, colour_token::DISABLED_LINE);
+            CHECK(kit_test::near(probe.painted(mix_theme_colours(dimmed, grey, 0.5f)), filled));
+            probe.press_at(100.0f);
+            CHECK(probe.value == 0.6f);
+        }
+    }
+
+    TEST_CASE("number_field - the knob goes to a press on the track and drags to the exact limits, in one edit") {
+        track_probe<f64> probe(0.25);
+        probe.press_at(170.0f);
+        CHECK(probe.value == 0.75);
+        CHECK(probe.log == edit_log{1, 1, 0, 0});
+        // Held still, it writes nothing more.
+        probe.draw();
+        CHECK(probe.log == edit_log{1, 1, 0, 0});
+        probe.point(1000.0f, true);
+        CHECK(probe.value == 1.0);
+        probe.point(-1000.0f, true);
+        CHECK(probe.value == 0.0);
+        // 0.50833 with the digits that tell a pixel's step of 0.0083 apart.
+        probe.point(141.0f, true);
+        CHECK(probe.value == 0.508);
+        CHECK(probe.text() == "0.508");
+        probe.point(141.0f, false);
+        probe.draw();
+        CHECK(probe.log == edit_log{1, 4, 1, 0});
+        CHECK(active_id() == 0);
+        // The field right of the track belongs to its end.
+        wait(probe.draw);
+        probe.press_at(207.0f);
+        CHECK(probe.value == 1.0);
+        probe.point(207.0f, false);
+        CHECK(probe.log == edit_log{2, 5, 2, 0});
+    }
+
+    TEST_CASE("number_field - a press on the knob takes it as it is, and back in its place it has every digit again") {
+        constexpr f64 EXACT = 0.2503123456;
+        track_probe<f64> probe(EXACT);
+        const auto &session = probe.frame.kit().edits();
+        // The knob's middle is at 110.04.
+        probe.press_at(113.0f);
+        CHECK(active_id() == probe.id);
+        CHECK(session.holds_value());
+        CHECK(probe.value == EXACT);
+        probe.point(113.0f, false);
+        CHECK(probe.log == edit_log{});
+        CHECK_FALSE(session.owns(probe.id));
+        CHECK(active_id() == 0);
+        wait(probe.draw);
+        probe.press_at(113.0f);
+        probe.point(114.0f, true);
+        CHECK(probe.value == 0.259);        // a pixel further, not where the pointer is (0.283)
+        probe.point(113.0f, true);
+        CHECK(probe.value == EXACT);
+        probe.point(113.0f, false);
+        CHECK(probe.value == EXACT);
+        CHECK(probe.log == edit_log{1, 2, 0, 1});
+    }
+
+    TEST_CASE("number_field - beside a track a click on the value types, and one on the track never does") {
+        track_probe<f64> probe(0.25);
+        auto &session = probe.frame.kit().edits();
+        SUBCASE("on the value") {
+            probe.press_at(30.0f);
+            CHECK(session.number_press(false).has_value());     // the start of a scrub, as in a plain field
+            probe.point(30.0f, false);
+            REQUIRE(session.owns(probe.id));
+            probe.draw();
+            CHECK(probe.count(probe.line()) == 0);              // the text has the whole field
+            kit_test::type_text("7");
+            probe.draw();
+            tap(ImGuiKey_Enter, probe.draw);
+            CHECK(probe.value == 1.0);
+            CHECK(probe.count(probe.line()) > 0);
+            CHECK(probe.log.committed == 1);
+        }
+        SUBCASE("a drag from the value scrubs") {
+            probe.press_at(30.0f);
+            probe.point(50.0f, true);
+            CHECK(probe.value == doctest::Approx(0.45));
+            CHECK(session.number_press(true).has_value());
+            probe.point(50.0f, false);
+            CHECK(probe.log.committed == 1);
+        }
+        SUBCASE("on the track, twice at once") {
+            for (int click = 0; click < 2; ++click) {
+                probe.point(140.0f, false);
+                probe.point(140.0f, true);
+                CHECK_FALSE(session.owns(probe.id));
+                probe.point(140.0f, false);
+                CHECK_FALSE(session.owns(probe.id));
+            }
+            probe.draw();
+            CHECK_FALSE(session.owns(probe.id));
+            CHECK(probe.value == 0.5);
+            CHECK(probe.log.committed == 1);
+        }
+        SUBCASE("Ctrl+click types anywhere") {
+            kit_test::key(ImGuiMod_Ctrl, true);
+            probe.press_at(140.0f);
+            CHECK(session.owns(probe.id));
+            CHECK(probe.value == 0.25);
+        }
+    }
+
+    TEST_CASE("number_field - Escape takes a drag of the track back, to a value beyond the limit too") {
+        track_probe<f64> probe(2.5);
+        CHECK(probe.text() == "2.5");
+        probe.press_at(140.0f);
+        CHECK(probe.value == 0.5);
+        probe.point(100.0f, true);
+        kit_test::key(ImGuiKey_Escape, true);
+        probe.draw();
+        CHECK(probe.value == 2.5);
+        CHECK(probe.log.cancelled == 1);
+        CHECK(active_id() == 0);
+        kit_test::key(ImGuiKey_Escape, false);
+        // The button is still down, and the knob no longer follows it.
+        probe.point(160.0f, true);
+        CHECK(probe.value == 2.5);
+        probe.point(160.0f, false);
+        CHECK(probe.log.started == 1);
+        CHECK(probe.log.committed == 0);
+    }
+
+    TEST_CASE("number_field - a value is shown beside its track as it is, whatever the limits, and never written") {
+        struct shown {
+            f64 value = 0.0;
+            std::string_view text = {};
+            f32 knob = 0.0f;                // its middle
+        };
+        const std::array<shown, 5> samples = {{
+          {-3.0, "-3", 80.0f},
+          {1.7, "1.7", 200.0f},
+          {std::numeric_limits<f64>::infinity(), "inf", 200.0f},
+          {0.1234567891, "0.123", 94.8f},
+          {0.0, "0", 80.0f},
+        }};
+        for (const shown &sample : samples) {
+            CAPTURE(sample.value);
+            track_probe<f64> probe(sample.value);
+            probe.draw();
+            CHECK(probe.value == sample.value);
+            CHECK(probe.log == edit_log{});
+            CHECK(probe.text() == sample.text);
+            const rect knob = probe.painted(colour_of(probe.frame, colour_token::ACCENT));
+            CHECK(std::abs(knob.max.x - (sample.knob + 4.0f)) <= 0.8f);
+        }
+        track_probe<f64> none(std::numeric_limits<f64>::quiet_NaN());
+        none.draw();
+        CHECK(std::isnan(none.value));
+        CHECK(none.log == edit_log{});
+        CHECK(none.text() == "nan");
+        CHECK(none.count(none.line()) > 0);
+        CHECK(none.count(colour_of(none.frame, colour_token::ACCENT)) == 0);
+    }
+
+    TEST_CASE("number_field - without room for its value and a track, or without two limits, the plain field stays") {
+        track_probe<f64> probe(0.25);
+        REQUIRE(probe.count(probe.line()) > 0);
+        SUBCASE("a narrow column") {
+            probe.bounds.max.x = probe.bounds.min.x + 109.0f;
+        }
+        SUBCASE("a value the room left of the track cannot hold") {
+            probe.value = 1234567.0;
+        }
+        SUBCASE("no upper limit") {
+            probe.props.maximum = std::numeric_limits<f64>::infinity();
+        }
+        SUBCASE("limits the wrong way round") {
+            probe.props.minimum = 2.0;
+        }
+        SUBCASE("nothing between the limits") {
+            probe.props.minimum = 1.0;
+        }
+        SUBCASE("not asked for") {
+            probe.props.track = false;
+        }
+        const f64 start = probe.value;
+        probe.press_at(100.0f);
+        CHECK(probe.count(probe.line()) == 0);
+        CHECK(probe.value == start);
+        CHECK(probe.frame.kit().edits().number_press(false).has_value());
+        probe.point(100.0f, false);
+        CHECK(probe.frame.kit().edits().owns(probe.id));
+    }
+
+    TEST_CASE("number_field - a track reaches the limits of every number type exactly, whole numbers in whole steps") {
+        // Six whole numbers from -2 to 3, 24 px apart.
+        CHECK(slide<i32>(0, -2.75, 3.9, 190.0f, {176.0f}) == 2);
+        CHECK(slide<i32>(0, -2.75, 3.9, 190.0f, {176.0f, 78.0f}) == -2);
+        CHECK(slide<i32>(0, -2.75, 3.9, 190.0f, {80.0f, 205.0f}) == 3);
+        CHECK(slide<u64>(0, 0.0, 10.0, 190.0f, {116.0f}) == 3);
+        CHECK(slide<f32>(0.01f, 0.0, 0.02, 190.0f, {115.0f}) == 0.0058f);
+        CHECK(slide<f32>(0.01f, 0.0, 0.02, 190.0f, {115.0f, 200.0f}) == 0.02f);
+        // The ten digits of this limit start the track at 108, where 65 million lie on a pixel.
+        CHECK(slide<i64>(1, 0.0, 6000000000.0, 190.0f, {154.0f}) == 3000000000);
+        CHECK(slide<i64>(1, 0.0, 6000000000.0, 190.0f, {154.0f, 155.0f}) == 3070000000);
+        CHECK(slide<i64>(1, 0.0, 6000000000.0, 190.0f, {154.0f, 201.0f}) == 6000000000);
+        constexpr f64 END = 9223372036854775808.0;
+        CHECK(slide<i64>(1, -END, END, 300.0f, {318.0f}) == std::numeric_limits<i64>::max());
+        CHECK(slide<i64>(1, -END, END, 300.0f, {318.0f, 10.0f}) == std::numeric_limits<i64>::min());
+        CHECK(slide<i64>(1, -END, END, 300.0f, {318.0f, 245.0f}) == 0);
+        CHECK(slide<f64>(0.0, -DBL_MAX, DBL_MAX, 400.0f, {415.0f}) == DBL_MAX);
+        CHECK(slide<f64>(0.0, -DBL_MAX, DBL_MAX, 400.0f, {415.0f, 5.0f}) == -DBL_MAX);
+    }
+
+    TEST_CASE("number_field - Left and Right step a field with a track, one edit a press, and stop at its limits") {
+        track_probe<f64> probe(0.25);
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        // A click on the track leaves the keyboard on the field.
+        probe.press_at(140.0f);
+        probe.point(140.0f, false);
+        probe.point(400.0f, false);
+        REQUIRE(ImGui::GetCurrentContext()->NavId == probe.id);
+        REQUIRE(probe.value == 0.5);
+        probe.log = {};
+        SUBCASE("a press each") {
+            tap(ImGuiKey_RightArrow, probe.draw);
+            CHECK(probe.value == doctest::Approx(0.51));
+            CHECK(probe.log == edit_log{1, 1, 1, 0});
+            tap(ImGuiKey_LeftArrow, probe.draw);
+            tap(ImGuiKey_LeftArrow, probe.draw);
+            CHECK(probe.value == doctest::Approx(0.49));
+            CHECK(probe.log == edit_log{3, 3, 3, 0});
+            CHECK(ImGui::GetCurrentContext()->NavId == probe.id);
+            CHECK(active_id() == 0);
+        }
+        SUBCASE("a held one is a single edit") {
+            kit_test::key(ImGuiKey_RightArrow, true);
+            for (int index = 0; index < 60; ++index) {
+                probe.draw();
+            }
+            CHECK(probe.value > 0.52);
+            CHECK(probe.log.changed > 2);
+            CHECK(probe.log.committed == 0);
+            kit_test::key(ImGuiKey_RightArrow, false);
+            probe.draw();
+            CHECK(probe.log.started == 1);
+            CHECK(probe.log.committed == 1);
+        }
+        SUBCASE("Escape takes a held one back") {
+            kit_test::key(ImGuiKey_RightArrow, true);
+            probe.draw();
+            REQUIRE(probe.value > 0.5);
+            tap(ImGuiKey_Escape, probe.draw);
+            CHECK(probe.value == 0.5);
+            CHECK(probe.log.cancelled == 1);
+            CHECK(probe.log.committed == 0);
+        }
+        SUBCASE("at the limits") {
+            probe.value = 0.995;
+            tap(ImGuiKey_RightArrow, probe.draw);
+            CHECK(probe.value == 1.0);
+            tap(ImGuiKey_RightArrow, probe.draw);
+            CHECK(probe.value == 1.0);
+            CHECK(probe.log == edit_log{1, 1, 1, 0});
+            probe.value = 0.0;
+            tap(ImGuiKey_LeftArrow, probe.draw);
+            CHECK(probe.value == 0.0);
+            CHECK(probe.log == edit_log{1, 1, 1, 0});
+        }
+        SUBCASE("one that was down before the keyboard came to the field changes nothing") {
+            ImGui::GetCurrentContext()->NavId = 0;
+            kit_test::key(ImGuiKey_RightArrow, true);
+            probe.draw();
+            for (int index = 0; index < 60; ++index) {
+                ImGui::GetCurrentContext()->NavId = probe.id;
+                probe.draw();
+            }
+            CHECK(probe.value == 0.5);
+            CHECK(probe.log == edit_log{});
+        }
+        SUBCASE("they stay the navigation's on a plain field") {
+            probe.props.track = false;
+            tap(ImGuiKey_RightArrow, probe.draw);
+            CHECK(probe.value == 0.5);
+            CHECK(probe.log == edit_log{});
+        }
+    }
+
+    TEST_CASE("number_field - mixed values have a track without a knob, a read-only one has none") {
+        track_probe<f64> probe(0.25);
+        const theme_colour accent = colour_of(probe.frame, colour_token::ACCENT);
+        SUBCASE("mixed") {
+            probe.props.marks = field_mark_flags::MIXED;
+            probe.point(30.0f, false);
+            probe.point(30.0f, false);
+            CHECK(probe.count(probe.line()) > 0);
+            CHECK(probe.count(accent) == 0);
+            CHECK(probe.count(colour_of(probe.frame, colour_token::STRONG)) == 0);
+            // Where the first value's knob would be the press is one on the bare track.
+            probe.press_at(112.0f);
+            CHECK(probe.value == 0.267);
+            CHECK(probe.count(colour_of(probe.frame, colour_token::STRONG)) > 0);
+        }
+        SUBCASE("read-only") {
+            probe.props.marks = field_mark_flags::READ_ONLY;
+            probe.draw();
+            CHECK(probe.count(probe.line()) == 0);
+            CHECK(probe.count(accent) == 0);
+            probe.press_at(140.0f);
+            CHECK(probe.value == 0.25);
+            CHECK(probe.frame.kit().edits().owns(probe.id));
+        }
+    }
+
+    TEST_CASE("number_field - a held track leaves the pointer in sight, keeps the wheel, and can be let go of") {
+        track_probe<f64> probe(0.25);
+        auto &session = probe.frame.kit().edits();
+        probe.press_at(170.0f);
+        for (const bool includeHeld : {false, true}) {
+            CHECK_FALSE(session.number_press(includeHeld).has_value());
+        }
+        CHECK(session.holds_value());
+        CHECK(session.track_held(probe.id) == track_hold::POINTER);
+        CHECK(ImGui::GetKeyOwner(ImGuiKey_MouseWheelY) != ImGuiKeyOwner_NoOwner);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        SUBCASE("released") {
+            probe.point(170.0f, false);
+            CHECK(probe.log.committed == 1);
+        }
+        SUBCASE("the scene changed under it") {
+            session.release_held_value();
+            probe.point(100.0f, true);
+            CHECK(probe.value == 0.75);
+            CHECK(probe.log.started == 1);
+        }
+        SUBCASE("the pointer's place is unknown") {
+            ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            probe.draw();
+            CHECK(probe.value == 0.75);
+            probe.point(170.0f, false);
+        }
+        CHECK_FALSE(session.holds_value());
+        CHECK(session.track_held(probe.id) == track_hold::NONE);
+    }
+
+    TEST_CASE("rounded_number - a double keeps the digits a single would lose") {
+        const fixed_text_metrics metrics;
+        std::array<char, 64> buffer = {};
+        const f32 room = metrics.measure(type_role::MONO, "00000000000").x;
+        CHECK(rounded_number(123456789.26, room, metrics, buffer) == "123456789.3");
+        CHECK(rounded_number(1234567.891, room, metrics, buffer) == "1234567.891");
     }
 }

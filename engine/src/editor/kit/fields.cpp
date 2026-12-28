@@ -814,6 +814,374 @@ namespace conjure::editor::kit {
             paint.text_in(type_role::MONO, unitArea, unitColour, unit);
         }
 
+        /// <summary>
+        /// Moves the value of the active number field 'id' as ImGui's drags do: by the pointer's way times the speed,
+        /// or by the Left and Right arrows of a keyboard tweak, within the limits. Ends its activation when the button
+        /// that held it is up. True when it wrote another value.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] bool scrub_number(u32 id, ValueType &value, const number_field_props &props) {
+            ValueType minimum = {};
+            ValueType maximum = {};
+            const ValueType *lower = nullptr;
+            const ValueType *upper = nullptr;
+            // Drag precision can exceed the displayed digits without rounding the editable text.
+            std::array<char, 8> format = {'%', 'd', '\0'};
+            if constexpr (std::is_integral_v<ValueType>) {
+                // The limits as whole numbers of the type, as the text edit holds them.
+                minimum = integer_minimum<ValueType>(props.minimum);
+                maximum = integer_maximum<ValueType>(props.maximum);
+                lower = &minimum;
+                upper = &maximum;
+            } else {
+                minimum = from_f64<ValueType>(props.minimum);
+                maximum = from_f64<ValueType>(props.maximum);
+                lower = std::isfinite(props.minimum) ? &minimum : nullptr;
+                upper = std::isfinite(props.maximum) ? &maximum : nullptr;
+                const i32 shownDecimals = props.decimals >= 0 ? props.decimals : 3;
+                const i32 decimals = std::min(std::max(shownDecimals, props.dragDecimals), 15);
+                format[1] = '.';
+                const std::to_chars_result written = std::to_chars(format.data() + 2, format.data() + 4, decimals);
+                written.ptr[0] = 'f';
+                written.ptr[1] = '\0';
+            }
+            return ImGui::DragBehavior(
+              id,
+              number_traits<ValueType>::TYPE,
+              &value,
+              static_cast<f32>(props.speed),
+              lower,
+              upper,
+              format.data(),
+              ImGuiSliderFlags_None
+            );
+        }
+
+        /*-------------------------------------------------------------------*/
+        // A number field's track
+
+        // Its sizes at 100 %: where it starts, the least that is worth showing, its line, and how far the knob reaches
+        // past the line at rest and while it is hovered or held.
+        constexpr f32 NUMBER_TRACK_START = 60.0f;
+        constexpr f32 NUMBER_TRACK_LEAST = 40.0f;
+        constexpr f32 NUMBER_TRACK_LINE = 3.0f;
+        constexpr f32 NUMBER_TRACK_REACH = 3.0f;
+        constexpr f32 NUMBER_TRACK_HELD_REACH = 4.0f;
+
+        // The empty part of the line lies this far from control line, the field's own edge, towards faint, so it reads
+        // on sunken without looking like text. A disabled track's filled part lies halfway from its line to its knob.
+        constexpr f32 NUMBER_TRACK_LINE_MIX = 0.3f;
+        constexpr f32 NUMBER_TRACK_DISABLED_MIX = 0.5f;
+
+        /// <summary>
+        /// The height of a track's line and the diameters of its knob at a scale, in whole pixels, all odd or all even,
+        /// so that the painter's snapping leaves them on one middle.
+        /// </summary>
+        struct number_track_sizes {
+            f32 line = 0.0f;
+            f32 knob = 0.0f;
+            f32 heldKnob = 0.0f;
+        };
+
+        [[nodiscard]] number_track_sizes number_track_sizes_of(const token_set &tokens) noexcept {
+            number_track_sizes sizes = {};
+            sizes.line = std::max(1.0f, std::round(NUMBER_TRACK_LINE * tokens.scale));
+            sizes.knob = sizes.line + 2.0f * std::round(NUMBER_TRACK_REACH * tokens.scale);
+            sizes.heldKnob = sizes.line + 2.0f * std::round(NUMBER_TRACK_HELD_REACH * tokens.scale);
+            return sizes;
+        }
+
+        /// <summary>
+        /// The room a field's value and its track need between them: the held knob's half and a small gap.
+        /// </summary>
+        [[nodiscard]] f32 number_track_gap(const token_set &tokens) noexcept {
+            return number_track_sizes_of(tokens).heldKnob * 0.5f + tokens.px(metric::GAP_ICON_TEXT);
+        }
+
+        /// <summary>
+        /// Where a field with a track shows its value, clear of the knob at the track's start.
+        /// </summary>
+        [[nodiscard]] rect track_text_area(const rect &bounds, const rect &track, const token_set &tokens) noexcept {
+            const f32 end = bounds.max.x - (track.min.x - number_track_gap(tokens));
+            return text_area_of(bounds, tokens.px(metric::PAD_FIELD), end);
+        }
+
+        /// <summary>
+        /// The values a number field's track runs between, in the field's type.
+        /// </summary>
+        template <typename ValueType>
+        struct number_range {
+            ValueType lower = {};
+            ValueType upper = {};
+        };
+
+        /// <summary>
+        /// A field's limits for its track: nullopt without one asked for, for a read-only field, and for limits that
+        /// are open, crossed, or leave a single value.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] std::optional<number_range<ValueType>> track_range_of(const number_field_props &props) noexcept {
+            const bool finite = std::isfinite(props.minimum) && std::isfinite(props.maximum);
+            if (!props.track || !finite || has(props.marks, field_mark_flags::READ_ONLY)) {
+                return std::nullopt;
+            }
+            number_range<ValueType> range = {};
+            if constexpr (std::is_integral_v<ValueType>) {
+                range.lower = integer_minimum<ValueType>(props.minimum);
+                range.upper = integer_maximum<ValueType>(props.maximum);
+            } else {
+                range.lower = from_f64<ValueType>(props.minimum);
+                range.upper = from_f64<ValueType>(props.maximum);
+                if (!std::isfinite(range.lower) || !std::isfinite(range.upper)) {
+                    return std::nullopt;
+                }
+            }
+            if (!(range.lower < range.upper)) {
+                return std::nullopt;
+            }
+            return range;
+        }
+
+        /// <summary>
+        /// Where a value lies on its track, from 0 to 1: the end next to it for one beyond a limit, nullopt for NaN.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] std::optional<f64> share_on_track(
+          ValueType value,
+          const number_range<ValueType> &range
+        ) noexcept {
+            const f64 number = static_cast<f64>(value);
+            if (std::isnan(number)) {
+                return std::nullopt;
+            }
+            const f64 lower = static_cast<f64>(range.lower);
+            const f64 upper = static_cast<f64>(range.upper);
+            if (number <= lower) {
+                return 0.0;
+            }
+            if (number >= upper) {
+                return 1.0;
+            }
+            // Halves where the whole way from limit to limit is more than a double holds.
+            const f64 part = std::isfinite(upper - lower) ? 1.0 : 0.5;
+            return (number * part - lower * part) / (upper * part - lower * part);
+        }
+
+        /// <summary>
+        /// The value at a share of a track 'length' pixels long. Its ends are the limits exactly. Between them it has
+        /// no more digits than tell one pixel's value from the next, nor than the field shows where that is fixed:
+        /// 0.558 and not 0.5583333, and 550 on a track to 5,000.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] ValueType value_on_track(
+          f64 share,
+          const number_range<ValueType> &range,
+          f32 length,
+          const number_field_props &props
+        ) noexcept {
+            if (!(share > 0.0)) {
+                return range.lower;
+            }
+            if (share >= 1.0) {
+                return range.upper;
+            }
+            const f64 lower = static_cast<f64>(range.lower);
+            const f64 upper = static_cast<f64>(range.upper);
+            const f64 pixels = static_cast<f64>(length);
+            f64 decimals = std::ceil(-std::log10(upper / pixels - lower / pixels));
+            if constexpr (std::is_integral_v<ValueType>) {
+                decimals = std::min(decimals, 0.0);
+            } else if (props.decimals >= 0) {
+                decimals = std::min(decimals, static_cast<f64>(std::max(props.decimals, props.dragDecimals)));
+            }
+            f64 number = std::lerp(lower, upper, share);
+            // The powers of ten a double holds exactly. A range past them keeps the digits of the way itself.
+            constexpr f64 EXACT_POWERS = 22.0;
+            if (std::abs(decimals) <= EXACT_POWERS) {
+                const f64 power = std::pow(10.0, std::abs(decimals));
+                number = decimals >= 0.0 ? std::round(number * power) / power : std::round(number / power) * power;
+            }
+            if (number <= lower) {
+                return range.lower;
+            }
+            if (number >= upper) {
+                return range.upper;
+            }
+            if (number == 0.0) {
+                number = 0.0;       // never "-0"
+            }
+            if constexpr (std::is_integral_v<ValueType>) {
+                return static_cast<ValueType>(number);
+            } else {
+                return from_f64<ValueType>(number);
+            }
+        }
+
+        /// <summary>
+        /// The text of a value beside its track: all of it where that fits in 'width', else a float's rounded text
+        /// where that one does.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] std::string_view track_number_text(
+          ValueType value,
+          const number_field_props &props,
+          f32 width,
+          const text_metrics &metrics,
+          std::span<char> buffer
+        ) {
+            const auto fits = [&](std::string_view text) {
+                return metrics.measure(type_role::MONO, text).x <= width + NUMBER_FIT_TOLERANCE;
+            };
+            const std::string_view whole = number_text(value, props, buffer);
+            if constexpr (std::is_floating_point_v<ValueType>) {
+                // rounded_number names a value past a single's range "inf".
+                const f64 number = static_cast<f64>(value);
+                if ((props.rounded || !fits(whole)) && std::abs(number) <= static_cast<f64>(FLT_MAX)) {
+                    const std::string_view brief = rounded_number(number, width, metrics, buffer);
+                    return fits(brief) ? brief : number_text(value, props, buffer);
+                }
+            }
+            return whole;
+        }
+
+        /// <summary>
+        /// Where a field's track runs, empty where the field has no room for it: beside the value it shows now, unless
+        /// 'anyText' says that a cut one does (while the pointer holds the track, and for mixed values).
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] rect number_track_of(
+          const kit_context &kit,
+          const rect &bounds,
+          ValueType value,
+          const number_range<ValueType> &range,
+          const number_field_props &props,
+          bool anyText
+        ) {
+            const token_set &tokens = kit.tokens();
+            const text_metrics &metrics = kit.metrics();
+            const rect usual = arrange_number_track(bounds, 0.0f, tokens);
+            if (usual.empty()) {
+                return rect{};
+            }
+            // The limits decide the start, never the value, so the track stands still while the value changes.
+            std::array<char, 64> buffer = {};
+            const f32 room = track_text_area(bounds, usual, tokens).width();
+            f32 widest = 0.0f;
+            for (const ValueType limit : {range.lower, range.upper}) {
+                const std::string_view text = track_number_text(limit, props, room, metrics, buffer);
+                widest = std::max(widest, number_text_width(metrics, text, props.unit));
+            }
+            const rect track = arrange_number_track(bounds, widest, tokens);
+            if (track.empty() || anyText) {
+                return track;
+            }
+            const f32 width = track_text_area(bounds, track, tokens).width();
+            const std::string_view text = track_number_text(value, props, width, metrics, buffer);
+            return metrics.measure(type_role::MONO, text).x <= width + NUMBER_FIT_TOLERANCE ? track : rect{};
+        }
+
+        /// <summary>
+        /// Moves a value along its track with the pointer that holds it, on the press and whenever the pointer moves.
+        /// A knob taken off its middle keeps that distance, and one put back where it was taken has its old value
+        /// again, to the last digit. Ends the field's activation when the button is up. True when it wrote a value.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] bool slide_number(
+          const edit_session &session,
+          u32 id,
+          ValueType &value,
+          const number_range<ValueType> &range,
+          const rect &track,
+          const number_field_props &props
+        ) {
+            const ImGuiIO &io = ImGui::GetIO();
+            if (!io.MouseDown[ImGuiMouseButton_Left]) {
+                ImGui::ClearActiveID();
+                return false;
+            }
+            const std::optional<f32> grab = session.track_grab();
+            const bool jumps = io.MouseClicked[ImGuiMouseButton_Left] && !grab.has_value();
+            if ((!jumps && io.MouseDelta.x == 0.0f) || track.empty()) {
+                return false;
+            }
+            if (grab.has_value() && io.MousePos.x == io.MouseClickedPos[ImGuiMouseButton_Left].x) {
+                if (session.dragging(id)) {
+                    value = drag_start_of<ValueType>(session);
+                }
+                return true;
+            }
+            const f64 way = static_cast<f64>(io.MousePos.x - grab.value_or(0.0f) - track.min.x);
+            value = value_on_track(way / static_cast<f64>(track.width()), range, track.width(), props);
+            return true;
+        }
+
+        /// <summary>
+        /// True in the frame a Left or Right arrow goes down while the keyboard is on the item 'id' and no item is
+        /// active: the arrow is the item's, so the move it asked of ImGui's navigation is cancelled. One held since it
+        /// moved the keyboard here goes on moving it.
+        /// </summary>
+        [[nodiscard]] bool take_track_arrow(u32 id) {
+            ImGuiContext &context = *ImGui::GetCurrentContext();
+            const bool sideways = context.NavMoveDir == ImGuiDir_Left || context.NavMoveDir == ImGuiDir_Right;
+            const bool fresh = ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) ||
+              ImGui::IsKeyPressed(ImGuiKey_RightArrow, false);
+            if (context.NavId != id || context.ActiveId != 0 || !sideways || !fresh || context.IO.KeyAlt) {
+                return false;
+            }
+            ImGui::NavClearPreferredPosForAxis(ImGuiAxis_X);
+            ImGui::NavMoveRequestCancel();
+            return true;
+        }
+
+        /// <summary>
+        /// Paints a line with round ends. A rounded rectangle this low keeps nearly square ones: ImGui rounds it by at
+        /// most a pixel less than half its height.
+        /// </summary>
+        void paint_round_line(const painter &paint, const rect &line, const theme_colour &colour) {
+            const f32 radius = line.height() * 0.5f;
+            const f32 middle = line.centre().y;
+            const rect straight{
+              math::vec2(line.min.x + radius, line.min.y),
+              math::vec2(line.max.x - radius, line.max.y)
+            };
+            paint.fill_colour(straight, colour);
+            paint.dot(math::vec2(straight.min.x, middle), line.height(), colour);
+            paint.dot(math::vec2(straight.max.x, middle), line.height(), colour);
+        }
+
+        /// <summary>
+        /// Paints a track: its line, the part up to the value, and the knob ('share' along it; nullopt: the line alone,
+        /// for values that differ or are no number), small and in accent at rest, larger and in strong while 'lively'.
+        /// </summary>
+        void paint_number_track(
+          const painter &paint,
+          const rect &track,
+          std::optional<f64> share,
+          bool lively,
+          bool disabled
+        ) {
+            const token_set &tokens = paint.tokens();
+            const number_track_sizes sizes = number_track_sizes_of(tokens);
+            const theme_colour &dimmed = tokens.colour(colour_token::DISABLED_LINE);
+            const theme_colour line = mix_theme_colours(
+              tokens.colour(colour_token::CONTROL_LINE),
+              tokens.colour(colour_token::FAINT),
+              NUMBER_TRACK_LINE_MIX
+            );
+            paint_round_line(paint, track, disabled ? dimmed : line);
+            if (!share.has_value()) {
+                return;
+            }
+            const theme_colour &knob = tokens.colour(disabled ? colour_token::DISABLED_TEXT : colour_token::ACCENT);
+            const math::vec2 centre(track.min.x + track.width() * static_cast<f32>(*share), track.centre().y);
+            const theme_colour filled = disabled ? mix_theme_colours(dimmed, knob, NUMBER_TRACK_DISABLED_MIX) : knob;
+            // The knob covers this part's end, and all of it at the minimum.
+            paint_round_line(paint, rect{track.min, math::vec2(centre.x, track.max.y)}, filled);
+            const bool large = lively && !disabled;
+            const theme_colour &shown = large ? tokens.colour(colour_token::STRONG) : knob;
+            paint.dot(centre, large ? sizes.heldKnob : sizes.knob, shown);
+        }
+
         template <typename ValueType>
         edit_result edit_number(
           widget_scope &scope,
@@ -845,6 +1213,14 @@ namespace conjure::editor::kit {
 
             // A start: the text edit (Ctrl+click, double click, Enter, a click released without a drag) or the drag.
             bool editing = session.owns(id);
+            const std::optional<number_range<ValueType>> limits = track_range_of<ValueType>(props);
+            const number_range<ValueType> range = limits.value_or(number_range<ValueType>{});
+            rect track = {};
+            if (limits.has_value() && !editing) {
+                const bool anyText = session.track_held(id) == track_hold::POINTER ||
+                  has(props.marks, field_mark_flags::MIXED);
+                track = number_track_of(kit, bounds, value, range, props, anyText);
+            }
             if (!editing && !scope.disabled() && scope.visible() && id != 0) {
                 const bool hovered = scope.hovered();
                 // A Shift + left press on a row that takes a paste is the row's, which holds the button: it starts no
@@ -855,11 +1231,15 @@ namespace conjure::editor::kit {
                 const bool doubleClicked = clicked && context.IO.MouseClickedCount[ImGuiMouseButton_Left] == 2;
                 const bool navigated = context.NavActivateId == id;
                 const bool preferInput = navigated && (context.NavActivateFlags & ImGuiActivateFlags_PreferInput) != 0;
+                // The track's part of the field, to the field's own edge: a click there never asks for the text.
+                const f32 reach = number_track_sizes_of(tokens).heldKnob * 0.5f;
+                const bool overTrack = !track.empty() && context.IO.MousePos.x >= track.min.x - reach;
                 const f32 threshold = context.IO.MouseDragThreshold * detail::DRAG_THRESHOLD_FACTOR;
                 const bool releasedInPlace = context.ActiveId == id && hovered && context.IO.MouseReleased[0] &&
-                  !ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left, threshold) && !session.dragging(id);
-                const bool byMouse = !pasting &&
-                  ((clicked && context.IO.KeyCtrl) || doubleClicked || releasedInPlace || (readOnly && clicked));
+                  !ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left, threshold) && !session.dragging(id) &&
+                  session.track_held(id) == track_hold::NONE;
+                const bool byMouse = !pasting && ((clicked && context.IO.KeyCtrl) || (doubleClicked && !overTrack) ||
+                  releasedInPlace || (readOnly && clicked));
                 const bool textAsked = byMouse || preferInput || (readOnly && navigated);
                 if (textAsked && !textArea.empty()) {
                     // Every start asks InputTextEx for input through navigation, as DragScalar does, so ImGui takes the
@@ -882,46 +1262,40 @@ namespace conjure::editor::kit {
                     if (clicked) {
                         ImGui::SetKeyOwner(ImGuiKey_MouseLeft, id);
                     }
+                    if (clicked && overTrack && !pasting) {
+                        // On the knob it takes hold of it as it stands. Beside it the knob comes to the pointer.
+                        std::optional<f32> grab = {};
+                        const std::optional<f64> share = share_on_track(value, range);
+                        if (share.has_value() && !has(props.marks, field_mark_flags::MIXED)) {
+                            const f32 knob = track.min.x + track.width() * static_cast<f32>(*share);
+                            const f32 off = context.IO.MousePos.x - knob;
+                            grab = std::abs(off) <= reach ? std::optional<f32>(off) : std::nullopt;
+                        }
+                        session.hold_track(id, track_hold::POINTER, grab);
+                    } else {
+                        session.hold_track(id, track_hold::NONE);
+                    }
+                } else if (!textAsked && !track.empty() && take_track_arrow(id)) {
+                    ImGuiWindow *window = context.CurrentWindow;
+                    ImGui::SetActiveID(id, window);
+                    // A tweak as Space starts one, already under way: this press is its first step.
+                    context.ActiveIdSource = ImGuiInputSource_Keyboard;
+                    context.ActiveIdIsJustActivated = false;
+                    context.DragCurrentAccum = 0.0f;
+                    context.DragCurrentAccumDirty = false;
+                    ImGui::SetFocusID(id, window);
+                    context.ActiveIdUsingNavDirMask = (1u << ImGuiDir_Left) | (1u << ImGuiDir_Right);
+                    session.hold_track(id, track_hold::ARROWS);
                 }
             }
 
             // The drag, live: every change is written and reported; the end is a commit, or a cancel on Escape.
             if (!editing && !readOnly && !scope.disabled() && id != 0) {
                 ValueType dragged = value;
-                ValueType minimum = {};
-                ValueType maximum = {};
-                const ValueType *lower = nullptr;
-                const ValueType *upper = nullptr;
-                // Drag precision can exceed the displayed digits without rounding the editable text.
-                std::array<char, 8> format = {'%', 'd', '\0'};
-                if constexpr (std::is_integral_v<ValueType>) {
-                    // The limits as whole numbers of the type, as the text edit holds them.
-                    minimum = integer_minimum<ValueType>(props.minimum);
-                    maximum = integer_maximum<ValueType>(props.maximum);
-                    lower = &minimum;
-                    upper = &maximum;
-                } else {
-                    minimum = from_f64<ValueType>(props.minimum);
-                    maximum = from_f64<ValueType>(props.maximum);
-                    lower = std::isfinite(props.minimum) ? &minimum : nullptr;
-                    upper = std::isfinite(props.maximum) ? &maximum : nullptr;
-                    const i32 shownDecimals = props.decimals >= 0 ? props.decimals : 3;
-                    const i32 decimals = std::min(std::max(shownDecimals, props.dragDecimals), 15);
-                    format[1] = '.';
-                    const std::to_chars_result written = std::to_chars(format.data() + 2, format.data() + 4, decimals);
-                    written.ptr[0] = 'f';
-                    written.ptr[1] = '\0';
-                }
-                const bool changed = ImGui::DragBehavior(
-                  id,
-                  number_traits<ValueType>::TYPE,
-                  &dragged,
-                  static_cast<f32>(props.speed),
-                  lower,
-                  upper,
-                  format.data(),
-                  ImGuiSliderFlags_None
-                );
+                const track_hold hold = limits.has_value() ? session.track_held(id) : track_hold::NONE;
+                const bool sliding = hold == track_hold::POINTER;
+                const bool changed = sliding ? slide_number(session, id, dragged, range, track, props) :
+                  scrub_number(id, dragged, props);
                 if (changed && !same_value(dragged, value)) {
                     const bool starts = !session.dragging(id);
                     if (starts) {
@@ -937,6 +1311,14 @@ namespace conjure::editor::kit {
                 if (held && !escape) {
                     // Lock on press: at a screen edge the pointer might never reach the drag threshold otherwise.
                     session.hold_number(id);
+                    if (sliding) {
+                        // Nothing locks this pointer, and it may cross other panels: the input stays the field's.
+                        capture_input();
+                    }
+                }
+                if (hold == track_hold::ARROWS && context.ActiveId == id && !ImGui::IsKeyDown(ImGuiKey_LeftArrow) &&
+                  !ImGui::IsKeyDown(ImGuiKey_RightArrow)) {
+                    ImGui::ClearActiveID();
                 }
                 if (session.dragging(id)) {
                     if (escape || context.ActiveId != id) {
@@ -991,10 +1373,13 @@ namespace conjure::editor::kit {
             const painter paint = scope.paint();
             if (!editing) {
                 const f32 tight = padding * (1.0f - NUMBER_TEXT_PADDING_ROOM);
-                const rect roomy = text_area_of(bounds, tight, tight);
+                const bool slider = !track.empty();
+                const rect roomy = slider ? track_text_area(bounds, track, tokens) : text_area_of(bounds, tight, tight);
                 std::string_view text = {};
                 if constexpr (std::is_floating_point_v<ValueType>) {
-                    if (props.rounded) {
+                    if (slider) {
+                        text = track_number_text(value, props, roomy.width(), kit.metrics(), buffer);
+                    } else if (props.rounded) {
                         // Decimals give way to the unit: "202.3°" says more than "202.27". Where not even the whole
                         // number leaves it room, the unit goes instead.
                         const f64 exact = static_cast<f64>(value);
@@ -1014,7 +1399,14 @@ namespace conjure::editor::kit {
                     text = number_text(value, props, buffer);
                 }
                 // A drag shows the values it writes: the mark stands for mixed values only until they are one.
-                if (has(props.marks, field_mark_flags::MIXED) && !session.dragging(id)) {
+                const bool differing = has(props.marks, field_mark_flags::MIXED) && !session.dragging(id);
+                if (slider && scope.visible()) {
+                    const bool lively = active || scope.shows(item_state_flags::HOVERED) ||
+                      scope.shows(item_state_flags::HELD);
+                    const std::optional<f64> share = differing ? std::nullopt : share_on_track(value, range);
+                    paint_number_track(paint, track, share, lively, scope.disabled());
+                }
+                if (differing) {
                     if (scope.visible()) {
                         const bool disabled = scope.disabled();
                         paint_mixed_mark(paint, textArea, disabled ? colour_token::DISABLED_TEXT : colour_token::FAINT);
@@ -1023,7 +1415,7 @@ namespace conjure::editor::kit {
                     return result;
                 }
                 if (scope.visible()) {
-                    const rect usual = text_area_of(bounds, padding, tight);
+                    const rect usual = slider ? roomy : text_area_of(bounds, padding, tight);
                     const bool fits = number_text_width(kit.metrics(), text, props.unit) <=
                       usual.width() + NUMBER_FIT_TOLERANCE;
                     const rect &shown = fits ? usual : roomy;
@@ -1176,6 +1568,18 @@ namespace conjure::editor::kit {
         return math::vec2(std::max(0.0f, props.width), height_of(props.height, tokens));
     }
 
+    rect arrange_number_track(const rect &bounds, f32 textWidth, const token_set &tokens) noexcept {
+        const f32 needed = tokens.px(metric::PAD_FIELD) + textWidth + number_track_gap(tokens);
+        const f32 start = bounds.min.x + std::max(std::round(NUMBER_TRACK_START * tokens.scale), std::ceil(needed));
+        const f32 end = bounds.max.x - tokens.px(metric::PAD_CONTROL);
+        if (!(end - start >= std::round(NUMBER_TRACK_LEAST * tokens.scale))) {
+            return rect{};
+        }
+        const f32 line = number_track_sizes_of(tokens).line;
+        const f32 top = std::round(bounds.centre().y - line * 0.5f);
+        return rect{math::vec2(start, top), math::vec2(end, top + line)};
+    }
+
     edit_result number_field(
       std::string_view key,
       f64 &value,
@@ -1271,7 +1675,8 @@ namespace conjure::editor::kit {
             return metrics.measure(type_role::MONO, text).x <= width + NUMBER_FIT_TOLERANCE;
         };
         const auto rounded = [&](i32 decimals) noexcept {
-            std::string_view text = format_number(value, decimals, true, buffer);
+            // As a double, so that one with more digits than a single holds is not shown as its neighbour.
+            std::string_view text = format_number(value, decimals, false, buffer);
             if (text.find('.') != std::string_view::npos && text.find('e') == std::string_view::npos) {
                 text = text.substr(0, text.find_last_not_of('0') + 1);
                 if (text.ends_with('.')) {

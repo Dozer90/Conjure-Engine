@@ -176,6 +176,16 @@ namespace conjure::editor::kit {
     /// shared edge keeps the control's colour in every state of the field and a disabled field never draws its dimmed
     /// edge over a live control's; the field's other three sides are its own, dimmed while it is disabled (3.16.12).
     /// Join a field only after a control that is enabled whenever the field is.
+    ///
+    /// A field with a 'track' and two finite limits in order (for whole numbers: with two of them between the limits)
+    /// is also a slider. Its value stands at the left, and a line with a knob right of it runs from one limit to the
+    /// other (arrange_number_track): a filled part and a small knob in accent, a larger one in strong while hovered or
+    /// held. A press on the track puts the knob there and drags it, one on the knob only takes hold of it, and Left and
+    /// Right step the value while the keyboard is on the field. The value it writes has no more digits than a pixel
+    /// tells apart, and lies within the limits. The pointer stays in sight, unlike in a scrub. The rest is the plain
+    /// field's: a click on the value types, a drag from it scrubs, and one drag is one edit that Escape undoes. A value
+    /// beyond a limit is shown as it is, with the knob at that end. The track goes while the field is typed in, on a
+    /// read-only field, and where it is too narrow for the value and a track, which leaves the plain field.
     /// </summary>
     struct number_field_props {
         f64 speed = 0.01;
@@ -194,6 +204,8 @@ namespace conjure::editor::kit {
         bool rounded = false;                   // a float at rest shows to at most three decimals, and fewer where it
                                                 // is narrow (rounded_number); an edit starts from its whole text
         i32 dragDecimals = -1;                  // optional minimum drag precision, independent of the text edit
+        bool track = false;                     // a slider from minimum to maximum beside the value, where both are
+                                                // finite and in order
     };
 
     /// <summary>
@@ -291,6 +303,19 @@ namespace conjure::editor::kit {
       const text_metrics &metrics,
       std::span<char> buffer
     );
+
+    /// <summary>
+    /// Where the track of a number field placed at 'bounds' runs (number_field_props::track, pure): from the middle of
+    /// the knob at the minimum to its middle at the maximum, as high as its line. Fields of one width start their
+    /// tracks 60 px in, whatever their value, and only a 'textWidth' (the wider limit's text) that needs more room
+    /// moves the start. It ends PAD_CONTROL before the field's edge: 120 px of a 190 px field. Empty where less than
+    /// 40 px would be left. All at 100 %.
+    /// </summary>
+    [[nodiscard]] CONJURE_API rect arrange_number_track(
+      const rect &bounds,
+      f32 textWidth,
+      const token_set &tokens
+    ) noexcept;
 
     /*-----------------------------------------------------------------------*/
     // Vector fields

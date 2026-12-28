@@ -383,7 +383,27 @@ namespace conjure::editor::kit {
         mHeldNumberFrame = ImGui::GetFrameCount();
     }
 
+    void edit_session::hold_track(u32 id, track_hold hold, std::optional<f32> grab) noexcept {
+        follow_context();
+        mTrackItem = id;
+        mTrackHold = hold;
+        mTrackGrab = grab;
+    }
+
+    track_hold edit_session::track_held(u32 id) const noexcept {
+        const bool active = id != 0 && mTrackItem == id && mContext != nullptr &&
+          ImGui::GetCurrentContext() == mContext && mContext->ActiveId == id;
+        return active ? mTrackHold : track_hold::NONE;
+    }
+
     std::optional<math::vec2> edit_session::number_press(bool includeHeld) const noexcept {
+        if (track_held(mHeldNumber) == track_hold::POINTER) {
+            return std::nullopt;
+        }
+        return held_press(includeHeld);
+    }
+
+    std::optional<math::vec2> edit_session::held_press(bool includeHeld) const noexcept {
         if (mHeldNumber == 0 || ImGui::GetCurrentContext() != mContext || mHeldNumberFrame != mContext->FrameCount ||
           mContext->ActiveId != mHeldNumber) {
             return std::nullopt;
@@ -427,7 +447,7 @@ namespace conjure::editor::kit {
     }
 
     bool edit_session::holds_value() const noexcept {
-        if (number_press(true)) {
+        if (held_press(true)) {
             return true;
         }
         return mDragItem != 0 && mContext != nullptr && ImGui::GetCurrentContext() == mContext &&
@@ -478,6 +498,9 @@ namespace conjure::editor::kit {
         mHeldNumber = 0;
         mDragItem = 0;
         mHeldNumberFrame = -1;
+        mTrackItem = 0;
+        mTrackHold = track_hold::NONE;
+        mTrackGrab.reset();
         mDragFrame = -1;        // the count goes on: another drag never takes an earlier one's number
         end_drag();
     }

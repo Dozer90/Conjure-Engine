@@ -9,6 +9,7 @@
 #include "ui/module_test_support.h"
 
 #include "editor/core/project_rename.h"
+#include "editor/kit/edit_session.h"
 #include "editor/kit/text/baked_characters.h"
 #include "editor/kit/typography.h"
 
@@ -22,6 +23,7 @@
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/editor_ui_host.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/record.h"
@@ -55,6 +57,8 @@
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
+#include "conjure/scripting/script_class_registry.h"
+#include "conjure/scripting/script_runtime.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -70,6 +74,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 // editor_layer.h: the engine layer that owns the workspace and is the context's UI host while attached.
 
@@ -954,6 +959,87 @@ TEST_SUITE("editor/ui/editor_layer") {
             layer.on_detach(engineContext);
         }
     }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("editor_layer - the pointer stays in sight while it drags a script value's track, in Play too") {
+        editor_test::headless_editor editor = {};
+        auto &engineContext = editor.context().engine_context();
+        platform::null_backend *window = engineContext.window->as_null();
+        REQUIRE(window != nullptr);
+        window->simulate_focus(true);
+        scripting::script_runtime *runtime = editor.context().scripting();
+        REQUIRE(runtime != nullptr);
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Grip";
+        type.hash = scripting::script_name_hash(type.fullName);
+        scripting::script_field_info grip = {};
+        grip.name = "grip";
+        grip.hash = scripting::script_name_hash(grip.name);
+        grip.kind = scripting::script_field_kind::DOUBLE;
+        grip.defaultValue = core::json::document::parse("0.25").value();
+        grip.meta = core::json::object({{"min", 0}, {"max", 1}});
+        type.fields.push_back(std::move(grip));
+        runtime->classes_mutable().begin_staging();
+        CONJURE_REQUIRE_OK(runtime->classes_mutable().stage_class(std::move(type)));
+        runtime->classes_mutable().commit_staging();
+        const std::string guid = editor.create_entity("Tyre");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Grip"}}));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        imgui_frame_scope scope(math::vec2(2000.0f, 1125.0f));
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(engineContext));
+        REQUIRE(layer.workspace()->show_panel("inspector"));
+        SUBCASE("stopped") {}
+        SUBCASE("in Play") {
+            (void) editor.ok("play.start");
+        }
+        const auto draw = [&] { draw_frame(editor, layer, scope); };
+        for (i32 i = 0; i < 5; ++i) {
+            draw();
+        }
+        const kit::frame_record &record = layer.kit().record();
+        const kit::record_item *row = record.find("/scripts/0/fields/grip");
+        REQUIRE(row != nullptr);
+        std::optional<kit::rect> field = {};
+        for (const kit::record_item &item : record.items()) {
+            if (item.kind == kit::widget_kind::NUMBER_FIELD && row->bounds.contains(item.bounds.centre())) {
+                field = item.bounds;
+                break;
+            }
+        }
+        REQUIRE(field.has_value());
+        const kit::rect track = kit::arrange_number_track(*field, 0.0f, layer.kit().tokens());
+        REQUIRE_FALSE(track.empty());
+        const auto point = [&](math::vec2 at, bool down) {
+            scope.set_mouse(at, down);
+            draw();
+            CHECK(window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+            CHECK_FALSE(layer.number_captured());
+        };
+        const math::vec2 elsewhere(1.0f, 1.0f);
+        window->set_cursor_position(elsewhere);
+        const math::vec2 press(std::floor(track.max.x - 2.0f), std::floor(field->centre().y));
+        const auto cursor = editor.context().undo().cursor();
+        point(press, false);
+        point(press, false);
+        point(press, true);
+        CHECK(layer.kit().edits().holds_value());
+        // Past the panel's own edge the knob stops at the limit, and the pointer goes on.
+        point(math::vec2(5.0f, 5.0f), true);
+        CHECK(layer.kit().edits().holds_value());
+        const auto got = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+        CHECK(got.root()["value"]["scripts"][0]["fields"]["grip"].as_f64(-1.0) == 0.0);
+        point(math::vec2(5.0f, 5.0f), false);
+        CHECK_FALSE(layer.kit().edits().holds_value());
+        CHECK(window->cursor_position() == elsewhere);
+        if (editor.context().play().is_editing()) {
+            CHECK(editor.context().undo().cursor() == cursor + 1);
+        } else {
+            (void) editor.ok("play.stop");
+        }
+        layer.on_detach(engineContext);
+    }
+#endif
 
     TEST_CASE("editor_layer - F5 keeps its owner when the game changes cursor mode during Update") {
         using platform::cursor_mode;

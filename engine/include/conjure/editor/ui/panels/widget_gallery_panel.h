@@ -134,6 +134,7 @@ namespace conjure::editor::ui {
             i64 mAdjacent = 2;
             f32 mFieldOfView = 60.0f;
             f32 mSnapStep = 0.5f;                               // the toolbar specimen's snap step
+            f32 mShare = 0.6f;                                  // the number field with a track, from 0 to 1
             i32 mCount = 2;
             u32 mTreeClosed = 0;                                // the sample tree's collapsed nodes, a bit each
             usize mTool = 1;                                    // Move, as in the mockup (the Segmented sample)

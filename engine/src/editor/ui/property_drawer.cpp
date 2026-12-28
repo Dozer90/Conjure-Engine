@@ -304,6 +304,7 @@ namespace conjure::editor::ui {
             props.minimum = static_cast<f64>(lower);
             props.maximum = static_cast<f64>(upper);
             props.marks = context.marks;
+            props.track = context.range.has_value();
             const auto edit = kit::number_field(VALUE_KEY, current, props, line_of(context, 0));
             if (current != before && !(edit.cancelled && context.range.has_value())) {
                 current = std::clamp(current, lower, upper);
@@ -366,6 +367,7 @@ namespace conjure::editor::ui {
             }
             props.marks = context.marks;
             props.unit = display.unit;
+            props.track = context.range.has_value();
             // The short decimal and the old widened spelling must give the same angle before scaling.
             const f64 number = read_float(value.root(), 0.0);
             const f64 stored = singlePrecision ? static_cast<f64>(single_for_field(number)) : number;

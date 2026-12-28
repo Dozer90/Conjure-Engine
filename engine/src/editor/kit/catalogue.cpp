@@ -243,7 +243,7 @@ namespace conjure::editor::kit {
             {"value", STRING, "", {}, EDITED, "The search text."},
         }};
 
-        constexpr std::array<prop_desc, 13> NUMBER_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 14> NUMBER_FIELD_PROPS = {{
             {"speed", NUMBER, "0.01", {}, FIXED, "The value's change per pixel dragged."},
             {"minimum", NUMBER, "-inf", {}, BOUND, "The smallest value a drag or an edit leaves."},
             {"maximum", NUMBER, "inf", {}, BOUND, "The largest value a drag or an edit leaves."},
@@ -256,6 +256,7 @@ namespace conjure::editor::kit {
             {"unit", STRING, "", {}, FIXED, "Muted after the value, a space apart (\"m/s\"; a \"°\" joins it)."},
             {"rounded", BOOL, "false", {}, FIXED, "At rest a float shows to three decimals, or as many as fit."},
             {"dragDecimals", INTEGER, "-1", {}, FIXED, "The fewest decimals a drag keeps; -1: those shown."},
+            {"track", BOOL, "false", {}, FIXED, "A slider beside the value, where both limits are finite."},
             {"value", NUMBER, "", {}, EDITED, "The number (f64, f32, i64, i32 or u64)."},
         }};
 
