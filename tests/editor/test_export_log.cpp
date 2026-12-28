@@ -456,6 +456,52 @@ TEST_SUITE("editor/export_log") {
         CHECK(editor_test::read_text_file(root / "exported" / "cooked") == "mine");
     }
 
+    TEST_CASE("project.export - its log file has what a tool printed once, whatever the level of the log") {
+        // A log from warnings up kept the output of dotnet and cmake out of the file as well.
+        const testing::temp_directory tools = {};
+        editor_test::headless_editor editor;
+        (void) editor.ok("scene.save");
+        CONJURE_REQUIRE_OK(tools.write_text("Boot.csproj", "<Project />\n"));
+        editor.context().set_prebuilt_managed_directory(tools.path() / "no_sdk");
+        editor.context().set_bootstrap_project(tools.path() / "Boot.csproj");
+        const std::string words = "The tool says why.";
+        editor_test::use_fake_dotnet(
+          editor,
+          tools,
+          std::format("when --version echo {}\necho-exit 1 {}\n", engine::required_dotnet_sdk_version(), words)
+        );
+        // The end of the editor puts back the level of before its start.
+        SUBCASE("a log from warnings up") {}
+        SUBCASE("a log of everything") {
+            core::log::set_global_level(core::log_level::INFO);
+        }
+        SUBCASE("a log from errors up") {
+            core::log::set_global_level(core::log_level::ERR);
+        }
+        const std::filesystem::path root = editor.project_directory();
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("project.export", export_args(root / "exported")).has_value());
+        const protocol_response failed = client.wait();
+        REQUIRE_FALSE(failed.ok);
+        CAPTURE(failed.errorMessage);
+        CHECK(failed.errorMessage.find("exited with 1") != std::string::npos);
+        const std::vector<logged_line> lines = logged_lines(log_file(root));
+        const auto is_output = [&words](const logged_line &line) {
+            return line.text == words || line.text == "export: " + words;
+        };
+        CHECK(std::ranges::count_if(lines, is_output) == 1);
+        // In its place: while the step ran.
+        const std::string step = title("publish_managed");
+        const auto began = std::ranges::find(lines, step, &logged_line::text);
+        const auto said = std::ranges::find_if(lines, is_output);
+        const auto ended = std::ranges::find_if(lines, [&step](const logged_line &line) {
+            return line.text.starts_with(step + " failed after ");
+        });
+        REQUIRE(ended != lines.end());
+        CHECK(began < said);
+        CHECK(said < ended);
+    }
+
     TEST_CASE("project.export - the log file of one that was stopped says so, and calls it no failure") {
         editor_test::headless_editor editor(game_with_a_warning());
         (void) editor.ok("scene.save");
