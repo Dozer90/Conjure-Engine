@@ -1467,15 +1467,19 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         REQUIRE_FALSE(panel.apply_setting(
           editor.context(),
           "window",
-          "height",
-          core::json::init_value(-5).to_document()
+          "aspect_ratio",
+          core::json::init_value("as wide as the largest screen there is").to_document()
         ));
         frames_at(editor, panel, scope, kit::OWN_WINDOW_LEAST.x, 2);
         const kit::kit_context &kit = *kit::current();
-        const kit::rect row = record().items()[row_index("/window/height")].bounds;
-        const std::vector<kit::record_item> error = note_lines(row_index("/window/height"), kit::colour_token::ERR);
-        REQUIRE_FALSE(error.empty());
-        CHECK(joined(error) == panel.last_error());
+        const usize edited = row_index("/window/aspect_ratio");
+        const kit::rect row = record().items()[edited].bounds;
+        const std::vector<kit::record_item> error = note_lines(edited, kit::colour_token::ERR);
+        REQUIRE(error.size() > 1);
+        CHECK(
+          joined(error) == "'as wide as the largest screen there is' is not an aspect ratio. Enter \"fill\" or two "
+          "whole numbers from 1 to 10000, such as \"16:9\"."
+        );
         // Each line whole inside the page, one under the other.
         f32 previous = row.max.y;
         for (const kit::record_item &line : error) {
@@ -1764,12 +1768,15 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const usize row = row_index("/window/height");
         const std::vector<kit::record_item> note = note_lines(row, kit::colour_token::ERR);
         REQUIRE_FALSE(note.empty());
-        CHECK(joined(note) == panel.last_error());
+        // What to enter, in words: the row says which setting it is, and last_error() keeps the rest.
+        CHECK(joined(note) == "Enter a whole number from 0 to 4294967295.");
+        CHECK(panel.last_error().starts_with("/window/height: INVALID_ARGS: "));
         CHECK(note.front().bounds.min.y >= record().items()[row].bounds.max.y);
         // A good edit takes it away.
         CHECK(panel.apply_setting(editor.context(), "window", "vsync", core::json::init_value(false).to_document()));
         frames(editor, panel, scope, 2);
-        CHECK_FALSE(label_holds("INVALID_ARGS"));
+        CHECK(panel.last_error().empty());
+        CHECK_FALSE(label_holds("Enter a whole number"));
     }
 
     TEST_CASE("project_settings_panel - clearing Title follows Name through rename, Undo, Redo, and reopen") {
@@ -1860,7 +1867,10 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             type_into(editor, panel, scope, field_id("window", "height"), "-5");
             CHECK(description(editor).window.height == height);
             CHECK_FALSE(panel.last_error().empty());
-            CHECK(joined(note_lines(row_index("/window/height"), kit::colour_token::ERR)) == panel.last_error());
+            CHECK(
+              joined(note_lines(row_index("/window/height"), kit::colour_token::ERR)) ==
+              "Enter a whole number from 0 to 4294967295."
+            );
             CHECK(editor.context().undo().size() == undoBefore);
         }
         SUBCASE("the same value sends nothing") {
@@ -2290,6 +2300,17 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const auto disabled = [](std::string_view key) {
             return CONJURE_REQUIRE_NOT_NULL(record().find(key)).has(kit::item_state_flags::DISABLED);
         };
+        // What of the picture 'key' is in the accent: Conjure's icon, as the start screen draws it.
+        const auto mark_in = [&uiKit](std::string_view key) {
+            const kit::rect box = CONJURE_REQUIRE_NOT_NULL(record().find(key)).bounds;
+            const theme_colour accent = uiKit.kit().tokens().colour(kit::colour_token::ACCENT);
+            kit::rect mark = {};
+            for (const ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+                const kit::rect drawn = window->WasActive ? editor_test::drawn_in(window, accent, box) : kit::rect{};
+                mark = drawn.height() > mark.height() ? drawn : mark;
+            }
+            return mark;
+        };
         // The four sizes, largest first in the row; Conjure's own is shown, so there is nothing to go back to.
         constexpr std::array<std::pair<std::string_view, f32>, 4> SIZES = {{
             {"icon_128", 128.0f}, {"icon_48", 48.0f}, {"icon_32", 32.0f}, {"icon_16", 16.0f},
@@ -2299,6 +2320,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             const kit::record_item &picture = CONJURE_REQUIRE_NOT_NULL(record().find(key));
             CHECK(picture.bounds.width() == doctest::Approx(side));
             CHECK(picture.bounds.height() == doctest::Approx(side));
+            CHECK(mark_in(key).height() > side * 0.6f);
         }
         // An exported game doesn't have the picture as its icon, so the row doesn't say so.
         CHECK(label_holds("Used for the start screen"));
@@ -2327,6 +2349,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(panel.edits_sent() == 1);
         CHECK(editor.context().undo().size() == steps + 1);
         CHECK_FALSE(disabled("use_conjure_icon"));
+        CHECK(mark_in("icon_128").height() == 0.0f);
         const auto chosen = editor_test::read_text_file(file);
         CHECK(chosen.find("assets://textures/logo.png") != std::string::npos);
 
@@ -3083,7 +3106,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
               core::json::init_value(50.0).to_document()
             ));
             frames(editor, panel, scope, 2);
-            CHECK(joined(note_lines(row_index(radius), kit::colour_token::ERR)) == panel.last_error());
+            CHECK(panel.last_error().find("rendering/defaults/ssao/radius: 50 ") != std::string::npos);
+            CHECK(joined(note_lines(row_index(radius), kit::colour_token::ERR)) == "50 is outside [0.05, 10].");
             // The value in effect is sent all the same over a problem, replacing it: the note goes.
             const core::json::document inEffect = core::json::init_value(1.0).to_document();
             CHECK(panel.apply_render_default(editor.context(), "ssao", "radius", inEffect));
@@ -3211,7 +3235,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(panel.edits_sent() == 3);
         CHECK(panel.last_error().find("rendering/defaults/ssao/radius") != std::string::npos);
         frames(editor, panel, scope, 2);
-        CHECK(note_of(radius) == panel.last_error());
+        CHECK(note_of(radius) == "50 is outside [0.05, 10].");
         CHECK(note_of(distance).starts_with("/rendering/defaults/shadows/distance: "));
         CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_i64() == 99);
     }

@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -18,11 +19,11 @@
 // only, draw_project_icon inside an ImGui frame.
 //
 // - project_icon is the open project's, for Project Settings: the asset is read as the Assets panel's tiles read
-//   theirs, and Conjure's own is the picture compiled into the editor for its window.
+//   theirs.
 // - recent_icons are those of the projects on the start screen. None of them is open, so there is no asset database to
 //   ask: a job reads the project file and the picture beside it.
 // - draw_project_icon draws one on the start screen: beside a recent project and, small, beside each template of a new
-//   one. Where there is no picture it draws Conjure's icon in the accent.
+//   one. Where there is no picture it draws Conjure's icon in the accent, and Project Settings then does the same.
 
 namespace conjure::editor {
     class editor_context;
@@ -42,12 +43,6 @@ namespace conjure::editor::ui {
     class project_icon final {
         private:
             asset_pictures mPictures{picture_user::PROJECT_ICON};
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-            renderer::gpu_texture_id mOwn = {};         // Conjure's own, uploaded when it is first asked for
-#endif
-            [[maybe_unused]] const void *mBackend = nullptr;    // the ImGui renderer mOwn is registered with
-            [[maybe_unused]] u64 mOwnTexture = 0;
-            [[maybe_unused]] bool mOwnFailed = false;   // asked for once: it is compiled in, so it fails for good
 
         public:
             project_icon() = default;
@@ -58,13 +53,10 @@ namespace conjure::editor::ui {
 
         public:
             /// <summary>
-            /// The icon for a project whose "icon" is 'path' (empty: Conjure's own), to be drawn 'side' pixels wide.
-            /// Once per frame.
+            /// The icon for a project whose "icon" is 'path', to be drawn 'side' pixels wide. An empty path has no
+            /// picture: draw_project_icon draws Conjure's icon. Once per frame.
             /// </summary>
             [[nodiscard]] project_icon_look show(editor_context &context, std::string_view path, u32 side);
-
-        private:
-            [[nodiscard]] u64 show_own(editor_context &context);
     };
 
     /// <summary>
@@ -135,7 +127,14 @@ namespace conjure::editor::ui {
     /// <summary>
     /// Draws a project's icon in the square 'area', on a tile with a faint edge: 'picture' (recent_icons::show) over
     /// the whole tile, or Conjure's icon in the accent for 0, as a project that does not exist yet has it (a template's
-    /// row). 'dimmed' draws it as a disabled widget is drawn (a project whose folder is gone).
+    /// row). 'dimmed' draws it as a disabled widget is drawn (a project whose folder is gone). The tile's corners are a
+    /// field's without a 'cornerRadius', in pixels.
     /// </summary>
-    void draw_project_icon(const kit::painter &paint, const kit::rect &area, u64 picture = 0, bool dimmed = false);
+    void draw_project_icon(
+      const kit::painter &paint,
+      const kit::rect &area,
+      u64 picture = 0,
+      bool dimmed = false,
+      std::optional<f32> cornerRadius = std::nullopt
+    );
 }

@@ -334,6 +334,54 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// A refused edit in plain words for the note under its row: last_error() without the place, the error's name,
+        /// and the file, which that row already says. "/window/height: INVALID_ARGS: game.cnjr height: expected a whole
+        /// number from 0 to 9, got -5" is "Enter a whole number from 0 to 9, not -5.".
+        /// </summary>
+        [[nodiscard]] std::string refusal_note(std::string_view text, std::string_view pointer) {
+            const auto drop_first = [&text](const auto &isPlace) {
+                constexpr std::string_view SEPARATOR = ": ";
+                const usize end = text.find(SEPARATOR);
+                if (end != std::string_view::npos && isPlace(text.substr(0, end))) {
+                    text.remove_prefix(end + SEPARATOR.size());
+                }
+            };
+            drop_first([pointer](std::string_view part) {
+                return part == pointer;
+            });
+            drop_first([](std::string_view part) {
+                return part.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ_") == std::string_view::npos;
+            });
+            drop_first([pointer](std::string_view part) {
+                // The last word is the setting: "game.cnjr height", "args.settings.icon", "rendering/defaults/ssao".
+                const std::string_view word = part.substr(part.find_last_of(' ') + 1);
+                return word.find('/') != std::string_view::npos ||
+                  word.substr(word.find_last_of('.') + 1) == pointer.substr(pointer.find_last_of('/') + 1);
+            });
+            std::string note(text);
+            if (note.starts_with("expected ")) {
+                note.replace(0, std::string_view("expected").size(), "Enter");
+                note = core::str::replace_all(note, ", got ", ", not ");
+            }
+            note = core::str::replace_all(note, ": expected ", ". Enter ");
+            // A setting named in the reason has its row's name.
+            std::string words = {};
+            for (const std::string_view word : core::str::split(note, ' ')) {
+                const bool key = word.find('_') != std::string_view::npos &&
+                  word.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") == std::string_view::npos;
+                words += words.empty() ? "" : " ";
+                words += key ? display::field_title(word) : std::string(word);
+            }
+            if (!words.empty()) {
+                words.front() = core::str::to_upper(words.front());
+                if (words.find_last_of(".!?") != words.size() - 1) {
+                    words += '.';
+                }
+            }
+            return words;
+        }
+
+        /// <summary>
         /// Where a member is in project.json, as its row's menu copies it: "window.width", or "startup_scene" for a
         /// top-level member.
         /// </summary>
@@ -1111,7 +1159,10 @@ namespace conjure::editor::ui {
             const kit::rect box = kit::rect::at(corner, math::vec2(side));
             const kit::widget_scope block(key, box, ICON_PICTURE);
             const f32 radius = ICON_ROUNDING[mIconShape] * side;
-            if (look.texture != 0) {
+            if (path.empty()) {
+                // As the start screen shows the project.
+                draw_project_icon(block.paint(), box, 0, false, radius);
+            } else if (look.texture != 0) {
                 block.paint().image(look.texture, box, math::vec2(0.0f), math::vec2(1.0f), radius);
             } else {
                 block.paint().fill(box, kit::colour_token::SUNKEN, radius);
@@ -1172,7 +1223,7 @@ namespace conjure::editor::ui {
             support::section_note(section, std::format("There is no picture at {}.", path), kit::colour_token::ERR);
         }
         if (!mLastError.empty() && mErrorPointer == pointer) {
-            support::section_note(section, mLastError, kit::colour_token::ERR);
+            support::section_note(section, refusal_note(mLastError, mErrorPointer), kit::colour_token::ERR);
         }
         // The start screen shows projects that aren't open, so it reads the picture's own file and nothing else.
         const std::optional<std::string> picked =
@@ -1420,7 +1471,7 @@ namespace conjure::editor::ui {
             }
         }
         if (mErrorPointer == POINTER && !mLastError.empty()) {
-            support::section_note(section, mLastError, kit::colour_token::ERR);
+            support::section_note(section, refusal_note(mLastError, mErrorPointer), kit::colour_token::ERR);
         }
     }
 
@@ -1486,7 +1537,7 @@ namespace conjure::editor::ui {
         if (!mLastError.empty() && mErrorPointer == pointer) {
             // Under the row it is about: the edit was refused and the stored value stayed. Wrapped, so it is read
             // whole.
-            support::section_note(section, mLastError, kit::colour_token::ERR);
+            support::section_note(section, refusal_note(mLastError, mErrorPointer), kit::colour_token::ERR);
         }
     }
 
@@ -1884,7 +1935,7 @@ namespace conjure::editor::ui {
         // Under the row it is about, as a refused edit's (which wins on its own row), or under a group's header or the
         // Defaults header: in the error colour, wrapped, so it is read whole.
         if (row && !mLastError.empty() && mErrorPointer == pointer) {
-            support::section_note(section, mLastError, kit::colour_token::ERR);
+            support::section_note(section, refusal_note(mLastError, mErrorPointer), kit::colour_token::ERR);
             return;
         }
         for (const defaults_problem &problem : mDefaultsProblems) {

@@ -182,7 +182,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
         tiles.clear(project.context());
     }
 
-    TEST_CASE("project_icon - without a chosen picture it is Conjure's own, else the picture, and a lost one is none") {
+    TEST_CASE("project_icon - a chosen picture is read, and an empty path or a lost picture has none") {
         picture_project project = {};
         project.import("logo.png", 256, core::rgba8{10, 200, 30, 255});
         project_icon icon = {};
@@ -199,10 +199,13 @@ TEST_SUITE("editor/ui/asset_pictures") {
             CHECK_FALSE(look.missing);
             return look.texture;
         };
-        const u64 own = wait_for("");
         const u64 chosen = wait_for("assets://logo.png");
-        CHECK(chosen != own);
-        CHECK(wait_for("") == own);
+        // Conjure's icon is drawn, not read (draw_project_icon).
+        look = icon.show(project.context(), "", 128);
+        CHECK_FALSE(look.missing);
+        CHECK(look.texture == 0);
+        project.editor().end_frame();
+        CHECK(wait_for("assets://logo.png") == chosen);
         look = icon.show(project.context(), "assets://gone.png", 128);
         CHECK(look.missing);
         CHECK(look.texture == 0);
