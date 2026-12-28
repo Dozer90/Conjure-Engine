@@ -403,6 +403,22 @@ namespace conjure::editor::support {
             return core::vfs::remove_native_entry_below(root, relative, core::vfs::native_cleanup::ENTRY);
         }
 
+        /// <summary>
+        /// project.create's template, or what a script from before it had a name says in 'scene'. An invalid value
+        /// when neither is given.
+        /// </summary>
+        [[nodiscard]] core::result<core::json::value> chosen_template(const core::json::value &args) {
+            const core::json::value named = args["template"];
+            const core::json::value scene = args["scene"];
+            if (!named.is_valid()) {
+                return scene;
+            }
+            if (scene.is_valid() && scene.as_string() != named.as_string()) {
+                return invalid_args("args.scene: it names another template than args.template, leave it out");
+            }
+            return named;
+        }
+
         core::result<command_outcome> project_create(command_invocation &invocation) {
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             CONJURE_TRY_ASSIGN(const std::string_view name, require_string(invocation.args, "name"));
@@ -436,13 +452,13 @@ namespace conjure::editor::support {
                 return io_error(std::string(projectEntry.get_error().message()));
             }
             CONJURE_TRY(check_creation_folder(root));
-            const auto choice = invocation.args["scene"];
+            CONJURE_TRY_ASSIGN(const auto choice, chosen_template(invocation.args));
             const bool simple = choice.as_string() == "simple";
             const auto assetsRoot = root / "assets";
             std::string sceneText = {};
             if (choice.is_valid()) {
                 if (!simple && choice.as_string() != "empty") {
-                    return invalid_args("args.scene: expected simple or empty");
+                    return invalid_args("args.template: expected simple or empty");
                 }
                 if (simple && !NEEDS_SHAPES.empty()) {
                     return invalid_args(std::format("Simple scene unavailable. {}", NEEDS_SHAPES));
@@ -2321,11 +2337,12 @@ namespace conjure::editor::support {
             "project.create",
             "Create Project",
             "Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. "
-            "Writes without opening. Set scene to simple (ground, sun, sky, and camera) or empty to write "
-            "assets/scenes/main.scene.json as startup. Omit scene for no scene. A project created in a folder "
-            "that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, "
-            "is not, see project.trust.",
+            "Writes without opening. Set template to simple (a scene with ground, sun, sky, and camera) or empty (a "
+            "scene with no objects) to write assets/scenes/main.scene.json as startup. Omit template for no scene. "
+            "scene is the older name of template. A project created in a folder that did not exist is trusted "
+            "(result.trust); one created in an existing folder, even an empty one, is not, see project.trust.",
             R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},)"
+            R"("template":{"type":"string","enum":["simple","empty"]},)"
             R"("scene":{"type":"string","enum":["simple","empty"]}},)"
             R"("required":["path","name"]})",
             ANY_OBJECT_SCHEMA.data(),

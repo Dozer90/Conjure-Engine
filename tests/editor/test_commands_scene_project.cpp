@@ -1192,6 +1192,53 @@ TEST_SUITE("editor/commands_scene_project") {
         }
     }
 
+    TEST_CASE("project.create - #469 template and scene name the same choice") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto project = parent.path() / "Other";
+        const auto file = project / "assets/scenes/main.scene.json";
+        auto args = core::json::object({{"path", project.generic_string()}, {"name", "Other"}});
+        const auto refused = [&](std::string_view word) {
+            const auto refusal = editor.send("project.create", args);
+            REQUIRE_FALSE(refusal.ok);
+            CHECK(refusal.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refusal.errorMessage.find(word) != std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(project));
+        };
+        const auto created = [&] {
+            const auto reply = editor.ok("project.create", args);
+            CHECK(reply.root()["startupScene"].as_string() == "scenes/main.scene.json");
+            CHECK(std::filesystem::is_regular_file(file));
+            return editor_test::read_text_file(file);
+        };
+        SUBCASE("empty") {
+            args.set("template", "empty");
+            CHECK(created().find("Ground") == std::string::npos);
+        }
+        SUBCASE("agreeing") {
+            args.set("template", "empty");
+            args.set("scene", "empty");
+            CHECK(created().find("Ground") == std::string::npos);
+        }
+        SUBCASE("simple") {
+            args.set("template", "simple");
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+            CHECK(created().find("Ground") != std::string::npos);
+#else
+            refused("Requires");
+#endif
+        }
+        SUBCASE("conflicting") {
+            args.set("template", "simple");
+            args.set("scene", "empty");
+            refused("args.scene");
+        }
+        SUBCASE("unknown") {
+            args.set("template", "platformer");
+            refused("template");
+        }
+    }
+
     TEST_CASE("project.create - invalid choice, occupied main scene and failed scene write publish no project") {
         testing::temp_directory parent = {};
         editor_test::headless_editor editor = {};
@@ -3767,8 +3814,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.context().project()->to_json().to_string() == current.to_string());
     }
 
-    TEST_CASE("regression - code sweep F650 project.export refuses the removed config argument and project.create "
-      "the removed template") {
+    TEST_CASE("regression - code sweep F650 project.export refuses the removed config argument") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Exported");
         (void) editor.ok("scene.save");
@@ -3801,22 +3847,7 @@ TEST_SUITE("editor/commands_scene_project") {
         );
         CHECK(std::filesystem::is_regular_file(output / "project.json"));
 
-        const std::filesystem::path created = editor.project_directory() / "from_template";
-        const protocol_response templated = editor.send(
-          "project.create",
-          core::json::object({{"path", created.generic_string()}, {"name", "Templated"}, {"template", "empty"}})
-        );
-        REQUIRE_FALSE(templated.ok);
-        CHECK(templated.errorCode == protocol_error_code::INVALID_ARGS);
-        CHECK(templated.errorMessage.find("template") != std::string::npos);
-        CHECK_FALSE(std::filesystem::exists(created));
-        (void) editor.ok(
-          "project.create",
-          core::json::object({{"path", created.generic_string()}, {"name", "Templated"}})
-        );
-        CHECK(std::filesystem::is_regular_file(created / "Templated.cnjr"));
-
-        // The catalogue no longer advertises either argument.
+        // The catalogue no longer advertises it.
         const core::json::document exportSchema = editor.ok(
           "editor.schema",
           core::json::object({{"command", "project.export"}})
@@ -3824,11 +3855,6 @@ TEST_SUITE("editor/commands_scene_project") {
         const std::string exportText = exportSchema.to_string();
         CHECK(exportText.find("\"config\"") == std::string::npos);
         CHECK(exportText.find("\"directory\"") != std::string::npos);
-        const core::json::document createSchema = editor.ok(
-          "editor.schema",
-          core::json::object({{"command", "project.create"}})
-        );
-        CHECK(createSchema.to_string().find("\"template\"") == std::string::npos);
     }
 
     TEST_CASE("regression - code sweep F656 scene.open and project.open answer PATH_NOT_FOUND for a missing file "

@@ -1,6 +1,4 @@
 {
-  "_comment": "template was removed (code sweep F650): it never selected anything.",
-  "setup": [],
   "request": {
     "cmd": "project.create",
     "args": {
@@ -10,9 +8,10 @@
     }
   },
   "expect": {
-    "ok": false,
-    "error": {
-      "code": "INVALID_ARGS"
+    "ok": true,
+    "result": {
+      "name": "Created",
+      "startupScene": "scenes/main.scene.json"
     }
   }
 }

@@ -1921,9 +1921,10 @@ Result:
 Flags: `mutates`, `not_in_batch`, `no_undo`
 
 Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. Writes without
-opening. Set scene to simple (ground, sun, sky, and camera) or empty to write assets/scenes/main.scene.json as
-startup. Omit scene for no scene. A project created in a folder that did not exist is trusted (result.trust); one
-created in an existing folder, even an empty one, is not, see project.trust.
+opening. Set template to simple (a scene with ground, sun, sky, and camera) or empty (a scene with no objects) to
+write assets/scenes/main.scene.json as startup. Omit template for no scene. scene is the older name of template. A
+project created in a folder that did not exist is trusted (result.trust); one created in an existing folder, even an
+empty one, is not, see project.trust.
 
 Arguments:
 
@@ -1931,6 +1932,7 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `name` | `string` | yes | |
+| `template` | `"simple" \| "empty"` | no | |
 | `scene` | `"simple" \| "empty"` | no | |
 
 Result:
