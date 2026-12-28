@@ -196,7 +196,11 @@ TEST_SUITE("editor/ui/project_icon") {
             }
             CHECK(pictures == 1);
             CHECK(kit_test::count_vertices(drawList, tokens.colour(kit::colour_token::ACCENT)) == 0);
-            CHECK(kit_test::count_vertices(drawList, tokens.colour(kit::colour_token::DISABLED_TEXT)) == 0);
+            // Conjure's icon is in the disabled text only while dimmed. Midnight's faint is the same colour, and the
+            // edge of a tile that is not dimmed has it.
+            if (dimmed) {
+                CHECK(kit_test::count_vertices(drawList, tokens.colour(kit::colour_token::DISABLED_TEXT)) == 0);
+            }
             // Under half of the panel's colour, as a disabled asset field shows its picture.
             theme_colour veil = tokens.colour(kit::colour_token::PANEL);
             veil.a = 127;

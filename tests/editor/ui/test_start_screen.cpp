@@ -1107,6 +1107,8 @@ TEST_SUITE("editor/ui/start_screen") {
         draw_frame(editor, screen, scope);
         SUBCASE("the pointer alone") {}
         SUBCASE("the pointer after the keyboard was on another one") {
+            // It is in the window already: to ImGui a pointer that only now appears has not moved.
+            point_at(editor, screen, scope, math::vec2(4.0f, 4.0f));
             press(editor, screen, scope, ImGuiKey_DownArrow);
             press(editor, screen, scope, ImGuiKey_DownArrow);
             REQUIRE(lit_rows() == std::vector<usize>{1});
@@ -1630,11 +1632,13 @@ TEST_SUITE("editor/ui/start_screen") {
         const std::string_view text = record().text_of(row);
         CHECK(text.starts_with(longName));
         CHECK(text.ends_with(" Missing"));
-        // Every glyph of the row, all of them in the disabled text, lies inside it.
+        // Every glyph of the row, all of them in the disabled text, lies inside it. Only below the tabs: the version
+        // under the wordmark is in Midnight's faint, which is the same colour.
         const ImGuiWindow *window = ImGui::FindWindowByName(start_screen::WINDOW_NAME);
         const theme_colour ink = uiKit.kit().tokens().colour(kit::colour_token::DISABLED_TEXT);
         const math::vec2 far(4000.0f, 4000.0f);
-        const kit::rect drawn = editor_test::drawn_in(window, ink, kit::rect{-far, far});
+        const kit::rect below{math::vec2(-far.x, recorded("tabs").bounds.max.y), far};
+        const kit::rect drawn = editor_test::drawn_in(window, ink, below);
         REQUIRE(drawn.width() > 0.0f);
         CHECK(drawn.min.x >= row.bounds.min.x);
         CHECK(drawn.max.x <= row.bounds.max.x);
