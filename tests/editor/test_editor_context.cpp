@@ -353,13 +353,21 @@ TEST_SUITE("editor/editor_context") {
         const bool reportedOffscreen = context.offscreen();
         const core::json::document state = context.describe_state();
 
-        // view.debug_draw needs a viewport: a window or an off-screen target, not a bare headless session.
+        // A client's view.debug_draw needs a viewport: a window or an off-screen target, not a bare headless session.
         protocol_request request = {};
         request.id = make_id(1);
+        request.clientId = 1;
         request.command = "view.debug_draw";
         request.args = core::json::object({{"bounds", true}});
         const std::optional<protocol_response> response = context.dispatcher().dispatch(request);
         const bool boundsDrawn = context.debug_draw().bounds;
+        // The Scene view's own overlay buttons send it as client 0, wherever that view is drawn.
+        const bool gridBefore = context.debug_draw().grid;
+        request.id = make_id(2);
+        request.clientId = 0;
+        request.args = core::json::object({{"grid", !gridBefore}});
+        const std::optional<protocol_response> own = context.dispatcher().dispatch(request);
+        const bool gridAfter = context.debug_draw().grid;
         application.shutdown();
 
         CHECK(reported == mode);
@@ -374,6 +382,9 @@ TEST_SUITE("editor/editor_context") {
         if (mode == editor_display_mode::HEADLESS) {
             CHECK(response->errorCode == protocol_error_code::NOT_AVAILABLE);
         }
+        REQUIRE(own.has_value());
+        CHECK(own->ok);
+        CHECK(gridAfter != gridBefore);
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING

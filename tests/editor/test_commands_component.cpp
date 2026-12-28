@@ -146,12 +146,14 @@ TEST_SUITE("editor/commands_component") {
         const auto path = set("assets://bell.wav");
         CHECK_FALSE(path.ok);
         CHECK(path.errorCode == protocol_error_code::INVALID_ARGS);
-        CHECK(path.errorMessage == "clip: asset reference is not a uuid. It takes the asset's uuid, not its path. "
-          "asset.info and asset.import return it.");
+        // The entry comes first, by its place and its object, and then the advice.
+        const auto where = std::format("args.sets[0], 'Sound' ({}): ", made.root()["guid"].as_string());
+        CHECK(path.errorMessage == where + "clip: asset reference is not a uuid. It takes the asset's uuid, not its "
+          "path. asset.info and asset.import return it.");
         const auto number = set(1);
         CHECK_FALSE(number.ok);
         CHECK(number.errorCode == protocol_error_code::INVALID_ARGS);
-        CHECK(number.errorMessage == "clip: asset reference must be a uuid string or null");
+        CHECK(number.errorMessage == where + "clip: asset reference must be a uuid string or null");
         CHECK(editor.context().undo().size() == steps);
     }
 #endif

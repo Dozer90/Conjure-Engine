@@ -243,7 +243,7 @@ namespace conjure::editor::kit {
             {"value", STRING, "", {}, EDITED, "The search text."},
         }};
 
-        constexpr std::array<prop_desc, 12> NUMBER_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 13> NUMBER_FIELD_PROPS = {{
             {"speed", NUMBER, "0.01", {}, FIXED, "The value's change per pixel dragged."},
             {"minimum", NUMBER, "-inf", {}, BOUND, "The smallest value a drag or an edit leaves."},
             {"maximum", NUMBER, "inf", {}, BOUND, "The largest value a drag or an edit leaves."},
@@ -255,6 +255,7 @@ namespace conjure::editor::kit {
             {"joinedLeft", BOOL, "false", {}, FIXED, "Leaves its left edge to the control it joins."},
             {"unit", STRING, "", {}, FIXED, "Muted after the value, a space apart (\"m/s\"; a \"°\" joins it)."},
             {"rounded", BOOL, "false", {}, FIXED, "At rest a float shows to three decimals, or as many as fit."},
+            {"dragDecimals", INTEGER, "-1", {}, FIXED, "The fewest decimals a drag keeps; -1: those shown."},
             {"value", NUMBER, "", {}, EDITED, "The number (f64, f32, i64, i32 or u64)."},
         }};
 
@@ -268,7 +269,7 @@ namespace conjure::editor::kit {
             {"values", LIST, "", {}, EDITED, "The components (two to four)."},
         }};
 
-        constexpr std::array<prop_desc, 9> ANGLE_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 10> ANGLE_FIELD_PROPS = {{
             {"speed", NUMBER, "0.5", {}, FIXED, "Degrees per pixel dragged."},
             {"minimum", NUMBER, "-inf", {}, BOUND, "The smallest angle."},
             {"maximum", NUMBER, "inf", {}, BOUND, "The largest angle."},
@@ -277,6 +278,7 @@ namespace conjure::editor::kit {
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The field marks."},
             {"mixed", INTEGER, "0", {}, BOUND, "Bit k set: component k shows a mixed value."},
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
+            {"rounded", BOOL, "false", {}, FIXED, "At rest an angle shows to three decimals, or as many as fit."},
             {"degrees", LIST, "", {}, EDITED, "The angles in degrees (a rotation's Euler angles)."},
         }};
 

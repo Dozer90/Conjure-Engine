@@ -15,7 +15,9 @@
 #include "conjure/editor/undo_stack.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/assets/asset_type_registry.h"
 #include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/platform_detect.h"
@@ -23,7 +25,10 @@
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
+#include "conjure/renderer/renderer.h"
+#include "conjure/ui/register.h"
 #include "conjure/ui/ui_document.h"
 #include "conjure/ui/ui_registry.h"
 
@@ -235,6 +240,29 @@ namespace {
         check(OTHER);
     }
 
+    /// <summary>
+    /// Puts another asset database in the editor's place for its lifetime, also when a REQUIRE ends the case early.
+    /// </summary>
+    class database_scope {
+        private:
+            engine::engine_context &mEngine;
+            assets::asset_database *mPrevious = nullptr;
+
+        public:
+            database_scope(engine::engine_context &engine, assets::asset_database &database) :
+              mEngine(engine),
+              mPrevious(engine.assetDatabase) {
+                engine.assetDatabase = &database;
+            }
+
+            ~database_scope() {
+                mEngine.assetDatabase = mPrevious;
+            }
+
+            database_scope(const database_scope &) = delete;
+            database_scope &operator=(const database_scope &) = delete;
+    };
+
     void resolve_inherited_asset(bool font, bool replace) {
         editor_test::headless_editor editor = {};
         const auto folder = editor.project_directory() / "assets/ui";
@@ -367,10 +395,10 @@ TEST_SUITE("editor/asset_resolution") {
     }
 
     TEST_CASE("asset.delete - a picture inherited from a read-only base cannot be cleared or replaced") {
-        core::vfs::memory_file_system vendor = {};
+        // A project's widget extends one of its own mount or of engine:// (docs/design/19_ui_system.md, "Mount").
+        core::vfs::memory_file_system library = {};
         editor_test::headless_editor editor = {};
         const auto folder = editor.project_directory() / "assets/ui";
-        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
         const auto install = [&](const std::string &name) {
             (void) editor_test::write_tiny_png(folder / name);
             const auto image = editor.ok("asset.import", core::json::object({{"source", "ui/" + name}}));
@@ -380,21 +408,30 @@ TEST_SUITE("editor/asset_resolution") {
         const auto other = install("New.png");
         constexpr std::string_view SCREEN = "assets://ui/child.ui.json";
         (void) editor.ok("ui.create", core::json::object({{"path", SCREEN}, {"kind", "SCREEN"}}));
-        const auto own = database.find_by_path(SCREEN);
-        REQUIRE(own.has_value());
         constexpr std::string_view BASE =
           R"({"format":"conjure.ui","version":1,"kind":"WIDGET","nextNodeId":2,"nextMemberId":1,)"
           R"("contract":{"name":"Row"},"root":{"id":1,"type":"image","image":"assets://ui/Old.png"}})";
-        CONJURE_REQUIRE_OK(vendor.write_file("row.ui.json", std::as_bytes(std::span(BASE))));
+        CONJURE_REQUIRE_OK(library.write_file("row.ui.json", std::as_bytes(std::span(BASE))));
         assets::asset_meta meta = {};
         meta.id = assets::asset_id::generate();
-        meta.importerId = database.find(*own)->importerId;
-        CONJURE_REQUIRE_OK(assets::write_asset_meta(vendor, "row.ui.json.meta", meta));
-        CONJURE_REQUIRE_OK(database.add_mount("vendor", "", vendor, true));
-        CONJURE_REQUIRE_OK(database.add_file("vendor://row.ui.json"));
+        meta.importerId = std::string(conjure::ui::UI_DOCUMENT_IMPORTER_ID);
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(library, "row.ui.json.meta", meta));
+        // The project's files again, with this library in the place of the one beside the editor.
+        auto &engine = editor.context().engine_context();
+        assets::asset_type_registry types = {};
+        assets::importer_registry importers = {};
+        CONJURE_REQUIRE_OK(renderer::renderer::register_asset_types(types, importers));
+        CONJURE_REQUIRE_OK(conjure::ui::register_asset_types(types, importers));
+        assets::asset_database database(CONJURE_REQUIRE_NOT_NULL(engine.assetDatabase).vfs(), importers, types);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", library, true));
+        CONJURE_REQUIRE_OK(database.open(".conjure/test-cache", "test"));
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(CONJURE_REQUIRE_NOT_NULL(engine.jobs)));
+        const database_scope scope(engine, database);
         // Leave the importer without a cached edge. The inherited site alone must stop the edit.
         constexpr std::string_view CHILD =
-          R"({"format":"conjure.ui","version":1,"kind":"WIDGET","extends":"vendor://row.ui.json",)"
+          R"({"format":"conjure.ui","version":1,"kind":"WIDGET","extends":"engine://row.ui.json",)"
           R"("nextNodeId":1,"nextMemberId":1,"contract":{"name":"FancyRow"}})";
         editor_test::write_file_with_folders(folder / "child.ui.json", CHILD);
         auto args = core::json::object({{"asset", target}, {"dryRun", true}});
@@ -416,7 +453,7 @@ TEST_SUITE("editor/asset_resolution") {
         }
         CHECK(std::filesystem::exists(folder / "Old.png"));
         CHECK(editor_test::read_text_file(folder / "child.ui.json") == CHILD);
-        const auto unchanged = vendor.read_text_file("row.ui.json");
+        const auto unchanged = library.read_text_file("row.ui.json");
         CONJURE_REQUIRE_OK(unchanged);
         CHECK(unchanged.value() == BASE);
     }
