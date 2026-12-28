@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/spin.h"
 #include "conjure/testing/temp_directory.h"
 
@@ -22,6 +23,7 @@
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/editor_options.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/scene/scene.h"
@@ -169,6 +171,40 @@ TEST_SUITE("editor/scene_autosave") {
             CHECK_FALSE(editor.context().scene_dirty());
         }
         CHECK(copies_in(project.path()).size() == 1);
+    }
+
+    TEST_CASE("regression - #459 a copy nobody has answered for is offered again when the same project opens again") {
+        const testing::temp_directory project("scene_autosave_again");
+        {
+            editor_test::headless_editor_options options = {};
+            options.projectFolder = [&project](const testing::temp_directory &) {
+                return project.path();
+            };
+            editor_test::headless_editor crashed(options);
+            leave_copy(crashed, "Unsaved");
+        }
+        testing::log_capture logs = {};
+        const testing::temp_directory userConfig = {};
+        // Run by a person, so that it looks for copies by itself. Without its window nothing opens one unasked.
+        editor_options options = editor_test::scratch_editor_options(userConfig.path());
+        options.headless = false;
+        options.engineArguments.emplace_back("--headless");
+        options.projectPath = project.path();
+        options.trustProject = true;
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        const auto offered = [&application] {
+            const auto &autosave = CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(application.context()));
+            return autosave.offer() != nullptr && autosave.offer()->path == LEVEL;
+        };
+        REQUIRE(offered());
+        CONJURE_REQUIRE_OK(application.request_open_project(project.path()));
+        CONJURE_REQUIRE_OK(application.pump_frame());
+        REQUIRE_FALSE(application.has_pending_project_open());
+        CHECK(application.startup_problem().empty());
+        CHECK(offered());
+        CHECK(copies_in(project.path()).size() == 1);
+        application.shutdown();
     }
 
     TEST_CASE("regression - #459 the copy is on disk before Play starts any code") {
@@ -487,6 +523,9 @@ TEST_SUITE("editor/scene_autosave") {
         leave_copy(editor, "Unsaved");
         CONJURE_REQUIRE_OK(begin_session(editor).open_copy(editor.context()));
         REQUIRE(editor.context().scene_path() == LEVEL);
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto asset = database.find_by_path(LEVEL);
+        REQUIRE(asset.has_value());
         const auto file = scene_file(editor, "level");
         const auto changed = editor_test::read_text_file(file) + "\n";
         bool deleted = false;
@@ -510,6 +549,14 @@ TEST_SUITE("editor/scene_autosave") {
         CHECK(editor.context().scene_dirty());
         CHECK(editor.context().scene_path().empty());
         CHECK(copies_in(editor.project_directory()).size() == 1);
+        if (deleted) {
+            // Nobody has its own name now, so it can have it back, and stays the same asset.
+            save_scene_as(editor, LEVEL);
+            CHECK(editor.context().scene_path() == LEVEL);
+            CHECK(editor_test::read_text_file(file).find("Unsaved") != std::string::npos);
+            CHECK(database.find_by_path(LEVEL) == asset);
+            CHECK(copies_in(editor.project_directory()).empty());
+        }
     }
 
     TEST_CASE("regression - #459 a recovered scene is saved to its file after a command of the editor rewrote it") {

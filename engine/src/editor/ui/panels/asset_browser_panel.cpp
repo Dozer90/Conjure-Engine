@@ -340,6 +340,28 @@ namespace conjure::editor::ui {
             return user.starts_with(ASSET_PATH_SCHEME) || user == context.project()->file_name();
         }
 
+        /// <summary>
+        /// What a deletion's dry run says about the project as it is now. Nothing when the command refuses it.
+        /// </summary>
+        [[nodiscard]] std::optional<core::json::document> ask_deletion(
+          editor_context &context, std::string_view command, const core::json::document &request
+        ) {
+            auto answer = support::run_command(context, command, request);
+            if (!answer.has_value() || !answer.value().root()["dryRun"].as_bool()) {
+                return std::nullopt;
+            }
+            auto preview = std::move(answer).value();
+            // The dry command creates nothing. Check creation in the actual session before offering Undo.
+            if (preview.root()["folder"].as_bool() && !preview.root()["permanent"].as_bool()) {
+                const auto ready = context.undo_payloads().prepare_folder();
+                if (!ready.has_value()) {
+                    preview.set("permanent", true);
+                    preview.set("reason", ready.get_error().message());
+                }
+            }
+            return preview;
+        }
+
         struct reference_choices {
             /// <summary>
             /// What the rows are drawn with, given again in every frame: the rows are kept longer.
@@ -360,6 +382,7 @@ namespace conjure::editor::ui {
             // does. The deletion itself reads it again and refuses when it is not the same any more.
             std::optional<resolving::inventory> uses = {};
             std::shared_ptr<prompt> rows = {};      // the list, until the preview changes
+            std::shared_ptr<prompt> names = {};     // every file, or all that use a missing one, until asked again
             surroundings now = {};
 
             [[nodiscard]] bool folder() const {
@@ -376,11 +399,78 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The command was refused: what is known of the files may be out of date.
+            /// The command was refused: what is known of the files may be out of date, so the question shows them as
+            /// they are now, and says why it is asked once more.
             /// </summary>
-            void refuse(std::string_view why) {
-                problem = why;
+            void refuse(editor_context &context, std::string_view why) {
                 uses.reset();
+                renew(context);
+                problem = why;
+            }
+
+            /// <summary>
+            /// Reads the files and what uses them again, and makes the choices again that still fit. Without an answer
+            /// the question stays as it was: the command compares everything itself, and refuses again.
+            /// </summary>
+            void renew(editor_context &context) {
+                auto args = request;
+                args.erase("referenceRevision");
+                args.set("resolutions", core::json::document::array());
+                args.set("dryRun", true);
+                auto answer = ask_deletion(context, command(), args);
+                if (!answer) {
+                    return;
+                }
+                const auto before = preview;
+                show(std::move(*answer));
+                names.reset();
+                request = std::move(args);
+                // One by one: a choice that is no longer possible, such as a replacement that is gone, is left out.
+                auto answers = core::json::document::array();
+                const auto choose_again = [&](const core::json::value &row) {
+                    auto more = answers;
+                    more.push_back(core::json::object({
+                      {"asset", row["asset"]}, {"action", row["action"]}, {"to", row["to"]}
+                    }));
+                    if (refresh(context, more).has_value()) {
+                        answers = std::move(more);
+                    }
+                };
+                // What stays comes first: a kept file brings up the files it uses itself, and counts among their users.
+                const auto earlier = before->root()["referenceRows"];
+                for (const auto row : earlier) {
+                    const auto action = row["action"].as_string();
+                    if (action == "keep" || action == "move") {
+                        choose_again(row);
+                    }
+                }
+                const auto shown = preview;     // each choice replaces it
+                std::map<std::string_view, core::json::value> users = {};
+                for (const auto row : shown->root()["referenceRows"]) {
+                    users.emplace(row["asset"].as_string(), row["users"]);
+                }
+                for (const auto row : earlier) {
+                    const auto action = row["action"].as_string();
+                    const auto used = users.find(row["asset"].as_string());
+                    if ((action == "clear" || action == "replace") && used != users.end() &&
+                        all_named(used->second, row["users"])) {
+                        choose_again(row);
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Whether the question named every one of these users before. A choice that changes them must not reach a
+            /// file that nobody saw.
+            /// </summary>
+            [[nodiscard]] static bool all_named(const core::json::value &users, const core::json::value &before) {
+                std::set<std::string_view> seen = {};
+                for (const auto user : before) {
+                    seen.insert(user.as_string());
+                }
+                return std::all_of(users.begin(), users.end(), [&](const auto user) {
+                    return seen.contains(user.as_string());
+                });
             }
 
             [[nodiscard]] resolving::inventory read_uses(editor_context &context) const {
@@ -415,9 +505,9 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// What the command's dry run with these answers says.
+            /// What the command's dry run with these answers says. Refused, nothing changes.
             /// </summary>
-            [[nodiscard]] bool refresh(editor_context &context, const core::json::document &answers) {
+            [[nodiscard]] core::status refresh(editor_context &context, const core::json::document &answers) {
                 auto args = request;
                 args.set("resolutions", answers);
                 args.set("dryRun", true);
@@ -433,14 +523,12 @@ namespace conjure::editor::ui {
                   invocation, outcome, *uses, sent["path"].as_string(), preview->root()["listingExpected"].as_string()
                 );
                 if (!next.has_value()) {
-                    CONJURE_LOG_WARN(LOG_EDITOR, "ui: {} failed: {}", command(), next.get_error().message());
-                    refuse(next.get_error().message());
-                    return false;
+                    return next.get_error();
                 }
                 problem.clear();
                 show(std::move(outcome.result));
                 request = std::move(args);
-                return true;
+                return core::status::success();
             }
 
             [[nodiscard]] bool choose(
@@ -461,11 +549,16 @@ namespace conjure::editor::ui {
                         }));
                     }
                 }
-                return refresh(context, answers);
+                const auto taken = refresh(context, answers);
+                if (!taken.has_value()) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "ui: {} failed: {}", command(), taken.get_error().message());
+                    refuse(context, taken.get_error().message());
+                }
+                return taken.has_value();
             }
 
             [[nodiscard]] bool ready() const {
-                return problem.empty() && preview->root()["ready"].as_bool();
+                return preview->root()["ready"].as_bool();
             }
 
             [[nodiscard]] core::json::document confirmed() const {
@@ -573,7 +666,6 @@ namespace conjure::editor::ui {
                     rows = make_rows(context);
                 }
                 question.add_content(rows);
-                question.add_problem(problem);
             }
 
             [[nodiscard]] std::shared_ptr<prompt> make_rows(editor_context &context) {
@@ -729,7 +821,6 @@ namespace conjure::editor::ui {
     struct asset_browser_panel::missing_delete {
         std::string uuid = "";
         std::string path = "";
-        std::shared_ptr<prompt> users = {};     // the list of them
         bool taken = false;
         bool closesScene = false;
         reference_choices choices = {};
@@ -740,7 +831,6 @@ namespace conjure::editor::ui {
         std::string file = "";      // A single used file shares the resolution table, without folder actions.
         bool closesScene = false;
         std::vector<std::string> files = {};
-        std::shared_ptr<prompt> list = {};      // all of them, put together once
         const assets::asset_database *database = nullptr;
         std::filesystem::path assets = {};
         bool requested = true;
@@ -1331,8 +1421,8 @@ namespace conjure::editor::ui {
         auto check = args;
         check.set("dryRun", true);
         check.set("resolutions", core::json::document::array());
-        auto answer = support::run_command(context, "asset.delete", check);
-        if (!answer.has_value() || !answer.value().root()["dryRun"].as_bool()) {
+        auto answer = ask_deletion(context, "asset.delete", check);
+        if (!answer) {
             return false;
         }
         const auto rows = answer.value().root()["referenceRows"];
@@ -1357,7 +1447,6 @@ namespace conjure::editor::ui {
         mPendingMissing->uuid = uuid;
         mPendingMissing->path = path;
         mPendingMissing->closesScene = closesScene;
-        mPendingMissing->users = user_lines(context, rows[0]["users"]);
         mPendingMissing->choices.request = std::move(check);
         mPendingMissing->choices.show(std::move(answer.value()));
         mAskMissingRequested = true;
@@ -1413,8 +1502,21 @@ namespace conjure::editor::ui {
         }
         auto &choices = state->choices;
         const auto preview = choices.preview;   // until the choice has replaced it
-        const auto row = preview->root()["referenceRows"][0];
-        if (row["reason"].as_string().empty() && choices.choose(context, row, "clear") && choices.ready()) {
+        const auto rows = preview->root()["referenceRows"];
+        if (rows.size() != 1) {
+            // Asked again after a refusal. Nothing uses the asset any more, or several parts of it are in use, which
+            // take the table of the files in use.
+            (void) send_delete(context, state->uuid, state->path, state->closesScene, true);
+            return;
+        }
+        if (!rows[0]["reason"].as_string().empty()) {
+            return;
+        }
+        if (!choices.choose(context, rows[0], "clear")) {
+            mPendingMissing = std::move(state);     // the question stays, with the reason
+            return;
+        }
+        if (choices.ready()) {
             support::fire_command(context, "asset.delete", choices.confirmed());
         }
     }
@@ -2708,25 +2810,13 @@ namespace conjure::editor::ui {
         auto args = core::json::object({
           {"path", path}, {"dryRun", true}, {"resolutions", core::json::document::array()}
         });
-        auto answer = support::run_command(context, "asset.delete_folder", args);
-        if (!answer.has_value() || !answer.value().root()["dryRun"].as_bool()) {
+        auto answer = ask_deletion(context, "asset.delete_folder", args);
+        if (!answer) {
             return;
-        }
-        // The dry command creates nothing. Check creation in the actual session before offering Undo.
-        if (!answer.value().root()["permanent"].as_bool()) {
-            const auto ready = context.undo_payloads().prepare_folder();
-            if (!ready.has_value()) {
-                answer.value().set("permanent", true);
-                answer.value().set("reason", ready.get_error().message());
-            }
         }
         mPendingFolder = std::make_unique<folder_delete>();
         mPendingFolder->database = context.asset_database();
         mPendingFolder->assets = context.project()->assets_directory();
-        for (const auto name : answer.value().root()["files"]) {
-            // The command names them from the folder on.
-            mPendingFolder->files.push_back(std::format("{}/{}", path, name.as_string()));
-        }
         mPendingFolder->choices.show(std::move(answer.value()));
         mPendingFolder->choices.request = std::move(args);
         const auto preview = mPendingFolder->choices.preview->root();
@@ -2742,6 +2832,12 @@ namespace conjure::editor::ui {
         auto &choices = question->choices;
         const auto preview = choices.preview->root();
         const bool resolve = preview["referenceRows"].size() != 0;
+        if (!resolve && !question->file.empty()) {
+            // Asked again after a refusal, and nothing uses the file any more.
+            const auto asset = choices.request.root()["asset"].as_string();
+            (void) send_delete(context, asset, question->file, question->closesScene, true);
+            return;
+        }
         const std::string path(preview["path"].as_string());
         protocol_request request = {};
         request.command = choices.command();
@@ -2761,7 +2857,7 @@ namespace conjure::editor::ui {
         if (!result.has_value()) {
             // Not when the window asks about the missing undo: that question sends the same request again.
             if (resolve && !context.unrecorded_prompt().has_value()) {
-                choices.refuse(result.get_error().message());
+                choices.refuse(context, result.get_error().message());
                 mPendingFolder = std::move(question);
             }
             return;
@@ -2831,14 +2927,20 @@ namespace conjure::editor::ui {
         if (used != 0) {
             choices.add_rows(question, context, asset_fields(context), mFolder);
         }
+        question.add_problem(choices.problem);
         if (mPendingFolder->closesScene) {
             question.add_text_line(context.scene_dirty() ?
               "The open scene closes. Its unsaved changes are lost, even if you undo." : "The open scene closes.");
         }
         if (!single) {
-            auto &list = mPendingFolder->list;
+            auto &list = choices.names;
             if (!list) {
-                const auto &files = mPendingFolder->files;
+                auto &files = mPendingFolder->files;
+                files.clear();
+                for (const auto name : preview["files"]) {
+                    // The command names them from the folder on.
+                    mPendingFolder->files.push_back(std::format("{}/{}", path, name.as_string()));
+                }
                 list = std::make_shared<prompt>();
                 if (used != 0) {
                     list->begin_content_box({.visibleRows = 4});
@@ -2981,13 +3083,17 @@ namespace conjure::editor::ui {
         const bool editing = context.play().is_editing();
         auto &choices = state.choices;
         const auto preview = choices.preview;   // until a choice has replaced it
-        const auto row = preview->root()["referenceRows"][0];
+        const auto rows = preview->root()["referenceRows"];
+        const auto row = rows[0];
         const auto why = row["reason"].as_string();
         const bool canRemove = editing && why.empty() && !state.taken;
-        const bool canReplace = canRemove && row["canReplace"].as_bool();
+        const bool canReplace = canRemove && rows.size() == 1 && row["canReplace"].as_bool();
         bool replace = false;
         bool remove = false;
-        prompts::broken_reference broken = {.missing = path, .users = state.users};
+        if (!choices.names) {
+            choices.names = user_lines(context, row["users"]);
+        }
+        prompts::broken_reference broken = {.missing = path, .users = choices.names};
         broken.remove = [&] { return remove = true; };
         if (canReplace) {
             broken.replace = [&] {
@@ -3011,6 +3117,9 @@ namespace conjure::editor::ui {
         if (question.draw(dialog)) {
             if (remove) {
                 confirm_missing_delete(context);
+                if (has_pending_missing_delete()) {
+                    return;     // Refused: the question stays, with the reason.
+                }
             } else {
                 cancel_missing_delete();
             }

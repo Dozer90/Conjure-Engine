@@ -1,6 +1,7 @@
 #include "editor/core/commands/asset_move.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/scene_autosave.h"
 #include "editor/core/undo_payload_store.h"
 #include "conjure/editor/background_imports.h"
 #include "conjure/editor/editor_context.h"
@@ -385,7 +386,8 @@ namespace conjure::editor::moving {
         [[nodiscard]] core::result<void> add_glyph_lists(
           editor_context &context,
           const location &root,
-          std::vector<transfer> &roots
+          std::vector<transfer> &roots,
+          bool replays
         ) {
             const auto chosen = roots.size();
             for (usize index = 0; index < chosen; ++index) {
@@ -397,8 +399,14 @@ namespace conjure::editor::moving {
                     continue;
                 }
                 const auto to = glyph_list_of(roots[index].to);
-                if (list == to) {
-                    continue;   // only the font's own letter case changes, to the one its list has already
+                bool stays = list == to;    // only the font's own letter case changes, to the one its list has already
+                if (replays && !stays) {
+                    // A step that renamed the list names it. One that the font finds by either name keeps its own.
+                    CONJURE_TRY_ASSIGN(const auto found, glyph_list_beside(root.assets, roots[index].to));
+                    stays = found == list;
+                }
+                if (stays) {
+                    continue;
                 }
                 if (std::ranges::find(roots, to, &transfer::to) != roots.end()) {
                     return invalid_args(std::format("Choose different names for both {} files.", paths::filename(to)));
@@ -535,7 +543,7 @@ namespace conjure::editor::moving {
         plan.updateScripts = invocation.args["updateScripts"].as_bool();
         CONJURE_TRY_ASSIGN(auto roots, selection(context, plan.root, invocation.args["moves"]));
         const auto chosen = roots.size();
-        CONJURE_TRY(add_glyph_lists(context, plan.root, roots));
+        CONJURE_TRY(add_glyph_lists(context, plan.root, roots, previous != nullptr));
         auto forward = core::json::document::array();
         auto backward = core::json::document::array();
         for (usize index = 0; index < roots.size(); ++index) {
@@ -637,9 +645,15 @@ namespace conjure::editor::moving {
         }
         if (!plan.scene.empty()) {
             const bool dirty = context.scene_dirty();
-            context.set_scene_path(std::move(plan.scene));
+            context.set_scene_path(plan.scene);
+            scene_autosave::set_loaded_path(context, plan.scene);
             if (dirty) {
                 context.set_scene_dirty(true);
+                // Only Undo and Redo get here with unsaved changes. Their copy on disk still names the file as it was
+                // called before, and after a crash it would not find it.
+                if (auto *autosave = scene_autosave::get(context); autosave != nullptr) {
+                    autosave->tick(context, true);
+                }
             }
         }
         context.note_asset_folders_changed();

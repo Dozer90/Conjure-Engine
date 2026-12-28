@@ -8,6 +8,7 @@
 
 #include "editor/ui/display_text.h"
 #include "editor/ui/path_text.h"
+#include "editor/ui/project_flow.h"
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 
@@ -73,6 +74,46 @@ namespace {
         options.userSettingsJson = std::move(userSettingsJson);
         return options;
     }
+
+    /// <summary>
+    /// Keeps the only worker of a job system busy, as a drive that doesn't answer does, until release() or the end of
+    /// the scope. Both wait until every job has run.
+    /// </summary>
+    class parked_worker final {
+        private:
+            core::jobs::job_system &mJobs;
+            std::binary_semaphore mEntered{0};
+            std::binary_semaphore mRelease{0};
+            bool mParked = true;
+
+        public:
+            explicit parked_worker(core::jobs::job_system &jobs) :
+                mJobs(jobs) {
+                REQUIRE(mJobs.worker_count() == 1);
+                mJobs.wait_idle();
+                (void) mJobs.schedule([this] {
+                    mEntered.release();
+                    mRelease.acquire();
+                });
+                mEntered.acquire();
+            }
+
+            ~parked_worker() {
+                release();
+            }
+
+            parked_worker(const parked_worker &) = delete;
+            parked_worker &operator=(const parked_worker &) = delete;
+
+        public:
+            void release() {
+                if (mParked) {
+                    mParked = false;
+                    mRelease.release();
+                    mJobs.wait_idle();
+                }
+            }
+    };
 
     /// <summary>
     /// One frame of the screen, in a kit frame when the test has a kit context (as the workspace draws it).
@@ -604,6 +645,51 @@ TEST_SUITE("editor/ui/start_screen") {
         jobs.wait_idle();
         screen.follow_recent(editor.context(), false);
         CHECK(screen.entries()[1].fileText.ends_with("/Second.cnjr"));
+    }
+
+    TEST_CASE("recent_files - a folder that does not answer is looked into once, however often the list opens") {
+        testing::temp_directory folders = {};
+        CONJURE_REQUIRE_OK(folders.write_text("first/First.cnjr", R"({"name":"First"})"));
+        editor_test::headless_editor_options options = without_project(settings_listing({
+          {folders.file("first").generic_string(), "First"},
+        }));
+        options.engineArguments = {"--jobs", "1"};
+        editor_test::headless_editor editor(options);
+        core::jobs::job_system &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs);
+        project_flow::recent_files files = {};
+        parked_worker worker(jobs);
+        const u64 before = jobs.stats().scheduled;
+        files.ask(editor.context());
+        files.ask(editor.context());
+        CHECK(jobs.stats().scheduled == before + 1);
+        worker.release();
+        CHECK(files.update(editor.context()));
+        REQUIRE(files.files().size() == 1);
+        CHECK(files.files()[0].path.ends_with("/First.cnjr"));
+    }
+
+    TEST_CASE("recent_files - a wait on the main thread never looks into a folder") {
+        testing::temp_directory folders = {};
+        CONJURE_REQUIRE_OK(folders.write_text("first/First.cnjr", R"({"name":"First"})"));
+        editor_test::headless_editor_options options = without_project(settings_listing({
+          {folders.file("first").generic_string(), "First"},
+        }));
+        options.engineArguments = {"--jobs", "1"};
+        editor_test::headless_editor editor(options);
+        core::jobs::job_system &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs);
+        project_flow::recent_files files = {};
+        parked_worker worker(jobs);
+        files.ask(editor.context());
+        bool ran = false;
+        // The worker is busy, so this thread runs the job itself, and with it whatever else a frame may take.
+        jobs.wait(jobs.schedule([&ran] { ran = true; }));
+        CHECK(ran);
+        (void) files.update(editor.context());
+        REQUIRE(files.files().size() == 1);
+        CHECK(files.files()[0].path.empty());
+        worker.release();
+        CHECK(files.update(editor.context()));
+        CHECK(files.files()[0].path.ends_with("/First.cnjr"));
     }
 
     TEST_CASE("start_screen - a column of kit widgets centred in the work area: Open, New, then the recent projects") {

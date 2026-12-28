@@ -173,9 +173,8 @@ namespace conjure::editor {
             /// <summary>
             /// The sentence that says why --project could not be opened when the editor started on the start screen
             /// instead (falls_back_to_start_screen): "The project '<folder>' could not be opened: <reason>". Later, why
-            /// a restart over another project was dropped, why an old project could not be renamed or opened after it,
-            /// or why the editor went on without a project. Empty otherwise, and again once a project.open restarted
-            /// the engine.
+            /// a restart over another project was dropped, why an old project could not be renamed, or why the engine
+            /// did not start over another project. Empty otherwise, and again once a project.open restarted the engine.
             /// </summary>
             [[nodiscard]] const std::string &startup_problem() const noexcept override {
                 return mStartupProblem;

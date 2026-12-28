@@ -243,6 +243,25 @@ TEST_SUITE("bindings/prefab_scene_bindings") {
         CHECK(activePath() == fixture.sceneB.to_string());
     }
 
+    TEST_CASE("regression - a recovered scene that was never saved has an empty path") {
+        scene_fixture_pair fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const utf8_argument path = utf8(SCENE_A);
+        REQUIRE(api.scene_request_load(path.data, path.length, 0) == 0);
+        fixture.base.assets.flush();
+        fixture.base.step();
+        REQUIRE(api.scene_loaded_count() == 1);
+        // As the editor leaves the record of such a scene: loaded, with no file and no asset.
+        scene::scene_records records = fixture.base.scenes.capture_records();
+        REQUIRE(records.scenes.size() == 1);
+        records.scenes.front().info.path.clear();
+        records.scenes.front().info.asset = {};
+        fixture.base.scenes.restore_records(records);
+        REQUIRE(api.scene_loaded_count() == 1);
+        CHECK(api.scene_active_path(nullptr, 0) == 0);
+        CHECK(api.scene_loaded_path(0, nullptr, 0) == 0);
+    }
+
     TEST_CASE("scene - active_path is empty without a loaded scene") {
         bare_fixture fixture = {};
         conjure_native_api &api = fixture.api();

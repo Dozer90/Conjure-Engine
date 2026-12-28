@@ -372,7 +372,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Remove References clears editable fields and removes the missing asset in one step.
             /// Closing an open scene also requires its separate confirmation.
-            /// Nothing without a pending one, or when the file is back.
+            /// Nothing without a pending one, or when the file is back. When something else uses the asset by now, the
+            /// question stays and names what does.
             /// </summary>
             void confirm_missing_delete(editor_context &context);
 

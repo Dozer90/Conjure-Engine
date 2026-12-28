@@ -24,6 +24,7 @@
 #include "conjure/editor/protocol/loopback_transport.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/protocol/protocol_server.h"
+#include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
@@ -1162,6 +1163,33 @@ TEST_SUITE("editor/editor_context") {
         const std::vector<core::json::document> events = selection_payloads(editor);
         REQUIRE(events.size() == 1);
         CHECK(events[0] == payload);
+    }
+
+    TEST_CASE("regression - a change too large to undo leaves the scene itself selected") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("first");
+        selection_set &selection = editor.context().selection();
+        editor.context().undo().set_byte_budget(1);
+        const auto refused = [&editor] {
+            return editor.fail("entity.create", core::json::object({{"name", "second"}})) ==
+              protocol_error_code::UNDO_TOO_LARGE;
+        };
+        const usize entities = editor.scene().world().entity_count();
+        selection.select_scene();
+        CHECK(refused());
+        CHECK(selection.scene_selected());
+        CHECK(selection.empty());
+        // What was selected instead of it comes back as it was, also nothing at all.
+        const std::vector<core::uuid> guids = {core::uuid::parse(first).value()};
+        selection.set(guids);
+        CHECK(refused());
+        CHECK_FALSE(selection.scene_selected());
+        CHECK(selection.primary() == guids.front());
+        selection.clear();
+        CHECK(refused());
+        CHECK_FALSE(selection.scene_selected());
+        CHECK(selection.empty());
+        CHECK(editor.scene().world().entity_count() == entities);
     }
 
     TEST_CASE("editor_context - without a project the context still works and commands report PROJECT_NOT_OPEN") {

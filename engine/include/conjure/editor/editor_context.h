@@ -145,8 +145,8 @@ namespace conjure::editor {
 
             /// <summary>
             /// Why the last project somebody asked for is not open: the one the editor was started with, when it
-            /// started without one instead, or a later one that was dropped or could not be renamed. The start screen
-            /// shows it, or the workspace of the project that stayed open. Empty once a project opened.
+            /// started without one instead, or a later one that was dropped, could not be renamed, or did not start.
+            /// The start screen shows it, or the workspace of the project that is open. Empty once another one opened.
             /// </summary>
             [[nodiscard]] virtual const std::string &startup_problem() const noexcept = 0;
     };
@@ -853,7 +853,7 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Closes the question unanswered ("Don't open"): nothing is recorded, the project stays as it was.
+            /// Closes the question unanswered ("Cancel"): nothing is recorded, the project stays as it was.
             /// </summary>
             void dismiss_trust_prompt() noexcept {
                 mTrustPrompt.reset();

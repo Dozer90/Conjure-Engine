@@ -86,6 +86,9 @@ namespace conjure::editor {
             bool mProjectLocked = false;                    // while the step around a command owns project.json's lock
             f64 mAsyncTimeoutSeconds = DEFAULT_ASYNC_TIMEOUT_SECONDS;
             std::shared_ptr<const std::vector<core::uuid>> mNotedSelection = {};    // note_scene(); null once changed
+            // note_scene() while the scene itself is selected: put_back() knows this empty list by its address.
+            std::shared_ptr<const std::vector<core::uuid>> mSceneSelection =
+              std::make_shared<const std::vector<core::uuid>>();
             core::event_subscription mSelectionChanged = {};
 
         public:

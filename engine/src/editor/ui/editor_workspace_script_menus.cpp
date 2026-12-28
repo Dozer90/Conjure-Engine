@@ -857,9 +857,15 @@ namespace conjure::editor::ui {
         } else {
             question.add_text_line("The following file will be moved to the project's folder:");
         }
-        question.begin_content_box();
-        question.add_asset_lines(mScriptMovePair.empty() ? offer->files : mScriptMovePair);
-        question.end_content_box();
+        const auto &names = mScriptMovePair.empty() ? offer->files : mScriptMovePair;
+        if (mScriptMoveList == nullptr || mScriptMoveNames != names) {
+            mScriptMoveNames = names;
+            mScriptMoveList = std::make_shared<prompt>();
+            mScriptMoveList->begin_content_box();
+            mScriptMoveList->add_asset_lines(names, names.size());
+            mScriptMoveList->end_content_box();
+        }
+        question.add_content(mScriptMoveList);
         question.add_button(failed ? "Try Again" : "Move", button_look::PRIMARY, [&] {
             mScriptMovePair.clear();
             protocol_request request = {};

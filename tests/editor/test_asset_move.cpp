@@ -15,7 +15,9 @@
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/scene_manager.h"
 #include "editor/core/asset_move_files.h"
+#include "editor/core/scene_autosave.h"
 
 #include <filesystem>
 #include <format>
@@ -375,6 +377,48 @@ TEST_SUITE("editor/asset_move") {
         CHECK(project.description().startupScene == "scenes/Test.scene.json");
     }
 
+    TEST_CASE("asset.move - scripts and a recovery copy know the open scene by its new name and by its old one again") {
+        constexpr std::string_view RENAMED = "assets://scenes/renamed.scene.json";
+        headless_editor editor = {};
+        auto &context = editor.context();
+        const auto load = [&](std::string_view path) {
+            (void) editor.ok("scene.open", core::json::object({{"path", path}, {"discard", true}}));
+        };
+        // What scripts read as Scene.ActivePath.
+        const auto active = [&] {
+            const auto loaded = context.scene_manager().loaded_scenes();
+            REQUIRE(loaded.size() == 1);
+            return loaded.front().path;
+        };
+        (void) editor.ok("scene.save");
+        load(editor_test::TEST_SCENE);
+        scene_autosave::begin(context);
+        REQUIRE(active() == editor_test::TEST_SCENE);
+        (void) editor.ok("asset.move", move_args(editor_test::TEST_SCENE, RENAMED));
+        CHECK(active() == RENAMED);
+        (void) editor.create_entity("Unsaved");
+        CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(context)).tick(context, true);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        auto name = editor_test::TEST_SCENE;
+        SUBCASE("after Undo") {}
+        SUBCASE("after Redo") {
+            (void) editor.ok("history.redo");
+            name = RENAMED;
+        }
+        REQUIRE(context.scene_path() == name);
+        CHECK(context.scene_dirty());
+        CHECK(active() == name);
+        // A crash leaves the copy as it is on disk now.
+        (void) scene_autosave::detach(context);
+        load(name);
+        scene_autosave::begin(context);
+        auto &autosave = CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(context));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(autosave.offer()).path == name);
+        CONJURE_REQUIRE_OK(autosave.open_copy(context));
+        CHECK(context.scene_path() == name);
+    }
+
     TEST_CASE("asset.move - dirty scenes and Play refuse a move before changing files or history") {
         headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -685,8 +729,11 @@ TEST_SUITE("editor/asset_move") {
         REQUIRE(list.has_value());
         const auto before = editor_test::project_file_snapshot(editor.project_directory());
         auto args = move_args("assets://fonts/title.font.json", "assets://fonts/heading.font.json");
+        // The step counts what was asked for, not what comes along.
+        std::string_view label = "Rename 'title.font.json'";
         SUBCASE("the font alone") {}
         SUBCASE("both in one request") {
+            label = "Move 2 items";
             args = core::json::object({{"moves", core::json::array({
               core::json::object({
                 {"from", "assets://fonts/title.font.json"}, {"to", "assets://fonts/heading.font.json"}
@@ -698,6 +745,9 @@ TEST_SUITE("editor/asset_move") {
         }
         const auto moved = editor.ok("asset.move", args);
         CHECK(moved.root()["files"].as_u64() == 2);
+        const auto steps = editor.context().undo().entries();
+        REQUIRE_FALSE(steps.empty());
+        CHECK(steps.back()->label == label);
         CHECK(std::filesystem::exists(fonts / "heading.font.json"));
         CHECK(read_text_file(fonts / "heading.glyphs.json") == LIST);
         CHECK_FALSE(std::filesystem::exists(fonts / "title.glyphs.json"));
@@ -710,6 +760,52 @@ TEST_SUITE("editor/asset_move") {
         CHECK_FALSE(editor.send(
           "asset.move", move_args("assets://fonts/heading.glyphs.json", "assets://fonts/other.glyphs.json")
         ).ok);
+    }
+
+    TEST_CASE("asset.move - a glyph list in another letter case follows its font and Undo keeps its spelling") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            const auto fonts = project / "assets/fonts";
+            write_file_with_folders(
+              fonts / "title.font.json",
+              R"({"format":"conjure.font","version":1,"faces":{"regular":"face.ttf"},"render":{"mode":"DYNAMIC"}})"
+            );
+            write_file_with_folders(
+              fonts / "Title.glyphs.json",
+              R"({"format":"conjure.font_glyphs","version":1,"characters":[97],"sizesPx":[16],"outlinesPx":[]})"
+            );
+            std::error_code error = {};
+            std::filesystem::copy_file(
+              core::executable_directory() / "engine/fonts/inter/Inter-Regular.ttf", fonts / "face.ttf", error
+            );
+            REQUIRE_FALSE(error);
+        };
+        headless_editor editor(options);
+        const auto root = editor.project_directory();
+        const auto before = editor_test::project_file_snapshot(root);
+        REQUIRE(before.contains("assets/fonts/Title.glyphs.json"));
+        if (!std::filesystem::exists(root / "assets/fonts/title.glyphs.json")) {
+            MESSAGE("This volume tells letter case apart, so the list is not this font's.");
+            return;
+        }
+        std::string font = "heading.font.json";
+        std::string list = "heading.glyphs.json";
+        SUBCASE("the font gets another name") {}
+        SUBCASE("only the letter case of the font changes, to that of its list") {
+            font = "Title.font.json";
+            list = "Title.glyphs.json";
+        }
+        (void) editor.ok("asset.move", move_args("assets://fonts/title.font.json", "assets://fonts/" + font));
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto moved = editor_test::project_file_snapshot(root);
+            CHECK(moved.size() == before.size());
+            CHECK(moved.contains("assets/fonts/" + font));
+            CHECK(moved.contains("assets/fonts/" + list));
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::project_file_snapshot(root) == before);
+            (void) editor.ok("history.redo");
+        }
     }
 
     TEST_CASE("asset.move - a broken UI file outside the selection warns but moving it is refused") {

@@ -20,6 +20,7 @@
     #include <Windows.h>
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -246,6 +247,70 @@ TEST_SUITE("engine/export_folder") {
             CHECK(warnings.empty());
         }
         CHECK(contents_of(out) == before);
+    }
+
+    TEST_CASE("export_folder - an entry that is held when its turn comes ends the move, which gives all back") {
+        // A program took it after the export had looked for files in use. Windows does not rename a file that a stream
+        // has open, and POSIX gives no other parent to a folder that its owner may not write to.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_folder_held");
+        const std::filesystem::path out = write_earlier(directory);
+        const folder_contents before = contents_of(out);
+        {
+            core::result<export_folder> created = export_folder::create(out);
+            CONJURE_REQUIRE_OK(created);
+            write_new(directory, "out/.conjure_export/new");
+            const core::result<export_move> move = created.value().plan_move(earlier_entries());
+            CONJURE_REQUIRE_OK(move);
+            const std::vector<std::filesystem::path> &aside = move.value().aside;
+            const auto last = std::find_if(aside.rbegin(), aside.rend(), [&out](const std::filesystem::path &entry) {
+                return std::filesystem::is_directory(out / entry) != (CONJURE_PLATFORM_WINDOWS == 1);
+            });
+            REQUIRE(last != aside.rend());
+            // Not the first: something has moved by then.
+            const std::filesystem::path held = *last;
+            REQUIRE(held != aside.front());
+            std::vector<std::string> warnings = {};
+#if CONJURE_PLATFORM_WINDOWS
+            std::ifstream program(out / held, std::ios::binary);
+            REQUIRE(program.is_open());
+            const core::result<void> moved = created.value().move_into_place(move.value(), warnings);
+            program.close();
+#else
+            std::error_code error = {};
+            const std::filesystem::perm_options replace = std::filesystem::perm_options::replace;
+            const std::filesystem::perms readOnly =
+              std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec;
+            std::filesystem::permissions(out / held, readOnly, replace, error);
+            REQUIRE_FALSE(error);
+            if (std::ofstream(out / held / "probe").is_open()) {
+                MESSAGE("this process writes without permission (root): the case did not run");
+                return;
+            }
+            const core::result<void> moved = created.value().move_into_place(move.value(), warnings);
+            // Given back before anything can stop the case, so the temp directory can be removed.
+            std::filesystem::permissions(out / held, std::filesystem::perms::owner_all, replace, error);
+            REQUIRE_FALSE(error);
+#endif
+            CONJURE_CHECK_ERROR(moved, core::error_code::IO_FAILURE);
+            REQUIRE_FALSE(moved.has_value());
+            const std::string message = moved.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find("out/" + held.generic_string() + "'") != std::string::npos);
+            CHECK(warnings.empty());
+        }
+        CHECK(contents_of(out) == before);
+
+        // Once nothing holds it, the next export takes the place of the earlier one.
+        core::result<export_folder> again = export_folder::create(out);
+        CONJURE_REQUIRE_OK(again);
+        write_new(directory, "out/.conjure_export/new");
+        const core::result<export_move> next = again.value().plan_move(earlier_entries());
+        CONJURE_REQUIRE_OK(next);
+        std::vector<std::string> warnings = {};
+        CONJURE_REQUIRE_OK(again.value().move_into_place(next.value(), warnings));
+        CHECK(warnings.empty());
+        CHECK(contents_of(out) == finished_contents());
     }
 
     TEST_CASE("export_folder - nothing moves before the state says what will") {

@@ -2860,6 +2860,8 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     auto createdFolders = missing_folders(parent);
     std::filesystem::create_directories(core::native_path(parent), fsError);
     if (fsError) {
+        // The folders around the one that cannot be made may be there by now.
+        remove_created_folders(createdFolders);
         return export_error(
           "prepare",
           std::format("creating '{}': {}", output.generic_string(), core::system_error_message(fsError))

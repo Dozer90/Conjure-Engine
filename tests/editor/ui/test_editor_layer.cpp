@@ -64,6 +64,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -493,6 +494,7 @@ TEST_SUITE("editor/ui/editor_layer") {
         start_windowed(application, editor_test::scratch_editor_options(userConfig.path()));
         bool other = false;
         bool revoked = false;       // else the file changes
+        bool grouped = false;       // or neither, and a group of changes is still open
         SUBCASE("the file changed, on the start screen") {}
         SUBCASE("the project is no longer trusted, on the start screen") {
             revoked = true;
@@ -504,6 +506,13 @@ TEST_SUITE("editor/ui/editor_layer") {
             other = true;
             revoked = true;
         }
+        SUBCASE("a group of changes began, on the start screen") {
+            grouped = true;
+        }
+        SUBCASE("a group of changes began, with another project open") {
+            other = true;
+            grouped = true;
+        }
         if (other) {
             create_and_open(application, parent.path(), "Stays");
         }
@@ -512,6 +521,8 @@ TEST_SUITE("editor/ui/editor_layer") {
         REQUIRE_FALSE(kit::any_modal_open());
         if (revoked) {
             CONJURE_REQUIRE_OK(application.trust().revoke(file.parent_path()));
+        } else if (grouped) {
+            CONJURE_REQUIRE_OK(application.context().undo().begin_transaction("Group", 0));
         } else {
             editor_test::write_file_with_folders(file, R"({"name":"Another Name"})");
         }
@@ -523,6 +534,65 @@ TEST_SUITE("editor/ui/editor_layer") {
         // Nobody asked through the start screen, which shows only its own attempts, so a message says it there too.
         pump_frames(application, 3);
         CHECK(kit::any_modal_open());
+        application.shutdown();
+    }
+
+    TEST_CASE("regression - a project that does not start says why, also with another project open") {
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        const testing::temp_directory userConfig = {};
+        const testing::temp_directory parent = {};
+        editor_application application = {};
+        start_windowed(application, editor_test::scratch_editor_options(userConfig.path()));
+        bool other = false;
+        bool renamed = false;
+        SUBCASE("on the start screen") {}
+        SUBCASE("with another project open") {
+            other = true;
+        }
+        SUBCASE("an old project after its rename, on the start screen") {
+            renamed = true;
+        }
+        SUBCASE("an old project after its rename, with another project open") {
+            other = true;
+            renamed = true;
+        }
+        if (other) {
+            create_and_open(application, parent.path(), "Stays");
+        }
+        // The file can be read, but no engine starts with frames shorter than one of its fixed steps.
+        constexpr std::string_view SHORT_FRAMES = R"("time": {"max_frame_delta_seconds": 0.001})";
+        const auto folder = parent.path() / "Broken";
+        if (renamed) {
+            const auto file = folder / "project.json";
+            editor_test::write_file_with_folders(file, std::format(R"({{"name": "Broken", {}}})", SHORT_FRAMES));
+            request_rename(application, file);
+        } else {
+            editor_test::write_project(folder, "Broken", SHORT_FRAMES);
+            CONJURE_REQUIRE_OK(application.trust().trust(folder, false, "test"));
+            CONJURE_REQUIRE_OK(application.request_open_project(folder));
+        }
+        REQUIRE_FALSE(kit::any_modal_open());
+        pump_frames(application, 1);
+        CHECK_FALSE(application.has_pending_project_open());
+        CHECK(application.context().has_project() == other);
+        CHECK(std::filesystem::is_regular_file(folder / "Broken.cnjr") == renamed);
+        const std::string problem = application.startup_problem();
+        CHECK(problem.find("maxFrameDeltaSeconds") != std::string::npos);
+        // The file has its new name although the project is not open, and only this says so.
+        CHECK((problem.find("The file was renamed") != std::string::npos) == renamed);
+
+        // The start screen has a place of its own for it. Over the project from before a message says it, once the
+        // layer of the new engine is there and has drawn.
+        pump_frames(application, 8);
+        editor_layer &ui = CONJURE_REQUIRE_NOT_NULL(live_layer<editor_layer>(application));
+        editor_workspace &workspace = CONJURE_REQUIRE_NOT_NULL(ui.workspace());
+        CHECK(kit::any_modal_open() == other);
+        if (other) {
+            CHECK(CONJURE_REQUIRE_NOT_NULL(application.context().project()).description().name == "Stays");
+        } else {
+            CHECK(workspace.start().open_problem() == problem);
+        }
         application.shutdown();
     }
 

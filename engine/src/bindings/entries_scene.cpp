@@ -51,11 +51,15 @@ namespace {
 
     /// <summary>
     /// The path a loaded scene reports: the file path of a load_file, else the database's asset path
-    /// of its uuid, else the uuid itself (cooked projects without a path table).
+    /// of its uuid, else the uuid itself (cooked projects without a path table). "" for a scene with neither path nor
+    /// uuid: the editor recovered it and it was never saved.
     /// </summary>
     [[nodiscard]] std::string path_of(const scene::loaded_scene_info &info) {
         if (!info.path.empty()) {
             return info.path;
+        }
+        if (info.asset.is_null()) {
+            return "";
         }
         if (active_context().assetDatabase != nullptr) {
             const std::optional<std::string> assetPath = active_context().assetDatabase->asset_path_of(info.asset);

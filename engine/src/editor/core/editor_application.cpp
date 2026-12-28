@@ -851,10 +851,9 @@ namespace conjure::editor {
                 );
                 fallback.clear();
             }
-            if (rename || fallback.empty()) {
-                // Before the engine and its window layer start: the start screen reads it once.
-                mStartupProblem = failure;
-            }
+            // Before the engine and its window layer start: the start screen reads it once, and the workspace of the
+            // project from before says it in a message.
+            mStartupProblem = failure;
             started = start_engine(fallback);
             if (!started.has_value()) {
                 // Logged here, while the hold above keeps the log file: no engine holds it any more, so what the

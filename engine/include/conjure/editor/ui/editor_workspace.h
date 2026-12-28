@@ -336,6 +336,8 @@ namespace conjure::editor::ui {
             bool mUnrecordedUnasked = false;            // Don't show this again, ticked in the question that is up
             std::vector<std::string> mScriptMovePair = {};
             std::string mScriptMoveProblem = "";        // why the move in the question that is up was refused
+            std::vector<std::string> mScriptMoveNames = {};     // what mScriptMoveList holds
+            std::shared_ptr<prompt> mScriptMoveList = {};       // the question's list, kept while its names stay
 
             friend struct workspace_settings_bridge;
 
@@ -756,7 +758,7 @@ namespace conjure::editor::ui {
             /// as File > Open project (code sweep F103). With 'trust' while another question or Save scene as holds
             /// an action (a Quit, say), nothing is recorded, the question stays up and trust_prompt_error() asks for
             /// that answer first: false. Without 'trust'
-            /// ("Don't open") the question is closed, nothing is recorded and the editor stays as it is: true.
+            /// ("Cancel") the question is closed, nothing is recorded and the editor stays as it is: true.
             /// </summary>
             bool answer_trust_prompt(editor_context &context, bool trust);
 

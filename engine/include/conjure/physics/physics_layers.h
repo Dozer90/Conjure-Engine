@@ -159,7 +159,9 @@ namespace conjure::physics {
 
             /// <summary>
             /// Writes {"ignore": [[a, b], ...], "names": [...]} with sorted keys and the ignored pairs in
-            /// ascending (a, b) index order, so the text equals the canonical form of its parse.
+            /// ascending (a, b) index order, so the text equals the canonical form of its parse. A table with
+            /// retired layers also gets "retired": [...], their indices in ascending order; their names stay in
+            /// "names", so every other layer keeps its index.
             /// Fails with LAYER_CONFIG_INVALID when a layer name was never interned (it cannot be spelt).
             /// </summary>
             [[nodiscard]] core::result<void> to_json(core::json::writer &out) const;

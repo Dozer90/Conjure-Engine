@@ -51,6 +51,13 @@
 #include "engine/export_startup.h"
 #include "text/freetype/freetype_component.h"
 
+// A write that fails halfway, as on a full drive, needs the operating system's own limit on the size of a file.
+#if CONJURE_PLATFORM_LINUX
+    #include <sys/resource.h>
+
+    #include <csignal>
+#endif
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/core/image.h"
     #include "conjure/renderer/texture_asset.h"
@@ -1814,6 +1821,13 @@ TEST_SUITE("engine/export") {
           "project/module.json",
           R"({"schema": 1, "name": "native_game", "version": "1.0.0", "kind": "game", "engine": "*"})"
         ));
+        // A plugin that ships with the game: the warning is about the game module, and is there once.
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/modules/extras/module.json",
+          R"({"schema": 1, "name": "extras", "version": "1.0.0", "kind": "plugin", "engine": "*", )"
+          R"("content": ["content"]})"
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/readme.txt", "extras"));
         application app(project_desc(loaded, 0));
         CONJURE_REQUIRE_OK(app.initialise());
         usize expected = 0;
@@ -1836,7 +1850,7 @@ TEST_SUITE("engine/export") {
         const core::result<export_report> ran = export_pipeline(app.context()).run(settings);
         app.shutdown();
         CONJURE_REQUIRE_OK(ran);
-        CHECK(ran.value().modulesExported == 1);
+        CHECK(ran.value().modulesExported == 2);
         CHECK(count_warnings(ran.value(), "The game module was not built by this export") == expected);
     }
 
@@ -6637,6 +6651,36 @@ namespace {
         return names;
     }
 
+#if CONJURE_PLATFORM_LINUX
+    /// <summary>
+    /// While it lives no file of this process can grow past 'bytes': a write past them fails, after those that fit
+    /// are in the file, as it does on a full drive.
+    /// </summary>
+    class file_size_limit final {
+        private:
+            rlimit mBefore = {};
+            void (*mHandler)(int) = nullptr;
+
+        public:
+            explicit file_size_limit(rlim_t bytes) {
+                REQUIRE(getrlimit(RLIMIT_FSIZE, &mBefore) == 0);
+                rlimit lowered = mBefore;
+                lowered.rlim_cur = bytes;
+                // The signal of such a write would end the process.
+                mHandler = std::signal(SIGXFSZ, SIG_IGN);
+                REQUIRE(setrlimit(RLIMIT_FSIZE, &lowered) == 0);
+            }
+
+            ~file_size_limit() {
+                (void) setrlimit(RLIMIT_FSIZE, &mBefore);
+                (void) std::signal(SIGXFSZ, mHandler);
+            }
+
+            file_size_limit(const file_size_limit &) = delete;
+            file_size_limit &operator=(const file_size_limit &) = delete;
+    };
+#endif
+
     /// <summary>
     /// stepwise_settings with step 1 switched on: the game module of the project at 'root' is built by 'cmake'. Writes
     /// that module's manifest, which declares a binary, and the stub's mode when one is given. To be called after
@@ -7036,6 +7080,70 @@ TEST_SUITE("engine/export") {
         app.shutdown();
     }
 
+    TEST_CASE("export_pipeline - an export from the dialog names the link in the chosen folder and works without it") {
+        // The refusal said only that the folder holds links or unreadable files, and never which.
+        log_capture logs = {};
+        temp_directory directory("export_review_link");
+        project loaded = engine_test::write_project(directory.path() / "project", "Linked");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("elsewhere/other.sav", "2"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/saves/slot.sav", "1"));
+        const auto folder = directory.path() / "out";
+        const auto link = folder / "saves" / "linked";
+        const std::string failure = link_folder(directory.file("elsewhere"), link);
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        auto settings = stepwise_settings(folder);
+        const auto review = std::make_shared<export_review>();
+        settings.review = review;
+
+        const auto refused = pipeline.begin(settings);
+
+        CONJURE_CHECK_ERROR(refused, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(refused.has_value());
+        const std::string message = refused.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("out/saves/linked") != std::string::npos);
+        CHECK(file_text(directory.file("elsewhere/other.sav")) == "2");
+        CHECK(file_text(folder / "saves" / "slot.sav") == "1");
+        CHECK_FALSE(std::filesystem::exists(folder / ".conjure_export"));
+
+        // The person removes what the message names and exports again.
+        CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(link));
+        const auto exported = pipeline.run(settings);
+        app.shutdown();
+        CONJURE_REQUIRE_OK(exported);
+        CHECK(holds_cooked_project(folder));
+        CHECK(file_text(folder / "saves" / "slot.sav") == "1");
+        CHECK(file_text(directory.file("elsewhere/other.sav")) == "2");
+    }
+
+    TEST_CASE("export_pipeline - a chosen folder that cannot be made leaves none of the folders around it") {
+        // No file system takes a name of this length. On Windows the folders before it were made and stayed, empty.
+        log_capture logs = {};
+        temp_directory directory("export_unmade_folder");
+        project loaded = engine_test::write_project(directory.path() / "project", "Unmade");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const auto games = directory.path() / "games";
+        const std::string name(300, 'x');
+
+        const auto refused = pipeline.run(stepwise_settings(games / "new" / name));
+
+        CONJURE_CHECK_ERROR(refused, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.get_error().message().find("games/new/" + name) != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(games));
+        const auto exported = pipeline.run(stepwise_settings(games / "new" / "short"));
+        app.shutdown();
+        CONJURE_REQUIRE_OK(exported);
+        CHECK(holds_cooked_project(games / "new" / "short"));
+    }
+
     TEST_CASE("export_pipeline - cancellation leaves a substituted work folder alone") {
         log_capture logs = {};
         temp_directory directory("export_work_identity");
@@ -7112,6 +7220,15 @@ TEST_SUITE("engine/export") {
             std::error_code error = {};
             REQUIRE(std::filesystem::remove(folder / "saves" / "slot.sav", error));
             named = "out/saves/slot.sav";
+        }
+        SUBCASE("the folder is a link now") {
+            // To another drive, for example, after the first one was full.
+            std::error_code error = {};
+            std::filesystem::rename(folder, directory.path() / "moved", error);
+            REQUIRE_FALSE(error);
+            const auto failure = link_folder(directory.file("moved"), folder);
+            REQUIRE_MESSAGE(failure.empty(), failure);
+            named = "/out'";
         }
         const auto verified = files.verify(folder, true);
         CONJURE_CHECK_ERROR(verified, core::error_code::IO_FAILURE);
@@ -7260,10 +7377,17 @@ TEST_SUITE("engine/export") {
             CHECK(file_text(outputDir / "cooked" / "content.cpak") == "earlier");
             CHECK(std::filesystem::is_regular_file(outputDir / "modules" / "old" / "module.json"));
         }
-        SUBCASE("a cancelled export leaves it") {
+        SUBCASE("a cancelled export leaves it, and the next one replaces it") {
             run.cancel();
             CHECK(stepwise_listing(outputDir) == before);
             CHECK(file_text(outputDir / "cooked" / "content.cpak") == "earlier");
+            // At once, while the window still holds the cancelled one.
+            CONJURE_CHECK_OK(pipeline.run(stepwise_settings(outputDir)));
+            CHECK(holds_cooked_project(outputDir));
+            CHECK(file_text(outputDir / "cooked" / "content.cpak") != "earlier");
+            CHECK_FALSE(std::filesystem::exists(outputDir / "modules"));
+            CHECK(file_text(outputDir / "saves" / "slot1.sav") == "save");
+            CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
         }
         SUBCASE("a second export into the folder is refused meanwhile") {
             CONJURE_CHECK_ERROR(pipeline.run(stepwise_settings(outputDir)), engine_error::EXPORT_FAILED);
@@ -7283,6 +7407,58 @@ TEST_SUITE("engine/export") {
         }
         begun.value().reset();
         app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - an export after one that was killed during its move finds the earlier game again") {
+        // The editor or the PC went down once the earlier game was put aside: its project.json is not in the folder.
+        // Taken for a free one, the folder would get the new game unasked, and the earlier one would be deleted.
+        log_capture logs = {};
+        temp_directory directory("engine_export_killed_move");
+        project loaded = engine_test::write_project(directory.path() / "project", "killed_move");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const std::filesystem::path pack = outputDir / "cooked" / "content.cpak";
+        const std::string earlierProject = R"({"cooked": true, "name": "earlier"})";
+        CONJURE_REQUIRE_OK(directory.write_text("out/saves/slot1.sav", "save"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/project.json", earlierProject));
+        CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/cooked/content.cpak", "earlier"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/new/project.json", R"({"cooked": true})"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/new/cooked/content.cpak", "new"));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "out/.conjure_export/state.json",
+          R"({"schema": 1, "phase": "moving", "aside": ["cooked", "project.json"], "emptied": [],
+            "folders": ["cooked"], "files": [{"path": "cooked/content.cpak", "size": 3, "write_time": 1},
+            {"path": "project.json", "size": 16, "write_time": 1}]})"
+        ));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = stepwise_settings(outputDir);
+        usize expected = 0;
+        SUBCASE("told to replace it, the export says what it found") {
+            expected = 1;
+        }
+        SUBCASE("not told to, it only puts the earlier game back") {
+            settings.replaceEarlierExport = false;
+            CONJURE_CHECK_ERROR(pipeline.run(settings), core::error_code::ALREADY_EXISTS);
+            CHECK(file_text(outputDir / "project.json") == earlierProject);
+            CHECK(file_text(pack) == "earlier");
+            CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
+            settings.replaceEarlierExport = true;
+        }
+
+        const core::result<export_report> ran = pipeline.run(settings);
+
+        app.shutdown();
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(count_warnings(ran.value(), "the earlier export was put back") == expected);
+        CHECK(holds_cooked_project(outputDir));
+        CHECK(file_text(outputDir / "project.json") != earlierProject);
+        CHECK(std::filesystem::is_regular_file(pack));
+        CHECK(file_text(pack) != "earlier");
+        CHECK(file_text(pack) != "new");
+        CHECK(file_text(outputDir / "saves" / "slot1.sav") == "save");
+        CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
     }
 
     TEST_CASE("export_pipeline - a game that appears in the folder while the export runs is not replaced unasked") {
@@ -7386,6 +7562,62 @@ TEST_SUITE("engine/export") {
         app.shutdown();
     }
 
+#endif
+
+#if CONJURE_PLATFORM_LINUX
+    TEST_CASE("export_pipeline - a file that is only written in part ends the export and names it") {
+        // A drive that fills up while the game is copied. The limit stands in for it: the library's first bytes are
+        // written and the rest is refused.
+        log_capture logs = {};
+        temp_directory directory("engine_export_partial_copy");
+        project loaded = engine_test::write_project(directory.path() / "project", "partial_copy");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        constexpr u64 LIMIT = u64{8} << 20;
+        const std::string libraryName = core::dynamic_library::decorate_name("conjure_shared");
+        std::error_code error = {};
+        std::filesystem::resize_file(directory.path() / "dist" / libraryName, LIMIT * 2, error);
+        REQUIRE_FALSE(error);
+        const std::filesystem::path outputDir = directory.path() / "out";
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "earlier"));
+        const std::vector<std::string> before = stepwise_listing(outputDir);
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const export_settings settings = stepwise_settings(outputDir, directory.path() / "dist");
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        while (run.current_step() != "copy_runtime") {
+            run.advance(export_wait::BLOCK);
+            REQUIRE_FALSE(run.finished());
+        }
+        {
+            const file_size_limit full(LIMIT);
+            run.advance(export_wait::BLOCK);
+        }
+
+        REQUIRE(run.finished());
+        const core::result<export_report> result = run.take_result();
+        CONJURE_CHECK_ERROR(result, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(result.has_value());
+        const std::string message = result.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("copy_runtime") != std::string::npos);
+        CHECK(message.find(libraryName) != std::string::npos);
+        CHECK(stepwise_listing(outputDir) == before);
+        CHECK(file_text(outputDir / "cooked" / "content.cpak") == "earlier");
+        begun.value().reset();
+
+        // With room again the next one replaces the earlier game.
+        const core::result<export_report> again = pipeline.run(settings);
+        app.shutdown();
+        CONJURE_REQUIRE_OK(again);
+        CHECK(holds_cooked_project(outputDir));
+        CHECK(file_text(outputDir / "cooked" / "content.cpak") != "earlier");
+        CHECK(std::filesystem::file_size(outputDir / libraryName, error) == LIMIT * 2);
+    }
 #endif
 
 #if CONJURE_PLATFORM_WINDOWS

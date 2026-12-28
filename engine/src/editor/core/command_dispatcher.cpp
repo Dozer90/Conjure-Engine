@@ -428,6 +428,9 @@ namespace conjure::editor {
     }
 
     scene_note command_dispatcher::note_scene() {
+        if (mContext->selection().scene_selected()) {
+            return scene_note{mSceneSelection, mContext->scene_dirty()};
+        }
         if (!mSelectionChanged.is_active()) {
             mSelectionChanged = mContext->selection().on_changed().subscribe([this]() {
                 mNotedSelection.reset();
@@ -1437,7 +1440,11 @@ namespace conjure::editor {
                 mContext->set_scene_dirty(wasDirty);
             }
             if (before.has_value()) {
-                mContext->selection().set(*before->selection);
+                if (before->selection == mSceneSelection) {
+                    mContext->selection().select_scene();
+                } else {
+                    mContext->selection().set(*before->selection);
+                }
                 if (mContext->has_scene()) {
                     mContext->selection().rebuild(mContext->scene());
                 }

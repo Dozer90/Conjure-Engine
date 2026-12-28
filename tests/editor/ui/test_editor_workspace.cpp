@@ -2345,10 +2345,17 @@ TEST_SUITE("editor/ui/editor_workspace") {
     TEST_CASE("regression - an own layout says whether a panel is open whose module is loaded later") {
         const testing::temp_directory shared = {};
         layout_node view = {.tabs = {{"viewport", true}}, .front = "viewport"};
+        layout_snapshot data = {};
         bool open = false;
         SUBCASE("open") {
             open = true;
             view.tabs.push_back({std::string(PLUGIN_PANEL), true});
+        }
+        SUBCASE("open in a window of its own") {
+            open = true;
+            data.floating.push_back({
+              .x = 0.2f, .y = 0.2f, .w = 0.3f, .h = 0.3f, .tree = {.tabs = {{std::string(PLUGIN_PANEL), true}}}
+            });
         }
         SUBCASE("closed") {
             view.tabs.push_back({std::string(PLUGIN_PANEL), false});
@@ -2358,7 +2365,6 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
         own_layouts library = {};
         CONJURE_REQUIRE_OK(library.load(shared.path()));
-        layout_snapshot data = {};
         data.dock.children = {view, {.tabs = {{"console", true}}, .front = "console"}};
         CONJURE_REQUIRE_OK(library.save("Coding", data));
 
@@ -8786,6 +8792,48 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
     }
 
+    TEST_CASE("editor_workspace - every script of a large old project can be read in the question that moves them") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path root = editor.project_directory();
+        constexpr usize SCRIPTS = 510;
+        for (usize index = 0; index < SCRIPTS; ++index) {
+            const auto text = std::format("class Mover{:03} {{ }}", index);
+            editor_test::write_file_with_folders(root / std::format("scripts/Mover{:03}.cs", index), text);
+        }
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor.context().set_script_move_prompt_enabled(true);
+        editor.context().look_for_old_scripts();
+        for (int frame = 0; frame < 3; ++frame) {
+            REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+        }
+        REQUIRE(label_contains("Mover000.cs"));
+        REQUIRE_FALSE(label_contains("Mover509.cs"));
+        scope.set_mouse(CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find("content")).bounds.centre(), false);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -static_cast<f32>(SCRIPTS));
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK_FALSE(label_contains("Mover000.cs"));
+        CHECK(label_contains("Mover509.cs"));
+
+        // A refused move names the two files that are in each other's way in place of all of them.
+        editor.log().allow_errors();
+        editor_test::write_file_with_folders(root / "assets/scripts/Mover003.cs", "// another");
+        click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
+        REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+        CHECK(label_contains("Mover003.cs"));
+        CHECK_FALSE(label_contains("Mover509.cs"));
+        click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "cancel");
+        CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+        CHECK(std::filesystem::exists(root / "scripts/Mover509.cs"));
+    }
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("editor_workspace - Script errors waits behind the question about old scripts [scripting]") {
         editor_test::headless_editor editor = {};
@@ -11720,6 +11768,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(context.scene_path() == menu);
             CHECK_FALSE(context.scene_dirty());
             CHECK(holds("Mine"));
+            // The next start finds no copy to offer either.
+            (void) scene_autosave::detach(context);
+            scene_autosave::begin(context);
         }
         CHECK(scene_autosave::get(context)->offer() == nullptr);
         CHECK_FALSE(popup_open(editor, workspace, scope, "scene-recovery"));

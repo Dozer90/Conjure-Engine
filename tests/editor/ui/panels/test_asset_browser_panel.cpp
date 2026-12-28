@@ -29,6 +29,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/editor/background_imports.h"
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/kit/icons.h"
@@ -669,6 +670,93 @@ namespace {
         (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
         (void) editor.ok("scene.save");
     }
+
+    /// <summary>
+    /// A project whose open scene uses some of its files, and the panel that asks before it deletes those.
+    /// </summary>
+    struct used_files {
+        editor_test::headless_editor editor = {};
+        std::filesystem::path root = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope{math::vec2(1280.0f, 800.0f)};
+        editor_test::ui_kit uiKit;
+
+        std::string add_picture(const std::string &name) {
+            (void) editor_test::write_tiny_png(root / name);
+            const auto imported = editor.ok("asset.import", core::json::object({{"source", name}}));
+            return std::string(imported.root()["uuid"].as_string());
+        }
+
+        std::string add_material(const std::string &name, const std::string &picture) {
+            const auto text = "{\"textures\":{\"baseColour\":\"" + picture + "\"}}";
+            editor_test::write_file_with_folders(root / name, text);
+            const auto imported = editor.ok("asset.import", core::json::object({{"source", name}}));
+            return std::string(imported.root()["uuid"].as_string());
+        }
+
+        /// <summary>
+        /// Makes an entity that uses the asset. Any asset counts, also where a texture belongs.
+        /// </summary>
+        std::string use(const std::string &asset) {
+            const auto sprite = core::json::object({{"texture", asset}});
+            const auto made = editor.ok("entity.create", core::json::object({
+              {"name", "User"}, {"components", core::json::object({{"conjure.renderer.sprite", sprite}})}
+            }));
+            return std::string(made.root()["guid"].as_string());
+        }
+
+        void stop_using(const std::string &entity) {
+            (void) editor.ok("component.remove", core::json::object({{"entity", entity}, {"type", "sprite"}}));
+        }
+
+        [[nodiscard]] std::string used_by(const std::string &entity) {
+            const auto field = core::json::object({{"entity", entity}, {"path", "sprite.texture"}});
+            return std::string(editor.ok("component.get", field).root()["value"].as_string());
+        }
+
+        void delete_file(const std::string &asset, std::string_view path) {
+            frames(scope, panel, editor, 2);
+            panel.request_delete(editor.context(), asset, path);
+            frames(scope, panel, editor, 3);
+        }
+
+        void delete_folder(std::string_view name) {
+            frames(scope, panel, editor, 3);
+            const auto row = listed_row(name);
+            REQUIRE(row.has_value());
+            click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+            frames(scope, panel, editor, 3);
+        }
+
+        /// <summary>
+        /// What each row of the question says about its file, from top to bottom.
+        /// </summary>
+        [[nodiscard]] static std::vector<std::string> choices() {
+            std::vector<std::string> found = {};
+            for (const auto &item : record().items()) {
+                if (record().key_of(item) == "resolution") {
+                    found.emplace_back(record().text_of(item));
+                }
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// Presses the widget with this key: the one in row 'index' where every row has one.
+        /// </summary>
+        void press(std::string_view key, usize index = 0) {
+            std::vector<ImGuiID> found = {};
+            for (const auto &item : record().items()) {
+                if (record().key_of(item) == key) {
+                    found.push_back(item.id);
+                }
+            }
+            CAPTURE(key);
+            REQUIRE(index < found.size());
+            ImGui::ActivateItemByID(found[index]);
+            frames(scope, panel, editor, 3);
+        }
+    };
 }
 
 TEST_SUITE("editor/ui/panels/asset_browser_panel") {
@@ -3813,12 +3901,13 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const auto imported = editor.ok("asset.import", core::json::object({{"source", "sky.png"}}));
         const auto asset = imported.root()["uuid"].as_string();
         const auto use = [&](std::string_view name) {
+            const auto entity = editor.create_entity(name);
             (void) editor.ok("component.add", core::json::object({
-              {"entity", editor.create_entity(name)}, {"type", "sprite"},
-              {"value", core::json::object({{"texture", asset}})}
+              {"entity", entity}, {"type", "sprite"}, {"value", core::json::object({{"texture", asset}})}
             }));
+            return entity;
         };
-        use("First");
+        const auto first = use("First");
         asset_browser_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
@@ -3832,18 +3921,203 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         press("resolution");
         press("clear_file");
         // A client uses the file once more, which the choice made knows nothing of.
-        use("Second");
+        const auto second = use("Second");
         const auto steps = editor.context().undo().cursor();
         press("confirm");
         CHECK(std::filesystem::exists(file));
         CHECK(editor.context().undo().cursor() == steps);
         CHECK(record().find("resolution") != nullptr);
-        // It takes no other press before something is chosen again, and Cancel closes it.
-        press("confirm");
-        CHECK(record().find("resolution") != nullptr);
-        press("cancel");
+        SUBCASE("Cancel leaves everything as it is") {
+            press("cancel");
+            CHECK(std::filesystem::exists(file));
+        }
+        SUBCASE("the choice still fits, and the next press deletes the file") {
+            const auto texture_of = [&](const std::string &entity) {
+                const auto field = core::json::object({{"entity", entity}, {"path", "sprite.texture"}});
+                return std::string(editor.ok("component.get", field).root()["value"].as_string());
+            };
+            press("confirm");
+            CHECK_FALSE(std::filesystem::exists(file));
+            CHECK(editor.context().undo().cursor() == steps + 1);
+            CHECK(texture_of(first).empty());
+            CHECK(texture_of(second).empty());
+            (void) editor.ok("history.undo");
+            CHECK(std::filesystem::exists(file));
+            CHECK(texture_of(first) == asset);
+            CHECK(texture_of(second) == asset);
+        }
         CHECK(record().find("resolution") == nullptr);
-        CHECK(std::filesystem::exists(file));
+    }
+
+    TEST_CASE("regression - a refused folder deletion asks again only about the file that something else uses since") {
+        used_files test;
+        const auto one = test.add_picture("box/one.png");
+        const auto two = test.add_picture("box/two.png");
+        (void) test.use(one);
+        const auto entity = test.use(two);
+        test.delete_folder("box");
+        for (const usize row : {usize{0}, usize{1}}) {
+            test.press("resolution", row);
+            test.press("clear_file");
+        }
+        const auto chosen = test.choices();
+        REQUIRE(chosen.size() == 2);
+        // Clearing the second picture would change a file now that the question has not named.
+        (void) test.add_material("wall.cmat", two);
+        test.press("confirm");
+        REQUIRE(test.choices().size() == 2);
+        CHECK(test.choices()[0] == chosen[0]);
+        CHECK(test.choices()[1] != chosen[1]);
+        test.press("confirm");
+        CHECK(std::filesystem::exists(test.root / "box/one.png"));
+        CHECK(std::filesystem::exists(test.root / "box/two.png"));
+
+        test.press("resolution", 1);
+        test.press("clear_file");
+        test.press("confirm");
+        CHECK(test.choices().empty());
+        CHECK_FALSE(std::filesystem::exists(test.root / "box"));
+        CHECK(test.used_by(entity).empty());
+        CHECK(editor_test::read_text_file(test.root / "wall.cmat").find(two) == std::string::npos);
+        (void) test.editor.ok("history.undo");
+        CHECK(std::filesystem::exists(test.root / "box/two.png"));
+        CHECK(test.used_by(entity) == two);
+        CHECK(editor_test::read_text_file(test.root / "wall.cmat").find(two) != std::string::npos);
+    }
+
+    TEST_CASE("regression - a refused folder deletion shows a file that came since and keeps the choices") {
+        used_files test;
+        const auto picture = test.add_picture("box/sky.png");
+        (void) test.use(test.add_material("box/paint.cmat", picture));
+        test.delete_folder("box");
+        // The scene uses the material alone. Once that stays, the picture it uses itself needs a choice as well.
+        test.press("resolution");
+        test.press("keep_file");
+        REQUIRE(test.choices().size() == 2);
+        test.press("resolution", 1);
+        test.press("clear_file");
+        const auto chosen = test.choices();
+        REQUIRE_FALSE(label_holds("late.txt"));
+        editor_test::write_file_with_folders(test.root / "box/late.txt", "late");
+        test.press("confirm");
+        CHECK(std::filesystem::exists(test.root / "box/late.txt"));
+        CHECK(label_holds("late.txt"));
+        CHECK(test.choices() == chosen);
+
+        test.press("confirm");
+        CHECK(test.choices().empty());
+        CHECK(std::filesystem::exists(test.root / "box/paint.cmat"));
+        CHECK_FALSE(std::filesystem::exists(test.root / "box/sky.png"));
+        CHECK_FALSE(std::filesystem::exists(test.root / "box/late.txt"));
+    }
+
+    TEST_CASE("regression - after a refused deletion the question deletes a file that nothing uses any more") {
+        used_files test;
+        const auto picture = test.add_picture("sky.png");
+        const auto entity = test.use(picture);
+        test.delete_file(picture, "assets://sky.png");
+        test.press("resolution");
+        test.press("clear_file");
+        test.stop_using(entity);
+        test.press("confirm");
+        CHECK(std::filesystem::exists(test.root / "sky.png"));
+        CHECK(test.choices().empty());
+        test.press("confirm");
+        CHECK_FALSE(std::filesystem::exists(test.root / "sky.png"));
+        CHECK(record().find("confirm") == nullptr);
+    }
+
+    TEST_CASE("regression - the question about a missing file takes the same answer after a refusal") {
+        used_files test;
+        test.editor.context().user_settings().assetsView = assets_view::LIST;
+        const auto gone = test.add_picture("gone.png");
+        const auto grass = test.add_picture("grass.png");
+        const auto first = test.use(gone);
+        REQUIRE(std::filesystem::remove(test.root / "gone.png"));
+        test.delete_file(gone, "assets://gone.png");
+        REQUIRE(test.panel.has_pending_missing_delete());
+        // Used once more since: the first answer was for something else, and is refused.
+        const auto second = test.use(gone);
+        SUBCASE("Replace") {
+            const auto replace = [&] {
+                test.press("alternative");
+                const auto tiles = items_of(kit::widget_kind::GRID_TILE);
+                REQUIRE(tiles.size() == 1);
+                ImGui::ActivateItemByID(tiles.front().id);
+                frames(test.scope, test.panel, test.editor, 3);
+            };
+            replace();
+            REQUIRE(test.panel.has_pending_missing_delete());
+            CHECK(test.used_by(first) == gone);
+            replace();
+            CHECK(test.used_by(first) == grass);
+            CHECK(test.used_by(second) == grass);
+        }
+        SUBCASE("Remove References") {
+            test.press("confirm");
+            REQUIRE(test.panel.has_pending_missing_delete());
+            CHECK(test.used_by(first) == gone);
+            test.press("confirm");
+            CHECK(test.used_by(first).empty());
+            CHECK(test.used_by(second).empty());
+        }
+        SUBCASE("Remove References, and nothing uses the file any more") {
+            test.stop_using(first);
+            test.stop_using(second);
+            test.press("confirm");
+            REQUIRE(test.panel.has_pending_missing_delete());
+            test.press("confirm");
+        }
+        CHECK_FALSE(test.panel.has_pending_missing_delete());
+        CHECK(record().find("confirm") == nullptr);
+        const auto id = core::uuid::parse(gone);
+        REQUIRE(id.has_value());
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(test.editor.context().asset_database()).contains(*id));
+    }
+
+    TEST_CASE("asset_browser_panel - a used folder too large to undo is left to the question about undo") {
+        used_files test;
+        const auto entity = test.use(test.add_picture("box/sky.png"));
+        auto &context = test.editor.context();
+        context.undo().set_size_limit(8);
+        context.set_unrecorded_prompt_enabled(true);
+        test.delete_folder("box");
+        test.press("resolution");
+        test.press("clear_file");
+        test.press("confirm");
+        // The same request waits there for its answer, so the deletion does not ask beside it.
+        REQUIRE(context.unrecorded_prompt().has_value());
+        CHECK(test.choices().empty());
+        CHECK(record().find("confirm") == nullptr);
+        CHECK(std::filesystem::exists(test.root / "box/sky.png"));
+        const auto allowed = context.take_unrecorded_prompt();
+        REQUIRE(allowed.has_value());
+        const auto answer = context.dispatcher().dispatch(*allowed);
+        REQUIRE(answer.has_value());
+        CHECK(answer->ok);
+        CHECK_FALSE(std::filesystem::exists(test.root / "box"));
+        CHECK(test.used_by(entity).empty());
+    }
+
+    TEST_CASE("asset_browser_panel - no replacement is offered for a prefab that has instances") {
+        constexpr std::string_view CELL = "assets://prefabs/cell.prefab.json";
+        used_files test;
+        make_prefab(test.editor);
+        const auto prefab = uuid_of(test.editor, CELL);
+        SUBCASE("whose file is there") {
+            test.delete_file(prefab, CELL);
+            test.press("resolution");
+            CHECK(record().find("clear_file") != nullptr);
+            CHECK(record().find("replace_file") == nullptr);
+        }
+        SUBCASE("whose file is gone") {
+            REQUIRE(std::filesystem::remove(test.root / "prefabs/cell.prefab.json"));
+            test.delete_file(prefab, CELL);
+            REQUIRE(test.panel.has_pending_missing_delete());
+            const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find("confirm"));
+            CHECK_FALSE(button.has(kit::item_state_flags::DISABLED));
+            CHECK(record().find("alternative") == nullptr);
+        }
     }
 
     TEST_CASE("asset_browser_panel - a choice in the reference table does not read the project again") {
