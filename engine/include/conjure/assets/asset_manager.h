@@ -11,10 +11,12 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -248,6 +250,11 @@ namespace conjure::assets {
             [[nodiscard]] std::optional<asset_type_id> type_of(const asset_id &id) const;
 
             /// <summary>
+            /// Ask the current sources only. A cancelled slot may remember a type for a deleted file.
+            /// </summary>
+            [[nodiscard]] std::optional<asset_type_id> source_type_of(const asset_id &id) const;
+
+            /// <summary>
             /// An owning handle on the slot; binds, never loads. Unbound for the null uuid.
             /// </summary>
             [[nodiscard]] asset_handle make_handle(const asset_id &id);
@@ -279,6 +286,32 @@ namespace conjure::assets {
             /// removes it. What it captures must outlive it.
             /// </summary>
             void set_cache_repair_hook(cache_repair_hook hook);
+
+            /// <summary>
+            /// Supplies a field name for a failed load's existing log entry, empty when no field owns the request.
+            /// Main thread. The hook may not call the manager. An empty hook or shutdown removes it.
+            /// </summary>
+            void set_load_context(std::function<std::string(const asset_id &)> context);
+
+            /// <summary>
+            /// Start queued reads up to the worker limit, without draining, publishing or sending events.
+            /// Main thread. Lets a batch of startup requests run in parallel before a bounded wait.
+            /// </summary>
+            void dispatch_queued();
+
+            /// <summary>
+            /// A deadline shared across a batch of related requests, using this manager's blockingTimeoutSeconds.
+            /// </summary>
+            [[nodiscard]] std::chrono::steady_clock::time_point blocking_deadline() const noexcept;
+
+            /// <summary>
+            /// Finishes a request of this manager before the deadline, subject to load_blocking's inline work rule.
+            /// A timeout leaves it on the async pipeline. Main thread, for work needed before a scene starts.
+            /// </summary>
+            [[nodiscard]] core::result<void> finish_load_before(
+              const asset_handle &request,
+              std::chrono::steady_clock::time_point deadline
+            );
 
             /// <summary>
             /// Refreshes an UNLOADED slot's type from its source, queues it and returns a handle.
@@ -331,6 +364,12 @@ namespace conjure::assets {
             /// FAILED), for an unknown or null uuid and after shutdown().
             /// </summary>
             bool cancel_load(const asset_id &id);
+
+            /// <summary>
+            /// Main thread. Applies cancel_load to outstanding first loads before detaching module loaders.
+            /// Returns true if any were cancelled. Call flush to drain any job still using a loader.
+            /// </summary>
+            [[nodiscard]] bool cancel_unused_loads();
 
             /// <summary>
             /// Reads the type from the source record in every state. A change withdraws the old payload

@@ -3,6 +3,7 @@
 #include "conjure/testing/assert_capture.h"
 #include "scripting_test_support.h"
 
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/hash.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/scripting_error.h"
@@ -18,6 +19,18 @@ using namespace conjure::testing;
 using namespace scripting_test;
 
 TEST_SUITE("scripting/script_class_registry") {
+
+    TEST_CASE("script_class_registry - sorting caches the asset type of list fields") {
+        auto info = make_class("Game.Loadout", {});
+        auto field = make_field("Clips", script_field_kind::LIST, "[]", script_field_kind::ASSET);
+        field.meta = core::json::object({{"assetType", "conjure.audio.clip"}});
+        info.fields.push_back(std::move(field));
+        info.sort_fields();
+        CHECK(info.fields.front().assetType == assets::make_asset_type_id("conjure.audio.clip"));
+        info.fields.front().meta = {};
+        info.sort_fields();
+        CHECK(info.fields.front().assetType == assets::asset_type_id::INVALID);
+    }
 
     TEST_CASE("script_class_registry - register and lookup by hash and name") {
         script_class_registry registry = {};

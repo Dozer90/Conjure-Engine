@@ -193,6 +193,7 @@ namespace conjure::editor::kit {
                                                 // text an edit starts from or parses
         bool rounded = false;                   // a float at rest shows to at most three decimals, and fewer where it
                                                 // is narrow (rounded_number); an edit starts from its whole text
+        i32 dragDecimals = -1;                  // optional minimum drag precision, independent of the text edit
     };
 
     /// <summary>

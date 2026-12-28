@@ -137,6 +137,7 @@ namespace conjure::scene {
             layer_table mLayers = {};
             std::vector<loaded_record> mRecords = {};      // slots reused with a fresh generation
             std::vector<u32> mLoadOrder = {};              // record slots in load order
+            bool mUnloadingAll = false;
             std::vector<pending_load> mPending = {};
             std::vector<scene_id> mPendingUnloads = {};
             u32 mNextGeneration = 2;                       // 1 is SCENE_ID_AUTHORED
@@ -242,6 +243,14 @@ namespace conjure::scene {
             /// with the rest, so no scene is loaded afterwards.
             /// </summary>
             void unload_all();
+
+            /// <summary>
+            /// True during unload_all, including the unloads before a replacement. A listener can keep
+            /// shared assets across the change even when spawned entities outlive the outgoing scene roots.
+            /// </summary>
+            [[nodiscard]] bool unloading_all() const noexcept {
+                return mUnloadingAll;
+        }
 
             /// <summary>
             /// Applies pending unloads, then pending loads in request order. A load still in flight stops

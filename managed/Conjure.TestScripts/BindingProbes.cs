@@ -1113,6 +1113,58 @@ public sealed class BindingEnginePhaseProbe : ScriptBehaviour
 }
 
 /// <summary>
+/// A script changes a scalar or mutates the container it created before OnUpdate. No Load calls.
+/// </summary>
+public sealed class ScriptAssetChangeProbe : ScriptBehaviour
+{
+    public AssetRef<AudioClipAsset> Single;
+    public AssetRef<AudioClipAsset>[] Array = new AssetRef<AudioClipAsset>[1];
+    public List<AssetRef<AudioClipAsset>> Many = new() { default };
+    public int Mode;
+    public int Frames;
+    public int ReadyAtAssignment = -1;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        ++Frames;
+        if (Frames != 2 && Frames != 6)
+        {
+            return;
+        }
+        AssetRef<AudioClipAsset> clip = default;
+        if (Frames == 2)
+        {
+            clip = AssetRef<AudioClipAsset>.Find("assets://audio/tone.wav");
+            ReadyAtAssignment = clip.IsLoaded ? 1 : 0;
+        }
+        switch (Mode)
+        {
+            case 0:
+                Single = clip;
+                break;
+            case 1:
+                Array[0] = clip;
+                break;
+            case 2:
+                Many[0] = clip;
+                break;
+            case 3:
+                if (Frames == 2)
+                {
+                    AudioSourceData data = AudioSourceData.Default;
+                    data.PlayOnStart = false;
+                    data.Loop = true;
+                    Entity.AddComponent(in data);
+                    AudioSource speaker = Entity.AudioSource;
+                    speaker.Clip = clip;
+                    speaker.Play();
+                }
+                break;
+        }
+    }
+}
+
+/// <summary>
 /// Reads back a bound audio source, swaps only the clip id for a prefab's (keeping the stale slot pointer) and
 /// writes it again: the mismatched reference must land unbound.
 /// </summary>

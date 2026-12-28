@@ -90,6 +90,8 @@ set(CONJURE_ENGINE_SOURCES
     scene_gravity.h
     project_scripts.cpp
     runtime_components.h
+    script_asset_source.cpp
+    script_asset_source.h
     script_source.cpp
     scripting_request.cpp
     scripting_request.h
@@ -153,6 +155,8 @@ if(CONJURE_WITH_AUDIO AND TARGET conjure::audio)
 endif()
 if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting)
     list(APPEND CONJURE_ENGINE_SOURCES
+        subsystems/script_asset_holds.cpp
+        subsystems/script_asset_holds.h
         subsystems/scripting_subsystem.cpp
         subsystems/scripting_subsystem.h
     )

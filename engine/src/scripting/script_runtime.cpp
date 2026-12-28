@@ -30,6 +30,31 @@ using namespace conjure;
 using namespace conjure::scripting;
 
 namespace {
+    template <class Visitor>
+    void visit_stored_assets(const script_entry &script, const script_class_info &info, const Visitor &visit) {
+        using kind = script_field_kind;
+        for (const script_field_info &field : info.fields) {
+            const bool list = field.kind == kind::LIST;
+            if ((list ? field.elementKind : field.kind) != kind::ASSET) {
+                continue;
+            }
+            const auto collect = [&](const core::json::value &item) {
+                const auto id = core::uuid::parse(item.as_string());
+                if (id.has_value() && !id->is_null()) {
+                    visit(info, field, *id);
+                }
+            };
+            const auto value = field_value(field, script.fields.root()[field.name]);
+            if (list) {
+                for (const auto item : value) {
+                    collect(item);
+                }
+            } else {
+                collect(value);
+            }
+        }
+    }
+
     /// <summary>
     /// Marks what runs in its scope as the game's doing (script_runtime::runs_game_code).
     /// </summary>
@@ -427,6 +452,7 @@ void script_runtime::shutdown() {
     mClasses.clear();
     mClassCallbacks = 0;
     mPendingCreates.clear();
+    mLiveAssets.clear();
     mPendingDestroySlots.clear();
     mPendingEntityDestroys.clear();
     mActivityChanges.clear();
@@ -436,6 +462,7 @@ void script_runtime::shutdown() {
 }
 
 void script_runtime::attach_world(ecs::world *world) {
+    ++mAssetRevision;
     if (mWorld != nullptr && world != nullptr && world != mWorld) {
         // Instances are bound to the ids of the world they were created on (03_scripting.md 11): none may
         // survive a swap. The owner destroys them with OnDestroy (destroy_all / set_mode(EDIT)) first.
@@ -606,6 +633,7 @@ void script_runtime::set_mode(script_mode mode) {
     clear_fixed_input();
     mStopRequested = false;
     mFrameBlock->in_play_mode = mode == script_mode::PLAY ? 1 : 0;
+    ++mAssetRevision;
     // Nothing is recorded in EDIT mode, and PLAY creates every instance from its entity's current tags.
     mActivityChanges.clear();
     if (mode == script_mode::EDIT) {
@@ -697,6 +725,7 @@ void script_runtime::flush_pending() {
     const game_code_scope game(mGameCodeDepth);
     refresh_pending_time_scale();
     u32 iterations = 0;
+    bool firstBatch = true;
     while (!mPendingDestroySlots.empty() || !mPendingEntityDestroys.empty() || !mPendingCreates.empty()
            || !mActivityChanges.empty()) {
         if (iterations == MAX_FLUSH_ITERATIONS) {
@@ -714,7 +743,7 @@ void script_runtime::flush_pending() {
         // Destroys first: an instance disabled and destroyed in the same phase still counts as active there, so it
         // gets OnDisable and OnDestroy from destroy_instances; creates read the tags their entity has now.
         process_pending_destroys();
-        process_pending_creates();
+        process_pending_creates(firstBatch);
         process_activity_changes();
         ++iterations;
     }
@@ -1006,6 +1035,7 @@ script_entry_id script_runtime::add_entry(ecs::entity entity, script_entry entry
     }
 
     const script_entry_id id = mStore.add_entry(component->setHandle, std::move(entryValue));
+    ++mAssetRevision;
     if (id.is_valid() && mMode == script_mode::PLAY) {
         queue_create(id);
     }
@@ -1037,6 +1067,7 @@ void script_runtime::remove_script(ecs::entity entity, script_entry_id id) {
         }
     }
     mStore.remove_entry(id);
+    ++mAssetRevision;
 }
 
 core::result<void> script_runtime::set_field(script_entry_id id, u64 fieldHash, const core::json::value &value) {
@@ -1068,6 +1099,7 @@ core::result<void> script_runtime::set_field(script_entry_id id, u64 fieldHash, 
         );
     }
     entryValue->fields.set(field->name, value);
+    ++mAssetRevision;
     if (!entryValue->is_live()) {
         return core::result<void>::success();
     }
@@ -1130,6 +1162,9 @@ void script_runtime::remap_entity_fields(ecs::entity entity, const std::function
     if (set == nullptr) {
         return;
     }
+    if (!set->owner.is_null()) {
+        ++mAssetRevision;
+    }
     for (script_entry &entryValue : set->entries) {
         if (!remap_entry_entities(entryValue, remap) || !entryValue.is_live()) {
             continue;
@@ -1173,6 +1208,7 @@ script_entry_id script_runtime::entry_of_slot(i32 slot) const noexcept {
 
 void script_runtime::on_component_removed(ecs::entity entity, const script_component &component) {
     CONJURE_UNUSED(entity);
+    ++mAssetRevision;
     script_set *set = mStore.find(component.setHandle);
     if (set == nullptr) {
         return;
@@ -1189,6 +1225,7 @@ void script_runtime::on_component_removed(ecs::entity entity, const script_compo
 }
 
 void script_runtime::on_component_added(ecs::entity entity, script_component &component) {
+    ++mAssetRevision;
     deferred_reservation *reservation = nullptr;
     if (component.setHandle == INVALID_SET_HANDLE) {
         reservation = find_reservation(entity);
@@ -1496,7 +1533,11 @@ core::result<u32> script_runtime::begin_query_scope(
     std::unique_ptr<query_scope_state> state = take_scope_state(chunkCount);
     state->id = mNextScopeId++;
     for (const u32 typeId : typeIds) {
-        state->types.push_back(ecs::component_id{static_cast<u16>(typeId)});
+        const ecs::component_id id = {static_cast<u16>(typeId)};
+        state->types.push_back(id);
+        if (desc.writes.test(id) && !mWorld->registry().info(id).assetRefFieldOffsets.empty()) {
+            state->writtenAssets.set(id);
+        }
     }
     state->lock = mWorld->lock_iteration();
     state->chunks.reserve(chunkCount);              // no-op once the state has seen this many chunks
@@ -1535,6 +1576,20 @@ void script_runtime::end_query_scope(u32 scopeId) {
         return;
     }
     query_scope_state &finished = **found;
+    // An open query has stable rows. Only remember the owners here. The final values belong
+    // to the world after all nested scopes and their deferred structural changes have ended.
+    for (const auto id : finished.types) {
+        if (finished.writtenAssets.test(id) && on_asset_write.is_bound()) {
+            for (const auto &chunk : finished.chunks) {
+                // Undo the ABI cast in begin_query_scope. The world stores entities at 4-byte alignment.
+                const auto *entities = reinterpret_cast<const ecs::entity *>(chunk.entities);
+                for (i32 row = 0; row < chunk.count; ++row) {
+                    on_asset_write(entities[row], id, true);
+                }
+            }
+        }
+    }
+    finished.writtenAssets = {};
 #if !CONJURE_DISTRIBUTION
     // Poison the view array: a conjure_chunk_view pointer that escaped the scope reads 0xDD until a later
     // begin_query_scope reuses this state (the reuse is the point of the free list, so the state is kept).
@@ -1585,6 +1640,12 @@ bool script_runtime::is_deferred_instance(ecs::entity entity) const noexcept {
     return found != mDeferredReserved.end() && !found->second.heldKnown;
 }
 
+void script_runtime::note_component_write(ecs::entity owner, ecs::component_id id) {
+    if (on_asset_write.is_bound() && !mWorld->registry().info(id).assetRefFieldOffsets.empty()) {
+        on_asset_write(owner, id, false);
+    }
+}
+
 bool script_runtime::record_reserved_add(ecs::entity entity, ecs::component_id id, std::span<const std::byte> payload) {
     deferred_reservation *reservation = find_reservation(entity);
     if (reservation == nullptr || !mWorld->registry().is_registered(id)) {
@@ -1592,11 +1653,13 @@ bool script_runtime::record_reserved_add(ecs::entity entity, ecs::component_id i
     }
     deferred_commands().add_raw(entity, id, payload);
     reservation->held.set(id);
+    note_component_write(entity, id);
     return true;
 }
 
 void script_runtime::record_locked_add(ecs::entity entity, ecs::component_id id, std::span<const std::byte> payload) {
     deferred_commands().add_raw(entity, id, payload);
+    note_component_write(entity, id);
     if (mWorld->registry().info(id).is_switchable() && !mWorld->has_raw(entity, id)) {
         mLockedAdds[entity].set(id);
     }
@@ -1633,6 +1696,7 @@ bool script_runtime::record_reserved_set(ecs::entity entity, ecs::component_id i
     // command_buffer::set_raw records nothing for a tag (there is no value to replace); the call still succeeds,
     // as a set of a held tag does on a live entity.
     deferred_commands().set_raw(entity, id, payload);
+    note_component_write(entity, id);
     return true;
 }
 
@@ -1739,6 +1803,85 @@ void script_runtime::free_set_from_destruct(u32 handle) {
         return pending.id.setHandle == handle;
     });
     mStore.free_set(handle);
+}
+
+bool script_runtime::update_asset_fields(
+  i32 slot, std::span<const u64> fields, std::span<const conjure_uuid> ids
+) {
+    const script_entry *script = mStore.find_entry(entry_of_slot(slot));
+    if (script == nullptr || !script->is_live() || script->managedSlot != slot || fields.size() != ids.size()) {
+        return false;
+    }
+    const auto *info = mClasses.find(script->classHash);
+    if (info == nullptr) {
+        return false;
+    }
+    using kind = script_field_kind;
+    for (const u64 hash : fields) {
+        const auto *field = info->find_field(hash);
+        if (field == nullptr || (field->kind == kind::LIST ? field->elementKind : field->kind) != kind::ASSET) {
+            return false;
+        }
+    }
+    auto [found, first] = mLiveAssets.try_emplace(slot);
+    auto &live = found->second;
+    live.reserve(ids.size());
+    if (first) {
+        // The creation pass already requested these. Retain the live snapshot even on a match:
+        // subsequent writes to the saved fields must not replace the instance's current values.
+        visit_stored_assets(*script, *info, [&](const auto &, const auto &field, core::uuid id) {
+            live.push_back({field.hash, id});
+        });
+    }
+    bool same = live.size() == ids.size();
+    for (usize i = 0; same && i < ids.size(); ++i) {
+        same = live[i].hash == fields[i] && live[i].id == core::uuid(ids[i].high, ids[i].low);
+    }
+    if (same) {
+        return true;
+    }
+    live.clear();
+    for (usize i = 0; i < ids.size(); ++i) {
+        live.push_back({fields[i], core::uuid(ids[i].high, ids[i].low)});
+    }
+    ++mAssetRevision;
+    return true;
+}
+
+void script_runtime::visit_asset_fields(
+  u32 handle,
+  const std::function<void(const script_class_info &, const script_field_info &, core::uuid)> &visit,
+  bool creatingOnly
+) const {
+    std::shared_ptr<const script_set> parsed = {};
+    if (detail::is_parsed_set(handle)) {
+        parsed = detail::find_parsed_set(handle);
+    }
+    const script_set *set = parsed != nullptr ? parsed.get() : mStore.find(handle);
+    if (set == nullptr) {
+        return;
+    }
+    for (const script_entry &script : set->entries) {
+        if (creatingOnly && script.is_live()) {
+            continue;
+        }
+        const script_class_info *info = mClasses.find(script.classHash);
+        if (info == nullptr) {
+            continue;
+        }
+        if (script.is_live() && !set->owner.is_null()) {
+            const auto live = mLiveAssets.find(script.managedSlot);
+            if (live != mLiveAssets.end()) {
+                for (const auto &value : live->second) {
+                    if (const auto *field = info->find_field(value.hash); field != nullptr) {
+                        visit(*info, *field, value.id);
+                    }
+                }
+                continue;    // even an empty set overrides the saved defaults
+            }
+        }
+        visit_stored_assets(script, *info, visit);
+    }
 }
 
 void script_runtime::write_set_json(u32 handle, core::json::writer &out) {
@@ -1872,6 +2015,11 @@ core::result<void> script_runtime::reload_internal(const std::filesystem::path &
         adopt_world_sets(true);
         flush_pending();
     }
+    // A schema swap can remove fields even when it creates no instances. Drop the old holds
+    // before reload observers can collect assets.
+    if (on_late_writes.is_bound()) {
+        on_late_writes();
+    }
 
     // 6. Observers (editor inspectors).
     CONJURE_LOG_INFO(LOG_SCRIPTING, "game assembly '{}' loaded: {} class(es)", utf8Path, mClasses.size());
@@ -1946,6 +2094,7 @@ void script_runtime::swap_to_staged_classes() {
     // whose create was still queued, or whose OnCreate threw, runs OnCreate. The fault badges belong to the
     // destroyed instances: the managed DisabledMask starts clean, so does the flag.
     mClasses.commit_staging();
+    ++mAssetRevision;
     mClassCallbacks = 0;
     for (const script_class_info &info : mClasses.classes()) {
         mClassCallbacks = static_cast<u16>(mClassCallbacks | info.callbackMask);
@@ -1994,6 +2143,7 @@ void script_runtime::queue_creates_of_set(u32 handle) {
 }
 
 void script_runtime::adopt_world_sets(bool queueCreates) {
+    ++mAssetRevision;
     if (mWorld == nullptr || !mScriptComponentId.is_valid()) {
         return;
     }
@@ -2072,7 +2222,7 @@ void script_runtime::process_pending_destroys() {
     }
 }
 
-void script_runtime::process_pending_creates() {
+void script_runtime::process_pending_creates(bool &firstBatch) {
     if (mPendingCreates.empty()) {
         return;
     }
@@ -2080,7 +2230,6 @@ void script_runtime::process_pending_creates() {
     if (!is_ready()) {
         return;
     }
-
     std::vector<script_entry_id> ids = {};
     std::vector<conjure_create_request> requests = {};
     ids.reserve(pending.size());
@@ -2138,6 +2287,10 @@ void script_runtime::process_pending_creates() {
     }
 
     if (!requests.empty()) {
+        if (before_create_instances.is_bound()) {
+            before_create_instances(ids, firstBatch);
+            firstBatch = false;
+        }
         const auto outerRequests = std::exchange(mCreatingRequests, std::span<const conjure_create_request>(requests));
         const auto outerEntries = std::exchange(mCreatingEntries, std::span<const script_entry_id>(ids));
         const i32 created = mHost->managed_api().create_instances(requests.data(), static_cast<i32>(requests.size()));
@@ -2207,6 +2360,9 @@ void script_runtime::destroy_slots(std::span<const i32> slots, bool callOnDestro
         force_close_query_scopes();
     }
     for (const i32 slot : slots) {
+        if (mLiveAssets.erase(slot) != 0) {
+            ++mAssetRevision;
+        }
         mStore.unmap_slot(slot);
     }
 }
@@ -2240,7 +2396,19 @@ void script_runtime::refresh_live_fields(script_entry &entryValue) {
         CONJURE_LOG_WARN(LOG_SCRIPTING, "fields of '{}' not decodable: {}", info->fullName, decoded.get_error());
         return;
     }
+    // Before the first asset report, the stored fields still serve as its comparison list. An
+    // Inspector read can replace them first, so record any asset change while the old values exist.
+    bool checkAssets = !mLiveAssets.contains(slot);
     for (const core::json::member member : decoded.value().root().members()) {
+        if (checkAssets) {
+            using kind = script_field_kind;
+            const auto *field = info->find_field(member.key);
+            if (field != nullptr && (field->kind == kind::LIST ? field->elementKind : field->kind) == kind::ASSET &&
+                field_value(*field, entryValue.fields.root()[member.key]) != member.item) {
+                ++mAssetRevision;
+                checkAssets = false;
+            }
+        }
         entryValue.fields.set(member.key, member.item);
     }
 }
@@ -2510,6 +2678,7 @@ void script_runtime::settle_deferred_reservations() {
             core::small_vector<script_entry, 2> entries = std::move(stagedSet->entries);
             for (script_entry &entryValue : entries) {
                 const script_entry_id id = mStore.add_entry(component->setHandle, std::move(entryValue));
+                ++mAssetRevision;
                 if (!id.is_valid()) {
                     CONJURE_LOG_WARN(
                       LOG_SCRIPTING,
@@ -3041,6 +3210,9 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
         }
     }
     set->entries = std::move(parsed);
+    if (!set->owner.is_null()) {
+        ++mAssetRevision;
+    }
     if (switchChanged && mWorld != nullptr) {
         note_activity_change(*mWorld, set->owner);
     }

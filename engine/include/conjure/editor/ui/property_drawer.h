@@ -163,6 +163,15 @@ namespace conjure::editor::ui {
     };
 
     /// <summary>
+    /// Finite limits for edits to a numeric JSON field or to each number in a list. The caller supplies the
+    /// bounds in the field's own units, rounded inwards for integers and to the nearest value for floats.
+    /// </summary>
+    struct property_number_range {
+        f64 minimum = 0.0;
+        f64 maximum = 0.0;
+    };
+
+    /// <summary>
     /// What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the
     /// marks its fields take and where it draws. The texts must outlive the draw.
     /// </summary>
@@ -192,6 +201,7 @@ namespace conjure::editor::ui {
         std::string_view form = {};                         // the form a person chose for the value (VALUE_FORM_*);
                                                             // empty: its type's first one
         const core::reflect::enum_info *choices = nullptr;  // script enums store a signed number, including flags
+        std::optional<property_number_range> range = std::nullopt;
     };
 
     /// <summary>
@@ -293,6 +303,8 @@ namespace conjure::editor::ui {
         bool disableFields = false;   // keep the value controls disabled while a row can still offer Copy
         std::string_view rotationDefault = VALUE_FORM_ANGLES;
         std::string_view colourDefault = "rgba";
+        // Before fits, constrain the clipboard copy as for a typed edit. False refuses it. Reset bypasses this.
+        std::function<bool(const property_field &, core::json::document &)> preparePaste = {};
     };
 
     /// <summary>
@@ -309,6 +321,8 @@ namespace conjure::editor::ui {
         std::string_view assetType = {};        // ASSET_REF: the registered name of the type of asset it takes; empty:
                                                 // not known
         std::optional<core::reflect::enum_info> choices = std::nullopt;
+        std::string_view help = {};
+        std::optional<property_number_range> range = std::nullopt;
     };
 
     /// <summary>

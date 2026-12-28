@@ -62,6 +62,12 @@
 #include "conjure/scene/scene_serializer.h"
 #include "text/glyph_rasteriser.h"
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+#include "conjure/core/json/document.h"
+#include "conjure/scripting/null_script_host.h"
+#include "conjure/scripting/script_runtime.h"
+#endif
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "gltf_test_builder.h"
     #include "conjure/assets/asset_cache.h"
@@ -2326,6 +2332,60 @@ TEST_SUITE("engine/application") {
         CHECK(runs == 0);
         app.shutdown();
     }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("application - a script holding a module asset releases it before shutdown detaches the module") {
+        const modules::static_module_desc moduleDesc = held_note_module_desc();
+        log_capture logs = {};
+        logs.allow_errors();
+        auto config = config_with_info_lines();
+        config.scripting.enabled = true;
+        config.scripting.required = true;
+        config.scripting.useNullHost = true;
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto note = load_held_note(app.context(), moduleDesc);
+        CONJURE_REQUIRE_OK(note);
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        REQUIRE(scripts.backend() == scripting::script_backend::NULL_HOST);
+        scripting::script_class_info info = {};
+        info.fullName = "Game.Holder";
+        info.hash = scripting::script_name_hash(info.fullName);
+        const auto fields = core::json::object({{"Note", held_note_id().to_string()}});
+        info.fields.push_back({
+            .hash = scripting::script_name_hash("Note"),
+            .name = "Note",
+            .kind = scripting::script_field_kind::ASSET,
+            .defaultValue = core::json::document::from_value(fields.root()["Note"]),
+        });
+        static_cast<scripting::null_script_host &>(scripts.host()).add_fake_class(info);
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto entity = app.context().scenes->active().create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(entity);
+        SUBCASE("loaded by a running script") {
+            REQUIRE(scripts.add_script(entity.value(), info.hash, {}).is_valid());
+            scripts.flush_pending();
+            note.value().reset();
+            (void) app.context().assets->collect();
+            REQUIRE(app.context().assets->state_of(held_note_id()) == assets::asset_state::LOADED);
+        }
+        SUBCASE("still queued by a script in the editor") {
+            scripts.set_mode(scripting::script_mode::EDIT);
+            note.value().reset();
+            (void) app.context().assets->collect();
+            REQUIRE(app.context().assets->state_of(held_note_id()) == assets::asset_state::UNLOADED);
+            REQUIRE(scripts.add_script(entity.value(), info.hash, {}).is_valid());
+            scripts.on_late_writes();
+            REQUIRE(app.context().assets->state_of(held_note_id()) == assets::asset_state::QUEUED);
+        }
+
+        const expect_assert asserts;
+        app.shutdown();
+        CHECK(asserts.count() == 0);
+        CHECK_FALSE(logs.contains(core::log_level::ERR, "is faulted"));
+        CHECK(logs.contains(core::log_level::INFO, "unloaded module 'test.f582_assets'"));
+    }
+#endif
 
     TEST_CASE("regression - code sweep F582 a dropped task that held the last handle of a module's asset lets the "
               "module unload") {

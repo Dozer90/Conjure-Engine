@@ -892,7 +892,7 @@ namespace conjure::editor::kit {
                 ValueType maximum = {};
                 const ValueType *lower = nullptr;
                 const ValueType *upper = nullptr;
-                // DragBehavior rounds a float to its format's precision: the shown decimals, or three while dragging.
+                // Drag precision can exceed the displayed digits without rounding the editable text.
                 std::array<char, 8> format = {'%', 'd', '\0'};
                 if constexpr (std::is_integral_v<ValueType>) {
                     // The limits as whole numbers of the type, as the text edit holds them.
@@ -905,7 +905,8 @@ namespace conjure::editor::kit {
                     maximum = from_f64<ValueType>(props.maximum);
                     lower = std::isfinite(props.minimum) ? &minimum : nullptr;
                     upper = std::isfinite(props.maximum) ? &maximum : nullptr;
-                    const i32 decimals = props.decimals >= 0 ? std::min(props.decimals, 15) : 3;
+                    const i32 shownDecimals = props.decimals >= 0 ? props.decimals : 3;
+                    const i32 decimals = std::min(std::max(shownDecimals, props.dragDecimals), 15);
                     format[1] = '.';
                     const std::to_chars_result written = std::to_chars(format.data() + 2, format.data() + 4, decimals);
                     written.ptr[0] = 'f';

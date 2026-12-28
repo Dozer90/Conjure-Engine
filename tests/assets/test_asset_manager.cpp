@@ -322,6 +322,27 @@ TEST_SUITE("assets/asset_manager") {
         CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<other_asset>()).content == "replacement");
     }
 
+    TEST_CASE("asset_manager - shutdown cancellation spares held and pinned loads") {
+        pipeline_fixture fixture = {};
+        asset_manager &manager = *fixture.manager;
+        manager.swap_source(source_with({
+            {test_id(1), "first"}, {test_id(2), "second"}, {test_id(3), "held"}, {test_id(4), "pinned"}
+        }));
+        (void) manager.load(test_id(1));
+        (void) manager.load(test_id(2));
+        const auto held = manager.load(test_id(3));
+        (void) manager.load(test_id(4));
+        manager.pin(test_id(4), true);
+        REQUIRE(manager.cancel_unused_loads());
+        CHECK_FALSE(manager.cancel_unused_loads());
+        manager.flush();
+        CHECK(manager.state_of(test_id(1)) == asset_state::UNLOADED);
+        CHECK(manager.state_of(test_id(2)) == asset_state::UNLOADED);
+        CHECK(held.state() == asset_state::LOADED);
+        CHECK(manager.state_of(test_id(4)) == asset_state::LOADED);
+        manager.pin(test_id(4), false);
+    }
+
     TEST_CASE("regression - A9-2 a pending type stays registered until cancellation or shutdown drains [parallel]") {
         pipeline_fixture fixture(1);
         asset_manager &manager = *fixture.manager;

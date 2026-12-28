@@ -174,6 +174,8 @@ core::result<void> scene_manager::unload(scene_id id) {
 }
 
 void scene_manager::unload_all() {
+    const bool outerUnload = mUnloadingAll;
+    mUnloadingAll = true;
     const std::vector<u32> order = mLoadOrder;
     for (usize index = order.size(); index > 0; --index) {
         const loaded_record &record = mRecords[order[index - 1]];
@@ -210,6 +212,7 @@ void scene_manager::unload_all() {
         const u32 collected = mAssets->collect();
         CONJURE_UNUSED(collected);
     }
+    mUnloadingAll = outerUnload;
 }
 
 void scene_manager::apply_pending_loads() {

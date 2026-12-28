@@ -12,6 +12,8 @@
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
 
+#include "engine/subsystems/script_asset_holds.h"
+
 #include "conjure/platform/input_state.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/script_runtime.h"
@@ -46,6 +48,7 @@ namespace conjure::engine {
             engine_services *mServices = nullptr;
             core::event_subscription mUnloadSubscription = {};
             core::event_subscription mLoadSubscription = {};
+            script_asset_holds mScriptAssets = {};
             std::vector<scripting::collision_event> mCollisions = {};
             u32 mFrameBlocksWritten = 0;
             bool mInitialised = false;
@@ -63,6 +66,7 @@ namespace conjure::engine {
               engine_context &context
             ) override;
             void begin_frame(engine_context &context) override;
+            void end_frame(engine_context &context) override;
             void shutdown(engine_context &context) override;
 
             /// <summary>

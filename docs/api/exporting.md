@@ -151,8 +151,7 @@ and, where the export knows it, the script:
 field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json' holds the id 11111111-0000-4000-8000-00000000dead, which is no asset of this project
 ```
 
-Pick another asset for the field, or clear it, and export again. When the field holds an id of your own that has nothing
-to do with assets, leave it as it is.
+Pick another asset for the field, or clear it, and export again.
 
 Some assets the export cannot see. List their paths in [Always include](project-settings.md#assets), and every export
 packs them with everything they use:

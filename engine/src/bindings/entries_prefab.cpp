@@ -26,6 +26,13 @@ using namespace conjure::bindings::detail;
 
 namespace {
 
+    void track_prefab_owner(ecs::entity root) {
+        auto *runtime = active_context().scripting;
+        if (runtime != nullptr && runtime->on_asset_write.is_bound()) {
+            runtime->on_asset_write(root, active_scene()->ids().prefabInstance, true);
+        }
+    }
+
     template <typename T>
     [[nodiscard]] std::span<const std::byte> entries_prefab_bytes_of(const T &value) noexcept {
         return std::as_bytes(std::span<const T, 1>(&value, 1));
@@ -133,6 +140,7 @@ namespace {
         scene::prefab_instance marker = {};
         marker.prefab = assets::asset_ref<scene::prefab_asset>(prefab.id, prefab.slot);
         commands.add_raw(root, active.ids().prefabInstance, entries_prefab_bytes_of(marker));
+        track_prefab_owner(root);
         outRoot = root;
         return 0;
     }
@@ -187,6 +195,7 @@ int32_t conjure::bindings::entries::prefab_instantiate(
     if (!root.has_value()) {
         return fail_entry(ID, root.get_error());
     }
+    track_prefab_owner(root.value());
     *outRoot = marshal::from_entity(root.value());
     return 0;
 }
@@ -242,6 +251,7 @@ int32_t conjure::bindings::entries::prefab_instantiate_many(
         return fail_entry(ID, created.get_error());
     }
     for (int32_t index = 0; index < count; ++index) {
+        track_prefab_owner(roots[static_cast<usize>(index)]);
         outRoots[index] = marshal::from_entity(roots[static_cast<usize>(index)]);
     }
     return count;

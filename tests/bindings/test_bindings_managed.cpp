@@ -27,6 +27,7 @@
 #include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/component_type_desc.h"
@@ -463,6 +464,50 @@ namespace {
 }
 
 TEST_SUITE("bindings/bindings_managed") {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("bindings_managed - an unparented spawn outlives its additive room and keeps its mesh [dotnet]") {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        auto &context = fixture.app().context();
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(context.assets);
+        auto &scenes = CONJURE_REQUIRE_NOT_NULL(context.scenes);
+        auto &scripts = fixture.runtime();
+        supply_mesh_replacements(manager);
+        const auto model = test_uuid(40);
+        const auto root = fixture.create("enemy");
+        auto blob = prefab_blob(scenes.active(), root, model);
+        CONJURE_REQUIRE_OK(scenes.active().destroy_now(root));
+        auto source = std::make_unique<assets::memory_asset_source>();
+        source->add(assets::make_cooked_blob(blob.header, {test_uuid(10), test_uuid(12)}, std::move(blob.payload)));
+        manager.add_source(std::move(source));
+        core::vfs::memory_file_system files = {};
+        const std::string room = R"({"format":"conjure.scene","version":1,"name":"room","settings":{},)"
+          R"("roots":["00000000-0000-4000-8000-000000000123"],"archive":{"entities":[{"components":{)"
+          R"("conjure.scene.guid":{"value":"00000000-0000-4000-8000-000000000123"}}}]}})";
+        CONJURE_REQUIRE_OK(files.write_text_file("room.scene.json", room));
+        const auto loaded = scenes.load_file(files, "room.scene.json", scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(loaded);
+        REQUIRE_FALSE(scenes.active().roots().empty());
+        const auto owner = scenes.active().roots().back().entity;
+        scene::prefab_instance marker = {};
+        marker.prefab = assets::asset_ref<scene::prefab_asset>(model);
+        CONJURE_REQUIRE_OK(context.world->add<scene::prefab_instance>(owner, marker));
+        scripts.on_asset_write(owner, scenes.active().ids().prefabInstance, true);
+        scripts.on_late_writes();
+        manager.flush();
+        const auto id = uuid_of(model);
+        uint64_t spawned = 0;
+        REQUIRE(scripts.native_api().prefab_instantiate(&id, 0, nullptr, &spawned) == 0);
+        CONJURE_REQUIRE_OK(scenes.unload(loaded.value()));
+        manager.collect();
+        CHECK_FALSE(context.world->is_alive(owner));
+        CHECK(context.world->is_alive(ecs::entity::from_u64(spawned)));
+        for (const auto &asset : {model, test_uuid(10), test_uuid(12)}) {
+            CHECK(manager.state_of(asset) == assets::asset_state::LOADED);
+        }
+    }
+#endif
+
 
     TEST_CASE("Application.Quit - headless exits before the frame limit after OnDestroy [dotnet]" *
               doctest::timeout(120)) {
@@ -669,6 +714,154 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "ChildCount") == 0);
         CHECK(fixture.field_string(probe, "SetterThrew") == "EntityNotAliveException");
         CHECK(fixture.field_string(probe, "EnabledSetterThrew") == "EntityNotAliveException");
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("bindings_managed - EndFrame follows only changed asset fields [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        managed_fixture fixture = {};
+        auto &manager = *fixture.app().context().assets;
+        std::string_view fields = "{}";
+        bool destroy = false;
+        SUBCASE("destroy the owner with a live field") {
+            destroy = true;
+        }
+        SUBCASE("scalar") {}
+        SUBCASE("array element written in place") {
+            fields = R"({"Mode":1})";
+        }
+        SUBCASE("list element written in place") {
+            fields = R"({"Mode":2})";
+        }
+        const auto owner = fixture.create("radio");
+        const auto probe = fixture.attach(owner, "Conjure.TestScripts.ScriptAssetChangeProbe", 3, fields);
+        CHECK(fixture.field_i64(probe, "ReadyAtAssignment") == 0);
+        manager.flush();
+        manager.collect();
+        REQUIRE(manager.state_of(fixture.clip) == assets::asset_state::LOADED);
+        const u64 revision = fixture.runtime().asset_revision();
+        fixture.step(1);
+        CHECK(fixture.runtime().asset_revision() == revision);
+        auto *bindings = find_bindings(fixture.app());
+        REQUIRE(bindings != nullptr);
+        CHECK_FALSE(bindings->residency().holds(fixture.clip));
+        if (destroy) {
+            CONJURE_REQUIRE_OK(fixture.app().context().world->destroy_entity(owner));
+        }
+        fixture.step(4);
+        manager.collect();
+        CHECK(manager.state_of(fixture.clip) == assets::asset_state::UNLOADED);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("bindings_managed - assigning a clip and calling Play together starts once ready [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        managed_fixture fixture = {};
+        const auto speaker = fixture.create("radio");
+        const auto probe = fixture.attach(speaker, "Conjure.TestScripts.ScriptAssetChangeProbe", 3, R"({"Mode":3})");
+        CHECK(fixture.field_i64(probe, "ReadyAtAssignment") == 0);
+        fixture.app().context().assets->flush();
+        fixture.step(2);
+        const auto &world = *fixture.app().context().world;
+        const auto &source = CONJURE_REQUIRE_NOT_NULL(world.get<audio::audio_source>(speaker));
+        CHECK(source.clip.id() == fixture.clip);
+        CHECK(source.clip.get() != nullptr);
+        CHECK(source.isPlaying);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("bindings_managed - written mirror slots load after successful writes [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        managed_fixture fixture = {};
+        auto &manager = *fixture.app().context().assets;
+        auto &world = *fixture.app().context().world;
+        auto &api = fixture.runtime().native_api();
+        const u32 type = world.registry().id_of<audio::audio_source>().value;
+        ecs::entity owner = fixture.create("speaker");
+        audio::audio_source value = {};
+        value.clip = assets::asset_ref<audio::audio_clip>(fixture.clip);
+        value.playOnStart = false;
+        bool written = true;
+        SUBCASE("direct add") {
+            REQUIRE(api.component_add(owner.to_u64(), type, &value) == 1);
+        }
+        SUBCASE("direct set") {
+            CONJURE_REQUIRE_OK(world.add<audio::audio_source>(owner));
+            REQUIRE(api.component_set(owner.to_u64(), type, &value) == 1);
+        }
+        SUBCASE("read-only query") {
+            CONJURE_REQUIRE_OK(world.add<audio::audio_source>(owner, value));
+            conjure_query_scope scope = {};
+            REQUIRE(api.query_begin_access(&type, 1, 0, nullptr, 0, 0, &scope) == 0);
+            api.query_end(scope.scope_id);
+            written = false;
+        }
+        SUBCASE("write through query") {
+            CONJURE_REQUIRE_OK(world.add<audio::audio_source>(owner));
+            conjure_query_scope scope = {};
+            REQUIRE(api.query_begin(&type, 1, nullptr, 0, &scope) == 0);
+            REQUIRE(scope.chunk_count == 1);
+            auto *rows = static_cast<audio::audio_source *>(scope.chunks[0].columns[0]);
+            rows[0].playOnStart = false;
+            rows[0].clip = value.clip;
+            api.query_end(scope.scope_id);
+        }
+        SUBCASE("deferred add") {
+            conjure_query_scope scope = {};
+            REQUIRE(api.query_begin(&type, 1, nullptr, 0, &scope) == 0);
+            REQUIRE(api.component_add(owner.to_u64(), type, &value) == 1);
+            api.query_end(scope.scope_id);
+        }
+        SUBCASE("a reserved entity obtains a clip before the query ends") {
+            conjure_query_scope scope = {};
+            REQUIRE(api.query_begin(&type, 1, nullptr, 0, &scope) == 0);
+            const u64 reserved = api.entity_create(nullptr, 0);
+            REQUIRE(reserved != 0);
+            REQUIRE(api.component_add(reserved, type, &value) == 1);
+            api.query_end(scope.scope_id);
+            owner = ecs::entity::from_u64(reserved);
+        }
+        SUBCASE("spawn broadcast") {
+            const conjure_spawn_component part = {type, 0, &value};
+            const conjure_spawn_desc desc = {&part, 1, 1, 0, 0, 0};
+            u64 packed = 0;
+            REQUIRE(api.entity_spawn(&desc, &packed) == 1);
+            owner = ecs::entity::from_u64(packed);
+        }
+        SUBCASE("refused write") {
+            CHECK(api.component_set(owner.to_u64(), type, &value) == 0);
+            written = false;
+        }
+        SUBCASE("final value wins") {
+            REQUIRE(api.component_add(owner.to_u64(), type, &value) == 1);
+            value.clip = {};
+            REQUIRE(api.component_set(owner.to_u64(), type, &value) == 1);
+            written = false;
+        }
+
+        CHECK(manager.state_of(fixture.clip) != assets::asset_state::LOADED);
+        fixture.step(2);
+        manager.flush();
+        manager.collect();
+        CHECK((manager.state_of(fixture.clip) == assets::asset_state::LOADED) == written);
+        if (written) {
+            const auto &source = CONJURE_REQUIRE_NOT_NULL(std::as_const(world).get<audio::audio_source>(owner));
+            CHECK(source.clip.get() != nullptr);
+            const auto sourceType = world.registry().id_of<audio::audio_source>();
+            CONJURE_REQUIRE_OK(world.set_component_enabled(owner, sourceType, false));
+            fixture.step(1);
+            manager.collect();
+            CHECK(manager.state_of(fixture.clip) == assets::asset_state::LOADED);
+            // Removing an already disabled component sends no second REMOVED event.
+            CONJURE_REQUIRE_OK(world.remove<audio::audio_source>(owner));
+            fixture.step(1);
+            manager.collect();
+            CHECK(manager.state_of(fixture.clip) == assets::asset_state::UNLOADED);
+        }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

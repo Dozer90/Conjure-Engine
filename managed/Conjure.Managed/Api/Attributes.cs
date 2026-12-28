@@ -11,8 +11,8 @@ public sealed class SerializeFieldAttribute : Attribute
 }
 
 /// <summary>
-/// A range for a numeric field. The range is saved with the script's fields, but the Inspector does not use it yet:
-/// it shows no slider and does not limit the value.
+/// Limits Inspector edits to an int, long, float or double, including each entry in a list.
+/// Use two finite bounds with the smaller first. Script assignments and Reset can go outside them.
 /// </summary>
 [AttributeUsage(AttributeTargets.Field, AllowMultiple = false)]
 public sealed class RangeAttribute : Attribute
@@ -29,7 +29,7 @@ public sealed class RangeAttribute : Attribute
 }
 
 /// <summary>
-/// A tooltip for a field. The text is saved with the script's fields, but the Inspector does not show it yet.
+/// Shows this text when you point at the field's label in the Inspector.
 /// </summary>
 [AttributeUsage(AttributeTargets.Field, AllowMultiple = false)]
 public sealed class TooltipAttribute : Attribute

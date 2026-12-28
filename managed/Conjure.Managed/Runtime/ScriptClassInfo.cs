@@ -192,8 +192,8 @@ public sealed class FieldAccessor
 
     /// <summary>
     /// {"tooltip","min","max","enumNames","enumValues","enumFlags","assetType","hidden"} from the attributes and the
-    /// field type; a key with nothing to say is left out. A [Range] bound that is not finite is left out: the slider is
-    /// open on that side. An enum field (or a list of enums) gets enumNames and the parallel enumValues, the int32 the
+    /// field type; a key with nothing to say is left out. The Inspector requires both [Range] bounds to be
+    /// finite. An enum field (or a list of enums) gets enumNames and the parallel enumValues, the int32 the
     /// blob carries for each name (a uint enum's 0xFFFFFFFF is -1), and enumFlags: true when the enum is [Flags]. An
     /// asset field (or a list of them) gets assetType, the registered asset type name of the AssetRef tag
     /// (AssetTypeId&lt;T&gt;.TypeName, for example "conjure.audio.clip"), left out for a tag that is not an IAssetType
@@ -442,6 +442,7 @@ public sealed class ScriptClassInfo
         DeclaredFields = fields;
         Fields = (FieldAccessor[])fields.Clone();
         Array.Sort(Fields, (left, right) => left.Hash.CompareTo(right.Hash));
+        ReadAssets = ScriptAssetSnapshot.MakeReader(Fields);
         CallbackMask = callbackMask;
         Lists = new PhaseList[(int)ScriptPhase.Count];
         for (int index = 0; index < Lists.Length; ++index)
@@ -449,6 +450,8 @@ public sealed class ScriptClassInfo
             Lists[index] = new PhaseList();
         }
     }
+
+    internal ScriptAssetSnapshot.ReadFields? ReadAssets { get; }
 
     public Type Type { get; }
 

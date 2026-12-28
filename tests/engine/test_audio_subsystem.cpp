@@ -5,6 +5,7 @@
 
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_slot.h"
 #include "conjure/assets/asset_source.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
@@ -417,6 +418,155 @@ TEST_SUITE("engine/audio_subsystem") {
         CHECK(subsystem->stats().listenerSeen);
         CHECK(app.context().audio->active_voice_count() == 0);
         app.shutdown();
+    }
+
+    TEST_CASE("audio_subsystem - Play waits once for the assigned clip and cancels stale requests") {
+        using state = assets::asset_state;
+        using request = audio::audio_playback_request;
+        log_capture logs = {};
+        assets::asset_slot loading = {};
+        audio_fixture fixture = {};
+        loading.id = fixture.clipId;
+        loading.state = state::QUEUED;
+        const auto speaker = fixture.add_source("bell", [&](audio::audio_source &source) {
+            source.playOnStart = false;
+            source.loop = true;
+            source.clip = assets::asset_ref<audio::audio_clip>(fixture.clipId, &loading);
+            source.playbackRequest = request::PLAY;
+        });
+        fixture.step();
+        REQUIRE(fixture.subsystem->stats().requestsHandled == 1);
+        REQUIRE_FALSE(fixture.source(speaker).isPlaying);
+        loading.state = state::LOADING;
+        fixture.step();
+        loading.state = state::FINALISING;
+        fixture.step();
+        CHECK(fixture.subsystem->stats().requestsHandled == 0);
+        CHECK_FALSE(fixture.source(speaker).isPlaying);
+
+        bool cancelled = true;
+        SUBCASE("complete the originally requested clip") {
+            cancelled = false;
+        }
+        SUBCASE("Stop") {
+            fixture.source(speaker).playbackRequest = request::STOP;
+            fixture.step();
+        }
+        SUBCASE("a replacement clip then the old one again") {
+            loading.id = core::uuid(14, 3);
+            fixture.source(speaker).clip = assets::asset_ref<audio::audio_clip>(loading.id, &loading);
+            fixture.step();
+        }
+        SUBCASE("a failed read followed by a repair") {
+            loading.state = state::FAILED;
+            fixture.step();
+        }
+        SUBCASE("removing the source before the clip is ready") {
+            auto &world = *fixture.app.context().world;
+            CONJURE_REQUIRE_OK(world.remove<audio::audio_source>(speaker));
+            CONJURE_REQUIRE_OK(world.add<audio::audio_source>(speaker));
+            fixture.source(speaker).playOnStart = false;
+        }
+        SUBCASE("the parent switched off") {
+            auto &active = fixture.app.context().scenes->active();
+            const auto parent = active.create_entity(core::string_id("parent"));
+            CONJURE_REQUIRE_OK(parent);
+            CONJURE_REQUIRE_OK(active.set_parent(speaker, parent.value()));
+            CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+            fixture.step();
+            CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), true));
+        }
+        fixture.source(speaker).clip = fixture.clip.ref<audio::audio_clip>();
+        fixture.step();
+        CHECK(fixture.source(speaker).isPlaying == !cancelled);
+        CHECK(fixture.subsystem->stats().voicesStarted == (cancelled ? 0u : 1u));
+        fixture.step();
+        CHECK(fixture.subsystem->stats().voicesStarted == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("audio_subsystem - Pause before Play on Start waits for Resume or Stop while loading") {
+        using request = audio::audio_playback_request;
+        assets::asset_slot loading = {};
+        audio_fixture fixture = {};
+        loading.id = fixture.clipId;
+        loading.state = assets::asset_state::LOADING;
+        const auto speaker = fixture.add_source("bell", [&](audio::audio_source &source) {
+            source.loop = true;
+            source.clip = assets::asset_ref<audio::audio_clip>(fixture.clipId, &loading);
+            source.playOnStart = true;
+            source.playbackRequest = request::PAUSE;
+        });
+        fixture.step();
+        CHECK(fixture.subsystem->stats().requestsHandled == 1);
+        CHECK_FALSE(fixture.source(speaker).handle.voice.is_valid());
+        CHECK_FALSE(fixture.source(speaker).handle.started_once());
+        fixture.source(speaker).clip = fixture.clip.ref<audio::audio_clip>();
+        fixture.step();
+        CHECK_FALSE(fixture.source(speaker).handle.voice.is_valid());
+        CHECK(fixture.subsystem->stats().voicesStarted == 0);
+        bool play = true;
+        SUBCASE("resume") {}
+        SUBCASE("stop then resume") {
+            fixture.source(speaker).playbackRequest = request::STOP;
+            fixture.step();
+            play = false;
+        }
+        fixture.source(speaker).playbackRequest = request::RESUME;
+        fixture.step();
+        CHECK(fixture.source(speaker).isPlaying == play);
+        CHECK(fixture.subsystem->stats().voicesStarted == (play ? 1u : 0u));
+        fixture.step();
+        CHECK(fixture.subsystem->stats().voicesStarted == 0);
+    }
+
+    TEST_CASE("audio_subsystem - #393 Pause keeps a pending Play silent until Resume") {
+        using request = audio::audio_playback_request;
+        assets::asset_slot loading = {};
+        audio_fixture fixture = {};
+        loading.id = fixture.clipId;
+        loading.state = assets::asset_state::LOADING;
+        const auto speaker = fixture.add_source("bell", [&](audio::audio_source &source) {
+            source.loop = true;
+            source.clip = assets::asset_ref<audio::audio_clip>(fixture.clipId, &loading);
+            source.playbackRequest = request::PLAY;
+        });
+        fixture.step();
+        fixture.source(speaker).playbackRequest = request::PAUSE;
+        fixture.step();
+        CHECK(fixture.subsystem->stats().requestsHandled == 1);
+        CHECK_FALSE(fixture.source(speaker).handle.voice.is_valid());
+
+        bool start = true;
+        SUBCASE("ready while paused even with Play on Start") {
+            fixture.source(speaker).clip = fixture.clip.ref<audio::audio_clip>();
+            fixture.step();
+            fixture.step();
+            CHECK_FALSE(fixture.source(speaker).handle.voice.is_valid());
+            CHECK(fixture.subsystem->stats().requestsHandled == 0);
+            fixture.source(speaker).playbackRequest = request::RESUME;
+        }
+        SUBCASE("Resume before the clip arrives") {
+            fixture.source(speaker).playbackRequest = request::RESUME;
+            fixture.step();
+            CHECK_FALSE(fixture.source(speaker).handle.voice.is_valid());
+        }
+        SUBCASE("another Play begins a fresh wait") {
+            fixture.source(speaker).playbackRequest = request::PLAY;
+            fixture.step();
+        }
+        SUBCASE("Stop cancels even a paused wait") {
+            fixture.source(speaker).playbackRequest = request::STOP;
+            fixture.step();
+            fixture.source(speaker).playbackRequest = request::RESUME;
+            start = false;
+        }
+        fixture.source(speaker).clip = fixture.clip.ref<audio::audio_clip>();
+        fixture.step();
+        CHECK(fixture.subsystem->stats().voicesStarted == (start ? 1u : 0u));
+        CHECK(fixture.source(speaker).isPlaying == start);
+        fixture.step();
+        CHECK(fixture.subsystem->stats().voicesStarted == 0);
     }
 
     TEST_CASE("regression - code sweep F144 six hundred replayed component sounds never exhaust the voice table") {

@@ -27,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <numbers>
@@ -142,10 +143,16 @@ namespace conjure::editor::ui {
         }
 
         [[nodiscard]] std::optional<f64> minimum_of(const property_draw_context &context) noexcept {
+            if (context.range.has_value()) {
+                return context.range->minimum;
+            }
             return context.field != nullptr ? context.field->attributes.min : std::nullopt;
         }
 
         [[nodiscard]] std::optional<f64> maximum_of(const property_draw_context &context) noexcept {
+            if (context.range.has_value()) {
+                return context.range->maximum;
+            }
             return context.field != nullptr ? context.field->attributes.max : std::nullopt;
         }
 
@@ -271,9 +278,8 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// An integer field edited in its own domain (Integer is i64 for signed kinds, u64 for unsigned ones;
-        /// [typeMin, typeMax] is the field kind's range): a number field held within the limits, so a typed or dragged
-        /// value outside them is clamped. A value stored outside them shows clamped and is written only when edited.
+        /// Clamp edits to the storage type and its bounds. Reflected integers show a bounded value. A script
+        /// can set a value outside its Inspector limits, so show that exact value until the maker edits it.
         /// </summary>
         template <typename Integer>
         bool draw_integer_as(
@@ -289,15 +295,19 @@ namespace conjure::editor::ui {
             } else {
                 current = value.root().as_u64(0);
             }
-            current = std::clamp(current, lower, upper);
+            if (!context.range.has_value()) {
+                current = std::clamp(current, lower, upper);
+            }
             const Integer before = current;
             kit::number_field_props props = {};
             props.speed = drag_speed(context, PROPERTY_DRAWER_INTEGER_SPEED);
             props.minimum = static_cast<f64>(lower);
             props.maximum = static_cast<f64>(upper);
             props.marks = context.marks;
-            (void) kit::number_field(VALUE_KEY, current, props, line_of(context, 0));
-            current = std::clamp(current, lower, upper);
+            const auto edit = kit::number_field(VALUE_KEY, current, props, line_of(context, 0));
+            if (current != before && !(edit.cancelled && context.range.has_value())) {
+                current = std::clamp(current, lower, upper);
+            }
             if (current == before) {
                 return false;
             }
@@ -345,6 +355,15 @@ namespace conjure::editor::ui {
             props.speed = drag_speed(context, FLOAT_SPEED);
             props.minimum = lower * display.scale;
             props.maximum = upper * display.scale;
+            if (context.range.has_value() && upper > lower) {
+                // Keep the normal step for broad ranges. A narrow one needs precision during the drag
+                // without limiting the digits in the separately editable text.
+                const f64 step = props.maximum / 200.0 - props.minimum / 200.0;
+                if (step > 0.0 && step < props.speed) {
+                    props.speed = step;
+                    props.dragDecimals = 1 + static_cast<i32>(std::ceil(-std::log10(step)));
+                }
+            }
             props.marks = context.marks;
             props.unit = display.unit;
             // The short decimal and the old widened spelling must give the same angle before scaling.
@@ -352,16 +371,17 @@ namespace conjure::editor::ui {
             const f64 stored = singlePrecision ? static_cast<f64>(single_for_field(number)) : number;
             const f64 shown = stored * display.scale;
             f64 edited = shown;
+            kit::edit_result edit = {};
             if (singlePrecision) {
                 f32 single = single_for_field(shown);
                 const f32 before = single;
-                (void) kit::number_field(VALUE_KEY, single, props, line_of(context, 0));
+                edit = kit::number_field(VALUE_KEY, single, props, line_of(context, 0));
                 if (!float_moved(static_cast<f64>(before), static_cast<f64>(single))) {
                     return false;
                 }
                 edited = static_cast<f64>(single);
             } else {
-                (void) kit::number_field(VALUE_KEY, edited, props, line_of(context, 0));
+                edit = kit::number_field(VALUE_KEY, edited, props, line_of(context, 0));
                 if (!float_moved(shown, edited)) {
                     return false;
                 }
@@ -369,9 +389,11 @@ namespace conjure::editor::ui {
             if (!std::isfinite(edited)) {
                 return false;
             }
-            // Back in the stored unit, clamped there so that rounding through the shown unit cannot leave the authored
-            // range.
-            value = scalar(std::clamp(edited / display.scale, lower, upper));
+            // Escape restores even an out-of-range value supplied by script. Otherwise clamp again in the stored
+            // unit so that rounding through the shown unit cannot leave the authored range.
+            const f64 numberInUnits = edited / display.scale;
+            value = scalar(edit.cancelled && context.range.has_value() ?
+              numberInUnits : std::clamp(numberInUnits, lower, upper));
             return true;
         }
 
@@ -1584,11 +1606,17 @@ namespace conjure::editor::ui {
       std::string_view form,
       bool hdr
     ) const {
+        std::optional<core::json::document> prepared = std::nullopt;
+        const auto accepts = [this, &field, &prepared](const core::json::value &pasted) {
+            if (!values->preparePaste) {
+                return values->fits(field, pasted);
+            }
+            prepared = core::json::document::from_value(pasted);
+            return values->preparePaste(field, *prepared) && values->fits(field, prepared->root());
+        };
         std::function<bool(const core::json::value &)> fits = {};
         if (!readOnly && values != nullptr && values->fits) {
-            fits = [this, &field](const core::json::value &pasted) {
-                return values->fits(field, pasted);
-            };
+            fits = std::cref(accepts);
         }
         const field_menu menu = {
             .name = field_name(),
@@ -1615,7 +1643,7 @@ namespace conjure::editor::ui {
                 values->reset(field);
             }
         } else if (reply.pasted.has_value()) {
-            answer.value = std::move(reply.pasted);
+            answer.value = prepared.has_value() ? std::move(prepared) : std::move(reply.pasted);
         }
         return answer;
     }
@@ -2115,6 +2143,8 @@ namespace conjure::editor::ui {
         context.assetKind = walk.assetKind;
         context.assetParts = walk.assetParts;
         context.assetType = known.assetType;
+        context.help = known.help;
+        context.range = known.range;
         if (!container) {
             // A null (or anything else without a field) shows its short text, read only.
             return draw_leaf(leafKind.value_or(field_kind::COUNT), std::move(context), value, walk, nullptr);
@@ -2122,6 +2152,7 @@ namespace conjure::editor::ui {
         const std::string detail = value.root().is_array() ? items_text(value.root().size()) : std::string();
         kit::property_group_props props = {};
         props.label = label;
+        props.hint = known.help;
         props.detail = detail;
         props.defaultOpen = true;
         return draw_group(nullptr, props, value, known.readOnly, walk, [&]() {

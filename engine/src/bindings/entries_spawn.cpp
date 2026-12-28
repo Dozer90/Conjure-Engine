@@ -558,10 +558,21 @@ int32_t conjure::bindings::entries::entity_spawn(const conjure_spawn_desc *desc,
     }
     stage_asset_refs(plan, active.world().registry());
     if (guard.deferred()) {
-        return spawn_deferred(ID, plan, guard, active, parent, outEntities);
+        status = spawn_deferred(ID, plan, guard, active, parent, outEntities);
+    } else if (plan.sceneEntities) {
+        status = spawn_scene(ID, plan, active, parent, outEntities);
+    } else {
+        status = spawn_bare(ID, plan, active, outEntities);
     }
-    if (plan.sceneEntities) {
-        return spawn_scene(ID, plan, active, parent, outEntities);
+    auto *runtime = active_context().scripting;
+    if (status > 0 && runtime != nullptr && runtime->on_asset_write.is_bound()) {
+        for (const auto &part : plan.view()) {
+            if (!active.world().registry().info(part.id).assetRefFieldOffsets.empty()) {
+                for (i32 row = 0; row < status; ++row) {
+                    runtime->on_asset_write(ecs::entity::from_u64(outEntities[row]), part.id, true);
+                }
+            }
+        }
     }
-    return spawn_bare(ID, plan, active, outEntities);
+    return status;
 }

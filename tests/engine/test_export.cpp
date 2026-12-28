@@ -28,6 +28,8 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/core/uuid.h"
+#include "conjure/ecs/component_registry.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
@@ -45,12 +47,16 @@
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scripting/native_api_hash.h"
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_runtime.h"
+#endif
 #include "conjure/text/register.h"
 #include "conjure/ui/draw_data.h"
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_runtime.h"
 #include "engine/export_commands.h"
 #include "engine/export_startup.h"
+#include "engine/script_asset_source.h"
 #include "text/freetype/freetype_component.h"
 
 // A write that fails halfway, as on a full drive, needs the operating system's own limit on the size of a file.
@@ -8617,6 +8623,14 @@ namespace {
         );
     }
 
+    // The startup scene is always covered. A different candidate makes a computed name distinguishable
+    // from a typed argument even when the project has no Always Include entries.
+    void write_unlisted_scene(const temp_directory &directory) {
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/scenes/unlisted.scene.json",
+            R"({"format":"conjure.scene","version":1,"name":"B","settings":{},"roots":[],"archive":{"entities":[]}})"
+        ));
+    }
+
     /// <summary>
     /// Writes a project whose startup scene holds one script with the members 'script', and the assets that script
     /// may name: two data files, a prefab whose own script names a third, one that only a field for entities holds
@@ -8698,7 +8712,889 @@ namespace {
 
 TEST_SUITE("engine/export_script_assets") {
 
+    TEST_CASE("export_pipeline - a C# component keeps its AssetId without a running assembly") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_component_id");
+        write_script_asset(directory, "data/single.bytes", "conjure.assets.binary", SCRIPT_ASSET_SINGLE, "one");
+        write_script_asset(directory, "data/entity.bytes", "conjure.assets.binary", SCRIPT_ASSET_ENTITY_FIELD, "two");
+        std::string component = "Game.Drop";
+        bool known = true;
+        bool missing = false;
+        bool registered = false;
+        SUBCASE("typed and switched off") {}
+        SUBCASE("the runtime describes a component from a module") {
+            registered = true;
+        }
+        SUBCASE("typed but missing") {
+            missing = true;
+        }
+        SUBCASE("a saved component from an assembly with no sources") {
+            component = "Library.Drop";
+            known = false;
+        }
+        if (known && !registered) {
+            CONJURE_REQUIRE_OK(directory.write_text(
+              "project/assets/Drop.cs",
+              "namespace Game; [EcsComponent] public struct Drop { public AssetId Other, Item; public int Amount; }"
+            ));
+        }
+        const auto scene = std::format(R"({{
+          "format":"conjure.scene","version":1,"name":"start","settings":{{}},
+          "roots":["{}"],"archive":{{"entities":[{{"components":{{
+            "conjure.scene.guid":{{"value":"{}"}},"conjure.scene.name":{{"value":"Gate"}},
+            "{}":{{"item":"{}"{}}},"{}:off":{{}}
+          }}}}]}}
+        }})", SCRIPT_ASSET_ENTITY_FIELD, SCRIPT_ASSET_ENTITY_FIELD, component,
+          missing ? SCRIPT_ASSET_DELETED : SCRIPT_ASSET_SINGLE,
+          known ? std::format(R"(,"oldField":"{}")", SCRIPT_ASSET_ENTITY_FIELD) : "", component);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/start.scene.json", scene));
+        const auto loaded = engine_test::write_project(directory.path() / "project", "carry", "start.scene.json");
+        for (u32 pass = 0; pass < 2; ++pass) {
+            application app(project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(app.initialise());
+            if (registered) {
+                const std::array<ecs::dynamic_field_desc, 1> fields = {{
+                  {core::string_id::intern("item"), core::reflect::type_id_of<core::uuid>(), 0}
+                }};
+                ecs::dynamic_component_desc drop = {};
+                drop.name = core::string_id(component);
+                drop.size = sizeof(core::uuid);
+                drop.alignment = alignof(core::uuid);
+                drop.fields = fields;
+                drop.flags = ecs::component_flags::SWITCHABLE;
+                CONJURE_REQUIRE_OK(app.context().components->register_dynamic(drop));
+            }
+            export_pipeline pipeline(app.context());
+            export_settings options = {};
+            options.outputDirectory = directory.path() / "out";
+            options.replaceEarlierExport = true;
+            options.buildNativeModule = false;
+            options.publishManaged = false;
+            options.copyRuntime = false;
+            const auto result = pipeline.run(options);
+            app.shutdown();
+            CONJURE_REQUIRE_OK(result);
+            const auto expected = missing ? "start.scene.json" : "data/single.bytes, start.scene.json";
+            CHECK(exported_project_assets(directory) == expected);
+            CHECK(count_warnings(result.value(), SCRIPT_ASSET_ENTITY_FIELD) == 0);
+            CHECK(count_warnings(result.value(), SCRIPT_ASSET_DELETED) == (missing ? 1u : 0u));
+            if (missing) {
+                CHECK(count_warnings(result.value(), "field 'item'") == 1);
+                CHECK(count_warnings(result.value(), "Game.Drop") == 1);
+            }
+        }
+    }
+
+    TEST_CASE("export_pipeline - literal script defaults and engine calls extend the prefab closure before build") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_code_defaults");
+        constexpr auto CODE = R"cs(namespace Game;
+class Spawner : ScriptBehaviour {
+    public AssetRef<Sound> Sound = new(new AssetId(0x1111111100004000UL, 0x8000_0000_0000_0001UL));
+    public string Hint = "11111111-0000-4000-8000-000000000002";
+    public AssetRef<Sound> Silent = new(new AssetId(0, 0));
+    void Use() {
+        global::Conjure.Prefab.Find(@"assets://prefabs/chest.prefab.json");
+        Conjure.Scene.Load("assets://scenes/start.scene.json", true);
+        // Scene.Load("assets://data/entity.bytes");
+        MyScene.Load("assets://data/entity.bytes");
+        Other.AssetRef<Sound>.Find("assets://data/entity.bytes");
+        string log = "Prefab.Find(\"assets://data/unused.bytes\")";
+    }
+})cs";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Spawn.cs", CODE));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) ==
+          "data/entity.bytes, data/listed.bytes, data/nested.bytes, data/single.bytes, "
+          "prefabs/chest.prefab.json, scenes/start.scene.json");
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+    }
+
+    TEST_CASE("export_pipeline - only complete scene choices avoid a computed path warning") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_choices");
+        write_unlisted_scene(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Choices.cs", R"cs(class Menu {
+    void Go() {
+        Scene.Load("assets://levels/" + (won ? "win" : "lose") + ".scene.json");
+        Prefab.Find(folder + (boss ? "boss" : "bat"));
+        Scene.Load(PathOf(won ? "Win" : "Lose"));
+        Scene.Load(won ? "Win" : "Lose");
+        Scene.Load(HasWon() ? "assets://data/single.bytes" : "assets://data/listed.bytes");
+        Scene.Load(wins[offset] ? "assets://data/single.bytes" : "assets://data/listed.bytes");
+    }
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Choices.cs, line 3, Scene.Load builds") == 1);
+        CHECK(count_warnings(result.value(), "from 'assets://levels/'") == 1);
+        CHECK(count_warnings(result.value(), "Choices.cs, line 4, Prefab.Find(folder)") == 1);
+        CHECK(count_warnings(result.value(), "Choices.cs, line 5, Scene.Load builds") == 1);
+        CHECK(count_warnings(result.value(), "Choices.cs, line 6, Scene.Load builds") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 4);
+        CHECK(exported_project_assets(directory) == "data/listed.bytes, data/single.bytes, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - named and indexed arguments and typed scene alternatives are quiet") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_typed_choices");
+        write_unlisted_scene(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Menu.cs", R"cs(class Menu {
+    public AssetRef<SceneAsset>[] Levels;
+    public List<AssetRef<SceneAsset>> More;
+    public AssetRef<SceneAsset>? Victory;
+    public AssetRef<SceneAsset> Defeat;
+    void Go() {
+        Scene.Load(Levels[Order[index]]);
+        Scene.Load(More[Current()]);
+        Scene.Load(Won() ? Victory : Defeat);
+        Scene.Load(path: "assets://data/single.bytes");
+        Scene.Load(level.Scene);
+        Scene.Load(Won() ? Victory : Compute());
+    }
+})cs"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Level.cs",
+            "class Level { public AssetRef<SceneAsset> Scene; }"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Menu.cs, line 12, Scene.Load") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 1);
+        CHECK(exported_project_assets(directory) == "data/single.bytes, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - a string declaration prevents unrelated names from hiding computed calls") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_shadowed");
+        write_unlisted_scene(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Menu.cs", R"cs(class Other {
+    const string path = "assets://levels/";
+    void Go() { const string secret = "assets://else/"; }
+}
+class Menu {
+    void Open(string path) { Scene.Load(path); }
+    void Open(AssetRef<SceneAsset> level) { Scene.Load(level); }
+    void Open(string level) { Scene.Load(level); }
+    void Spawn() { Prefab.Find(secret + kind); }
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Scene.Load(path) builds an asset path.") == 1);
+        CHECK(count_warnings(result.value(), "Scene.Load(level) builds an asset path.") == 1);
+        CHECK(count_warnings(result.value(), "Prefab.Find(secret) builds an asset path.") == 1);
+    }
+
+    TEST_CASE("export_pipeline - unrelated reference names cannot hide scene choices") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_scoped_names");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/levels/more.scene.json",
+            R"({"format":"conjure.scene","version":1,"name":"More","settings":{},"roots":[],"archive":{"entities":[]}})"
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", R"cs(namespace Game;
+class Door {
+    public AssetRef<SceneAsset> Level;
+    void Open(AssetRef<SceneAsset> level) {}
+}
+class Save { public string Level; }
+class BaseMenu { public AssetRef<SceneAsset> Home; }
+)cs"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Menu.cs", R"cs(namespace Game;
+class Menu : BaseMenu {
+    void Open(Save save) {
+        var level = $"assets://levels/{_index}.scene.json";
+        Scene.Load(level);
+        Scene.Load(save.Level);
+        Scene.Load(Home);
+    }
+    void Next() { names.ForEach(level => Scene.Load(level)); }
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Menu.cs, line 5, Scene.Load(level) builds") == 1);
+        CHECK(count_warnings(result.value(), "Menu.cs, line 6, Scene.Load(save.Level) builds") == 1);
+        CHECK(count_warnings(result.value(), "Menu.cs, line 9, Scene.Load(level) builds") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 3);
+    }
+
+    TEST_CASE("export_pipeline - a folder constant and a fixed suffix pack the single named file") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_constant_join");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Menu.cs", R"cs(namespace Game;
+class Paths {
+    public static class Loot {
+        public const string Folder = "assets://prefabs/";
+        public const string Data = "assets://data/";
+        public const string Coin = Data + "single.bytes";
+        public const string Reward = "assets://data/listed.bytes";
+    }
+}
+class Menu {
+    void Go() {
+        Prefab.Find(Paths.Loot.Folder + "chest.prefab.json");
+        AssetRef<Sound>.Find(Paths.Loot.Coin);
+        AssetRef<Sound>.Find(Paths.Loot.Reward);
+    }
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(exported_project_assets(directory) ==
+            "data/listed.bytes, data/nested.bytes, data/single.bytes, "
+            "prefabs/chest.prefab.json, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - an interpolated constant and an unknown scene name use different coverage") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_interpolated");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/levels/more.scene.json",
+            R"({"format":"conjure.scene","version":1,"name":"More","settings":{},"roots":[],"archive":{"entities":[]}})"
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Menu.cs", R"cs(class Paths {
+    public static class Game { public const string Levels = "assets://levels/"; }
+}
+class Menu {
+    void Open(string name) {
+        Scene.Load($"{Paths.Game.Levels}{name}.scene.json");
+        Scene.Load(Choose());
+    }
+})cs"));
+        std::string_view settings = {};
+        u32 folder = 1;
+        u32 unknown = 1;
+        SUBCASE("no listed files") {}
+        SUBCASE("the known folder") {
+            write_unlisted_scene(directory);
+            settings = R"("assets":{"always_include":["assets://levels/more.scene.json"]})";
+            folder = 0;
+        }
+        SUBCASE("all candidate scenes") {
+            settings = R"("assets":{"always_include":["assets://levels/more.scene.json"]})";
+            folder = 0;
+            unknown = 0;
+        }
+        const auto result = export_script_scene(directory, R"("fields": {})", settings);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "from 'assets://levels/'") == folder);
+        CHECK(count_warnings(result.value(), "Always Include") == folder + unknown);
+    }
+
+    TEST_CASE("export_pipeline - compiled whole paths and literal ids work in every expression") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_expressions");
+        constexpr auto CODE = R"cs(namespace Game;
+class Assets {
+    static readonly LevelInfo[] Levels = { new("One", "assets://data/listed.bytes") };
+    public Prefab Prize { get; } = new(new AssetId(0x1111111100004000ul, 0x8000000000000003ul));
+    public void Open(bool won) {
+        Scene.Load(won ? "assets://data/single.bytes" : "assets://data/entity.bytes");
+        Spawn("assets://prefabs/chest.prefab.json");
+        var id = new AssetId(0x1111111100004000UL, 0x8000_0000_0000_0002UL);
+        string suffix = "assets://data/unused.bytes" + tail;
+        var part = head + "assets://data/unused.bytes";
+        const string log = "assets://not-found.bytes";
+        const string api = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
+        const string script = "assets://Assets.cs";
+    }
+})cs";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Assets.cs", CODE));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) ==
+              "data/entity.bytes, data/listed.bytes, data/nested.bytes, data/single.bytes, "
+              "prefabs/chest.prefab.json, scenes/start.scene.json");
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "is no asset of this project") == 0);
+    }
+
+    TEST_CASE("export_pipeline - a method or property can be the only user of a literal id") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_expression_id");
+        std::string_view code = {};
+        SUBCASE("method") {
+            code = "class Door { void Go() { Use(new AssetId(0x1111111100004000UL,0x8000000000000001UL)); }}";
+        }
+        SUBCASE("property") {
+            code = "class Door { Drop Item {get;} = new(new AssetId(0x1111111100004000UL,0x8000000000000001UL)); }";
+        }
+        SUBCASE("target typed id") {
+            code = "class Door { void Go() { AssetId coin = new(0x1111111100004000UL,0x8000000000000001UL); }}";
+        }
+        SUBCASE("local path") {
+            code = R"(class Door { void Go() { var path = "assets://data/single.bytes"; }})";
+        }
+        SUBCASE("helper argument") {
+            code = R"cs(class Door { void Go() { Use("assets://data/single.bytes"); }})cs";
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", code));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) == "data/single.bytes, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - scene fields stay export roots without runtime preloading") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_script_scene");
+        constexpr auto NEXT = "22222222-0000-4000-8000-000000000002";
+        write_script_asset(
+          directory, "scenes/next.scene.json", "conjure.scene.scene_importer", NEXT,
+          R"({"format":"conjure.scene","version":1,"name":"Next","settings":{},"roots":[],"archive":{"entities":[]}})"
+        );
+        const auto result = export_script_scene(directory, std::format(R"("fields": {{"Rooms": ["{}"]}})", NEXT));
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) == "scenes/next.scene.json, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - only unresolved engine calls and asset fields need a warning") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_unresolved");
+        write_unlisted_scene(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", R"cs(class Door {
+    public AssetId Unknown = Assets.Clip;
+    void Open(AssetRef<Sound> audio, string hint = "assets://data/single.bytes") {
+        global::Conjure.AssetRef<Sound>.Find(path);
+        Scene.Load(dynamicName, true);
+        Prefab.Find(folder + name);
+        Other.Prefab.Find(folder + name);
+        const string Here = "assets://scenes/start.scene.json";
+        Scene.Load(Here, true);
+    }
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Door.cs, line 2, Unknown") == 1);
+        CHECK(count_warnings(result.value(), "Door.cs, line 4, AssetRef.Find(path)") == 1);
+        CHECK(count_warnings(result.value(), "Door.cs, line 5, Scene.Load(dynamicName)") == 1);
+        CHECK(count_warnings(result.value(), "Door.cs, line 6, Prefab.Find(folder)") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 4);
+        CHECK(exported_project_assets(directory) == "data/single.bytes, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - empty fields and nonasset expressions are quiet") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_quiet_defaults");
+        constexpr auto CODE = R"cs(class Music {
+    public AssetRef<Sound> Clip = default;
+    public AssetRef<Sound> Silent = new();
+    public AssetRef<Sound>[] Clips = [];
+    public AssetRef<Sound>[] Empty = Array.Empty<AssetRef<Sound>>();
+    public AssetRef<Sound>[] Missing = null;
+    private AssetId _last = AssetId.Null;
+    const string Site = "https://example.com/a";
+    const string Piece = "assets://data/single.bytes" + suffix;
+    string Version = "https://example.com/" + suffix;
+    string Neither = $"assets://data/unused.bytes";
+    public void Play(AssetRef<Sound> clip, float volume = 1.0f) {}
+    bool Holds(AssetId id) => _last == id;
+    void Go() {
+        AssetRef<Sound>.Find("https://example.com/" + suffix);
+        Prefab.Find("save://levels/" + suffix);
+        Other.AssetRef<Sound>.Find("assets://data/" + suffix);
+        MyScene.Load(levelName);
+    }
+})cs";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Music.cs", CODE));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "is no asset of this project") == 0);
+    }
+
+    TEST_CASE("export_pipeline - typed scene arguments and whole constants across sources are quiet") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_known_arguments");
+        write_unlisted_scene(directory);
+        constexpr auto CODE = R"cs(namespace Game;
+class Door {
+    public AssetRef<SceneAsset> NextLevel;
+    void Go(AssetRef<SceneAsset> level) {
+        AssetRef<SceneAsset> local = level;
+        Scene.Load(this.NextLevel);
+        Scene.Load(level);
+        Scene.Load(local, true);
+        Prefab.Find(Paths.Reward);
+        global::Conjure.AssetRef<Sound>.Find(Paths.Sound);
+    }
+})cs";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", CODE));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Paths.cs", R"cs(namespace Game;
+class Paths {
+    public const string Reward = "assets://prefabs/chest.prefab.json";
+    public static readonly string Sound = "assets://data/single.bytes";
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(exported_project_assets(directory) ==
+              "data/nested.bytes, data/single.bytes, prefabs/chest.prefab.json, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - source literals preserve quotes and escaped backslashes") {
+        const temp_directory directory("engine_export_quotes");
+        constexpr std::string_view CODE = R"cs(class Paths {
+    const string First = "assets://sub\\file";
+    const string Second = "assets://a\"b";
+    const string Third = @"assets://c""d";
+})cs";
+        CONJURE_REQUIRE_OK(directory.write_text("Paths.cs", CODE));
+        project_script script = {};
+        script.file = directory.path() / "Paths.cs";
+        script.hash = core::hash::fnv1a64(CODE);
+        csharp::source_assets found = {};
+        REQUIRE(csharp::read_project_source(script, &found).isComplete);
+        REQUIRE(found.sites.size() == 3);
+        CHECK(found.sites[0].path == "assets://sub\\file");
+        CHECK(found.sites[1].path == "assets://a\"b");
+        CHECK(found.sites[2].path == "assets://c\"d");
+    }
+
+    TEST_CASE("export_pipeline - Unicode spaces break words but survive inside file names") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_unicode_space");
+        write_unlisted_scene(directory);
+        constexpr std::string_view CODE =
+          "class\xE3\x80\x80" "Door { void Open() {\n"
+          " Scene\xC2\xA0.Load(\"assets://data/full\xE3\x80\x80" "width.bytes\");\n"
+          " Prefab.Find(\"assets://data/no\xC2\xA0" "break.bytes\");\n"
+          " Scene\xE3\x80\x80.Load(path); } }";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", CODE));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/full\xE3\x80\x80" "width.bytes", "1"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/no\xC2\xA0" "break.bytes", "2"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) ==
+              "data/full\xE3\x80\x80" "width.bytes, data/no\xC2\xA0" "break.bytes, scenes/start.scene.json");
+        CHECK(count_warnings(result.value(), "Door.cs, line 4, Scene.Load(path)") == 1);
+    }
+
+    TEST_CASE("export_pipeline - an excluded obj script cannot introduce an asset") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_obj_code");
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/obj/Made.cs", R"(class Old { const string File = "assets://data/single.bytes"; })"
+        ));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - Always Include checks only plausible targets of a computed call") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_matching_candidates");
+        auto call = "Prefab.Find(Paths.Folder + kind)";
+        std::string_view settings = {};
+        bool covered = false;
+        SUBCASE("no entry for the folder") {}
+        SUBCASE("prefab only") {
+            settings = R"("assets":{"always_include":["assets://prefabs/chest.prefab.json"]})";
+            covered = true;
+        }
+        SUBCASE("scene only") {
+            call = "Scene.Load(Paths.Folder + kind, true)";
+            settings = R"("assets":{"always_include":["assets://prefabs/door.scene.json"]})";
+            covered = true;
+        }
+        SUBCASE("asset lookup needs both") {
+            call = "AssetRef<Item>.Find(Paths.Folder + kind)";
+            settings = R"("assets":{"always_include":["assets://prefabs/door.scene.json"]})";
+        }
+        SUBCASE("asset lookup excludes scripts and unsupported files") {
+            call = "AssetRef<Item>.Find(Paths.Folder + kind)";
+            settings = R"("assets":{"always_include":[
+                "assets://prefabs/door.scene.json", "assets://prefabs/chest.prefab.json"]})";
+            covered = true;
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/prefabs/Drop.cs",
+          std::format("class Drop {{ void Spawn(string kind) {{ {}; }} }}", call)
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Paths.cs",
+          R"(class Paths { public const string Folder = "assets://prefabs/"; })"
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/prefabs/readme.unknown", "unused"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/prefabs/door.scene.json",
+          R"({"format":"conjure.scene","version":1,"name":"Door","settings":{},"roots":[],"archive":{"entities":[]}})"
+        ));
+        const auto result = export_script_scene(directory, R"("fields": {})", settings);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == (covered ? 0u : 1u));
+        CHECK(count_warnings(result.value(), "from 'assets://prefabs/'") == (covered ? 0u : 1u));
+        CHECK(count_warnings(result.value(), "is no asset of this project") == 0);
+    }
+
+    TEST_CASE("export_pipeline - whole-project scanning still reports computed engine content") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_optional_shapes");
+        const project loaded = engine_test::write_project(directory.path() / "project", "all");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Shapes.cs", R"cs(class Shapes {
+    const string Skies = "engine://skies/";
+    void Show(string name) {
+        AssetRef<MeshAsset>.Find("engine://shapes/" + name);
+        AssetRef<Texture>.Find(Skies + name);
+        Scene.Load("assets://scenes/" + name);
+    }
+})cs"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Half.cs", "class Half { /*"));
+        const auto result = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "from 'engine://shapes/'") == 1);
+        CHECK(count_warnings(result.value(), "from 'engine://skies/'") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 2);
+        CHECK(count_warnings(result.value(), "Could not check all of") == 0);
+    }
+
+    TEST_CASE("export_pipeline - an incomplete source excluded by the compiler needs no advice") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_incomplete_obj");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/obj/Half.cs", "class Half { /*"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Could not check all of") == 0);
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+    }
+
+    TEST_CASE("export_pipeline - a whole project needs no computed path warning") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_all_code");
+        const project loaded = engine_test::write_project(directory.path() / "project", "all");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs",
+          R"cs(class Door { void Open(string name) { Scene.Load("assets://levels/" + name); } })cs"
+        ));
+        const auto result = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+    }
+
+    TEST_CASE("export_pipeline - matching ids in short constructors pack from scalar list array and property") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_short_ids");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Ids.cs", R"cs(class Ids {
+    static readonly AssetId Coin = new(0x1111111100004000UL, 0x8000000000000001UL);
+    public List<AssetId> Loot = new() { new(0x1111111100004000UL, 0x8000000000000002UL) };
+    public AssetId[] Levels = { new(0x1111111100004000UL, 0x8000000000000005UL) };
+    public AssetId Reward { get; } = new(0x1111111100004000UL, 0x8000000000000004UL);
+    Point Position { get; } = new(5, 3);
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(exported_project_assets(directory) ==
+            "data/entity.bytes, data/listed.bytes, data/nested.bytes, data/single.bytes, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - explicit collections and unrelated generic arguments create no field warning") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_explicit_fields");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Holder.cs", R"cs(class Holder {
+    public List<AssetRef<PrefabAsset>> Full = new List<AssetRef<PrefabAsset>>(16);
+    public List<AssetRef<PrefabAsset>> Empty = new List<AssetRef<PrefabAsset>>();
+    public AssetRef<PrefabAsset>[] Slots = new AssetRef<PrefabAsset>[4];
+    public Dictionary<string, AssetRef<PrefabAsset>> Map = Pick();
+    public Action<AssetId> Done = Pick();
+    [Tooltip("Pick one")] public AssetRef<PrefabAsset> Reward = Pick();
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Holder.cs, line 7, Reward") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 1);
+    }
+
+    TEST_CASE("export_pipeline - ambiguous bare constants keep one warning without an invented folder") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_ambiguous_constant");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Boxes.cs", R"cs(
+class Chest { public const string Folder = "assets://chests/"; }
+class Crate { public const string Folder = "assets://crates/"; }
+class Door { void Open() { Prefab.Find(Folder + name); } })cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Prefab.Find(Folder) builds an asset path.") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 1);
+    }
+
+    TEST_CASE("export_pipeline - code-only classes supply compiled defaults including a direct base field") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_code_only");
+        constexpr std::string_view CODE = R"cs(namespace Game;
+abstract class Enemy : ScriptBehaviour { public AssetRef<Sound> Drop = Rewards.Pick(); }
+class Bat : Enemy {}
+class Spawner : ScriptBehaviour { public AssetRef<Sound> Coin = Rewards.Coin; }
+class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); } })cs";
+        const auto hash = core::hash::fnv1a64(CODE);
+        const auto note = std::format(R"({{"schema_version":1,"classes":[
+          {{"name":"Game.Spawner","file":"assets://Spawn.cs","hash":"{:016x}","fields":[
+            {{"name":"Coin","kind":"ASSET","default":"{}"}}]}},
+          {{"name":"Game.Bat","file":"assets://Spawn.cs","hash":"{:016x}","fields":[
+            {{"name":"Drop","kind":"ASSET","default":"{}"}}]}}
+        ]}})", hash, SCRIPT_ASSET_SINGLE, hash, SCRIPT_ASSET_LISTED);
+        CONJURE_REQUIRE_OK(directory.write_text("project/.conjure/scripts/classes.json", note));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Spawn.cs", CODE));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(exported_project_assets(directory) == "data/listed.bytes, data/single.bytes, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - string keys in the Inspector stay quiet while paths and missing assets warn") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_text_ids");
+        constexpr std::string_view CODE = "namespace Game; class Spawner : ScriptBehaviour {}";
+        const auto note = std::format(R"({{"schema_version":1,"classes":[
+          {{"name":"Game.Spawner","file":"assets://Spawn.cs","hash":"{:016x}","fields":[
+            {{"name":"Key","kind":"STRING","default":""}},
+            {{"name":"Keys","kind":"LIST","elementKind":"STRING","default":[]}},
+            {{"name":"File","kind":"STRING","default":""}},
+            {{"name":"Clip","kind":"ASSET","default":""}}]}}
+        ]}})", core::hash::fnv1a64(CODE));
+        CONJURE_REQUIRE_OK(directory.write_text("project/.conjure/scripts/classes.json", note));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Spawn.cs", CODE));
+        constexpr auto FIELDS = R"("fields":{
+            "Key":"3fa85f64-5717-4562-b3fc-2c963f66afa6",
+            "Keys":["3fa85f64-5717-4562-b3fc-2c963f66afa7"],
+            "File":"assets://scenes/gone.scene.json",
+            "Clip":"3fa85f64-5717-4562-b3fc-2c963f66afa8"
+        })";
+        const auto archive = core::str::replace_all(
+          script_archive("Gate", FIELDS),
+          R"("hash": 7)",
+          std::format(R"("hash": {})", core::hash::fnv1a64("Game.Spawner"))
+        );
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/start.scene.json",
+          std::format(R"({{"format":"conjure.scene","version":1,"name":"start","settings":{{}},
+          "roots":["22222222-0000-4000-8000-000000000001"],{}}})", archive)
+        ));
+        const project loaded = engine_test::write_project(directory.path() / "project", "defaults", "start.scene.json");
+        const auto result = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "field 'Key'") == 0);
+        CHECK(count_warnings(result.value(), "field 'Keys'") == 0);
+        CHECK(count_warnings(result.value(), "field 'File'") == 1);
+        CHECK(count_warnings(result.value(), "field 'Clip'") == 1);
+    }
+
+    TEST_CASE("export_pipeline - a current class supplies an unknown default and a text path") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_known_field");
+        constexpr std::string_view CODE =
+          "namespace Game; class Spawner : ScriptBehaviour { public AssetRef<Sound> Drop = Pick(); }";
+        bool stale = false;
+        SUBCASE("current") {}
+        SUBCASE("a stale note does not hide the warning") {
+            stale = true;
+        }
+        const auto note = std::format(R"({{"schema_version":1,"classes":[
+          {{"name":"Game.Spawner","file":"assets://Spawn.cs","hash":"{:016x}","fields":[
+          {{"name":"Drop","kind":"ASSET","default":"{}"}},
+          {{"name":"Key","kind":"STRING","default":"3fa85f64-5717-4562-b3fc-2c963f66afa6"}},
+          {{"name":"Source","kind":"STRING","default":"assets://Spawn.cs"}},
+          {{"name":"Hint","kind":"STRING","default":"assets://data/listed.bytes"}}]}}
+        ]}})", stale ? 1u : core::hash::fnv1a64(CODE), SCRIPT_ASSET_SINGLE);
+        CONJURE_REQUIRE_OK(directory.write_text("project/.conjure/scripts/classes.json", note));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Spawn.cs", CODE));
+        write_script_asset(directory, "data/single.bytes", "conjure.assets.binary", SCRIPT_ASSET_SINGLE, "one");
+        write_script_asset(directory, "data/listed.bytes", "conjure.assets.binary", SCRIPT_ASSET_LISTED, "two");
+        const auto archive = core::str::replace_all(
+          script_archive("Gate", R"("fields":{})"),
+          R"("hash": 7)",
+          std::format(R"("hash": {})", core::hash::fnv1a64("Game.Spawner"))
+        );
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/start.scene.json",
+          std::format(R"({{"format":"conjure.scene","version":1,"name":"start","settings":{{}},
+          "roots":["22222222-0000-4000-8000-000000000001"],{}}})", archive)
+        ));
+        const project loaded = engine_test::write_project(directory.path() / "project", "defaults", "start.scene.json");
+        const auto result = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Spawn.cs, line 1, Drop") == (stale ? 1u : 0u));
+        CHECK(count_warnings(result.value(), "is no asset of this project") == 0);
+        CHECK(exported_project_assets(directory) ==
+              (stale ? "start.scene.json" : "data/listed.bytes, data/single.bytes, start.scene.json"));
+    }
+
+    TEST_CASE("export_pipeline - computed paths warn once unless Always Include covers the known prefix") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_code_paths");
+        std::string_view call = R"(AssetRef<Sound>.Find("assets://data/si" + suffix))";
+        std::string_view settings = {};
+        bool covered = false;
+        SUBCASE("the prefix alone is not a path") {}
+        SUBCASE("one of two candidates is not enough") {
+            call = R"(Conjure.Scene.Load($"assets://data/{suffix}"))";
+            settings = R"("assets": {"always_include": ["assets://data/single.bytes"]})";
+        }
+        SUBCASE("every known candidate covered") {
+            settings = R"("assets": {"always_include": ["assets://data/single.bytes"]})";
+            covered = true;
+        }
+        SUBCASE("literal expression uses the whole path") {
+            call = R"(AssetRef<Sound>.Find("assets://data/single.bytes"))";
+            covered = true;
+        }
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/Doors.cs",
+          std::format("class Doors {{\n void Open(string suffix) {{\n {};\n"
+                      " Prefab.Find(\"assets://prefabs/chest.prefab.json\");\n }}\n}}", call)
+        ));
+        const auto result = export_script_scene(directory, R"("fields": {})", settings);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == (covered ? 0u : 1u));
+        if (!covered) {
+            CHECK(count_warnings(result.value(), "Doors.cs, line 3") == 1);
+            CHECK(count_warnings(result.value(), "assets://data/") == 1);
+        }
+        CHECK(count_warnings(result.value(), "is no asset of this project") == 0);
+        const bool single = !settings.empty() || covered;
+        CHECK(exported_project_assets(directory) == (single
+          ? "data/nested.bytes, data/single.bytes, prefabs/chest.prefab.json, scenes/start.scene.json"
+          : "data/nested.bytes, prefabs/chest.prefab.json, scenes/start.scene.json"));
+    }
+
+    TEST_CASE("export_pipeline - an incomplete source gives one warning across closure expansion") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_incomplete_source");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Half.cs", "class Half { /*"));
+        const auto result = export_script_scene(
+          directory, R"("fields": {"Next":"assets://prefabs/chest.prefab.json"})"
+        );
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Half.cs") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 1);
+        CHECK(exported_project_assets(directory) ==
+          "data/nested.bytes, prefabs/chest.prefab.json, scenes/start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - an unknown script default names the field and skips a commented call") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_unknown_default");
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/Treasure.cs",
+          "class Treasure : ScriptBehaviour { public AssetRef<Sound> Drop = ChooseClip();\n"
+          " public AssetRef<Sound> Bell = new(ChooseSoundId()); }\n"
+          "/* Prefab.Find(anotherPath); */"
+        ));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Treasure.cs, line 1, Drop") == 1);
+        CHECK(count_warnings(result.value(), "Treasure.cs, line 2, Bell") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 2);
+    }
+
+    TEST_CASE("export_pipeline - the reachable class uses its current default unless the field is overridden") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_class_defaults");
+        write_script_asset(directory, "data/single.bytes", "conjure.assets.binary", SCRIPT_ASSET_SINGLE, "one");
+        write_script_asset(directory, "data/listed.bytes", "conjure.assets.binary", SCRIPT_ASSET_LISTED, "two");
+        constexpr std::string_view CODE = "namespace Game; class Spawner : ScriptBehaviour {}";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Spawn.cs", CODE));
+        bool runtime = false;
+        bool stale = false;
+        bool cleared = false;
+        SUBCASE("matching compiler note") {}
+        SUBCASE("stale compiler note") {
+            stale = true;
+        }
+        SUBCASE("explicitly empty list") {
+            cleared = true;
+        }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        SUBCASE("loaded module with no note") {
+            runtime = true;
+        }
+#endif
+        const auto classes = std::format(R"({{"schema_version":1,"classes":[
+          {{"name":"Game.Spawner","file":"assets://Spawn.cs","hash":"{:016x}","fields":[
+            {{"name":"Drops","kind":"LIST","elementKind":"ASSET","meta":{{"hidden":true}},"default":["{}"]}}]}},
+          {{"name":"Game.Absent","file":"assets://Spawn.cs","hash":"{:016x}","fields":[
+            {{"name":"Drop","kind":"ASSET","elementKind":"INT32","default":"{}"}}]}}
+        ]}})", stale ? 1u : core::hash::fnv1a64(CODE), SCRIPT_ASSET_SINGLE, core::hash::fnv1a64(CODE),
+          SCRIPT_ASSET_LISTED);
+        if (runtime) {
+            CONJURE_REQUIRE_OK(directory.write_text("project/Plugin.dll", "plugin"));
+            CONJURE_REQUIRE_OK(directory.write_text("project/Plugin.classes.json", classes));
+        } else {
+            CONJURE_REQUIRE_OK(directory.write_text("project/.conjure/scripts/classes.json", classes));
+        }
+        const auto archive = core::str::replace_all(
+          script_archive("Gate", cleared ? R"("fields":{"Drops":[]})" : R"("fields":{})"),
+          R"("hash": 7)",
+          std::format(R"("hash": {})", core::hash::fnv1a64("Game.Spawner"))
+        );
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/start.scene.json",
+          std::format(R"({{"format":"conjure.scene","version":1,"name":"start","settings":{{}},
+            "roots":["22222222-0000-4000-8000-000000000001"],{}}})", archive)
+        ));
+        const project loaded = engine_test::write_project(directory.path() / "project", "defaults", "start.scene.json");
+        application_desc desc = project_desc(loaded, 0);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (runtime) {
+            desc.config.scripting.enabled = true;
+            desc.config.scripting.required = true;
+            desc.config.scripting.useNullHost = true;
+            desc.config.scripting.gameAssembly = "Plugin.dll";
+        }
+#endif
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = directory.path() / "out";
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        const auto result = pipeline.run(settings);
+        CONJURE_REQUIRE_OK(result);
+        const auto expected = stale || cleared ? "start.scene.json" : "data/single.bytes, start.scene.json";
+        CHECK(exported_project_assets(directory) == expected);
+        app.shutdown();
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("export_pipeline - editing the source invalidates a loaded class default") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_changed_class");
+        constexpr std::string_view CODE =
+          "namespace Game; class Spawner : ScriptBehaviour { public AssetRef<Sound> Drop = Rewards.Old; }";
+        const auto classes = std::format(R"({{"schema_version":1,"classes":[
+          {{"name":"Game.Spawner","file":"assets://Spawn.cs","hash":"{:016x}","fields":[
+            {{"name":"Drop","kind":"ASSET","elementKind":"INT32","default":"{}"}}]}}
+        ]}})", core::hash::fnv1a64(CODE), SCRIPT_ASSET_SINGLE);
+        CONJURE_REQUIRE_OK(directory.write_text("project/.conjure/scripts/classes.json", classes));
+        CONJURE_REQUIRE_OK(directory.write_text("project/Plugin.dll", "plugin"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/Plugin.classes.json", classes));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Spawn.cs", CODE));
+        write_script_asset(directory, "data/single.bytes", "conjure.assets.binary", SCRIPT_ASSET_SINGLE, "one");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/start.scene.json",
+            R"({"format":"conjure.scene","version":1,"name":"Home","settings":{},"roots":[],"archive":{"entities":[]}})"
+        ));
+        const project loaded = engine_test::write_project(directory.path() / "project", "defaults", "start.scene.json");
+        application_desc desc = project_desc(loaded, 0);
+        desc.config.scripting.enabled = true;
+        desc.config.scripting.required = true;
+        desc.config.scripting.useNullHost = true;
+        desc.config.scripting.gameAssembly = "Plugin.dll";
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const auto &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        const auto hash = core::hash::fnv1a64("Game.Spawner");
+        REQUIRE(runtime.classes().find(hash) != nullptr);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Spawn.cs",
+            "namespace Game; class Spawner : ScriptBehaviour { public AssetRef<Sound> Drop = Rewards.New; }"
+        ));
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = directory.path() / "out";
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        const auto result = pipeline.run(settings);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Spawn.cs, line 1, Drop has an unknown asset default") == 1);
+        CHECK(exported_project_assets(directory) == "start.scene.json");
+        app.shutdown();
+    }
+
     TEST_CASE("export_pipeline - a loaded class outside the project sources is not a missing script") {
         log_capture logs = {};
         const temp_directory directory("engine_export_external_script");
@@ -9672,6 +10568,34 @@ namespace {
 }
 
 TEST_SUITE("engine/export") {
+
+    TEST_CASE("export_pipeline - Always Include for a model covers a computed mesh suffix") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_model_suffix");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/models/tree.gltf", export_model()));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/models/Trees.cs",
+            R"cs(class Trees { void Read(int n) { AssetRef<Item>.Find("assets://models/tree.gltf#mesh/" + n); } })cs"
+        ));
+        const auto result = export_script_scene(
+          directory, R"("fields": {})", R"("assets":{"always_include":["assets://models/tree.gltf"]})"
+        );
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+    }
+
+    TEST_CASE("export_pipeline - including a model covers its parts for a computed path") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_covered_model");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/models/tree.gltf", export_model()));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/models/Trees.cs",
+          R"cs(class Trees { void Read(string key) { AssetRef<Item>.Find("assets://models/" + key); } })cs"
+        ));
+        const auto result = export_script_scene(
+          directory, R"("fields": {})", R"("assets":{"always_include":["assets://models/tree.gltf"]})"
+        );
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+    }
 
     TEST_CASE("export_pipeline - a model that cannot be cooked is one failure of a refused export, used by the scene "
               "that names its meshes") {

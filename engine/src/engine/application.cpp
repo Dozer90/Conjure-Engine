@@ -553,8 +553,18 @@ void application::shutdown() {
         // 2. Scenes first: component destructors run while every owner is alive (R29).
         if (mServices->scenes != nullptr) {
             mServices->scenes->unload_all();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            // Release the last script holds before collecting assets and detaching their module loaders.
+            if (mContext.scripting != nullptr && mContext.scripting->on_late_writes.is_bound()) {
+                mContext.scripting->on_late_writes();
+            }
+#endif
         }
         if (mServices->assetManager != nullptr) {
+            // Waiting for jobs alone leaves their slots in flight until the completions drain.
+            if (mServices->assetManager->cancel_unused_loads()) {
+                mServices->assetManager->flush();
+            }
             CONJURE_UNUSED(mServices->assetManager->collect());
         }
     }

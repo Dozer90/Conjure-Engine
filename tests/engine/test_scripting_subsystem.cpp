@@ -6,8 +6,12 @@
 #include "engine_test_support.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_source.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/assets/binary_asset.h"
+#include "conjure/assets/cooked_blob.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/math.h"
@@ -29,6 +33,7 @@
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -37,8 +42,10 @@
 #include "conjure/scripting/script_assets.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_component.h"
+#include "conjure/scripting/script_fields.h"
 #include "conjure/scripting/script_host.h"
 #include "conjure/scripting/script_runtime.h"
+#include "engine/subsystems/script_asset_holds.h"
 #include "engine/subsystems/scripting_subsystem.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
@@ -49,8 +56,9 @@
 
 #include <algorithm>
 #include <array>
-#include <filesystem>
 #include <format>
+#include <filesystem>
+#include <chrono>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -279,9 +287,807 @@ namespace {
         CONJURE_REQUIRE_OK(desc);
         return std::move(desc).value();
     }
+
+    void add_script_blob(assets::memory_asset_source &source, const core::uuid &id) {
+        const assets::cooked_blob_header header = {
+          .type = assets::asset_type_traits<assets::binary_asset>::id(),
+          .typeVersion = 1,
+          .importerVersion = 1,
+          .id = id,
+        };
+        source.add(assets::make_cooked_blob(header, {}, {std::byte{1}}), id.to_string());
+    }
+
+    [[nodiscard]] scripting::script_class_info script_asset_class(const core::uuid &id) {
+        auto info = sleeper_class();
+        using kind = scripting::script_field_kind;
+        const auto defaults = core::json::object({{"Link", id.to_string()}, {"Label", ""}});
+        info.fields.push_back({
+          .hash = scripting::script_name_hash("Link"),
+          .name = "Link",
+          .kind = kind::ASSET,
+          .defaultValue = core::json::document::from_value(defaults.root()["Link"]),
+        });
+        info.fields.push_back({
+          .hash = scripting::script_name_hash("Links"),
+          .name = "Links",
+          .kind = kind::LIST,
+          .elementKind = kind::ASSET,
+          .defaultValue = core::json::document::array(),
+        });
+        info.fields.push_back({
+          .hash = scripting::script_name_hash("Label"),
+          .name = "Label",
+          .kind = kind::STRING,
+          .defaultValue = core::json::document::from_value(defaults.root()["Label"]),
+        });
+        return info;
+    }
+
+    // With inline jobs every read is on the manager thread. A queued job counts as in flight until
+    // its completion drains, whereas an inline blocking decode never occupies a dispatch slot.
+    class batch_source final : public assets::asset_source {
+        public:
+            assets::memory_asset_source files = {};
+            const assets::asset_manager *manager = nullptr;
+            mutable std::vector<u32> jobsAtRead = {};
+
+            bool contains(const assets::asset_id &id) const noexcept override {
+                return files.contains(id);
+            }
+
+            std::optional<assets::asset_type_id> type_of(const assets::asset_id &id) const noexcept override {
+                return files.type_of(id);
+            }
+
+            std::optional<assets::asset_id> find_by_path(std::string_view path) const override {
+                return files.find_by_path(path);
+            }
+
+            core::result<assets::cooked_blob> read(const assets::asset_id &id) const override {
+                jobsAtRead.push_back(manager->stats().jobsInFlight);
+                return files.read(id);
+            }
+    };
 }
 
 TEST_SUITE("engine/scripting_subsystem") {
+    TEST_CASE("scripting_subsystem - a prefab dispatches dependencies beyond the first batch before creation") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        auto &active = app.context().scenes->active();
+        const core::uuid id(23, 1);
+        const auto root = active.create_entity(core::string_id("Spawner"));
+        CONJURE_REQUIRE_OK(root);
+        const auto prefab = scene::prefab::build_document(active, root.value(), "Bullet");
+        CONJURE_REQUIRE_OK(prefab);
+        core::json::writer writer = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(prefab.value(), writer));
+        const std::string data = writer.finish();
+        const auto bytes = std::as_bytes(std::span<const char>(data.data(), data.size()));
+        auto source = std::make_unique<batch_source>();
+        source->manager = &manager;
+        const auto &reads = source->jobsAtRead;
+        std::vector<assets::asset_id> dependencies = {};
+        for (u32 i = 0; i <= assets::DEFAULT_MAX_JOBS_IN_FLIGHT; ++i) {
+            dependencies.emplace_back(24, i + 1);
+            add_script_blob(source->files, dependencies.back());
+        }
+        const assets::cooked_blob_header header = {
+            .type = assets::asset_type_traits<scene::prefab_asset>::id(),
+            .typeVersion = 1,
+            .importerVersion = 1,
+            .id = id,
+        };
+        source->files.add(assets::make_cooked_blob(header, dependencies, {bytes.begin(), bytes.end()}));
+        manager.add_source(std::move(source));
+        null_host_of(scripts).add_fake_class(script_asset_class(id));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        (void) add_fake_script(scripts, root.value(), SLEEPER);
+        scripts.flush_pending();
+        REQUIRE(reads.size() == 1 + dependencies.size());
+        CHECK(reads[1] > 0);
+        CHECK(reads.back() > 0);
+        CHECK(manager.state_of(id) == assets::asset_state::LOADED);
+        for (const auto &asset : dependencies) {
+            CHECK(manager.state_of(asset) == assets::asset_state::LOADED);
+        }
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - supervised creation refills a batch between waits") {
+        CHECK(SUPERVISED_SCRIPT_ASSET_WAIT == std::chrono::seconds(25));
+        const core::uuid id(25, 1);
+        const core::uuid last(25, assets::DEFAULT_MAX_JOBS_IN_FLIGHT + 1);
+        u32 waits = 0;
+        bool watching = false;
+        auto desc = engine_test::make_desc(null_host_config());
+        desc.progress = [&](const engine_context &context, application_progress progress) {
+            if (watching && progress == application_progress::LOADING) {
+                ++waits;
+                if (waits == 2) {
+                    CHECK(context.assets->state_of(last) == assets::asset_state::LOADING);
+                }
+            }
+        };
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        const auto root = app.context().scenes->active().create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(root);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        auto info = script_asset_class(id);
+        add_script_blob(*source, id);
+        for (u32 i = 0; i < assets::DEFAULT_MAX_JOBS_IN_FLIGHT; ++i) {
+            const core::uuid next(25, i + 2);
+            add_script_blob(*source, next);
+            info.fields[1].defaultValue.push_back(next.to_string());
+        }
+        app.context().assets->add_source(std::move(source));
+        null_host_of(scripts).add_fake_class(info);
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        watching = true;
+        (void) add_fake_script(scripts, root.value(), SLEEPER);
+        scripts.flush_pending();
+        watching = false;
+        CHECK(waits == assets::DEFAULT_MAX_JOBS_IN_FLIGHT + 1);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - a held prefab prepares nested script fields before creation and cuts cycles") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &assets = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        auto &host = null_host_of(scripts);
+        scripts.set_mode(scripting::script_mode::EDIT);
+        const core::uuid outer(1, 1);
+        const core::uuid inner(1, 2);
+        const core::uuid sound(1, 3);
+        const core::uuid text(1, 4);
+        const core::uuid level(1, 5);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, sound);
+        add_script_blob(*source, text);
+        const assets::cooked_blob_header sceneHeader = {
+            .type = assets::asset_type_traits<scene::scene_asset>::id(),
+            .typeVersion = 1,
+            .importerVersion = 1,
+            .id = level,
+        };
+        source->add(assets::make_cooked_blob(sceneHeader, {}, {}), "level.scene.json");
+        host.add_fake_class(script_asset_class(outer));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        auto &active = app.context().scenes->active();
+        // The second prefab's list refers back to the first. Neither prefab has a hard dependency.
+        for (const auto &id : {outer, inner}) {
+            const auto child = active.create_entity(core::string_id("child"));
+            CONJURE_REQUIRE_OK(child);
+            core::json::document list = core::json::document::array();
+            list.push_back((id == outer ? inner : outer).to_string());
+            if (id == inner) {
+                list.push_back(level.to_string());
+                list.push_back(sound.to_string());
+            }
+            const auto fields = core::json::object({{"Link", ""}, {"Links", list}, {"Label", text.to_string()}});
+            REQUIRE(scripts.add_script(child.value(), SLEEPER, fields.root()).is_valid());
+            const auto prefab = scene::prefab::build_document(active, child.value(), "child");
+            CONJURE_REQUIRE_OK(prefab);
+            core::json::writer writer = {};
+            CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(prefab.value(), writer));
+            const std::string data = writer.finish();
+            const auto bytes = std::as_bytes(std::span<const char>(data.data(), data.size()));
+            const assets::cooked_blob_header header = {
+              .type = assets::asset_type_traits<scene::prefab_asset>::id(),
+              .typeVersion = 1,
+              .importerVersion = 1,
+              .id = id,
+            };
+            source->add(assets::make_cooked_blob(header, {}, {bytes.begin(), bytes.end()}), id.to_string());
+            CONJURE_REQUIRE_OK(active.destroy_now(child.value()));
+        }
+        assets.add_source(std::move(source));
+        const auto root = active.create_entity(core::string_id("spawner"));
+        CONJURE_REQUIRE_OK(root);
+        const auto script = add_fake_script(scripts, root.value(), SLEEPER);
+        const auto before = saved_scene(active);
+        bool created = false;
+        host.set_create_hook([&](const auto &, i32) {
+            created = true;
+            CHECK(assets.state_of(outer) == assets::asset_state::LOADED);
+            CHECK(assets.state_of(inner) == assets::asset_state::LOADED);
+            CHECK(assets.state_of(sound) == assets::asset_state::LOADED);
+            CHECK(assets.find_slot(text) == nullptr);
+            CHECK(assets.find_slot(level) == nullptr);
+        });
+        scripts.set_mode(scripting::script_mode::PLAY);
+        REQUIRE(created);
+        assets.collect();
+        CHECK(assets.state_of(sound) == assets::asset_state::LOADED);
+        scripts.set_mode(scripting::script_mode::EDIT);
+        CHECK(saved_scene(active) == before);
+        scripts.remove_script(root.value(), script);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        assets.collect();
+        CHECK(assets.state_of(outer) == assets::asset_state::UNLOADED);
+        CHECK(assets.state_of(inner) == assets::asset_state::UNLOADED);
+        CHECK(assets.state_of(sound) == assets::asset_state::UNLOADED);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - stopped edits and reload transfer the automatic hold to the current field") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &assets = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        auto &host = null_host_of(scripts);
+        scripts.set_mode(scripting::script_mode::EDIT);
+        const core::uuid start(2, 1);
+        const core::uuid other(2, 2);
+        const core::uuid later(2, 3);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, start);
+        add_script_blob(*source, other);
+        add_script_blob(*source, later);
+        assets.add_source(std::move(source));
+        auto &active = app.context().scenes->active();
+        const auto root = active.create_entity(core::string_id("holder"));
+        CONJURE_REQUIRE_OK(root);
+        const auto first = add_fake_script(scripts, root.value(), SLEEPER);
+        const auto second = add_fake_script(scripts, root.value(), SLEEPER);
+        auto initial = script_asset_class(start);
+        initial.fields.erase(initial.fields.begin() + 1);
+        host.add_fake_class(initial);
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        assets.flush();
+        CHECK(assets.state_of(start) == assets::asset_state::LOADED);
+        const auto edit = core::json::object({{"Link", other.to_string()}});
+        CONJURE_REQUIRE_OK(scripts.set_field(second, scripting::script_name_hash("Link"), edit.root()["Link"]));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        assets.flush();
+        assets.collect();
+        CHECK(assets.state_of(start) == assets::asset_state::LOADED);
+        CHECK(assets.state_of(other) == assets::asset_state::LOADED);
+        scripts.remove_script(root.value(), first);
+        scripts.set_mode(scripting::script_mode::PLAY);
+        host.clear_fake_classes();
+        auto updated = script_asset_class(start);
+        updated.fields[1].defaultValue.push_back(later.to_string());
+        host.add_fake_class(updated);
+        bool reloaded = false;
+        host.set_reload_hook([&](const auto &, i32) {
+            reloaded = true;
+            CHECK(assets.state_of(later) == assets::asset_state::LOADED);
+        });
+        CONJURE_REQUIRE_OK(scripts.reload_game_assembly({}));
+        CHECK(reloaded);
+        assets.collect();
+        CHECK(assets.state_of(start) == assets::asset_state::UNLOADED);
+        CHECK(assets.state_of(other) == assets::asset_state::LOADED);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - creation dispatches the whole batch and reports each wait") {
+        u32 finished = 0;
+        bool watching = false;
+        auto desc = engine_test::make_desc(null_host_config());
+        const core::uuid first(7, 1);
+        const core::uuid second(7, 2);
+        desc.progress = [&](const engine_context &context, application_progress progress) {
+            if (watching && progress == application_progress::LOADING) {
+                ++finished;
+                for (const auto &id : {first, second}) {
+                    CHECK(context.assets->state_of(id) != assets::asset_state::UNLOADED);
+                    CHECK(context.assets->state_of(id) != assets::asset_state::QUEUED);
+                }
+            }
+        };
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, first);
+        add_script_blob(*source, second);
+        app.context().assets->add_source(std::move(source));
+        auto info = script_asset_class(first);
+        info.fields[1].defaultValue.push_back(second.to_string());
+        null_host_of(scripts).add_fake_class(info);
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto owner = app.context().scenes->active().create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(owner);
+        watching = true;
+        (void) add_fake_script(scripts, owner.value(), SLEEPER);
+        scripts.flush_pending();
+        watching = false;
+        CHECK(finished == 2);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - a timeout never repeats at a later spawn during the same load") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        const core::uuid id(7, 3);
+        const auto owner = app.context().scenes->active().create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(owner);
+        auto &host = null_host_of(scripts);
+        host.add_fake_class(script_asset_class(id));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        {
+            // Zero budget leaves even completed CPU work awaiting publication until the manager drains it.
+            auto source = std::make_unique<assets::memory_asset_source>();
+            add_script_blob(*source, id);
+            assets::asset_manager_desc desc = {};
+            desc.jobs = app.context().jobs;
+            desc.source = std::move(source);
+            desc.blockingTimeoutSeconds = 0.0;
+            assets::asset_manager manager(std::move(desc));
+            CONJURE_REQUIRE_OK(assets::register_binary_asset_type(manager.types()));
+            u32 waits = 0;
+            script_asset_holds holds = {};
+            holds.attach(manager, nullptr, scripts, [&]() { ++waits; });
+            std::vector<bool> firstBatch = {};
+            const auto before = scripts.before_create_instances;
+            scripts.before_create_instances = decltype(before)::bind(
+              [&firstBatch, &before](std::span<const scripting::script_entry_id> ids, bool first) {
+                  firstBatch.push_back(first);
+                  before(ids, first);
+              }
+            );
+            bool added = false;
+            host.set_create_hook([&](const auto &, i32) {
+                if (!added) {
+                    added = true;
+                    (void) add_fake_script(scripts, owner.value(), SLEEPER);
+                }
+            });
+            (void) add_fake_script(scripts, owner.value(), SLEEPER);
+            scripts.flush_pending();
+            (void) add_fake_script(scripts, owner.value(), SLEEPER);
+            scripts.flush_pending();
+            REQUIRE(firstBatch.size() == 3);
+            CHECK(firstBatch[0]);
+            CHECK_FALSE(firstBatch[1]);
+            CHECK(firstBatch[2]);
+            CHECK(waits == 1);
+            manager.flush();
+            CHECK(manager.state_of(id) == assets::asset_state::LOADED);
+            host.set_create_hook({});
+        }
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - only changes to asset snapshots advance the revision") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        const core::uuid first(30, 1);
+        const core::uuid second(30, 2);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, first);
+        add_script_blob(*source, second);
+        app.context().assets->add_source(std::move(source));
+        auto info = script_asset_class(first);
+        info.fields[1].defaultValue.push_back(second.to_string());
+        null_host_of(scripts).add_fake_class(info);
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto owner = app.context().scenes->active().create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(owner);
+        const auto id = add_fake_script(scripts, owner.value(), SLEEPER);
+        scripts.flush_pending();
+        const auto &entry = CONJURE_REQUIRE_NOT_NULL(scripts.entry(id));
+        REQUIRE(entry.is_live());
+        const i32 slot = entry.managedSlot;
+        std::array<u64, 2> keys = {info.fields[0].hash, info.fields[1].hash};
+        std::array<conjure_uuid, 2> ids = {{{30, 1}, {30, 2}}};
+        const u64 initial = scripts.asset_revision();
+        SUBCASE("first report differs") {
+            ids[0] = ids[1];
+            REQUIRE(scripts.update_asset_fields(slot, keys, ids));
+            CHECK(scripts.asset_revision() > initial);
+        }
+        SUBCASE("the Inspector reads a changed live value before the first report") {
+            const auto fields = core::json::object({{"Link", second.to_string()}});
+            const auto bytes = scripting::json_to_blob(info, fields.root(), {});
+            CONJURE_REQUIRE_OK(bytes);
+            std::vector<u8> blob(bytes.value());
+            CONJURE_REQUIRE_OK(scripting::json_to_blob(info, fields.root(), blob));
+            null_host_of(scripts).set_collect_override(slot, std::move(blob));
+            scripts.on_late_writes();
+            const u64 beforeRead = scripts.asset_revision();
+            const auto current = scripts.collect_entry_fields(id);
+            CONJURE_REQUIRE_OK(current);
+            REQUIRE(current.value().root()["Link"].as_string() == second.to_string());
+            ids[0] = ids[1];
+            REQUIRE(scripts.update_asset_fields(slot, keys, ids));
+            CHECK(scripts.asset_revision() > beforeRead);
+            const u64 reported = scripts.asset_revision();
+            CONJURE_REQUIRE_OK(scripts.collect_entry_fields(id));
+            CHECK(scripts.asset_revision() == reported);
+        }
+        SUBCASE("matching stored scalar and list followed by a live edit and a clear") {
+            REQUIRE(scripts.update_asset_fields(slot, keys, ids));
+            CHECK(scripts.asset_revision() == initial);
+            ids[1] = ids[0];
+            REQUIRE(scripts.update_asset_fields(slot, keys, ids));
+            const u64 edited = scripts.asset_revision();
+            CHECK(edited > initial);
+            REQUIRE(scripts.update_asset_fields(slot, keys, ids));
+            CHECK(scripts.asset_revision() == edited);
+            REQUIRE(scripts.update_asset_fields(slot, {}, {}));
+            CHECK(scripts.asset_revision() > edited);
+        }
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - replacement keeps shared script assets then collects abandoned ones") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        auto &scenes = CONJURE_REQUIRE_NOT_NULL(app.context().scenes);
+        const core::uuid id(7, 4);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, id);
+        manager.add_source(std::move(source));
+        null_host_of(scripts).add_fake_class(script_asset_class(id));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file("restart.scene.json", scripted_scene_text("Room", 70)));
+        u32 loads = 0;
+        const auto watch = manager.subscribe([&](const assets::asset_event &event) {
+            if (event.id == id && event.kind == assets::asset_event_kind::LOADED) {
+                ++loads;
+            }
+        });
+        CONJURE_REQUIRE_OK(scenes.load_file(files, "restart.scene.json", scene::load_mode::REPLACE));
+        scripts.flush_pending();
+        manager.flush();
+        manager.update();
+        REQUIRE(loads == 1);
+        SUBCASE("a spawned root survives until the final pass of a restart") {
+            CONJURE_REQUIRE_OK(scenes.active().create_entity(core::string_id("Bullet")));
+            CONJURE_REQUIRE_OK(scenes.load_file(files, "restart.scene.json", scene::load_mode::REPLACE));
+            scripts.flush_pending();
+            manager.flush();
+            manager.update();
+            CHECK(manager.state_of(id) == assets::asset_state::LOADED);
+            CHECK(loads == 1);
+        }
+        SUBCASE("the next scene does not use the asset") {
+            CONJURE_REQUIRE_OK(files.write_text_file("empty.scene.json",
+                R"({"format":"conjure.scene","version":1,"name":"Empty","settings":{},"roots":[],)"
+                R"("archive":{"entities":[]}})"));
+            CONJURE_REQUIRE_OK(scenes.load_file(files, "empty.scene.json", scene::load_mode::REPLACE));
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(manager.state_of(id) == assets::asset_state::UNLOADED);
+        }
+        manager.unsubscribe(watch);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - restarting a scene reuses the script field payload") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        auto &scenes = CONJURE_REQUIRE_NOT_NULL(app.context().scenes);
+        const core::uuid id(7, 4);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, id);
+        manager.add_source(std::move(source));
+        null_host_of(scripts).add_fake_class(script_asset_class(id));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file("restart.scene.json", scripted_scene_text("Room", 70)));
+        u32 loads = 0;
+        const auto watch = manager.subscribe([&](const assets::asset_event &event) {
+            if (event.id == id && event.kind == assets::asset_event_kind::LOADED) {
+                ++loads;
+            }
+        });
+        for (u32 start = 0; start < 2; ++start) {
+            CONJURE_REQUIRE_OK(scenes.load_file(files, "restart.scene.json", scene::load_mode::REPLACE));
+            scripts.flush_pending();
+            manager.flush();
+            manager.update();
+            CHECK(manager.state_of(id) == assets::asset_state::LOADED);
+            CHECK(loads == 1);
+        }
+        scenes.unload_all();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        manager.collect();
+        CHECK(manager.state_of(id) == assets::asset_state::UNLOADED);
+        manager.unsubscribe(watch);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - module detach suspends matching script holds until asked again") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const core::uuid id(6, 1);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, id);
+        manager.add_source(std::move(source));
+        null_host_of(scripts).add_fake_class(script_asset_class(id));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        auto &active = app.context().scenes->active();
+        const auto owner = active.create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(owner);
+        (void) add_fake_script(scripts, owner.value(), SLEEPER);
+        scripts.flush_pending();
+        REQUIRE(manager.state_of(id) == assets::asset_state::LOADED);
+        scripts.give_up(id);
+        std::vector<assets::asset_id> taken = {};
+        const assets::asset_type_id other[] = {assets::asset_type_traits<scene::prefab_asset>::id()};
+        scripts.let_go_of(other, taken);
+        CHECK(taken.empty());
+        manager.collect();
+        CHECK(manager.state_of(id) == assets::asset_state::LOADED);
+
+        const assets::asset_type_id types[] = {assets::asset_type_traits<assets::binary_asset>::id()};
+        scripts.let_go_of(types, taken);
+        REQUIRE(taken.size() == 1);
+        CHECK(taken.front() == id);
+        manager.collect();
+        (void) add_fake_script(scripts, owner.value(), SLEEPER);
+        scripts.flush_pending();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(manager.state_of(id) == assets::asset_state::UNLOADED);
+        scripts.ask_again();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        manager.flush();
+        manager.collect();
+        CHECK(manager.state_of(id) == assets::asset_state::LOADED);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - a script releases a finalising asset on deletion") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        scripts.set_mode(scripting::script_mode::EDIT);
+        const core::uuid id(26, 1);
+        const core::uuid dependency(26, 2);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, dependency);
+        const assets::cooked_blob_header header = {
+            .type = assets::asset_type_traits<assets::binary_asset>::id(),
+            .typeVersion = 1,
+            .importerVersion = 1,
+            .id = id,
+        };
+        source->add(assets::make_cooked_blob(header, {dependency}, {std::byte{1}}));
+        manager.add_source(std::move(source));
+        null_host_of(scripts).add_fake_class(script_asset_class(id));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto owner = app.context().scenes->active().create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(owner);
+        (void) add_fake_script(scripts, owner.value(), SLEEPER);
+        scripts.on_late_writes();
+        manager.update();
+        REQUIRE(manager.state_of(id) == assets::asset_state::FINALISING);
+        CHECK_FALSE(manager.cancel_load(id));
+        scripts.give_up(id);
+        CHECK(manager.cancel_load(id));
+        CHECK(manager.state_of(id) == assets::asset_state::UNLOADED);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - deleting a queued asset can cancel its script request") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        scripts.set_mode(scripting::script_mode::EDIT);
+        const core::uuid id(6, 2);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, id);
+        manager.add_source(std::move(source));
+        null_host_of(scripts).add_fake_class(script_asset_class(id));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto owner = app.context().scenes->active().create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(owner);
+        (void) add_fake_script(scripts, owner.value(), SLEEPER);
+        scripts.on_late_writes();
+        REQUIRE(manager.state_of(id) == assets::asset_state::QUEUED);
+        CHECK_FALSE(manager.cancel_load(id));
+        scripts.give_up(id);
+        CHECK(manager.cancel_load(id));
+        CHECK(manager.state_of(id) == assets::asset_state::UNLOADED);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - scene fields and lists leave loading to Scene.Load") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const core::uuid first(5, 1);
+        const core::uuid second(5, 2);
+        const core::uuid clip(5, 3);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, clip);
+        for (const auto id : {first, second}) {
+            const assets::cooked_blob_header header = {
+                .type = assets::asset_type_traits<scene::scene_asset>::id(),
+                .typeVersion = 1,
+                .importerVersion = 1,
+                .id = id,
+            };
+            source->add(assets::make_cooked_blob(header, {}, {}), id.to_string());
+        }
+        manager.add_source(std::move(source));
+        auto info = script_asset_class(first);
+        info.fields.front().meta = core::json::object({{"assetType", "conjure.scene.scene"}});
+        info.fields[1].defaultValue.push_back(second.to_string());
+        info.fields[1].defaultValue.push_back(clip.to_string());
+        null_host_of(scripts).add_fake_class(info);
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto owner = app.context().scenes->active().create_entity(core::string_id("Door"));
+        CONJURE_REQUIRE_OK(owner);
+        (void) add_fake_script(scripts, owner.value(), SLEEPER);
+        scripts.flush_pending();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(manager.find_slot(first) == nullptr);
+        CHECK(manager.find_slot(second) == nullptr);
+        CHECK(manager.state_of(clip) == assets::asset_state::LOADED);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - a valid sibling neither hides nor repeats a field warning") {
+        log_capture logs = {};
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const core::uuid id(5, 4);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, id);
+        manager.add_source(std::move(source));
+        auto info = script_asset_class(id);
+        info.fields[1].defaultValue.push_back(id.to_string());
+        usize wrong = 0;
+        SUBCASE("the list is right") {}
+        SUBCASE("the scalar is right") {
+            wrong = 1;
+        }
+        info.fields[wrong].meta = core::json::object({{"assetType", "conjure.scene.prefab"}});
+        null_host_of(scripts).add_fake_class(info);
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto owner = app.context().scenes->active().create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(owner);
+        const auto install = [&]() {
+            const auto live = add_fake_script(scripts, owner.value(), SLEEPER);
+            scripts.flush_pending();
+            CONJURE_REQUIRE_OK(app.step_frame());
+            return live;
+        };
+        const auto count = [&]() {
+            const auto messages = logs.messages(core::log_level::WARN);
+            return std::count_if(messages.begin(), messages.end(), [&](const auto &line) {
+                return line.find("Game.Sleeper." + info.fields[wrong].name + ":") != std::string::npos &&
+                  line.find("wrong type") != std::string::npos;
+            });
+        };
+        const auto original = install();
+        CHECK(manager.state_of(id) == assets::asset_state::LOADED);
+        CHECK(count() == 1);
+        scripts.remove_script(owner.value(), original);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        (void) install();
+        CHECK(count() == 2);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - wrong types and broken prefabs identify their fields only once") {
+        log_capture logs = {};
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const core::uuid wrong(4, 1);
+        const core::uuid broken(4, 2);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, wrong);
+        const assets::cooked_blob_header header = {
+          .type = assets::asset_type_traits<scene::prefab_asset>::id(),
+          .typeVersion = 1,
+          .importerVersion = 1,
+          .id = broken,
+        };
+        source->add(assets::make_cooked_blob(header, {}, {std::byte{0}}), "bad.prefab.json");
+        manager.add_source(std::move(source));
+        auto info = script_asset_class(wrong);
+        info.fields.front().meta = core::json::object({{"assetType", "conjure.scene.prefab"}});
+        info.fields[1].defaultValue.push_back(broken.to_string());
+        null_host_of(scripts).add_fake_class(info);
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto owner = app.context().scenes->active().create_entity(core::string_id("Spawner"));
+        CONJURE_REQUIRE_OK(owner);
+        const auto live = add_fake_script(scripts, owner.value(), SLEEPER);
+        scripts.flush_pending();
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(scripts.entry(live)).is_live());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(manager.find_slot(wrong) == nullptr);
+        CHECK(manager.state_of(broken) == assets::asset_state::FAILED);
+        const auto messages = logs.messages(core::log_level::WARN);
+        CHECK(std::count_if(messages.begin(), messages.end(), [](const auto &line) {
+            return line.find("Game.Sleeper.Link:") != std::string::npos &&
+              line.find("wrong type") != std::string::npos;
+        }) == 1);
+        CHECK(std::count_if(messages.begin(), messages.end(), [](const auto &line) {
+            return line.find("Game.Sleeper.Links") != std::string::npos;
+        }) == 1);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - creating another script never blocks on an edit to a live field") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const core::uuid clip(3, 2);
+        auto source = std::make_unique<assets::memory_asset_source>();
+        add_script_blob(*source, clip);
+        manager.add_source(std::move(source));
+        auto &host = null_host_of(scripts);
+        host.add_fake_class(script_asset_class({}));
+        host.add_fake_class(fake_class(BUMPER, {scripting::script_callback::UPDATE}));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto owner = app.context().scenes->active().create_entity(core::string_id("player"));
+        CONJURE_REQUIRE_OK(owner);
+        const auto live = add_fake_script(scripts, owner.value(), SLEEPER);
+        scripts.flush_pending();
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(scripts.entry(live)).is_live());
+        const auto edit = core::json::object({{"Link", clip.to_string()}});
+        CONJURE_REQUIRE_OK(scripts.set_field(live, scripting::script_name_hash("Link"), edit.root()["Link"]));
+        bool created = false;
+        host.set_create_hook([&](const auto &, i32) {
+            created = true;
+            CHECK(manager.state_of(clip) == assets::asset_state::QUEUED);
+        });
+        (void) add_fake_script(scripts, owner.value(), BUMPER);
+        scripts.flush_pending();
+        REQUIRE(created);
+        manager.flush();
+        manager.collect();
+        CHECK(manager.state_of(clip) == assets::asset_state::LOADED);
+        app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - a missing script asset warns once without losing the field or callback") {
+        log_capture logs = {};
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        const core::uuid missing(3, 1);
+        null_host_of(scripts).add_fake_class(script_asset_class({}));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        auto &active = app.context().scenes->active();
+        const auto root = active.create_entity(core::string_id("holder"));
+        CONJURE_REQUIRE_OK(root);
+        const auto fields = core::json::object({{"Link", missing.to_string()}});
+        const auto id = scripts.add_script(root.value(), SLEEPER, fields.root());
+        scripts.flush_pending();
+        REQUIRE(scripts.entry(id) != nullptr);
+        CHECK(scripts.entry(id)->is_live());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(scripts.entry(id)->fields.root()["Link"].as_string() == missing.to_string());
+        const auto messages = logs.messages(core::log_level::WARN);
+        CHECK(std::count_if(messages.begin(), messages.end(), [](const auto &line) {
+            return line.find("Game.Sleeper.Link") != std::string::npos;
+        }) == 1);
+        app.shutdown();
+    }
 
     TEST_CASE("scripting_subsystem - the null host runtime initialises and writes the frame block every frame") {
         log_capture logs = {};

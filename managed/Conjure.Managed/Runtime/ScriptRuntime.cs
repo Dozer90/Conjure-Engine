@@ -15,6 +15,15 @@ public static unsafe class ScriptRuntime
 {
     private static readonly InstanceTable _instances = new InstanceTable();
     private static readonly List<ScriptBehaviour> _pendingStart = new List<ScriptBehaviour>();
+    private static readonly Dictionary<int, ScriptAssetSnapshot> _assetFields = new();
+
+    internal static void PublishAssets()
+    {
+        foreach (ScriptAssetSnapshot fields in _assetFields.Values)
+        {
+            fields.Publish();
+        }
+    }
 
     /// <summary>
     /// Live instances.
@@ -111,6 +120,10 @@ public static unsafe class ScriptRuntime
             }
             instance.EntityValue = new Entity(request->Entity);
             _instances.Add(instance);
+            if (info.ReadAssets is { } read)
+            {
+                _assetFields.Add(instance.Slot, new ScriptAssetSnapshot(instance, read));
+            }
             request->OutSlot = instance.Slot;
             ++created;
 
@@ -205,6 +218,7 @@ public static unsafe class ScriptRuntime
             // Not removed from _pendingStart (an O(n) scan per instance): DrainPendingStart skips instances
             // whose slot was freed, which Remove below marks with Slot = -1, and UnloadGameAssembly prunes them
             // in one pass before a reload retires their load context.
+            _assetFields.Remove(slots[index]);
             _instances.Remove(slots[index]);
             instance.EntityValue = default;
             ++destroyed;
@@ -338,6 +352,10 @@ public static unsafe class ScriptRuntime
             return ScriptStatus.InstanceNotFound;
         }
         instance.ClassInfo.ApplyFields(instance, blob, out int unknown);
+        if (_assetFields.TryGetValue(slot, out ScriptAssetSnapshot? assets))
+        {
+            assets.Publish();
+        }
         return unknown;
     }
 
@@ -476,6 +494,7 @@ public static unsafe class ScriptRuntime
         Timer.Clear(reload: false);
         Save.Flush(force: true);
         Save.EndPlay();
+        _assetFields.Clear();
         _instances.Clear();
         _pendingStart.Clear();
         ReservedWrites.Reset();

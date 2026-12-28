@@ -7,6 +7,7 @@
 #include "conjure/assets/asset_slot.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/scripting/script_runtime.h"
 
 #include <atomic>
 #include <format>
@@ -309,6 +310,25 @@ int32_t conjure::bindings::entries::asset_release(const conjure_uuid *id) {
         return unavailable(ID, "script residency");
     }
     return residency->release(marshal::to_uuid(*id)) ? 1 : 0;
+}
+
+int32_t conjure::bindings::entries::asset_update_script_refs(
+  int32_t slot, const uint64_t *fields, const conjure_uuid *ids, int32_t count
+) {
+    constexpr native_function_id ID = native_function_id::asset_update_script_refs;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    auto *runtime = active_context().scripting;
+    if (runtime == nullptr) {
+        return unavailable(ID, "script runtime");
+    }
+    if (count < 0 || (count > 0 && (fields == nullptr || ids == nullptr))) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "asset records");
+    }
+    const usize size = static_cast<usize>(count);
+    if (!runtime->update_asset_fields(slot, {fields, size}, {ids, size})) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "unknown script slot or asset field");
+    }
+    return 0;
 }
 
 uint64_t conjure::bindings::entries::asset_type_id(const char *utf8TypeName, int32_t length) {

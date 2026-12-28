@@ -3444,6 +3444,371 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector_panel - #308 numeric script ranges constrain edits only on the last selected object") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Tuning", {
+          {"steps", kind::INT32, "77"},
+          {"length", kind::INT64, "4"},
+          {"weight", kind::FLOAT, "0.5"},
+          {"speed", kind::DOUBLE, "0.1"},
+          {"secret", kind::INT32, "1", true},
+        });
+        type.fields[0].meta = core::json::object({{"min", -2.75}, {"max", 3.9}});
+        type.fields[1].meta = core::json::object({{"min", 0}, {"max", 6000000000.0}});
+        type.fields[2].meta = core::json::object({{"min", -0.6}, {"max", 0.6}});
+        type.fields[3].meta = core::json::object({{"min", -0.123456789012}, {"max", 1}});
+        load_script_classes(editor, {type});
+        const std::string first = editor.create_entity("First");
+        const std::string last = editor.create_entity("Last");
+        for (const auto &guid : {first, last}) {
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", guid},
+              {"className", "Game.Tuning"},
+              {"fields", core::json::object({{"steps", 45}, {"secret", 42}})},
+            }));
+        }
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, last})}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const usize before = editor.context().undo().size();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view STEPS = "/scripts/0/fields/steps";
+        CHECK(editor.context().undo().size() == before);
+        CHECK(own_fields(editor, last).root()["steps"].as_i64() == 45);
+        CHECK(text_of(number_in(SCRIPT_SECTION, STEPS, 0)) == "45");
+        CHECK(row_in(SCRIPT_SECTION, "/scripts/0/fields/secret") == nullptr);
+        // Both the old value and the typed one exceed the same limit. Enter must still write that limit.
+        type_into(editor, panel, scope, number_in(SCRIPT_SECTION, STEPS, 0).id, "46");
+        CHECK(own_fields(editor, last).root()["steps"].as_i64() == 3);
+        CHECK(own_fields(editor, first).root()["steps"].as_i64() == 45);
+        type_into(editor, panel, scope, number_in(SCRIPT_SECTION, STEPS, 0).id, "-10");
+        CHECK(own_fields(editor, last).root()["steps"].as_i64() == -2);
+        drag_number(editor, panel, scope, number_in(SCRIPT_SECTION, STEPS, 0));
+        CHECK(own_fields(editor, last).root()["steps"].as_i64() == 3);
+        const auto typeField = [&](std::string_view name, const char *text) {
+            const std::string row = std::format("/scripts/0/fields/{}", name);
+            type_into(editor, panel, scope, number_in(SCRIPT_SECTION, row, 0).id, text);
+        };
+        typeField("length", "7000000000");
+        typeField("weight", "-2");
+        const f32 minimum = own_fields(editor, last).root()["weight"].as_f32();
+        CHECK(minimum == -0.6f);
+        CHECK(minimum < -0.59f);
+        typeField("weight", "2");
+        typeField("speed", "-3");
+        const auto held = own_fields(editor, last);
+        CHECK(held.root()["length"].as_i64() == 6000000000);
+        CHECK(held.root()["weight"].as_f32() == 0.6f);
+        CHECK(held.root()["weight"].as_f32() > 0.59f);
+        CHECK(held.root()["speed"].as_f64() == -0.123456789012);
+
+        capture_clipboard();
+        open_field_menu(editor, panel, scope, SCRIPT_SECTION, kit::widget_kind::PROPERTY_ROW, STEPS);
+        REQUIRE(can_choose(RESET_VALUE_ITEM));
+        click_menu_item(editor, panel, scope, RESET_VALUE_ITEM);
+        CHECK_FALSE(own_fields(editor, last).root().contains("steps"));
+        CHECK(text_of(number_in(SCRIPT_SECTION, STEPS, 0)) == "77");
+        CHECK(own_fields(editor, last).root()["secret"].as_i64() == 42);
+        type.fields[0].meta = core::json::object({{"min", 11}, {"max", 12}});
+        load_script_classes(editor, {type});
+        draw(editor, panel, scope);
+        type_into(editor, panel, scope, number_in(SCRIPT_SECTION, STEPS, 0).id, "0");
+        CHECK(own_fields(editor, last).root()["steps"].as_i64() == 11);
+        CHECK(own_fields(editor, last).root()["secret"].as_i64() == 42);
+    }
+
+    TEST_CASE("inspector_panel - #308 float endpoints and small script ranges keep their precision") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Traction", {
+          {"grip", kind::FLOAT, "0.1"},
+          {"friction", kind::FLOAT, "0.01"},
+          {"damping", kind::DOUBLE, "0.125"},
+          {"speed", kind::DOUBLE, "1.0"},
+        });
+        type.fields[0].meta = core::json::object({{"min", 0}, {"max", 0.3}});
+        type.fields[1].meta = core::json::object({{"min", 0}, {"max", 0.02}});
+        type.fields[2].meta = core::json::object({{"min", 0.12}, {"max", 0.13}});
+        type.fields[3].meta = core::json::object({{"min", 0}, {"max", 100}});
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Tyre");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Traction"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+
+        SUBCASE("the upper limit is the same float as the script literal") {
+            const auto id = number_in(SCRIPT_SECTION, "/scripts/0/fields/grip", 0).id;
+            type_into(editor, panel, scope, id, "0.3");
+            CHECK(own_fields(editor, guid).root()["grip"].as_f32() == 0.3f);
+        }
+        SUBCASE("a drag can still stop between the limits") {
+            drag_number(editor, panel, scope, number_in(SCRIPT_SECTION, "/scripts/0/fields/friction", 0));
+            const f32 moved = own_fields(editor, guid).root()["friction"].as_f32();
+            CHECK(moved > 0.01f);
+            CHECK(moved < 0.02f);
+        }
+        SUBCASE("confirming the exact text does not round it to a drag step") {
+            constexpr std::string_view DAMPING = "/scripts/0/fields/damping";
+            const u32 id = number_in(SCRIPT_SECTION, DAMPING, 0).id;
+            type_into(editor, panel, scope, id, "0.123456789012");
+            const auto before = editor.context().undo().size();
+            type_into(editor, panel, scope, id, "");
+            CHECK(own_fields(editor, guid).root()["damping"].as_f64() == 0.123456789012);
+            CHECK(editor.context().undo().size() == before);
+        }
+        SUBCASE("one arrow key moves by a two-hundredth or the smaller ordinary step") {
+            ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+            const auto step = [&](std::string_view field) {
+                const std::string row = std::format("/scripts/0/fields/{}", field);
+                ImGui::ActivateItemByID(number_in(SCRIPT_SECTION, row, 0).id);
+                draw(editor, panel, scope);
+                kit_test::key(ImGuiKey_RightArrow, true);
+                draw(editor, panel, scope);
+                kit_test::key(ImGuiKey_RightArrow, false);
+                draw(editor, panel, scope);
+                return own_fields(editor, guid).root()[field].as_f64();
+            };
+            SUBCASE("narrow") {
+                CHECK(step("damping") == doctest::Approx(0.12505).epsilon(1.0e-8));
+            }
+            SUBCASE("wide") {
+                CHECK(step("speed") == doctest::Approx(1.05).epsilon(1.0e-8));
+            }
+        }
+    }
+
+    TEST_CASE("inspector_panel - #308 Escape puts back even a script value beyond its range") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Outliers", {{"steps", kind::INT32}, {"amount", kind::DOUBLE}});
+        for (auto &field : type.fields) {
+            field.meta = core::json::object({{"min", 0}, {"max", 1}});
+        }
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Moving");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Outliers"},
+          {"fields", core::json::object({{"steps", 2}, {"amount", 2.0}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        for (const std::string_view name : {"steps", "amount"}) {
+            CAPTURE(name);
+            const auto row = std::format("/scripts/0/fields/{}", name);
+            const auto from = centre_of(number_in(SCRIPT_SECTION, row, 0));
+            ImGuiIO &io = ImGui::GetIO();
+            io.AddMousePosEvent(from.x, from.y);
+            draw(editor, panel, scope);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            draw(editor, panel, scope);
+            io.AddMousePosEvent(from.x - 60.0f, from.y);
+            draw(editor, panel, scope);
+            CHECK(own_fields(editor, guid).root()[name].as_f64() <= 1.0);
+            kit_test::key(ImGuiKey_Escape, true);
+            draw(editor, panel, scope);
+            kit_test::key(ImGuiKey_Escape, false);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            draw(editor, panel, scope);
+            CHECK(own_fields(editor, guid).root()[name].as_f64() == 2.0);
+        }
+    }
+
+    TEST_CASE("inspector_panel - #308 paste clamps just the requested script value or list and preserves long bits") {
+        using kind = scripting::script_field_kind;
+        using widget = kit::widget_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Tracks", {
+          {"counts", kind::LIST, "[50,2]", false, kind::INT32},
+          {"weights", kind::LIST, "[0.25,0.5]", false, kind::DOUBLE},
+          {"id", kind::INT64, "1"},
+        });
+        type.fields[0].meta = core::json::object({{"min", 0}, {"max", 5}});
+        type.fields[1].meta = core::json::object({{"min", 0.2}, {"max", 0.8}});
+        type.fields[2].meta = core::json::object({{"min", 1}, {"max", 1.0e20}});
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Track");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Tracks"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        capture_clipboard();
+        const auto paste = [&](widget control, std::string_view key, std::string_view text) {
+            gClipboard = text;
+            const std::string row = std::format("/scripts/0/fields/{}", key);
+            shift_click(editor, panel, scope, label_at(SCRIPT_SECTION, control, row), ImGuiMouseButton_Left);
+        };
+        paste(widget::PROPERTY_ROW, "counts/1", "99");
+        auto own = own_fields(editor, guid);
+        CHECK(own.root()["counts"][0].as_i64() == 50);
+        CHECK(own.root()["counts"][1].as_i64() == 5);
+        paste(widget::PROPERTY_GROUP, "counts", "[50,-8]");
+        own = own_fields(editor, guid);
+        CHECK(own.root()["counts"][0].as_i64() == 5);
+        CHECK(own.root()["counts"][1].as_i64() == 0);
+        paste(widget::PROPERTY_GROUP, "counts", "[1,3.5]");
+        CHECK(own_fields(editor, guid).root()["counts"] == own.root()["counts"]);
+        paste(widget::PROPERTY_GROUP, "weights", "[0,3]");
+        own = own_fields(editor, guid);
+        CHECK(own.root()["weights"][0].as_f64() == 0.2);
+        CHECK(own.root()["weights"][1].as_f64() == 0.8);
+        paste(widget::PROPERTY_ROW, "id", "9007199254740993");
+        CHECK(own_fields(editor, guid).root()["id"].as_i64() == 9007199254740993);
+        paste(widget::PROPERTY_ROW, "id", "0");
+        CHECK(own_fields(editor, guid).root()["id"].as_i64() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(own_fields(editor, guid).root()["id"].as_i64() == 9007199254740993);
+    }
+
+    TEST_CASE("inspector_panel - #308 script ranges skip empty bounds and other field kinds") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Options", {
+          {"empty", kind::INT32, "4"},
+          {"backwards", kind::DOUBLE, "1.0"},
+          {"open", kind::INT64, "1"},
+          {"offset", kind::VEC2, "[0,1]"},
+          {"mode", kind::ENUM, "12"},
+          {"mask", kind::INT32, "6"},
+        });
+        type.fields[0].meta = core::json::object({{"min", 0.1}, {"max", 0.9}});
+        type.fields[1].meta = core::json::object({{"min", 2}, {"max", 1}});
+        type.fields[2].meta = core::json::object({{"min", 8}});
+        type.fields[3].meta = core::json::object({{"min", 0}, {"max", 1}});
+        type.fields[4].meta = core::json::object({
+          {"min", 0}, {"max", 1}, {"enumNames", core::json::array({"On"})}, {"enumValues", core::json::array({12})},
+        });
+        type.fields[5].meta = core::json::object({{"min", 0}, {"max", 1}, {"layerMask", true}});
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Options");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Options"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        for (const std::string_view key : {"empty", "backwards", "open", "offset"}) {
+            const auto row = std::format("/scripts/0/fields/{}", key);
+            type_into(editor, panel, scope, number_in(SCRIPT_SECTION, row, 0).id, "-9");
+        }
+        const auto own = own_fields(editor, guid);
+        CHECK(own.root()["empty"].as_i64() == -9);
+        CHECK(own.root()["backwards"].as_f64() == -9.0);
+        CHECK(own.root()["open"].as_i64() == -9);
+        CHECK(own.root()["offset"][0].as_f64() == -9.0);
+        const auto *mode = row_in(SCRIPT_SECTION, "/scripts/0/fields/mode");
+        REQUIRE(mode != nullptr);
+        CHECK(inside(kit::widget_kind::DROPDOWN, mode->bounds) != nullptr);
+        capture_clipboard();
+        gClipboard = "42";
+        const auto label = label_at(SCRIPT_SECTION, kit::widget_kind::PROPERTY_ROW, "/scripts/0/fields/mask");
+        shift_click(editor, panel, scope, label, ImGuiMouseButton_Left);
+        CHECK(own_fields(editor, guid).root()["mask"].as_i64() == 42);
+    }
+
+    TEST_CASE("inspector_panel - #308 script tooltips reach number and vector labels and list headers") {
+        using kind = scripting::script_field_kind;
+        using widget = kit::widget_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Hints", {
+          {"amount", kind::INT32, "1"},
+          {"direction", kind::VEC3, "[0,0,0]"},
+          {"values", kind::LIST, "[0.25]", false, kind::DOUBLE},
+        });
+        type.fields[0].meta = core::json::object({{"tooltip", "How many to drop."}});
+        type.fields[1].meta = core::json::object({{"tooltip", "Which way to go."}});
+        type.fields[2].meta = core::json::object({{"tooltip", "One per slot."}});
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Hints");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Hints"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto hover = [&](widget control, std::string_view key, std::string_view help) {
+            const auto label = label_at(SCRIPT_SECTION, control, std::format("/scripts/0/fields/{}", key));
+            ImGui::GetIO().AddMousePosEvent(label.x, label.y);
+            for (int frame = 0; frame < 60; ++frame) {
+                draw(editor, panel, scope);
+            }
+            const auto items = record().items();
+            CHECK(std::any_of(items.begin(), items.end(), [&](const kit::record_item &item) {
+                return text_of(item) == help;
+            }));
+        };
+        hover(widget::PROPERTY_ROW, "amount", "How many to drop.");
+        hover(widget::PROPERTY_ROW, "direction", "Which way to go.");
+        hover(widget::PROPERTY_GROUP, "values", "One per slot.");
+    }
+
+    TEST_CASE("inspector_panel - #308 a live script list takes bounded key steps and a pin keeps the edit") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Lives", {
+          {"counts", kind::LIST, "[1,50]", false, kind::INT32},
+          {"secret", kind::INT32, "9", true},
+        });
+        type.fields[0].meta = core::json::object({{"min", 0}, {"max", 2}});
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Hero");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Lives"},
+          {"fields", core::json::object({{"secret", 90}, {"counts", core::json::array({1, 50})}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view FIRST = "/scripts/0/fields/counts/0";
+        CHECK(row_in(SCRIPT_SECTION, "/scripts/0/fields/secret") == nullptr);
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        ImGui::ActivateItemByID(number_in(SCRIPT_SECTION, FIRST, 0).id);
+        draw(editor, panel, scope);
+        for (int press = 0; press < 2; ++press) {
+            kit_test::key(ImGuiKey_RightArrow, true);
+            draw(editor, panel, scope);
+            kit_test::key(ImGuiKey_RightArrow, false);
+            draw(editor, panel, scope);
+            CHECK(own_fields(editor, guid).root()["counts"][0].as_i64() == 2);
+        }
+        alt_click_row(editor, panel, scope, SCRIPT_SECTION, FIRST);
+        REQUIRE(pins(editor).size() == 1);
+        (void) editor.ok("play.stop");
+        const auto own = own_fields(editor, guid);
+        CHECK(own.root()["counts"][0].as_i64() == 2);
+        CHECK(own.root()["counts"][1].as_i64() == 50);
+        CHECK(own.root()["secret"].as_i64() == 90);
+    }
+
     TEST_CASE("regression - #421 a whole number in a script's double field is edited as a double") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};

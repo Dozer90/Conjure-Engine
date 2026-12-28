@@ -8,6 +8,7 @@
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/log_category.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/audio/audio_types.h"
 #include "conjure/audio/clip_asset.h"
 #include "conjure/audio/spatialisation.h"
@@ -165,6 +166,7 @@ core::result<void> audio_subsystem::register_systems(ecs::scheduler &scheduler, 
           ecs::component_event::REMOVED,
           [this](ecs::world &world, ecs::entity target, ecs::component_id, ecs::command_buffer &) {
               mStolenOneShots.erase(target);
+              mWaiting.erase(target);
               this->release_voice_of(target);
               if (!mToldOff.empty()) {
                   if (const auto told = mToldOff.find(target); told != mToldOff.end()) {
@@ -213,6 +215,7 @@ void audio_subsystem::shutdown(engine_context &context) {
     }
     mObservers.clear();
     mVoices.clear();
+    mWaiting.clear();
     mStolenOneShots.clear();
     mToldOff.clear();
     context.audio = nullptr;
@@ -422,13 +425,41 @@ void audio_subsystem::sync_source(
         source.isPlaying = false;
     }
 
+    // A Play on an assignment frame is still a single request. Do not poll play() or
+    // carry it over to a different clip. Stop also cancels it while the game is paused.
+    const auto state = source.clip.state();
+    const bool loading = state == assets::asset_state::QUEUED || state == assets::asset_state::LOADING ||
+      state == assets::asset_state::FINALISING ||
+      (state == assets::asset_state::UNLOADED && source.clip.is_bound() && mServices->assetDatabase != nullptr &&
+       mServices->assetDatabase->is_import_deferred(source.clip.id()));
+    const auto pending = mWaiting.find(entity);
+    if (pending != mWaiting.end()) {
+        const auto command = source.playbackRequest;
+        if (command == audio::audio_playback_request::PAUSE || command == audio::audio_playback_request::RESUME) {
+            pending->second.paused = command == audio::audio_playback_request::PAUSE;
+        }
+        if (pending->second.clip != source.clip.id() || command == audio::audio_playback_request::STOP ||
+            command == audio::audio_playback_request::PLAY || (!loading && source.clip.get() == nullptr)) {
+            mWaiting.erase(entity);
+        } else if (!held && !loading && !pending->second.paused) {
+            mWaiting.erase(entity);
+            start_voice(entity, source);
+            valid = engine.is_valid(source.handle.voice);
+        }
+    }
+
     switch (waits ? audio::audio_playback_request::NONE : source.playbackRequest) {
         case audio::audio_playback_request::PLAY:
             // The old voice is given back, not only stopped: a retained voice that is merely
             // stopped stays in the engine's table for good, one entry per replay.
             release_voice_of(entity);
             source.handle.voice = {};
-            start_voice(entity, source);
+            if (loading) {
+                mWaiting.insert_or_assign(entity, waiting_play{source.clip.id()});
+                mStolenOneShots.erase(entity);
+            } else {
+                start_voice(entity, source);
+            }
             valid = engine.is_valid(source.handle.voice);
             ++mStats.requestsHandled;
             break;
@@ -442,6 +473,8 @@ void audio_subsystem::sync_source(
         case audio::audio_playback_request::PAUSE:
             if (valid) {
                 engine.pause(source.handle.voice);
+            } else if (loading && source.playOnStart && !source.handle.started_once()) {
+                mWaiting.insert_or_assign(entity, waiting_play{source.clip.id(), true});
             }
             ++mStats.requestsHandled;
             break;
@@ -458,7 +491,8 @@ void audio_subsystem::sync_source(
         source.playbackRequest = audio::audio_playback_request::NONE;
     }
 
-    if (!valid && !held && source.playOnStart && !source.handle.started_once()) {
+    if (!valid && !held && !loading && source.playOnStart && !source.handle.started_once()
+      && !mWaiting.contains(entity)) {
         start_voice(entity, source);
         valid = engine.is_valid(source.handle.voice);
     }
@@ -480,6 +514,7 @@ void audio_subsystem::sync_source(
 
 void audio_subsystem::rest_source(ecs::entity entity, audio::audio_source &source, bool entityOff) {
     mStolenOneShots.erase(entity);
+    mWaiting.erase(entity);
     if (source.playbackRequest == audio::audio_playback_request::PLAY) {
         // Said once: a script may ask in every frame.
         told_off &told = mToldOff[entity];

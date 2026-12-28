@@ -38,6 +38,7 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/ecs/component_registry.h"
 #include "conjure/modules/module_abi.h"
 #include "conjure/modules/module_error.h"
 #include "conjure/modules/module_manager.h"
@@ -2893,7 +2894,7 @@ struct export_run::state {
     // The scripts as step 2 found them, before it packed the assets: step 3 builds them later.
     std::vector<script_stamp> scriptsAtCook = {};
     std::vector<project_script> scripts = {};
-    std::vector<u64> loadedScriptClasses = {};             // at begin(), including ones from a module
+    engine::detail::export_script_types scriptTypes = {};
     std::vector<std::string> warningsAfterScriptBuild = {};
     std::string scriptsFolder = {};                         // the folder step 3's build is checked against, or empty
     // Steps 4 and 5 set them: step 6 lists them as runtime components.
@@ -3460,10 +3461,25 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     initial->assetDatabase = mContext->assetDatabase;
     initial->jobs = mContext->jobs;
     initial->moduleManager = mContext->modules;
+    if (mContext->components != nullptr) {
+        for (const auto &component : mContext->components->types()) {
+            auto &fields = initial->scriptTypes.components[std::string(component.name.view())];
+            if (has_flag(component.flags, ecs::component_flags::DYNAMIC) && component.reflection != nullptr) {
+                for (const auto &field : component.reflection->fields) {
+                    if (field.kind == core::reflect::field_kind::UUID) {
+                        fields.emplace(field.name);
+                    }
+                }
+            }
+        }
+    }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     if (mContext->scripting != nullptr) {
         for (const scripting::script_class_info &info : mContext->scripting->classes().classes()) {
-            initial->loadedScriptClasses.push_back(info.hash);
+            auto &loadedClass = initial->scriptTypes.classes[info.hash];
+            loadedClass.name = info.fullName;
+            loadedClass.fields = info.fields;
+            loadedClass.facts.mayBeMissing = false;
         }
     }
 #endif
@@ -3873,7 +3889,13 @@ core::result<void> export_run::state::cook() {
     if (registryId.has_value()) {
         fontUse.add_use(*registryId, sourceName + " ui.registry");
     }
-    engine::detail::script_asset_use scriptUse(database, *database.cache());
+    // Startup already guarantees the scene reaches the pack. Count that here without changing the cook.
+    auto coveredAssets = cook.alwaysInclude;
+    coveredAssets.insert(coveredAssets.end(), cook.roots.begin(), cook.roots.end());
+    engine::detail::script_asset_use scriptUse(
+      database, *database.cache(), std::move(scriptTypes), loaded.root_directory(), scripts,
+      coveredAssets, cook.includeAll
+    );
     using asset_ids = std::vector<assets::asset_id>;
     cook.extendRoots = [&fontUse, &scriptUse](std::span<const assets::asset_id> closure) -> core::result<asset_ids> {
         CONJURE_TRY_ASSIGN(asset_ids named, scriptUse.extend(closure));
@@ -3913,9 +3935,7 @@ core::result<void> export_run::state::cook() {
         report.warnings.push_back(warning);
     }
     report.warnings.insert(report.warnings.end(), scriptUse.warnings().begin(), scriptUse.warnings().end());
-    scriptUse.warn_missing_scripts(
-      loaded.root_directory(), scripts, loadedScriptClasses, report.warnings, warningsAfterScriptBuild
-    );
+    scriptUse.warn_missing_scripts(report.warnings, warningsAfterScriptBuild);
     for (const auto &[path, id] : listed) {
         std::string warning = unpacked_type_warning(database, path, id);
         if (!warning.empty()) {

@@ -377,8 +377,103 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// What a script's class says of a field that the field's JSON does not: that it is a list, the kind of integer
-        /// it holds, and the type of asset. Nothing for a field the class does not have (nullptr).
+        /// Only Inspector edits obey [Range]. Integer limits round inwards, float limits to the nearest float.
+        /// Missing endpoints and intervals outside the type's range leave the control unrestricted.
+        /// </summary>
+        [[nodiscard]] std::optional<property_number_range> script_range(const scripting::script_field_info &field) {
+            using kind = scripting::script_field_kind;
+            const auto element = field.kind == kind::LIST ? field.elementKind : field.kind;
+            const auto meta = field.meta.root();
+            if (!meta["min"].is_number() || !meta["max"].is_number() || meta["layerMask"].as_bool()) {
+                return std::nullopt;
+            }
+            f64 low = meta["min"].as_f64();
+            f64 high = meta["max"].as_f64();
+            if (!std::isfinite(low) || !std::isfinite(high) || low >= high) {
+                return std::nullopt;
+            }
+            if (element == kind::INT32 || element == kind::INT64) {
+                const bool narrow = element == kind::INT32;
+                const f64 start = narrow ? static_cast<f64>(std::numeric_limits<i32>::min()) :
+                  static_cast<f64>(std::numeric_limits<i64>::min());
+                // 2^63, the first invalid positive long, also represents long.MaxValue as a double.
+                low = std::max(std::ceil(low), start);
+                high = std::min(std::floor(high), narrow ? -start - 1.0 : -start);
+                if (low >= -start) {
+                    return std::nullopt;
+                }
+            } else if (element == kind::FLOAT) {
+                constexpr f64 LIMIT = static_cast<f64>(std::numeric_limits<f32>::max());
+                if (low > LIMIT || high < -LIMIT) {
+                    return std::nullopt;
+                }
+                low = static_cast<f64>(static_cast<f32>(std::max(low, -LIMIT)));
+                high = static_cast<f64>(static_cast<f32>(std::min(high, LIMIT)));
+            } else if (element != kind::DOUBLE) {
+                return std::nullopt;
+            }
+            if (low > high) {
+                return std::nullopt;
+            }
+            return property_number_range{low, high};
+        }
+
+        /// <summary>
+        /// Bound only what was pasted. An edit to one item must leave even an out-of-range neighbour alone.
+        /// Keep integer input in its own domain, including the low bits of a long beyond double precision.
+        /// </summary>
+        [[nodiscard]] bool prepare_script_paste(const scripting::script_field_info &field, core::json::document &part) {
+            using kind = scripting::script_field_kind;
+            const auto range = script_range(field);
+            if (!range.has_value()) {
+                return true;
+            }
+            const auto element = field.kind == kind::LIST ? field.elementKind : field.kind;
+            const bool integer = element == kind::INT32 || element == kind::INT64;
+            const bool list = part.root().is_array();
+            auto result = list ? core::json::document::array() : core::json::document();
+            const auto write = [&](auto number) {
+                if (list) {
+                    result.push_back(number);
+                } else {
+                    result = core::json::init_value(number).to_document();
+                }
+            };
+            const auto limit = [&](const core::json::value &number) {
+                if (!number.is_number() || !std::isfinite(number.as_f64())) {
+                    return false;
+                }
+                if (!integer) {
+                    write(std::clamp(number.as_f64(), range->minimum, range->maximum));
+                    return true;
+                }
+                if (std::trunc(number.as_f64()) != number.as_f64()) {
+                    return false;
+                }
+                constexpr i64 HIGHEST = std::numeric_limits<i64>::max();
+                const auto low = static_cast<i64>(range->minimum);
+                const auto high = range->maximum >= static_cast<f64>(HIGHEST) ?
+                  HIGHEST : static_cast<i64>(range->maximum);
+                const i64 value = number.as_i64(number.as_f64() < 0.0 ? low : high);
+                write(std::clamp(value, low, high));
+                return true;
+            };
+            if (list) {
+                for (const auto item : part.root()) {
+                    if (!limit(item)) {
+                        return false;
+                    }
+                }
+            } else if (!limit(part.root())) {
+                return false;
+            }
+            part = std::move(result);
+            return true;
+        }
+
+        /// <summary>
+        /// Field details from a script's class, including list elements, asset types, help and bounds. A field the
+        /// class no longer has (nullptr) keeps only what its stored shape says.
         /// </summary>
         [[nodiscard]] json_member_info script_member_info(
           const scripting::script_field_info *field, const engine::project *project
@@ -388,7 +483,14 @@ namespace conjure::editor::ui {
                 return known;
             }
             known.list = field->kind == scripting::script_field_kind::LIST;
+            known.help = field->meta.root()["tooltip"].as_string();
+            known.range = script_range(*field);
             switch (known.list ? field->elementKind : field->kind) {
+                case scripting::script_field_kind::FLOAT:
+                    if (known.range.has_value()) {
+                        known.kind = core::reflect::field_kind::F32;
+                    }
+                    break;
                 case scripting::script_field_kind::ENUM:
                     known.choices = script_choices(field->meta.root());
                     known.readOnly = !known.choices.has_value();
@@ -2712,10 +2814,17 @@ namespace conjure::editor::ui {
             property_values values = {};
             values.defaults = &defaults;
             values.disableFields = missing;
+            const auto declaration = [type](std::string_view place) {
+                const std::string_view name = place.substr(1, place.find('/', 1) - 1);
+                return type != nullptr ? type->find_field(name) : nullptr;
+            };
+            values.preparePaste = [&](const property_field &field, core::json::document &part) {
+                const auto *declared = declaration(field.pointer.substr(fieldsPointer.size()));
+                return declared == nullptr || prepare_script_paste(*declared, part);
+            };
             values.fits = [&](const property_field &field, const core::json::value &pasted) {
                 const std::string_view place = std::string_view(field.pointer).substr(fieldsPointer.size());
-                const std::string_view name = place.substr(1, place.find('/', 1) - 1);
-                const scripting::script_field_info *declared = type != nullptr ? type->find_field(name) : nullptr;
+                const auto *declared = declaration(place);
                 if (declared == nullptr) {
                     return rows.shown.at_pointer(place).type() == pasted.type();
                 }
@@ -2736,7 +2845,7 @@ namespace conjure::editor::ui {
                     }
                 }
                 core::json::document next = rows.shown;
-                return next.set_pointer(place, pasted) && fits_script_field(*declared, next.root()[name]);
+                return next.set_pointer(place, pasted) && fits_script_field(*declared, next.root()[declared->name]);
             };
             values.reset = [&reset](const property_field &) {
                 reset = true;

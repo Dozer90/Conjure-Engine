@@ -1,10 +1,13 @@
 #pragma once
 
+#include "engine/script_asset_source.h"
+
 #include "conjure/engine/project_scripts.h"
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/scripting/script_class_registry.h"
 
 #include <filesystem>
 #include <map>
@@ -12,9 +15,8 @@
 #include <string>
 #include <vector>
 
-// Which assets the script fields of the cooked scenes and prefabs name (docs/design/05_assets.md 3.8, #267). A script's
-// fields are JSON inside its component, so the importer lists none of them as a dependency of the scene: loading a
-// scene does not load what its scripts point at. The export asks here instead, so that the game holds those assets.
+// Which assets script fields, C# components and code name (#267 and #385). Script references aren't
+// importer dependencies. Follow them as roots of the export without forcing eager scene loads.
 
 namespace conjure::assets {
     class asset_cache;
@@ -32,8 +34,24 @@ namespace conjure::engine::detail {
         std::string field = {};     // the script's own field, also for a value inside a list
         assets::asset_id id = {};   // null for a path
         std::string path = {};      // "scheme://path" as it was typed; empty for an id
+        bool component = false;
+        bool textDefault = false;    // a string default is a possible reference, never a missing-asset error
+        bool textField = false;      // saved text can name a path, but a UUID may be a key of the game's own
 
         [[nodiscard]] bool operator==(const script_asset_value &) const = default;
+    };
+
+    struct export_script_class {
+        std::string name = {};
+        script_section_facts facts = {.mayBeMissing = true};
+        bool changedFile = false;
+        std::vector<scripting::script_field_info> fields = {};
+    };
+
+    // Copied at begin(), before the export hands work to the cooker.
+    struct export_script_types {
+        std::map<u64, export_script_class> classes = {};
+        csharp::asset_members components = {};    // a registered native type has no managed fields
     };
 
     struct script_reference {
@@ -56,6 +74,10 @@ namespace conjure::engine::detail {
         private:
             const assets::asset_database *mDatabase = nullptr;
             const assets::asset_cache *mCache = nullptr;
+            export_script_types mTypes = {};
+            bool mComplete = true;
+            std::vector<std::string> mSourceWarnings = {};
+            std::map<assets::asset_id, std::vector<std::string>> mSourceUsers = {};
             // What each document read so far holds. A cook imports a source at most once, and before it asks, so a
             // document's blob does not change between two calls.
             std::map<assets::asset_id, script_document> mRead = {};
@@ -64,7 +86,15 @@ namespace conjure::engine::detail {
             std::map<assets::asset_id, std::vector<std::string>> mUsers = {};
 
         public:
-            script_asset_use(const assets::asset_database &database, const assets::asset_cache &cache) noexcept;
+            script_asset_use(
+              const assets::asset_database &database,
+              const assets::asset_cache &cache,
+              export_script_types types,
+              const std::filesystem::path &projectRoot,
+              std::span<const project_script> scripts,
+              std::span<const assets::asset_id> included,
+              bool includeAll
+            );
 
         public:
             /// <summary>
@@ -79,9 +109,6 @@ namespace conjure::engine::detail {
             /// Warnings that depend on a changed source go to afterBuild until the project's build succeeds.
             /// </summary>
             void warn_missing_scripts(
-              const std::filesystem::path &projectRoot,
-              std::span<const project_script> scripts,
-              std::span<const u64> loadedClasses,
               std::vector<std::string> &warnings,
               std::vector<std::string> &afterBuild
             ) const;

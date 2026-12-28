@@ -1,5 +1,7 @@
 #include "conjure/engine/script_source.h"
 
+#include "engine/script_asset_source.h"
+
 #include "conjure/engine/project_scripts.h"
 
 #include "conjure/core/hash.h"
@@ -84,6 +86,28 @@ namespace conjure::engine::csharp {
                 return kind == token_kind::WORD || kind == token_kind::VERBATIM_WORD;
             }
         };
+
+        /// <summary>
+        /// How many bytes at the start of 'text' are white space outside ASCII, as the C# compiler sees it: the
+        /// no-break space, Unicode's other space separators, and the byte order mark. 0 for anything else.
+        /// </summary>
+        [[nodiscard]] usize wide_space_length(std::string_view text) noexcept {
+            if (text.empty() || static_cast<u8>(text.front()) < 0x80) {
+                return 0;
+            }
+            constexpr std::string_view SPACES[] = {
+                "\xC2\xA0", "\xE1\x9A\x80", "\xE2\x80\xAF", "\xE2\x81\x9F", "\xE3\x80\x80", "\xEF\xBB\xBF",
+            };
+            for (const std::string_view space : SPACES) {
+                if (text.starts_with(space)) {
+                    return space.size();
+                }
+            }
+            // U+2000 to U+200A.
+            const bool isFixedWidth = text.size() >= 3 && text.starts_with("\xE2\x80") &&
+              static_cast<u8>(text[2]) >= 0x80 && static_cast<u8>(text[2]) <= 0x8A;
+            return isFixedWidth ? 3 : 0;
+        }
 
         [[nodiscard]] bool is_word_start(char character) noexcept {
             // Every byte of a letter outside ASCII is 0x80 or higher.
@@ -258,8 +282,12 @@ namespace conjure::engine::csharp {
                 /// </summary>
                 void skip_raw(usize quotes, usize dollars) {
                     usize ahead = 0;
-                    while (peek(ahead) != '\n' && core::str::is_space(peek(ahead))) {
-                        ++ahead;
+                    while (peek(ahead) != '\n' && mAt + ahead < mText.size()) {
+                        const usize wide = wide_space_length(mText.substr(mAt + ahead));
+                        if (wide == 0 && !core::str::is_space(peek(ahead))) {
+                            break;
+                        }
+                        ahead += wide > 0 ? wide : 1;
                     }
                     const bool hasLines = peek(ahead) == '\n';
                     while (!done()) {
@@ -315,7 +343,7 @@ namespace conjure::engine::csharp {
 
                 [[nodiscard]] std::string_view read_word() noexcept {
                     const usize begin = mAt;
-                    while (!done() && is_word_part(peek())) {
+                    while (!done() && is_word_part(peek()) && wide_space_length(mText.substr(mAt)) == 0) {
                         ++mAt;
                     }
                     return mText.substr(begin, mAt - begin);
@@ -326,8 +354,12 @@ namespace conjure::engine::csharp {
                 /// </summary>
                 [[nodiscard]] token_kind read_directive() noexcept {
                     advance();
-                    while (peek() == ' ' || peek() == '\t') {
-                        advance();
+                    while (!done()) {
+                        const usize wide = wide_space_length(mText.substr(mAt));
+                        if (wide == 0 && peek() != ' ' && peek() != '\t') {
+                            break;
+                        }
+                        advance(wide > 0 ? wide : 1);
                     }
                     const std::string_view word = read_word();
                     skip_line();
@@ -353,8 +385,9 @@ namespace conjure::engine::csharp {
                 [[nodiscard]] token read() {
                     while (!done()) {
                         const char character = peek();
-                        if (core::str::is_space(character)) {
-                            advance();
+                        const usize wide = wide_space_length(mText.substr(mAt));
+                        if (wide != 0 || core::str::is_space(character)) {
+                            advance(wide > 0 ? wide : 1);
                             continue;
                         }
                         const usize line = mLine;
@@ -374,16 +407,16 @@ namespace conjure::engine::csharp {
                             skip_block_comment();
                             continue;
                         }
+                        const usize start = mAt;
                         if (skip_string()) {
-                            return {token_kind::LITERAL, "", line};
+                            return {token_kind::LITERAL, mText.substr(start, mAt - start), line};
                         }
                         if (character == '\'') {
                             skip_character_literal();
                             return {token_kind::LITERAL, "", line};
                         }
                         if (core::str::is_digit(character)) {
-                            (void) read_word();
-                            return {token_kind::LITERAL, "", line};
+                            return {token_kind::LITERAL, read_word(), line};
                         }
                         if (character == '@' && is_word_start(peek(1))) {
                             advance();
@@ -819,9 +852,20 @@ namespace conjure::engine::csharp {
                 }
 
             public:
-                [[nodiscard]] source_file read(std::string_view text) {
+                [[nodiscard]] source_file read(std::string_view text, source_assets *assets = nullptr) {
+                    std::vector<asset_token> tokens = {};
+                    std::map<usize, std::string> types = {};
                     tokenizer source(text);
                     for (token next = source.read(); next.kind != token_kind::END; next = source.read()) {
+                        if (assets != nullptr) {
+                            if (mState.mode == reading::TYPE && next.is_symbol('{')) {
+                                types.emplace(tokens.size(), full_name(mState, own_name(mState.type)));
+                            }
+                            tokens.push_back({next.text, next.line, next.is_name()});
+                        }
+                        if (next.kind == token_kind::LITERAL) {
+                            next.text = {};    // literal contents have no bearing on a declaration
+                        }
                         if (
                           next.kind == token_kind::BRANCH_START || next.kind == token_kind::BRANCH_NEXT ||
                           next.kind == token_kind::BRANCH_ELSE || next.kind == token_kind::BRANCH_END
@@ -849,6 +893,9 @@ namespace conjure::engine::csharp {
                           return left.line < right.line;
                       }
                     );
+                    if (assets != nullptr) {
+                        collect_source_assets(tokens, types, *assets);
+                    }
                     return std::move(mFile);
                 }
         };
@@ -994,37 +1041,6 @@ namespace conjure::engine::csharp {
         };
 
         /// <summary>
-        /// How many bytes at the start of 'text' are white space outside ASCII, as the C# compiler sees it: the
-        /// no-break space, Unicode's other space separators, and the byte order mark. 0 for anything else.
-        /// </summary>
-        [[nodiscard]] usize wide_space_length(std::string_view text) noexcept {
-            constexpr std::string_view SPACES[] = {
-                "\xC2\xA0", "\xE1\x9A\x80", "\xE2\x80\xAF", "\xE2\x81\x9F", "\xE3\x80\x80", "\xEF\xBB\xBF",
-            };
-            for (const std::string_view space : SPACES) {
-                if (text.starts_with(space)) {
-                    return space.size();
-                }
-            }
-            // U+2000 to U+200A.
-            const bool isFixedWidth = text.size() >= 3 && text.starts_with("\xE2\x80") &&
-              static_cast<u8>(text[2]) >= 0x80 && static_cast<u8>(text[2]) <= 0x8A;
-            return isFixedWidth ? 3 : 0;
-        }
-
-        [[nodiscard]] std::string with_plain_spaces(std::string_view text) {
-            std::string out = {};
-            out.reserve(text.size());
-            while (!text.empty()) {
-                const bool isAscii = static_cast<u8>(text.front()) < 0x80;
-                const usize length = isAscii ? 0 : wide_space_length(text);
-                out.push_back(length > 0 ? ' ' : text.front());
-                text.remove_prefix(std::max<usize>(length, 1));
-            }
-            return out;
-        }
-
-        /// <summary>
         /// 'text' as UTF-8. The byte order mark of UTF-8 stays.
         /// </summary>
         [[nodiscard]] std::string to_utf8(std::string_view text) {
@@ -1045,11 +1061,15 @@ namespace conjure::engine::csharp {
     }
 
     source_file read_source(std::string_view text) {
-        const std::string source = with_plain_spaces(to_utf8(text));
+        const std::string source = to_utf8(text);
         return source_reader().read(source);
     }
 
     source_file read_project_source(const project_script &script) {
+        return read_project_source(script, nullptr);
+    }
+
+    source_file read_project_source(const project_script &script, source_assets *assets) {
         core::vfs::native_file_system folder(script.file.parent_path(), true);
         const std::u8string name = script.file.filename().generic_u8string();
         const core::result<std::vector<std::byte>> bytes = folder.read_file(std::string(name.begin(), name.end()));
@@ -1058,7 +1078,8 @@ namespace conjure::engine::csharp {
         }
         const std::string_view text = bytes.value().empty() ? std::string_view() :
           std::string_view(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
-        source_file file = read_source(text);
+        const auto source = to_utf8(text);
+        source_file file = source_reader().read(source, assets);
         file.isComplete = file.isComplete && script.hash != 0 && core::hash::fnv1a64(text) == script.hash;
         return file;
     }

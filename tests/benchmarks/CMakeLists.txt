@@ -129,6 +129,10 @@ if(TARGET conjure::bindings)
         bindings.entity_spawn_1k_asset_ref
     )
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::bindings conjure::scripting)
+    if(CONJURE_WITH_AUDIO AND TARGET conjure::audio)
+        list(APPEND CONJURE_BENCHMARK_SCENARIOS bindings.script_assets_5k)
+        list(APPEND CONJURE_BENCHMARK_DEPS conjure::audio)
+    endif()
     # The UI property writes and the UI event handlers go through the bindings' ui group, so they build with the
     # bindings; the HUD fixture is the UI tests' own.
     list(APPEND CONJURE_BENCHMARK_SOURCES bench_ui_dispatch.cpp bench_ui_property_set.cpp bench_ui_support.h)

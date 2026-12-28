@@ -2,6 +2,7 @@
 
 #include "conjure/scripting/native_api.h"
 
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
@@ -30,6 +31,7 @@ namespace conjure::scripting {
         core::json::document meta = {};
         u32 order = 0;                                                  // its place among the class's fields in the C#
                                                                         // code, base classes first (fields_in_order)
+        assets::asset_type_id assetType = assets::asset_type_id::INVALID;     // cached from meta at registration
     };
 
     struct CONJURE_API script_class_info {

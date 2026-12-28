@@ -292,3 +292,6 @@ CONJURE_NATIVE_FN(render, mesh_set_colour, int32_t, (uint64_t entity, const conj
 
 // Menu operations in queue order. Push (0), pop (1), pop if top (2), hide (3).
 CONJURE_NATIVE_FN(ui, present, int32_t, (uint64_t instance, int32_t operation))
+// The changed asset fields of one live script. The two arrays are parallel, a list repeats its field hash.
+CONJURE_NATIVE_FN(asset, update_script_refs, int32_t,
+  (int32_t slot, const uint64_t *fields, const conjure_uuid *ids, int32_t count))

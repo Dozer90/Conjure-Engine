@@ -92,6 +92,9 @@ core::result<void> conjure::scripting::register_script_systems(
     lateUpdate.run = [target](ecs::system_context &context) {
         sync_step_fields(*target, context.frame(), context.delta_time());
         target->run_phase(script_phase::LATE_UPDATE, context.delta_time());
+        if (target->on_late_writes.is_bound()) {
+            target->on_late_writes();
+        }
     };
     CONJURE_TRY(scheduler.add_system(std::move(lateUpdate)));
 

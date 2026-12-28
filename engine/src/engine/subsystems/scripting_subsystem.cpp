@@ -30,6 +30,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -163,21 +164,35 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
     // scripting_bindings_subsystem ends the script residency on the same query.
     scripting::script_runtime *runtime = mServices->scripting.get();
     const scene::scene_manager *scenes = mServices->scenes.get();
+    std::function<void()> progress = {};
+    if (context.app != nullptr && context.app->desc().progress) {
+        progress = [&context]() { context.app->desc().progress(context, application_progress::LOADING); };
+    }
+    mScriptAssets.attach(*mServices->assetManager, mServices->assetDatabase.get(), *runtime, std::move(progress));
     mUnloadSubscription = mServices->scenes->on_before_unload().subscribe(
-      [runtime, scenes](scene::scene_id id, std::span<const ecs::entity> roots) {
+      [this, runtime, scenes](scene::scene_id id, std::span<const ecs::entity> roots) {
           if (runtime->status() != scripting::script_host_status::READY) {
               return;
           }
           std::vector<ecs::entity> unloading = {};
-          if (scenes->unload_leaves_nothing_alive(id, roots, unloading)) {
+          const bool last = scenes->unload_leaves_nothing_alive(id, roots, unloading);
+          if (last) {
               runtime->destroy_all(true);
           } else {
               runtime->destroy_entities(unloading, true);
           }
+          // A replacement visits the recorded roots before the unparented objects that scripts spawned.
+          // Carry the holds across every collect in that sequence, even before the last callback.
+          if (last || scenes->unloading_all()) {
+              mScriptAssets.forget_owners();
+          } else {
+              mScriptAssets.update(unloading);
+          }
           runtime->flush_saved_data(true);
       }
     );
-    mLoadSubscription = mServices->scenes->on_loaded().subscribe([runtime](scene::scene_id) {
+    mLoadSubscription = mServices->scenes->on_loaded().subscribe([this, runtime](scene::scene_id) {
+        mScriptAssets.update();
         runtime->flush_saved_data(true);
     });
 
@@ -281,6 +296,7 @@ void scripting_subsystem::begin_frame(engine_context &context) {
     if (mServices->scripting == nullptr || context.time == nullptr) {
         return;
     }
+    mScriptAssets.update();
     static const platform::input_state EMPTY_INPUT = {};
     const platform::input_state &input = mServices->input != nullptr ? mServices->input->snapshot() : EMPTY_INPUT;
     conjure_frame_block &block = mServices->scripting->frame_block();
@@ -294,6 +310,11 @@ void scripting_subsystem::begin_frame(engine_context &context) {
     ++mFrameBlocksWritten;
 }
 
+void scripting_subsystem::end_frame(engine_context &) {
+    // Managed EndFrame reports only changes to the current asset fields, including edits in place.
+    mScriptAssets.update();
+}
+
 void scripting_subsystem::shutdown(engine_context &context) {
     context.scripting = nullptr;
     mUnloadSubscription = {};
@@ -303,6 +324,7 @@ void scripting_subsystem::shutdown(engine_context &context) {
         mServices->scripting->set_time_scale_source({});
         mServices->scripting->shutdown();
     }
+    mScriptAssets.detach();
     // The modules subsystem shuts down first and has usually destroyed the consumer by now.
     if (mServices->scriptingConsumer != nullptr) {
         mServices->scriptingConsumer->set_runtime(nullptr);
@@ -433,6 +455,7 @@ void scripting_subsystem::disable(engine_context &context) {
     if (mServices->scripting != nullptr) {
         mServices->scripting->shutdown();
     }
+    mScriptAssets.detach();
     // The module consumer was built over this runtime at step 15; a later managed reload must not reach it.
     if (mServices->scriptingConsumer != nullptr) {
         mServices->scriptingConsumer->set_runtime(nullptr);

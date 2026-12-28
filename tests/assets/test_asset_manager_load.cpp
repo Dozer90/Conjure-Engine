@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <format>
 #include <limits>
 #include <memory>
@@ -516,6 +517,55 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(fixture.manager().state_of(test_id(9)) == asset_state::FAILED);
         CONJURE_CHECK_ERROR(fixture.manager().load_blocking(test_id(9)), assets_error::NOT_FOUND);
         CONJURE_CHECK_ERROR(fixture.manager().load_blocking(asset_id()), core::error_code::INVALID_ARGUMENT);
+    }
+
+    TEST_CASE("asset_manager - dispatch starts a batch without publishing or reporting it") {
+        load_fixture fixture = {};
+        fixture.add(test_id(1), "first");
+        fixture.add(test_id(2), "second");
+        auto &manager = fixture.manager();
+        const auto first = manager.load(test_id(1));
+        const auto second = manager.load(test_id(2));
+        u32 events = 0;
+        const auto watch = manager.subscribe([&](const asset_event &) { ++events; });
+        manager.dispatch_queued();
+        CHECK(first.state() == asset_state::LOADING);
+        CHECK(second.state() == asset_state::LOADING);
+        CHECK(manager.stats().jobsInFlight == 2);
+        CHECK(events == 0);
+        manager.flush();
+        CHECK(first.state() == asset_state::LOADED);
+        CHECK(second.state() == asset_state::LOADED);
+        CHECK(events == 2);
+        manager.unsubscribe(watch);
+    }
+
+    TEST_CASE("load_blocking - a shared deadline can expire without cancelling an asynchronous request") {
+        load_fixture fixture = {};
+        fixture.add(test_id(1), "payload");
+        asset_manager &manager = fixture.manager();
+        const auto keep = manager.load(test_id(1));
+        CONJURE_CHECK_ERROR(manager.finish_load_before(keep, {}), assets_error::TIMEOUT);
+        CHECK(keep.state() != asset_state::LOADED);
+        manager.flush();
+        CHECK(keep.state() == asset_state::LOADED);
+        CONJURE_REQUIRE_OK(manager.finish_load_before(keep, manager.blocking_deadline()));
+    }
+
+    TEST_CASE("finish_load_before - a zero manager budget leaves the undispatched slot queued") {
+        load_fixture fixture = {};
+        asset_manager_desc desc = {};
+        desc.blockingTimeoutSeconds = 0.0;
+        const auto manager = make_timed_manager(fixture, std::move(desc), 2);
+        const auto keep = manager->load(test_id(1));
+        // The caller allows all the time in the world. The manager's own deadline has already passed.
+        const auto later = std::chrono::steady_clock::time_point::max();
+        CONJURE_CHECK_ERROR(manager->finish_load_before(keep, later), assets_error::TIMEOUT);
+        CHECK(keep.state() == asset_state::QUEUED);
+        CHECK(controls().loadCpuCalls.load() == 0);
+        manager->flush();
+        CHECK(keep.state() == asset_state::LOADED);
+        CONJURE_REQUIRE_OK(manager->load_blocking(test_id(2)));
     }
 
     TEST_CASE("load_blocking - inside a frame it is permitted and warns once per frame") {

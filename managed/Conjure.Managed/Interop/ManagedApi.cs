@@ -260,6 +260,7 @@ internal static unsafe class ManagedEntryPoints
                     GameWindow.Reset();
                     return 0;
                 case ScriptGameEvent.EndFrame:
+                    ScriptRuntime.PublishAssets();
                     Save.Flush(force: false);
                     return 0;
                 case ScriptGameEvent.ForceSave:

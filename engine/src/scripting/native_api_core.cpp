@@ -575,7 +575,11 @@ namespace {
             runtime->record_locked_add(target, id, bytes);
             return 1;
         }
-        return world.add_raw(target, id, bytes).has_value() ? 1 : 0;
+        if (!world.add_raw(target, id, bytes).has_value()) {
+            return 0;
+        }
+        runtime->note_component_write(target, id);
+        return 1;
     }
 
     int32_t entry_component_remove(uint64_t entity, uint32_t typeId) {
@@ -651,6 +655,7 @@ namespace {
         const ecs::component_info &info = world.registry().info(id);
         if (!native_api_core_has_hidden_field(info)) {
             std::memcpy(target, data, info.size);
+            runtime->note_component_write(owner, id);
             return 1;
         }
         // The hidden fields are the engine's own runtime state (audio_source's playback request, playing flag and
@@ -675,6 +680,7 @@ namespace {
                 stashed += field.size;
             }
         }
+        runtime->note_component_write(owner, id);
         return 1;
     }
 

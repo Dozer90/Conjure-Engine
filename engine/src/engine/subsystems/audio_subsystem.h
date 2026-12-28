@@ -11,6 +11,7 @@
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
 
+#include "conjure/assets/asset_types.h"
 #include "conjure/audio/audio_engine.h"
 #include "conjure/audio/components.h"
 #include "conjure/audio/spatialisation.h"
@@ -98,11 +99,17 @@ namespace conjure::engine {
                 motion_sample motion = {};
             };
 
+            struct waiting_play {
+                assets::asset_id clip = {};
+                bool paused = false;
+            };
+
             engine_services *mServices = nullptr;
             const engine_context *mContext = nullptr;       // from startup to shutdown: audioStartsHeld and time
             audio_sync_stats mStats = {};
             std::vector<audio::voice_transform> mPositions = {};
             core::flat_hash_map<ecs::entity, owned_voice> mVoices = {};
+            core::flat_hash_map<ecs::entity, waiting_play> mWaiting = {};       // Play while a clip loads
             core::flat_hash_set<ecs::entity> mStolenOneShots = {};             // until the next running FRAME_END
             core::flat_hash_map<ecs::entity, told_off> mToldOff = {};          // has the entities something is told of
             std::vector<ecs::observer_id> mObservers = {};                     // on the world, until shutdown

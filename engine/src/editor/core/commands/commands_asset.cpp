@@ -3454,6 +3454,11 @@ namespace conjure::editor::support {
             if (context.assets() != nullptr) {
                 for (const auto &removedId : removedIds) {
                     context.assets_of_scene().give_up(removedId);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                    if (auto *scripts = context.scripting(); scripts != nullptr && scripts->give_up.is_bound()) {
+                        scripts->give_up(removedId);
+                    }
+#endif
                     context.assets()->cancel_load(removedId);
                 }
             }
@@ -4078,6 +4083,11 @@ namespace conjure::editor::support {
             if (context.assets() != nullptr) {
                 for (const auto &id : uses.removed) {
                     context.assets_of_scene().give_up(id);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                    if (auto *scripts = context.scripting(); scripts != nullptr && scripts->give_up.is_bound()) {
+                        scripts->give_up(id);
+                    }
+#endif
                     context.assets()->cancel_load(id);
                 }
             }

@@ -160,6 +160,7 @@ struct asset_manager::state {
     u64 nextSubscription = 1;
     asset_load_hook loadHook = {};
     cache_repair_hook cacheRepairHook = {};
+    std::function<std::string(const asset_id &)> loadContext = {};
 
     core::flat_hash_map<asset_type_id, asset_payload> fallbacks = {};
     core::flat_hash_set<asset_type_id> fallbackAttempted = {};
@@ -750,12 +751,14 @@ struct asset_manager::state {
         data.pendingDependencyHandles.clear();
         // A cycle can fail a waiting stage between passes. A retry gets a new sequence number.
         leave_finalise_list(slot, data);
+        const std::string owner = loadContext ? loadContext(slot.id) : std::string();
+        const std::string suffix = owner.empty() ? std::string() : std::format(" ({})", owner);
         data.lastError = failure;
         if (data.isReload) {
             // The old payload stays published, and so do its dependencies.
             data.isReload = false;
             restore_published_dependencies(data);
-            CONJURE_LOG_WARN(LOG_ASSETS, "reload of asset {} failed: {}", slot.id, failure.to_string());
+            CONJURE_LOG_WARN(LOG_ASSETS, "reload of asset {} failed: {}{}", slot.id, failure.to_string(), suffix);
             finish_attempt(slot, data, asset_event_kind::RELOAD_FAILED, std::move(failure));
             return;
         }
@@ -766,10 +769,10 @@ struct asset_manager::state {
         if (failure.is(assets_error::NOT_FOUND)) {
             if (!data.notFoundLogged) {
                 data.notFoundLogged = true;
-                CONJURE_LOG_ERROR(LOG_ASSETS, "asset {} failed to load: {}", slot.id, failure.to_string());
+                CONJURE_LOG_ERROR(LOG_ASSETS, "asset {} failed to load: {}{}", slot.id, failure.to_string(), suffix);
             }
         } else {
-            CONJURE_LOG_WARN(LOG_ASSETS, "asset {} failed to load: {}", slot.id, failure.to_string());
+            CONJURE_LOG_WARN(LOG_ASSETS, "asset {} failed to load: {}{}", slot.id, failure.to_string(), suffix);
         }
         finish_attempt(slot, data, asset_event_kind::FAILED, std::move(failure));
     }
@@ -1087,6 +1090,7 @@ struct asset_manager::state {
     struct blocking_context {
         core::flat_hash_set<u32> visiting = {};
         std::chrono::steady_clock::time_point deadline = {};
+        bool boundedBatch = false;
     };
 
     /// <summary>
@@ -1165,6 +1169,9 @@ struct asset_manager::state {
 
         if (current == asset_state::UNLOADED || current == asset_state::QUEUED ||
             (current == asset_state::RELOADING && data.queued)) {
+            if (context.boundedBatch && std::chrono::steady_clock::now() >= context.deadline) {
+                return core::make_error(assets_error::TIMEOUT, "the load deadline expired before {}", slot.id);
+            }
             data.queued = false;   // the queue entry (if any) becomes stale
             if (current != asset_state::RELOADING) {
                 set_state(slot, asset_state::LOADING);
@@ -1184,12 +1191,20 @@ struct asset_manager::state {
 
         // FINALISING (or RELOADING with a completed stage): dependencies first, depth-first.
         std::erase(finalising, slot.index);
+        // Each successful decode can queue a new group of dependencies. Use every available worker
+        // before waiting on the first, then refill the batch as waits drain completions.
+        if (context.boundedBatch && !data.dependencyIds.empty()) {
+            dispatch();
+        }
         for (usize index = 0; index < data.dependencyIds.size(); ++index) {
             asset_slot *dependency = slots.find(data.dependencyIds[index]);
             if (dependency == nullptr) {
                 continue;
             }
             core::result<void> dependencyLoaded = load_blocking_slot(*dependency, context, &data);
+            if (context.boundedBatch) {
+                dispatch();
+            }
             // A newly decoded dependency can close a cycle and fail this stage too.
             // A failed reload restored the old payload and has no CPU output left to finalise.
             if (data.queued) {
@@ -1293,6 +1308,7 @@ struct asset_manager::state {
         shutDown = true;
         loadHook = {};   // it can point at a database that goes before the manager
         cacheRepairHook = {};
+        loadContext = {};
         wait_for_jobs();
         drain_completions();
         for (auto &queue : queues) {
@@ -1548,6 +1564,10 @@ const asset_slot *asset_manager::find_slot(const asset_id &id) const noexcept {
     return mState->slots.find(id);
 }
 
+std::optional<asset_type_id> asset_manager::source_type_of(const asset_id &id) const {
+    return mState->source_type_of(id);
+}
+
 std::optional<asset_type_id> asset_manager::type_of(const asset_id &id) const {
     const asset_slot *slot = mState->slots.find(id);
     if (slot != nullptr) {
@@ -1613,6 +1633,40 @@ asset_load_batch asset_manager::load_batch(std::span<const asset_id> ids, asset_
     return asset_load_batch(std::move(handles));
 }
 
+void asset_manager::set_load_context(std::function<std::string(const asset_id &)> context) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::set_load_context is main-thread only");
+    mState->loadContext = std::move(context);
+}
+
+void asset_manager::dispatch_queued() {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::dispatch_queued is main-thread only");
+    if (!mState->shutDown) {
+        mState->dispatch();
+    }
+}
+
+std::chrono::steady_clock::time_point asset_manager::blocking_deadline() const noexcept {
+    return std::chrono::steady_clock::now() + mState->blockingTimeout;
+}
+
+core::result<void> asset_manager::finish_load_before(
+  const asset_handle &request,
+  std::chrono::steady_clock::time_point deadline
+) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::finish_load_before is main-thread only");
+    asset_slot *slot = request.slot();
+    if (slot == nullptr || find_slot(request.id()) != slot || mState->shutDown) {
+        return core::error(core::error_code::INVALID_ARGUMENT, "cannot finish a foreign or unbound request");
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+        return core::make_error(assets_error::TIMEOUT, "the load deadline expired before {}", slot->id);
+    }
+    state::blocking_context context = {};
+    context.deadline = std::min(deadline, blocking_deadline());
+    context.boundedBatch = true;
+    return mState->load_blocking_slot(*slot, context);
+}
+
 core::result<asset_handle> asset_manager::load_blocking(const asset_id &id, blocking_load_warning warning) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::load_blocking is main-thread only");
     mState->before_load(std::span<const asset_id>(&id, 1));
@@ -1622,6 +1676,18 @@ core::result<asset_handle> asset_manager::load_blocking(const asset_id &id, bloc
 bool asset_manager::cancel_load(const asset_id &id) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::cancel_load is main-thread only");
     return mState->cancel_load(id);
+}
+
+bool asset_manager::cancel_unused_loads() {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::cancel_unused_loads is main-thread only");
+    bool cancelled = false;
+    for (u32 index = 0; index < mState->slots.size(); ++index) {
+        const asset_slot &slot = mState->slots.at(index);
+        if (asset_manager_is_in_flight(slot.state.load(std::memory_order_acquire))) {
+            cancelled = mState->cancel_load(slot.id) || cancelled;
+        }
+    }
+    return cancelled;
 }
 
 bool asset_manager::refresh_record_type(const asset_id &id) {

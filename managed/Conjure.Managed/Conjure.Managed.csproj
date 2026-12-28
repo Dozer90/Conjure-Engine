@@ -30,6 +30,7 @@
     <Compile Include="Runtime/LayoutHash.cs" />
     <Compile Include="Runtime/NameHash.cs" />
     <Compile Include="Runtime/PhaseList.cs" />
+    <Compile Include="Runtime/ScriptAssetSnapshot.cs" />
     <Compile Include="Runtime/ScriptCatalog.cs" />
     <Compile Include="Runtime/ScriptClassInfo.cs" />
     <Compile Include="Runtime/ScriptRuntime.cs" />

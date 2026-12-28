@@ -37,6 +37,9 @@ const script_field_info *script_class_info::find_field(std::string_view fieldNam
 }
 
 void script_class_info::sort_fields() {
+    for (auto &field : fields) {
+        field.assetType = assets::make_asset_type_id(field.meta.root()["assetType"].as_string());
+    }
     std::sort(fields.begin(), fields.end(), [](const script_field_info &left, const script_field_info &right) {
         return left.hash < right.hash;
     });

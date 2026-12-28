@@ -10,6 +10,9 @@
 
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <format>
 #include <utility>
@@ -44,6 +47,11 @@ namespace conjure::editor::resolving {
                 for (const auto &id : saved.ids) {
                     if (!context.asset_database()->find(id)) {
                         context.assets_of_scene().give_up(id);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                        if (auto *scripts = context.scripting(); scripts != nullptr && scripts->give_up.is_bound()) {
+                            scripts->give_up(id);
+                        }
+#endif
                         context.assets()->cancel_load(id);
                     }
                 }

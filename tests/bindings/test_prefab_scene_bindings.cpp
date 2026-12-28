@@ -9,6 +9,7 @@
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "engine/subsystems/script_asset_holds.h"
 
 #include <array>
 #include <string>
@@ -58,6 +59,73 @@ namespace {
 }
 
 TEST_SUITE("bindings/prefab_scene_bindings") {
+
+    TEST_CASE("prefab - immediate and deferred instances retain their source through the last root") {
+        prefab_fixture fixture = {};
+        auto &base = fixture.base;
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(base.runtime.get());
+        engine::script_asset_holds holds = {};
+        holds.attach(base.assets, nullptr, scripts);
+        const auto prefab = uuid_of(fixture.prefab);
+        std::array<uint64_t, 2> roots = {};
+        const auto many = [&]() {
+            REQUIRE(base.api().prefab_instantiate_many(&prefab, 0, 2, roots.data()) == 2);
+        };
+        SUBCASE("single") {
+            REQUIRE(base.api().prefab_instantiate(&prefab, 0, nullptr, &roots[1]) == 0);
+        }
+        SUBCASE("multiple") {
+            many();
+        }
+        SUBCASE("deferred") {
+            base.inside_scope([&](const conjure_query_scope &) { many(); });
+        }
+        base.assets.pin(fixture.prefab, false);
+        holds.update();
+        if (roots[0] != 0) {
+            CONJURE_REQUIRE_OK(base.active().destroy_now(marshal::to_entity(roots[0])));
+            holds.update();
+        }
+        base.assets.collect();
+        CHECK(base.assets.state_of(fixture.prefab) == assets::asset_state::LOADED);
+        CONJURE_REQUIRE_OK(base.active().destroy_now(marshal::to_entity(roots[1])));
+        holds.update();
+        base.assets.collect();
+        CHECK(base.assets.state_of(fixture.prefab) == assets::asset_state::UNLOADED);
+    }
+
+    TEST_CASE("prefab - unchanged ids restore a cleared slot without walking unrelated requests") {
+        prefab_fixture fixture = {};
+        auto &base = fixture.base;
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(base.runtime.get());
+        engine::script_asset_holds holds = {};
+        holds.attach(base.assets, nullptr, scripts);
+        const auto type = base.active().ids().prefabInstance;
+        const auto install = [&](assets::asset_id id) {
+            const auto owner = base.create("holder");
+            scene::prefab_instance marker = {};
+            marker.prefab = assets::asset_ref<scene::prefab_asset>(id);
+            CONJURE_REQUIRE_OK(base.world.add<scene::prefab_instance>(owner, marker));
+            scripts.on_asset_write(owner, type, true);
+            return owner;
+        };
+        const auto lamp = install(fixture.prefab);
+        (void) install(fixture.unloaded);
+        holds.update();
+        REQUIRE(base.assets.state_of(fixture.unloaded) == assets::asset_state::QUEUED);
+        scripts.give_up(fixture.unloaded);
+        REQUIRE(base.assets.cancel_load(fixture.unloaded));
+        auto &marker = CONJURE_REQUIRE_NOT_NULL(base.world.get<scene::prefab_instance>(lamp));
+        marker.prefab = assets::asset_ref<scene::prefab_asset>(fixture.prefab);
+        scripts.on_asset_write(lamp, type, true);
+        holds.update();
+        CHECK(marker.prefab.slot() == base.assets.find_slot(fixture.prefab));
+        CHECK(base.assets.state_of(fixture.unloaded) == assets::asset_state::UNLOADED);
+        marker.prefab = assets::asset_ref<scene::prefab_asset>(fixture.unloaded);
+        scripts.on_asset_write(lamp, type, true);
+        holds.update();
+        CHECK(base.assets.state_of(fixture.unloaded) == assets::asset_state::QUEUED);
+    }
 
     TEST_CASE("scene - request_load applies at FRAME_BEGIN, not immediately") {
         scene_fixture_pair fixture = {};

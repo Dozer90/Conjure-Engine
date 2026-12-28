@@ -2656,6 +2656,44 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(field->bounds.max.x <= bounds.max.x);
     }
 
+    TEST_CASE("number_field - extra drag precision is opt-in and preserves the text edit") {
+        kit_test::kit_test_frame frame;
+        f64 value = 0.123456789;
+        u32 id = 0;
+        number_field_props props = {};
+        props.speed = 0.0001;
+        const rect bounds = rect::at(math::vec2(20.0f, 100.0f), math::vec2(140.0f, 22.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                id = field_id("value");
+                (void) number_field("value", value, props, bounds);
+            });
+        };
+        draw();
+        SUBCASE("the default drag still rounds to three places") {
+            value = 0.125;
+            props.speed = 0.0014;
+            ImGui::ActivateItemByID(id);
+            draw();
+            tap(ImGuiKey_RightArrow, draw);
+            CHECK(value == doctest::Approx(0.126).epsilon(1.0e-8));
+        }
+        SUBCASE("a finer step leaves the editable digits alone") {
+            props.dragDecimals = 4;
+            enter_on(id);
+            draw();
+            draw();
+            CHECK(frame.kit().edits().owns(id));
+            tap(ImGuiKey_Enter, draw);
+            CHECK(value == 0.123456789);
+            value = 0.125;
+            ImGui::ActivateItemByID(id);
+            draw();
+            tap(ImGuiKey_RightArrow, draw);
+            CHECK(value == doctest::Approx(0.1251).epsilon(1.0e-8));
+        }
+    }
+
     TEST_CASE("regression - controls-fields-7 Enter during a keyboard tweak continues it: one start, one end") {
         kit_test::kit_test_frame frame;
         f64 value = 1.0;

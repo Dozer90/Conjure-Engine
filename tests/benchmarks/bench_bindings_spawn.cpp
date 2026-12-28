@@ -55,6 +55,15 @@
 #include "conjure/scripting/script_component.h"
 #include "conjure/scripting/script_host.h"
 #include "conjure/scripting/script_runtime.h"
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    #include "conjure/assets/asset_importer.h"
+    #include "conjure/assets/cooked_blob.h"
+    #include "conjure/audio/clip_asset.h"
+    #include "conjure/core/json/document.h"
+    #include "conjure/scripting/script_class_registry.h"
+    #include "engine/subsystems/audio_components.h"
+    #include "engine/subsystems/script_asset_holds.h"
+#endif
 
 #include <array>
 #include <memory>
@@ -140,7 +149,7 @@ namespace {
         public:
             ecs::component_registry registry = {};
             ecs::world world;                                   // no default: built on the registry
-            core::jobs::job_system assetJobs = {};              // never started: nothing loads asynchronously here
+            core::jobs::job_system assetJobs = {};              // inline jobs for the script asset scenario only
             assets::asset_manager assets;                       // no default: built from a desc
             scene::scene_manager manager;                       // no default: bound to world and assets
             scripting::script_runtime runtime;                  // no default: built on the host
@@ -492,3 +501,137 @@ CONJURE_BENCHMARK(bindings.entity_create_named_10k_in_scope) {
 CONJURE_BENCHMARK(bindings.entity_create_named_10k_shuffled) {
     run_named(context, false, bench_bindings_spawn_destroy_order::SHUFFLED);
 }
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+
+// One frame of the script asset lifecycle. Keep the population steady by retiring the previous
+// frame's bullets. A volume write should not by itself cause a scan of the other 4,999 scripts.
+CONJURE_BENCHMARK(bindings.script_assets_5k) {
+    constexpr u32 SCRIPTS = 5000;
+    constexpr u32 HOLDERS = 50;
+    constexpr u32 BULLETS = 20;
+    spawn_fixture fixture = {};
+    assets::importer_registry importers = {};
+    if (!fixture.registry.register_component<audio::audio_source>().has_value() ||
+        !fixture.assetJobs.start({}).has_value() ||
+        !audio::register_asset_types(fixture.assets.types(), importers).has_value() || !fixture.initialise()) {
+        context.fail("the script asset fixture could not start");
+        return;
+    }
+    engine::script_asset_holds holds = {};
+    auto &runtime = fixture.runtime;
+    holds.attach(fixture.assets, nullptr, runtime);
+    const core::uuid clip(8, 1);
+    audio::clip_blob_header pcm = {};
+    pcm.channels = 1;
+    pcm.storage = static_cast<u8>(audio::clip_storage::PCM);
+    pcm.encoding = static_cast<u8>(audio::clip_encoding::WAV);
+    pcm.sampleRate = 48000;
+    pcm.frameCount = 1;
+    pcm.dataBytes = sizeof(f32);
+    const auto bytes = std::as_bytes(std::span(&pcm, 1));
+    std::vector<std::byte> payload(bytes.begin(), bytes.end());
+    payload.resize(sizeof(pcm) + sizeof(f32));
+    const assets::cooked_blob_header header = {
+      .type = assets::asset_type_traits<audio::audio_clip>::id(),
+      .typeVersion = 1,
+      .importerVersion = 1,
+      .id = clip,
+    };
+    auto source = std::make_unique<assets::memory_asset_source>();
+    source->add(assets::make_cooked_blob(header, {}, std::move(payload)));
+    fixture.assets.add_source(std::move(source));
+    scripting::script_class_info bullet = {};
+    bullet.fullName = "Bench.Bullet";
+    bullet.hash = scripting::script_name_hash(bullet.fullName);
+    scripting::script_class_info holder = {};
+    holder.fullName = "Bench.Holder";
+    holder.hash = scripting::script_name_hash(holder.fullName);
+    const auto fields = core::json::object({{"Sound", clip.to_string()}});
+    holder.fields.push_back({
+      .hash = scripting::script_name_hash("Sound"),
+      .name = "Sound",
+      .kind = scripting::script_field_kind::ASSET,
+      .defaultValue = core::json::document::from_value(fields.root()["Sound"]),
+      .meta = core::json::object({{"assetType", "conjure.audio.clip"}}),
+    });
+    bullet.fields = holder.fields;
+    fixture.host().add_fake_class(bullet);
+    fixture.host().add_fake_class(holder);
+    if (!runtime.load_game_assembly({}).has_value()) {
+        context.fail("the script asset classes were refused");
+        return;
+    }
+    constexpr u32 TRACKED = 3000;
+    std::array<ecs::entity, TRACKED> emitters = {};
+    ecs::entity speaker = {};
+    for (u32 index = 0; index < SCRIPTS; ++index) {
+        const auto entity = fixture.world.create_entity();
+        const u64 type = index < HOLDERS ? holder.hash : bullet.hash;
+        if (!entity.has_value() || !runtime.add_script(entity.value(), type, {}).is_valid()) {
+            context.fail("could not install the 5000 scripts");
+            return;
+        }
+        if (index < TRACKED) {
+            emitters[index] = entity.value();
+        }
+        speaker = entity.value();
+    }
+    runtime.flush_pending();
+    audio::audio_source volume = {};
+    volume.clip = assets::asset_ref<audio::audio_clip>(clip, fixture.assets.find_slot(clip));
+    if (fixture.assets.state_of(clip) != assets::asset_state::LOADED ||
+        !fixture.world.add<audio::audio_source>(speaker, volume).has_value()) {
+        context.fail("the speaker or clip is missing");
+        return;
+    }
+    const auto speakerType = fixture.registry.id_of<audio::audio_source>();
+    for (const auto owner : emitters) {
+        if (!fixture.world.add<audio::audio_source>(owner, volume).has_value()) {
+            context.fail("could not populate the tracked audio rows");
+            return;
+        }
+        runtime.note_component_write(owner, speakerType);
+    }
+    runtime.note_component_write(speaker, speakerType);
+    holds.update();
+    const spawn_values values = {};
+    const auto components = components_of(fixture, values, fourth::NONE);
+    std::array<uint64_t, BULLETS> created = {};
+    bool failed = false;
+    context.set_items(SCRIPTS);
+    context.measure([&]() {
+        volume.volume = volume.volume == 1.0f ? 0.5f : 1.0f;
+        if (runtime.native_api().component_set(speaker.to_u64(), speakerType.value, &volume) != 1 ||
+            fixture.spawn(components, created) != static_cast<i32>(BULLETS)) {
+            failed = true;
+            return;
+        }
+        std::array<scripting::script_entry_id, BULLETS> scripts = {};
+        for (usize index = 0; index < created.size(); ++index) {
+            scripts[index] = runtime.add_script(ecs::entity::from_u64(created[index]), bullet.hash, {});
+            if (!scripts[index].is_valid()) {
+                failed = true;
+            }
+        }
+        runtime.flush_pending();
+        runtime.on_late_writes();
+        const std::array<u64, 1> fieldsWritten = {bullet.fields.front().hash};
+        const std::array<conjure_uuid, 1> references = {{{8, 1}}};
+        for (const auto id : scripts) {
+            const auto *entry = runtime.entry(id);
+            if (entry == nullptr || !runtime.update_asset_fields(entry->managedSlot, fieldsWritten, references)) {
+                failed = true;
+            }
+        }
+        holds.update();
+        if (!fixture.destroy(created)) {
+            failed = true;
+        }
+    });
+    if (failed) {
+        context.fail("a scripted spawn, volume write or retirement failed");
+    }
+}
+
+#endif

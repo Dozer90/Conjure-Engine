@@ -5,6 +5,7 @@
 #include "conjure/scripting/script_component.h"
 #include "conjure/scripting/script_host.h"
 
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
 #include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/containers/flat_map.h"
@@ -217,8 +218,14 @@ namespace conjure::scripting {
                 script_callback callback = script_callback::COUNT;
             };
 
+            struct live_asset {
+                u64 hash = 0;
+                core::uuid id = {};
+            };
+
             struct query_scope_state {
                 u32 id = 0;
+                ecs::component_mask writtenAssets = {};
                 ecs::iteration_scope lock = {};
                 core::small_vector<conjure_chunk_view, QUERY_SCOPE_INLINE_CHUNKS> chunks = {};
                 core::small_vector<ecs::component_id, static_cast<usize>(QUERY_MAX_COMPONENTS)> types = {};
@@ -319,6 +326,8 @@ namespace conjure::scripting {
             bool mProcessingActivity = false;   // inside process_activity_changes' set_active calls
             u32 mNextScopeId = 1;
             u32 mReloadCount = 0;
+            u64 mAssetRevision = 1;
+            std::unordered_map<i32, std::vector<live_asset>> mLiveAssets = {};
             u32 mZombieAssemblies = 0;
             bool mDispatchedStart = false;
             std::vector<u64> mWarnedMissingClasses = {};
@@ -1049,6 +1058,52 @@ namespace conjure::scripting {
             [[nodiscard]] managed_memory_delta sample_managed_memory();
 
             /// <summary>
+            /// A change to the world sets, their authored fields or the available classes invalidates the engine's
+            /// list of asset owners. Reading or writing an archive alone does not adopt its scripts.
+            /// </summary>
+            [[nodiscard]] u64 asset_revision() const noexcept {
+                return mAssetRevision;
+            }
+
+            /// <summary>
+            /// Visits the typed asset ids in a stored or loader-parsed set, including lists and code defaults.
+            /// Main thread. No managed callbacks. The class and field belong to the current assembly.
+            /// </summary>
+            void visit_asset_fields(
+              u32 handle,
+              const std::function<void(const script_class_info &, const script_field_info &, core::uuid)> &visit,
+              bool creatingOnly = false
+            ) const;
+
+            /// <summary>
+            /// Prepare this batch of managed instances. Only the first batch of a flush starts a new wait period.
+            /// </summary>
+            core::delegate<void(std::span<const script_entry_id>, bool)> before_create_instances = {};
+
+            /// <summary>Publish a live slot's typed asset ids without rewriting the saved scene fields.</summary>
+            [[nodiscard]] bool update_asset_fields(
+              i32 slot, std::span<const u64> fields, std::span<const conjure_uuid> ids
+            );
+
+            /// <summary>Track the written owner. Read back its final values only after the query flush.</summary>
+            void note_component_write(ecs::entity owner, ecs::component_id id);
+
+            /// <summary>Notifies the engine of an asset-bearing component touched by a script.</summary>
+            core::delegate<void(ecs::entity, ecs::component_id, bool)> on_asset_write = {};
+
+            /// <summary>Queue asynchronous loads of the final mirror values before audio and drawing.</summary>
+            core::delegate<void()> on_late_writes = {};
+
+            /// <summary>Release a pending script request before the editor cancels a deleted asset.</summary>
+            core::delegate<void(assets::asset_id)> give_up = {};
+
+            /// <summary>Append released ids to the cancellation list and suspend those types during detach.</summary>
+            core::delegate<void(std::span<const assets::asset_type_id>, std::vector<assets::asset_id> &)> let_go_of{};
+
+            /// <summary>Reconsider script references once the module operation has settled.</summary>
+            core::delegate<void()> ask_again = {};
+
+            /// <summary>
             /// Fires after a successful load or reload and after unload_game_assembly (editor refreshes inspectors).
             /// </summary>
             core::delegate<void()> on_reloaded = {};
@@ -1144,7 +1199,7 @@ namespace conjure::scripting {
             void leave_phase() noexcept;
             void refresh_pending_time_scale();
             void process_pending_destroys();
-            void process_pending_creates();
+            void process_pending_creates(bool &firstBatch);
             void destroy_slots(std::span<const i32> slots, bool callOnDestroy);
             void refresh_live_fields(script_entry &entryValue);
             [[nodiscard]] core::result<void> apply_entry_fields(

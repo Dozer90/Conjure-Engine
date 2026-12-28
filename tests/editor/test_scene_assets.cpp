@@ -43,6 +43,7 @@
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+#include "conjure/scripting/null_script_host.h"
     #include "conjure/scripting/script_runtime.h"
 #endif
 
@@ -192,6 +193,57 @@ namespace {
         (void) editor.context().assets_of_scene().clear();
         (void) editor.context().assets()->collect();
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    [[nodiscard]] modules::static_module_desc thing_descriptor() {
+        modules::static_module_desc desc = {};
+        desc.identifier = "scene_assets_plugin";
+        desc.manifestJson =
+          R"({"schema": 1, "name": "test.scene_assets_plugin", "version": "1.0.0", "kind": "plugin", "engine": "*"})";
+        desc.entry = modules::detail::static_entry<&thing_module_entry>();
+        return desc;
+    }
+
+    [[nodiscard]] assets::asset_id import_thing(editor_test::headless_editor &editor,
+        const modules::static_module_desc &desc) {
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().modules());
+        const core::result<modules::module_id> added = manager.add_static_module(desc);
+        CONJURE_REQUIRE_OK(added);
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+        REQUIRE(thing_module_loads() == 1);
+        std::ofstream(editor.project_directory() / "assets" / "box.thing", std::ios::binary) << "box";
+        const assets::asset_id thing = id_in(editor.ok(
+          "asset.import",
+          core::json::object({{"source", "box.thing"}})
+        ));
+        return thing;
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    void attach_asset_script(editor_test::headless_editor &editor, const assets::asset_id &asset) {
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
+        scripting::script_class_info info = {};
+        info.fullName = "Game.Holder";
+        info.hash = scripting::script_name_hash(info.fullName);
+        info.fields.push_back({
+            .hash = scripting::script_name_hash("Link"),
+            .name = "Link",
+            .kind = scripting::script_field_kind::ASSET,
+            .defaultValue = core::json::document::parse(R"("")").value(),
+        });
+        static_cast<scripting::null_script_host &>(runtime.host()).add_fake_class(info);
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        const auto holder = editor.create_entity("Holder");
+        (void) editor.ok("script.attach", core::json::object({
+            {"entity", holder},
+            {"className", info.fullName},
+            {"fields", core::json::object({{"Link", asset.to_string()}})},
+        }));
+        runtime.on_late_writes();
+    }
+#endif
+#endif
 }
 
 TEST_SUITE("editor/scene_assets") {
@@ -592,6 +644,21 @@ TEST_SUITE("editor/scene_assets") {
         CHECK(loads(editor, texture));
     }
 
+    TEST_CASE("scene_assets - module reload collects an unreferenced payload even without a scene handle") {
+        thing_module_loads() = 0;
+        thing_loader_fails().store(false);
+        const auto desc = thing_descriptor();
+        editor_test::headless_editor editor = {};
+        const auto id = import_thing(editor, desc);
+        auto asset = editor.context().assets()->load(id);
+        REQUIRE(loads(editor, id));
+        asset.reset();
+        REQUIRE(state_of(editor, id) == asset_state::LOADED);
+        (void) editor.ok("module.reload", core::json::object({{"name", THING_MODULE}}));
+        CHECK(state_of(editor, id) == asset_state::UNLOADED);
+        CHECK(editor_test::pump_until(editor, [&] { return thing_module_loads() == 2; }));
+    }
+
     TEST_CASE("scene_assets - a module leaves and comes back though the scene uses an asset of a type of its own") {
         thing_module_loads() = 0;
         thing_loader_fails().store(false);
@@ -678,6 +745,117 @@ TEST_SUITE("editor/scene_assets") {
     }
 
     #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("scene_assets - a script lets go of a pending texture on every deletion path and Undo loads it") {
+        editor_test::headless_editor editor = {};
+        const testing::log_capture logs = {};
+        const auto id = import_texture(editor, "box/short.png");
+        attach_asset_script(editor, id);
+        REQUIRE(state_of(editor, id) == asset_state::QUEUED);
+        bool cleared = false;
+        SUBCASE("delete the file") {
+            (void) editor.ok("asset.delete", core::json::object({{"asset", id.to_string()}}));
+        }
+        SUBCASE("delete the folder") {
+            (void) editor.ok("asset.delete_folder", core::json::object({{"path", "assets://box"}, {"force", true}}));
+        }
+        SUBCASE("resolve the reference while deleting") {
+            auto args = core::json::object({{"asset", id.to_string()}, {"dryRun", true}});
+            args.set("resolutions", core::json::array({
+                core::json::object({{"asset", id.to_string()}, {"action", "clear"}})
+            }));
+            const auto preview = editor.ok("asset.delete", args);
+            args.set("expected", preview.root()["expected"]);
+            args.set("dryRun", false);
+            (void) editor.ok("asset.delete", args);
+            cleared = true;
+        }
+        CHECK(state_of(editor, id) == asset_state::UNLOADED);
+        editor.pump(10);
+        CHECK(state_of(editor, id) == asset_state::UNLOADED);
+        CHECK(logs.messages(core::log_level::ERR).empty());
+        if (!cleared) {
+            CHECK(logs.contains(core::log_level::WARN, "is missing. Choose another asset in the Inspector."));
+        }
+        (void) editor.ok("history.undo");
+        CHECK(loads(editor, id));
+    }
+
+    TEST_CASE("scene_assets - script fields release module payloads on detach and reacquire on return") {
+        thing_module_loads() = 0;
+        thing_loader_fails().store(false);
+        const auto desc = thing_descriptor();
+        editor_test::headless_editor editor = {};
+        const auto thing = import_thing(editor, desc);
+        const auto name = core::json::object({{"name", THING_MODULE}});
+        testing::log_capture logs = {};
+        SUBCASE("repair a failed loader") {
+            logs.allow_errors();
+            editor.log().allow_errors();
+            thing_loader_fails().store(true);
+            attach_asset_script(editor, thing);
+            const bool failed = editor_test::pump_until(editor, [&] {
+                return state_of(editor, thing) == asset_state::FAILED;
+            });
+            thing_loader_fails().store(false);
+            REQUIRE(failed);
+            (void) editor.ok("module.reload", name);
+        }
+        SUBCASE("unload and load without changing the field") {
+            attach_asset_script(editor, thing);
+            REQUIRE(loads(editor, thing));
+            (void) editor.ok("module.unload",
+                core::json::object({{"name", THING_MODULE}, {"policy", "remove_instances"}}));
+            auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().modules());
+            REQUIRE(editor_test::pump_until(editor, [&] { return manager.pending_count() == 0; }));
+            editor.pump(10);
+            CHECK(state_of(editor, thing) == asset_state::UNLOADED);
+            CHECK_FALSE(logs.contains("Choose another asset in the Inspector"));
+            CHECK(logs.count(core::log_level::ERR) == 0);
+            (void) editor.ok("module.load", name);
+        }
+        SUBCASE("repair a failed loader used by a component inside a held prefab") {
+            const auto box = editor.create_entity("Box");
+            add_sprite(editor, box, thing);
+            REQUIRE(loads(editor, thing));
+            const auto prefab = id_in(editor.ok("prefab.create",
+                core::json::object({{"entity", box}, {"path", "box"}})));
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", box}}));
+            forget(editor);
+            REQUIRE(state_of(editor, thing) == asset_state::UNLOADED);
+            logs.allow_errors();
+            editor.log().allow_errors();
+            thing_loader_fails().store(true);
+            attach_asset_script(editor, prefab);
+            const bool failed = editor_test::pump_until(editor, [&] {
+                return state_of(editor, thing) == asset_state::FAILED;
+            });
+            thing_loader_fails().store(false);
+            REQUIRE(failed);
+            REQUIRE(loads(editor, prefab));
+            (void) editor.ok("module.reload", name);
+            CHECK(loads(editor, prefab));
+        }
+        SUBCASE("reloading a module whose asset a held prefab uses") {
+            const auto box = editor.create_entity("Box");
+            add_sprite(editor, box, thing);
+            const auto prefab = id_in(editor.ok("prefab.create",
+                core::json::object({{"entity", box}, {"path", "box"}})));
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", box}}));
+            forget(editor);
+            attach_asset_script(editor, prefab);
+            REQUIRE(loads(editor, prefab));
+            REQUIRE(loads(editor, thing));
+            (void) editor.context().assets()->collect();
+            REQUIRE(state_of(editor, thing) == asset_state::LOADED);
+            (void) editor.ok("module.reload", name);
+            CHECK(state_of(editor, prefab) == asset_state::UNLOADED);
+            CHECK(state_of(editor, thing) == asset_state::UNLOADED);
+            CHECK(loads(editor, prefab));
+        }
+        CHECK(editor_test::pump_until(editor, [&] { return thing_module_loads() == 2; }));
+        CHECK(loads(editor, thing));
+    }
+
     TEST_CASE("scene_assets - what a script brings in while a command runs it is the game's to load [dotnet]"
       * doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
