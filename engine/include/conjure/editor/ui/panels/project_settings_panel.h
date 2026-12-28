@@ -18,11 +18,11 @@
 // The Project Settings window (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.5, 3.16.11;
 // registry name "project_settings"), drawn with the widget kit alone: the open project's project.json in a window of
 // its own (kit::panel_shell::set_window) with a search and a list of pages at its left. Project is the project itself
-// (its name, version, and startup scene, then its folder, the engine it was made with, and its two roots); Window,
-// Time, Layers, and Extensions follow; and the Modules group has a page per settings object of a module, Sound Groups
-// being on Audio's. A row's tooltip says what the setting does (editor/core/property_help.h); a right click on the row
-// offers "Copy name in project.json", its member's name in the file ("time.max_fixed_steps_per_frame"). A page without
-// a member says "None", as an empty list does.
+// (its name, version, and startup scene; its icon in the sizes and shapes the systems show; then its folder, the engine
+// it was made with, and its two roots); Window, Time, Layers, and Extensions follow; and the Modules group has a page
+// per settings object of a module, Sound Groups being on Audio's. A row's tooltip says what the setting does
+// (editor/core/property_help.h); a right click on the row offers "Copy name in project.json", its member's name in the
+// file ("time.max_fixed_steps_per_frame"). A page without a member says "None", as an empty list does.
 //
 // Not shown, and kept in the file as they are: the file's schema version and "cooked"; each module's "enabled"; and the
 // rendering section's backend and GPU validation, which are each computer's own choice in Preferences (the file's
@@ -55,6 +55,7 @@
 
 namespace conjure::editor::ui {
 
+    class project_icon;
     class project_list_sections;
     class settings_window;
 
@@ -106,6 +107,8 @@ namespace conjure::editor::ui {
 
             std::unique_ptr<settings_window> mWindow{};
             std::unique_ptr<project_list_sections> mLists{};
+            std::unique_ptr<project_icon> mIcon{};
+            usize mIconShape = 0;                           // of the icon's preview, never saved
             bool mFocused = false;
 
             std::string mEditPointer = "";                  // the field being dragged ("/window/width"); "": none
@@ -257,6 +260,7 @@ namespace conjure::editor::ui {
               kit::property_grid &grid,
               const core::json::document &file
             );
+            void draw_icon(editor_context &context, kit::property_section &section);
             void draw_section(
               editor_context &context,
               kit::property_grid &grid,

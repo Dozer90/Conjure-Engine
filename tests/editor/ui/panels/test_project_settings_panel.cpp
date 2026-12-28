@@ -2037,6 +2037,96 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         }
     }
 
+    TEST_CASE("project_settings_panel - Choose Picture and Use Conjure Icon send one edit each, and the preview shape "
+      "is not saved") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets/textures/logo.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/logo.png"}}));
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto press = [&](std::string_view key) {
+            const kit::record_item *item = record().find(key);
+            REQUIRE(item != nullptr);
+            ImGui::ActivateItemByID(item->id);
+            frames(editor, panel, scope, 3);
+        };
+        const auto disabled = [](std::string_view key) {
+            return CONJURE_REQUIRE_NOT_NULL(record().find(key)).has(kit::item_state_flags::DISABLED);
+        };
+        // The four sizes, largest first in the row; Conjure's own is shown, so there is nothing to go back to.
+        constexpr std::array<std::pair<std::string_view, f32>, 4> SIZES = {{
+            {"icon_128", 128.0f}, {"icon_48", 48.0f}, {"icon_32", 32.0f}, {"icon_16", 16.0f},
+        }};
+        for (const auto &[key, side] : SIZES) {
+            CAPTURE(key);
+            const kit::record_item &picture = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+            CHECK(picture.bounds.width() == doctest::Approx(side));
+            CHECK(picture.bounds.height() == doctest::Approx(side));
+        }
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("choose_picture"))) == "Choose Picture...");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("use_conjure_icon"))) == "Use Conjure Icon");
+        CHECK(disabled("use_conjure_icon"));
+
+        const auto file = editor.project_directory() / editor.context().project()->file_name();
+        const auto original = editor_test::read_text_file(file);
+        const usize steps = editor.context().undo().size();
+        press("choose_picture");
+        const auto items = record().items();
+        const auto tile = std::ranges::find_if(items, [](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::GRID_TILE &&
+              record().text_of(item).find("logo") != std::string_view::npos;
+        });
+        REQUIRE(tile != items.end());
+        const math::vec2 at = tile->bounds.centre();
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(at, down);
+            frames(editor, panel, scope, 1);
+        }
+        frames(editor, panel, scope, 2);
+        CHECK(description(editor).icon == "assets://textures/logo.png");
+        CHECK(panel.edits_sent() == 1);
+        CHECK(editor.context().undo().size() == steps + 1);
+        CHECK_FALSE(disabled("use_conjure_icon"));
+        const auto chosen = editor_test::read_text_file(file);
+        CHECK(chosen.find("assets://textures/logo.png") != std::string::npos);
+
+        // The shape is only how the row draws the picture.
+        press("icon_shape");
+        const auto rows = record().items();
+        const auto circular = std::ranges::find_if(rows, [](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::LIST_ROW && record().text_of(item) == "Circular";
+        });
+        REQUIRE(circular != rows.end());
+        ImGui::ActivateItemByID(circular->id);
+        frames(editor, panel, scope, 2);
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("icon_shape"))) == "Circular");
+        CHECK(editor_test::read_text_file(file) == chosen);
+        CHECK(panel.edits_sent() == 1);
+
+        press("use_conjure_icon");
+        CHECK(description(editor).icon.empty());
+        CHECK(panel.edits_sent() == 2);
+        CHECK(editor.context().undo().size() == steps + 2);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == chosen);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+    }
+
+    TEST_CASE("project_settings_panel - an icon whose file is gone says so") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("icon": "assets://textures/gone.png")";
+        editor_test::headless_editor editor(options);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(label_holds("There is no picture at assets://textures/gone.png."));
+        CHECK(record().find("icon_128") != nullptr);
+    }
+
     TEST_CASE("project_settings_panel - #487 X removes only the chosen broken include and Undo keeps duplicates") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("assets":{"always_include":["assets://a.bytes","assets://a.bytes"]})";

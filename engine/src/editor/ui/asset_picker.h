@@ -49,7 +49,7 @@ namespace conjure::editor::ui {
 
             editor_context *mContext = nullptr;
             const assets::asset_database *mDatabase = nullptr;
-            asset_pictures mPictures{false, true};
+            asset_pictures mPictures{picture_user::PICKER};
             assets::asset_id mReveal = {};
             std::vector<choice> mChoices = {};
             std::vector<kit::list_row> mRows = {};

@@ -490,7 +490,7 @@ namespace conjure::editor::ui {
 #endif
         assets::asset_id id = {};
         bool locked = false;
-        asset_pictures pictures{true};
+        asset_pictures pictures{picture_user::PROPERTIES};
         assets::asset_id pictureSource = {};
         assets::asset_record requested = {};
         u64 requestedAttempt = 0;

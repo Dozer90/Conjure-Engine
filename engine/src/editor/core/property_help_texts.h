@@ -526,7 +526,7 @@ namespace conjure::editor::help {
     }};
 
     // Project settings, by section ("" for the project's own members) and key ("" for every entry of a list).
-    inline constexpr std::array<help_entry, 79> SETTING_TEXTS = {{
+    inline constexpr std::array<help_entry, 80> SETTING_TEXTS = {{
         // project
         {"", "folder",
           "Where the project is on this PC."},
@@ -545,6 +545,8 @@ namespace conjure::editor::help {
         {"", "startup_scene",
           "The scene an exported game starts with, as a path in the assets folder. The editor opens it too, the next "
           "time the project opens. A game whose scene can't be found doesn't start."},
+        {"", "icon",
+          "The picture people see for the project, from its assets. Without one it is Conjure's own."},
         {"", "cooked",
           "Whether this is an exported game, which loads only prepared assets."},
         // modules

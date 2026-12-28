@@ -110,6 +110,7 @@ namespace {
             found.emplace_back(std::format("{}/{}", section, key), std::string(help::setting_text(section, key)));
         };
         add("", "folder");
+        add("", "icon");        // in the file once a picture is chosen
         const core::json::document file = project.to_json();
         if (!file.root()["window"].contains("title")) {
             add("window", "title");

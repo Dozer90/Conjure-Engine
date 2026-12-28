@@ -1139,6 +1139,29 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(editor_test::read_text_file(file) == original);
     }
 
+    TEST_CASE("asset.delete - the project icon is a use of its picture, and clearing takes it from the file") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        (void) editor.ok("component.remove", core::json::object({{"entity", test.sprite}, {"type", "sprite"}}));
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"icon", "assets://box/sky.png"}})}
+        }));
+        const engine::project &project = CONJURE_REQUIRE_NOT_NULL(editor.context().project());
+        CHECK(project.description().icon == "assets://box/sky.png");
+        const auto preview = editor.ok("asset.delete", test.ask(""));
+        REQUIRE(preview.root()["referenceRows"].size() == 1);
+        CHECK(preview.root()["referenceRows"][0]["users"].size() == 1);
+        CHECK_FALSE(preview.root()["ready"].as_bool());
+        (void) editor.ok("asset.delete", test.confirm(test.ask("clear")));
+        CHECK(project.description().icon.empty());
+        (void) editor.ok("history.undo");
+        CHECK(project.description().icon == "assets://box/sky.png");
+        // Another picture takes its place.
+        const std::string other = test.texture("other.png");
+        (void) editor.ok("asset.delete", test.confirm(test.ask("replace", other)));
+        CHECK(project.description().icon == "assets://other.png");
+    }
+
     TEST_CASE("asset.delete - an outside edit to the proposed replacement cancels consent") {
         resolution_fixture test;
         const auto stone = test.texture("stone.png");

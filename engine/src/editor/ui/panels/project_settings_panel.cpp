@@ -6,6 +6,7 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/project_list_sections.h"
+#include "editor/ui/project_icon.h"
 #include "editor/ui/settings_window.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -61,6 +62,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view EXTENSIONS_SECTION = "extensions";
 
         constexpr std::string_view FOLDER_KEY = "folder";
+        constexpr std::string_view ICON_KEY = "icon";
         constexpr std::string_view PHYSICS_LAYERS_KEY = "physics_layers";
         constexpr std::string_view RUNTIME_SECTION = "runtime_components";
         constexpr std::string_view TEXT_SECTION = "ui/text";
@@ -87,6 +89,25 @@ namespace conjure::editor::ui {
         constexpr f32 SHORT_TEXT_WIDTH = 90.0f;
         constexpr f32 NUMBER_WIDTH = 90.0f;
         constexpr f32 CHOICE_WIDTH = 160.0f;
+
+        // The icon's row: the picture large, and beside it the sizes the systems show, each at 100 % UI scale.
+        constexpr f32 ICON_LARGE = 128.0f;
+        constexpr std::array<f32, 3> ICON_SMALL = {48.0f, 32.0f, 16.0f};
+        constexpr f32 ICON_GAP = 12.0f;
+        constexpr f32 ICON_COLUMN_GAP = 18.0f;
+        constexpr f32 ICON_LINE = 16.0f;
+        constexpr f32 ICON_BUTTON = 26.0f;
+        constexpr f32 ICON_BUTTON_GAP = 6.0f;
+        constexpr f32 ICON_SHAPE_WIDTH = 110.0f;
+        constexpr f32 ICON_HEIGHT = ICON_SMALL.front() + ICON_LINE + 2.0f * ICON_BUTTON + 3.0f * ICON_GAP;
+
+        // How the systems cut an icon, as the corner's share of its side.
+        constexpr std::array<std::string_view, 3> ICON_SHAPES = {"Sharp", "Rounded", "Circular"};
+        constexpr std::array<f32, 3> ICON_ROUNDING = {0.0f, 0.22f, 0.5f};
+
+        constexpr kit::widget_options ICON_PICTURE = {
+          .kind = kit::widget_kind::PICTURE, .interactive = false, .hoverable = false, .focusable = false,
+        };
 
         // A page of drawn letters is 512 x 512 pixels of one byte: four of them are a megabyte.
         constexpr f64 TEXT_PAGES_PER_MB = 4.0;
@@ -549,7 +570,8 @@ namespace conjure::editor::ui {
     project_settings_panel::project_settings_panel() :
         editor_panel("Project Settings"),
         mWindow(std::make_unique<settings_window>()),
-        mLists(std::make_unique<project_list_sections>()) {}
+        mLists(std::make_unique<project_list_sections>()),
+        mIcon(std::make_unique<project_icon>()) {}
 
     project_settings_panel::~project_settings_panel() = default;
 
@@ -805,7 +827,8 @@ namespace conjure::editor::ui {
             const auto found = [this](std::string_view key) {
                 return finds({}, key);
             };
-            return finds({}, FOLDER_KEY) || std::any_of(PROJECT_MEMBERS.begin(), PROJECT_MEMBERS.end(), found) ||
+            return finds({}, FOLDER_KEY) || finds({}, ICON_KEY) ||
+              std::any_of(PROJECT_MEMBERS.begin(), PROJECT_MEMBERS.end(), found) ||
               std::any_of(ABOUT_MEMBERS.begin(), ABOUT_MEMBERS.end(), found);
         }
         const engine::project_description &description = context.project()->description();
@@ -889,6 +912,10 @@ namespace conjure::editor::ui {
                 draw_row(context, section, {}, key, file.root()[key], true);
             }
         }
+        if (shows({}, ICON_KEY)) {
+            section.subheading("Icon");
+            draw_icon(context, section);
+        }
         const bool about = shows({}, FOLDER_KEY) ||
           std::any_of(ABOUT_MEMBERS.begin(), ABOUT_MEMBERS.end(), [this](std::string_view key) {
               return shows({}, key);
@@ -920,6 +947,98 @@ namespace conjure::editor::ui {
             }
             draw_copy_name_menu(row.menu_requested(), COPY_SETTING_NAME_ITEM, key);
             ++mFieldsDrawn;
+        }
+    }
+
+    void project_settings_panel::draw_icon(editor_context &context, kit::property_section &section) {
+        const kit::kit_context &kit = kit::require_kit();
+        const kit::token_set &tokens = kit.tokens();
+        const kit::id_scope scope(ICON_KEY);
+        const auto px = [&tokens](f32 value) {
+            return std::round(value * tokens.scale);
+        };
+        // Read before a button changes the project.
+        const std::string path = context.project()->description().icon;
+        const f32 large = px(ICON_LARGE);
+        const project_icon_look look =
+          mIcon->show(context, path, static_cast<u32>(std::ceil(large * kit::framebuffer_scale().x)));
+        const kit::rect area = section.place(math::vec2(0.0f, px(ICON_HEIGHT)));
+        const auto picture = [&](std::string_view key, f32 side, const math::vec2 &corner) {
+            const kit::rect box = kit::rect::at(corner, math::vec2(side));
+            const kit::widget_scope block(key, box, ICON_PICTURE);
+            const f32 radius = ICON_ROUNDING[mIconShape] * side;
+            if (look.texture != 0) {
+                block.paint().image(look.texture, box, math::vec2(0.0f), math::vec2(1.0f), radius);
+            } else {
+                block.paint().fill(box, kit::colour_token::SUNKEN, radius);
+            }
+        };
+        picture("icon_128", large, math::vec2(area.min.x, area.max.y - large));
+
+        // The column beside it, from the top: the small sizes, what the icon is for, the buttons, and the shape.
+        const f32 left = area.min.x + large + px(ICON_COLUMN_GAP);
+        const f32 gap = px(ICON_GAP);
+        f32 x = left;
+        f32 y = area.min.y + px(ICON_SMALL.front());
+        constexpr std::array<std::string_view, 3> SMALL_KEYS = {"icon_48", "icon_32", "icon_16"};
+        for (usize index = 0; index < ICON_SMALL.size(); ++index) {
+            const f32 side = px(ICON_SMALL[index]);
+            picture(SMALL_KEYS[index], side, math::vec2(x, y - side));
+            x += side + gap;
+        }
+        y += gap;
+        const f32 room = std::max(1.0f, area.max.x - left);
+        const kit::rect line = kit::rect::at(math::vec2(left, y), math::vec2(room, px(ICON_LINE)));
+        constexpr std::string_view CAPTION = "Used for the exported game and the start screen";
+        kit::label({CAPTION, kit::type_role::BODY, kit::colour_token::MUTED}, line);
+        y = line.max.y + gap;
+
+        const kit::button_props choose = {.label = "Choose Picture..."};
+        const kit::button_props own = {.label = "Use Conjure Icon"};
+        const f32 height = px(ICON_BUTTON);
+        const kit::rect chooseArea = kit::rect::at(
+          math::vec2(left, y), math::vec2(kit::measure(choose, kit.metrics(), tokens).x, height)
+        );
+        const bool choosing = kit::button("choose_picture", choose, chooseArea);
+        (void) kit::tooltip(help::setting_text({}, ICON_KEY));
+        const kit::rect ownArea = kit::rect::at(
+          math::vec2(chooseArea.max.x + px(ICON_BUTTON_GAP), y),
+          math::vec2(kit::measure(own, kit.metrics(), tokens).x, height)
+        );
+        bool useOwn = false;
+        {
+            const kit::disabled_scope same(path.empty());
+            useOwn = kit::button("use_conjure_icon", own, ownArea);
+        }
+        y = chooseArea.max.y + gap;
+
+        constexpr std::string_view PREVIEW = "Preview";
+        const math::vec2 words = kit.metrics().measure(kit::type_role::BODY, PREVIEW);
+        const math::vec2 wordsAt(left, y + std::round((height - words.y) * 0.5f));
+        kit::label({PREVIEW, kit::type_role::BODY, kit::colour_token::MUTED}, kit::rect::at(wordsAt, words));
+        const kit::rect shapeArea = kit::rect::at(
+          math::vec2(left + std::ceil(words.x) + px(8.0f), y), math::vec2(px(ICON_SHAPE_WIDTH), height)
+        );
+        (void) kit::enum_field("icon_shape", mIconShape, {.names = ICON_SHAPES}, shapeArea);
+        ++mFieldsDrawn;
+
+        const std::string pointer = field_pointer({}, ICON_KEY);
+        if (look.missing) {
+            support::section_note(section, std::format("There is no picture at {}.", path), kit::colour_token::ERR);
+        }
+        if (!mLastError.empty() && mErrorPointer == pointer) {
+            support::section_note(section, mLastError, kit::colour_token::ERR);
+        }
+        const std::optional<std::string> picked =
+          asset_fields(context).replacement(asset_picker::TEXTURE, {}, chooseArea, choosing);
+        if (useOwn) {
+            (void) apply_setting(context, {}, ICON_KEY, core::json::init_value(std::string_view()).to_document());
+        } else if (picked.has_value() && context.asset_database() != nullptr) {
+            const auto id = core::uuid::parse(*picked);
+            const auto chosen = id.has_value() ? context.asset_database()->asset_path_of(*id) : std::nullopt;
+            if (chosen.has_value()) {
+                (void) apply_setting(context, {}, ICON_KEY, core::json::init_value(*chosen).to_document());
+            }
         }
     }
 

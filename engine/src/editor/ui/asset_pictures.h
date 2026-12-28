@@ -33,6 +33,16 @@ namespace conjure::editor {
 
 namespace conjure::editor::ui {
 
+    /// <summary>
+    /// Who shows the pictures. Each has its own copies on the graphics card, so none lets another's go.
+    /// </summary>
+    enum class picture_user : u8 {
+        TILE,                                                   // the Assets panel's tiles
+        PROPERTIES,                                             // the Properties panel
+        PICKER,                                                 // the workspace's shared field previews
+        PROJECT_ICON                                            // Project Settings
+    };
+
     class asset_pictures final {
         public:
             /// <summary>
@@ -75,11 +85,10 @@ namespace conjure::editor::ui {
             [[maybe_unused]] u64 mFrame = 0;
             [[maybe_unused]] u32 mSide = 0;                     // the side the pictures were read for
             u32 mReading = 0;                                   // reads started whose results are not taken yet
-            [[maybe_unused]] bool mPicker = false;               // the workspace's shared field previews
-            [[maybe_unused]] bool mProperties = false;          // independent of a tile of the same texture
+            [[maybe_unused]] picture_user mUser = picture_user::TILE;
+
         public:
-            asset_pictures();
-            explicit asset_pictures(bool properties, bool picker = false);
+            explicit asset_pictures(picture_user user = picture_user::TILE);
             ~asset_pictures();
 
             asset_pictures(const asset_pictures &) = delete;
@@ -113,8 +122,7 @@ namespace conjure::editor::ui {
             /// </summary>
             [[nodiscard]] static assets::asset_id picture_id(
               const assets::asset_id &id,
-              bool properties = false,
-              bool picker = false
+              picture_user user = picture_user::TILE
             ) noexcept;
 
             /// <summary>

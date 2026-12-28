@@ -32,6 +32,9 @@ namespace conjure::editor::ui {
         // A read that failed for a reason that may pass (the file was just being written) is tried again after this.
         constexpr f64 PICTURE_RETRY_SECONDS = 1.0;
 
+        // The picker shows one grid and the fields around it, not a whole folder.
+        constexpr usize PICKER_PICTURES = 64;
+
         /// <summary>
         /// The most a picture read for 'side' can take: a square of up to twice the side, and a third more for its
         /// mips.
@@ -96,24 +99,22 @@ namespace conjure::editor::ui {
 
     assets::asset_id asset_pictures::picture_id(
       const assets::asset_id &id,
-      bool properties,
-      bool picker
+      picture_user user
     ) noexcept {
         constexpr u64 TILE_HIGH = 0x7069637475726521ull;
         constexpr u64 PROPERTIES_HIGH = 0x70726f7065727479ull;
         constexpr u64 PICKER_HIGH = 0x6669656c64706963ull;
+        constexpr u64 PROJECT_ICON_HIGH = 0x70726f6a69636f6eull;
         constexpr u64 LOW = 0x9e3779b97f4a7c15ull;
-        const u64 salt = picker ? PICKER_HIGH : (properties ? PROPERTIES_HIGH : TILE_HIGH);
+        const u64 salt = user == picture_user::PICKER ? PICKER_HIGH :
+          user == picture_user::PROPERTIES ? PROPERTIES_HIGH :
+          user == picture_user::PROJECT_ICON ? PROJECT_ICON_HIGH : TILE_HIGH;
         return assets::asset_id(id.high() ^ salt, id.low() ^ LOW);
     }
 
-    asset_pictures::asset_pictures() :
-        asset_pictures(false) {}
-
-    asset_pictures::asset_pictures(bool properties, bool picker) :
+    asset_pictures::asset_pictures(picture_user user) :
         mReads(std::make_shared<reads>()),
-        mPicker(picker),
-        mProperties(properties) {}
+        mUser(user) {}
 
     // The textures stay with the renderer, which may be gone by now: a panel goes with its layer.
     asset_pictures::~asset_pictures() = default;
@@ -157,7 +158,7 @@ namespace conjure::editor::ui {
         }
         picture &entry = mPictures[id];
         if (entry.imguiTexture != 0 &&
-          context.renderer()->find_texture(picture_id(id, mProperties, mPicker)) != entry.texture) {
+          context.renderer()->find_texture(picture_id(id, mUser)) != entry.texture) {
             // A new renderer at the old one's address: it never had this picture.
             mBytes -= entry.bytes;
             entry = picture{};
@@ -279,7 +280,7 @@ namespace conjure::editor::ui {
                 bytes += level.pixels.size();
             }
             // Under the id it has already when it was imported again: the renderer replaces the picture.
-            entry.texture = instance->upload_texture(picture_id(read.id, mProperties, mPicker), *read.texture);
+            entry.texture = instance->upload_texture(picture_id(read.id, mUser), *read.texture);
             if (!entry.texture.is_valid()) {
                 continue;
             }
@@ -313,7 +314,8 @@ namespace conjure::editor::ui {
 
     bool asset_pictures::make_room(editor_context &context, u64 bytes) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        while (mBytes + bytes > MAX_BYTES || uploaded() + mReading >= (mPicker ? 64u : MAX_PICTURES)) {
+        const usize most = mUser == picture_user::PICKER ? PICKER_PICTURES : MAX_PICTURES;
+        while (mBytes + bytes > MAX_BYTES || uploaded() + mReading >= most) {
             auto oldest = mPictures.end();
             for (auto entry = mPictures.begin(); entry != mPictures.end(); ++entry) {
                 const picture &candidate = entry->second;

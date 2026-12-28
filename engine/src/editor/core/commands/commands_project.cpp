@@ -106,6 +106,7 @@ namespace conjure::editor::support {
               {"engineVersion", std::string_view(description.engineVersion)},
               {"assetsRoot", shown_path(description.assetsRoot)},
               {"startupScene", engine::detail::generic_path_text(description.startupScene)},
+              {"icon", std::string_view(description.icon)},
               {"cooked", description.cooked},
               {"layers", layers},
               {"window", core::json::object({
@@ -2407,7 +2408,8 @@ namespace conjure::editor::support {
           make_command(
             "project.info",
             "Get Project Details",
-            "The open project's description, with path for its folder and projectFile for its file.",
+            "The open project's description, with path for its folder, projectFile for its file, and icon for its "
+            "picture's asset path (empty: Conjure's own).",
             R"({"type":"object"})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::REQUIRES_PROJECT | command_flags::READ_ONLY,
@@ -2431,8 +2433,8 @@ namespace conjure::editor::support {
           make_command(
             "project.set_settings",
             "Change Project Settings",
-            "Merges members into the project (startup_scene, window, time, ...) as a JSON merge patch and saves it; "
-            "replace puts the whole document in place of the file's. A null leaf removes the key; under "
+            "Merges members into the project (startup_scene, icon, window, time, ...) as a JSON merge patch and saves "
+            "it; replace puts the whole document in place of the file's. A null leaf removes the key; under "
             "rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never "
             "fails worse: INVALID_ARGS naming the slash path, nothing saved, when a merge adds a problem at a new path "
             "or leaves one in a leaf it sets, or when a replace (an undo) holds a problem the rendering.defaults the "
@@ -2446,7 +2448,8 @@ namespace conjure::editor::support {
             "editor, undo and redo change only this command's settings and keep the rest; a setting that was changed "
             "outside as well stays as it is, with a warning in the Console. A startup_scene changed to a path that is "
             "no known asset, or to an asset that is no scene, is saved and emits warning "
-            "{code: \"STARTUP_SCENE_UNKNOWN\"}.",
+            "{code: \"STARTUP_SCENE_UNKNOWN\"}. icon is the asset path of the project's picture; empty or null is "
+            "Conjure's own.",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
             R"("replace":{"type":"boolean"},"text":{"type":"string"}},"required":["settings"]})",
             ANY_OBJECT_SCHEMA.data(),

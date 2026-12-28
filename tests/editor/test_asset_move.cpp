@@ -638,11 +638,11 @@ TEST_SUITE("editor/asset_move") {
         CHECK(read_text_file(root / "Stone.png.meta") == before);
     }
 
-    TEST_CASE("asset.move - UI registry, default font, icon and export roots follow one move and guard Redo") {
+    TEST_CASE("asset.move - UI registry, default font, project icon and export roots follow one move and guard Redo") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
         options.extraProjectJson = R"("ui":{"default_font":"assets://fonts/game.font.json"},)"
-          R"("assets":{"always_include":["assets://ui/Stone.png"]})";
+          R"("assets":{"always_include":["assets://ui/Stone.png"]},"icon":"assets://ui/Stone.png")";
         options.beforeStart = [](const std::filesystem::path &project) {
             const auto fonts = project / "assets/fonts";
             write_file_with_folders(
@@ -686,6 +686,7 @@ TEST_SUITE("editor/asset_move") {
         CHECK(project.description().ui.registry == "assets://screens/project.uiregistry.json");
         REQUIRE(project.description().alwaysInclude.size() == 1);
         CHECK(project.description().alwaysInclude.front() == "assets://screens/Stone.png");
+        CHECK(project.description().icon == "assets://screens/Stone.png");
         const auto registry = read_text_file(folder / "screens/project.uiregistry.json");
         CHECK(registry.find("assets://screens/hud.ui.json") != std::string::npos);
         const auto text = read_text_file(folder / "screens/hud.ui.json");
@@ -694,6 +695,7 @@ TEST_SUITE("editor/asset_move") {
         CHECK(editor_test::project_file_snapshot(editor.project_directory()) == before);
         CHECK(project.description().ui.defaultFont == "assets://fonts/game.font.json");
         CHECK(project.description().ui.registry == "assets://ui/project.uiregistry.json");
+        CHECK(project.description().icon == "assets://ui/Stone.png");
         const auto hud = folder / "ui/hud.ui.json";
         const auto outside = read_text_file(hud) + "\n";
         write_file_with_folders(hud, outside);

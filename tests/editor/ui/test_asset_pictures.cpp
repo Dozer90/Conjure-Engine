@@ -9,6 +9,7 @@
 
 #include "conjure/core/types.h"
 #include "editor/ui/asset_pictures.h"
+#include "editor/ui/project_icon.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/assets/asset_database.h"
@@ -41,7 +42,8 @@
 
 // editor/ui/asset_pictures.h (#183): the pictures on the Assets panel's tiles. Read small by a job for what is on
 // screen alone, uploaded under an id of their own, read again after a reimport, held to a limit of memory, and given
-// back. Everything runs on the null device, in a project on the disk, through a renderer with an ImGui renderer.
+// back; and editor/ui/project_icon.h, the picture of the project's icon. Everything runs on the null device, in a
+// project on the disk, through a renderer with an ImGui renderer.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -149,14 +151,15 @@ TEST_SUITE("editor/ui/asset_pictures") {
         picture_project project = {};
         project.import("grass.png", 256, core::rgba8{10, 200, 30, 255});
         const auto grass = project.record("grass.png");
-        asset_pictures picker(false, true);
+        asset_pictures picker(picture_user::PICKER);
         (void) tiles_frame(project, picker, {grass, grass}, 72);
         CHECK(picker.reading() == 1);
         const auto ids = wait_for_pictures(project, picker, {grass, grass}, 72);
         CHECK(ids[0] == ids[1]);
-        const auto slot = asset_pictures::picture_id(grass.id, false, true);
+        const auto slot = asset_pictures::picture_id(grass.id, picture_user::PICKER);
         CHECK(slot != asset_pictures::picture_id(grass.id));
-        CHECK(slot != asset_pictures::picture_id(grass.id, true));
+        CHECK(slot != asset_pictures::picture_id(grass.id, picture_user::PROPERTIES));
+        CHECK(slot != asset_pictures::picture_id(grass.id, picture_user::PROJECT_ICON));
         CHECK(project.renderer().find_texture(slot).is_valid());
         picker.clear(project.context());
         CHECK_FALSE(project.renderer().find_texture(slot).is_valid());
@@ -166,8 +169,8 @@ TEST_SUITE("editor/ui/asset_pictures") {
         picture_project project = {};
         project.import("grass.png", 256, core::rgba8{10, 200, 30, 255});
         const assets::asset_record grass = project.record("grass.png");
-        asset_pictures tiles = {};
-        asset_pictures properties(true);
+        asset_pictures tiles{};
+        asset_pictures properties(picture_user::PROPERTIES);
         const u64 tile = wait_for_pictures(project, tiles, {grass}, 72)[0];
         const u64 large = wait_for_pictures(project, properties, {grass}, 200)[0];
         CHECK(large != tile);
@@ -179,11 +182,36 @@ TEST_SUITE("editor/ui/asset_pictures") {
         tiles.clear(project.context());
     }
 
+    TEST_CASE("project_icon - without a chosen picture it is Conjure's own, else the picture, and a lost one is none") {
+        picture_project project = {};
+        project.import("logo.png", 256, core::rgba8{10, 200, 30, 255});
+        project_icon icon = {};
+        project_icon_look look = {};
+        const auto wait_for = [&](std::string_view path) {
+            REQUIRE(editor_test::step_until([&] {
+                look = icon.show(project.context(), path, 128);
+                project.editor().end_frame();
+            }, [&] {
+                return look.texture != 0;
+            }));
+            CHECK_FALSE(look.missing);
+            return look.texture;
+        };
+        const u64 own = wait_for("");
+        const u64 chosen = wait_for("assets://logo.png");
+        CHECK(chosen != own);
+        CHECK(wait_for("") == own);
+        look = icon.show(project.context(), "assets://gone.png", 128);
+        CHECK(look.missing);
+        CHECK(look.texture == 0);
+        project.editor().end_frame();
+    }
+
     TEST_CASE("asset_pictures - a read scheduled inline skips the file and retries on a worker") {
         picture_project project = {};
         project.import("grass.png", 128, core::rgba8{10, 200, 30, 255});
         const assets::asset_record grass = project.record("grass.png");
-        asset_pictures properties(true);
+        asset_pictures properties(picture_user::PROPERTIES);
         auto &context = project.context();
         properties.begin(context, 72);
         CHECK(properties.show(context, grass.id, grass.payloadHash) == 0);
@@ -204,7 +232,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
         project.import("grass.png", 256, core::rgba8{10, 200, 30, 255});
         project.import("stone.png", 16, core::rgba8{90, 90, 90, 255});
         const u32 before = project.renderer().imgui()->texture_count();
-        asset_pictures pictures = {};
+        asset_pictures pictures{};
         const assets::asset_record grass = project.record("grass.png");
         // Nothing at first: the tile keeps its icon while a job reads.
         CHECK(tiles_frame(project, pictures, {grass}, 72) == std::vector<u64>{0});
@@ -238,7 +266,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
     TEST_CASE("asset_pictures - a reimport reads the picture again and shows the old one until then") {
         picture_project project = {};
         project.import("grass.png", 128, core::rgba8{10, 200, 30, 255});
-        asset_pictures pictures = {};
+        asset_pictures pictures{};
         const assets::asset_record first = project.record("grass.png");
         const u64 shown = wait_for_pictures(project, pictures, {first}, 72)[0];
         const u64 bytes = pictures.bytes();
@@ -270,7 +298,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
             project.import(name, 511, core::rgba8{static_cast<u8>(index), 0, 0, 255});
             textures.push_back(project.record(name));
         }
-        asset_pictures pictures = {};
+        asset_pictures pictures{};
         std::vector<u64> shown = {};
         // All on screen: they fill up to the limit, and the rest keep their icons.
         REQUIRE(editor_test::step_until([&] {
@@ -314,7 +342,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
             return database.mounts()[record.mountIndex].name != "assets";
         });
         REQUIRE(textures.size() == COUNT);
-        asset_pictures pictures = {};
+        asset_pictures pictures{};
         REQUIRE(editor_test::step_until([&] {
             (void) tiles_frame(project, pictures, textures, 72);
             CHECK(pictures.uploaded() <= asset_pictures::MAX_PICTURES);
@@ -336,7 +364,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
     TEST_CASE("asset_pictures - a reimport that has no picture gives the icon back, not the picture of before") {
         picture_project project = {};
         project.import("cover.png", 64, core::rgba8{10, 200, 30, 255});
-        asset_pictures pictures = {};
+        asset_pictures pictures{};
         (void) wait_for_pictures(project, pictures, {project.record("cover.png")}, 72);
         // Transparent all over now: an empty tile would say less than the icon.
         project.import("cover.png", 64, core::rgba8{255, 255, 255, 0});
@@ -375,7 +403,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
             (void) project.editor().ok("asset.import", core::json::object({{"source", name}}));
             sprites.push_back(project.record(name));
         }
-        asset_pictures pictures = {};
+        asset_pictures pictures{};
         (void) wait_for_pictures(project, pictures, sprites, 72);
         CHECK(pictures.uploaded() == 2);
         pictures.clear(project.context());
@@ -385,7 +413,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
         picture_project project = {};
         project.import("grass.png", 64, core::rgba8{10, 200, 30, 255});
         const assets::asset_record grass = project.record("grass.png");
-        asset_pictures pictures = {};
+        asset_pictures pictures{};
         assets::asset_record never = grass;
         never.payloadHash = 0;
         CHECK(tiles_frame(project, pictures, {never}, 72) == std::vector<u64>{0});
@@ -431,7 +459,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
             project.editor().end_frame();
         };
         const auto uploaded = [&](assets::asset_id id) {
-            return project.renderer().find_texture(asset_pictures::picture_id(id, true)).is_valid();
+            return project.renderer().find_texture(asset_pictures::picture_id(id, picture_user::PROPERTIES)).is_valid();
         };
         panel.show(grass, true);
         REQUIRE(editor_test::step_until(draw, [&] { return uploaded(grass); }));
