@@ -1463,7 +1463,7 @@ std::vector<project_module_entry> project::module_manifests() const {
     const std::filesystem::path gameManifest = mRootDirectory / "module.json";
     if (std::filesystem::is_regular_file(core::native_path(gameManifest), ignored)) {
         project_module_entry entry = {};
-        entry.name = mRootDirectory.filename().generic_string();
+        entry.name = project_path_text(mRootDirectory.filename());
         entry.manifestPath = gameManifest;
         entry.required = true;
         entries.push_back(std::move(entry));
@@ -1497,7 +1497,7 @@ std::vector<project_module_entry> project::module_manifests() const {
                 continue;
             }
             project_module_entry entry = {};
-            entry.name = child.filename().generic_string();
+            entry.name = project_path_text(child.filename());
             entry.manifestPath = manifest;
             const std::vector<std::string> &required = mDescription.modules.required;
             entry.required = std::find(required.begin(), required.end(), entry.name) != required.end();
