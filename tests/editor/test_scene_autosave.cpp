@@ -9,8 +9,11 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -26,6 +29,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -102,6 +106,19 @@ namespace {
         std::vector<ecs::entity> found = {};
         editor.scene().find_by_name(core::string_id(name), found);
         return !found.empty();
+    }
+
+    /// <summary>
+    /// Changes a word of a copy's description and renews the sum before it, as if the copy had been written so.
+    /// </summary>
+    void rewrite_copy(const std::filesystem::path &copy, std::string_view word, std::string_view other) {
+        auto text = editor_test::read_text_file(copy);
+        text.erase(0, text.find('\n') + 1);
+        const auto at = text.find(word);
+        REQUIRE(at < text.find('\n'));
+        text.replace(at, word.size(), other);
+        const auto sum = std::format("{}-{:016x}\n", text.size(), core::hash::fnv1a64(text));
+        editor_test::write_file_with_folders(copy, sum + text);
     }
 
     /// <summary>
@@ -391,6 +408,45 @@ TEST_SUITE("editor/scene_autosave") {
         CHECK(editor_test::read_text_file(copy) == text);
     }
 
+    TEST_CASE("regression - #459 a copy from before the project's file was renamed is still offered") {
+        editor_test::headless_editor editor = {};
+        leave_copy(editor, "Unsaved");
+        const auto copy = copies_in(editor.project_directory()).front();
+        const auto offered = [&editor] {
+            const scene_autosave next(editor.context());
+            return next.offer() != nullptr;
+        };
+        SUBCASE("nothing has the old name now") {
+            rewrite_copy(copy, "project.cnjr", "Earlier.cnjr");
+            CHECK(offered());
+        }
+        SUBCASE("only the letter case changed") {
+            rewrite_copy(copy, "project.cnjr", "Project.cnjr");
+            CHECK(offered());
+        }
+        SUBCASE("a project with that name is in the folder, so the copy is that one's") {
+            rewrite_copy(copy, "project.cnjr", "Another.cnjr");
+            const auto another = editor.project_directory() / "Another.cnjr";
+            editor_test::write_file_with_folders(another, R"({"name":"Another"})");
+            CHECK_FALSE(offered());
+            REQUIRE(std::filesystem::remove(another));
+            CHECK(offered());
+        }
+        CHECK(copies_in(editor.project_directory()).size() == 1);
+    }
+
+    TEST_CASE("regression - #459 a copy of another computer is not offered, and the Console names its file") {
+        editor_test::headless_editor editor = {};
+        leave_copy(editor, "Unsaved");
+        const auto copy = copies_in(editor.project_directory()).front();
+        rewrite_copy(copy, CONJURE_PLATFORM_NAME, "Elsewhere");
+        const auto before = editor_test::read_text_file(copy);
+        const scene_autosave next(editor.context());
+        CHECK(next.offer() == nullptr);
+        CHECK(editor.log().contains(core::log_level::WARN, copy.filename().string()));
+        CHECK(editor_test::read_text_file(copy) == before);
+    }
+
     TEST_CASE("scene_autosave - a copy is not opened over unsaved changes") {
         editor_test::headless_editor editor = {};
         leave_copy(editor, "Unsaved");
@@ -454,6 +510,57 @@ TEST_SUITE("editor/scene_autosave") {
         CHECK(editor.context().scene_dirty());
         CHECK(editor.context().scene_path().empty());
         CHECK(copies_in(editor.project_directory()).size() == 1);
+    }
+
+    TEST_CASE("regression - #459 a recovered scene is saved to its file after a command of the editor rewrote it") {
+        editor_test::headless_editor editor = {};
+        leave_copy(editor, "Unsaved");
+        scene_autosave &autosave = begin_session(editor);
+        const auto file = scene_file(editor, "level");
+        const auto before = editor_test::read_text_file(file);
+        const auto after = before + "\n";
+        std::string_view told = before;
+        bool saved = true;
+        SUBCASE("only the editor wrote it") {}
+        SUBCASE("another program had changed it first") {
+            told = "something else";
+            saved = false;
+        }
+        CONJURE_REQUIRE_OK(autosave.open_copy(editor.context()));
+        editor_test::write_file_with_folders(file, after);
+        autosave.source_rewritten(LEVEL, told, after);
+        CHECK(editor.send("scene.save").ok == saved);
+        CHECK((editor_test::read_text_file(file) == after) == !saved);
+    }
+
+    TEST_CASE("regression - #459 a copy finds the scene's file again after a command of the editor rewrote it") {
+        editor_test::headless_editor editor = {};
+        save_scene_as(editor, LEVEL);
+        scene_autosave &autosave = begin_session(editor);
+        std::string_view path = LEVEL;
+        auto file = scene_file(editor, "level");
+        SUBCASE("under the name it was opened by") {}
+        SUBCASE("renamed since then") {
+            auto moves = core::json::document::array();
+            moves.push_back(core::json::object({{"from", LEVEL}, {"to", OTHER}}));
+            (void) editor.ok("asset.move", core::json::object({{"moves", moves}}));
+            path = OTHER;
+            file = scene_file(editor, "other");
+        }
+        REQUIRE(editor.context().scene_path() == path);
+        (void) editor.create_entity("Unsaved");
+        autosave.tick(editor.context(), true);
+        const auto before = editor_test::read_text_file(file);
+        const auto after = before + "\n";
+        editor_test::write_file_with_folders(file, after);
+        autosave.source_rewritten(path, before, after);
+        // No edit follows, and still the copy has to learn about the file.
+        autosave.tick(editor.context(), true);
+        (void) scene_autosave::detach(editor.context());
+        open_scene(editor, path);
+        CONJURE_REQUIRE_OK(begin_session(editor).open_copy(editor.context()));
+        CHECK(has_entity(editor, "Unsaved"));
+        CHECK(editor.context().scene_path() == path);
     }
 
     TEST_CASE("scene_autosave - a deleted scene comes back under its own name and stays the same asset") {

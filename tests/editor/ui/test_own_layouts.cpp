@@ -107,6 +107,56 @@ namespace conjure::editor::ui {
             CHECK_FALSE(files.exists("layouts.json"));
         }
 
+        TEST_CASE("regression - own_layouts takes another editor's layouts over after one refused attempt") {
+            // Every later change was refused until this editor was restarted.
+            const testing::temp_directory directory = {};
+            const auto data = own_layout_sample();
+            own_layouts first = {};
+            own_layouts second = {};
+            CONJURE_REQUIRE_OK(first.load(directory.path()));
+            CONJURE_REQUIRE_OK(first.save("Coding", data));
+            const auto id = first.entries().front().id;
+            CONJURE_REQUIRE_OK(second.load(directory.path()));
+            CONJURE_REQUIRE_OK(first.save("Lighting", data));
+
+            CHECK_FALSE(second.save("Animation", data).has_value());
+            CHECK(second.error().empty());
+            CHECK(second.entries().size() == 1);
+            SUBCASE("the next press saves beside it") {
+                CONJURE_REQUIRE_OK(second.save("Animation", data));
+            }
+            SUBCASE("a name the other editor took stays taken") {
+                CHECK_FALSE(second.save("lighting", data).has_value());
+                CONJURE_REQUIRE_OK(second.save("Animation", data));
+            }
+            SUBCASE("an id taken from the list that gets replaced") {
+                CONJURE_REQUIRE_OK(second.rename(second.entries().front().id, "Animation"));
+                REQUIRE(second.find(id) != nullptr);
+                CHECK(second.find(id)->name == "Animation");
+                CONJURE_REQUIRE_OK(second.save("Again", data));
+            }
+            SUBCASE("a third change in between is refused once more") {
+                CONJURE_REQUIRE_OK(first.rename(id, "Scripting"));
+                CHECK_FALSE(second.save("Animation", data).has_value());
+                CONJURE_REQUIRE_OK(second.save("Animation", data));
+                REQUIRE(second.find(id) != nullptr);
+                CHECK(second.find(id)->name == "Scripting");
+            }
+            SUBCASE("a layout the other editor removed is gone") {
+                CONJURE_REQUIRE_OK(first.remove(id));
+                CHECK_FALSE(second.rename(id, "Animation").has_value());
+                CHECK_FALSE(second.rename(id, "Animation").has_value());
+                CHECK(second.find(id) == nullptr);
+                CHECK(second.error().empty());
+                CONJURE_REQUIRE_OK(second.save("Animation", data));
+                CONJURE_REQUIRE_OK(second.save("Again", data));
+            }
+            CHECK(second.entries().size() == 3);
+            own_layouts after = {};
+            CONJURE_REQUIRE_OK(after.load(directory.path()));
+            CHECK(after.entries() == second.entries());
+        }
+
         TEST_CASE("own_layouts - outside replacement deletion or creation refuses a stale save") {
             const testing::temp_directory directory = {};
             own_layouts layouts = {};

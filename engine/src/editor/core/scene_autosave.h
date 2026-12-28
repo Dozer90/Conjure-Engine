@@ -80,6 +80,17 @@ namespace conjure::editor {
             /// </summary>
             static void set_loaded_path(editor_context &context, const std::string &path);
 
+            /// <summary>
+            /// A command has rewritten a scene's file itself, as a deletion that puts another asset in its place does.
+            /// For the open scene's file that is no change from outside, so a recovered scene can still be saved to it.
+            /// </summary>
+            void source_rewritten(std::string_view path, std::string_view before, std::string_view after);
+
+            /// <summary>
+            /// The open scene's file has the name 'path' now: it was moved or renamed, or a save gave it another.
+            /// </summary>
+            void source_moved(const std::string &path);
+
             void tick(editor_context &context, bool beforePlay = false);
             void reset_scene(editor_context &context);
             void retire();

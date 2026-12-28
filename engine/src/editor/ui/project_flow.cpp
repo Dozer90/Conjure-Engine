@@ -10,20 +10,40 @@
 #include "conjure/editor/project_trust.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/project.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <format>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 
 namespace conjure::editor::ui::project_flow {
 
     namespace {
+        // How long a new list of recent projects holds one frame back for its files. A drive that is there answers
+        // within it, so the rows don't change under the pointer.
+        constexpr std::chrono::milliseconds PATIENCE(500);
+
+        [[nodiscard]] recent_file find_file(const std::filesystem::path &root) {
+            const auto selected = engine::project::locate(root);
+            if (selected.has_value()) {
+                return {.path = support::utf8_from_path(selected.value())};
+            }
+            return {
+              .missing = selected.get_error().is(engine::engine_error::PROJECT_NOT_FOUND),
+              .ambiguous = selected.get_error().is(engine::engine_error::PROJECT_INVALID)
+            };
+        }
+
         /// <summary>
         /// True while the window asks about the project in 'folder' (the same project_trust::project_key).
         /// </summary>
@@ -206,5 +226,100 @@ namespace conjure::editor::ui::project_flow {
             return created.get_error();
         }
         return open_project(context, support::path_from_utf8(created.value().root()["projectFile"].as_string()));
+    }
+
+    struct recent_files::pass {
+        std::vector<recent_file> found = {};    // the answers so far, in the projects' order, guarded by mutex
+        std::mutex mutex = {};
+        std::condition_variable answered = {};
+        usize asked = 0;                        // main thread only
+        usize taken = 0;                        // main thread only
+    };
+
+    recent_files::recent_files() = default;
+
+    recent_files::~recent_files() = default;
+
+    void recent_files::ask(editor_context &context) {
+        take();
+        const std::vector<recent_project> &recent = context.user_settings().recentProjects;
+        if (mProjects != recent) {
+            // A lookup may still run for the old list. Nobody reads its answer.
+            mPass.reset();
+            mProjects = recent;
+            mFiles.assign(recent.size(), {});
+            mChanged = true;
+        }
+        if (mPass != nullptr && mPass->taken < mPass->asked) {
+            // A drive that doesn't answer keeps one worker, however often the list opens.
+            return;
+        }
+        // From the first one again, also when the list closed before the last answer: what it has may be old by now.
+        mPass = std::make_shared<pass>();
+        ask_next(context);
+    }
+
+    void recent_files::ask_next(editor_context &context) {
+        if (mPass == nullptr || mPass->taken < mPass->asked) {
+            return;
+        }
+        if (mPass->asked == mProjects.size()) {
+            mPass.reset();
+            return;
+        }
+        // One project a job, and the next one only from a frame that still draws the list. The engine waits for every
+        // job when it stops, so opening a project or quitting waits for one drive that is away, not for all of them.
+        const auto look = [shared = mPass, root = mProjects[mPass->asked].root]() {
+            recent_file file = find_file(root);
+            {
+                const std::scoped_lock lock(shared->mutex);
+                shared->found.push_back(std::move(file));
+            }
+            shared->answered.notify_one();
+        };
+        ++mPass->asked;
+        core::jobs::job_system *jobs = context.engine_context().jobs;
+        if (jobs == nullptr) {
+            look();
+            return;
+        }
+        // LOW: a wait on the main thread never takes it, so it can't hold a frame back that way.
+        (void) jobs->schedule(look, core::jobs::job_priority::LOW);
+    }
+
+    void recent_files::refresh(editor_context &context) {
+        ask(context);
+        const auto deadline = std::chrono::steady_clock::now() + PATIENCE;
+        while (mPass != nullptr) {
+            {
+                std::unique_lock lock(mPass->mutex);
+                const bool answered = mPass->answered.wait_until(lock, deadline, [this]() {
+                    return mPass->found.size() == mPass->asked;
+                });
+                if (!answered) {
+                    return;
+                }
+            }
+            take();
+            ask_next(context);
+        }
+    }
+
+    bool recent_files::update(editor_context &context) {
+        take();
+        ask_next(context);
+        return std::exchange(mChanged, false);
+    }
+
+    void recent_files::take() {
+        if (mPass == nullptr) {
+            return;
+        }
+        const std::scoped_lock lock(mPass->mutex);
+        for (; mPass->taken < mPass->found.size(); ++mPass->taken) {
+            recent_file &file = mPass->found[mPass->taken];
+            mChanged = mChanged || file != mFiles[mPass->taken];
+            mFiles[mPass->taken] = std::move(file);
+        }
     }
 }

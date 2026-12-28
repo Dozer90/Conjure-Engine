@@ -1056,15 +1056,14 @@ namespace conjure::editor::ui {
         }
         const kit::menu_props recentProps = {.label = "Recent projects", .enabled = canReopen};
         if (const kit::menu projects("Recent projects", recentProps); projects.open()) {
-            if (mRecentPaths.size() != recent.size()) {
-                mRecentPaths.clear();
-                for (const auto &project : recent) {
-                    const auto file = engine::project::locate(project.root);
-                    mRecentPaths.push_back(support::utf8_from_path(file.has_value() ? file.value() : project.root));
-                }
-            }
+            // A file may have been renamed since the last opening. The folder stands in until the disk has answered,
+            // which a drive that is away does only after many seconds.
+            mStartScreen.follow_recent(context, mRecentPaths.size() != recent.size());
+            mRecentPaths.resize(recent.size());
+            const auto entries = mStartScreen.entries();
             for (usize index = 0; index < recent.size(); ++index) {
                 const std::string root = support::utf8_from_path(recent[index].root);
+                mRecentPaths[index] = entries[index].fileText.empty() ? root : entries[index].fileText;
                 const std::string &name = recent[index].name.empty() ? root : recent[index].name;
                 // Under its index, with the folder as its detail: two projects may share a name.
                 const kit::id_scope entry(static_cast<u64>(index));

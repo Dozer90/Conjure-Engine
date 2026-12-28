@@ -110,6 +110,7 @@ namespace conjure::editor::ui {
     enum class clip_kind_shown : u8;
     struct drop_plan;
     struct drop_progress;
+    class prompt;
 
     class CONJURE_API asset_browser_panel final : public editor_panel {
         public:
@@ -298,6 +299,7 @@ namespace conjure::editor::ui {
             std::optional<std::string> mOpenSceneRequest = std::nullopt;   // a scene to open, for the workspace
             std::vector<std::string> mDropOffer = {};   // the paths dropped on the window, for the next draw
             std::unique_ptr<drop_plan> mPendingPlan{};      // a drop that asks first, kept for its answer
+            std::shared_ptr<prompt> mImportList = {};       // what its question lists, put together once
             std::shared_ptr<drop_progress> mImport = {};    // the running (or just ended) drop import's progress
             std::string mMenuTarget = "";               // the asset's uuid or the folder's path, "" without a menu
             usize mMenuRow = 0;                         // its row then

@@ -288,6 +288,7 @@ namespace conjure::editor::ui {
             std::vector<std::string> mRecentPaths = {}; // the File menu resolves each folder once per opening
             std::vector<std::unique_ptr<prompt>> mPrompts = {}; // what show() was given, the one on screen first
             bool mPromptShown = false;
+            bool mSwitching = true;                     // a project was to open at the end of the last frame
             std::unique_ptr<prompts::recovery> mRecovery{}; // the recovered scene the prompt tells about
             u64 mRecoveryScene = 0;                     // the scene generation it was opened as
             std::string mRecoveryError = "";
@@ -775,6 +776,11 @@ namespace conjure::editor::ui {
             void draw_trust_prompt(editor_context &context);
             void draw_recovery(editor_context &context);
             void draw_prompts();
+
+            /// <summary>
+            /// Says why the project that was asked for is not open, when this frame is the first one after the attempt.
+            /// </summary>
+            void report_failed_open(editor_context &context);
 
             /// <summary>
             /// The question about a change too large to undo ("Continue without undo?").

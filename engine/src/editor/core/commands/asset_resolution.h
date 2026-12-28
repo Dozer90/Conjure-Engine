@@ -4,6 +4,7 @@
 #include "editor/core/commands/asset_usage.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <map>
 #include <memory>
@@ -60,6 +61,8 @@ namespace conjure::editor::resolving {
         std::vector<assets::asset_id> ids = {};
         std::set<std::string> names = {};
         std::map<std::string, std::string> contents = {};
+        // Each file as it was when its contents were read. The same file in the same state isn't read again.
+        std::map<std::string, core::vfs::native_file_identity> states = {};
         std::shared_ptr<undo_payload> slot = {};
         std::string folder = "";
         std::string scene = "";

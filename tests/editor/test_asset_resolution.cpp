@@ -4,6 +4,8 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/scene_autosave.h"
+
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
@@ -11,7 +13,9 @@
 #include "conjure/editor/undo_stack.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
@@ -28,6 +32,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -76,6 +81,18 @@ namespace {
             }
             args.set("resolutions", choices);
             args.set("dryRun", true);
+            return args;
+        }
+
+        // Clears the sky in a folder where another picture stays.
+        [[nodiscard]] core::json::document keep_another() {
+            const auto other = texture("box/other.png");
+            show(editor.create_entity("Other"), other);
+            auto args = ask("clear", "", true);
+            args.set("resolutions", core::json::array({
+              core::json::object({{"asset", sky}, {"action", "clear"}}),
+              core::json::object({{"asset", other}, {"action", "keep"}})
+            }));
             return args;
         }
 
@@ -186,6 +203,38 @@ TEST_SUITE("editor/asset_resolution") {
             (void) editor.ok("scene.save");
             CHECK(editor_test::read_text_file(scene).find(stone) != std::string::npos);
         }
+    }
+
+    TEST_CASE("asset.delete - a recovered scene can still be saved to the file that the deletion rewrote") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        auto &context = editor.context();
+        const auto stone = test.texture("stone.png");
+        (void) editor.ok("scene.save");
+        const std::string path(editor_test::TEST_SCENE);
+        const auto file = test.assets / path.substr(std::string_view("assets://").size());
+        // What a crash leaves: a copy with unsaved work that nobody holds.
+        scene_autosave::begin(context);
+        (void) editor.create_entity("Unsaved");
+        CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(context)).tick(context, true);
+        (void) scene_autosave::detach(context);
+        (void) editor.ok("scene.open", core::json::object({{"path", path}, {"discard", true}}));
+        scene_autosave::begin(context);
+        CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(context)).open_copy(context));
+        REQUIRE(context.scene_path() == path);
+        (void) editor.ok("asset.delete", test.confirm(test.ask("replace", stone)));
+        REQUIRE(editor_test::read_text_file(file).find(stone) != std::string::npos);
+        std::string_view used = stone;
+        SUBCASE("after the deletion") {}
+        SUBCASE("after its Undo") {
+            (void) editor.ok("history.undo");
+            used = test.sky;
+        }
+        (void) editor.ok("scene.save");
+        CHECK(context.scene_path() == path);
+        const auto saved = editor_test::read_text_file(file);
+        CHECK(saved.find(used) != std::string::npos);
+        CHECK(saved.find("Unsaved") != std::string::npos);
     }
 
     TEST_CASE("asset.delete - Redo does not need the undone scene as the deletion found it") {
@@ -433,7 +482,7 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK_FALSE(database.contains(*part));
     }
 
-    TEST_CASE("asset.delete_folder - a file name that no asset can have goes only with its whole folder") {
+    TEST_CASE("asset.delete_folder - a file name that no asset can have goes and comes back") {
         resolution_fixture test;
         auto &editor = test.editor;
         const auto take = test.assets / "box/Take #2.txt";
@@ -447,21 +496,16 @@ TEST_SUITE("editor/asset_resolution") {
             (void) editor.ok("history.redo");
             CHECK_FALSE(std::filesystem::exists(test.assets / "box"));
         }
-        SUBCASE("another file stays, so the preview already refuses") {
-            const auto other = test.texture("box/other.png");
-            test.show(editor.create_entity("Other"), other);
-            auto args = test.ask("clear", "", true);
-            args.set("resolutions", core::json::array({
-              core::json::object({{"asset", test.sky}, {"action", "clear"}}),
-              core::json::object({{"asset", other}, {"action", "keep"}})
-            }));
-            CHECK_FALSE(editor.send("asset.delete_folder", args).ok);
-            CHECK(editor_test::read_text_file(take) == "second");
-            CHECK(test.current() == test.sky);
-            std::filesystem::rename(take, test.assets / "box/Take 2.txt");
-            (void) editor.ok("asset.delete_folder", test.confirm(args));
-            CHECK(std::filesystem::exists(test.assets / "box/other.png"));
-            CHECK_FALSE(std::filesystem::exists(test.assets / "box/Take 2.txt"));
+        SUBCASE("another file stays") {
+            (void) editor.ok("asset.delete_folder", test.confirm(test.keep_another()));
+            for (int pass = 0; pass < 2; ++pass) {
+                CHECK(std::filesystem::exists(test.assets / "box/other.png"));
+                CHECK_FALSE(std::filesystem::exists(take));
+                (void) editor.ok("history.undo");
+                CHECK(editor_test::read_text_file(take) == "second");
+                CHECK(test.current() == test.sky);
+                (void) editor.ok("history.redo");
+            }
         }
     }
 
@@ -487,18 +531,140 @@ TEST_SUITE("editor/asset_resolution") {
                 (void) editor.ok("history.redo");
             }
         }
-        SUBCASE("another file stays, so the preview already refuses") {
-            const auto other = test.texture("box/other.png");
-            test.show(editor.create_entity("Other"), other);
-            auto args = test.ask("clear", "", true);
-            args.set("resolutions", core::json::array({
-              core::json::object({{"asset", test.sky}, {"action", "clear"}}),
-              core::json::object({{"asset", other}, {"action", "keep"}})
-            }));
-            CHECK_FALSE(editor.send("asset.delete_folder", args).ok);
-            CHECK(test.current() == test.sky);
+        SUBCASE("another file stays") {
+            (void) editor.ok("asset.delete_folder", test.confirm(test.keep_another()));
+            for (int pass = 0; pass < 2; ++pass) {
+                CHECK(std::filesystem::exists(test.assets / "box/other.png"));
+                CHECK_FALSE(core::vfs::native_kind_of(link).has_value());
+                CHECK(editor_test::read_text_file(outside.path() / "kept.txt") == "kept");
+                (void) editor.ok("history.undo");
+                const auto kind = core::vfs::native_kind_of(link);
+                CONJURE_REQUIRE_OK(kind);
+                CHECK(kind.value() == core::vfs::native_entry_kind::LINK);
+                CHECK(editor_test::read_text_file(link / "kept.txt") == "kept");
+                CHECK(test.current() == test.sky);
+                (void) editor.ok("history.redo");
+            }
         }
         CHECK(editor_test::read_text_file(outside.path() / "kept.txt") == "kept");
+    }
+
+    TEST_CASE("asset.delete - an asset that is a file link goes and comes back as a link") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        const auto target = editor_test::write_tiny_png(editor.project_directory() / "outside/original.png");
+        const auto picture = editor_test::read_text_file(target);
+        const auto link = test.assets / "linked.png";
+        std::error_code error = {};
+        std::filesystem::create_symlink(target, link, error);
+        if (error && CONJURE_PLATFORM_WINDOWS != 0) {
+            MESSAGE("A file symlink requires Windows developer mode or privilege.");
+            return;
+        }
+        REQUIRE_FALSE(error);
+        const auto image = editor.ok("asset.import", core::json::object({{"source", "linked.png"}}));
+        const std::string id(image.root()["uuid"].as_string());
+        auto request = core::json::object({
+          {"asset", id}, {"resolutions", core::json::document::array()}, {"dryRun", true}
+        });
+        SUBCASE("nothing uses it") {}
+        SUBCASE("an entity uses it") {
+            test.show(test.sprite, id);
+            request.set("resolutions", core::json::array({
+              core::json::object({{"asset", id}, {"action", "clear"}})
+            }));
+        }
+        (void) editor.ok("asset.delete", test.confirm(request));
+        for (int pass = 0; pass < 2; ++pass) {
+            CHECK_FALSE(core::vfs::native_kind_of(link).has_value());
+            CHECK_FALSE(std::filesystem::exists(test.assets / "linked.png.meta"));
+            CHECK(editor_test::read_text_file(target) == picture);
+            (void) editor.ok("history.undo");
+            CHECK(std::filesystem::is_symlink(link));
+            CHECK(std::filesystem::exists(test.assets / "linked.png.meta"));
+            CHECK(editor_test::read_text_file(target) == picture);
+            (void) editor.ok("history.redo");
+        }
+    }
+
+    TEST_CASE("asset.delete_folder - Redo sees an edit that kept the size and put the write time back") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        const auto note = test.assets / "box/deep/note.txt";
+        editor_test::write_file_with_folders(note, "inside");
+        (void) editor.ok("asset.delete_folder", test.confirm(test.ask("clear", "", true)));
+        (void) editor.ok("history.undo");
+        std::error_code error = {};
+        const auto written = std::filesystem::last_write_time(note, error);
+        REQUIRE_FALSE(error);
+        editor_test::write_file_with_folders(note, "edited");
+        std::filesystem::last_write_time(note, written, error);
+        REQUIRE_FALSE(error);
+        CHECK_FALSE(editor.send("history.redo").ok);
+        CHECK(editor_test::read_text_file(note) == "edited");
+        CHECK(test.current() == test.sky);
+        // The same bytes are fine again, whatever the times say.
+        editor_test::write_file_with_folders(note, "inside");
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(test.assets / "box"));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(note) == "inside");
+    }
+
+    TEST_CASE("asset.delete_folder - a font that moves out takes its glyph list along") {
+        constexpr std::string_view LIST =
+          R"({"format":"conjure.font_glyphs","version":1,"characters":[97],"sizesPx":[16],"outlinesPx":[]})";
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        options.extraProjectJson = R"("ui":{"default_font":"assets://box/title.font.json"})";
+        options.beforeStart = [&](const std::filesystem::path &project) {
+            const auto box = project / "assets/box";
+            editor_test::write_file_with_folders(
+              box / "title.font.json",
+              R"({"format":"conjure.font","version":1,"faces":{"regular":"face.ttf"},"render":{"mode":"DYNAMIC"}})"
+            );
+            editor_test::write_file_with_folders(box / "title.glyphs.json", LIST);
+            editor_test::write_file_with_folders(box / "extra.txt", "extra");
+            std::error_code error = {};
+            std::filesystem::copy_file(
+              core::executable_directory() / "engine/fonts/inter/Inter-Regular.ttf", box / "face.ttf", error
+            );
+            REQUIRE_FALSE(error);
+        };
+        editor_test::headless_editor editor(options);
+        const auto assets = editor.project_directory() / "assets";
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto list = database.find_by_path("assets://box/title.glyphs.json");
+        REQUIRE(list.has_value());
+        const auto before = editor_test::project_file_snapshot(editor.project_directory());
+        auto choices = core::json::document::array();
+        for (const std::string_view path : {"assets://box/title.font.json", "assets://box/face.ttf"}) {
+            const auto id = database.find_by_path(path);
+            REQUIRE_MESSAGE(id.has_value(), path);
+            choices.push_back(core::json::object({
+              {"asset", id->to_string()}, {"action", "move"}, {"to", "assets://"}
+            }));
+        }
+        auto request = core::json::object({{"path", "assets://box"}, {"resolutions", choices}, {"dryRun", true}});
+        const auto preview = editor.ok("asset.delete_folder", request);
+        // No question about the list: it can't be of use anywhere else.
+        CHECK(preview.root()["referenceRows"].size() == 2);
+        CHECK(preview.root()["moveCount"].as_u64() == 3);
+        CHECK(preview.root()["deleteCount"].as_u64() == 1);
+        request.set("expected", preview.root()["expected"]);
+        request.set("dryRun", false);
+        (void) editor.ok("asset.delete_folder", request);
+        for (int pass = 0; pass < 2; ++pass) {
+            CHECK_FALSE(std::filesystem::exists(assets / "box"));
+            CHECK(std::filesystem::exists(assets / "title.font.json"));
+            CHECK(std::filesystem::exists(assets / "face.ttf"));
+            CHECK(editor_test::read_text_file(assets / "title.glyphs.json") == LIST);
+            CHECK(database.find_by_path("assets://title.glyphs.json") == list);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::project_file_snapshot(editor.project_directory()) == before);
+            CHECK(database.find_by_path("assets://box/title.glyphs.json") == list);
+            (void) editor.ok("history.redo");
+        }
     }
 
     TEST_CASE("asset.delete - a model that spells its texture in another letter case still uses it") {
@@ -715,6 +881,30 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(editor_test::read_text_file(file) ==
           "{ \"textures\" : { \"normal\":null, \"baseColour\":null }, \"metallicFactor\": 0.5000 }\n");
         (void) test.editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+    }
+
+    TEST_CASE("asset.delete_folder - one file takes a different answer for each asset it names") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        const auto other = test.texture("box/other.png");
+        const auto stone = test.texture("stone.png");
+        const auto material = [](const std::string &colour, const std::string &normal) {
+            return "{ \"textures\" : { \"normal\":" + normal + ", \"baseColour\":" + colour +
+              " }, \"metallicFactor\": 0.5000 }\n";
+        };
+        const auto original = material("\"" + test.sky + "\"", "\"" + other + "\"");
+        const auto file = test.assets / "paint.cmat";
+        editor_test::write_file_with_folders(file, original);
+        (void) editor.ok("asset.import", core::json::object({{"source", "paint.cmat"}}));
+        auto request = test.ask("clear", "", true);
+        request.set("resolutions", core::json::array({
+          core::json::object({{"asset", test.sky}, {"action", "clear"}}),
+          core::json::object({{"asset", other}, {"action", "replace"}, {"to", stone}})
+        }));
+        (void) editor.ok("asset.delete_folder", test.confirm(request));
+        CHECK(editor_test::read_text_file(file) == material("null", "\"" + stone + "\""));
+        (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) == original);
     }
 

@@ -598,6 +598,15 @@ TEST_SUITE("editor/asset_duplicate") {
         REQUIRE_MESSAGE(answer.ok, answer.errorMessage);
         CHECK(read_text_file(root / "Map 2.txt") == "kept");
         CHECK((std::filesystem::status(root / "Map 2.txt", error).permissions() & WRITE) == WRITE);
+        // A copy that somebody protects since stays, and Undo names the reason.
+        std::filesystem::permissions(root / "Map 2.txt", std::filesystem::perms::owner_read, error);
+        REQUIRE_FALSE(error);
+        const auto refused = editor.send("history.undo");
+        std::filesystem::permissions(root / "Map 2.txt", WRITE, std::filesystem::perm_options::add, error);
+        REQUIRE_FALSE(error);
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("'Map 2.txt' is read-only") != std::string::npos);
+        CHECK(read_text_file(root / "Map 2.txt") == "kept");
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(root / "Map 2.txt"));
     }

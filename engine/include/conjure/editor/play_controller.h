@@ -84,6 +84,7 @@ namespace conjure::editor {
             std::optional<scene::scene_snapshot> mSnapshot = std::nullopt;
             scene::scene_records mSceneRecords = {};    // the load records at start(), with their asset batches
             std::vector<core::uuid> mSelectionBackup = {};
+            bool mSceneSelected = false;                // the scene itself was selected at start(), and no entity
             std::unique_ptr<game_sound> mSoundBeforePlay{};     // from start() until the ended session is silent
             std::optional<pending_step> mPendingStep = std::nullopt;
             undo_entry mFileEdits = {};                 // the ON_DISK commands of this session, pushed by stop()

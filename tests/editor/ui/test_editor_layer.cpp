@@ -8,6 +8,7 @@
 #include "kit/text/bundled_font_support.h"
 #include "ui/module_test_support.h"
 
+#include "editor/core/project_rename.h"
 #include "editor/kit/text/baked_characters.h"
 #include "editor/kit/typography.h"
 
@@ -22,8 +23,10 @@
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/editor_ui_host.h"
 #include "conjure/editor/kit/icons.h"
+#include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/project_trust.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
@@ -191,6 +194,38 @@ namespace {
         REQUIRE(application.context().has_project());
         CHECK(std::filesystem::equivalent(application.context().project()->root_directory(), parent / name));
         pump_frames(application, 8);
+    }
+
+    /// <summary>
+    /// Starts the windowed editor over an engine without a window, a GPU or audio, until its UI layer is there.
+    /// </summary>
+    void start_windowed(editor_application &application, editor_options options) {
+        options.headless = false;
+        options.engineArguments.emplace_back("--headless");
+        CONJURE_REQUIRE_OK(application.initialise(options, [](editor_context &context) {
+            return create_editor_layer(context);
+        }));
+        pump_frames(application, 2);
+    }
+
+    /// <summary>
+    /// Writes a project whose file still has the old name, as an earlier editor left it; returns that file.
+    /// </summary>
+    std::filesystem::path write_old_project(const std::filesystem::path &root) {
+        editor_test::write_file_with_folders(root / "project.json", R"({"name":"Older Game"})");
+        return root / "project.json";
+    }
+
+    /// <summary>
+    /// Trusts an old project and requests its rename, as the window does once the person agreed.
+    /// </summary>
+    void request_rename(editor_application &application, const std::filesystem::path &file) {
+        CONJURE_REQUIRE_OK(application.trust().trust(file.parent_path(), false, "test"));
+        const auto found = project_rename::inspect(file);
+        CONJURE_REQUIRE_OK(found);
+        REQUIRE(found.value() != nullptr);
+        CONJURE_REQUIRE_OK(application.request_project_rename(found.value()));
+        REQUIRE(application.has_pending_project_open());
     }
 
     /// <summary>
@@ -447,6 +482,88 @@ TEST_SUITE("editor/ui/editor_layer") {
         // The pointer reached this boot's ImGui through the engine's own dispatch, and nothing reached A.
         CHECK(imgui->stats().eventsForwarded > forwarded);
         CHECK_FALSE(holds_file_named(parent.path() / "ProjectA", "dropped here.png"));
+        application.shutdown();
+    }
+
+    TEST_CASE("regression - #471 a project that could not be renamed tells why, also with another project open") {
+        testing::log_capture logs = {};
+        const testing::temp_directory userConfig = {};
+        const testing::temp_directory parent = {};
+        editor_application application = {};
+        start_windowed(application, editor_test::scratch_editor_options(userConfig.path()));
+        bool other = false;
+        bool revoked = false;       // else the file changes
+        SUBCASE("the file changed, on the start screen") {}
+        SUBCASE("the project is no longer trusted, on the start screen") {
+            revoked = true;
+        }
+        SUBCASE("the file changed, with another project open") {
+            other = true;
+        }
+        SUBCASE("the project is no longer trusted, with another project open") {
+            other = true;
+            revoked = true;
+        }
+        if (other) {
+            create_and_open(application, parent.path(), "Stays");
+        }
+        const auto file = write_old_project(parent.path() / "Old");
+        request_rename(application, file);
+        REQUIRE_FALSE(kit::any_modal_open());
+        if (revoked) {
+            CONJURE_REQUIRE_OK(application.trust().revoke(file.parent_path()));
+        } else {
+            editor_test::write_file_with_folders(file, R"({"name":"Another Name"})");
+        }
+        pump_frames(application, 1);
+        CHECK_FALSE(application.has_pending_project_open());
+        CHECK(application.context().has_project() == other);
+        CHECK(std::filesystem::is_regular_file(file));
+        CHECK_FALSE(application.startup_problem().empty());
+        // Nobody asked through the start screen, which shows only its own attempts, so a message says it there too.
+        pump_frames(application, 3);
+        CHECK(kit::any_modal_open());
+        application.shutdown();
+    }
+
+    TEST_CASE("regression - #471 a running export does not stop the rename the person agreed to") {
+        testing::log_capture logs = {};
+        const testing::temp_directory userConfig = {};
+        const testing::temp_directory parent = {};
+        editor_application application = {};
+        start_windowed(application, editor_test::scratch_editor_options(userConfig.path()));
+        create_and_open(application, parent.path(), "Exported");
+        const auto file = write_old_project(parent.path() / "Old");
+        // As a running export holds it.
+        const auto cancel = std::make_shared<bool>(false);
+        application.context().set_export_cancel_flag(cancel);
+        request_rename(application, file);
+        pump_frames(application, 1);
+        REQUIRE(application.context().has_project());
+        CHECK(application.context().project()->description().name == "Older Game");
+        CHECK(std::filesystem::is_regular_file(parent.path() / "Old" / "Older Game.cnjr"));
+        CHECK_FALSE(std::filesystem::exists(file));
+        CHECK(application.startup_problem().empty());
+        application.shutdown();
+    }
+
+    TEST_CASE("regression - #471 --trust-project answers for an old project too, so only the rename is asked about") {
+        testing::log_capture logs = {};
+        const testing::temp_directory userConfig = {};
+        const testing::temp_directory parent = {};
+        const auto file = write_old_project(parent.path() / "Old");
+        editor_options options = editor_test::scratch_editor_options(userConfig.path());
+        options.projectPath = file.parent_path();
+        SUBCASE("with the flag") {
+            options.trustProject = true;
+        }
+        SUBCASE("without it") {}
+        editor_application application = {};
+        start_windowed(application, options);
+        CHECK(application.context().rename_prompt() != nullptr);
+        CHECK_FALSE(application.context().has_project());
+        CHECK(application.trust().is_trusted(file.parent_path()) == options.trustProject);
+        CHECK(std::filesystem::is_regular_file(file));
         application.shutdown();
     }
 

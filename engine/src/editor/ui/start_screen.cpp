@@ -69,7 +69,8 @@ namespace conjure::editor::ui {
         }
     }
 
-    start_screen::start_screen() = default;
+    start_screen::start_screen() :
+        mFiles(std::make_unique<project_flow::recent_files>()) {}
 
     start_screen::~start_screen() = default;
 
@@ -112,16 +113,18 @@ namespace conjure::editor::ui {
             entry.root = project.root;
             entry.name = project.name.empty() ? support::utf8_from_path(project.root.filename()) : project.name;
             entry.rootText = support::utf8_from_path(project.root);
-            const auto selected = engine::project::locate(project.root);
-            if (selected.has_value()) {
-                entry.fileText = support::utf8_from_path(selected.value());
-            } else {
-                entry.missing = selected.get_error().is(engine::engine_error::PROJECT_NOT_FOUND);
-                entry.ambiguous = selected.get_error().is(engine::engine_error::PROJECT_INVALID);
-            }
             mEntries.push_back(std::move(entry));
         }
+        mFiles->refresh(context);
+        take_files();
         mListed = true;
+    }
+
+    void start_screen::follow_recent(editor_context &context, bool opens) {
+        if (opens && mListed) {
+            mFiles->ask(context);
+        }
+        sync_entries(context);
     }
 
     core::result<void> start_screen::open_project(editor_context &context, std::string_view folder) {
@@ -241,10 +244,20 @@ namespace conjure::editor::ui {
 
     void start_screen::sync_entries(editor_context &context) {
         // Compared, not copied, every frame: at most MAX_RECENT_PROJECTS entries, and no allocation.
-        if (mListed && mListedFrom == context.user_settings().recentProjects) {
-            return;
+        if (!mListed || mListedFrom != context.user_settings().recentProjects) {
+            refresh(context);
+        } else if (mFiles->update(context)) {
+            take_files();
         }
-        refresh(context);
+    }
+
+    void start_screen::take_files() {
+        const auto files = mFiles->files();
+        for (usize index = 0; index < std::min(files.size(), mEntries.size()); ++index) {
+            mEntries[index].fileText = files[index].path;
+            mEntries[index].missing = files[index].missing;
+            mEntries[index].ambiguous = files[index].ambiguous;
+        }
     }
 
     void start_screen::draw_recent(editor_context &context) {

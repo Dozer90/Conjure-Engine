@@ -348,6 +348,13 @@ namespace conjure::editor {
         if (!planned.has_value()) {
             return refuse_startup(logFile, std::move(planned).get_error());
         }
+        if (rename && options.trustProject) {
+            // Left out of the plan above. The flag answers for it all the same, so only the rename is asked about.
+            const auto trusted = mTrust.trust(rename->source.parent_path(), false, "command line");
+            if (!trusted.has_value()) {
+                return refuse_startup(logFile, trusted.get_error());
+            }
+        }
         startup_plan plan = std::move(planned).value();
         if (!plan.desc.project.has_value()) {
             mOptions.projectPath.clear();
@@ -517,9 +524,10 @@ namespace conjure::editor {
     core::result<void> editor_application::request_project_rename(std::shared_ptr<const project_rename> request) {
         if (!request || !can_ask_about_trust(mOptions) || mPendingProject || mContext == nullptr ||
             !mContext->play().is_editing() || mContext->imports().running() || mContext->script_compile_pending() ||
-            mContext->export_cancel_flag() || mContext->undo().has_open_transaction()) {
+            mContext->undo().has_open_transaction()) {
             return core::make_error(protocol_error_code::BUSY, "Finish the current action before renaming a project.");
         }
+        // A running export is no reason to refuse: the person was asked about it, and it ends with its engine.
         CONJURE_TRY(require_trusted(request->source.parent_path()));
         CONJURE_TRY(request->verify());
         mPendingProject = request->target;
@@ -663,11 +671,20 @@ namespace conjure::editor {
         if (projectAlone.has_value()) {
             return desc;
         }
+        auto reason = projectAlone.get_error();
+        const auto file = engine::project::locate(options.projectPath);
+        if (file.has_value() && file.value().filename() == engine::PROJECT_FILE_NAME) {
+            // The engine says to open an old project in the editor. This is the editor, so say why it can't.
+            const auto offer = project_rename::inspect(file.value());
+            if (!offer.has_value()) {
+                reason = offer.get_error();
+            }
+        }
         // initialise() logs the ERROR once the run's log file is held, so the file says why there is no project.
         mStartupProblem = std::format(
           "The project '{}' could not be opened: {}",
           editor_application_utf8_text(options.projectPath),
-          projectAlone.get_error().message()
+          reason.message()
         );
         mOptions.projectPath.clear();
         return withoutProject;
@@ -759,26 +776,25 @@ namespace conjure::editor {
               next.parent_path(),
               std::format("project.open was dropped: {}", trusted.get_error().message())
             );
+            mStartupProblem = trusted.get_error().message();
             return core::result<void>::success();
         }
         if (rename) {
             if (mQuitRequested || mEngine->is_quit_requested() || !mContext->play().is_editing() ||
-                mContext->imports().running() || mContext->script_compile_pending() || mContext->export_cancel_flag() ||
+                mContext->imports().running() || mContext->script_compile_pending() ||
                 mContext->undo().has_open_transaction()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "Project rename cancelled. Finish the current action first.");
+                mStartupProblem = "Project rename cancelled. Finish the current action first.";
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", mStartupProblem);
                 return core::status::success();
             }
             const auto committed = rename->commit();
             if (!committed.has_value()) {
-                const auto failure = std::format(
+                mStartupProblem = std::format(
                   "Check '{}' and '{}'. {}", editor_application_utf8_text(rename->source),
                   editor_application_utf8_text(next), committed.get_error().message()
                 );
-                CONJURE_LOG_WARN(LOG_EDITOR, "{}", failure);
-                warn_project_open_failed(mContext.get(), next.parent_path(), failure);
-                if (mContext->project() == nullptr) {
-                    mStartupProblem = failure;
-                }
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", mStartupProblem);
+                warn_project_open_failed(mContext.get(), next.parent_path(), mStartupProblem);
                 return core::status::success();
             }
             CONJURE_LOG_INFO(LOG_EDITOR, "Renamed the project file to '{}'.", editor_application_utf8_text(next));
@@ -834,6 +850,10 @@ namespace conjure::editor {
                   editor_application_utf8_text(fallback)
                 );
                 fallback.clear();
+            }
+            if (rename || fallback.empty()) {
+                // Before the engine and its window layer start: the start screen reads it once.
+                mStartupProblem = failure;
             }
             started = start_engine(fallback);
             if (!started.has_value()) {

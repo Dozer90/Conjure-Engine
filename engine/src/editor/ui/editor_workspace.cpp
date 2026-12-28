@@ -304,6 +304,7 @@ namespace conjure::editor::ui {
             // A project that nobody answered for is asked about over the start screen: the editor starts without it.
             draw_trust_prompt(context);
             draw_prompts();
+            report_failed_open(context);
             paint_dock_chrome();
             retire_closed_tabs();
             ++mFramesDrawn;
@@ -454,6 +455,7 @@ namespace conjure::editor::ui {
         draw_script_wait(context);
         draw_recovery(context);
         draw_prompts();
+        report_failed_open(context);
         // Last, over everything ImGui drew in the tab bars this frame (3.16.8).
         paint_dock_chrome();
         // Then, with this frame decorated, the tabs of the panels hidden in it leave their bars, so the next frame
@@ -808,6 +810,25 @@ namespace conjure::editor::ui {
             mPrompts.erase(mPrompts.begin());
             mPromptShown = false;
         }
+    }
+
+    void editor_workspace::report_failed_open(editor_context &context) {
+        // The project opens after the frame, and a new workspace comes with it. One that failed leaves its reason with
+        // the host, and either this workspace or a new one for the project from before.
+        const auto *host = context.host();
+        const bool switching = host != nullptr && host->has_pending_project_open();
+        if (!std::exchange(mSwitching, switching) || switching || host == nullptr) {
+            return;
+        }
+        const auto &problem = host->startup_problem();
+        // The start screen has a place of its own for it.
+        if (problem.empty() || (!context.has_project() && mStartScreen.open_problem() == problem)) {
+            return;
+        }
+        prompt message("Something Went Wrong", icons::FAILED);
+        message.add_text_line(problem);
+        message.add_button("Close", button_look::PRIMARY);
+        show(std::move(message));
     }
 
     void editor_workspace::draw_trust_prompt(editor_context &context) {

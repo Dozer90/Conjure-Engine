@@ -2,13 +2,13 @@
 
 #include "editor/core/commands/asset_duplicate.h"
 #include "editor/core/commands/command_support.h"
+#include "editor/core/scene_autosave.h"
 #include "editor/core/undo_payload_store.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_context.h"
-#include "conjure/editor/log_category.h"
 
 #include "conjure/core/hash.h"
-#include "conjure/core/log.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -42,7 +42,7 @@ namespace conjure::editor::resolving {
         [[nodiscard]] core::result<void> select_roots(
           history &saved, const std::set<std::string> &keep, const std::string &name
         ) {
-            if (!moving::valid_name(name)) {
+            if (!moving::valid_loose_name(name)) {
                 return support::invalid_args(std::format(
                   "Rename 'assets://{}' first. Only the whole folder can go with a file of that name.", name
                 ));
@@ -55,12 +55,7 @@ namespace conjure::editor::resolving {
             const auto path = saved.root.assets / native(name);
             CONJURE_TRY_ASSIGN(const auto kind, vfs::native_kind_of(path));
             const bool folder = kind == vfs::native_entry_kind::DIRECTORY;
-            if (kind == vfs::native_entry_kind::LINK) {
-                return support::invalid_args(std::format(
-                  "Delete the link 'assets://{}' first. Only the whole folder can go with a link in it.", name
-                ));
-            }
-            if (!folder && kind != vfs::native_entry_kind::REGULAR_FILE) {
+            if (!folder && kind != vfs::native_entry_kind::REGULAR_FILE && kind != vfs::native_entry_kind::LINK) {
                 return changed(name);
             }
             const auto prefix = name + "/";
@@ -111,9 +106,17 @@ namespace conjure::editor::resolving {
               path.parent_path() / core::uuid::generate().to_string(), vfs::native_move::CHECK);
         }
 
-        // A link goes with its folder. Only its own target text is read, never what is there.
+        struct parked_file {
+            std::string key = "";
+            std::filesystem::path path = {};
+            vfs::native_file_identity state = {};
+            std::optional<std::string> digest = {};
+        };
+
+        // A link goes as a link. Only its own target text is read, never what is there.
         [[nodiscard]] core::result<void> inspect_parked(
-          duplicating::inventory &files, const std::filesystem::path &path, const std::string &key
+          duplicating::inventory &files, std::vector<parked_file> &pending,
+          const std::filesystem::path &path, const std::string &key
         ) {
             CONJURE_TRY_ASSIGN(const auto kind, vfs::native_kind_of(path));
             if (kind == vfs::native_entry_kind::LINK) {
@@ -122,28 +125,82 @@ namespace conjure::editor::resolving {
                 files.emplace(key, "link " + (error ? std::string{} : text(target)));
                 return core::status::success();
             }
+            if (kind == vfs::native_entry_kind::REGULAR_FILE) {
+                pending.push_back({key, path});
+                return core::status::success();
+            }
             if (kind != vfs::native_entry_kind::DIRECTORY) {
-                return duplicating::inspect_contents(files, path, key);
+                return changed(key);
             }
             files.emplace(key, "folder");
             CONJURE_TRY_ASSIGN(const auto children, vfs::list_native_directory(path));
             for (const auto &child : children) {
-                CONJURE_TRY(inspect_parked(files, child.path, key + "/" + text(child.path.filename())));
+                CONJURE_TRY(inspect_parked(files, pending, child.path, key + "/" + text(child.path.filename())));
+            }
+            return core::status::success();
+        }
+
+        // Reading gigabytes takes a while, so a file nothing touched since it was read keeps its digest. The change
+        // time tells, as no program can set it back. A folder's move leaves it alone in the files inside. A file that
+        // moved by itself has a new one and is read again, and so is any file on a drive that can't tell files apart.
+        [[nodiscard]] core::result<void> read_contents(
+          editor_context &context, const history &saved, std::vector<parked_file> &pending
+        ) {
+            const auto read = [&](usize begin, usize end) {
+                for (usize index = begin; index < end; ++index) {
+                    auto &file = pending[index];
+                    // Asked before reading, so a write meanwhile shows the next time.
+                    const auto state = vfs::identify_native_file(file.path);
+                    if (!state.has_value()) {
+                        continue;
+                    }
+                    file.state = state.value();
+                    const auto before = saved.states.find(file.key);
+                    if (before != saved.states.end() && file.state.stableFileNumber && file.state.changeTime != 0 &&
+                        before->second.changeTime == file.state.changeTime &&
+                        before->second.same_file_and_time(file.state)) {
+                        file.digest = saved.contents.at(file.key);
+                        continue;
+                    }
+                    auto digest = duplicating::file_contents(file.path);
+                    if (digest.has_value()) {
+                        file.digest = std::move(digest).value();
+                    }
+                }
+            };
+            if (auto *jobs = context.engine_context().jobs; jobs != nullptr) {
+                jobs->parallel_for(pending.size(), 1, read);
+            } else {
+                read(0, pending.size());
+            }
+            for (const auto &file : pending) {
+                if (!file.digest) {
+                    return changed(file.key);
+                }
             }
             return core::status::success();
         }
 
         [[nodiscard]] core::result<duplicating::inventory> contents(
-          const history &saved, const std::filesystem::path &stage, bool undo
+          editor_context &context, const history &saved, const std::filesystem::path &stage, bool undo,
+          std::map<std::string, vfs::native_file_identity> *states = nullptr
         ) {
             duplicating::inventory files = {};
+            std::vector<parked_file> pending = {};
             for (usize index = 0; index < saved.parked.size(); ++index) {
                 const auto &name = saved.parked[index].name;
                 if (!undo) {
                     CONJURE_TRY(route(saved, name));
                 }
                 const auto path = undo ? stage / std::to_string(index) : saved.root.assets / native(name);
-                CONJURE_TRY(inspect_parked(files, path, name));
+                CONJURE_TRY(inspect_parked(files, pending, path, name));
+            }
+            CONJURE_TRY(read_contents(context, saved, pending));
+            for (auto &file : pending) {
+                if (states != nullptr) {
+                    states->emplace(file.key, file.state);
+                }
+                files.emplace(std::move(file.key), std::move(*file.digest));
             }
             for (const auto &[from, to] : saved.transfers) {
                 const auto &live = undo ? to : from;
@@ -208,25 +265,7 @@ namespace conjure::editor::resolving {
             return true;
         }
 
-        // Every index update asks for the database file to be written. Once is enough, after the last.
-        struct snapshot_hold {
-            assets::asset_database &database;
-
-            explicit snapshot_hold(assets::asset_database &held) : database(held) {
-                database.hold_snapshot();
-            }
-
-            ~snapshot_hold() {
-                const auto written = database.release_snapshot();
-                if (!written.has_value()) {
-                    CONJURE_LOG_WARN(LOG_EDITOR, "{}", written.get_error().message());
-                }
-            }
-
-            snapshot_hold(const snapshot_hold &) = delete;
-            snapshot_hold &operator=(const snapshot_hold &) = delete;
-        };
-
+        // The database refuses this while its snapshot is held, so each update writes the index file.
         [[nodiscard]] core::result<void> index(
           assets::asset_database &database, const assets::asset_database::folder_records &records, bool restore
         ) {
@@ -288,11 +327,14 @@ namespace conjure::editor::resolving {
                 CONJURE_TRY(check(from));
                 CONJURE_TRY(check(to));
             }
+            const auto slot = stage.lexically_relative(root.project);
             for (auto &entry : entries) {
                 const auto from = native(entry.from);
                 const auto to = native(entry.to);
                 CONJURE_TRY(vfs::move_native_entry_below(root.project, from, to, vfs::native_move::CHECK));
-                CONJURE_TRY_ASSIGN(entry.identity, moving::identity(root.project / from, entry.folder));
+                // Only what goes to the slot or comes from it may be a link. A file moves to its new place as a file.
+                const bool parks = from.parent_path() == slot || to.parent_path() == slot;
+                CONJURE_TRY_ASSIGN(entry.identity, moving::identity(root.project / from, entry.folder, parks));
             }
             // Saving the open scene rewrites its file, or writes another one. Its live components are the current
             // version then: they carry the change, and the next save writes it.
@@ -333,7 +375,6 @@ namespace conjure::editor::resolving {
             }
             usize completed = 0;
             bool live = false;
-            const snapshot_hold hold(database);
             const moving::copy_batch batch = {
                 saved.slot->name(),
                 [&]() -> core::result<void> {
@@ -364,6 +405,11 @@ namespace conjure::editor::resolving {
             }
             if (edited) {
                 *context.project() = std::move(*edited);
+            }
+            if (auto *autosave = scene_autosave::get(context); autosave != nullptr) {
+                for (const auto &doc : documents) {
+                    autosave->source_rewritten("assets://" + doc.name, doc.before, doc.after);
+                }
             }
             if (!saved.live.empty()) {
                 context.set_scene_dirty(unsaved);
@@ -448,8 +494,7 @@ namespace conjure::editor::resolving {
                     continue;
                 }
                 CONJURE_TRY_ASSIGN(const auto kind, vfs::native_kind_of(root.assets / native(leaf)));
-                const bool link = kind == vfs::native_entry_kind::LINK && !work.folder.empty();
-                if (kind != vfs::native_entry_kind::REGULAR_FILE && !link) {
+                if (kind != vfs::native_entry_kind::REGULAR_FILE && kind != vfs::native_entry_kind::LINK) {
                     return changed(leaf);
                 } else if (work.folder.empty()) {
                     CONJURE_TRY(select_roots(saved, keep, leaf));
@@ -457,7 +502,7 @@ namespace conjure::editor::resolving {
             }
         }
         saved.uses = references(work.items, !saved.closeScene);
-        CONJURE_TRY_ASSIGN(saved.contents, contents(saved, {}, false));
+        CONJURE_TRY_ASSIGN(saved.contents, contents(context, saved, {}, false, &saved.states));
         for (const auto &[name, stamp] : saved.contents) {
             if (stamp != "moved" && stamp != "folder" && !stamp.starts_with("link ")) {
                 u64 size = 0;
@@ -524,7 +569,7 @@ namespace conjure::editor::resolving {
         if (undo) {
             CONJURE_TRY(moving::identity(stage, true));
         }
-        CONJURE_TRY_ASSIGN(const auto now, contents(saved, stage, undo));
+        CONJURE_TRY_ASSIGN(const auto now, contents(context, saved, stage, undo));
         if (now != saved.contents) {
             return changed(saved.folder.empty() ? *saved.names.begin() : saved.folder);
         }

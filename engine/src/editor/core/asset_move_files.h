@@ -42,8 +42,13 @@ namespace conjure::editor {
         [[nodiscard]] std::filesystem::path native(std::string_view name);
         [[nodiscard]] std::string text(const std::filesystem::path &path);
         [[nodiscard]] bool valid_name(std::string_view name);
+        // A name an entry may have on its way into an Undo slot. No asset can have '#' in its name, a loose file can.
+        [[nodiscard]] bool valid_loose_name(std::string_view name);
         [[nodiscard]] bool editable(std::string_view name);
-        [[nodiscard]] core::result<std::string> identity(const std::filesystem::path &file, bool folder);
+        // A link is refused, unless the step takes links as links. Then what it names identifies it, never followed.
+        [[nodiscard]] core::result<std::string> identity(
+          const std::filesystem::path &file, bool folder, bool links = false
+        );
         [[nodiscard]] core::result<std::string> read_document(const location &root, std::string_view name);
 
         // A duplicate publishes from (or parks in) a single reserved Undo slot. Its index update

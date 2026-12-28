@@ -73,7 +73,7 @@ namespace conjure::editor {
             std::optional<std::filesystem::path> mPendingProject = std::nullopt;
             std::shared_ptr<const project_rename> mPendingRename = {};
             std::vector<protocol_request> mExecRequests = {};       // the parsed --exec file, read by initialise()
-            std::string mStartupProblem = "";                       // why --project could not be opened, or ""
+            std::string mStartupProblem = "";                       // startup_problem()
             std::vector<std::string> mMoveWarnings = {};            // keep across startup until the Console opens
             int mExitCode = 0;
             u32 mTicks = 0;
@@ -172,8 +172,10 @@ namespace conjure::editor {
 
             /// <summary>
             /// The sentence that says why --project could not be opened when the editor started on the start screen
-            /// instead (falls_back_to_start_screen): "The project '<folder>' could not be opened: <reason>". Empty
-            /// otherwise, and again once a project.open restarted the engine.
+            /// instead (falls_back_to_start_screen): "The project '<folder>' could not be opened: <reason>". Later, why
+            /// a restart over another project was dropped, why an old project could not be renamed or opened after it,
+            /// or why the editor went on without a project. Empty otherwise, and again once a project.open restarted
+            /// the engine.
             /// </summary>
             [[nodiscard]] const std::string &startup_problem() const noexcept override {
                 return mStartupProblem;

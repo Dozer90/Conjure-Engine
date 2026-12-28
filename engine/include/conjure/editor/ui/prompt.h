@@ -9,6 +9,7 @@
 
 #include <concepts>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -187,7 +188,8 @@ namespace conjure::editor::ui {
     ///
     /// Give it to editor_workspace::show() to ask once. A caller whose question changes while it is up (a list that
     /// grows, a button that waits for a choice) makes it again every frame and draws it itself: kit::open_popup(key),
-    /// then draw(key) in every frame. Then its callbacks change the caller's own values.
+    /// then draw(key) in every frame. Then its callbacks change the caller's own values. A list that can get long
+    /// belongs in a prompt of its own that the caller keeps (add_content).
     /// </summary>
     class CONJURE_API prompt final {
         public:
@@ -205,7 +207,22 @@ namespace conjure::editor::ui {
                 PATH,
                 STEP,
                 WIDGETS,
-                BOX
+                BOX,
+                CONTENT
+            };
+
+            /// <summary>
+            /// Where the lines of a box are, from the top of its content. It stays with the box, so a prompt that is
+            /// kept measures its texts once.
+            /// </summary>
+            struct placement {
+                std::vector<kit::rect> lines = {};
+                std::vector<f32> labels = {};   // the room for the labels of each column
+                f32 height = 0.0f;
+                f32 width = 0.0f;               // it was made for these
+                f32 scale = 0.0f;
+                u64 fonts = 0;
+                const kit::text_metrics *metrics = nullptr;
             };
 
             struct line {
@@ -227,6 +244,8 @@ namespace conjure::editor::ui {
                 usize total = 0;
                 content_box box = {};
                 usize count = 0;                // the lines after a box that belong to it
+                placement placed = {};          // a box's
+                std::shared_ptr<prompt> content = {};
                 step_state state = step_state::WAITING;
                 usize number = 0;               // a step's, also on its bar and its log
             };
@@ -292,15 +311,16 @@ namespace conjure::editor::ui {
             void add_label_line(std::string_view label, string_builder text);
 
             /// <summary>
-            /// One line for each path, as string_builder::append_file_ref() shows it. After MAX_ASSET_LINES a last line
-            /// says how many more there are.
+            /// One line for each path, as string_builder::append_file_ref() shows it. After 'most' a last line says how
+            /// many more there are. A list the person decides on takes them all, in a prompt that is kept
+            /// (add_content).
             /// </summary>
-            void add_asset_lines(const std::vector<std::string> &paths);
+            void add_asset_lines(const std::vector<std::string> &paths, usize most = MAX_ASSET_LINES);
 
             /// <summary>
             /// The same for files that are not in the project, such as those of an import: names without a link.
             /// </summary>
-            void add_name_lines(const std::vector<std::string> &names);
+            void add_name_lines(const std::vector<std::string> &names, usize most = MAX_ASSET_LINES);
 
             /// <summary>
             /// A dropdown after its label. 'placeholder' shows until something is chosen. A label that is a reference
@@ -364,6 +384,13 @@ namespace conjure::editor::ui {
             void end_content_box();
 
             /// <summary>
+            /// The lines of another prompt, without its title and buttons. A caller that makes its question again in
+            /// every frame keeps this one while a long list in it stays the same: the list is put together and measured
+            /// once, and only its lines in view are drawn. Not inside a content box.
+            /// </summary>
+            void add_content(std::shared_ptr<prompt> content);
+
+            /// <summary>
             /// A button. They stand at the right in the order they are added. An action that returns nothing closes the
             /// prompt, one that returns false keeps it open. A prompt takes three buttons at most.
             /// </summary>
@@ -419,7 +446,7 @@ namespace conjure::editor::ui {
             void append_button(std::string_view label, button_look look, bool enabled, prompt_action action);
             line &append_line(line_kind kind);
             template <typename Append>
-            void append_names(const std::vector<std::string> &names, Append &&append);
+            void append_names(const std::vector<std::string> &names, usize most, Append &&append);
     };
 
     /*-----------------------------------------------------------------------*/
@@ -459,7 +486,7 @@ namespace conjure::editor::ui {
         };
 
         struct recovered_file {
-            std::string path = {};
+            std::string path = {};              // a scene that was never saved has only its name here
             std::string time = {};
         };
 
@@ -471,7 +498,7 @@ namespace conjure::editor::ui {
 
         struct broken_reference {
             std::string missing = {};
-            std::vector<std::string> users = {};
+            std::shared_ptr<prompt> users = {};     // a line for each file that uses it, kept by the caller
             prompt_action replace = {};         // empty: no such button
             prompt_action remove = {};          // empty: no such button
         };

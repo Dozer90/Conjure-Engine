@@ -193,6 +193,7 @@ namespace conjure::editor::ui {
         mDirectory = directory;
         mEntries.clear();
         mOriginal.clear();
+        mChanged.clear();
         const auto bytes = read_layouts(directory);
         if (!bytes) {
             mError = bytes.get_error().message();
@@ -211,7 +212,21 @@ namespace conjure::editor::ui {
         return core::status::success();
     }
 
+    std::vector<named_layout> own_layouts::take_changes() {
+        std::vector<named_layout> replaced = {};
+        if (mChanged.empty()) {
+            return replaced;
+        }
+        if (auto decoded = decode_layouts(mChanged)) {
+            replaced = std::exchange(mEntries, std::move(decoded).value());
+            mOriginal = std::move(mChanged);
+        }
+        mChanged.clear();
+        return replaced;
+    }
+
     core::status own_layouts::save(std::string_view name, layout_snapshot data) {
+        const auto replaced = take_changes();
         name = core::str::trim(name, " ");
         CONJURE_TRY(check_name(mEntries, name));
         auto next = mEntries;
@@ -220,6 +235,7 @@ namespace conjure::editor::ui {
     }
 
     core::status own_layouts::update(std::string_view id, layout_snapshot data) {
+        const auto replaced = take_changes();
         auto next = mEntries;
         const auto found = std::ranges::find(next, id, &named_layout::id);
         if (found == next.end()) {
@@ -230,6 +246,7 @@ namespace conjure::editor::ui {
     }
 
     core::status own_layouts::rename(std::string_view id, std::string_view name) {
+        const auto replaced = take_changes();
         name = core::str::trim(name, " ");
         CONJURE_TRY(check_name(mEntries, name, id));
         auto next = mEntries;
@@ -242,6 +259,7 @@ namespace conjure::editor::ui {
     }
 
     core::status own_layouts::remove(std::string_view id) {
+        const auto replaced = take_changes();
         auto next = mEntries;
         if (std::erase_if(next, [id](const named_layout &entry) { return entry.id == id; }) == 0) {
             return layout_error("This layout is no longer available.");
@@ -270,6 +288,11 @@ namespace conjure::editor::ui {
             return layout_error("Another editor is saving layouts. Try again.");
         }
         const auto disk = read_layouts(mDirectory);
+        if (disk && disk.value() != mOriginal && decode_layouts(disk.value())) {
+            // A second editor saved a layout. This attempt was made without knowing it, so it is refused once.
+            mChanged = disk.value();
+            return layout_error("Another editor changed the layouts. Try again.");
+        }
         if (!disk || disk.value() != mOriginal) {
             mError = "layouts.json changed or cannot be read. Reopen the editor before saving layouts.";
             return layout_error(mError);

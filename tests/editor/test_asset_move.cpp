@@ -298,6 +298,52 @@ TEST_SUITE("editor/asset_move") {
         }
     }
 
+    TEST_CASE("asset.move - recovery follows a project file that got its new name after the interruption") {
+        headless_editor editor = {};
+        const auto project = editor.project_directory();
+        const auto assets = project / "assets";
+        const auto session = project / ".conjure/undo/interrupted";
+        const auto original = session / "asset-move-0.original";
+        const auto file = project / "project.cnjr";
+        REQUIRE_FALSE(std::filesystem::exists(project / "project.json"));
+        const auto before = read_text_file(file);
+        const auto after = before + "\n";
+        const auto digest = [](std::string_view value) {
+            return std::format("{:016x}", core::hash::fnv1a64(value));
+        };
+        write_file_with_folders(original, before);
+        write_file_with_folders(file, after);
+        write_file_with_folders(assets / "Stone.png", "source");
+        bool several = false;
+        SUBCASE("the folder holds one project file") {}
+        SUBCASE("two could be the one, so neither changes") {
+            several = true;
+            write_file_with_folders(project / "other.cnjr", after);
+        }
+        // An older editor left the project file's name out.
+        const auto note = core::json::object({
+          {"assets", "assets"},
+          {"moves", core::json::array({
+            core::json::object({{"from", "Art/Stone.png"}, {"to", "Stone.png"}, {"dir", false}}),
+          })},
+          {"documents", core::json::array({core::json::object({
+            {"name", ""}, {"before", digest(before)}, {"after", digest(after)},
+          })})},
+        });
+        write_file_with_folders(session / "asset-move.json", note.to_string());
+        std::vector<std::string> warnings = {};
+        CONJURE_REQUIRE_OK(moving::recover({project, assets}, session, &warnings));
+        CHECK_FALSE(moving::pending(session));
+        CHECK(read_text_file(assets / "Art/Stone.png") == "source");
+        CHECK(moving::disputed(session) == several);
+        CHECK(warnings.empty() != several);
+        CHECK(read_text_file(file) == (several ? after : before));
+        if (several) {
+            CHECK(read_text_file(project / "other.cnjr") == after);
+            CHECK(read_text_file(original) == before);
+        }
+    }
+
     TEST_CASE("asset.move - save and Undo follow a case-only rename of the open scene without clearing edits") {
         headless_editor editor = {};
         const auto projectFile = editor.project_directory() / "project.cnjr";

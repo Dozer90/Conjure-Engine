@@ -127,9 +127,45 @@ namespace conjure::editor::resolving {
                 facts.emplace_back(std::format("missing {}", name));
                 return core::status::success();
             }
-            CONJURE_TRY_ASSIGN(const auto identity, moving::identity(file, false));
+            // An asset can be a link. It goes as one, and what it names stays.
+            CONJURE_TRY_ASSIGN(auto identity, moving::identity(file, false, true));
+            CONJURE_TRY_ASSIGN(const auto type, core::vfs::native_kind_of(file));
+            if (required && type == core::vfs::native_entry_kind::LINK) {
+                CONJURE_TRY_ASSIGN(const auto named, core::vfs::identify_native_file(file));
+                identity += std::format("-{:x}-{:x}", named.size, named.writeTime);
+            }
             facts.emplace_back(std::format("{} {}", identity, name));
             return core::status::success();
+        }
+
+        // The importer finds a font's glyph list by the font's own name, so the list moves along under the new one, as
+        // in asset.move. Nothing else can be chosen for it then.
+        [[nodiscard]] core::result<std::map<std::string, std::string>> glyph_lists_of_moves(
+          editor_context &context, plan &work
+        ) {
+            std::map<std::string, std::string> lists = {};
+            for (const auto &[key, answer] : work.choices) {
+                const auto &path = work.items.at(key).path;
+                if (answer.action != "move" || !work.retained.contains(path)) {
+                    continue;
+                }
+                CONJURE_TRY_ASSIGN(const auto list, moving::glyph_list_beside(work.moves.root.assets, path.substr(9)));
+                if (list.empty()) {
+                    continue;
+                }
+                if (!context.asset_database()->find_by_path("assets://" + list)) {
+                    return invalid_args(std::format(
+                      "Import or repair {} before moving {}.", list, core::vfs::path_utils::filename(path)
+                    ));
+                }
+                lists.emplace("assets://" + list, moving::glyph_list_of(answer.destination));
+            }
+            for (const auto &[path, to] : lists) {
+                if (work.removed.erase(path) != 0) {
+                    work.retained.insert(path);
+                }
+            }
+            return lists;
         }
 
     }   // namespace
@@ -171,6 +207,7 @@ namespace conjure::editor::resolving {
             }
         }
         surviving_files(work);
+        CONJURE_TRY_ASSIGN(const auto glyphLists, glyph_lists_of_moves(context, work));
         std::map<std::string, std::string> moved = {};
         std::set<std::string> kept = {};
         auto rows = core::json::document::array();
@@ -190,6 +227,12 @@ namespace conjure::editor::resolving {
                 if (!use.reason.empty()) {
                     why = use.reason;
                 }
+            }
+            const auto follows = glyphLists.find(entry.path);
+            if (follows != glyphLists.end() && work.retained.contains(entry.path)) {
+                moved.insert(*follows);
+                work.choices.erase(key);
+                continue;
             }
             if (users.empty()) {
                 work.choices.erase(key);

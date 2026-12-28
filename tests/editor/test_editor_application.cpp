@@ -5,6 +5,8 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/project_rename.h"
+
 #include "conjure/core/file_lock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
@@ -1742,6 +1744,27 @@ TEST_SUITE("editor/editor_application") {
         REQUIRE(application.context().project() != nullptr);
         CHECK(application.context().project()->description().name == "good");
         CHECK(application.startup_problem().empty());
+        application.shutdown();
+    }
+
+    TEST_CASE("regression - #471 an old project that cannot be renamed says why, not to open it in the editor") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
+        options.fallBackToStartScreen = true;
+        const auto file = directory.path() / "legacy" / "project.json";
+        editor_test::write_file_with_folders(file, R"({"name":"Older Game"})");
+        // A folder has the name the file would get.
+        REQUIRE(std::filesystem::create_directory(file.parent_path() / "Older Game.cnjr"));
+        options.projectPath = file;
+        const auto refused = project_rename::inspect(file);
+        REQUIRE_FALSE(refused.has_value());
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        logs.allow_errors();
+        CHECK(application.context().project() == nullptr);
+        CHECK(application.startup_problem().ends_with(refused.get_error().message()));
+        CHECK(std::filesystem::is_regular_file(file));
         application.shutdown();
     }
 

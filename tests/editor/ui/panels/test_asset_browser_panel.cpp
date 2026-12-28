@@ -2397,6 +2397,36 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets/first"));
     }
 
+    TEST_CASE("asset_browser_panel - every file of a large drop can be read in its question") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        constexpr usize FILES = 601;
+        write_text_files(outside, FILES);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const std::array<std::string, 2> drop = {
+          dropped_path(outside.path() / "first"),
+          dropped_path(outside.path() / "second"),
+        };
+        panel.import_files(editor.context(), drop);
+        REQUIRE(panel.has_pending_import());
+        frames(scope, panel, editor, 3);
+        REQUIRE(label_holds("file000.txt"));
+        CHECK_FALSE(label_holds("file600.txt"));
+        scope.set_mouse(CONJURE_REQUIRE_NOT_NULL(record().find("content")).bounds.centre(), false);
+        frames(scope, panel, editor, 2);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -static_cast<f32>(FILES));
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(label_holds("file000.txt"));
+        CHECK(label_holds("file600.txt"));
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(panel.has_pending_import());
+    }
+
     TEST_CASE("asset_browser_panel - Import in the question imports the drop it showed, under a progress dialog") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -3814,6 +3844,129 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         press("cancel");
         CHECK(record().find("resolution") == nullptr);
         CHECK(std::filesystem::exists(file));
+    }
+
+    TEST_CASE("asset_browser_panel - a choice in the reference table does not read the project again") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets/box";
+        const auto add_file = [&](std::string_view name) {
+            (void) editor_test::write_tiny_png(folder / name);
+            return std::string(editor.ok("asset.import", core::json::object({
+              {"source", std::format("box/{}", name)}
+            })).root()["uuid"].as_string());
+        };
+        const auto use = [&](std::string_view asset) {
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", editor.create_entity("Sprite")}, {"type", "sprite"},
+              {"value", core::json::object({{"texture", asset}})}
+            }));
+        };
+        const auto first = add_file("one.png");
+        use(first);
+        use(add_file("two.png"));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row("box");
+        REQUIRE(row.has_value());
+        click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+        frames(scope, panel, editor, 3);
+        const auto choices = [] {
+            std::vector<kit::record_item> found = {};
+            for (const auto &item : record().items()) {
+                if (record().key_of(item) == "resolution") {
+                    found.push_back(item);
+                }
+            }
+            return found;
+        };
+        const auto clear = [&](usize index) {
+            REQUIRE(choices().size() == 2);
+            ImGui::ActivateItemByID(choices()[index].id);
+            frames(scope, panel, editor, 3);
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("clear_file")).id);
+            frames(scope, panel, editor, 3);
+            REQUIRE(choices().size() == 2);
+            return std::string(record().text_of(choices()[index]));
+        };
+        const auto cleared = clear(0);
+        CHECK(cleared != "Choose...");
+        // A client uses a file once more. The next choice goes by what the first one read, and the deletion, which
+        // reads the project again, is refused.
+        use(first);
+        CHECK(clear(1) == cleared);
+        const auto steps = editor.context().undo().cursor();
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        frames(scope, panel, editor, 3);
+        CHECK(std::filesystem::exists(folder / "one.png"));
+        CHECK(std::filesystem::exists(folder / "two.png"));
+        CHECK(editor.context().undo().cursor() == steps);
+        CHECK(choices().size() == 2);
+    }
+
+    TEST_CASE("asset_browser_panel - the files in a folder's question lead to their place") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets/box/sub/image.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "box/sub/image.png"}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row("box");
+        REQUIRE(row.has_value());
+        click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+        frames(scope, panel, editor, 3);
+        std::optional<kit::rect> file = {};
+        for (const auto &item : record().items()) {
+            if (record().key_of(item) == "text" && record().text_of(item) == "image.png") {
+                file = item.bounds;
+            }
+        }
+        REQUIRE(file.has_value());
+        const math::vec2 at(file->min.x + 30.0f, file->centre().y);
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(at, down);
+            draw_frame(scope, panel, editor);
+        }
+        CHECK(uiKit.kit().take_link() == "assets/box/sub/image.png");
+    }
+
+    TEST_CASE("asset_browser_panel - the project file that uses a scene is not called missing") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"startup_scene", TEST_SCENE}})}
+        }));
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        const auto file = editor.context().project()->file_name();
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        // Without a check every file counts as there, and nothing could be called missing.
+        uiKit.kit().set_link_check([](std::string_view) { return false; });
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row("scenes");
+        REQUIRE(row.has_value());
+        click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+        frames(scope, panel, editor, 3);
+        std::optional<math::vec2> at = {};
+        for (const auto &item : record().items()) {
+            const auto text = record().text_of(item);
+            const auto place = text.find(file);
+            if (record().key_of(item) == "text" && place != std::string_view::npos) {
+                const auto before = uiKit.kit().metrics().measure(kit::type_role::BODY, text.substr(0, place));
+                at = math::vec2(item.bounds.min.x + before.x + 30.0f, item.bounds.centre().y);
+            }
+        }
+        REQUIRE(at.has_value());
+        scope.set_mouse(*at, false);
+        frames(scope, panel, editor, 60);
+        const auto labels = items_of(kit::widget_kind::LABEL);
+        CHECK(std::ranges::any_of(labels, [&](const auto &item) {
+            return record().text_of(item) == file;
+        }));
+        CHECK_FALSE(label_holds("Missing: "));
     }
 
     TEST_CASE("asset_browser_panel - keeping every used file leaves Delete disabled") {

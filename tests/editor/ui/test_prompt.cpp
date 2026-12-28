@@ -16,13 +16,15 @@
 #include <cstdlib>
 #include <format>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-// prompt.h: what works in a prompt whatever it looks like. Its boxes scroll to their end and keep their place, a text
-// breaks at its line breaks, the names of files lead to the right place, and Enter presses the button it should.
+// prompt.h: what works in a prompt whatever it looks like. Its boxes scroll to their end and keep their place, a list
+// that is kept is measured once, a text breaks at its line breaks, the names of files lead to the right place, and
+// Enter presses the button it should.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -102,6 +104,25 @@ namespace {
         }
         frames(frame, body);
     }
+
+    /// <summary>
+    /// Fixed metrics that count how often they are asked.
+    /// </summary>
+    class counting_metrics final : public kit::text_metrics {
+        private:
+            kit::fixed_text_metrics mMetrics{};
+            mutable usize mCount = 0;
+
+        public:
+            [[nodiscard]] math::vec2 measure(kit::type_role role, std::string_view text) const override {
+                ++mCount;
+                return mMetrics.measure(role, text);
+            }
+
+            [[nodiscard]] usize count() const noexcept {
+                return mCount;
+            }
+    };
 }
 
 TEST_SUITE("editor/ui/prompt") {
@@ -125,6 +146,65 @@ TEST_SUITE("editor/ui/prompt") {
         roll_wheel(frame, box.centre(), -40, body);
         CHECK(label_with(frame, "File 0") == nullptr);
         CHECK(CONJURE_REQUIRE_NOT_NULL(label_with(frame, "File 29")).bounds.max.y <= box.max.y);
+    }
+
+    TEST_CASE("prompt - a long list that is kept is measured once and shows its last line") {
+        constexpr usize COUNT = 3000;
+        const counting_metrics metrics;
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&metrics);
+        const auto list = std::make_shared<prompt>();
+        list->begin_content_box();
+        // Words, as a line that is only a name needs no measuring.
+        for (usize index = 0; index < COUNT; ++index) {
+            list->add_text_line(std::format("File {}", index));
+        }
+        list->end_content_box();
+        // The question itself is made again in every frame, as the panels do.
+        const std::function<void()> body = [&] {
+            prompt question("Import Files");
+            question.add_text_line("The following files will be imported:");
+            question.add_content(list);
+            question.draw_lines();
+        };
+        frames(frame, body, 2);
+        const usize before = metrics.count();
+        REQUIRE(before >= COUNT);
+        frames(frame, body);
+        CHECK(metrics.count() - before < COUNT / 10);
+        const kit::rect box = CONJURE_REQUIRE_NOT_NULL(frame.kit().record().find("content")).bounds;
+        REQUIRE(label_with(frame, "File 0") != nullptr);
+        frame.set_mouse(box.centre(), false);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -static_cast<f32>(COUNT));
+        frames(frame, body, 3);
+        CHECK(label_with(frame, "File 0") == nullptr);
+        const auto last = std::format("File {}", COUNT - 1);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(label_with(frame, last)).bounds.max.y <= box.max.y);
+    }
+
+    TEST_CASE("prompt - a list that is kept is laid out again when its texts get wider") {
+        const kit::fixed_text_metrics narrow(0.6f);
+        const kit::fixed_text_metrics wide(1.2f);
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&narrow);
+        const auto list = std::make_shared<prompt>();
+        list->begin_content_box();
+        list->add_text_line(std::string(120, 'x'));
+        list->end_content_box();
+        const auto height_of = [&] {
+            frames(frame, [&] {
+                prompt question("Files");
+                question.add_content(list);
+                question.draw_lines();
+            }, 2);
+            return CONJURE_REQUIRE_NOT_NULL(frame.kit().record().find("content")).bounds.height();
+        };
+        const f32 before = height_of();
+        frame.kit().set_metrics(&wide);
+        CHECK(height_of() > before);
+        frame.kit().set_metrics(&narrow);
+        CHECK(height_of() == before);
     }
 
     TEST_CASE("prompt - a line break in a text starts a row, and one at its end does not") {
@@ -265,6 +345,26 @@ TEST_SUITE("editor/ui/prompt") {
         frame.set_mouse(at, false);
         frames(frame, body);
         CHECK(frame.kit().take_link() == link);
+    }
+
+    TEST_CASE("prompt - a recovered scene that was never saved is not called a missing file") {
+        const kit::fixed_text_metrics metrics;
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&metrics);
+        // Without a check every file counts as there, and nothing could be called missing.
+        frame.kit().set_link_check([](std::string_view) { return false; });
+        const std::function<void()> body = [] {
+            prompts::recovery request = {};
+            request.files.push_back({"Harbour", "now"});
+            prompts::recovery_prompt(std::move(request)).draw_lines();
+        };
+        frames(frame, body);
+        const auto &line = CONJURE_REQUIRE_NOT_NULL(label_with(frame, "Harbour"));
+        frame.set_mouse(math::vec2(line.bounds.min.x + 30.0f, line.bounds.centre().y), false);
+        frames(frame, body, 60);
+        for (const auto &item : frame.kit().record().items()) {
+            CHECK_FALSE(frame.kit().record().text_of(item).starts_with("Missing"));
+        }
     }
 
     TEST_CASE("prompt - Enter presses the primary button, also beside a destructive one") {

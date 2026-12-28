@@ -1,11 +1,16 @@
 #pragma once
 
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/result.h"
 
 #include <filesystem>
+#include <memory>
+#include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 // Opening and creating projects from the UI (docs/design/04_editor.md 3.14, code sweep F105): the start screen and
 // the File menu check what the user typed before anything is sent, so a typo gets a sentence that says what to do
@@ -16,9 +21,9 @@
 namespace conjure::editor::ui::project_flow {
 
     /// <summary>
-    /// The project folder a typed path names, absolute and lexically normal. A path to the project.json file itself
-    /// names its folder. INVALID_ARGUMENT for an empty or relative path and for a file; NOT_FOUND for a path that
-    /// does not exist or a folder without project.json. The messages are sentences for the user.
+    /// The project file a typed path names: a .cnjr file, or the one in a folder. INVALID_ARGUMENT for an empty or
+    /// relative path and for another file; NOT_FOUND for a path that does not exist or a folder without a project file;
+    /// PROJECT_INVALID for a folder with several. The messages are sentences for the user.
     /// </summary>
     [[nodiscard]] core::result<std::filesystem::path> resolve_project_folder(std::string_view text);
 
@@ -58,4 +63,66 @@ namespace conjure::editor::ui::project_flow {
       std::string_view name,
       bool empty
     );
+
+    /// <summary>
+    /// What the disk says about one recent project.
+    /// </summary>
+    struct recent_file {
+        std::string path = "";      // the project file, UTF-8; empty while nothing is known and when none can be opened
+        bool missing = false;       // the folder holds no project anymore
+        bool ambiguous = false;     // it holds several project files, and somebody has to choose one
+
+        [[nodiscard]] bool operator==(const recent_file &) const = default;
+    };
+
+    /// <summary>
+    /// The files of the recent projects, for the start screen and File > Recent projects. A folder can lie on a drive
+    /// or a share that takes many seconds to answer, so jobs look into one after the other, and a list shows the
+    /// folder until the answer is there. Main thread only.
+    /// </summary>
+    class recent_files final {
+        private:
+            struct pass;
+
+            std::shared_ptr<pass> mPass = nullptr;          // shared with its jobs, until every answer is taken
+            std::vector<recent_project> mProjects = {};     // what mFiles is about, one for one
+            std::vector<recent_file> mFiles = {};
+            bool mChanged = false;                          // since the last update()
+
+        public:
+            recent_files();
+            ~recent_files();
+
+            recent_files(const recent_files &) = delete;
+            recent_files &operator=(const recent_files &) = delete;
+
+        public:
+            /// <summary>
+            /// Asks the disk about the context's recent projects. files() keeps what it knows of them until an update()
+            /// finds the answers. Nothing while an earlier question about the same ones is still open.
+            /// </summary>
+            void ask(editor_context &context);
+
+            /// <summary>
+            /// ask(), and waits a moment for the answers. What takes longer comes with a later update().
+            /// </summary>
+            void refresh(editor_context &context);
+
+            /// <summary>
+            /// For every frame that draws them: takes the answer that came, and asks about the next project. True when
+            /// files() changed since the last call.
+            /// </summary>
+            [[nodiscard]] bool update(editor_context &context);
+
+            /// <summary>
+            /// One for each recent project of the last ask() or refresh(), in their order.
+            /// </summary>
+            [[nodiscard]] std::span<const recent_file> files() const noexcept {
+                return mFiles;
+            }
+
+        private:
+            void take();
+            void ask_next(editor_context &context);
+    };
 }

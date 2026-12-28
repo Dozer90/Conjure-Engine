@@ -24,6 +24,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/image.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
@@ -98,6 +99,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <semaphore>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -4275,6 +4277,75 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().project()->description().name == "other");
     }
 
+    TEST_CASE("regression - File > Recent projects opens while a project's drive does not answer") {
+        // The menu looked into every folder itself, so a share that was away froze the editor for many seconds.
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        core::jobs::job_system &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs);
+        REQUIRE(jobs.worker_count() == 1);
+        testing::temp_directory other = {};
+        CONJURE_REQUIRE_OK(other.write_text("Grid.cnjr", R"({"schema_version": 1, "name": "Grid"})"));
+        editor.context().user_settings().recentProjects.push_back(recent_project{other.path(), "Other"});
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        jobs.wait_idle();
+
+        // The only worker is busy, which stands for a drive that takes its time.
+        class busy_worker final {
+            private:
+                core::jobs::job_system &mJobs;
+                std::binary_semaphore mEntered{0};
+                std::binary_semaphore mRelease{0};
+                bool mReleased = false;
+
+            public:
+                explicit busy_worker(core::jobs::job_system &owner) : mJobs(owner) {
+                    (void) mJobs.schedule([this] {
+                        mEntered.release();
+                        mRelease.acquire();
+                    });
+                    mEntered.acquire();
+                }
+
+                ~busy_worker() {
+                    release();
+                    mJobs.wait_idle();
+                }
+
+                busy_worker(const busy_worker &) = delete;
+                busy_worker &operator=(const busy_worker &) = delete;
+
+                void release() {
+                    if (!std::exchange(mReleased, true)) {
+                        mRelease.release();
+                    }
+                }
+        };
+        busy_worker worker(jobs);
+
+        ImGuiWindow *file = open_menu(editor, workspace, scope, "File");
+        ImGui::ActivateItemByID(file->GetID("Recent projects"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const ImGuiWindow *recent = ImGui::FindWindowByName("###Menu_01");
+        REQUIRE(recent != nullptr);
+        REQUIRE(recent->Active);
+        const u64 index = 0;
+        const ImGuiID entry = ImHashStr("project", 0, ImHashData(&index, sizeof(index), recent->ID));
+        const auto row_ends_with = [&](std::string_view end) {
+            const kit::record_item *item = kit::current()->record().find_id(entry);
+            return item != nullptr && kit::current()->record().text_of(*item).ends_with(end);
+        };
+        CHECK(row_ends_with(other.path().filename().generic_string()));
+        worker.release();
+        CHECK(editor_test::step_until([&] { draw_frame(editor, workspace, scope); }, [&] {
+            return row_ends_with("Grid.cnjr");
+        }));
+        close_menus(editor, workspace, scope);
+    }
+
     TEST_CASE("editor_workspace - a missing Recent project can leave the list or stay with Escape") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -4450,6 +4521,34 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::filesystem::is_directory(assets / "art"));
         CHECK_FALSE(std::filesystem::exists(assets / "vanishing"));
         CHECK(std::filesystem::is_empty(assets / "moved"));
+    }
+
+    TEST_CASE("editor_workspace - a name that is taken outside the editor is refused while its prompt is open") {
+        // The prompt asks the disk a few times a second, not in every frame, and once more for a press.
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Material...");
+        type_into_dialog(editor, workspace, scope, "new_material", "path", "Clay", false);
+        REQUIRE(workspace.dialog_problem().empty());
+        REQUIRE(dialog_button_enabled("new_material", "confirm"));
+        const auto taken = editor.project_directory() / "assets" / "Clay.cmat";
+        editor_test::write_file_with_folders(taken, "mine");
+        SUBCASE("soon") {
+            CHECK(editor_test::step_until([&] { draw_frame(editor, workspace, scope); }, [&] {
+                return !workspace.dialog_problem().empty();
+            }));
+        }
+        SUBCASE("at once by Enter") {
+            press_enter(editor, workspace, scope);
+        }
+        CHECK(workspace.dialog_problem() == "There is already a material with this name");
+        CHECK(popup_open(editor, workspace, scope, "new_material"));
+        CHECK_FALSE(dialog_button_enabled("new_material", "confirm"));
+        CHECK(editor_test::read_text_file(taken) == "mine");
     }
 
     TEST_CASE("editor_workspace - a material keeps the next word separate and trims the finished name") {

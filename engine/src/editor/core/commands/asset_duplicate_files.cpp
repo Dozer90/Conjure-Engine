@@ -45,23 +45,7 @@ namespace conjure::editor::duplicating {
             if (type != vfs::native_entry_kind::REGULAR_FILE) {
                 return changed(text(path));
             }
-            std::ifstream stream(core::native_path(path), std::ios::binary);
-            if (!stream) {
-                return changed(text(path));
-            }
-            u64 hash = core::hash::FNV1A64_OFFSET_BASIS;
-            u64 length = 0;
-            std::vector<char> buffer(65536);
-            while (stream) {
-                stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-                const usize count = static_cast<usize>(stream.gcount());
-                length += count;
-                hash = core::hash::fnv1a64(std::string_view(buffer.data(), count), hash);
-            }
-            if (!stream.eof() || stream.bad()) {
-                return changed(text(path));
-            }
-            contents.emplace(key, std::format("{}-{:016x}", length, hash));
+            CONJURE_TRY_ASSIGN(contents[key], file_contents(path));
             return core::status::success();
         }
 
@@ -302,10 +286,24 @@ namespace conjure::editor::duplicating {
         return total;
     }
 
-    core::result<void> inspect_contents(
-      inventory &contents, const std::filesystem::path &path, const std::string &key
-    ) {
-        return inspect(contents, path, key);
+    core::result<std::string> file_contents(const std::filesystem::path &path) {
+        std::ifstream stream(core::native_path(path), std::ios::binary);
+        if (!stream) {
+            return changed(text(path));
+        }
+        u64 hash = core::hash::FNV1A64_OFFSET_BASIS;
+        u64 length = 0;
+        std::vector<char> buffer(65536);
+        while (stream) {
+            stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            const usize count = static_cast<usize>(stream.gcount());
+            length += count;
+            hash = core::hash::fnv1a64(std::string_view(buffer.data(), count), hash);
+        }
+        if (!stream.eof() || stream.bad()) {
+            return changed(text(path));
+        }
+        return std::format("{}-{:016x}", length, hash);
     }
 
     void clean_stage(const std::filesystem::path &project, const std::filesystem::path &stage, bool unfinished) {
@@ -375,7 +373,9 @@ namespace conjure::editor::duplicating {
         if (undo) {
             for (const auto &item : saved.contents) {
                 if (is_read_only_file(inputs, item.first)) {
-                    return changed(item.first);
+                    return invalid_args(std::format(
+                      "'{}' is read-only. Make it writable before undoing Duplicate.", item.first
+                    ));
                 }
             }
         }

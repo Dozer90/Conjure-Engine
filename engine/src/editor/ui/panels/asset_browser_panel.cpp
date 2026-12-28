@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 
 #include "editor/core/commands/asset_move.h"
+#include "editor/core/commands/asset_resolution.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/undo_payload_store.h"
 #include "editor/ui/asset_picker.h"
@@ -16,6 +17,7 @@
 #include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/editor_command.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
@@ -331,11 +333,34 @@ namespace conjure::editor::ui {
 
     namespace {
 
+        /// <summary>
+        /// Whether what uses an asset is named by its file. A scene that was never saved has only its name.
+        /// </summary>
+        [[nodiscard]] bool is_file(editor_context &context, std::string_view user) {
+            return user.starts_with(ASSET_PATH_SCHEME) || user == context.project()->file_name();
+        }
+
         struct reference_choices {
+            /// <summary>
+            /// What the rows are drawn with, given again in every frame: the rows are kept longer.
+            /// </summary>
+            struct surroundings {
+                editor_context *editor = nullptr;
+                asset_picker *picker = nullptr;
+                std::string_view browser = {};
+            };
+
             core::json::document request = core::json::document::object();
-            core::json::document preview = core::json::document::object();
+            std::shared_ptr<const core::json::document> preview = std::make_shared<const core::json::document>(
+              core::json::document::object()
+            );
             std::string problem = "";
             support::folder_picker folders = {};
+            // Who uses the files. Finding out reads the whole project, and no choice changes it, so only the first one
+            // does. The deletion itself reads it again and refuses when it is not the same any more.
+            std::optional<resolving::inventory> uses = {};
+            std::shared_ptr<prompt> rows = {};      // the list, until the preview changes
+            surroundings now = {};
 
             [[nodiscard]] bool folder() const {
                 return request.root().contains("path");
@@ -345,18 +370,75 @@ namespace conjure::editor::ui {
                 return folder() ? "asset.delete_folder" : "asset.delete";
             }
 
+            void show(core::json::document next) {
+                preview = std::make_shared<const core::json::document>(std::move(next));
+                rows.reset();
+            }
+
+            /// <summary>
+            /// The command was refused: what is known of the files may be out of date.
+            /// </summary>
+            void refuse(std::string_view why) {
+                problem = why;
+                uses.reset();
+            }
+
+            [[nodiscard]] resolving::inventory read_uses(editor_context &context) const {
+                const auto &database = *context.asset_database();
+                const auto records = database.records();
+                std::vector<assets::asset_id> ids = {};
+                std::set<std::string> files = {};
+                if (folder()) {
+                    const auto path = request.root()["path"].as_string();
+                    const auto inside = std::string(path) + "/";
+                    const auto mounts = database.mounts();
+                    for (const auto &record : records) {
+                        const auto source = assets::make_asset_path("assets", record.relativePath);
+                        // A lost file can still be registered under the folder's own path: the command counts it too.
+                        if (mounts[record.mountIndex].name == "assets" &&
+                            (source == path || source.starts_with(inside))) {
+                            ids.push_back(record.id);
+                        }
+                    }
+                    for (const auto name : preview->root()["files"]) {
+                        files.insert(inside + std::string(name.as_string()));
+                    }
+                } else if (const auto id = core::uuid::parse(request.root()["asset"].as_string())) {
+                    ids.push_back(*id);
+                    for (const auto &record : records) {
+                        if (record.parentId == *id) {
+                            ids.push_back(record.id);
+                        }
+                    }
+                }
+                return resolving::inspect(context, ids, files);
+            }
+
+            /// <summary>
+            /// What the command's dry run with these answers says.
+            /// </summary>
             [[nodiscard]] bool refresh(editor_context &context, const core::json::document &answers) {
                 auto args = request;
                 args.set("resolutions", answers);
                 args.set("dryRun", true);
-                args.set("referenceRevision", preview.root()["referenceRevision"]);
-                const auto next = support::run_command(context, command(), args);
-                if (!next.has_value() || !next.value().root()["dryRun"].as_bool()) {
-                    problem = next.has_value() ? "Check the files again." : next.get_error().message();
+                args.set("referenceRevision", preview->root()["referenceRevision"]);
+                if (!uses) {
+                    uses = read_uses(context);
+                }
+                const auto sent = args.root();
+                command_invocation invocation = {.context = context, .args = sent};
+                command_outcome outcome = {};
+                outcome.result = *preview;      // the rest of it is about the files alone
+                const auto next = resolving::preview(
+                  invocation, outcome, *uses, sent["path"].as_string(), preview->root()["listingExpected"].as_string()
+                );
+                if (!next.has_value()) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "ui: {} failed: {}", command(), next.get_error().message());
+                    refuse(next.get_error().message());
                     return false;
                 }
                 problem.clear();
-                preview = next.value();
+                show(std::move(outcome.result));
                 request = std::move(args);
                 return true;
             }
@@ -365,7 +447,7 @@ namespace conjure::editor::ui {
               editor_context &context, const core::json::value &row, std::string_view action, std::string_view to = {}
             ) {
                 auto answers = core::json::document::array();
-                for (const auto item : preview.root()["referenceRows"]) {
+                for (const auto item : preview->root()["referenceRows"]) {
                     const bool sameFile = item["path"].as_string() == row["path"].as_string();
                     const auto prior = item["action"].as_string();
                     if (item["asset"].as_string() == row["asset"].as_string() ||
@@ -383,18 +465,18 @@ namespace conjure::editor::ui {
             }
 
             [[nodiscard]] bool ready() const {
-                return problem.empty() && preview.root()["ready"].as_bool();
+                return problem.empty() && preview->root()["ready"].as_bool();
             }
 
             [[nodiscard]] core::json::document confirmed() const {
                 auto args = request;
                 args.set("dryRun", false);
-                args.set("expected", preview.root()["expected"]);
+                args.set("expected", preview->root()["expected"]);
                 return args;
             }
 
             [[nodiscard]] std::string caption() const {
-                const auto root = preview.root();
+                const auto root = preview->root();
                 const auto deleted = root["deleteCount"].as_u64();
                 const auto moved = root["moveCount"].as_u64();
                 if (!folder() || !root["ready"].as_bool()) {
@@ -427,13 +509,8 @@ namespace conjure::editor::ui {
                 return "Choose...";
             }
 
-            void action_cell(
-              editor_context &context,
-              asset_picker &picker,
-              const core::json::value &row,
-              const kit::rect &area,
-              std::string_view browser
-            ) {
+            void action_cell(const core::json::value &row, const kit::rect &area) {
+                auto &context = *now.editor;
                 const kit::id_scope key(row["asset"].as_string());
                 if (!folder() && !row["reason"].as_string().empty()) {
                     kit::label({.text = "Don't Delete"}, area);
@@ -476,10 +553,10 @@ namespace conjure::editor::ui {
                     }
                 }
                 const auto exclude = folder() ? request.root()["path"].as_string() : row["path"].as_string();
-                if (folder() && folders.destination(context, area, browser, exclude.substr(9), move)) {
+                if (folder() && folders.destination(context, area, now.browser, exclude.substr(9), move)) {
                     (void) choose(context, row, "move", "assets://" + folders.folder());
                 }
-                if (const auto id = picker.replacement(row["type"].as_string(), exclude, area, replace)) {
+                if (const auto id = now.picker->replacement(row["type"].as_string(), exclude, area, replace)) {
                     (void) choose(context, row, "replace", *id);
                 }
             }
@@ -491,10 +568,20 @@ namespace conjure::editor::ui {
             void add_rows(
               prompt &question, editor_context &context, asset_picker &picker, std::string_view browser
             ) {
-                question.begin_content_box({.visibleRows = 14});
+                now = {&context, &picker, browser};
+                if (!rows) {
+                    rows = make_rows(context);
+                }
+                question.add_content(rows);
+                question.add_problem(problem);
+            }
+
+            [[nodiscard]] std::shared_ptr<prompt> make_rows(editor_context &context) {
+                auto list = std::make_shared<prompt>();
+                list->begin_content_box({.visibleRows = 14});
                 std::set<std::string> warnings = {};
                 // A choice replaces the preview while its row is still drawn.
-                const auto shown = std::make_shared<const core::json::document>(preview);
+                const auto shown = preview;
                 const auto name_of = [](const core::json::value &row) {
                     const auto part = row["part"].as_string();
                     const auto path = part.empty() ? row["path"].as_string() : part;
@@ -504,7 +591,6 @@ namespace conjure::editor::ui {
                 for (const auto item : shown->root()["referenceRows"]) {
                     ++counts[name_of(item)];
                 }
-                usize index = 0;
                 for (const auto item : shown->root()["referenceRows"]) {
                     const auto path = item["path"].as_string();
                     const auto part = item["part"].as_string();
@@ -512,11 +598,9 @@ namespace conjure::editor::ui {
                     const prompt_icon icon = {look_of_asset(item["type"].as_string()).icon};
                     // A part of a file, such as a mesh of a model, has no place of its own.
                     part.empty() ? name.append_asset_ref(path, icon) : name.append_name(part, icon);
-                    const auto choice = [this, shown, index, &context, &picker, browser](const kit::rect &area) {
-                        action_cell(context, picker, shown->root()["referenceRows"][index], area, browser);
-                    };
-                    question.add_cell(std::move(name), choice);
-                    ++index;
+                    list->add_cell(std::move(name), [this, shown, item](const kit::rect &area) {
+                        action_cell(item, area);
+                    });
                     const auto users = item["users"];
                     string_builder used = {};
                     // Files of one name are told apart by their folders.
@@ -528,30 +612,124 @@ namespace conjure::editor::ui {
                     const usize named = std::min<usize>(users.size(), 2);
                     for (usize i = 0; i < named; ++i) {
                         used.append_note(i == 0 ? "" : users.size() > named ? ", " : " and ");
-                        used.append_asset_ref(users[i].as_string());
+                        const auto user = users[i].as_string();
+                        if (is_file(context, user)) {
+                            used.append_file_ref(user);
+                        } else {
+                            used.append_name(user, icons::SCENE);
+                        }
                     }
                     if (users.size() > named) {
                         used.append_note(std::format(", and {} more", users.size() - named));
                     }
-                    question.add_text_line(std::move(used));
+                    list->add_text_line(std::move(used));
                     if (const auto why = item["reason"].as_string(); !why.empty()) {
                         warnings.insert(std::format("{}: {}", path.substr(path.find_last_of('/') + 1), why));
                     }
                 }
-                question.end_content_box();
+                list->end_content_box();
                 for (const auto &warning : warnings) {
-                    question.add_problem(warning);
+                    list->add_problem(warning);
                 }
-                question.add_problem(problem);
+                return list;
             }
         };
+
+        /// <summary>
+        /// Every file that uses a missing one.
+        /// </summary>
+        [[nodiscard]] std::shared_ptr<prompt> user_lines(editor_context &context, const core::json::value &users) {
+            if (users.size() == 0) {
+                return {};
+            }
+            auto list = std::make_shared<prompt>();
+            list->begin_content_box();
+            list->add_subtitle("Used By");
+            std::vector<std::string> files = {};
+            for (const auto item : users) {
+                const auto user = item.as_string();
+                if (is_file(context, user)) {
+                    files.emplace_back(user);
+                } else {
+                    string_builder line = {};
+                    list->add_text_line(std::move(line.append_name(user, icons::SCENE)));
+                }
+            }
+            list->add_asset_lines(files, files.size());
+            list->end_content_box();
+            return list;
+        }
+
+        /// <summary>
+        /// What a drop's question lists: what comes in and where to, and every name that is left out with the reason.
+        /// </summary>
+        [[nodiscard]] std::shared_ptr<prompt> drop_lines(const drop_plan &plan, const drop_question &limits) {
+            auto list = std::make_shared<prompt>();
+            const usize count = plan.files.size();
+            if (limits.canImport && count == 0) {
+                // Nothing but empty folders is left of the drop.
+                list->add_text_line(plan.newFolders.size() == 1 ? "The following folder will be created:" :
+                  "The following folders will be created:");
+                list->begin_content_box();
+                list->add_name_lines(plan.newFolders, plan.newFolders.size());
+                list->end_content_box();
+            } else if (limits.canImport) {
+                const auto size = core::str::format_short_bytes(plan.bytes);
+                const usize inPlace = count - std::min<usize>(count, plan.copied);
+                string_builder line(count == 1 ? "The following file" : "The following files");
+                line.append_note(std::format(" ({})", size));
+                if (inPlace == count) {
+                    line.append(" will be imported where they are:");
+                } else {
+                    line.append(" will be copied to ");
+                    line.append_asset_ref(plan.folder.empty() ? "assets" : plan.folder, icons::FOLDER).append(":");
+                }
+                list->add_text_line(std::move(line));
+                list->begin_content_box();
+                list->add_name_lines(plan.reviewNames, plan.reviewNames.size());
+                list->end_content_box();
+                if (inPlace != 0 && inPlace != count) {
+                    list->add_text_line(std::format("{} of them stay where they are.", inPlace));
+                }
+            } else {
+                for (const auto &line : limits.lines) {
+                    list->add_problem(line);
+                }
+            }
+            if (plan.takenNames.empty() && plan.unavailable.empty() && plan.unreadable.empty() &&
+                plan.unnamable.empty() && plan.folderLinks.empty() && plan.blockedFiles.empty() &&
+                plan.blockedFolders.empty()) {
+                return list;
+            }
+            const auto show = [&](const auto &names, std::string_view why) {
+                for (const auto &name : names) {
+                    string_builder line = {};
+                    line.append_name(name.substr(name.find_last_of("/\\") + 1), icons::of_asset(name));
+                    if (!why.empty()) {
+                        line.append_note(std::format("   {}", why));
+                    }
+                    list->add_text_line(std::move(line));
+                }
+            };
+            list->begin_content_box();
+            list->add_subtitle("Will Not Be Imported");
+            show(plan.takenNames, "This name is already taken");
+            show(plan.unavailable, "Not a file or folder");
+            show(plan.unreadable, {});
+            show(plan.unnamable, "A path cannot contain '#'");
+            show(plan.folderLinks, "Link to a folder");
+            show(plan.blockedFiles, "The destination contains '#'");
+            show(plan.blockedFolders, "The destination contains '#'");
+            list->end_content_box();
+            return list;
+        }
 
     }   // namespace
 
     struct asset_browser_panel::missing_delete {
         std::string uuid = "";
         std::string path = "";
-        std::vector<std::string> users = {};
+        std::shared_ptr<prompt> users = {};     // the list of them
         bool taken = false;
         bool closesScene = false;
         reference_choices choices = {};
@@ -562,6 +740,7 @@ namespace conjure::editor::ui {
         std::string file = "";      // A single used file shares the resolution table, without folder actions.
         bool closesScene = false;
         std::vector<std::string> files = {};
+        std::shared_ptr<prompt> list = {};      // all of them, put together once
         const assets::asset_database *database = nullptr;
         std::filesystem::path assets = {};
         bool requested = true;
@@ -1171,18 +1350,16 @@ namespace conjure::editor::ui {
             question.file = path;
             question.closesScene = closesScene;
             question.choices.request = std::move(check);
-            question.choices.preview = std::move(answer.value());
+            question.choices.show(std::move(answer.value()));
             return true;
         }
         mPendingMissing = std::make_unique<missing_delete>();
         mPendingMissing->uuid = uuid;
         mPendingMissing->path = path;
         mPendingMissing->closesScene = closesScene;
-        for (const auto user : rows[0]["users"]) {
-            mPendingMissing->users.emplace_back(user.as_string());
-        }
+        mPendingMissing->users = user_lines(context, rows[0]["users"]);
         mPendingMissing->choices.request = std::move(check);
-        mPendingMissing->choices.preview = std::move(answer.value());
+        mPendingMissing->choices.show(std::move(answer.value()));
         mAskMissingRequested = true;
         (void) missing_delete_applies(context);
         note_question_checked(context);
@@ -1235,7 +1412,8 @@ namespace conjure::editor::ui {
             return;
         }
         auto &choices = state->choices;
-        const auto row = choices.preview.root()["referenceRows"][0];
+        const auto preview = choices.preview;   // until the choice has replaced it
+        const auto row = preview->root()["referenceRows"][0];
         if (row["reason"].as_string().empty() && choices.choose(context, row, "clear") && choices.ready()) {
             support::fire_command(context, "asset.delete", choices.confirmed());
         }
@@ -1322,6 +1500,7 @@ namespace conjure::editor::ui {
                 plan.reviewNames.push_back(file.assetPath);
             }
             mPendingPlan = std::make_unique<drop_plan>(std::move(plan));
+            mImportList.reset();
             mImportQuestionRequested = true;
             return;
         }
@@ -1369,6 +1548,7 @@ namespace conjure::editor::ui {
 
     void asset_browser_panel::cancel_pending_import() noexcept {
         mPendingPlan.reset();
+        mImportList.reset();
         mImportQuestionRequested = false;
     }
 
@@ -2544,11 +2724,12 @@ namespace conjure::editor::ui {
         mPendingFolder->database = context.asset_database();
         mPendingFolder->assets = context.project()->assets_directory();
         for (const auto name : answer.value().root()["files"]) {
-            mPendingFolder->files.emplace_back(name.as_string());
+            // The command names them from the folder on.
+            mPendingFolder->files.push_back(std::format("{}/{}", path, name.as_string()));
         }
-        mPendingFolder->choices.preview = std::move(answer.value());
+        mPendingFolder->choices.show(std::move(answer.value()));
         mPendingFolder->choices.request = std::move(args);
-        const auto preview = mPendingFolder->choices.preview.root();
+        const auto preview = mPendingFolder->choices.preview->root();
         if (preview["fileCountWithMeta"].as_u64() == 0 && preview["links"].as_u64() == 0 &&
             preview["usedCount"].as_u64() == 0 && preview["referenceRows"].size() == 0 &&
             !preview["permanent"].as_bool()) {
@@ -2559,7 +2740,7 @@ namespace conjure::editor::ui {
     void asset_browser_panel::confirm_folder_delete(editor_context &context) {
         auto question = std::move(mPendingFolder);
         auto &choices = question->choices;
-        const auto preview = choices.preview.root();
+        const auto preview = choices.preview->root();
         const bool resolve = preview["referenceRows"].size() != 0;
         const std::string path(preview["path"].as_string());
         protocol_request request = {};
@@ -2580,7 +2761,7 @@ namespace conjure::editor::ui {
         if (!result.has_value()) {
             // Not when the window asks about the missing undo: that question sends the same request again.
             if (resolve && !context.unrecorded_prompt().has_value()) {
-                choices.problem = result.get_error().message();
+                choices.refuse(result.get_error().message());
                 mPendingFolder = std::move(question);
             }
             return;
@@ -2618,8 +2799,8 @@ namespace conjure::editor::ui {
             return;
         }
         auto &choices = mPendingFolder->choices;
-        const auto snapshot = choices.preview;
-        const auto preview = snapshot.root();
+        const auto snapshot = choices.preview;  // a choice replaces it while the question is drawn
+        const auto preview = snapshot->root();
         const auto single = !mPendingFolder->file.empty();
         const auto path = single ? std::string_view(mPendingFolder->file) : preview["path"].as_string();
         if (single && mPendingFolder->closesScene && !is_open_scene(context,
@@ -2655,14 +2836,20 @@ namespace conjure::editor::ui {
               "The open scene closes. Its unsaved changes are lost, even if you undo." : "The open scene closes.");
         }
         if (!single) {
-            if (used != 0) {
-                question.begin_content_box({.visibleRows = 4});
-                question.add_subtitle("All Files in the Folder");
-            } else {
-                question.begin_content_box();
+            auto &list = mPendingFolder->list;
+            if (!list) {
+                const auto &files = mPendingFolder->files;
+                list = std::make_shared<prompt>();
+                if (used != 0) {
+                    list->begin_content_box({.visibleRows = 4});
+                    list->add_subtitle("All Files in the Folder");
+                } else {
+                    list->begin_content_box();
+                }
+                list->add_asset_lines(files, files.size());
+                list->end_content_box();
             }
-            question.add_asset_lines(mPendingFolder->files);
-            question.end_content_box();
+            question.add_content(list);
         }
         if (preview["missingInUse"].as_bool()) {
             question.add_text_line("Some files in use are already missing.");
@@ -2793,7 +2980,8 @@ namespace conjure::editor::ui {
         const auto &path = state.path;
         const bool editing = context.play().is_editing();
         auto &choices = state.choices;
-        const auto row = choices.preview.root()["referenceRows"][0];
+        const auto preview = choices.preview;   // until a choice has replaced it
+        const auto row = preview->root()["referenceRows"][0];
         const auto why = row["reason"].as_string();
         const bool canRemove = editing && why.empty() && !state.taken;
         const bool canReplace = canRemove && row["canReplace"].as_bool();
@@ -2859,65 +3047,11 @@ namespace conjure::editor::ui {
             return;
         }
         const drop_question limits = question_for(*mPendingPlan, IMPORT_COUNT_CAP);
-        const drop_plan &plan = *mPendingPlan;
-        const usize skippedFiles = plan.takenNames.size() + plan.unavailable.size() + plan.blockedFiles.size() +
-          plan.unnamable.size() - plan.unnamableFolders;
-        const usize skippedFolders = plan.unreadable.size() + plan.folderLinks.size() + plan.unnamableFolders +
-          plan.blockedFolders.size();
-        const usize count = plan.files.size();
         prompt question("Import Files", limits.canImport ? icons::NONE : icons::FAILED);
-        if (limits.canImport && count == 0) {
-            // Nothing but empty folders is left of the drop.
-            question.add_text_line(plan.newFolders.size() == 1 ? "The following folder will be created:" :
-              "The following folders will be created:");
-            question.begin_content_box();
-            question.add_name_lines(plan.newFolders);
-            question.end_content_box();
-        } else if (limits.canImport) {
-            const auto size = core::str::format_short_bytes(plan.bytes);
-            const usize inPlace = count - std::min<usize>(count, plan.copied);
-            string_builder line(count == 1 ? "The following file" : "The following files");
-            line.append_note(std::format(" ({})", size));
-            if (inPlace == count) {
-                line.append(" will be imported where they are:");
-            } else {
-                line.append(" will be copied to ");
-                line.append_asset_ref(plan.folder.empty() ? "assets" : plan.folder, icons::FOLDER).append(":");
-            }
-            question.add_text_line(std::move(line));
-            question.begin_content_box();
-            question.add_name_lines(plan.reviewNames);
-            question.end_content_box();
-            if (inPlace != 0 && inPlace != count) {
-                question.add_text_line(std::format("{} of them stay where they are.", inPlace));
-            }
-        } else {
-            for (const auto &line : limits.lines) {
-                question.add_problem(line);
-            }
+        if (!mImportList) {
+            mImportList = drop_lines(*mPendingPlan, limits);
         }
-        if (skippedFiles != 0 || skippedFolders != 0) {
-            const auto show = [&](const auto &names, std::string_view why) {
-                for (const auto &name : names) {
-                    string_builder line = {};
-                    line.append_name(name.substr(name.find_last_of("/\\") + 1), icons::of_asset(name));
-                    if (!why.empty()) {
-                        line.append_note(std::format("   {}", why));
-                    }
-                    question.add_text_line(std::move(line));
-                }
-            };
-            question.begin_content_box();
-            question.add_subtitle("Will Not Be Imported");
-            show(plan.takenNames, "This name is already taken");
-            show(plan.unavailable, "Not a file or folder");
-            show(plan.unreadable, {});
-            show(plan.unnamable, "A path cannot contain '#'");
-            show(plan.folderLinks, "Link to a folder");
-            show(plan.blockedFiles, "The destination contains '#'");
-            show(plan.blockedFolders, "The destination contains '#'");
-            question.end_content_box();
-        }
+        question.add_content(mImportList);
         // Past the cap, or without the room on disk, there is nothing to answer but Close.
         bool accepted = false;
         if (limits.canImport) {

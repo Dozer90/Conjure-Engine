@@ -58,6 +58,7 @@ namespace conjure::editor::ui {
         private:
             std::filesystem::path mDirectory = {};
             std::string mOriginal = "";
+            std::string mChanged = "";      // the file as another editor left it, for the next attempt
             std::string mError = "No user configuration folder is available.";
             std::vector<named_layout> mEntries = {};
 
@@ -78,6 +79,9 @@ namespace conjure::editor::ui {
             [[nodiscard]] core::status remove(std::string_view id);
 
         private:
+            // After an attempt that another editor's change refused: the next one starts from that change. Returns the
+            // entries it replaced. The caller keeps them while it works, because its id or name may point into them.
+            [[nodiscard]] std::vector<named_layout> take_changes();
             [[nodiscard]] core::status commit(std::vector<named_layout> next);
     };
 

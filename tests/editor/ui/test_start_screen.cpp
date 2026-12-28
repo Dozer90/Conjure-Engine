@@ -11,6 +11,7 @@
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_context.h"
@@ -32,6 +33,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <semaphore>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -567,6 +569,41 @@ TEST_SUITE("editor/ui/start_screen") {
         CONJURE_REQUIRE_OK(screen.open_recent(editor.context(), 0));
         editor.pump();
         CHECK(CONJURE_REQUIRE_NOT_NULL(editor.context().project()).description().name == "Linked");
+    }
+
+    TEST_CASE("start_screen - only one recent project's folder is looked into at a time") {
+        // The engine waits for its jobs when a project opens or the editor quits, so with every folder on a drive that
+        // is away a person would wait for each of them in turn.
+        testing::temp_directory folders = {};
+        CONJURE_REQUIRE_OK(folders.write_text("first/First.cnjr", R"({"name":"First"})"));
+        CONJURE_REQUIRE_OK(folders.write_text("second/Second.cnjr", R"({"name":"Second"})"));
+        editor_test::headless_editor_options options = without_project(settings_listing({
+          {folders.file("first").generic_string(), "First"},
+          {folders.file("second").generic_string(), "Second"},
+        }));
+        options.engineArguments = {"--jobs", "1"};
+        editor_test::headless_editor editor(options);
+        core::jobs::job_system &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs);
+        jobs.wait_idle();
+        std::binary_semaphore entered{0};
+        std::binary_semaphore release{0};
+        (void) jobs.schedule([&] {
+            entered.release();
+            release.acquire();
+        });
+        entered.acquire();
+        start_screen screen = {};
+        screen.refresh(editor.context());
+        release.release();
+        jobs.wait_idle();
+        REQUIRE(screen.entries().size() == 2);
+        CHECK(screen.entries()[0].fileText.empty());
+        screen.follow_recent(editor.context(), false);
+        CHECK(screen.entries()[0].fileText.ends_with("/First.cnjr"));
+        CHECK(screen.entries()[1].fileText.empty());
+        jobs.wait_idle();
+        screen.follow_recent(editor.context(), false);
+        CHECK(screen.entries()[1].fileText.ends_with("/Second.cnjr"));
     }
 
     TEST_CASE("start_screen - a column of kit widgets centred in the work area: Open, New, then the recent projects") {

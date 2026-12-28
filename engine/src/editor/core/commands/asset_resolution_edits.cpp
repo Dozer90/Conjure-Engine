@@ -32,10 +32,7 @@ namespace conjure::editor::resolving {
         }
 
         // Each address was read from a specific supported field, never a search through arbitrary strings.
-        [[nodiscard]] core::result<void> patch(
-          std::string &source, const site &use, const choice &answer, bool file
-        ) {
-            CONJURE_TRY_ASSIGN(auto next, core::json::document::parse(without_mark(source)));
+        [[nodiscard]] core::result<void> patch(core::json::document &next, const site &use, const choice &answer) {
             const auto old = next.root().at_pointer(use.pointer);
             if (!old.is_string() || !use.reason.empty()) {
                 return conflict(use.owner);
@@ -55,12 +52,6 @@ namespace conjure::editor::resolving {
                 }
             } else if (!next.set_pointer(use.pointer, clear ? "" : answer.to)) {
                 return conflict(use.owner);
-            }
-            if (file) {
-                CONJURE_TRY_ASSIGN(auto result, moving::splice_document(source, next, use.owner));
-                source = std::move(result);
-            } else {
-                source = next.to_string();
             }
             return core::status::success();
         }
@@ -171,6 +162,47 @@ namespace conjure::editor::resolving {
             return index;
         }
 
+        // The places in one file, each with what to do there.
+        using file_uses = std::vector<std::pair<const site *, const choice *>>;
+
+        // A scene can name the same file at thousands of places. It is parsed and written once for all of them.
+        [[nodiscard]] core::result<void> patch_file(moving::replacement &file, const file_uses &uses) {
+            CONJURE_TRY_ASSIGN(auto next, core::json::document::parse(without_mark(file.after)));
+            const auto stamp = core::hash::fnv1a64(file.before);
+            std::set<usize> instances = {};
+            bool changes = false;
+            bool clears = false;
+            bool clearsRoot = false;
+            for (const auto &[use, answer] : uses) {
+                if (stamp != use->stamp) {
+                    return conflict(use->owner);
+                }
+                if (use->kind == storage::INSTANCE) {
+                    CONJURE_TRY_ASSIGN(const auto index, entity_index(*use));
+                    instances.insert(index);
+                    continue;
+                }
+                CONJURE_TRY(patch(next, *use, *answer));
+                changes = true;
+                if (answer->action == "clear") {
+                    clears = true;
+                    clearsRoot = clearsRoot || use->pointer.starts_with("/assets/always_include/");
+                }
+            }
+            if (changes) {
+                const auto &owner = uses.front().first->owner;
+                CONJURE_TRY_ASSIGN(auto result, moving::splice_document(file.after, next, owner));
+                file.after = std::move(result);
+            }
+            if (clearsRoot && file.name.empty()) {
+                CONJURE_TRY(compact_roots(file));
+            }
+            if (clears && core::str::iends_with(file.name, ".uiregistry.json")) {
+                CONJURE_TRY(compact_registry(file));
+            }
+            return instances.empty() ? core::status::success() : unpack(file, instances);
+        }
+
         // The component's saved form, or empty when the entity has none.
         [[nodiscard]] core::result<std::string> current(editor_context &context, const component_change &change) {
             const auto &scene = context.scene();
@@ -251,9 +283,7 @@ namespace conjure::editor::resolving {
     core::result<void> collect_edits(editor_context &context, plan &work, history &saved) {
         saved.dirty = context.scene_dirty();
         saved.scene = context.scene_path();
-        bool clearsRoot = false;
-        std::set<std::string> registries = {};
-        std::map<std::string, std::set<usize>> instances = {};
+        std::map<std::string, file_uses> files = {};
         saved.documents = std::move(work.moves.documents);
         std::erase_if(saved.documents, [&](const auto &entry) {
             return work.removed.contains("assets://" + entry.name);
@@ -285,44 +315,23 @@ namespace conjure::editor::resolving {
                         change.after = change.before;
                         part = std::prev(saved.live.end());
                     }
-                    CONJURE_TRY(patch(part->after, use, answer, false));
+                    CONJURE_TRY_ASSIGN(auto next, core::json::document::parse(part->after));
+                    CONJURE_TRY(patch(next, use, answer));
+                    part->after = next.to_string();
                 } else {
                     const auto name = use.owner == saved.root.projectFile ? std::string{} : use.owner.substr(9);
-                    auto file = std::ranges::find(saved.documents, name, &moving::replacement::name);
-                    if (file == saved.documents.end()) {
-                        CONJURE_TRY_ASSIGN(auto source, moving::read_document(saved.root, name));
-                        saved.documents.push_back({name, source, source});
-                        file = std::prev(saved.documents.end());
-                    }
-                    if (core::hash::fnv1a64(file->before) != use.stamp) {
-                        return conflict(use.owner);
-                    }
-                    if (use.kind == storage::INSTANCE) {
-                        CONJURE_TRY_ASSIGN(const auto index, entity_index(use));
-                        instances[name].insert(index);
-                        continue;
-                    }
-                    CONJURE_TRY(patch(file->after, use, answer, true));
-                    if (answer.action == "clear" && core::str::iends_with(name, ".uiregistry.json")) {
-                        registries.insert(name);
-                    }
-                    if (name.empty() && use.pointer.starts_with("/assets/always_include/") &&
-                        answer.action == "clear") {
-                        clearsRoot = true;
-                    }
+                    files[name].emplace_back(&use, &answer);
                 }
             }
         }
-        for (auto &file : saved.documents) {
-            if (clearsRoot && file.name.empty()) {
-                CONJURE_TRY(compact_roots(file));
+        for (const auto &[name, uses] : files) {
+            auto file = std::ranges::find(saved.documents, name, &moving::replacement::name);
+            if (file == saved.documents.end()) {
+                CONJURE_TRY_ASSIGN(auto source, moving::read_document(saved.root, name));
+                saved.documents.push_back({name, source, source});
+                file = std::prev(saved.documents.end());
             }
-            if (registries.contains(file.name)) {
-                CONJURE_TRY(compact_registry(file));
-            }
-            if (const auto found = instances.find(file.name); found != instances.end()) {
-                CONJURE_TRY(unpack(file, found->second));
-            }
+            CONJURE_TRY(patch_file(*file, uses));
         }
         return core::status::success();
     }

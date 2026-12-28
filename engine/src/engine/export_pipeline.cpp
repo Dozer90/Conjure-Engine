@@ -1516,29 +1516,31 @@ namespace {
     /// scripting.enabled false, --no-scripting, or a headless run without --scripting). With scripting on, including a
     /// run with --scripting of a project that turns it off, a missing assembly stops the start with
     /// SCRIPT_ASSEMBLY_LOAD_FAILED while scripting.required is true (its default), and only warns and runs without
-    /// scripts while it is false.
+    /// scripts while it is false. The setting to correct is in 'projectFile', the project's own file: the next export
+    /// replaces the exported one.
     /// </summary>
-    [[nodiscard]] std::string_view missing_game_assembly_outcome(const scripting_settings &scripting) {
+    [[nodiscard]] std::string missing_game_assembly_outcome(
+      const scripting_settings &scripting,
+      std::string_view projectFile
+    ) {
         if (!scripting.enabled) {
-            if (scripting.required) {
-                return "the project turns scripting off (scripting.enabled is false), so the exported game starts "
-                       "without its scripts, and a run with --scripting stops at start-up with "
-                       "SCRIPT_ASSEMBLY_LOAD_FAILED while scripting.required is true (its default); before scripting "
-                       "is turned on, scripting.assembly in project.json must name the assembly the game's scripts "
-                       "project builds";
-            }
-            return "the project turns scripting off (scripting.enabled is false), so the exported game starts without "
-                   "its scripts, and as scripting.required is false a run with --scripting starts without them too; "
-                   "before scripting is turned on, scripting.assembly in project.json must name the assembly the "
-                   "game's scripts project builds";
+            return std::format(
+              "the project turns scripting off (scripting.enabled is false), so the exported game starts without its "
+              "scripts, and {}; before scripting is turned on, scripting.assembly in {} must name the assembly the "
+              "game's scripts project builds",
+              scripting.required ? "a run with --scripting stops at start-up with SCRIPT_ASSEMBLY_LOAD_FAILED while "
+                                   "scripting.required is true (its default)"
+                                 : "as scripting.required is false a run with --scripting starts without them too",
+              projectFile
+            );
         }
-        if (scripting.required) {
-            return "while scripting.required is true (its default), every run of the exported game with scripting on "
-                   "stops at start-up with SCRIPT_ASSEMBLY_LOAD_FAILED until scripting.assembly in project.json names "
-                   "the assembly the game's scripts project builds";
-        }
-        return "as scripting.required is false, the exported game starts without its scripts until scripting.assembly "
-               "in project.json names the assembly the game's scripts project builds";
+        return std::format(
+          "{} until scripting.assembly in {} names the assembly the game's scripts project builds",
+          scripting.required ? "while scripting.required is true (its default), every run of the exported game with "
+                               "scripting on stops at start-up with SCRIPT_ASSEMBLY_LOAD_FAILED"
+                             : "as scripting.required is false, the exported game starts without its scripts",
+          projectFile
+        );
     }
 
     /// <summary>
@@ -2561,6 +2563,7 @@ struct export_run::state {
     std::optional<export_startup> startup = {};
     std::shared_ptr<const export_review::destination> confirmed = {};
     bool reviewing = false;
+    bool moveTold = false;                                  // that the checked game goes to its place
     std::optional<core::error> endedBy = {};                // what ended the run before its last step
     bool resultTaken = false;
 
@@ -3754,7 +3757,7 @@ core::result<void> export_run::state::write_project() {
                 report.warnings.push_back(std::format(
                   "the exported project.json names the game assembly '{}', which step 3 did not publish; {}",
                   display_utf8(assembly),
-                  missing_game_assembly_outcome(shipped.description().scripting)
+                  missing_game_assembly_outcome(shipped.description().scripting, loaded.file_name())
                 ));
             }
         } else if (published) {
@@ -3879,6 +3882,9 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
         if (!verified.has_value()) {
             report.startupCheck.status = "failed";
             report.startupCheck.cause = verified.get_error().message();
+            if (progress) {
+                progress("check_startup", 0.95f);
+            }
             return export_error("check_startup", report.startupCheck.cause);
         }
     }
@@ -4004,6 +4010,10 @@ void export_run::state::advance(export_wait wait) {
                     report.warnings.push_back(
                       std::format("Kept despite the failed startup check. {}", report.startupCheck.cause)
                     );
+                }
+                if (startup && !std::exchange(moveTold, true) && progress) {
+                    // The check is over. What fails or waits from here on is about the files.
+                    progress(export_pipeline::STEP_NAMES[5], 0.95f);
                 }
                 worked = move_into_place(wait);
                 break;

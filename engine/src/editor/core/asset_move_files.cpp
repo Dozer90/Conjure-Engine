@@ -31,6 +31,7 @@ namespace conjure::editor::moving {
         using file_kind = vfs::native_entry_kind;
         constexpr auto NOTE = "asset-move.json";
         constexpr auto DISPUTE = "asset-move-disputed.json";
+        constexpr std::string_view LINK = "link ";      // starts a link's identity
 
         [[nodiscard]] core::error changed(std::string_view name) {
             return core::error(
@@ -91,7 +92,8 @@ namespace conjure::editor::moving {
           std::string_view expected,
           bool folder
         ) {
-            CONJURE_TRY_ASSIGN(const auto now, identity(root.assets / native(from), folder));
+            const bool link = expected.starts_with(LINK);
+            CONJURE_TRY_ASSIGN(const auto now, identity(root.assets / native(from), folder, link));
             if (now != expected) {
                 return changed(from);
             }
@@ -107,7 +109,7 @@ namespace conjure::editor::moving {
                 );
             }
             if (!folder) {
-                CONJURE_TRY_ASSIGN(const auto there, identity(root.assets / native(to), false));
+                CONJURE_TRY_ASSIGN(const auto there, identity(root.assets / native(to), false, link));
                 if (there != expected) {
                     return changed(to);
                 }
@@ -201,8 +203,9 @@ namespace conjure::editor::moving {
                 };
                 const auto &live = privateEnd(from) ? to : from;
                 const bool relocating = resolution && !privateEnd(from) && !privateEnd(to);
-                if (exact || (!relocating && privateEnd(from) == privateEnd(to)) || !valid_name(live) ||
-                    (relocating && !valid_name(to))) {
+                const bool named = relocating ? valid_name(from) && valid_name(to) :
+                  privateEnd(from) != privateEnd(to) && valid_loose_name(live);
+                if (exact || !named) {
                     return changed(from);
                 }
             } else if (!valid_name(from) || !valid_name(to) || (exact && !valid_name(temporary))) {
@@ -212,6 +215,7 @@ namespace conjure::editor::moving {
                 reason = "the source has no unambiguous location";
                 return side;
             }
+            const bool link = row["id"].as_string().starts_with(LINK);
             CONJURE_TRY_ASSIGN(const bool old, exists_as(root.assets, from, exact));
             CONJURE_TRY_ASSIGN(const bool moved, exists_as(root.assets, to, exact));
             bool between = false;
@@ -221,8 +225,8 @@ namespace conjure::editor::moving {
             if (static_cast<int>(old) + static_cast<int>(moved) + static_cast<int>(between) != 1) {
                 reason = old || moved || between ? "more than one name exists" : "neither name exists";
                 if (old && moved && !between && !row["dir"].as_bool()) {
-                    const auto prior = identity(root.assets / native(from), false);
-                    const auto next = identity(root.assets / native(to), false);
+                    const auto prior = identity(root.assets / native(from), false, link);
+                    const auto next = identity(root.assets / native(to), false, link);
                     const bool wasOld = prior.has_value() && prior.value() == row["id"].as_string();
                     const bool wasNew = next.has_value() && next.value() == row["id"].as_string();
                     if (wasOld != wasNew) {
@@ -235,7 +239,7 @@ namespace conjure::editor::moving {
             const auto &current = between ? temporary : (old ? from : to);
             if (current != wanted) {
                 if (!slot.empty()) {
-                    const auto stamp = identity(root.assets / native(current), row["dir"].as_bool());
+                    const auto stamp = identity(root.assets / native(current), row["dir"].as_bool(), link);
                     if (!stamp.has_value() || stamp.value() != row["id"].as_string()) {
                         reason = "the copy was replaced";
                         return restore_side::LEAVE;
@@ -267,6 +271,26 @@ namespace conjure::editor::moving {
             return found.has_value() || found.get_error().generic_code() != core::error_code::NOT_FOUND;
         }
 
+        // A note from before .cnjr doesn't name the project file, and that file got its new name before the repair
+        // runs. A folder with several can't tell which one it was.
+        [[nodiscard]] std::string project_file_now(const location &root) {
+            const auto former = vfs::native_kind_of(root.project / native(root.projectFile));
+            if (former.has_value() || former.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                return root.projectFile;
+            }
+            const auto entries = vfs::list_native_directory(root.project);
+            std::vector<std::string> found = {};
+            if (entries.has_value()) {
+                for (const auto &entry : entries.value()) {
+                    auto name = text(entry.path.filename());
+                    if (entry.kind == file_kind::REGULAR_FILE && core::str::iends_with(name, ".cnjr")) {
+                        found.push_back(std::move(name));
+                    }
+                }
+            }
+            return found.size() == 1 ? found.front() : root.projectFile;
+        }
+
         [[nodiscard]] core::result<void> clear_note(const location &root, const std::filesystem::path &session) {
             return vfs::remove_native_entry_below(
               root.project, (session / NOTE).lexically_relative(root.project), vfs::native_cleanup::ENTRY
@@ -285,7 +309,11 @@ namespace conjure::editor::moving {
     }
 
     bool valid_name(std::string_view name) {
-        if (name.empty() || name.find_first_of("#\\") != std::string_view::npos ||
+        return name.find('#') == std::string_view::npos && valid_loose_name(name);
+    }
+
+    bool valid_loose_name(std::string_view name) {
+        if (name.empty() || name.find('\\') != std::string_view::npos ||
             name.find('\0') != std::string_view::npos || assets::is_left_out_of_scan(name)) {
             return false;
         }
@@ -306,8 +334,18 @@ namespace conjure::editor::moving {
           core::str::iends_with(name, ".uiregistry.json");
     }
 
-    core::result<std::string> identity(const std::filesystem::path &file, bool folder) {
+    core::result<std::string> identity(const std::filesystem::path &file, bool folder, bool links) {
         CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(file));
+        if (links && !folder && type == file_kind::LINK) {
+            std::error_code error = {};
+            const auto named = std::filesystem::read_symlink(core::native_path(file), error);
+            if (error) {
+                return core::error(core::error_code::IO_FAILURE, std::format(
+                  "Cannot read the link '{}': {}", text(file), core::system_error_message(error)
+                ));
+            }
+            return std::string(LINK) + checksum(text(named));   // a note holds only valid UTF-8, a link any name
+        }
         if (type != (folder ? file_kind::DIRECTORY : file_kind::REGULAR_FILE)) {
             return changed(text(file));
         }
@@ -392,6 +430,8 @@ namespace conjure::editor::moving {
                 return changed(text(session));
             }
             root.projectFile = leaf;
+        } else {
+            root.projectFile = project_file_now(root);
         }
         if ((assets != assetsName && assets != text(root.assets)) ||
             !names.is_array() || !documents.is_array()) {
@@ -422,7 +462,7 @@ namespace conjure::editor::moving {
             if (!slot.empty()) {
                 const auto permitted = [&](std::string_view name) {
                     return native(name).parent_path() == slot ||
-                      (name.starts_with(assetsPrefix) && valid_name(name.substr(assetsPrefix.size())));
+                      (name.starts_with(assetsPrefix) && valid_loose_name(name.substr(assetsPrefix.size())));
                 };
                 if (!permitted(from) || !permitted(row["to"].as_string())) {
                     return changed(text(session));

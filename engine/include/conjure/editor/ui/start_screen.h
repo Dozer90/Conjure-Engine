@@ -8,6 +8,7 @@
 #include "conjure/core/types.h"
 
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,6 +27,9 @@
 // gives way to an ellipsis). Main thread only.
 
 namespace conjure::editor::ui {
+    namespace project_flow {
+        class recent_files;
+    }
 
     /// <summary>
     /// One recent project as the start screen lists it.
@@ -34,7 +38,7 @@ namespace conjure::editor::ui {
         std::filesystem::path root = {};    // the project's folder
         std::string name = "";              // its display name
         std::string rootText = "";          // the folder as UTF-8 with forward slashes
-        std::string fileText = "";          // the file as resolved on the last refresh
+        std::string fileText = "";          // the project file; empty until the disk has said which one
         bool missing = false;
         bool ambiguous = false;             // choose a file instead of guessing a sibling
     };
@@ -62,6 +66,7 @@ namespace conjure::editor::ui {
         private:
             std::vector<start_screen_entry> mEntries = {};
             std::vector<recent_project> mListedFrom = {};   // the recent list mEntries was built from
+            std::unique_ptr<project_flow::recent_files> mFiles{};   // their project files, found by a job
             std::string mOpenPath = "";
             std::string mNewName = "";
             std::string mNewFolder = "";
@@ -92,12 +97,20 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Rebuilds the list from the context's recent projects and checks again which folders still hold a
             /// project. The list is also rebuilt by itself whenever the recent projects change; the disk is read only
-            /// then, never every frame.
+            /// then, never every frame. A job reads it. The call waits a moment for the answers, and a drive that takes
+            /// longer fills its entries in at a later draw().
             /// </summary>
             void refresh(editor_context &context);
 
             /// <summary>
-            /// The recent projects as listed (refresh() or the last draw()).
+            /// Brings entries() up to date for a list outside this screen (File > Recent projects), each frame that
+            /// list is drawn. 'opens' in its first frame asks the disk again. What was known stays until the answers
+            /// come.
+            /// </summary>
+            void follow_recent(editor_context &context, bool opens);
+
+            /// <summary>
+            /// The recent projects as listed (refresh(), follow_recent() or the last draw()).
             /// </summary>
             [[nodiscard]] std::span<const start_screen_entry> entries() const noexcept {
                 return mEntries;
@@ -153,6 +166,7 @@ namespace conjure::editor::ui {
         private:
             void take_startup_problem(editor_context &context);
             void sync_entries(editor_context &context);
+            void take_files();
             void draw_recent(editor_context &context);
             void draw_open(editor_context &context, bool busy);
             void draw_new(editor_context &context, bool busy);

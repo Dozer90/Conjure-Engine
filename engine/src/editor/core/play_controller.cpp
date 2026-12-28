@@ -213,6 +213,7 @@ namespace conjure::editor {
         if (!primary.is_null()) {
             mSelectionBackup.push_back(primary);
         }
+        mSceneSelected = mContext->selection().scene_selected();
         mContext->undo().set_frozen(true);
         // Before the scripts start, so a time scale their OnCreate sets wins: each session starts at the project's
         // scale whatever the last one left (19_ui_system.md 4.6).
@@ -310,8 +311,15 @@ namespace conjure::editor {
         mContext->set_scene_dirty(restoreFailure.empty() ? mDirtyBeforePlay : true);
         mSnapshotJson.clear();
         const std::vector<core::uuid> selectionBackup = std::exchange(mSelectionBackup, {});
-        mContext->selection().set(selectionBackup);
-        mContext->selection().rebuild(mContext->scene());
+        const auto select_again = [this](const std::vector<core::uuid> &guids) {
+            if (mSceneSelected) {
+                mContext->selection().select_scene();
+                return;
+            }
+            mContext->selection().set(guids);
+            mContext->selection().rebuild(mContext->scene());
+        };
+        select_again(selectionBackup);
         mContext->undo().set_frozen(false);
         if (!mFileEdits.undo.empty()) {
             // The restore above took back the scene, not the files: what the session wrote to disk becomes one
@@ -344,8 +352,7 @@ namespace conjure::editor {
                     kept.push_back(guid);
                 }
             }
-            mContext->selection().set(kept);
-            mContext->selection().rebuild(mContext->scene());
+            select_again(kept);
         }
         mPersist.clear();
         mTouched.clear();

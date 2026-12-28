@@ -21,6 +21,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
@@ -37,6 +38,7 @@
 #include <ctime>
 #include <format>
 #include <span>
+#include <system_error>
 #include <utility>
 
 namespace conjure::editor {
@@ -97,6 +99,13 @@ namespace conjure::editor {
                 folder /= native(name.substr(0, slash));
                 name.remove_prefix(slash + 1);
             }
+        }
+
+        // Whether 'file' is there and is not 'own' in another letter case.
+        [[nodiscard]] bool other_file(const std::filesystem::path &file, const std::filesystem::path &own) {
+            std::error_code error = {};
+            return !absent(file) &&
+              !std::filesystem::equivalent(core::native_path(file), core::native_path(own), error);
         }
 
         // Capture the hash at open or successful Save. Reading it for the first time at
@@ -345,7 +354,20 @@ namespace conjure::editor {
                 continue;
             }
             const auto info = data.value().root();
-            if (info["computer"].as_string() != mComputer || info["project"].as_string() != mProjectFile) {
+            const auto owner = info["project"].as_string();
+            if (owner != mProjectFile && other_file(mProject / native(owner), mProject / native(mProjectFile))) {
+                // Another project in the same folder. When its file is gone, this project was renamed since, and
+                // nobody else would offer the copy.
+                continue;
+            }
+            if (info["computer"].as_string() != mComputer) {
+                // The lock doesn't tell whether another computer still works on a shared folder.
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "Keeping '{}'. These unsaved changes to '{}' are from another computer, or from before this one got "
+                  "its name.",
+                  text(entry.path), info[info["path"].as_string().empty() ? "name" : "path"].as_string()
+                );
                 continue;
             }
             slot item = {};
@@ -537,6 +559,21 @@ namespace conjure::editor {
         if (!mSourceHash.empty()) {
             remember_owner(context, mActive.details);
         }
+    }
+
+    void scene_autosave::source_rewritten(
+      std::string_view path, std::string_view before, std::string_view after
+    ) {
+        // Another program's earlier change stays one.
+        if (path == mOriginal && digest(before) == mSourceHash) {
+            mSourceHash = digest(after);
+            // The copy on disk still has the old hash. Without a new one it would not find its file after a crash.
+            mCaptured = 0;
+        }
+    }
+
+    void scene_autosave::source_moved(const std::string &path) {
+        mOriginal = path;
     }
 
     void scene_autosave::later() {

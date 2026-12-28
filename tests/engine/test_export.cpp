@@ -3244,6 +3244,9 @@ TEST_SUITE("engine/export") {
         CHECK(count_warnings(ran.value(), "names no scripting.assembly") == (expected.empty() ? 1u : 0u));
         if (!outcome.empty()) {
             CHECK(count_warnings(ran.value(), outcome) == 1);
+            // The setting is corrected in the project's own file. The next export replaces the exported one.
+            const std::string place = std::format("scripting.assembly in {} ", loaded.file_name());
+            CHECK(count_warnings(ran.value(), place) == 1);
         }
         CHECK(count_warnings(ran.value(), "runs without its scripts") == (expected.empty() ? 1u : 0u));
     }
@@ -7136,13 +7139,19 @@ TEST_SUITE("engine/export") {
         auto review = std::make_shared<export_review>();
         settings.review = review;
         settings.checkStartup = true;
-        auto begun = pipeline.begin(settings);
+        std::vector<std::string> told = {};
+        auto begun = pipeline.begin(settings, [&](std::string_view step, f32) { told.emplace_back(step); });
         CONJURE_REQUIRE_OK(begun);
         auto &run = *begun.value();
         while (run.current_step() != "check_startup") {
             REQUIRE_FALSE(run.finished());
             run.advance(export_wait::POLL);
         }
+        REQUIRE_FALSE(told.empty());
+        CHECK(told.back() == "check_startup");
+        told.clear();
+        // What is told after the check: a window that only follows the steps blames the last one for a failure.
+        std::vector<std::string> later = {};
         bool keep = false;
         std::string_view refused = {};
         SUBCASE("cancel during the check") {
@@ -7160,9 +7169,11 @@ TEST_SUITE("engine/export") {
             run.advance(export_wait::POLL);
             REQUIRE_FALSE(run.finished());
             CHECK(file_text(folder / "project.json") == R"({"cooked": true})");
+            CHECK(told.empty());
             SUBCASE("keep publishes exactly this export") {
                 review->keep = true;
                 keep = true;
+                later = {"write_project", "done"};
             }
             SUBCASE("discard") {
                 review->keep = false;
@@ -7173,6 +7184,7 @@ TEST_SUITE("engine/export") {
             SUBCASE("even Keep cannot ship outside edits") {
                 CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/new/extra", "foreign"));
                 review->keep = true;
+                later = {"write_project", "check_startup"};
                 refused = "export step 'check_startup' failed: The game added a file to its own folder during "
                           "startup: extra";
             }
@@ -7182,6 +7194,7 @@ TEST_SUITE("engine/export") {
             }
         }
         REQUIRE(run.finished());
+        CHECK(told == later);
         const auto result = run.take_result();
         CHECK(result.has_value() == keep);
         if (!keep) {

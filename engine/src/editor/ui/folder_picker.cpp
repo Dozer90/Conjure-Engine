@@ -8,12 +8,14 @@
 #include "conjure/editor/kit/kit.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/core/clock.h"
 #include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/key.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -229,6 +231,17 @@ namespace conjure::editor::ui::support {
 
     namespace {
 
+        // How long an answer of the disk stands for a prompt that asks the same in every frame.
+        constexpr f64 ANSWER_SECONDS = 0.25;
+
+        [[nodiscard]] bool still_stands(std::optional<f64> asked) {
+            // A press acts on what the disk says now.
+            const bool pressed = kit::mouse_released(kit::mouse_button::LEFT) ||
+              kit::key_pressed(platform::key::ENTER) || kit::key_pressed(platform::key::KP_ENTER) ||
+              kit::key_pressed(platform::key::SPACE);
+            return asked.has_value() && !pressed && core::default_clock().now_seconds() - *asked < ANSWER_SECONDS;
+        }
+
         [[nodiscard]] bool missing(const std::filesystem::path &path) {
             const auto kind = core::vfs::native_kind_of(path);
             return !kind.has_value() && kind.get_error().generic_code() == core::error_code::NOT_FOUND;
@@ -335,16 +348,57 @@ namespace conjure::editor::ui::support {
         mChosen = false;
         mTouched = false;
         mInvalid = false;
+        mNameAnswer = {};
+        mNewAnswer = {};
+        mWalkedAt.reset();
         mDefaultMissing = allowMissing && context.project() != nullptr && !folder.empty() &&
           missing(context.project()->assets_directory() / path_from_utf8(folder));
     }
 
     bool folder_picker::available(editor_context &context) {
-        if (mDefaultMissing && usable(context, mPath, false)) {
+        if (context.project() != nullptr && mWalked == mPath && still_stands(mWalkedAt)) {
+            // Between two walks the folder itself is enough: it goes with any folder above it.
+            const auto folder = core::vfs::native_kind_of(
+              context.project()->assets_directory() / path_from_utf8(mPath)
+            );
+            if (folder.has_value() && folder.value() == core::vfs::native_entry_kind::DIRECTORY) {
+                return true;
+            }
+        }
+        if (usable(context, mPath, false)) {
             mDefaultMissing = false;
+            mWalked = mPath;
+            mWalkedAt = core::default_clock().now_seconds();
             return true;
         }
-        return usable(context, mPath, mDefaultMissing);
+        mWalkedAt.reset();
+        return mDefaultMissing && usable(context, mPath, true);
+    }
+
+    const std::string &folder_picker::checked_name(
+      editor_context &context,
+      name_answer &answer,
+      std::string_view folder,
+      std::string_view name,
+      new_item item,
+      bool submitted
+    ) {
+        const auto *database = context.asset_database();
+        const u64 assets = database != nullptr ? database->revision() : 0;
+        const u64 folders = context.asset_folder_revision();
+        if (submitted || answer.folder != folder || answer.name != name || answer.item != item ||
+            answer.assets != assets || answer.folders != folders || !still_stands(answer.asked)) {
+            answer = {
+              .folder = std::string(folder),
+              .name = std::string(name),
+              .reason = name_problem(context, folder, name, item),
+              .item = item,
+              .assets = assets,
+              .folders = folders,
+              .asked = core::default_clock().now_seconds()
+            };
+        }
+        return answer.reason;
     }
 
     std::string folder_picker::child(std::string_view leaf) const {
@@ -361,7 +415,8 @@ namespace conjure::editor::ui::support {
         if (edit.changed) {
             mNewError.clear();
         }
-        const std::string reason = parent ? name_problem(context, mCursor, mNewName, new_item::FOLDER) :
+        const std::string reason = parent ?
+          checked_name(context, mNewAnswer, mCursor, mNewName, new_item::FOLDER, edit.submitted) :
           std::string(UNAVAILABLE);
         if (!parent || !mNewName.empty() || edit.submitted) {
             problem_line(reason.empty() ? mNewError : reason);
@@ -460,6 +515,16 @@ namespace conjure::editor::ui::support {
     bool folder_picker::draw(
       editor_context &context, kit::modal_dialog &dialog, std::string_view browser, std::string &problem
     ) {
+        return place(context, dialog, browser, problem, std::nullopt);
+    }
+
+    bool folder_picker::place(
+      editor_context &context,
+      kit::modal_dialog &dialog,
+      std::string_view browser,
+      std::string &problem,
+      std::optional<bool> there
+    ) {
         dialog.form_row("Location");
         const auto label = breadcrumb(mPath);
         const bool opening = kit::dropdown("location", {
@@ -476,9 +541,10 @@ namespace conjure::editor::ui::support {
                 mChosen = true;
                 problem.clear();
                 kit::close_current_popup();
+                there.reset();
             }
         }
-        if (!available(context)) {
+        if (!(there.has_value() ? *there : available(context))) {
             problem = UNAVAILABLE;
             problem_line(problem);
             return false;
@@ -514,8 +580,9 @@ namespace conjure::editor::ui::support {
         if (mInvalid && problem == mLastReason) {
             problem.clear();
         }
-        const auto reason = !waiting && available(context) ? name_problem(context, mPath, name, item) :
-          std::string();
+        const bool there = available(context);
+        const auto reason = !waiting && there ?
+          checked_name(context, mNameAnswer, mPath, name, item, edit.submitted) : std::string();
         mInvalid = !reason.empty() && (mTouched || !name.empty());
         if (mInvalid) {
             mLastReason = reason;
@@ -526,10 +593,11 @@ namespace conjure::editor::ui::support {
             problem_line(problem);
         }
         const auto previous = mPath;
-        if (!draw(context, dialog, browser, problem)) {
+        if (!place(context, dialog, browser, problem, there)) {
             return false;
         }
-        return !waiting && (previous == mPath ? reason.empty() : name_problem(context, mPath, name, item).empty());
+        return !waiting && (previous == mPath ? reason.empty() :
+          checked_name(context, mNameAnswer, mPath, name, item, edit.submitted).empty());
     }
 
 }   // namespace conjure::editor::ui::support

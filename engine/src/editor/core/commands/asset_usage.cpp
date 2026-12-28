@@ -25,6 +25,8 @@
 #include <algorithm>
 #include <format>
 #include <system_error>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -47,9 +49,11 @@ namespace conjure::editor::resolving {
             std::map<std::string, std::string, std::less<>> keys = {};
             std::multimap<u64, std::string> classes = {};
             other_spellings spellings = {};
+            std::unordered_map<const item *, std::unordered_set<std::string>> owners = {};    // the files in its sites
             site here = {};
 
-            void add(item &asset, const std::string &pointer, storage kind, std::string_view reason = {}) const {
+            void add(item &asset, const std::string &pointer, storage kind, std::string_view reason = {}) {
+                owners[&asset].insert(here.owner);
                 auto &entry = asset.sites.emplace_back(here);
                 entry.pointer = pointer;
                 entry.kind = kind;
@@ -440,9 +444,7 @@ namespace conjure::editor::resolving {
             }
             for (const auto &id : database.dependencies_of(record.id)) {
                 const auto found = scan.items.find(id.to_string());
-                if (found != scan.items.end() && !std::ranges::any_of(found->second.sites, [&](const site &use) {
-                    return use.owner == scan.here.owner;
-                })) {
+                if (found != scan.items.end() && !scan.owners[&found->second].contains(scan.here.owner)) {
                     scan.add(found->second, "", storage::UNCERTAIN, "The importer needs this file.");
                 }
             }

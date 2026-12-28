@@ -7,6 +7,7 @@
 #include "conjure/editor/kit/widget.h"
 #include "editor/kit/item_probe.h"
 #include "editor/kit/prompt_box.h"
+#include "editor/kit/typography.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/panels/asset_tile.h"
 
@@ -410,6 +411,7 @@ namespace conjure::editor::ui {
         prompt &owner;
         kit::kit_context &kit;
         bool focusField = false;
+        bool afterRow = false;      // the last line drawn stands close to a row after it
 
         [[nodiscard]] f32 px(f32 base) const {
             return kit::popup_px(base, kit.tokens());
@@ -476,7 +478,8 @@ namespace conjure::editor::ui {
                 case line_kind::TEXT_FIELD:
                 case line_kind::CELL: return control_height();
                 case line_kind::WIDGETS:
-                case line_kind::BOX: break;
+                case line_kind::BOX:
+                case line_kind::CONTENT: break;
             }
             return 0.0f;
         }
@@ -639,24 +642,28 @@ namespace conjure::editor::ui {
                 }
                 case line_kind::WIDGETS:
                 case line_kind::BOX:
+                case line_kind::CONTENT:
                     break;
             }
         }
 
-        void draw_box(std::span<line> lines, const content_box &box) {
-            const usize columns = std::max<usize>(1, box.columns);
-            const f32 side = px(BOX_SIDE);
-            const f32 top = px(BOX_TOP);
+        // The places of a box's lines in a content 'room' wide: those of the last frame while nothing they came from
+        // has changed. Lines are only ever added.
+        void place_lines(std::span<const line> lines, usize columns, f32 room, placement &placed) const {
+            const auto *metrics = &kit.metrics();
+            const u64 fonts = kit.type().builds();
+            const f32 scale = kit.tokens().scale;
+            if (placed.metrics == metrics && placed.fonts == fonts && placed.scale == scale &&
+                placed.width == room && placed.lines.size() == lines.size()) {
+                return;
+            }
             const f32 gap = px(BOX_COLUMN_GAP);
-            const f32 width = std::max(1.0f, kit::available_width());
-            const f32 room = std::max(1.0f, width - 2.0f * side);
             const auto spaces = static_cast<f32>(columns - 1);
             const f32 cell = std::max(1.0f, (room - gap * spaces) / static_cast<f32>(columns));
             std::vector<f32> labels = {};
             for (usize i = 0; i < columns; ++i) {
                 labels.push_back(std::min(label_width(lines, columns, i, false), cell * 0.5f));
             }
-            // Where each line goes, from the top of the box's content.
             std::vector<kit::rect> places = {};
             places.reserve(lines.size());
             f32 y = 0.0f;
@@ -682,13 +689,26 @@ namespace conjure::editor::ui {
                 }
                 y += height;
             }
+            placed = {
+                .lines = std::move(places), .labels = std::move(labels), .height = y, .width = room, .scale = scale,
+                .fonts = fonts, .metrics = metrics
+            };
+        }
+
+        void draw_box(std::span<line> lines, const content_box &box, placement &placed) {
+            const f32 side = px(BOX_SIDE);
+            const f32 room = std::max(1.0f, std::max(1.0f, kit::available_width()) - 2.0f * side);
+            place_lines(lines, std::max<usize>(1, box.columns), room, placed);
+            const auto &places = placed.lines;
             // Half a line at the end shows that there is more below.
             const f32 row = px(TEXT_LINE + LIST_GAP);
             const f32 most = (static_cast<f32>(std::max<usize>(1, box.visibleRows)) + 0.5f) * row;
-            const f32 shown = std::min(y, most);
+            const f32 shown = std::min(placed.height, most);
             const auto start = box.first && *box.first < places.size() ? std::optional(places[*box.first].min.y)
                                                                        : std::nullopt;
-            const kit::detail::prompt_box frame(y, shown, {side, top}, px(5.0f), box.follow, start);
+            const kit::detail::prompt_box frame(
+              placed.height, shown, {side, px(BOX_TOP)}, px(5.0f), box.follow, start
+            );
             if (!frame.open()) {
                 return;
             }
@@ -696,18 +716,18 @@ namespace conjure::editor::ui {
             usize column = 0;
             for (usize i = 0; i < lines.size(); ++i) {
                 column = places[i].min.x == 0.0f ? 0 : column + 1;
-                const kit::id_scope scope(static_cast<u64>(i));
                 const kit::rect place{frame.origin() + places[i].min, frame.origin() + places[i].max};
-                if (kit::detail::prompt_box::shows(place)) {
-                    draw_line(lines[i], place, full_width(lines[i]) ? 0.0f : labels[column], box.align);
+                if (!kit::detail::prompt_box::shows(place)) {
+                    continue;
                 }
+                const kit::id_scope scope(static_cast<u64>(i));
+                draw_line(lines[i], place, full_width(lines[i]) ? 0.0f : placed.labels[column], box.align);
             }
         }
 
         void draw_lines() {
             auto &lines = owner.mLines;
             const f32 label = outer_label_width();
-            bool afterRow = false;
             bool afterStep = false;
             u64 count = 0;
             for (usize i = 0; i < lines.size();) {
@@ -724,6 +744,15 @@ namespace conjure::editor::ui {
                     continue;
                 }
                 const kit::id_scope scope(id);
+                if (item.kind == line_kind::CONTENT) {
+                    // A callback in here may replace the caller's content. The line keeps this one until then.
+                    drawing content = {*item.content, kit, focusField, afterRow};
+                    content.draw_lines();
+                    focusField = content.focusField;
+                    afterRow = content.afterRow;
+                    ++i;
+                    continue;
+                }
                 const bool row = is_row(item);
                 // A list of steps stands as close as rows do, each with its bar and its log.
                 const auto above = i == 0 ? line_kind::WORDS : lines[i - 1].kind;
@@ -734,7 +763,7 @@ namespace conjure::editor::ui {
                 }
                 afterRow = row;
                 if (item.kind == line_kind::BOX) {
-                    draw_box(std::span(lines).subspan(i + 1, item.count), item.box);
+                    draw_box(std::span(lines).subspan(i + 1, item.count), item.box, item.placed);
                     i += item.count + 1;
                     continue;
                 }
@@ -817,20 +846,20 @@ namespace conjure::editor::ui {
         item.text = std::move(text);
     }
 
-    void prompt::add_asset_lines(const std::vector<std::string> &paths) {
-        append_names(paths, [](string_builder &shown, std::string_view path) { shown.append_file_ref(path); });
+    void prompt::add_asset_lines(const std::vector<std::string> &paths, usize most) {
+        append_names(paths, most, [](string_builder &shown, std::string_view path) { shown.append_file_ref(path); });
     }
 
-    void prompt::add_name_lines(const std::vector<std::string> &names) {
-        append_names(names, [](string_builder &shown, std::string_view name) {
+    void prompt::add_name_lines(const std::vector<std::string> &names, usize most) {
+        append_names(names, most, [](string_builder &shown, std::string_view name) {
             shown.append_name(name.substr(name.find_last_of("/\\") + 1), icons::of_asset(name));
         });
     }
 
     template <typename Append>
-    void prompt::append_names(const std::vector<std::string> &names, Append &&append) {
-        // The prompt is laid out again in every frame, so a list of thousands stops where nobody reads on.
-        const usize shown = std::min(names.size(), MAX_ASSET_LINES);
+    void prompt::append_names(const std::vector<std::string> &names, usize most, Append &&append) {
+        // A prompt that is made again in every frame can't take a list of thousands.
+        const usize shown = std::min(names.size(), most);
         std::vector<string_builder> lines(shown);
         for (usize i = 0; i < shown; ++i) {
             append(lines[i], names[i]);
@@ -954,6 +983,14 @@ namespace conjure::editor::ui {
 
     void prompt::end_content_box() {
         mBox.reset();
+    }
+
+    void prompt::add_content(std::shared_ptr<prompt> content) {
+        CONJURE_ASSERT(
+          content != nullptr && content.get() != this && !mBox,
+          "a prompt's content is another prompt, outside a content box"
+        );
+        append_line(line_kind::CONTENT).content = std::move(content);
     }
 
     void prompt::add_button(std::string_view label, button_look look) {
@@ -1147,7 +1184,11 @@ namespace conjure::editor::ui {
         question.begin_content_box({.columns = one ? usize{1} : usize{2}});
         for (const auto &file : request.files) {
             string_builder name = {};
-            name.append_asset_ref(file.path);
+            if (is_asset_path(file.path)) {
+                name.append_asset_ref(file.path);
+            } else {
+                name.append_name(file.path.empty() ? "Untitled" : std::string_view(file.path), icons::SCENE);
+            }
             if (one) {
                 question.add_label_line("File", std::move(name));
                 question.add_label_line("Recovered", file.time);
@@ -1167,11 +1208,8 @@ namespace conjure::editor::ui {
         prompt question("Broken Reference", icons::IMPORTANT);
         string_builder line("The file ");
         question.add_text_line(std::move(line.append_asset_ref(request.missing).append(" is missing.")));
-        if (!request.users.empty()) {
-            question.begin_content_box();
-            question.add_subtitle("Used By");
-            question.add_asset_lines(request.users);
-            question.end_content_box();
+        if (request.users != nullptr) {
+            question.add_content(std::move(request.users));
         }
         if (request.replace) {
             question.add_button("Replace...", button_look::PRIMARY, std::move(request.replace));

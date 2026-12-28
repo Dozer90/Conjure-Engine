@@ -658,6 +658,10 @@ namespace conjure::editor {
     void editor_context::set_scene_path(std::string path) {
         mScenePath = std::move(path);
         mSceneDirty = false;
+        // A recovered scene that lost its path keeps the name of its original.
+        if (mAutosave && !mScenePath.empty()) {
+            mAutosave->source_moved(mScenePath);
+        }
     }
 
     bool editor_context::names_asset(std::string_view assetPath, const assets::asset_id &id) {

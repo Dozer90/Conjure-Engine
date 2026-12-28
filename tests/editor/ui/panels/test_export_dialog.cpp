@@ -879,6 +879,49 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(dialog.status() == cause);
     }
 
+    TEST_CASE("export_dialog - a client's export that stops after the check blames the step it was told last") {
+        // The window gets no error of an export that a client started, so it goes by the steps.
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        std::shared_ptr<bool> running = std::make_shared<bool>(false);
+        editor.context().set_export_status({.step = "copy_runtime"});
+        editor.context().set_export_cancel_flag(running);
+        const auto frames = [&] {
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+        };
+        const auto tell = [&](std::string_view step, std::string_view line) {
+            tell_step(editor, step);
+            editor.context().console().push(core::log_level::ERR, "engine", line);
+            frames();
+        };
+        constexpr std::string_view CHECKED = "A line of the check";
+        constexpr std::string_view MOVED = "A line of the move";
+        frames();
+        tell("write_project", "A line of the write");
+        tell("check_startup", CHECKED);
+        tell("write_project", MOVED);
+        std::string_view blamed = MOVED;
+        std::string_view passed = CHECKED;
+        SUBCASE("its files could not be moved") {}
+        SUBCASE("the game had left a file in its own folder") {
+            blamed = CHECKED;
+            passed = MOVED;
+            tell_step(editor, "check_startup");
+        }
+        running.reset();
+        frames();
+        CHECK_FALSE(dialog.is_running());
+        CHECK(dialog.failed());
+        // The log of the failed step is open, and no other one.
+        CHECK(find_text(kit::widget_kind::LABEL, blamed) != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, passed) == nullptr);
+    }
+
     TEST_CASE("export_dialog - a step's log has the last line however many came in one frame") {
         testing::log_capture logs = {};
         editor_test::headless_editor editor = {};

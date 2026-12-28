@@ -221,8 +221,10 @@ namespace conjure::engine {
 
     /// <summary>
     /// Called before each step with its name and the fraction of steps completed so far, and with "done" after the
-    /// last. The call comes from inside export_pipeline::run(), begin() or export_run::advance(): the callback must
-    /// not call into the run it reports on, nor destroy it.
+    /// last. With export_settings::checkStartup, step 6 is told as "write_project", as "check_startup" while the game
+    /// is checked, and as "write_project" again when its files go to their place; "check_startup" once more says that
+    /// they had changed since the check, which ends the run. The call comes from inside export_pipeline::run(),
+    /// begin() or export_run::advance(): the callback must not call into the run it reports on, nor destroy it.
     /// </summary>
     using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 

@@ -25,6 +25,7 @@
 #include <array>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -250,14 +251,9 @@ namespace conjure::editor::ui {
         } else {
             const auto [failedStep, cause] = read_failure(response.errorMessage);
             const bool tool = cause.find("' exited with ") != std::string_view::npos;
-            if (began && mSteps[mStep].name == CHECK_STEP && (failedStep.empty() || failedStep == WRITE_STEP)) {
-                // The game's files go to their place after the check, and no progress event tells of it.
-                auto &check = mSteps[mStep];
-                if (check.state == step_state::RUNNING) {
-                    check.state = step_state::DONE;
-                    check.open = false;
-                }
-                --mStep;
+            if (began && std::ranges::find(mSteps, failedStep, &step_row::name) != mSteps.end()) {
+                // The step the error names, which need not be the last one that was told.
+                begin_step(failedStep);
             }
             mStatus = failure_text(began ? std::string_view(mSteps[mStep].name) : std::string_view(), cause, tool);
             mFailed = true;
@@ -364,6 +360,15 @@ namespace conjure::editor::ui {
             const bool passed = step->state == step_state::WAITING && name != DONE_STEP;
             if (step->state == step_state::RUNNING || passed) {
                 step->state = step_state::DONE;
+            }
+        }
+        if (row != mSteps.end() && row->name == name) {
+            // The files are written on after the check of the game, which stands below.
+            for (auto step = std::next(row); step != mSteps.end(); ++step) {
+                if (step->state == step_state::RUNNING) {
+                    step->state = step_state::DONE;
+                    step->open = false;
+                }
             }
         }
         if (row != mSteps.end()) {

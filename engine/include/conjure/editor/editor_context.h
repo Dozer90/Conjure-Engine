@@ -144,8 +144,9 @@ namespace conjure::editor {
             [[nodiscard]] virtual bool has_pending_project_open() const noexcept = 0;
 
             /// <summary>
-            /// Why the project the editor was started with could not be opened, when the editor started without one
-            /// instead (the start screen shows it); empty otherwise.
+            /// Why the last project somebody asked for is not open: the one the editor was started with, when it
+            /// started without one instead, or a later one that was dropped or could not be renamed. The start screen
+            /// shows it, or the workspace of the project that stayed open. Empty once a project opened.
             /// </summary>
             [[nodiscard]] virtual const std::string &startup_problem() const noexcept = 0;
     };

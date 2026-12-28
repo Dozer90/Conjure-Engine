@@ -16,6 +16,7 @@
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
@@ -856,6 +857,37 @@ TEST_SUITE("editor/play_controller") {
         const core::json::document after = editor.ok("selection.get");
         CHECK(after.root()["guids"].size() == 2);
         CHECK(core::uuid::parse(after.root()["primary"].as_string()) == lowerGuid);
+    }
+
+    TEST_CASE("regression - play.stop selects the scene itself again when it was selected before play") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        selection_set &selection = editor.context().selection();
+        play_controller &play = editor.context().play();
+        selection.select_scene();
+        (void) editor.ok("play.start");
+        SUBCASE("nothing else was selected") {}
+        SUBCASE("an entity was selected during play") {
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+            REQUIRE_FALSE(selection.scene_selected());
+        }
+        SUBCASE("a value was pinned, which selects once more after it is applied") {
+            persist_request request = {};
+            request.entity = editor.scene().find_guid(core::uuid::parse(guid).value());
+            request.path = "transform.position";
+            CONJURE_REQUIRE_OK(play.pin(request));
+        }
+        (void) editor.ok("play.stop");
+        CHECK(selection.scene_selected());
+        CHECK(selection.empty());
+
+        // An entity selected since then is the one the next session gives back.
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        (void) editor.ok("play.start");
+        selection.select_scene();
+        (void) editor.ok("play.stop");
+        CHECK_FALSE(selection.scene_selected());
+        CHECK(selection.size() == 1);
     }
 
     TEST_CASE("play.start and play.stop - a game's time scale ends with its play session") {
