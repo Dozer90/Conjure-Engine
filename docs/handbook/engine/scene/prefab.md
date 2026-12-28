@@ -51,7 +51,7 @@ How an instance entity differs from its prefab entry.
 
 <div class="function-declaration" id="function-prefab-adopt-deferred-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; adopt_deferred(<a href="scene/scene.html">scene</a> &amp;target, <a href="../ecs/entity/entity.html">ecs::entity</a> root);</code></pre></div>
 
-<p>Adopts a copy of a prefab that a command buffer created (the bindings&#x27; instantiate inside a query scope): its entities were announced with <code>scene::expect_adoption</code> before the buffer was flushed. Every live entity of the copy that carries a guid gets a fresh one, indexed, and every one without a <code><a href="components/prefab-link.html">prefab_link</a></code> gets one naming the guid it arrived with (its prefab entry&#x27;s), as instantiate does; the announcement ends. The root&#x27;s <code><a href="components/prefab-instance.html">prefab_instance</a></code> and its place in the hierarchy are the caller&#x27;s (the deferred path records the marker beside the instantiation). <code>INVALID_ENTITY</code> when the root is not alive (the announcement is released) or was not announced.</p>
+<p>Adopts a copy of a prefab that a command buffer created (the bindings&#x27; instantiate inside a query scope): its entities were announced with <code>scene::expect_adoption</code> before the buffer was flushed. Every live entity of the copy that carries a guid gets a fresh one, indexed. The root and any descendants without a <code><a href="components/prefab-link.html">prefab_link</a></code> get links to their original entry guids, as in instantiate. This ends the announcement. The root&#x27;s <code><a href="components/prefab-instance.html">prefab_instance</a></code> and its place in the hierarchy are the caller&#x27;s (the deferred path records the marker beside the instantiation). <code>INVALID_ENTITY</code> when the root is not alive (the announcement is released) or was not announced.</p>
 
 #### `prefab::apply` {#function-prefab-apply}
 
@@ -63,7 +63,7 @@ How an instance entity differs from its prefab entry.
 
 <div class="function-declaration" id="function-prefab-build-document-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="scene-serializer/prefab-document.html">prefab_document</a>&gt; build_document( <span class="k">const</span> <a href="scene/scene.html">scene</a> &amp;source, <a href="../ecs/entity/entity.html">ecs::entity</a> root, std::string_view name );</code></pre></div>
 
-<p>Captures the subtree as a prefab document (external references become <code>null</code>, single root).</p>
+<p>Captures the subtree as a prefab document (external references become <code>null</code>, single root). Omits the root&#x27;s <code><a href="components/prefab-instance.html">prefab_instance</a></code> and keeps the markers of nested instances.</p>
 
 #### `prefab::diff` {#function-prefab-diff}
 
@@ -81,7 +81,7 @@ How an instance entity differs from its prefab entry.
 
 <div class="function-declaration" id="function-prefab-instantiate-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="../ecs/entity/entity.html">ecs::entity</a>&gt; instantiate( <a href="scene/scene.html">scene</a> &amp;target, <span class="k">const</span> <a href="prefab/prefab-asset.html">prefab_asset</a> &amp;asset, <span class="k">const</span> <a href="scene/instantiate-options.html">instantiate_options</a> &amp;options = {} );</code></pre></div>
 
-<p>Instantiates the prefab (every guid regenerated) and returns the root, which carries a <code><a href="components/prefab-instance.html">prefab_instance</a></code> bound to the asset; entities without a <code><a href="components/prefab-link.html">prefab_link</a></code> receive their entry&#x27;s guid. <code>PREFAB_NOT_LOADED</code> if the archive is missing or lost component values during a module change.</p>
+<p>Instantiates the prefab (every guid regenerated) and returns the root, which carries a <code><a href="components/prefab-instance.html">prefab_instance</a></code> bound to the asset and a link to its first entry, even for older files. Descendants without a <code><a href="components/prefab-link.html">prefab_link</a></code> receive their entry&#x27;s guid. <code>PREFAB_NOT_LOADED</code> if the archive is missing or lost component values during a module change.</p>
 
 #### `prefab::instantiate_many` {#function-prefab-instantiate-many}
 

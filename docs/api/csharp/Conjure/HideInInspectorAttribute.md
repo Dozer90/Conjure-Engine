@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Inheritance | [`Attribute`](https://learn.microsoft.com/dotnet/api/system.attribute) → `HideInInspectorAttribute` |
 
-<p>Marks a field to hide from the Inspector. The field is still serialised. The mark is saved with the script's fields, but the Inspector does not use it yet and still shows the field.</p>
+<p>Hides a field from the Inspector. The field is still saved with the scene.</p>
 
 ## Syntax
 

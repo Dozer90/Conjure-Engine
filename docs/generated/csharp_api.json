@@ -10293,7 +10293,7 @@
       ],
       "base": "T:System.Attribute",
       "doc": {
-        "summary": "Marks a field to hide from the Inspector. The field is still serialised. The mark is saved with the script's\nfields, but the Inspector does not use it yet and still shows the field."
+        "summary": "Hides a field from the Inspector. The field is still saved with the scene."
       },
       "members": [
         {

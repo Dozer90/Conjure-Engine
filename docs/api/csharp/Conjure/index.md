@@ -27,7 +27,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Ease`](Ease.md) | Shape progress from 0 to 1, or take one step toward a goal. |
 | [`EcsComponentAttribute`](EcsComponentAttribute.md) | Marks an unmanaged struct as a user-defined ECS component registered at assembly load. |
 | [`GameWindow`](GameWindow.md) | The running game's window, on the main thread. |
-| [`HideInInspectorAttribute`](HideInInspectorAttribute.md) | Marks a field to hide from the Inspector. |
+| [`HideInInspectorAttribute`](HideInInspectorAttribute.md) | Hides a field from the Inspector. |
 | [`Input`](Input.md) | Key codes follow GLFW numbering. |
 | [`Input.Inject`](Input.Inject.md) | Synthetic input (tests, replays, accessibility tools): each call feeds the platform input accumulator like a window event, so it is visible from the next frame on. |
 | [`Log`](Log.md) | The engine log (category "scripting"). |

@@ -432,7 +432,7 @@
         {
             "name": "asset.move",
             "title": "Rename or Move Asset",
-            "summary": "Move files or folders under assets:// together with their identities and update supported paths. Use dryRun to check script references. Send expected from that preview to accept its warnings. updateScripts also rewrites the paths it lists in the scripts; scriptPaths counts those it can. uses lists each place with its file and line, and whether updateScripts rewrites it.",
+            "summary": "Move files or folders under assets:// together with their identities and update supported paths. A font's glyph list moves along under the font's new name. Use dryRun to check script references. Send expected from that preview to accept its warnings. updateScripts also rewrites the paths it lists in the scripts; scriptPaths counts those it can. uses lists each place with its file and line, and whether updateScripts rewrites it.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -1340,7 +1340,7 @@
         {
             "name": "editor.preferences.get",
             "title": "Get Preferences",
-            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch, default rotation and colour forms, what a box in the Scene view selects, the limits of the undo history, and the question before a change that cannot be undone.",
+            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch, default rotation and colour forms, what a box in the Scene view selects and whether the view matches the game's exposure, the limits of the undo history, the question before a change that cannot be undone, and the graphics backend and GPU validation of the editor window.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -1399,6 +1399,28 @@
                     "warnUnrecorded": {
                         "type": "boolean",
                         "description": "the editor window asks before a change that is too large to undo; it asks before one that deletes either way"
+                    },
+                    "graphicsBackend": {
+                        "type": "string",
+                        "enum": [
+                            "auto",
+                            "d3d12",
+                            "vulkan"
+                        ],
+                        "description": "what the editor window draws with, from its next start or project on; another one where this PC lacks it"
+                    },
+                    "gpuValidation": {
+                        "type": "string",
+                        "enum": [
+                            "off",
+                            "debug_layer",
+                            "gpu_based"
+                        ],
+                        "description": "how much the editor window's graphics device checks, from its next start or project on"
+                    },
+                    "matchGameExposure": {
+                        "type": "boolean",
+                        "description": "the lit Scene view is as bright as the game camera's picture"
                     }
                 }
             }
@@ -1406,7 +1428,7 @@
         {
             "name": "editor.preferences.set",
             "title": "Change Preferences",
-            "summary": "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once. rotationForm and colourForm set the default Inspector modes for rows without their own choice. warnUnrecorded switches the question the editor window asks before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
+            "summary": "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code font's ligatures, boxSelection chooses what a box in the Scene view selects, matchGameExposure makes the lit Scene view as bright as the game camera's picture, undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once. graphicsBackend and gpuValidation choose what the editor window draws with from its next start, or the next project it opens, on: a backend this PC lacks falls back to another, --rhi and --gpu-validation win, and exported games keep their project's own. rotationForm and colourForm set the default Inspector modes for rows without their own choice. warnUnrecorded switches the question the editor window asks before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -1452,6 +1474,25 @@
                     },
                     "warnUnrecorded": {
                         "type": "boolean"
+                    },
+                    "matchGameExposure": {
+                        "type": "boolean"
+                    },
+                    "graphicsBackend": {
+                        "type": "string",
+                        "enum": [
+                            "auto",
+                            "d3d12",
+                            "vulkan"
+                        ]
+                    },
+                    "gpuValidation": {
+                        "type": "string",
+                        "enum": [
+                            "off",
+                            "debug_layer",
+                            "gpu_based"
+                        ]
                     }
                 },
                 "additionalProperties": false
@@ -1508,6 +1549,28 @@
                     "warnUnrecorded": {
                         "type": "boolean",
                         "description": "the editor window asks before a change that is too large to undo; it asks before one that deletes either way"
+                    },
+                    "graphicsBackend": {
+                        "type": "string",
+                        "enum": [
+                            "auto",
+                            "d3d12",
+                            "vulkan"
+                        ],
+                        "description": "what the editor window draws with, from its next start or project on; another one where this PC lacks it"
+                    },
+                    "gpuValidation": {
+                        "type": "string",
+                        "enum": [
+                            "off",
+                            "debug_layer",
+                            "gpu_based"
+                        ],
+                        "description": "how much the editor window's graphics device checks, from its next start or project on"
+                    },
+                    "matchGameExposure": {
+                        "type": "boolean",
+                        "description": "the lit Scene view is as bright as the game camera's picture"
                     },
                     "persisted": {
                         "type": "boolean",
@@ -2724,7 +2787,8 @@
                 "requires_project",
                 "editing_only",
                 "async",
-                "not_in_batch"
+                "not_in_batch",
+                "runs_project_code"
             ],
             "owner": "editor",
             "args": {
@@ -2832,7 +2896,8 @@
                 "mutates",
                 "editing_only",
                 "not_in_batch",
-                "no_undo"
+                "no_undo",
+                "runs_project_code"
             ],
             "owner": "editor",
             "args": {
@@ -2858,7 +2923,8 @@
             "flags": [
                 "mutates",
                 "not_in_batch",
-                "no_undo"
+                "no_undo",
+                "runs_project_code"
             ],
             "owner": "editor",
             "args": {
@@ -3337,7 +3403,8 @@
             "flags": [
                 "requires_scene",
                 "editing_only",
-                "not_in_batch"
+                "not_in_batch",
+                "runs_project_code"
             ],
             "owner": "editor",
             "args": {
@@ -4027,11 +4094,12 @@
         {
             "name": "project.export",
             "title": "Export Project",
-            "summary": "Exports the current project settings into a directory, with progress events. After changes to assets_root or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the project root. A nonblank name changes only the exported game and adds its safe filename as a subfolder. appendTimecode uses a fresh subfolder with the game name and local time, even with overwrite. graphicsBackend overrides the exported game's graphics choice only. A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody watches, it fails after a moment). Before replacing any files, checkStartup (default true) runs the copied game without a window for 60 frames. This runs trusted project code. Failure or 30 seconds without progress leaves the previous game in place. Read startupCheck in the result or error details. Set checkStartup false to skip this run. The export runs over many frames and answers when it ends, without an overall limit; a second one answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds the scripts in the project's assets, writing a missing Game.csproj first; scripts still lying in the project's scripts folder refuse the export. Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.",
+            "summary": "Exports the current project settings into a directory, with progress events. After changes to assets_root or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the project root. A nonblank name changes only the exported game and adds its safe filename as a subfolder. appendTimecode uses a fresh subfolder with the game name and local time, even with overwrite. graphicsBackend overrides the exported game's graphics choice only. A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody watches, it fails after a moment). Before replacing any files, checkStartup (default true) runs the copied game without a window for 60 frames. This runs trusted project code. Failure or 30 seconds without progress leaves the previous game in place. Read startupCheck in the result or error details. Set checkStartup false to skip this run. The export runs over many frames and answers when it ends, without an overall limit; a second one answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result. The game's C++ add-ons (the project's own modules with a binary and sources) are built in Distribution first, with the cmake on the PATH: the extensions.build preset, or each module's build/ folder. IO_ERROR says what to set up when there is neither or CMake makes no Distribution build. buildNativeModule false copies the last Distribution build instead, with a warning. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds the scripts in the project's assets, writing a missing Game.csproj first; scripts still lying in the project's scripts folder refuse the export. Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.",
             "flags": [
                 "requires_project",
                 "async",
-                "not_in_batch"
+                "not_in_batch",
+                "runs_project_code"
             ],
             "owner": "editor",
             "args": {
@@ -4135,7 +4203,7 @@
         {
             "name": "project.info",
             "title": "Get Project Details",
-            "summary": "The open project's description, with path for its folder and projectFile for its file.",
+            "summary": "The open project's description, with path for its folder, projectFile for its file, and icon for its picture's asset path (empty: Conjure's own).",
             "flags": [
                 "requires_project",
                 "read_only"
@@ -4207,7 +4275,7 @@
         {
             "name": "project.open",
             "title": "Open Project",
-            "summary": "Opens a .cnjr file or its folder at the next frame boundary. Opening runs the project's scripts and native modules, so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. Unsaved scene changes or unapplied import settings in Properties require discard: true, which drops them.",
+            "summary": "Opens a .cnjr file or its folder at the next frame boundary. Opening runs the project's scripts and native modules, so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. With safeMode: true it opens in Safe Mode instead, trusted or not: none of its scripts, native modules, and builds runs, and no answer is recorded. Unsaved scene changes or unapplied import settings in Properties require discard: true, which drops them.",
             "flags": [
                 "not_in_batch"
             ],
@@ -4219,6 +4287,9 @@
                         "type": "string"
                     },
                     "discard": {
+                        "type": "boolean"
+                    },
+                    "safeMode": {
                         "type": "boolean"
                     }
                 },
@@ -4298,7 +4369,7 @@
         {
             "name": "project.set_settings",
             "title": "Change Project Settings",
-            "summary": "Merges members into the project (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never fails worse: INVALID_ARGS naming the slash path, nothing saved, when a merge adds a problem at a new path or leaves one in a leaf it sets, or when a replace (an undo) holds a problem the rendering.defaults the project was opened with did not; problems already in the file stay until fixed, their leaves at the engine default. The result applies live from the next frame; a build without the renderer saves rendering.defaults unchecked. The legacy rendering.anti_aliasing (msaa) is moved into rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else INVALID_ARGS. Undo supplies the earlier file as text, restoring its exact bytes, only while that file still matched the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way undo overwrites any hand edit made to the file after the change. A startup_scene changed to a path that is no known asset, or to an asset that is no scene, is saved and emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}.",
+            "summary": "Merges members into the project (startup_scene, icon, window, time, ...) as a JSON merge patch and saves it; replace puts the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never fails worse: INVALID_ARGS naming the slash path, nothing saved, when a merge adds a problem at a new path or leaves one in a leaf it sets, or when a replace (an undo) holds a problem the rendering.defaults the project was opened with did not; problems already in the file stay until fixed, their leaves at the engine default. The result applies live from the next frame; a build without the renderer saves rendering.defaults unchecked. The legacy rendering.anti_aliasing (msaa) is moved into rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else INVALID_ARGS. Undo gives the file its exact earlier bytes back while nothing else changed it. After an edit made outside the editor, undo and redo change only this command's settings and keep the rest; a setting that was changed outside as well stays as it is, with a warning in the Console. A startup_scene changed to a path that is no known asset, or to an asset that is no scene, is saved and emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}. icon is the asset path of the project's picture; empty or null is Conjure's own.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -4736,7 +4807,7 @@
         {
             "name": "scene.save",
             "title": "Save Scene",
-            "summary": "Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state, which play.stop discards. A scene whose path is in the engine's or a module's read-only content is READ_ONLY_MOUNT. The first saved scene in the project's assets becomes the startup scene if none is set. A project.json failure warns and leaves the scene saved.",
+            "summary": "Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state, which play.stop discards. A scene whose path is in the engine's or a module's read-only content is READ_ONLY_MOUNT. The first saved scene in the project's assets becomes the startup scene if none is set. A project file that can't be written warns and leaves the scene saved.",
             "flags": [
                 "mutates",
                 "requires_scene",
@@ -4886,7 +4957,8 @@
             "flags": [
                 "requires_project",
                 "async",
-                "not_in_batch"
+                "not_in_batch",
+                "runs_project_code"
             ],
             "owner": "editor",
             "args": {
@@ -5202,7 +5274,8 @@
             "title": "Reload Scripts",
             "summary": "Loads the output of the last script.compile that succeeded into the script runtime (hot reload), or the Debug output before any. STALE_STATE when a script, the project file or a referenced DLL has changed since: run script.compile first.",
             "flags": [
-                "requires_project"
+                "requires_project",
+                "runs_project_code"
             ],
             "owner": "editor",
             "args": {
@@ -6331,7 +6404,8 @@
         "READ_ONLY_MOUNT",
         "UI_CONTRACT_NAME_TAKEN",
         "UNDO_TOO_LARGE",
+        "SAFE_MODE",
         "INTERNAL"
     ],
-    "schemaHash": "52f1d0b692c5715b"
+    "schemaHash": "85216b54b6a74b76"
 }

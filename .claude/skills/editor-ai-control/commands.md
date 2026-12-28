@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `52f1d0b692c5715b`
+- schemaHash: `85216b54b6a74b76`
 - commands: 139
 
 ## `asset.create_folder`
@@ -246,10 +246,10 @@ Result:
 
 Flags: `mutates`, `requires_project`, `not_in_batch`, `on_disk`
 
-Move files or folders under assets:// together with their identities and update supported paths. Use dryRun to check
-script references. Send expected from that preview to accept its warnings. updateScripts also rewrites the paths it
-lists in the scripts; scriptPaths counts those it can. uses lists each place with its file and line, and whether
-updateScripts rewrites it.
+Move files or folders under assets:// together with their identities and update supported paths. A font's glyph list
+moves along under the font's new name. Use dryRun to check script references. Send expected from that preview to
+accept its warnings. updateScripts also rewrites the paths it lists in the scripts; scriptPaths counts those it can.
+uses lists each place with its file and line, and whether updateScripts rewrites it.
 
 Arguments:
 
@@ -686,8 +686,9 @@ Result:
 Flags: (none)
 
 The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch,
-default rotation and colour forms, what a box in the Scene view selects, the limits of the undo history, and the
-question before a change that cannot be undone.
+default rotation and colour forms, what a box in the Scene view selects and whether the view matches the game's
+exposure, the limits of the undo history, the question before a change that cannot be undone, and the graphics
+backend and GPU validation of the editor window.
 
 Arguments:
 
@@ -706,19 +707,26 @@ Result:
 - `undoSizeMib`: `integer`; the most MiB it takes, in memory and on disk together
 - `warnUnrecorded`: `boolean`; the editor window asks before a change that is too large to undo; it asks before one
   that deletes either way
+- `graphicsBackend`: `"auto" | "d3d12" | "vulkan"`; what the editor window draws with, from its next start or
+  project on; another one where this PC lacks it
+- `gpuValidation`: `"off" | "debug_layer" | "gpu_based"`; how much the editor window's graphics device checks, from
+  its next start or project on
+- `matchGameExposure`: `boolean`; the lit Scene view is as bright as the game camera's picture
 
 ## `editor.preferences.set`
 
 Flags: (none)
 
 Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code
-font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects
-(Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the
-oldest undo steps at once. rotationForm and colourForm set the default Inspector modes for rows without their own
-choice. warnUnrecorded switches the question the editor window asks before a change of its own that is too large to
-undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only
-without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user
-UI state, not undoable.
+font's ligatures, boxSelection chooses what a box in the Scene view selects, matchGameExposure makes the lit Scene
+view as bright as the game camera's picture, undoSteps and undoSizeMib limit the undo history, and lowering one
+drops the oldest undo steps at once. graphicsBackend and gpuValidation choose what the editor window draws with from
+its next start, or the next project it opens, on: a backend this PC lacks falls back to another, --rhi and
+--gpu-validation win, and exported games keep their project's own. rotationForm and colourForm set the default
+Inspector modes for rows without their own choice. warnUnrecorded switches the question the editor window asks
+before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history,
+but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be
+written (one warning). Works headless too. Per-user UI state, not undoable.
 
 Arguments:
 
@@ -731,6 +739,9 @@ Arguments:
 | `undoSteps` | `integer` | no | minimum 16; maximum 10000 |
 | `undoSizeMib` | `integer` | no | minimum 64; maximum 65536 |
 | `warnUnrecorded` | `boolean` | no | |
+| `matchGameExposure` | `boolean` | no | |
+| `graphicsBackend` | `"auto" \| "d3d12" \| "vulkan"` | no | |
+| `gpuValidation` | `"off" \| "debug_layer" \| "gpu_based"` | no | |
 
 Result:
 
@@ -745,6 +756,11 @@ Result:
 - `undoSizeMib`: `integer`; the most MiB it takes, in memory and on disk together
 - `warnUnrecorded`: `boolean`; the editor window asks before a change that is too large to undo; it asks before one
   that deletes either way
+- `graphicsBackend`: `"auto" | "d3d12" | "vulkan"`; what the editor window draws with, from its next start or
+  project on; another one where this PC lacks it
+- `gpuValidation`: `"off" | "debug_layer" | "gpu_based"`; how much the editor window's graphics device checks, from
+  its next start or project on
+- `matchGameExposure`: `boolean`; the lit Scene view is as bright as the game camera's picture
 - `persisted`: `boolean`; false: kept for this session only
 
 ## `editor.quit`
@@ -1325,7 +1341,7 @@ Result:
 
 ## `module.build`
 
-Flags: `requires_project`, `editing_only`, `async`, `not_in_batch`
+Flags: `requires_project`, `editing_only`, `async`, `not_in_batch`, `runs_project_code`
 
 Runs the project's CMake build (extensions.build preset, or \<module>/build) for the editor's configuration with the
 cmake on the PATH, then reloads the module.
@@ -1386,7 +1402,7 @@ Result:
 
 ## `module.load`
 
-Flags: `mutates`, `editing_only`, `not_in_batch`, `no_undo`
+Flags: `mutates`, `editing_only`, `not_in_batch`, `no_undo`, `runs_project_code`
 
 Enqueues a load; the engine applies it at the next frame start and module.state reports the outcome.
 
@@ -1402,7 +1418,7 @@ Result:
 
 ## `module.reload`
 
-Flags: `mutates`, `not_in_batch`, `no_undo`
+Flags: `mutates`, `not_in_batch`, `no_undo`, `runs_project_code`
 
 Enqueues a reload of the module and its dependents (play stops and a dirty scene is saved first).
 
@@ -1597,7 +1613,7 @@ Notes: play.start sets the session clocks to 0; while editing they keep the valu
 
 ## `play.start`
 
-Flags: `requires_scene`, `editing_only`, `not_in_batch`
+Flags: `requires_scene`, `editing_only`, `not_in_batch`, `runs_project_code`
 
 Snapshots the scene and runs the simulation (EDITING -> PLAYING); the undo stack is frozen until play.stop: a scene
 edit is executed without being recorded, an on_disk command (a file change) is kept for play.stop. Starts the game
@@ -1941,7 +1957,7 @@ Result:
 
 ## `project.export`
 
-Flags: `requires_project`, `async`, `not_in_batch`
+Flags: `requires_project`, `async`, `not_in_batch`, `runs_project_code`
 
 Exports the current project settings into a directory, with progress events. After changes to assets_root or
 modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable,
@@ -1961,13 +1977,16 @@ progress leaves the previous game in place. Read startupCheck in the result or e
 to skip this run. The export runs over many frames and answers when it ends, without an overall limit; a second one
 answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or
 project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the
-result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/
-folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the
-engine source the editor was built from, and builds the scripts in the project's assets, writing a missing
-Game.csproj first; scripts still lying in the project's scripts folder refuse the export. Publishing and building
-need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's
-download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with
---no-scripting refuses a project that enables scripting.
+result. The game's C++ add-ons (the project's own modules with a binary and sources) are built in Distribution
+first, with the cmake on the PATH: the extensions.build preset, or each module's build/ folder. IO_ERROR says what
+to set up when there is neither or CMake makes no Distribution build. buildNativeModule false copies the last
+Distribution build instead, with a warning. publishManaged (default: the project enables scripting) copies the
+prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise
+publishes Conjure.Bootstrap from the engine source the editor was built from, and builds the scripts in the
+project's assets, writing a missing Game.csproj first; scripts still lying in the project's scripts folder refuse
+the export. Publishing and building need a .NET SDK: without a usable one the export fails naming the version
+global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers
+NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.
 
 Arguments:
 
@@ -2008,7 +2027,8 @@ Notes: other keys: `any`
 
 Flags: `requires_project`, `read_only`
 
-The open project's description, with path for its folder and projectFile for its file.
+The open project's description, with path for its folder, projectFile for its file, and icon for its picture's asset
+path (empty: Conjure's own).
 
 Arguments:
 
@@ -2063,8 +2083,9 @@ Flags: `not_in_batch`
 
 Opens a .cnjr file or its folder at the next frame boundary. Opening runs the project's scripts and native modules,
 so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path, state,
-prompt}); send project.trust first. Unsaved scene changes or unapplied import settings in Properties require
-discard: true, which drops them.
+prompt}); send project.trust first. With safeMode: true it opens in Safe Mode instead, trusted or not: none of its
+scripts, native modules, and builds runs, and no answer is recorded. Unsaved scene changes or unapplied import
+settings in Properties require discard: true, which drops them.
 
 Arguments:
 
@@ -2072,6 +2093,7 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `discard` | `boolean` | no | |
+| `safeMode` | `boolean` | no | |
 
 Result:
 
@@ -2115,8 +2137,8 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Merges members into the project (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts
-the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the
+Merges members into the project (startup_scene, icon, window, time, ...) as a JSON merge patch and saves it; replace
+puts the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the
 engine default. With the renderer, a changed rendering.defaults never fails worse: INVALID_ARGS naming the slash
 path, nothing saved, when a merge adds a problem at a new path or leaves one in a leaf it sets, or when a replace
 (an undo) holds a problem the rendering.defaults the project was opened with did not; problems already in the file
@@ -2124,10 +2146,11 @@ stay until fixed, their leaves at the engine default. The result applies live fr
 the renderer saves rendering.defaults unchecked. The legacy rendering.anti_aliasing (msaa) is moved into
 rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when the resulting document also holds
 rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else
-INVALID_ARGS. Undo supplies the earlier file as text, restoring its exact bytes, only while that file still matched
-the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way undo overwrites
-any hand edit made to the file after the change. A startup_scene changed to a path that is no known asset, or to an
-asset that is no scene, is saved and emits warning {code: "STARTUP_SCENE_UNKNOWN"}.
+INVALID_ARGS. Undo gives the file its exact earlier bytes back while nothing else changed it. After an edit made
+outside the editor, undo and redo change only this command's settings and keep the rest; a setting that was changed
+outside as well stays as it is, with a warning in the Console. A startup_scene changed to a path that is no known
+asset, or to an asset that is no scene, is saved and emits warning {code: "STARTUP_SCENE_UNKNOWN"}. icon is the
+asset path of the project's picture; empty or null is Conjure's own.
 
 Arguments:
 
@@ -2378,8 +2401,8 @@ Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
 
 Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state,
 which play.stop discards. A scene whose path is in the engine's or a module's read-only content is READ_ONLY_MOUNT.
-The first saved scene in the project's assets becomes the startup scene if none is set. A project.json failure warns
-and leaves the scene saved.
+The first saved scene in the project's assets becomes the startup scene if none is set. A project file that can't be
+written warns and leaves the scene saved.
 
 Arguments:
 
@@ -2450,7 +2473,7 @@ Result:
 
 ## `script.compile`
 
-Flags: `requires_project`, `async`, `not_in_batch`
+Flags: `requires_project`, `async`, `not_in_batch`, `runs_project_code`
 
 Compiles the C# files in the project's assets with dotnet build and answers with the diagnostics. It writes a
 missing Game.csproj into the project's folder, and the build goes to .conjure/scripts. A C# file from outside the
@@ -2623,7 +2646,7 @@ Result:
 
 ## `script.reload`
 
-Flags: `requires_project`
+Flags: `requires_project`, `runs_project_code`
 
 Loads the output of the last script.compile that succeeded into the script runtime (hot reload), or the Debug output
 before any. STALE_STATE when a script, the project file or a referenced DLL has changed since: run script.compile

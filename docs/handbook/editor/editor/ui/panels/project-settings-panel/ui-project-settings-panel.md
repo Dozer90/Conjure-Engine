@@ -289,32 +289,6 @@ class CONJURE_API project_settings_panel final : public editor_panel
 
 <div class="function-declaration" id="function-end-edit-1"><pre><code><span class="k">void</span> end_edit();</code></pre></div>
 
-#### `finds` {#function-finds}
-
-<div class="function-declaration" id="function-finds-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> finds(
-    std::string_view section,
-    std::string_view key) <span class="k">const</span>;</code></pre></div>
-
-<p>Whether the search finds a member by its label, its help, or its name in the file; and whether its row is drawn, which it is on every page the search does not narrow.</p>
-
-#### `finds_render_default` {#function-finds-render-default}
-
-<div class="function-declaration" id="function-finds-render-default-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> finds_render_default(
-    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> group,
-    <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored) <span class="k">const</span>;</code></pre></div>
-
-<p>Whether the search finds a row the rendering group <code>group</code> has now, <code>stored</code> being the file&#x27;s defaults; one of the text limits&#x27; heading, name, and help, which shows both; and the sound groups or one of them.</p>
-
-#### `finds_sound_groups` {#function-finds-sound-groups}
-
-<div class="function-declaration" id="function-finds-sound-groups-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> finds_sound_groups(
-    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span>;</code></pre></div>
-
-#### `finds_text_limits` {#function-finds-text-limits}
-
-<div class="function-declaration" id="function-finds-text-limits-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> finds_text_limits() <span class="k">const</span>;</code></pre></div>
-
 #### `group_key` {#function-group-key}
 
 <div class="function-declaration" id="function-group-key-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string group_key(
@@ -326,14 +300,40 @@ class CONJURE_API project_settings_panel final : public editor_panel
     std::string_view pointer,
     <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> value);</code></pre></div>
 
-#### `page_matches` {#function-page-matches}
+#### `match_member` {#function-match-member}
 
-<div class="function-declaration" id="function-page-matches-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> page_matches(
+<div class="function-declaration" id="function-match-member-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../project-settings-panel.html#symbol-ui-settings-match">settings_match</a> match_member(
+    std::string_view section,
+    std::string_view key) <span class="k">const</span>;</code></pre></div>
+
+<p>How the search finds a member, by its label, its name in the file, or its help; and whether its row is drawn, which it is on every page the search does not narrow.</p>
+
+#### `match_page` {#function-match-page}
+
+<div class="function-declaration" id="function-match-page-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../project-settings-panel.html#symbol-ui-settings-match">settings_match</a> match_page(
     <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view page,
     <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;file) <span class="k">const</span>;</code></pre></div>
 
-<p>Whether a page has something to draw that the search finds; the list leaves out every other page.</p>
+<p>The strongest match among what a page has to draw; the list leaves out a page without one.</p>
+
+#### `match_render_default` {#function-match-render-default}
+
+<div class="function-declaration" id="function-match-render-default-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../project-settings-panel.html#symbol-ui-settings-match">settings_match</a> match_render_default(
+    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> group,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored) <span class="k">const</span>;</code></pre></div>
+
+<p>How the search finds the rendering group <code>group</code> or a row it has now, <code>stored</code> being the file&#x27;s defaults; the text limits by their heading, name, or help, which shows both; and the sound groups or one of them.</p>
+
+#### `match_sound_groups` {#function-match-sound-groups}
+
+<div class="function-declaration" id="function-match-sound-groups-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../project-settings-panel.html#symbol-ui-settings-match">settings_match</a> match_sound_groups(
+    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span>;</code></pre></div>
+
+#### `match_text_limits` {#function-match-text-limits}
+
+<div class="function-declaration" id="function-match-text-limits-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../project-settings-panel.html#symbol-ui-settings-match">settings_match</a> match_text_limits() <span class="k">const</span>;</code></pre></div>
 
 #### `refresh_defaults_problems` {#function-refresh-defaults-problems}
 
@@ -356,3 +356,16 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-finds"></a>
+<a id="function-finds-1"></a>
+<a id="function-finds-render-default"></a>
+<a id="function-finds-render-default-1"></a>
+<a id="function-finds-sound-groups"></a>
+<a id="function-finds-sound-groups-1"></a>
+<a id="function-finds-text-limits"></a>
+<a id="function-finds-text-limits-1"></a>
+<a id="function-page-matches"></a>
+<a id="function-page-matches-1"></a>
+<!-- doc-legacy-anchors:end -->

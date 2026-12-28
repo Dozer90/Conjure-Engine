@@ -25,6 +25,14 @@ kind: header
 |---|---|
 | [`ui::project_settings_panel`](project-settings-panel/ui-project-settings-panel.md) |  |
 
+## Enumerations
+
+### `ui::settings_match` {#symbol-ui-settings-match}
+
+```cpp
+enum class settings_match : u8;
+```
+
 ## Forward Declarations
 
 ### `ui::project_icon` {#symbol-ui-project-icon}
