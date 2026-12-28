@@ -207,6 +207,28 @@ TEST_SUITE("editor/user_settings") {
         CHECK(settings.recentProjects[0].name == "Grid Sweeper");
     }
 
+    TEST_CASE("add_recent_project - a project keeps the later of its two times") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path root = directory.path() / "game";
+        editor_user_settings settings = {};
+        CONJURE_REQUIRE_OK(add_recent_project(settings, root, "Game"));
+        CHECK(settings.recentProjects.front().lastOpened == 0);
+        struct step {
+            i64 openedAt = 0;
+            i64 kept = 0;
+        };
+        for (const step &opened : {step{500, 500}, step{200, 500}, step{0, 500}, step{-3, 500}, step{501, 501}}) {
+            CAPTURE(opened.openedAt);
+            CONJURE_REQUIRE_OK(add_recent_project(settings, root, "Game", opened.openedAt));
+            REQUIRE(settings.recentProjects.size() == 1);
+            CHECK(settings.recentProjects.front().lastOpened == opened.kept);
+        }
+        // Another project's time is its own.
+        CONJURE_REQUIRE_OK(add_recent_project(settings, directory.path() / "other", "Other", 7));
+        CHECK(settings.recentProjects.front().lastOpened == 7);
+        CHECK(settings.recentProjects.back().lastOpened == 501);
+    }
+
     TEST_CASE("add_recent_project - an empty or relative root is INVALID_ARGUMENT and changes nothing") {
         const testing::temp_directory directory = {};
         editor_user_settings settings = {};
@@ -654,6 +676,72 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user settings - #469 lastOpened round trips, and a value that is no time is not known") {
+        testing::log_capture logs = {};
+        const testing::temp_directory directory = {};
+        editor_user_settings settings = {};
+        CONJURE_REQUIRE_OK(add_recent_project(settings, directory.path() / "old", "Old"));
+        CONJURE_REQUIRE_OK(add_recent_project(settings, directory.path() / "new", "New", 1798459200));
+        const std::string text = serialise_user_settings(settings);
+        const core::result<editor_user_settings> parsed = parse_user_settings(text);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value() == settings);
+        // A project whose time nobody knows has no member for it, as in the files of older editors.
+        const core::result<core::json::document> document = core::json::document::parse(text);
+        CONJURE_REQUIRE_OK(document);
+        CHECK(document.value().root()["recentProjects"][0]["lastOpened"].as_i64() == 1798459200);
+        CHECK_FALSE(document.value().root()["recentProjects"][1].contains("lastOpened"));
+
+        const std::string root = generic_utf8(directory.path() / "game");
+        for (const std::string_view other : {"-5", "\"yesterday\"", "1.5", "null", "18446744073709551615"}) {
+            CAPTURE(other);
+            const auto unknown = parse_user_settings(std::format(
+              "{{\"recentProjects\": [{{\"root\": \"{}\", \"name\": \"Game\", \"lastOpened\": {}}}]}}",
+              root,
+              other
+            ));
+            CONJURE_REQUIRE_OK(unknown);
+            REQUIRE(unknown.value().recentProjects.size() == 1);
+            CHECK(unknown.value().recentProjects.front().lastOpened == 0);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("parse_user_settings - #469 the entry a duplicate leaves has the later time") {
+        const testing::temp_directory directory = {};
+        const std::string root = generic_utf8(directory.path() / "game");
+        const auto parsed = parse_user_settings(std::format(
+          "{{\"recentProjects\": [{{\"root\": \"{0}\", \"name\": \"Now\", \"lastOpened\": 20}}, "
+          "{{\"root\": \"{0}/\", \"name\": \"Before\", \"lastOpened\": 30}}]}}",
+          root
+        ));
+        CONJURE_REQUIRE_OK(parsed);
+        REQUIRE(parsed.value().recentProjects.size() == 1);
+        CHECK(parsed.value().recentProjects.front().name == "Now");
+        CHECK(parsed.value().recentProjects.front().lastOpened == 30);
+    }
+
+    TEST_CASE("user settings - #469 newProjectLocation is written once there is one, and only a full path counts") {
+        testing::log_capture logs = {};
+        const testing::temp_directory directory = {};
+        editor_user_settings settings = {};
+        CHECK(serialise_user_settings(settings).find("newProjectLocation") == std::string::npos);
+        settings.newProjectLocation = (directory.path() / utf8_path("Mes jeux \xC3\xA9t\xC3\xA9")).lexically_normal();
+        const core::result<editor_user_settings> parsed = parse_user_settings(serialise_user_settings(settings));
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value() == settings);
+        for (const std::string_view other : {"\"games\"", "\"\"", "4", "null"}) {
+            CAPTURE(other);
+            const auto unknown = parse_user_settings(
+              std::format("{{\"uiScale\": 125, \"newProjectLocation\": {}}}", other)
+            );
+            CONJURE_REQUIRE_OK(unknown);
+            CHECK(unknown.value().newProjectLocation.empty());
+            CHECK(unknown.value().uiScale == 125);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
     TEST_CASE("update_user_settings - two editors keep each other's widths, the last writer wins on a key (#352)") {
         const testing::temp_directory directory = {};
         const auto write = [&directory](std::string_view key, std::optional<f32> width) {
@@ -851,6 +939,12 @@ TEST_SUITE("editor/user_settings") {
         editor_user_settings relative = {};
         relative.recentProjects.push_back({utf8_path("relative/project"), "Relative"});
         CONJURE_CHECK_ERROR(save_user_settings(directory.path(), relative), core::error_code::INVALID_ARGUMENT);
+        editor_user_settings relativeLocation = {};
+        relativeLocation.newProjectLocation = utf8_path("relative/games");
+        CONJURE_CHECK_ERROR(
+          save_user_settings(directory.path(), relativeLocation),
+          core::error_code::INVALID_ARGUMENT
+        );
         CONJURE_CHECK_ERROR(save_user_settings({}, editor_user_settings{}), core::error_code::INVALID_ARGUMENT);
         for (const u32 percent : {MIN_UI_SCALE - 1, MAX_UI_SCALE + 1}) {
             CAPTURE(percent);
@@ -900,16 +994,19 @@ TEST_SUITE("editor/user_settings") {
         const testing::temp_directory directory = {};
         const std::filesystem::path config = directory.path() / "config";
         // Two editors share the folder; each records its project without having reloaded the file.
-        CONJURE_REQUIRE_OK(record_recent_project(config, directory.path() / "first", "First"));
+        CONJURE_REQUIRE_OK(record_recent_project(config, directory.path() / "first", "First", 11));
         const core::result<editor_user_settings> second = record_recent_project(
           config,
           directory.path() / "second",
-          "Second"
+          "Second",
+          22
         );
         CONJURE_REQUIRE_OK(second);
         REQUIRE(second.value().recentProjects.size() == 2);
         CHECK(second.value().recentProjects[0].name == "Second");
+        CHECK(second.value().recentProjects[0].lastOpened == 22);
         CHECK(second.value().recentProjects[1].name == "First");
+        CHECK(second.value().recentProjects[1].lastOpened == 11);
         CHECK(load_user_settings(config).settings == second.value());
     }
 

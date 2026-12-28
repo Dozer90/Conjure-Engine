@@ -201,6 +201,16 @@ namespace {
         return count;
     }
 
+    /// <summary>
+    /// The recent projects without their times, which come from the clock (the case about the times checks those).
+    /// </summary>
+    [[nodiscard]] std::vector<recent_project> without_times(std::vector<recent_project> projects) {
+        for (recent_project &project : projects) {
+            project.lastOpened = 0;
+        }
+        return projects;
+    }
+
 #if defined(CONJURE_EDITOR_TEST_HAS_BINDINGS) && CONJURE_EDITOR_TEST_HAS_BINDINGS
     /// <summary>
     /// The bindings subsystem of the editor's engine, or nullptr when none was added.
@@ -2119,13 +2129,30 @@ TEST_SUITE("editor/editor_application") {
           {root, "started"},
           {(games.path() / "older").lexically_normal(), "Older"},
         };
-        CHECK(editor.context().user_settings().recentProjects == expected);
+        CHECK(without_times(editor.context().user_settings().recentProjects) == expected);
         CHECK(editor.context().user_settings().activeTheme == "Deep Ocean");
         const user_settings_load file = load_user_settings(editor.user_config_directory());
         CHECK(file.state == user_settings_state::LOADED);
-        CHECK(file.settings.recentProjects == expected);
+        CHECK(without_times(file.settings.recentProjects) == expected);
         CHECK(file.settings.activeTheme == "Deep Ocean");
         CHECK(recent_project_warnings(editor.log()) == 0);
+    }
+
+    TEST_CASE("editor_application - #469 a session that records remembers when it opened the project") {
+        const testing::temp_directory games = {};
+        editor_user_settings stored = {};
+        CONJURE_REQUIRE_OK(add_recent_project(stored, games.path() / "older", "Older"));
+        editor_test::headless_editor_options options = {};
+        options.recordRecentProjects = true;
+        options.userSettingsJson = serialise_user_settings(stored);
+        editor_test::headless_editor editor(options);
+        const std::vector<recent_project> &projects = editor.context().user_settings().recentProjects;
+        REQUIRE(projects.size() == 2);
+        // Seconds since 1970: later than the day this case was written, and no count of milliseconds.
+        CHECK(projects.front().lastOpened > 1798329600);
+        CHECK(projects.front().lastOpened < 100000000000);
+        CHECK(projects.back().lastOpened == 0);
+        CHECK(load_user_settings(editor.user_config_directory()).settings.recentProjects == projects);
     }
 
     TEST_CASE("editor_application - a session that records puts each project a project.open switches to first and "
@@ -2165,10 +2192,10 @@ TEST_SUITE("editor/editor_application") {
           {elsewhere, "Elsewhere"},
           {started, "started"},
         };
-        CHECK(editor.context().user_settings().recentProjects == expected);
+        CHECK(without_times(editor.context().user_settings().recentProjects) == expected);
         CHECK(editor.context().user_settings().activeTheme == "Synthwave");
         const user_settings_load file = load_user_settings(editor.user_config_directory());
-        CHECK(file.settings.recentProjects == expected);
+        CHECK(without_times(file.settings.recentProjects) == expected);
         CHECK(file.settings.activeTheme == "Autumn");
     }
 
@@ -2202,9 +2229,10 @@ TEST_SUITE("editor/editor_application") {
         CHECK(editor.context().project()->description().name == "started");
 
         const std::vector<recent_project> inMemory = {{started, "started"}};
-        CHECK(editor.context().user_settings().recentProjects == inMemory);
+        CHECK(without_times(editor.context().user_settings().recentProjects) == inMemory);
         const std::vector<recent_project> inFile = {{elsewhere, "Elsewhere"}, {started, "started"}};
-        CHECK(load_user_settings(editor.user_config_directory()).settings.recentProjects == inFile);
+        const user_settings_load file = load_user_settings(editor.user_config_directory());
+        CHECK(without_times(file.settings.recentProjects) == inFile);
     }
 
     TEST_CASE("editor_application - a recording session whose settings file cannot be written warns once and lists "
@@ -2225,7 +2253,7 @@ TEST_SUITE("editor/editor_application") {
         const std::vector<recent_project> expected = {
           {application.context().project()->root_directory(), "unwritable"},
         };
-        CHECK(application.context().user_settings().recentProjects == expected);
+        CHECK(without_times(application.context().user_settings().recentProjects) == expected);
         CHECK(application.context().user_settings().activeTheme == DEFAULT_THEME_NAME);
         CHECK(editor_test::read_text_file(directory.file("not_a_folder")) == "plain text");
         application.shutdown();
@@ -2256,7 +2284,7 @@ TEST_SUITE("editor/editor_application") {
           {editor.context().project()->root_directory(), "other"},
           {started, "started"},
         };
-        CHECK(editor.context().user_settings().recentProjects == expected);
+        CHECK(without_times(editor.context().user_settings().recentProjects) == expected);
         CHECK(editor_test::read_text_file(editor.user_config_directory() / USER_SETTINGS_FILE_NAME) == fileBefore);
         CHECK(recent_project_warnings(editor.log()) == 0);
     }

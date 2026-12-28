@@ -10,6 +10,7 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
@@ -91,6 +92,7 @@ namespace conjure::editor {
           editor_user_settings &settings,
           const std::filesystem::path &root,
           std::string_view name,
+          i64 openedAt,
           root_comparison comparison
         ) {
             if (root.empty() || !root.is_absolute()) {
@@ -104,12 +106,16 @@ namespace conjure::editor {
             if (entry.name.empty()) {
                 entry.name = generic_utf8(entry.root);
             }
+            entry.lastOpened = std::max(i64{0}, openedAt);
 
             std::erase_if(settings.recentProjects, [&entry, comparison](const recent_project &existing) {
-                if (comparison == root_comparison::FOLDER) {
-                    return same_recent_root(existing.root, entry.root);
+                const bool same = comparison == root_comparison::FOLDER ?
+                  same_recent_root(existing.root, entry.root) :
+                  normalise_recent_root(existing.root) == entry.root;
+                if (same) {
+                    entry.lastOpened = std::max(entry.lastOpened, existing.lastOpened);
                 }
-                return normalise_recent_root(existing.root) == entry.root;
+                return same;
             });
             settings.recentProjects.insert(settings.recentProjects.begin(), std::move(entry));
             if (settings.recentProjects.size() > MAX_RECENT_PROJECTS) {
@@ -232,6 +238,11 @@ namespace conjure::editor {
               parse_graphics_backend(root["graphicsBackend"].as_string()).value_or(settings.graphicsBackend);
             settings.gpuValidation =
               parse_gpu_validation(root["gpuValidation"].as_string()).value_or(settings.gpuValidation);
+            const std::filesystem::path location =
+              user_settings_path_from_utf8(root["newProjectLocation"].as_string());
+            if (location.is_absolute()) {
+                settings.newProjectLocation = normalise_recent_root(location);
+            }
             if (!root.contains("recentProjects")) {
                 return settings;
             }
@@ -255,14 +266,23 @@ namespace conjure::editor {
                 if (!projectRoot.is_absolute()) {
                     return invalid_settings(std::format("recentProjects[{}].root: expected an absolute folder", index));
                 }
-                entries.push_back({std::move(projectRoot), std::string(name.as_string())});
+                // A time that is no whole number above 0 is one nobody knows, never a file nobody can use.
+                const core::json::value opened = entry["lastOpened"];
+                const i64 openedAt = opened.is_integer() ? std::max(i64{0}, opened.as_i64(0)) : i64{0};
+                entries.push_back({std::move(projectRoot), std::string(name.as_string()), openedAt});
                 ++index;
             }
             // From the oldest to the most recent, so each entry lands in front of the older ones and a duplicate keeps
             // the place of its most recent spelling. Spellings only: each entry was compared with the others when it
             // was recorded, and a load must not wait on a drive or share that is offline now.
             for (auto entry = entries.rbegin(); entry != entries.rend(); ++entry) {
-                CONJURE_TRY(put_recent_project(settings, entry->root, entry->name, root_comparison::SPELLING));
+                CONJURE_TRY(put_recent_project(
+                  settings,
+                  entry->root,
+                  entry->name,
+                  entry->lastOpened,
+                  root_comparison::SPELLING
+                ));
             }
             return settings;
         }
@@ -273,10 +293,14 @@ namespace conjure::editor {
         void fill_document(core::json::document &document, const editor_user_settings &settings) {
             core::json::document projects = core::json::document::array();
             for (const recent_project &project : settings.recentProjects) {
-                projects.push_back(core::json::object({
+                core::json::document entry = core::json::object({
                   {"root", std::string_view(generic_utf8(project.root))},
                   {"name", std::string_view(project.name)},
-                }));
+                });
+                if (project.lastOpened > 0) {
+                    entry.set("lastOpened", project.lastOpened);
+                }
+                projects.push_back(entry);
             }
             document.set("schema_version", USER_SETTINGS_SCHEMA_VERSION);
             document.set("activeTheme", std::string_view(settings.activeTheme));
@@ -341,6 +365,10 @@ namespace conjure::editor {
                 document.root().contains("gpuValidation")) {
                 document.set("gpuValidation", engine::to_string(settings.gpuValidation));
             }
+            if (!settings.newProjectLocation.empty() || document.root().contains("newProjectLocation")) {
+                const std::string location = generic_utf8(settings.newProjectLocation);
+                document.set("newProjectLocation", std::string_view(location));
+            }
         }
 
         /// <summary>
@@ -371,6 +399,9 @@ namespace conjure::editor {
                 if (!settings.recentProjects[index].root.is_absolute()) {
                     return invalid_settings(std::format("recentProjects[{}].root: expected an absolute folder", index));
                 }
+            }
+            if (!settings.newProjectLocation.empty() && !settings.newProjectLocation.is_absolute()) {
+                return invalid_settings("newProjectLocation: expected an absolute folder");
             }
             return core::result<void>::success();
         }
@@ -486,9 +517,10 @@ namespace conjure::editor {
     core::result<void> add_recent_project(
       editor_user_settings &settings,
       const std::filesystem::path &root,
-      std::string_view name
+      std::string_view name,
+      i64 openedAt
     ) {
-        return put_recent_project(settings, root, name, root_comparison::FOLDER);
+        return put_recent_project(settings, root, name, openedAt, root_comparison::FOLDER);
     }
 
     std::string_view to_string(assets_view view) noexcept {
@@ -639,13 +671,14 @@ namespace conjure::editor {
     core::result<editor_user_settings> record_recent_project(
       const std::filesystem::path &configDirectory,
       const std::filesystem::path &root,
-      std::string_view name
+      std::string_view name,
+      i64 openedAt
     ) {
         // Checked before the file is touched: an argument that cannot be recorded writes nothing.
         editor_user_settings probe = {};
-        CONJURE_TRY(add_recent_project(probe, root, name));
-        return update_user_settings(configDirectory, [&root, name](editor_user_settings &settings) {
-            (void) add_recent_project(settings, root, name);
+        CONJURE_TRY(add_recent_project(probe, root, name, openedAt));
+        return update_user_settings(configDirectory, [&root, name, openedAt](editor_user_settings &settings) {
+            (void) add_recent_project(settings, root, name, openedAt);
         });
     }
 }

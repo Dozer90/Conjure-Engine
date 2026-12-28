@@ -30,6 +30,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <iostream>
@@ -1144,17 +1145,21 @@ namespace conjure::editor {
         // relative or spelled differently.
         const std::filesystem::path &root = project->root_directory();
         const std::string &name = project->description().name;
+        const i64 openedAt = std::chrono::duration_cast<std::chrono::seconds>(
+          std::chrono::system_clock::now().time_since_epoch()
+        ).count();
         editor_user_settings &settings = mContext->user_settings();
         if (mContext->user_config_directory().empty()) {
             // No folder to keep the list in (user_config_directory_for warned once): the list of this session still
             // gets the project. A root that is not absolute cannot be listed at all, so that failure is ignored.
-            (void) add_recent_project(settings, root, name);
+            (void) add_recent_project(settings, root, name, openedAt);
             return;
         }
         core::result<editor_user_settings> recorded = record_recent_project(
           mContext->user_config_directory(),
           root,
-          name
+          name,
+          openedAt
         );
         if (!recorded.has_value()) {
             CONJURE_LOG_WARN(
@@ -1162,7 +1167,7 @@ namespace conjure::editor {
               "recent projects: the project could not be recorded ({}); only this session lists it",
               recorded.get_error().to_string()
             );
-            (void) add_recent_project(settings, root, name);
+            (void) add_recent_project(settings, root, name, openedAt);
             return;
         }
         // Only the list is taken from the file: another editor may have chosen another theme meanwhile, and this one

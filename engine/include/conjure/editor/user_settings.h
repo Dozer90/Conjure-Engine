@@ -21,7 +21,8 @@
 //
 //   {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100, "codeLigatures": true,
 //    "undoSteps": 1024, "undoSizeMib": 4096, "warnUnrecorded": true,
-//    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}],
+//    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper", "lastOpened": 1798459200}],
+//    "newProjectLocation": "C:/Users/Jo/Games",
 //    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210},
 //    "valueForms": {"conjure.scene.local_transform.rotation": "quaternion"}, "assetsView": "tiles",
 //    "boxSelection": "intersect", "matchGameExposure": false, "graphicsBackend": "vulkan",
@@ -100,6 +101,7 @@ namespace conjure::editor {
     struct recent_project {
         std::filesystem::path root = {};    // absolute and lexically normal, no trailing separator
         std::string name = {};              // display name (project.json "name"), UTF-8
+        i64 lastOpened = 0;                 // seconds since 1970 (UTC); 0: not known, an older editor recorded it
 
         [[nodiscard]] bool operator==(const recent_project &) const = default;
     };
@@ -172,6 +174,8 @@ namespace conjure::editor {
         // exported game's. AUTO, D3D12 or VULKAN; one that can't start is a preference (tryOtherBackends).
         engine::rhi_backend_choice graphicsBackend = engine::rhi_backend_choice::AUTO;
         engine::gpu_validation_level gpuValidation = engine::gpu_validation_level::OFF;
+        std::filesystem::path newProjectLocation = {};            // the folder the last new project went into,
+                                                                    // absolute; empty until one was made
 
         [[nodiscard]] bool operator==(const editor_user_settings &) const = default;
     };
@@ -231,12 +235,14 @@ namespace conjure::editor {
     /// <summary>
     /// Puts a project at the front of the recent list: an entry naming the same project (same_recent_root) is removed
     /// first and the list is cut to MAX_RECENT_PROJECTS. An empty 'name' is replaced by the root's folder name.
+    /// 'openedAt' (recent_project::lastOpened) never puts back the time of an entry it replaces: the later one stays.
     /// INVALID_ARGUMENT, and the list unchanged, when 'root' is empty or not absolute.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> add_recent_project(
       editor_user_settings &settings,
       const std::filesystem::path &root,
-      std::string_view name
+      std::string_view name,
+      i64 openedAt = 0
     );
 
     /// <summary>
@@ -264,8 +270,9 @@ namespace conjure::editor {
     /// an absolute folder and a string name. An unknown rotationForm or colourForm falls back to its own default.
     /// A columnWidths or valueForms member that is not an object, each entry of them set_column_width or
     /// set_value_form would not keep, an assetsView that names no view, a boxSelection that names no style,
-    /// a non-boolean matchGameExposure, and a graphicsBackend or gpuValidation that names no choice are dropped on
-    /// their own, without a message.
+    /// a non-boolean matchGameExposure, a graphicsBackend or gpuValidation that names no choice, a lastOpened that is
+    /// not a whole number above 0, and a newProjectLocation that is not an absolute folder are dropped on their own,
+    /// without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 
@@ -316,6 +323,7 @@ namespace conjure::editor {
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> record_recent_project(
       const std::filesystem::path &configDirectory,
       const std::filesystem::path &root,
-      std::string_view name
+      std::string_view name,
+      i64 openedAt = 0
     );
 }
