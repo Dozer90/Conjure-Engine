@@ -234,10 +234,11 @@ namespace conjure::editor::ui {
         {
             const kit::property_row row(section, BOX_SELECTION, {
               .label = preference_label(BOX_SELECTION), .hint = help::preference_text(BOX_SELECTION),
-              .height = box_selection_cards_size().y,
+              .height = box_selection_cards_size(section.values_width()).y,
             });
+            const kit::rect &values = row.values();
             pressed = box_selection_cards(
-              row.values().min, context.user_settings().boxSelection, mCardSeconds, mCardsStill
+              values.min, values.width(), context.user_settings().boxSelection, mCardSeconds, mCardsStill
             );
         }
         mCardSeconds += static_cast<f64>(kit::frame_seconds());

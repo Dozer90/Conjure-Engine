@@ -11,6 +11,9 @@
 #include "editor/ui/settings_window.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/widget.h"
@@ -72,6 +75,23 @@ namespace {
                 scope.begin_frame();
                 {
                     const editor_test::kit_frame kitFrame(editor.context());
+                    panel.draw(editor.context());
+                }
+                scope.end_frame();
+            }
+        }
+
+        /// <summary>
+        /// 'count' frames of the window as narrow as it goes, and tall enough to show its page whole.
+        /// </summary>
+        void least_width(int count) {
+            for (int frame = 0; frame < count; ++frame) {
+                scope.begin_frame();
+                {
+                    const editor_test::kit_frame kitFrame(editor.context());
+                    const f32 width = kit::OWN_WINDOW_LEAST.x * uiKit.kit().tokens().scale;
+                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(width, 800.0f), ImGuiCond_Always);
                     panel.draw(editor.context());
                 }
                 scope.end_frame();
@@ -222,6 +242,30 @@ TEST_SUITE("editor/ui/panels/preferences_panel") {
             });
         }
         CHECK(missing == std::vector<std::string>{});
+    }
+
+    TEST_CASE("preferences_panel - at the window's least size each box selection card is whole inside its page") {
+        preferences_view view{};
+        for (const f32 scale : {1.0f, 1.5f}) {
+            CAPTURE(scale);
+            view.uiKit.kit().apply_theme(view.editor.context().themes().active(), scale);
+            view.panel.show_page(preferences_panel::SCENE_VIEW_PAGE);
+            view.least_width(3);
+            const kit::rect row = record().items()[preferences_view::row_index("boxSelection")].bounds;
+            f32 end = row.min.y;
+            for (const std::string_view key : {"intersect", "origin", "encompass"}) {
+                CAPTURE(key);
+                const kit::record_item &card = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+                CHECK(card.bounds.width() == kit::CHOICE_CARD_WIDTH * scale);
+                CHECK(card.bounds.min.x >= row.min.x + kit::PAGE_LABEL * scale);
+                CHECK(card.bounds.max.x <= row.max.x);
+                CHECK(card.bounds.min.y >= end);
+                end = card.bounds.max.y;
+            }
+            // The row is as tall as its cards: the next one is under them.
+            CHECK(end <= row.max.y);
+            CHECK(record().items()[preferences_view::row_index("matchGameExposure")].bounds.min.y >= row.max.y);
+        }
     }
 
     TEST_CASE("preferences_panel - it works without a project") {

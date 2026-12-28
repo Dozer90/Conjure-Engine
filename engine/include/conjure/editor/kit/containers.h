@@ -1674,6 +1674,12 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
+            /// How wide a row's values are (property_row::values()), in pixels, for a caller that has to know it
+            /// before the row: what wraps to it sets the row's height (property_row_props::height).
+            /// </summary>
+            [[nodiscard]] f32 values_width() const noexcept;
+
+            /// <summary>
             /// The next line of the body for a widget of 'size': at the body's left (past the indent of the groups
             /// around it), 'size.x' wide (0 or more than the body: the body's width), 'size.y' tall; the body advances
             /// past it and GAP_SECTION_ROW. A line across the divider's x covers the divider: its line stops at the

@@ -50,6 +50,33 @@ namespace conjure::editor::ui {
             return CARDS.front();
         }
 
+        struct placed_cards {
+            std::array<kit::rect, CARDS.size()> areas = {};
+            math::vec2 size = math::vec2(0.0f);
+        };
+
+        /// <summary>
+        /// The cards from 'corner', as many on a line as 'width' has room for and at least one.
+        /// </summary>
+        [[nodiscard]] placed_cards place_cards(const math::vec2 &corner, f32 width) {
+            const kit::kit_context &kit = kit::require_kit();
+            const f32 gap = std::round(BOX_CARD_GAP * kit.tokens().scale);
+            placed_cards placed = {};
+            math::vec2 at(0.0f);
+            for (usize index = 0; index < CARDS.size(); ++index) {
+                const kit::choice_card_props props = {.label = CARDS[index].name};
+                const math::vec2 one = kit::measure(props, kit.metrics(), kit.tokens());
+                if (at.x > 0.0f && at.x + one.x > width) {
+                    at = math::vec2(0.0f, placed.size.y + gap);
+                }
+                placed.areas[index] = kit::rect::at(corner + at, one);
+                placed.size.x = std::max(placed.size.x, at.x + one.x);
+                placed.size.y = std::max(placed.size.y, at.y + one.y);
+                at.x += one.x + gap;
+            }
+            return placed;
+        }
+
         void paint_picture(
           const kit::painter &paint,
           const kit::rect &area,
@@ -91,34 +118,24 @@ namespace conjure::editor::ui {
         return {static_cast<f32>(grown), share >= card.selectedFrom};
     }
 
-    math::vec2 box_selection_cards_size() {
-        const kit::kit_context &kit = kit::require_kit();
-        const f32 gap = std::round(BOX_CARD_GAP * kit.tokens().scale);
-        math::vec2 size(0.0f);
-        for (const box_card &card : CARDS) {
-            const kit::choice_card_props props = {.label = card.name};
-            const math::vec2 one = kit::measure(props, kit.metrics(), kit.tokens());
-            size.x += one.x + (size.x > 0.0f ? gap : 0.0f);
-            size.y = std::max(size.y, one.y);
-        }
-        return size;
+    math::vec2 box_selection_cards_size(f32 width) {
+        return place_cards(math::vec2(0.0f), width).size;
     }
 
     std::optional<box_selection> box_selection_cards(
       const math::vec2 &corner,
+      f32 width,
       box_selection chosen,
       f64 seconds,
       bool still
     ) {
-        const kit::kit_context &kit = kit::require_kit();
-        const kit::token_set &tokens = kit.tokens();
-        const f32 gap = std::round(BOX_CARD_GAP * tokens.scale);
+        const kit::token_set &tokens = kit::require_kit().tokens();
+        const placed_cards placed = place_cards(corner, width);
         std::optional<box_selection> pressed = {};
-        f32 left = corner.x;
-        for (const box_card &card : CARDS) {
+        for (usize index = 0; index < CARDS.size(); ++index) {
+            const box_card &card = CARDS[index];
+            const kit::rect &area = placed.areas[index];
             const kit::choice_card_props props = {.label = card.name, .selected = card.style == chosen};
-            const kit::rect area =
-              kit::rect::at(math::vec2(left, corner.y), kit::measure(props, kit.metrics(), tokens));
             if (kit::choice_card(to_string(card.style), props, area)) {
                 pressed = card.style;
             }
@@ -129,7 +146,6 @@ namespace conjure::editor::ui {
               box_card_at(card.style, seconds, still),
               tokens
             );
-            left = area.max.x + gap;
         }
         return pressed;
     }

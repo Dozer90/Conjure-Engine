@@ -3256,6 +3256,10 @@ namespace conjure::editor::kit {
         return slots;
     }
 
+    f32 property_section::values_width() const noexcept {
+        return slots_of(rect{math::vec2(mBodyLeft, 0.0f), math::vec2(mBodyRight, 0.0f)}).values.width();
+    }
+
     void property_section::resolve_width(u32 widthScope, std::string_view widthName) {
         const token_set &tokens = mKit->tokens();
         const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);

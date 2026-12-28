@@ -34,16 +34,17 @@ namespace conjure::editor::ui {
     [[nodiscard]] box_card_frame box_card_at(box_selection style, f64 seconds, bool still) noexcept;
 
     /// <summary>
-    /// The room the three cards take, in pixels.
+    /// The room the three cards take in 'width' pixels, which holds as many of them on a line as fit, at least one.
     /// </summary>
-    [[nodiscard]] math::vec2 box_selection_cards_size();
+    [[nodiscard]] math::vec2 box_selection_cards_size(f32 width);
 
     /// <summary>
-    /// The cards side by side from 'corner', keyed by their styles' names ("intersect"), 'chosen' marked; the style
-    /// pressed in this frame.
+    /// The cards side by side from 'corner', on more lines where 'width' has no room for the three, keyed by their
+    /// styles' names ("intersect"), 'chosen' marked; the style pressed in this frame.
     /// </summary>
     [[nodiscard]] std::optional<box_selection> box_selection_cards(
       const math::vec2 &corner,
+      f32 width,
       box_selection chosen,
       f64 seconds,
       bool still

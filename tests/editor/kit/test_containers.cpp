@@ -4060,9 +4060,11 @@ TEST_SUITE("editor/kit/containers") {
         rect values = {};
         rect label = {};
         rect next = {};
+        f32 told = 0.0f;
         const std::function<void()> body = [&] {
             property_grid grid("page", {.width = 656.0f, .page = true});
             property_section section(grid, "scene", {.title = "Scene View"});
+            told = section.values_width();
             {
                 const property_row row(section, "cards", {.label = "Box selection", .height = 116.0f});
                 bounds = row.bounds();
@@ -4077,6 +4079,9 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(bounds.height() == 116.0f);
         CHECK(values.min.y == bounds.min.y);
         CHECK(values.max.y == bounds.max.y);
+        // Known before the row, so that what wraps to it can say how tall the row is.
+        CHECK(told == values.width());
+        CHECK(told == 442.0f);
         CHECK(label.height() == 26.0f);
         CHECK(label.centre().y == bounds.centre().y);
         CHECK(next.min.y == bounds.max.y + 9.0f);

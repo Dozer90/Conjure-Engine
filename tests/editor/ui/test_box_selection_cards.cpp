@@ -81,6 +81,7 @@ TEST_SUITE("editor/ui/box_selection_cards") {
         editor_test::ui_kit uiKit;
         std::optional<box_selection> pressed = {};
         const math::vec2 corner(20.0f, 20.0f);
+        f32 width = 700.0f;
         math::vec2 size(0.0f);
         const auto draw = [&](f64 seconds) {
             scope.begin_frame();
@@ -89,8 +90,8 @@ TEST_SUITE("editor/ui/box_selection_cards") {
                 ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
                 ImGui::SetNextWindowSize(ImVec2(800.0f, 400.0f));
                 ImGui::Begin("cards", nullptr, ImGuiWindowFlags_NoDecoration);
-                size = box_selection_cards_size();
-                if (const auto style = box_selection_cards(corner, box_selection::ORIGIN, seconds, false)) {
+                size = box_selection_cards_size(width);
+                if (const auto style = box_selection_cards(corner, width, box_selection::ORIGIN, seconds, false)) {
                     pressed = style;
                 }
                 ImGui::End();
@@ -118,5 +119,31 @@ TEST_SUITE("editor/ui/box_selection_cards") {
         draw(2.1);
         draw(2.2);
         CHECK(pressed == box_selection::INTERSECT);
+
+        // The cards go on on the next line where the width ends: two and one, then one on each, however narrow.
+        const math::vec2 one = CONJURE_REQUIRE_NOT_NULL(record.find("intersect")).bounds.size();
+        const f32 row = size.x;
+        const auto places = [&](f32 room) {
+            width = room;
+            draw(2.3);
+            std::array<math::vec2, 3> corners = {};
+            for (usize index = 0; index < STYLES.size(); ++index) {
+                const kit::rect bounds = CONJURE_REQUIRE_NOT_NULL(record.find(to_string(STYLES[index]))).bounds;
+                CHECK(bounds.size() == one);
+                corners[index] = bounds.min - corner;
+            }
+            CHECK(size.y == corners[2].y + one.y);
+            return corners;
+        };
+        const f32 gap = (row - one.x * 3.0f) * 0.5f;
+        CHECK(places(row)[2] == math::vec2(row - one.x, 0.0f));
+        const std::array<math::vec2, 3> two = places(row - 1.0f);
+        CHECK(two[1] == math::vec2(one.x + gap, 0.0f));
+        CHECK(two[2] == math::vec2(0.0f, one.y + gap));
+        for (const f32 narrow : {one.x + 1.0f, one.x * 0.5f}) {
+            const std::array<math::vec2, 3> single = places(narrow);
+            CHECK(single[1] == two[2]);
+            CHECK(single[2] == two[2] * 2.0f);
+        }
     }
 }
