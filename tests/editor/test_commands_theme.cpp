@@ -619,6 +619,9 @@ TEST_SUITE("editor/commands_theme") {
         CHECK(fresh.root()["uiScale"].as_u64() == DEFAULT_UI_SCALE);
         CHECK(fresh.root()["codeLigatures"].as_bool(false));
         CHECK(fresh.root()["boxSelection"].as_string() == "encompass");
+        CHECK(fresh.root()["graphicsBackend"].as_string() == "auto");
+        CHECK(fresh.root()["gpuValidation"].as_string() == "off");
+        CHECK(fresh.root()["matchGameExposure"].as_bool(false));
         CHECK(fresh.root()["undoSteps"].as_u64() == DEFAULT_UNDO_STEPS);
         CHECK(fresh.root()["undoSizeMib"].as_u64() == DEFAULT_UNDO_SIZE_MIB);
         editor.context().user_settings().uiScale = 150;
@@ -759,6 +762,35 @@ TEST_SUITE("editor/commands_theme") {
         CHECK(editor.fail("editor.preferences.set", core::json::object({{"boxSelection", "touch"}})) ==
               protocol_error_code::INVALID_ARGS);
         CHECK(editor.context().user_settings().boxSelection == box_selection::ORIGIN);
+    }
+
+    TEST_CASE("editor.preferences.set - graphics choices are saved, and wrong names refused") {
+        editor_test::headless_editor editor = {};
+        const core::json::document set = editor.ok("editor.preferences.set", core::json::object({
+          {"graphicsBackend", "vulkan"}, {"gpuValidation", "debug_layer"}, {"matchGameExposure", false},
+        }));
+        CHECK(set.root()["graphicsBackend"].as_string() == "vulkan");
+        CHECK(set.root()["gpuValidation"].as_string() == "debug_layer");
+        CHECK_FALSE(set.root()["matchGameExposure"].as_bool(true));
+        CHECK(set.root()["persisted"].as_bool(false));
+        // One of them alone leaves the others.
+        (void) editor.ok("editor.preferences.set", core::json::object({{"gpuValidation", "gpu_based"}}));
+        const std::optional<editor_user_settings> stored = settings_file(editor);
+        REQUIRE(stored.has_value());
+        CHECK(stored->graphicsBackend == engine::rhi_backend_choice::VULKAN);
+        CHECK(stored->gpuValidation == engine::gpu_validation_level::GPU_BASED);
+        CHECK_FALSE(stored->matchGameExposure);
+        for (const core::json::document &args : {
+               core::json::object({{"graphicsBackend", "null"}}),
+               core::json::object({{"graphicsBackend", "metal"}}),
+               core::json::object({{"gpuValidation", "debug"}}),
+               core::json::object({{"matchGameExposure", 1}}),
+             }) {
+            const std::string text = args.to_string();
+            CAPTURE(text);
+            CHECK(editor.fail("editor.preferences.set", args) == protocol_error_code::INVALID_ARGS);
+        }
+        CHECK(settings_file(editor) == stored);
     }
 
     TEST_CASE("editor.preferences.set - sets the undo limits, saves them and applies them to the running history") {

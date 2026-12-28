@@ -16,8 +16,8 @@
 #include <vector>
 
 // editor.theme.* (docs/design/04_editor.md D18, 3.15, 4.4): list, read, choose, save and delete themes; and
-// editor.preferences.* (04b_editor_widget_kit.md 3.16.2): read the user's other preferences and change the code font's
-// ligatures, as Edit > Preferences > Code ligatures does, and the limits of the undo history. Themes and preferences
+// editor.preferences.* (04b_editor_widget_kit.md 3.16.2): read the user's other preferences and change them, as the
+// Preferences window does (Edit > Preferences...). Themes and preferences
 // are per-user UI state like the selection and the layout: nothing here changes the scene or the project, so nothing
 // is recorded for undo and the revision stays. Choosing a theme needs the windowed UI (NOT_AVAILABLE headless, as
 // editor.layout.reset); listing, reading, saving and deleting work everywhere, and so do the preferences.
@@ -184,6 +184,9 @@ namespace conjure::editor::support {
               {"undoSteps", settings.undoSteps},
               {"undoSizeMib", settings.undoSizeMib},
               {"warnUnrecorded", settings.warnUnrecorded},
+              {"graphicsBackend", engine::to_string(settings.graphicsBackend)},
+              {"gpuValidation", engine::to_string(settings.gpuValidation)},
+              {"matchGameExposure", settings.matchGameExposure},
             });
         }
 
@@ -391,6 +394,11 @@ namespace conjure::editor::support {
             std::optional<u32> steps = std::nullopt;
             std::optional<u32> sizeMib = std::nullopt;
             std::optional<bool> warn = std::nullopt;
+            std::optional<bool> exposure = std::nullopt;
+            const std::optional<engine::rhi_backend_choice> backend =
+              parse_graphics_backend(args["graphicsBackend"].as_string());
+            const std::optional<engine::gpu_validation_level> validation =
+              parse_gpu_validation(args["gpuValidation"].as_string());
             if (args.contains("codeLigatures")) {
                 ligatures = args["codeLigatures"].as_bool(true);
             }
@@ -402,6 +410,9 @@ namespace conjure::editor::support {
             }
             if (args.contains("warnUnrecorded")) {
                 warn = args["warnUnrecorded"].as_bool(true);
+            }
+            if (args.contains("matchGameExposure")) {
+                exposure = args["matchGameExposure"].as_bool(true);
             }
             const auto rotation = args["rotationForm"].as_string();
             const auto colour = args["colourForm"].as_string();
@@ -417,11 +428,15 @@ namespace conjure::editor::support {
                 settings.undoSteps = steps.value_or(settings.undoSteps);
                 settings.undoSizeMib = sizeMib.value_or(settings.undoSizeMib);
                 settings.warnUnrecorded = warn.value_or(settings.warnUnrecorded);
+                settings.matchGameExposure = exposure.value_or(settings.matchGameExposure);
+                settings.graphicsBackend = backend.value_or(settings.graphicsBackend);
+                settings.gpuValidation = validation.value_or(settings.gpuValidation);
             };
             const bool limits = steps.has_value() || sizeMib.has_value();
             const bool forms = !rotation.empty() || !colour.empty();
+            const bool graphics = backend.has_value() || validation.has_value();
             const usize changed = usize{limits} + usize{ligatures.has_value()} + usize{box.has_value()} +
-              usize{warn.has_value()} + usize{forms};
+              usize{warn.has_value()} + usize{forms} + usize{graphics} + usize{exposure.has_value()};
             std::string_view what = "preferences: the changed settings";
             if (changed == 1 && forms) {
                 what = "preferences: the default Inspector mode";
@@ -429,6 +444,10 @@ namespace conjure::editor::support {
                 what = "preferences: the undo limits";
             } else if (changed == 1 && box.has_value()) {
                 what = "preferences: the box selection setting";
+            } else if (changed == 1 && graphics) {
+                what = "preferences: the graphics settings";
+            } else if (changed == 1 && exposure.has_value()) {
+                what = "preferences: the game exposure setting";
             } else if (changed == 1) {
                 what = ligatures.has_value() ? "preferences: the code ligatures setting" :
                   "preferences: the warning before changes that can't be undone";
@@ -549,15 +568,22 @@ namespace conjure::editor::support {
           R"("undoSteps":{"type":"integer","description":"the most steps the undo history keeps"},)"
           R"("undoSizeMib":{"type":"integer","description":"the most MiB it takes, in memory and on disk together"},)"
           R"("warnUnrecorded":{"type":"boolean","description":"the editor window asks before a change that is too )"
-          R"(large to undo; it asks before one that deletes either way"})";
+          R"(large to undo; it asks before one that deletes either way"},)"
+          R"("graphicsBackend":{"type":"string","enum":["auto","d3d12","vulkan"],"description":"what the editor )"
+          R"(window draws with, from its next start or project on; another one where this PC lacks it"},)"
+          R"("gpuValidation":{"type":"string","enum":["off","debug_layer","gpu_based"],"description":"how much the )"
+          R"(editor window's graphics device checks, from its next start or project on"},)"
+          R"("matchGameExposure":{"type":"boolean","description":"the lit Scene view is as bright as the game )"
+          R"(camera's picture"})";
         add_command(
           registry,
           make_command(
             "editor.preferences.get",
             "Get Preferences",
             "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code "
-            "ligatures switch, default rotation and colour forms, what a box in the Scene view selects, the limits "
-            "of the undo history, and the question before a change that cannot be undone.",
+            "ligatures switch, default rotation and colour forms, what a box in the Scene view selects and whether "
+            "the view matches the game's exposure, the limits of the undo history, the question before a change that "
+            "cannot be undone, and the graphics backend and GPU validation of the editor window.",
             R"({"type":"object","additionalProperties":false})",
             std::format(R"({{"type":"object","properties":{{{}}}}})", PREFERENCES_PROPERTIES),
             command_flags::NONE,
@@ -570,9 +596,12 @@ namespace conjure::editor::support {
             "editor.preferences.set",
             "Change Preferences",
             "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches "
-            "the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the "
-            "Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo "
-            "history, and lowering one drops the oldest undo steps at once. rotationForm and colourForm set the "
+            "the code font's ligatures, boxSelection chooses what a box in the Scene view selects, matchGameExposure "
+            "makes the lit Scene view as bright as the game camera's picture, undoSteps and undoSizeMib limit the "
+            "undo history, and lowering one drops the oldest undo steps at once. graphicsBackend and gpuValidation "
+            "choose what the editor window draws with from its next start, or the next project it opens, on: a "
+            "backend this PC lacks falls back to another, --rhi and --gpu-validation win, and exported games keep "
+            "their project's own. rotationForm and colourForm set the "
             "default Inspector modes for rows without their own choice. warnUnrecorded switches the question the "
             "editor window asks before a change of its own that is too large to undo (off, such a change runs at once "
             "and clears the undo history, but one that deletes still asks). In memory only without a user "
@@ -585,7 +614,11 @@ namespace conjure::editor::support {
               R"("colourForm":{{"type":"string","enum":["rgba","rgba255","hsva","hex","integer"]}},)"
               R"("undoSteps":{{"type":"integer","minimum":{},"maximum":{}}},)"
               R"("undoSizeMib":{{"type":"integer","minimum":{},"maximum":{}}},)"
-              R"("warnUnrecorded":{{"type":"boolean"}}}},"additionalProperties":false}})",
+              R"("warnUnrecorded":{{"type":"boolean"}},)"
+              R"("matchGameExposure":{{"type":"boolean"}},)"
+              R"("graphicsBackend":{{"type":"string","enum":["auto","d3d12","vulkan"]}},)"
+              R"("gpuValidation":{{"type":"string","enum":["off","debug_layer","gpu_based"]}}}},)"
+              R"("additionalProperties":false}})",
               MIN_UNDO_STEPS,
               MAX_UNDO_STEPS,
               MIN_UNDO_SIZE_MIB,

@@ -74,7 +74,9 @@ core::result<void> rhi_subsystem::startup(engine_context &context) {
     }
 
     core::error lastError = {};
-    for (const rhi::graphics_backend backend : candidate_backends(config.rendering.backend)) {
+    const std::vector<rhi::graphics_backend> candidates =
+      candidate_backends(config.rendering.backend, config.rendering.tryOtherBackends);
+    for (const rhi::graphics_backend backend : candidates) {
         desc.backend = backend;
         core::result<std::unique_ptr<rhi::device>> created = rhi::device::create(desc);
         if (created.has_value()) {
@@ -143,7 +145,7 @@ void rhi_subsystem::shutdown(engine_context &context) {
     mSkipped = false;
 }
 
-std::vector<rhi::graphics_backend> rhi_subsystem::candidate_backends(rhi_backend_choice choice) {
+std::vector<rhi::graphics_backend> rhi_subsystem::candidate_backends(rhi_backend_choice choice, bool tryOthers) {
     std::vector<rhi::graphics_backend> candidates = {};
     switch (choice) {
         case rhi_backend_choice::NULL_DEVICE:
@@ -165,6 +167,13 @@ std::vector<rhi::graphics_backend> rhi_subsystem::candidate_backends(rhi_backend
                 candidates.push_back(other);
             }
             break;
+        }
+    }
+    if (tryOthers && (choice == rhi_backend_choice::D3D12 || choice == rhi_backend_choice::VULKAN)) {
+        for (const rhi::graphics_backend backend : candidate_backends(rhi_backend_choice::AUTO)) {
+            if (backend != candidates.front()) {
+                candidates.push_back(backend);
+            }
         }
     }
     return candidates;

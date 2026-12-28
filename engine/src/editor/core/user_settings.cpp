@@ -228,6 +228,10 @@ namespace conjure::editor {
             settings.checkGameStartup = root["checkGameStartup"].as_bool(true);
             settings.showOnPlay = root["showOnPlay"].as_bool(true);
             settings.matchGameExposure = root["matchGameExposure"].as_bool(true);
+            settings.graphicsBackend =
+              parse_graphics_backend(root["graphicsBackend"].as_string()).value_or(settings.graphicsBackend);
+            settings.gpuValidation =
+              parse_gpu_validation(root["gpuValidation"].as_string()).value_or(settings.gpuValidation);
             if (!root.contains("recentProjects")) {
                 return settings;
             }
@@ -329,6 +333,14 @@ namespace conjure::editor {
             if (!settings.matchGameExposure || document.root().contains("matchGameExposure")) {
                 document.set("matchGameExposure", settings.matchGameExposure);
             }
+            if (settings.graphicsBackend != engine::rhi_backend_choice::AUTO ||
+                document.root().contains("graphicsBackend")) {
+                document.set("graphicsBackend", engine::to_string(settings.graphicsBackend));
+            }
+            if (settings.gpuValidation != engine::gpu_validation_level::OFF ||
+                document.root().contains("gpuValidation")) {
+                document.set("gpuValidation", engine::to_string(settings.gpuValidation));
+            }
         }
 
         /// <summary>
@@ -351,6 +363,9 @@ namespace conjure::editor {
             }
             if (settings.undoSizeMib < MIN_UNDO_SIZE_MIB || settings.undoSizeMib > MAX_UNDO_SIZE_MIB) {
                 return wrong_undo_size();
+            }
+            if (!parse_graphics_backend(engine::to_string(settings.graphicsBackend)).has_value()) {
+                return invalid_settings("graphicsBackend: expected auto, d3d12, or vulkan");
             }
             for (usize index = 0; index < settings.recentProjects.size(); ++index) {
                 if (!settings.recentProjects[index].root.is_absolute()) {
@@ -525,6 +540,29 @@ namespace conjure::editor {
         }
     }
 
+    std::optional<engine::rhi_backend_choice> parse_graphics_backend(std::string_view text) {
+        for (const engine::rhi_backend_choice choice : {
+            engine::rhi_backend_choice::AUTO, engine::rhi_backend_choice::D3D12, engine::rhi_backend_choice::VULKAN
+        }) {
+            if (text == engine::to_string(choice)) {
+                return choice;
+            }
+        }
+        return std::nullopt;
+    }
+
+    std::optional<engine::gpu_validation_level> parse_gpu_validation(std::string_view text) {
+        for (const engine::gpu_validation_level level : {
+            engine::gpu_validation_level::OFF, engine::gpu_validation_level::DEBUG_LAYER,
+            engine::gpu_validation_level::GPU_BASED
+        }) {
+            if (text == engine::to_string(level)) {
+                return level;
+            }
+        }
+        return std::nullopt;
+    }
+
     core::result<editor_user_settings> parse_user_settings(std::string_view text) {
         CONJURE_TRY_ASSIGN(const core::json::document document, core::json::document::parse(text));
         return settings_from_document(document);
@@ -561,6 +599,14 @@ namespace conjure::editor {
             );
         }
         return std::move(file.load);
+    }
+
+    editor_user_settings peek_user_settings(const std::filesystem::path &configDirectory) {
+        if (configDirectory.empty()) {
+            return {};
+        }
+        core::vfs::native_file_system fileSystem(configDirectory, true);
+        return std::move(read_settings_file(fileSystem).load.settings);
     }
 
     core::result<void> save_user_settings(

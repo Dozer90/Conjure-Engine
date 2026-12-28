@@ -18,6 +18,8 @@
     #include "conjure/renderer/renderer.h"
 #endif
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -57,6 +59,36 @@ TEST_SUITE("engine/rhi_subsystem") {
         for (const rhi::graphics_backend backend : automatic) {
             CHECK(backend != rhi::graphics_backend::NULL_DEVICE);
         }
+    }
+
+    TEST_CASE("rhi_subsystem - a preferred backend is tried first, then the others, and an explicit --rhi alone") {
+        const std::vector<rhi::graphics_backend> automatic = rhi_subsystem::candidate_backends(
+          rhi_backend_choice::AUTO
+        );
+        struct named_backend {
+            rhi_backend_choice choice = rhi_backend_choice::AUTO;
+            rhi::graphics_backend backend = rhi::graphics_backend::NULL_DEVICE;
+        };
+        const std::array<named_backend, 2> named = {{
+            {rhi_backend_choice::D3D12, rhi::graphics_backend::D3D12},
+            {rhi_backend_choice::VULKAN, rhi::graphics_backend::VULKAN},
+        }};
+        for (const named_backend &entry : named) {
+            CAPTURE(to_string(entry.choice));
+            const std::vector<rhi::graphics_backend> alone = rhi_subsystem::candidate_backends(entry.choice);
+            CHECK(alone == std::vector<rhi::graphics_backend>{entry.backend});
+            const std::vector<rhi::graphics_backend> preferred = rhi_subsystem::candidate_backends(entry.choice, true);
+            REQUIRE_FALSE(preferred.empty());
+            CHECK(preferred.front() == entry.backend);
+            // Every backend AUTO tries is there, once.
+            for (const rhi::graphics_backend backend : automatic) {
+                CHECK(std::count(preferred.begin(), preferred.end(), backend) == 1);
+            }
+            CHECK(std::count(preferred.begin(), preferred.end(), rhi::graphics_backend::NULL_DEVICE) == 0);
+        }
+        // The null device is no preference: nothing follows it.
+        CHECK(rhi_subsystem::candidate_backends(rhi_backend_choice::NULL_DEVICE, true).size() == 1);
+        CHECK(rhi_subsystem::candidate_backends(rhi_backend_choice::AUTO, true) == automatic);
     }
 
     TEST_CASE("rhi_subsystem - a native window handle is copied field by field") {

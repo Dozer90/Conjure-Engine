@@ -5,6 +5,7 @@
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/protocol/protocol_server.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/api.h"
 #include "conjure/core/json/document.h"
@@ -77,6 +78,7 @@ namespace conjure::editor {
             project_open_mode mPendingMode = project_open_mode::TRUSTED;    // of mPendingProject
             std::shared_ptr<const project_rename> mPendingRename = {};
             std::vector<protocol_request> mExecRequests = {};       // the parsed --exec file, read by initialise()
+            editor_user_settings mStartupSettings = {};             // engine_settings() until there is a context
             std::string mStartupProblem = "";                       // startup_problem()
             std::vector<std::string> mMoveWarnings = {};            // keep across startup until the Console opens
             int mExitCode = 0;
@@ -258,7 +260,8 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] static core::result<startup_plan> plan_startup(
               const editor_options &options,
-              project_trust &trust
+              project_trust &trust,
+              const editor_user_settings &settings = {}
             );
 
             /// <summary>
@@ -296,16 +299,20 @@ namespace conjure::editor {
             /// build of the project's own scripts, engine_starting()) and, for a headless session that serves the AI
             /// protocol (--ai-stdio or a TCP server, without --exec and --export), pacing.paceForcedDelta. An editor
             /// with a window renders whatever the project's rendering.enabled says (that is its exported game's), and
-            /// only --no-render turns it off. SAFE_MODE over a project clears runsProjectCode and asks for no null
-            /// script host, since the engine brings its own; without a project there is nothing to hold back and the
-            /// mode changes nothing. Fails with BAD_ARGUMENTS naming every option neither the editor nor the
-            /// engine knows, before the project is loaded. Exposed for tests.
+            /// only --no-render turns it off. It draws with the backend and the GPU validation of 'settings', not the
+            /// project's, which are its exported game's too: --rhi and --gpu-validation win, a Debug build keeps the
+            /// debug layer, and a backend that is no --rhi is a preference (rendering_settings::tryOtherBackends), so a
+            /// choice this PC can't start never keeps the editor shut. SAFE_MODE over a project clears runsProjectCode
+            /// and asks for no null script host, since the engine brings its own; without a project there is nothing to
+            /// hold back and the mode changes nothing. Fails with BAD_ARGUMENTS naming every option neither the editor
+            /// nor the engine knows, before the project is loaded. Exposed for tests.
             /// </summary>
             [[nodiscard]] static core::result<engine::application_desc> make_engine_desc(
               const editor_options &options,
               const std::filesystem::path &projectPath,
               engine::project_parse_warnings warnings = engine::project_parse_warnings::LOG,
-              project_open_mode mode = project_open_mode::TRUSTED
+              project_open_mode mode = project_open_mode::TRUSTED,
+              const editor_user_settings &settings = {}
             );
 
             /// <summary>
@@ -373,6 +380,12 @@ namespace conjure::editor {
             /// Resolves the user configuration folder and hands it and the settings it holds to the new context.
             /// </summary>
             void load_user_configuration();
+
+            /// <summary>
+            /// The user settings an engine start reads: the context's, or before there is one what the settings file
+            /// held as initialise() began.
+            /// </summary>
+            [[nodiscard]] const editor_user_settings &engine_settings() const noexcept;
 
             /// <summary>
             /// Records the context's open project as the most recent one when records_recent_projects() says so: in

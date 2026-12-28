@@ -467,6 +467,61 @@ TEST_SUITE("editor/editor_application") {
         CHECK_FALSE(rendersWith(true, {}));
     }
 
+    TEST_CASE("make_engine_desc - a windowed editor ignores the project's backend and validation, the null device "
+              "too") {
+        for (const std::string_view backend : {"d3d12", "vulkan", "null"}) {
+            CAPTURE(backend);
+            const testing::temp_directory directory = {};
+            write_project(
+              directory.path(), "chosen",
+              std::format(R"("rendering": {{"backend": "{}", "gpu_validation": "gpu_based"}})", backend)
+            );
+            const core::result<engine::application_desc> desc =
+              editor_application::make_engine_desc(editor_options{}, directory.path());
+            CONJURE_REQUIRE_OK(desc);
+            const engine::rendering_settings &rendering = desc.value().config.rendering;
+            CHECK(rendering.backend == engine::rhi_backend_choice::AUTO);
+            CHECK(rendering.gpuValidation == engine::engine_config::defaults().rendering.gpuValidation);
+            CHECK(rendering.tryOtherBackends);
+            // The project itself still says what its exported game starts with.
+            REQUIRE(desc.value().project.has_value());
+            CHECK(engine::to_string(desc.value().project->description().rendering.backend) == backend);
+        }
+    }
+
+    TEST_CASE("make_engine_desc - the preference applies, and --rhi and --gpu-validation win") {
+        editor_user_settings settings = {};
+        settings.graphicsBackend = engine::rhi_backend_choice::VULKAN;
+        settings.gpuValidation = engine::gpu_validation_level::GPU_BASED;
+        const auto rendering_for = [&settings](bool headless, std::vector<std::string> arguments) {
+            editor_options options = {};
+            options.headless = headless;
+            options.engineArguments = std::move(arguments);
+            const core::result<engine::application_desc> desc = editor_application::make_engine_desc(
+              options, {}, engine::project_parse_warnings::LOG, project_open_mode::TRUSTED, settings
+            );
+            CONJURE_REQUIRE_OK(desc);
+            return desc.value().config.rendering;
+        };
+        const engine::rendering_settings preferred = rendering_for(false, {});
+        CHECK(preferred.backend == engine::rhi_backend_choice::VULKAN);
+        CHECK(preferred.gpuValidation == engine::gpu_validation_level::GPU_BASED);
+        CHECK(preferred.tryOtherBackends);
+        const engine::rendering_settings demanded = rendering_for(
+          false, {"--rhi", "d3d12", "--gpu-validation", "off"}
+        );
+        CHECK(demanded.backend == engine::rhi_backend_choice::D3D12);
+        CHECK(demanded.gpuValidation == engine::gpu_validation_level::OFF);
+        CHECK_FALSE(demanded.tryOtherBackends);
+        // A run without a window asks no preference.
+        const engine::rendering_settings headless = rendering_for(true, {});
+        CHECK(headless.backend == engine::rhi_backend_choice::NULL_DEVICE);
+        CHECK_FALSE(headless.tryOtherBackends);
+        // No preference lowers what this build checks anyway.
+        settings.gpuValidation = engine::gpu_validation_level::OFF;
+        CHECK(rendering_for(false, {}).gpuValidation == engine::engine_config::defaults().rendering.gpuValidation);
+    }
+
     TEST_CASE("editor_application - initialise, run frames, quit through the host and shut down") {
         testing::log_capture logs = {};
         testing::temp_directory directory = {};

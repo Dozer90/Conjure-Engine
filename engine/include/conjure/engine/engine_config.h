@@ -126,7 +126,9 @@ namespace conjure::engine {
     /// and the AUTO fallback order stay as they are, and the null device ignores it. offscreenWidth and
     /// offscreenHeight are the size of the target a headless runtime (not the editor) renders its camera views into
     /// on a real backend, read back through application::read_back_offscreen; 0 x 0 means no target.
-    /// offscreenDebugView is what those views show. The off-screen fields are set in code only.
+    /// offscreenDebugView is what those views show. The off-screen fields are set in code only. tryOtherBackends turns
+    /// an explicit backend into a preference: when it can't start, the other real backends of the AUTO order are tried.
+    /// The editor sets it for its user's own choice, so a PC without that backend still opens it; also code only.
     /// </summary>
     struct rendering_settings {
         bool enabled = true;
@@ -137,6 +139,7 @@ namespace conjure::engine {
         u32 offscreenWidth = 0;                         // headless runtime only; 0 x 0 = no off-screen target
         u32 offscreenHeight = 0;
         offscreen_debug_view offscreenDebugView = offscreen_debug_view::NONE;  // needs an off-screen size
+        bool tryOtherBackends = false;                  // 'backend' is a preference, not a demand
 
         [[nodiscard]] bool operator==(const rendering_settings &) const = default;
     };

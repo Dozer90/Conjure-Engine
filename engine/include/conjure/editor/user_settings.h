@@ -3,6 +3,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/engine/engine_config.h"
 
 #include <filesystem>
 #include <functional>
@@ -23,7 +24,8 @@
 //    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}],
 //    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210},
 //    "valueForms": {"conjure.scene.local_transform.rotation": "quaternion"}, "assetsView": "tiles",
-//    "boxSelection": "intersect", "matchGameExposure": false}
+//    "boxSelection": "intersect", "matchGameExposure": false, "graphicsBackend": "vulkan",
+//    "gpuValidation": "debug_layer"}
 //
 // Several editors may run at once and share the file, so every change is a read-modify-write of the file at the
 // moment it is made (update_user_settings), never a write-back of what one editor loaded at startup. Writes are
@@ -166,9 +168,25 @@ namespace conjure::editor {
         bool checkGameStartup = true;                             // run the staged player from the Export window
         bool showOnPlay = true;                                   // bring Game forward at the start of Play
         bool matchGameExposure = true;                            // the lit Scene view follows the game camera
+        // What the windowed editor itself draws with, from its next start or project on. A project's own choice is its
+        // exported game's. AUTO, D3D12 or VULKAN; one that can't start is a preference (tryOtherBackends).
+        engine::rhi_backend_choice graphicsBackend = engine::rhi_backend_choice::AUTO;
+        engine::gpu_validation_level gpuValidation = engine::gpu_validation_level::OFF;
 
         [[nodiscard]] bool operator==(const editor_user_settings &) const = default;
     };
+
+    /// <summary>
+    /// The graphics backend a person can choose for the editor, by its spelling in the settings file ("auto", "d3d12",
+    /// "vulkan"); nullopt for anything else, the null device included.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<engine::rhi_backend_choice> parse_graphics_backend(std::string_view text);
+
+    /// <summary>
+    /// The GPU validation a person can choose for the editor, by its spelling in the settings file ("off",
+    /// "debug_layer", "gpu_based"); nullopt for anything else.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<engine::gpu_validation_level> parse_gpu_validation(std::string_view text);
 
     /// <summary>
     /// What load_user_settings found.
@@ -246,7 +264,8 @@ namespace conjure::editor {
     /// an absolute folder and a string name. An unknown rotationForm or colourForm falls back to its own default.
     /// A columnWidths or valueForms member that is not an object, each entry of them set_column_width or
     /// set_value_form would not keep, an assetsView that names no view, a boxSelection that names no style,
-    /// and a non-boolean matchGameExposure are dropped on their own, without a message.
+    /// a non-boolean matchGameExposure, and a graphicsBackend or gpuValidation that names no choice are dropped on
+    /// their own, without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 
@@ -261,6 +280,12 @@ namespace conjure::editor {
     /// configDirectory (none could be resolved) is MISSING without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API user_settings_load load_user_settings(const std::filesystem::path &configDirectory);
+
+    /// <summary>
+    /// The settings load_user_settings gives, without its warnings: what the engine's first start needs before the
+    /// editor has a context, whose console then records the messages of the real load.
+    /// </summary>
+    [[nodiscard]] CONJURE_API editor_user_settings peek_user_settings(const std::filesystem::path &configDirectory);
 
     /// <summary>
     /// Writes the settings to <configDirectory>/editor_settings.json atomically, creating the folder, and keeps the

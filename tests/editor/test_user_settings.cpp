@@ -568,6 +568,60 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user_settings - unknown graphics values fall back alone") {
+        testing::log_capture logs = {};
+        const editor_user_settings defaults = {};
+        CHECK(defaults.graphicsBackend == engine::rhi_backend_choice::AUTO);
+        CHECK(defaults.gpuValidation == engine::gpu_validation_level::OFF);
+        const std::string text = serialise_user_settings(defaults);
+        CHECK(text.find("graphicsBackend") == std::string::npos);
+        CHECK(text.find("gpuValidation") == std::string::npos);
+        for (const auto backend : {engine::rhi_backend_choice::D3D12, engine::rhi_backend_choice::VULKAN}) {
+            editor_user_settings chosen = {};
+            chosen.graphicsBackend = backend;
+            chosen.gpuValidation = engine::gpu_validation_level::GPU_BASED;
+            const auto parsed = parse_user_settings(serialise_user_settings(chosen));
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value() == chosen);
+        }
+        for (const std::string_view other : {"\"metal\"", "\"null\"", "\"Vulkan\"", "3", "null"}) {
+            CAPTURE(other);
+            const auto wrongBackend = parse_user_settings(std::format(
+              R"({{"uiScale": 125, "graphicsBackend": {}, "gpuValidation": "debug_layer"}})", other
+            ));
+            CONJURE_REQUIRE_OK(wrongBackend);
+            CHECK(wrongBackend.value().graphicsBackend == engine::rhi_backend_choice::AUTO);
+            CHECK(wrongBackend.value().gpuValidation == engine::gpu_validation_level::DEBUG_LAYER);
+            CHECK(wrongBackend.value().uiScale == 125);
+            const auto wrongValidation = parse_user_settings(std::format(
+              R"({{"graphicsBackend": "vulkan", "gpuValidation": {}}})", other
+            ));
+            CONJURE_REQUIRE_OK(wrongValidation);
+            CHECK(wrongValidation.value().graphicsBackend == engine::rhi_backend_choice::VULKAN);
+            CHECK(wrongValidation.value().gpuValidation == engine::gpu_validation_level::OFF);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        // The null device is no choice a person makes, so a save refuses what a load would drop.
+        const testing::temp_directory directory = {};
+        editor_user_settings null = {};
+        null.graphicsBackend = engine::rhi_backend_choice::NULL_DEVICE;
+        CHECK_FALSE(save_user_settings(directory.path(), null).has_value());
+    }
+
+    TEST_CASE("peek_user_settings - gives what a load gives, without its warnings") {
+        const testing::temp_directory directory = {};
+        CHECK(peek_user_settings({}) == editor_user_settings{});
+        CHECK(peek_user_settings(directory.path()) == editor_user_settings{});
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.graphicsBackend = engine::rhi_backend_choice::VULKAN;
+        }));
+        CHECK(peek_user_settings(directory.path()).graphicsBackend == engine::rhi_backend_choice::VULKAN);
+        testing::log_capture logs = {};
+        std::ofstream(directory.path() / USER_SETTINGS_FILE_NAME, std::ios::binary | std::ios::trunc) << "{ broken";
+        CHECK(peek_user_settings(directory.path()) == editor_user_settings{});
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
     TEST_CASE("user settings - boxSelection is encompass until another is chosen, and written from then on (#381)") {
         testing::log_capture logs = {};
         editor_user_settings settings = {};

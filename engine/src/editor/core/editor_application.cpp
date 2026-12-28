@@ -29,6 +29,7 @@
     #include "conjure/bindings/bindings_subsystem.h"
 #endif
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <iostream>
@@ -179,6 +180,19 @@ namespace conjure::editor {
         }
 
         /// <summary>
+        /// Where user_config_directory_for finds the user settings, without its warnings: the first engine start reads
+        /// them before the log file is open, and the load that keeps them says what is wrong. Empty when there is none.
+        /// </summary>
+        [[nodiscard]] std::filesystem::path settings_folder(const editor_options &options) {
+            if (options.userConfigDirectory.empty()) {
+                return platform::user_config_directory().value_or(std::filesystem::path());
+            }
+            std::error_code error = {};
+            std::filesystem::path folder = std::filesystem::absolute(options.userConfigDirectory, error);
+            return error ? std::filesystem::path() : folder.lexically_normal();
+        }
+
+        /// <summary>
         /// A session run by a person at a window: not --headless, --exec or --export, whose callers are scripts.
         /// </summary>
         [[nodiscard]] bool run_by_a_person(const editor_options &options) noexcept {
@@ -219,7 +233,8 @@ namespace conjure::editor {
       const editor_options &options,
       const std::filesystem::path &projectPath,
       engine::project_parse_warnings warnings,
-      project_open_mode mode
+      project_open_mode mode,
+      const editor_user_settings &settings
     ) {
         engine::engine_config base = engine::engine_config::defaults();
         base.editor = true;
@@ -260,10 +275,19 @@ namespace conjure::editor {
         if (options.headless && options.offscreen) {
             parsed.rhi.reset();
         }
+        const bool demandsBackend = parsed.rhi.has_value();
+        if (!options.headless && !parsed.noRender) {
+            // The window draws with its user's choice. The project's backend and validation are about its exported
+            // game: one this PC lacks must not keep the project from opening (#492). As flags they win the merge.
+            parsed.rhi = parsed.rhi.value_or(settings.graphicsBackend);
+            parsed.gpuValidation =
+              parsed.gpuValidation.value_or(std::max(base.rendering.gpuValidation, settings.gpuValidation));
+        }
         CONJURE_TRY_ASSIGN(
           engine::application_desc desc, engine::application_desc::from_options(parsed, base, warnings)
         );
         desc.config.editor = true;
+        desc.config.rendering.tryOtherBackends = !options.headless && !demandsBackend;
         // Only where somebody waits for the window: a script must find every asset imported when its first command
         // runs. background_imports imports what the start then puts off.
         desc.config.assets.deferStartupImports = run_by_a_person(options);
@@ -352,6 +376,9 @@ namespace conjure::editor {
                 }
             }
         }
+        if (!mOptions.headless) {
+            mStartupSettings = peek_user_settings(settings_folder(mOptions));
+        }
         CONJURE_TRY_ASSIGN(const engine::application_desc checked, make_startup_desc(mOptions));
         if (checked.project.has_value()) {
             // The user chose this file. A trust question must never rediscover a different sibling.
@@ -379,7 +406,7 @@ namespace conjure::editor {
         // project's native modules and its game assembly, so nothing of it may start before somebody answered.
         // Planned over mOptions, so a project that fell back to the start screen is not asked about.
         mTrust.set_store_file(options.trustStoreFile);
-        core::result<startup_plan> planned = plan_startup(mOptions, mTrust);
+        core::result<startup_plan> planned = plan_startup(mOptions, mTrust, engine_settings());
         if (!planned.has_value()) {
             return refuse_startup(logFile, std::move(planned).get_error());
         }
@@ -636,14 +663,18 @@ namespace conjure::editor {
         return startup;
     }
 
-    core::result<startup_plan> editor_application::plan_startup(const editor_options &options, project_trust &trust) {
+    core::result<startup_plan> editor_application::plan_startup(
+      const editor_options &options,
+      project_trust &trust,
+      const editor_user_settings &settings
+    ) {
         CONJURE_TRY_ASSIGN(const startup_project startup, resolve_startup_project(options, trust));
         startup_plan plan = {};
         // Over startup.open and nothing else, so a project nobody answered for has none of its modules or
         // scripts loaded, whatever --project named.
         CONJURE_TRY_ASSIGN(
           plan.desc,
-          make_engine_desc(options, startup.open, engine::project_parse_warnings::LOG, startup.mode)
+          make_engine_desc(options, startup.open, engine::project_parse_warnings::LOG, startup.mode, settings)
         );
         plan.unanswered = startup.unanswered;
         return plan;
@@ -713,13 +744,17 @@ namespace conjure::editor {
 
     core::result<engine::application_desc> editor_application::make_startup_desc(const editor_options &options) {
         const project_open_mode mode = options.safeMode ? project_open_mode::SAFE_MODE : project_open_mode::TRUSTED;
-        auto desc = make_engine_desc(options, options.projectPath, engine::project_parse_warnings::QUIET, mode);
+        auto desc = make_engine_desc(
+          options, options.projectPath, engine::project_parse_warnings::QUIET, mode, engine_settings()
+        );
         if (desc.has_value() || options.projectPath.empty() || !falls_back_to_start_screen(options)) {
             return desc;
         }
         // Only the project's own failure falls back, as conjure_editor's main tells exit code 2 from 3: the options
         // must make a configuration without the project, and the project must fail without any engine flag too.
-        core::result<engine::application_desc> withoutProject = make_engine_desc(options, {});
+        core::result<engine::application_desc> withoutProject = make_engine_desc(
+          options, {}, engine::project_parse_warnings::LOG, project_open_mode::TRUSTED, engine_settings()
+        );
         if (!withoutProject.has_value()) {
             return desc;
         }
@@ -764,7 +799,7 @@ namespace conjure::editor {
     ) {
         CONJURE_TRY_ASSIGN(
           engine::application_desc desc,
-          make_engine_desc(mOptions, projectPath, engine::project_parse_warnings::LOG, mode)
+          make_engine_desc(mOptions, projectPath, engine::project_parse_warnings::LOG, mode, engine_settings())
         );
         if (desc.project.has_value() && desc.project->file_path() != projectPath) {
             return core::make_error(
@@ -804,7 +839,7 @@ namespace conjure::editor {
                 const auto file = desc.project->file_path();
                 CONJURE_TRY_ASSIGN(
                   desc,
-                  make_engine_desc(mOptions, file, engine::project_parse_warnings::QUIET, mode)
+                  make_engine_desc(mOptions, file, engine::project_parse_warnings::QUIET, mode, engine_settings())
                 );
             }
         }
@@ -1080,6 +1115,10 @@ namespace conjure::editor {
             return static_cast<int>(engine::exit_code::RUNTIME_FAILURE);
         }
         return summary.value().exitCode;
+    }
+
+    const editor_user_settings &editor_application::engine_settings() const noexcept {
+        return mContext != nullptr ? mContext->user_settings() : mStartupSettings;
     }
 
     void editor_application::load_user_configuration() {

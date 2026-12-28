@@ -45,9 +45,13 @@ namespace conjure::engine {
 
             /// <summary>
             /// The backends to try in order for a choice: the explicit one, or for AUTO the platform default
-            /// followed by the other compiled real backend.
+            /// followed by the other compiled real backend. With 'tryOthers' an explicit real backend is followed by
+            /// those AUTO would try (rendering_settings::tryOtherBackends).
             /// </summary>
-            [[nodiscard]] static std::vector<rhi::graphics_backend> candidate_backends(rhi_backend_choice choice);
+            [[nodiscard]] static std::vector<rhi::graphics_backend> candidate_backends(
+              rhi_backend_choice choice,
+              bool tryOthers = false
+            );
 
             /// <summary>
             /// The format of the swapchain, the editor's and the runtime's: RGBA8_UNORM, a display-referred target.
