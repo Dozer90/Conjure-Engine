@@ -110,7 +110,7 @@ class CONJURE_API modal_dialog final
     <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour,
     <span class="k">bool</span> guarded = false);</code></pre></div>
 
-<p>A prompt&#x27;s short name with an optional icon in its colour before it. <code>guarded</code> keeps Enter from pressing any button but the one that closes the dialog; Space and a click press the others.</p>
+<p>A prompt&#x27;s short name with an optional icon in its colour before it. <code>guarded</code> keeps Enter from pressing the default button.</p>
 
 <!-- doc-content:notes:start -->
 

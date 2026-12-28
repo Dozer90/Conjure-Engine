@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `69d43812b62412f6`
+- schemaHash: `52f1d0b692c5715b`
 - commands: 139
 
 ## `asset.create_folder`
@@ -1325,7 +1325,7 @@ Result:
 
 ## `module.build`
 
-Flags: `requires_project`, `editing_only`, `async`, `not_in_batch`, `runs_project_code`
+Flags: `requires_project`, `editing_only`, `async`, `not_in_batch`
 
 Runs the project's CMake build (extensions.build preset, or \<module>/build) for the editor's configuration with the
 cmake on the PATH, then reloads the module.
@@ -1386,7 +1386,7 @@ Result:
 
 ## `module.load`
 
-Flags: `mutates`, `editing_only`, `not_in_batch`, `no_undo`, `runs_project_code`
+Flags: `mutates`, `editing_only`, `not_in_batch`, `no_undo`
 
 Enqueues a load; the engine applies it at the next frame start and module.state reports the outcome.
 
@@ -1402,7 +1402,7 @@ Result:
 
 ## `module.reload`
 
-Flags: `mutates`, `not_in_batch`, `no_undo`, `runs_project_code`
+Flags: `mutates`, `not_in_batch`, `no_undo`
 
 Enqueues a reload of the module and its dependents (play stops and a dirty scene is saved first).
 
@@ -1597,7 +1597,7 @@ Notes: play.start sets the session clocks to 0; while editing they keep the valu
 
 ## `play.start`
 
-Flags: `requires_scene`, `editing_only`, `not_in_batch`, `runs_project_code`
+Flags: `requires_scene`, `editing_only`, `not_in_batch`
 
 Snapshots the scene and runs the simulation (EDITING -> PLAYING); the undo stack is frozen until play.stop: a scene
 edit is executed without being recorded, an on_disk command (a file change) is kept for play.stop. Starts the game
@@ -1939,7 +1939,7 @@ Result:
 
 ## `project.export`
 
-Flags: `requires_project`, `async`, `not_in_batch`, `runs_project_code`
+Flags: `requires_project`, `async`, `not_in_batch`
 
 Exports the current project settings into a directory, with progress events. After changes to assets_root or
 modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable,
@@ -2061,9 +2061,8 @@ Flags: `not_in_batch`
 
 Opens a .cnjr file or its folder at the next frame boundary. Opening runs the project's scripts and native modules,
 so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path, state,
-prompt}); send project.trust first. With safeMode: true it opens in Safe Mode instead, trusted or not: none of its
-scripts, native modules, and builds runs, and no answer is recorded. Unsaved scene changes or unapplied import
-settings in Properties require discard: true, which drops them.
+prompt}); send project.trust first. Unsaved scene changes or unapplied import settings in Properties require
+discard: true, which drops them.
 
 Arguments:
 
@@ -2071,7 +2070,6 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `discard` | `boolean` | no | |
-| `safeMode` | `boolean` | no | |
 
 Result:
 
@@ -2450,7 +2448,7 @@ Result:
 
 ## `script.compile`
 
-Flags: `requires_project`, `async`, `not_in_batch`, `runs_project_code`
+Flags: `requires_project`, `async`, `not_in_batch`
 
 Compiles the C# files in the project's assets with dotnet build and answers with the diagnostics. It writes a
 missing Game.csproj into the project's folder, and the build goes to .conjure/scripts. A C# file from outside the
@@ -2623,7 +2621,7 @@ Result:
 
 ## `script.reload`
 
-Flags: `requires_project`, `runs_project_code`
+Flags: `requires_project`
 
 Loads the output of the last script.compile that succeeded into the script runtime (hot reload), or the Debug output
 before any. STALE_STATE when a script, the project file or a referenced DLL has changed since: run script.compile

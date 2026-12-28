@@ -193,7 +193,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-can-run-scripts-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_run_scripts() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when <code><a href="#function-scripting-1">scripting</a>()</code> can run the project&#x27;s scripts. False without one, in Safe Mode, and in an editor whose .NET is missing or did not start: its runtime only keeps the script components of the scenes it opens.</p>
+<p>True when <code><a href="#function-scripting-1">scripting</a>()</code> can run the project&#x27;s scripts. False without one, and in an editor whose .NET is missing or did not start: its runtime only keeps the script components of the scenes it opens.</p>
 
 #### `cancel_held_export` {#function-cancel-held-export}
 
@@ -607,12 +607,6 @@ class CONJURE_API editor_context
 #### `revision` {#function-revision}
 
 <div class="function-declaration" id="function-revision-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> revision() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
-
-#### `safe_mode` {#function-safe-mode}
-
-<div class="function-declaration" id="function-safe-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> safe_mode() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
-
-<p>True while the project is open in Safe Mode: none of its scripts, native modules, and builds runs, and the commands flagged <code>RUNS_PROJECT_CODE</code> answer <code>SAFE_MODE</code>. Read from the running engine (<code>engine_config::runsProjectCode</code>), so it cannot differ from what the engine loaded.</p>
 
 #### `scene` {#function-scene}
 

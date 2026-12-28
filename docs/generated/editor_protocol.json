@@ -2724,8 +2724,7 @@
                 "requires_project",
                 "editing_only",
                 "async",
-                "not_in_batch",
-                "runs_project_code"
+                "not_in_batch"
             ],
             "owner": "editor",
             "args": {
@@ -2833,8 +2832,7 @@
                 "mutates",
                 "editing_only",
                 "not_in_batch",
-                "no_undo",
-                "runs_project_code"
+                "no_undo"
             ],
             "owner": "editor",
             "args": {
@@ -2860,8 +2858,7 @@
             "flags": [
                 "mutates",
                 "not_in_batch",
-                "no_undo",
-                "runs_project_code"
+                "no_undo"
             ],
             "owner": "editor",
             "args": {
@@ -3340,8 +3337,7 @@
             "flags": [
                 "requires_scene",
                 "editing_only",
-                "not_in_batch",
-                "runs_project_code"
+                "not_in_batch"
             ],
             "owner": "editor",
             "args": {
@@ -4028,8 +4024,7 @@
             "flags": [
                 "requires_project",
                 "async",
-                "not_in_batch",
-                "runs_project_code"
+                "not_in_batch"
             ],
             "owner": "editor",
             "args": {
@@ -4205,7 +4200,7 @@
         {
             "name": "project.open",
             "title": "Open Project",
-            "summary": "Opens a .cnjr file or its folder at the next frame boundary. Opening runs the project's scripts and native modules, so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. With safeMode: true it opens in Safe Mode instead, trusted or not: none of its scripts, native modules, and builds runs, and no answer is recorded. Unsaved scene changes or unapplied import settings in Properties require discard: true, which drops them.",
+            "summary": "Opens a .cnjr file or its folder at the next frame boundary. Opening runs the project's scripts and native modules, so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. Unsaved scene changes or unapplied import settings in Properties require discard: true, which drops them.",
             "flags": [
                 "not_in_batch"
             ],
@@ -4217,9 +4212,6 @@
                         "type": "string"
                     },
                     "discard": {
-                        "type": "boolean"
-                    },
-                    "safeMode": {
                         "type": "boolean"
                     }
                 },
@@ -4887,8 +4879,7 @@
             "flags": [
                 "requires_project",
                 "async",
-                "not_in_batch",
-                "runs_project_code"
+                "not_in_batch"
             ],
             "owner": "editor",
             "args": {
@@ -5204,8 +5195,7 @@
             "title": "Reload Scripts",
             "summary": "Loads the output of the last script.compile that succeeded into the script runtime (hot reload), or the Debug output before any. STALE_STATE when a script, the project file or a referenced DLL has changed since: run script.compile first.",
             "flags": [
-                "requires_project",
-                "runs_project_code"
+                "requires_project"
             ],
             "owner": "editor",
             "args": {
@@ -6334,8 +6324,7 @@
         "READ_ONLY_MOUNT",
         "UI_CONTRACT_NAME_TAKEN",
         "UNDO_TOO_LARGE",
-        "SAFE_MODE",
         "INTERNAL"
     ],
-    "schemaHash": "69d43812b62412f6"
+    "schemaHash": "52f1d0b692c5715b"
 }

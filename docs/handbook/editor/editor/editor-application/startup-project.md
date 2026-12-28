@@ -31,7 +31,6 @@ struct startup_project
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">mode</code></td><td><code class="signature"><a href="../project-trust.html#symbol-project-open-mode">project_open_mode</a></code></td><td><code class="signature">project_<wbr>open_<wbr>mode::<wbr>TRUSTED</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">open</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">unanswered</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>

@@ -68,18 +68,16 @@ class CONJURE_API editor_host
 #### `request_open_project` {#function-request-open-project}
 
 <div class="function-declaration" id="function-request-open-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_open_project(
-    <span class="k">const</span> std::filesystem::path &amp;directory,
-    <a href="../project-trust.html#symbol-project-open-mode">project_open_mode</a> mode = project_open_mode::TRUSTED) = <span class="mi">0</span>;</code></pre></div>
+    <span class="k">const</span> std::filesystem::path &amp;directory) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Validates the project directory now and schedules the engine restart over it for the next frame boundary (the current frame finishes on the old project). <code>SAFE_MODE</code> opens it without running anything of it, which needs no trust.</p>
+<p>Validates the project directory now and schedules the engine restart over it for the next frame boundary (the current frame finishes on the old project).</p>
 
 #### `request_project_rename` {#function-request-project-rename}
 
 <div class="function-declaration" id="function-request-project-rename-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_project_rename(
-    std::shared_ptr&lt;<span class="k">const</span> <a href="../editor-context.html">project_rename</a>&gt; request,
-    <a href="../project-trust.html#symbol-project-open-mode">project_open_mode</a> mode = project_open_mode::TRUSTED) = <span class="mi">0</span>;</code></pre></div>
+    std::shared_ptr&lt;<span class="k">const</span> <a href="../editor-context.html">project_rename</a>&gt; request) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Queue one confirmed project-file rename for the next frame boundary, and open the project in that mode.</p>
+<p>Queue one confirmed project-file rename for the next frame boundary.</p>
 
 #### `request_quit` {#function-request-quit}
 
