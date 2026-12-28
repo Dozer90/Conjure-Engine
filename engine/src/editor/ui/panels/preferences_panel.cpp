@@ -287,8 +287,11 @@ namespace conjure::editor::ui {
         const kit::property_row row(section, EDIT_THEMES_KEY, {});
         const kit::button_props edit = {.label = "Edit Themes..."};
         const kit::kit_context &kit = kit::require_kit();
-        const f32 width = kit::measure(edit, kit.metrics(), kit.tokens()).x / kit.tokens().scale;
-        mThemesRequested = kit::button(EDIT_THEMES_KEY, edit, setting_slot(row, width)) || mThemesRequested;
+        const kit::rect line = row.line(0);
+        // Rounded up: a pixel less than its label needs would cut it.
+        const f32 width = std::min(std::ceil(kit::measure(edit, kit.metrics(), kit.tokens()).x), line.width());
+        const kit::rect slot = kit::rect::at(line.min, math::vec2(width, line.height()));
+        mThemesRequested = kit::button(EDIT_THEMES_KEY, edit, slot) || mThemesRequested;
     }
 
     void preferences_panel::draw_undo_history(editor_context &context, kit::property_section &section) {

@@ -6,8 +6,10 @@
 #include "ui/panel_test_support.h"
 
 #include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
 
 #include "editor/core/property_help.h"
+#include "editor/kit/typography.h"
 #include "editor/ui/settings_window.h"
 
 #include "conjure/core/json/document.h"
@@ -408,6 +410,28 @@ TEST_SUITE("editor/ui/panels/preferences_panel") {
         view.press(preferences_view::field_in(preferences_panel::EDIT_THEMES_KEY, kit::widget_kind::BUTTON));
         CHECK(view.panel.take_themes_request());
         CHECK_FALSE(view.panel.take_themes_request());
+    }
+
+    TEST_CASE("preferences_panel - the Edit Themes button holds its whole label at every UI scale") {
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        preferences_view view{};
+        kit::kit_context &kit = view.uiKit.kit();
+        REQUIRE(kit.applied_theme().has_value());
+        const theme applied = *kit.applied_theme();
+        for (const f32 scale : {1.0f, 1.1f, 1.25f, 1.5f, 1.75f, 2.0f}) {
+            CAPTURE(scale);
+            kit.apply_theme(applied, scale);
+            CONJURE_REQUIRE_OK(kit.type().try_rebuild(applied, scale, folders));
+            kit.set_metrics(nullptr);
+            view.show(preferences_panel::THEMES_PAGE);
+            const auto &button = preferences_view::field_in(
+              preferences_panel::EDIT_THEMES_KEY, kit::widget_kind::BUTTON
+            );
+            const std::string label(record().text_of(button));
+            CHECK(label == "Edit Themes...");
+            const kit::button_props props = {.label = label};
+            CHECK(button.bounds.width() >= kit::measure(props, kit.metrics(), kit.tokens()).x);
+        }
     }
 
     TEST_CASE("preferences_panel - Steps applies when its edit ends, and drops what no longer fits") {
