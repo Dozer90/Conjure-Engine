@@ -163,6 +163,7 @@ if(TARGET conjure::editor_ui)
         ui/test_property_drawer.cpp
         ui/test_scene_overlays.cpp
         ui/test_scene_picture.cpp
+        ui/test_settings_window.cpp
         ui/test_start_screen.cpp
         ui/test_status_bar.cpp
         ui/test_theme_applier.cpp
@@ -178,6 +179,7 @@ if(TARGET conjure::editor_ui)
         ui/panels/test_history_panel.cpp
         ui/panels/test_inspector_panel.cpp
         ui/panels/test_persist_panel.cpp
+        ui/panels/test_preferences_panel.cpp
         ui/panels/test_profiler_panel.cpp
         ui/panels/test_project_settings_panel.cpp
         ui/panels/test_theme_editor_panel.cpp

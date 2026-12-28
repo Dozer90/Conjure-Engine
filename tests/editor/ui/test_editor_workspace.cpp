@@ -58,6 +58,7 @@
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
+#include "conjure/editor/ui/panels/preferences_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/toolbar_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
@@ -372,39 +373,6 @@ namespace {
         const f32 alpha = static_cast<f32>(faded.a) / 255.0f * ImGui::GetStyle().DisabledAlpha;
         faded.a = static_cast<u8>(alpha * 255.0f + 0.5f);
         return faded;
-    }
-
-    /// <summary>
-    /// Opens a menu of the main menu bar, then one of its submenus, and clicks an item of the submenu the way keyboard
-    /// navigation does, drawing the frames that takes.
-    /// </summary>
-    void click_submenu(
-      editor_test::headless_editor &editor,
-      editor_workspace &workspace,
-      imgui_frame_scope &scope,
-      const char *menu,
-      const char *submenu,
-      const char *item
-    ) {
-        const ImGuiWindow *bar = ImGui::FindWindowByName("##MainMenuBar");
-        REQUIRE(bar != nullptr);
-        const ImGuiID menuBar = ImHashStr("##MenuBar", 0, bar->ID);
-        ImGui::ActivateItemByID(ImHashStr(menu, 0, menuBar));
-        draw_frame(editor, workspace, scope);
-        draw_frame(editor, workspace, scope);
-        ImGuiWindow *popup = ImGui::FindWindowByName("###Menu_00");
-        REQUIRE(popup != nullptr);
-        REQUIRE(popup->Active);
-        ImGui::ActivateItemByID(popup->GetID(submenu));
-        draw_frame(editor, workspace, scope);
-        draw_frame(editor, workspace, scope);
-        // A menu inside a menu is the next menu popup.
-        ImGuiWindow *nested = ImGui::FindWindowByName("###Menu_01");
-        REQUIRE(nested != nullptr);
-        REQUIRE(nested->Active);
-        ImGui::ActivateItemByID(nested->GetID(item));
-        draw_frame(editor, workspace, scope);
-        draw_frame(editor, workspace, scope);
     }
 
     /// <summary>
@@ -1106,23 +1074,21 @@ namespace {
         return box->fill == box->line;
     }
 
-    constexpr const char *HISTORY_DIALOG = "undo_history";
     constexpr const char *SCRIPT_MOVE_DIALOG = "move_scripts";
 
     /// <summary>
-    /// Types 'text' into a number of the Undo history dialog, "steps" or "size". A click on a number that does not
-    /// drag it edits its text, all of it selected.
+    /// Opens the Preferences window with its menu item.
     /// </summary>
-    void type_limit(
+    [[nodiscard]] preferences_panel &open_preferences(
       editor_test::headless_editor &editor,
       editor_workspace &workspace,
-      imgui_frame_scope &scope,
-      std::string_view field,
-      std::string_view text
+      imgui_frame_scope &scope
     ) {
-        click_dialog_item(editor, workspace, scope, dialog_item(HISTORY_DIALOG, std::format("##{}", field)));
-        ImGui::GetIO().AddInputCharactersUTF8(std::string(text).c_str());
+        click_menu(editor, workspace, scope, "Edit", "Preferences...");
         draw_frame(editor, workspace, scope);
+        auto *panel = dynamic_cast<preferences_panel *>(workspace.find_panel(preferences_panel::REGISTRY_NAME));
+        REQUIRE(panel != nullptr);
+        return *panel;
     }
 
     [[nodiscard]] f64 metallic_of_large_asset(const editor_test::headless_editor &editor) {
@@ -5835,8 +5801,6 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     CHECK(text == "Attach Script...");
                 } else if (key == "Create prefab...") {
                     CHECK(text == "Create Prefab...");
-                } else if (key == "Default Inspector Mode") {
-                    CHECK(text == "Default Inspector Mode");
                 } else if (key == "ai_session") {
                     CHECK(text == "AI Session");
                 } else {
@@ -5852,11 +5816,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             check_open_menus();
             close_menus(editor, workspace, scope);
         }
-        for (const std::array<const char *, 2> &submenu : {
-          std::array<const char *, 2>{"File", "Recent projects"}, std::array<const char *, 2>{"Edit", "Preferences"},
-        }) {
-            ImGuiWindow *popup = open_menu(editor, workspace, scope, submenu[0]);
-            ImGui::ActivateItemByID(popup->GetID(submenu[1]));
+        {
+            ImGuiWindow *popup = open_menu(editor, workspace, scope, "File");
+            ImGui::ActivateItemByID(popup->GetID("Recent projects"));
             draw_frame(editor, workspace, scope);
             draw_frame(editor, workspace, scope);
             check_open_menus();
@@ -8536,9 +8498,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     check_clean();
                     press_escape(editor, workspace, scope);
                 }
-                // A submenu open beside its menu: Edit > Preferences, with its checked item.
-                ImGuiWindow *edit = open_menu(editor, workspace, scope, "Edit");
-                ImGui::ActivateItemByID(edit->GetID("Preferences"));
+                // A submenu open beside its menu.
+                ImGuiWindow *assets = open_menu(editor, workspace, scope, "Assets");
+                ImGui::ActivateItemByID(assets->GetID("Create"));
                 draw_frame(editor, workspace, scope);
                 draw_frame(editor, workspace, scope);
                 REQUIRE(ImGui::FindWindowByName("###Menu_01") != nullptr);
@@ -11402,7 +11364,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, "trust_project"));
         CHECK_FALSE(editor.context().has_project());
     }
-    TEST_CASE("editor_workspace - Edit > Preferences > Themes... opens the Theme editor, on the start screen too") {
+    TEST_CASE("editor_workspace - Edit has one Preferences... item, on the start screen too") {
         for (const bool withProject : {true, false}) {
             CAPTURE(withProject);
             editor_test::headless_editor_options options = {};
@@ -11413,116 +11375,75 @@ TEST_SUITE("editor/ui/editor_workspace") {
             imgui_frame_scope scope{};
             editor_test::ui_kit uiKit;
             draw_frame(editor, workspace, scope);
-            REQUIRE(workspace.find_panel(theme_editor_panel::REGISTRY_NAME) == nullptr);
-            click_submenu(editor, workspace, scope, "Edit", "Preferences", "Themes...");
-            const editor_panel *panel = workspace.find_panel(theme_editor_panel::REGISTRY_NAME);
+            REQUIRE(workspace.find_panel(preferences_panel::REGISTRY_NAME) == nullptr);
+            (void) open_menu(editor, workspace, scope, "Edit");
+            const kit::frame_record &record = kit::current()->record();
+            const kit::record_item *last = nullptr;
+            for (const kit::record_item &item : record.items()) {
+                if (item.kind == kit::widget_kind::MENU_ITEM) {
+                    last = &item;
+                }
+            }
+            CHECK(record.text_of(CONJURE_REQUIRE_NOT_NULL(last)) == "Preferences...");
+            close_menus(editor, workspace, scope);
+            click_menu(editor, workspace, scope, "Edit", "Preferences...");
+            const editor_panel *panel = workspace.find_panel(preferences_panel::REGISTRY_NAME);
             REQUIRE(panel != nullptr);
             CHECK(panel->is_open());
+            draw_frame(editor, workspace, scope);
+            const ImGuiWindow *window = ImGui::FindWindowByName("###preferences");
+            REQUIRE(window != nullptr);
+            CHECK(window->Active);
+            CHECK(window->DockId == 0);
+            CHECK((window->Flags & ImGuiWindowFlags_NoDocking) != 0);
+        }
+    }
+
+    TEST_CASE("editor_workspace - Preferences > Edit Themes... opens the Themes panel, on the start screen too") {
+        for (const bool withProject : {true, false}) {
+            CAPTURE(withProject);
+            editor_test::headless_editor_options options = {};
+            options.withProject = withProject;
+            editor_test::headless_editor editor(options);
+            editor_workspace workspace = {};
+            workspace.create_default_panels(editor.context());
+            imgui_frame_scope scope{};
+            editor_test::ui_kit uiKit;
+            draw_frame(editor, workspace, scope);
+            preferences_panel &panel = open_preferences(editor, workspace, scope);
+            panel.show_page(preferences_panel::THEMES_PAGE);
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            REQUIRE(workspace.find_panel(theme_editor_panel::REGISTRY_NAME) == nullptr);
+            const kit::record_item *button = kit::current()->record().find(preferences_panel::EDIT_THEMES_KEY);
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(button).id);
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            const editor_panel *themes = workspace.find_panel(theme_editor_panel::REGISTRY_NAME);
+            REQUIRE(themes != nullptr);
+            CHECK(themes->is_open());
             draw_frame(editor, workspace, scope);
             CHECK(ImGui::FindWindowByName("###theme_editor") != nullptr);
         }
     }
 
-    TEST_CASE("editor_workspace - Edit > Preferences > Box selection chooses one of three styles and saves it (#381)") {
+    TEST_CASE("editor_workspace - a window of its own is no part of the layout") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
-        workspace.create_default_panels(editor.context());
-        imgui_frame_scope scope{};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
-        for (const auto &[label, style] : {
-               std::pair("Intersect", box_selection::INTERSECT),
-               std::pair("Origin", box_selection::ORIGIN),
-               std::pair("Encompass", box_selection::ENCOMPASS),
-             }) {
-            CAPTURE(label);
-            click_submenu(editor, workspace, scope, "Edit", "Preferences", "Box selection");
-            ImGuiWindow *styles = ImGui::FindWindowByName("###Menu_02");
-            REQUIRE(styles != nullptr);
-            REQUIRE(styles->Active);
-            ImGui::ActivateItemByID(styles->GetID(label));
-            draw_frame(editor, workspace, scope);
-            draw_frame(editor, workspace, scope);
-            CHECK(editor.context().user_settings().boxSelection == style);
-            CHECK(load_user_settings(editor.user_config_directory()).settings.boxSelection == style);
-        }
-    }
-
-    TEST_CASE("editor_workspace - Default Inspector Mode saves Rotation and Colour independently") {
-        editor_test::headless_editor editor = {};
-        editor_workspace workspace = {};
-        workspace.create_default_panels(editor.context());
-        imgui_frame_scope scope{};
-        editor_test::ui_kit uiKit;
+        const usize open = workspace.open_panel_count();
+        (void) open_preferences(editor, workspace, scope);
+        CHECK(workspace.open_panel_count() == open + 1);
+        usize length = 0;
+        const std::string ini = ImGui::SaveIniSettingsToMemory(&length);
+        CHECK(ini.find("hierarchy=1") != std::string::npos);
+        CHECK(ini.find("preferences") == std::string::npos);
+        CHECK(workspace.close_panel(preferences_panel::REGISTRY_NAME));
         draw_frame(editor, workspace, scope);
-        const auto &settings = editor.context().user_settings();
-        CHECK(settings.rotationForm == "angles");
-        CHECK(settings.colourForm == "rgba");
-        click_menu(editor, workspace, scope, "Edit", "Preferences > Default Inspector Mode > Rotation > quaternion");
-        CHECK(settings.rotationForm == "quaternion");
-        CHECK(settings.colourForm == "rgba");
-        click_menu(editor, workspace, scope, "Edit", "Preferences > Default Inspector Mode > Colour > hsva");
-        CHECK(settings.rotationForm == "quaternion");
-        CHECK(settings.colourForm == "hsva");
-        const auto saved = load_user_settings(editor.user_config_directory());
-        REQUIRE(saved.state == user_settings_state::LOADED);
-        CHECK(saved.settings.rotationForm == "quaternion");
-        CHECK(saved.settings.colourForm == "hsva");
-        CHECK(saved.settings.valueForms.empty());
-    }
-
-    TEST_CASE("editor_workspace - Edit > Preferences > Code ligatures switches the setting and saves it") {
-        editor_test::headless_editor editor = {};
-        // The menu sends editor.preferences.set from the UI client, as Themes... sends editor.theme.set (D2): a
-        // wrapper around the registered handler sees every request the menu makes.
-        command_registry &registry = editor.context().registry();
-        const command_descriptor *registered = registry.find("editor.preferences.set");
-        REQUIRE(registered != nullptr);
-        command_descriptor counted = *registered;
-        std::vector<bool> requested = {};
-        counted.handler = [original = registered->handler, &requested](command_invocation &invocation) {
-            requested.push_back(invocation.args["codeLigatures"].as_bool(true));
-            return original(invocation);
-        };
-        REQUIRE(registry.remove("editor.preferences.set"));
-        CONJURE_REQUIRE_OK(registry.add(std::move(counted)));
-
-        editor_workspace workspace = {};
-        workspace.create_default_panels(editor.context());
-        imgui_frame_scope scope{};
-        editor_test::ui_kit uiKit;
-        draw_frame(editor, workspace, scope);
-        REQUIRE(editor.context().user_settings().codeLigatures);
-        click_submenu(editor, workspace, scope, "Edit", "Preferences", "Code ligatures");
-        CHECK(requested == std::vector<bool>{false});
-        CHECK_FALSE(editor.context().user_settings().codeLigatures);
-        const user_settings_load saved = load_user_settings(editor.user_config_directory());
-        CHECK(saved.state == user_settings_state::LOADED);
-        CHECK_FALSE(saved.settings.codeLigatures);
-        click_submenu(editor, workspace, scope, "Edit", "Preferences", "Code ligatures");
-        CHECK(requested == std::vector<bool>{false, true});
-        CHECK(editor.context().user_settings().codeLigatures);
-        CHECK(load_user_settings(editor.user_config_directory()).settings.codeLigatures);
-
-        // A settings file that cannot be written (a folder in its place): one warning, and the switch lasts for the
-        // session.
-        const std::filesystem::path file = editor.user_config_directory() / USER_SETTINGS_FILE_NAME;
-        std::error_code error = {};
-        REQUIRE(std::filesystem::remove(file, error));
-        REQUIRE(std::filesystem::create_directories(file, error));
-        editor.log().clear();
-        click_submenu(editor, workspace, scope, "Edit", "Preferences", "Code ligatures");
-        CHECK(requested == std::vector<bool>{false, true, false});
-        CHECK_FALSE(editor.context().user_settings().codeLigatures);
-        usize warnings = 0;
-        for (const testing::captured_log_entry &entry : editor.log().entries()) {
-            if (entry.level == core::log_level::WARN && entry.text.find("code ligatures") != std::string::npos) {
-                ++warnings;
-            }
-        }
-        CHECK(warnings == 1);
-        CHECK(editor.log().contains(core::log_level::WARN, "the code ligatures setting could not be saved"));
-        CHECK(std::filesystem::is_directory(file));
+        CHECK(workspace.open_panel_count() == open);
     }
 
     TEST_CASE("regression - #436 one oversized Duplicate asks before copying and selects the copy") {
@@ -11607,10 +11528,17 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
         SUBCASE("Change Limit opens Undo History without making the change") {
             click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "alternative");
-            REQUIRE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            const editor_panel *panel = workspace.find_panel(preferences_panel::REGISTRY_NAME);
+            REQUIRE(panel != nullptr);
+            CHECK(panel->is_open());
+            CHECK(kit::current()->record().find(preferences_panel::UNDO_HISTORY_PAGE) != nullptr);
+            CHECK(kit::current()->record().find("undoSizeMib") != nullptr);
             CHECK(metallic_of_large_asset(editor) == 0.5);
             CHECK(editor.context().undo().size() == 2);
-            press_escape(editor, workspace, scope);
+            CHECK(editor.context().user_settings().undoSizeMib == DEFAULT_UNDO_SIZE_MIB);
         }
         SUBCASE("Continue without undo") {
             click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
@@ -11655,7 +11583,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, UNRECORDED_DIALOG));
     }
 
-    TEST_CASE("editor_workspace - the Preferences menu turns the question before a change without undo off and on") {
+    TEST_CASE("editor_workspace - with the question before a change without undo off, a delete asks all the same") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
         set_up(editor, workspace);
@@ -11663,11 +11591,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::ui_kit uiKit;
         add_large_asset(editor);
         draw_frame(editor, workspace, scope);
-        constexpr const char *WARN_ITEM = "Warn before changes that can't be undone";
-        click_submenu(editor, workspace, scope, "Edit", "Preferences", WARN_ITEM);
-        CHECK_FALSE(editor.context().user_settings().warnUnrecorded);
-        CHECK_FALSE(load_user_settings(editor.user_config_directory()).settings.warnUnrecorded);
-        // Off, a delete asks all the same; a change runs at once.
+        (void) editor.ok("editor.preferences.set", core::json::object({{"warnUnrecorded", false}}));
         CHECK_FALSE(support::run_status(
           editor.context(), "asset.delete", core::json::object({{"asset", LARGE_ASSET}})
         ).has_value());
@@ -11677,135 +11601,6 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CONJURE_CHECK_OK(change_large_asset(editor));
         CHECK(metallic_of_large_asset(editor) == 0.75);
         CHECK_FALSE(editor.context().unrecorded_prompt().has_value());
-
-        click_submenu(editor, workspace, scope, "Edit", "Preferences", WARN_ITEM);
-        CHECK(editor.context().user_settings().warnUnrecorded);
-        CHECK(load_user_settings(editor.user_config_directory()).settings.warnUnrecorded);
-    }
-
-    TEST_CASE("editor_workspace - Edit > Preferences > Undo history applies both limits") {
-        editor_test::headless_editor editor = {};
-        editor_workspace workspace = {};
-        set_up(editor, workspace);
-        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
-        editor_test::ui_kit uiKit;
-        for (int index = 0; index < 20; ++index) {
-            (void) editor.create_entity("Step");
-        }
-        draw_frame(editor, workspace, scope);
-        click_submenu(editor, workspace, scope, "Edit", "Preferences", "Undo history...");
-        REQUIRE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
-        type_limit(editor, workspace, scope, "steps", std::to_string(MIN_UNDO_STEPS));
-        type_limit(editor, workspace, scope, "size", std::to_string(MAX_UNDO_SIZE_MIB));
-        CHECK(editor.context().undo().size() == 20);
-        SUBCASE("Apply") {
-            click_dialog_button(editor, workspace, scope, HISTORY_DIALOG, "confirm");
-            CHECK(workspace.dialog_problem().empty());
-            CHECK(editor.context().user_settings().undoSteps == MIN_UNDO_STEPS);
-            CHECK(editor.context().user_settings().undoSizeMib == MAX_UNDO_SIZE_MIB);
-            const editor_user_settings saved = load_user_settings(editor.user_config_directory()).settings;
-            CHECK(saved.undoSteps == MIN_UNDO_STEPS);
-            CHECK(saved.undoSizeMib == MAX_UNDO_SIZE_MIB);
-            CHECK(editor.context().undo().size() == MIN_UNDO_STEPS);
-            CHECK(editor.context().undo().size_limit() == u64{MAX_UNDO_SIZE_MIB} * MIB);
-        }
-        SUBCASE("Cancel") {
-            click_dialog_button(editor, workspace, scope, HISTORY_DIALOG, "cancel");
-            CHECK(editor.context().user_settings().undoSteps == editor_user_settings{}.undoSteps);
-            CHECK(editor.context().undo().size() == 20);
-        }
-        CHECK_FALSE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
-    }
-
-    TEST_CASE("regression - F756 Undo history stays open over a text its fields do not take, and says what they do") {
-        editor_test::headless_editor editor = {};
-        editor_workspace workspace = {};
-        set_up(editor, workspace);
-        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
-        editor_test::ui_kit uiKit;
-        for (int index = 0; index < 20; ++index) {
-            (void) editor.create_entity("Step");
-        }
-        draw_frame(editor, workspace, scope);
-        click_submenu(editor, workspace, scope, "Edit", "Preferences", "Undo history...");
-        REQUIRE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
-        const char *field = "size";
-        std::string_view problem = "Size takes a whole number of MB from 64 to 65536.";
-        std::string_view good = "8192";
-        std::string_view text = "";
-        bool isNumber = true;
-        SUBCASE("too few steps") {
-            field = "steps";
-            problem = "Steps takes a whole number from 16 to 10000.";
-            good = "500";
-            text = "3";
-        }
-        SUBCASE("too little space") {
-            text = "8";
-        }
-        SUBCASE("too much space") {
-            text = "9999999";
-        }
-        SUBCASE("a number of GiB") {
-            text = "8 GiB";
-            isNumber = false;
-        }
-        CAPTURE(text);
-        const editor_user_settings &settings = editor.context().user_settings();
-        for (const bool byEnter : {true, false}) {
-            CAPTURE(byEnter);
-            type_limit(editor, workspace, scope, field, text);
-            if (byEnter) {
-                press_enter(editor, workspace, scope);
-            } else {
-                click_dialog_button(editor, workspace, scope, HISTORY_DIALOG, "confirm");
-            }
-            REQUIRE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
-            CHECK(workspace.dialog_problem() == problem);
-            CHECK(label_contains(problem));
-            CHECK(settings.undoSteps == DEFAULT_UNDO_STEPS);
-            CHECK(settings.undoSizeMib == DEFAULT_UNDO_SIZE_MIB);
-            CHECK(editor.context().undo().size() == 20);
-        }
-        // Nothing was corrected behind the person's back either: a second Apply takes no number out of the range.
-        if (isNumber) {
-            click_dialog_button(editor, workspace, scope, HISTORY_DIALOG, "confirm");
-            REQUIRE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
-            CHECK(settings.undoSizeMib == DEFAULT_UNDO_SIZE_MIB);
-        }
-        type_limit(editor, workspace, scope, field, good);
-        press_enter(editor, workspace, scope);
-        CHECK_FALSE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
-        const bool isSteps = std::string_view(field) == "steps";
-        CHECK(settings.undoSteps == (isSteps ? 500u : DEFAULT_UNDO_STEPS));
-        CHECK(settings.undoSizeMib == (isSteps ? DEFAULT_UNDO_SIZE_MIB : 8192u));
-    }
-
-    TEST_CASE("regression - F756 Undo history writes only the limit that was changed") {
-        editor_test::headless_editor editor = {};
-        editor_workspace workspace = {};
-        set_up(editor, workspace);
-        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
-        editor_test::ui_kit uiKit;
-        draw_frame(editor, workspace, scope);
-        // Another editor has raised the size since this one started.
-        editor_user_settings other = {};
-        other.undoSizeMib = 8192;
-        CONJURE_REQUIRE_OK(save_user_settings(editor.user_config_directory(), other));
-        click_submenu(editor, workspace, scope, "Edit", "Preferences", "Undo history...");
-        REQUIRE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
-        u32 steps = DEFAULT_UNDO_STEPS;
-        SUBCASE("Steps") {
-            steps = 200;
-            type_limit(editor, workspace, scope, "steps", "200");
-        }
-        SUBCASE("neither") {
-        }
-        click_dialog_button(editor, workspace, scope, HISTORY_DIALOG, "confirm");
-        CHECK_FALSE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
-        const editor_user_settings saved = load_user_settings(editor.user_config_directory()).settings;
-        CHECK(saved.undoSteps == steps);
-        CHECK(saved.undoSizeMib == 8192);
     }
 
     TEST_CASE("regression - F756 Continue without undo that is refused after all says so in a message") {
@@ -12392,10 +12187,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 #endif
 
-    // The two dialogs of the undo limits (F756), drawn by the workspace in Midnight at 100 and 150 % with the bundled
+    // The question of the undo limits (F756), drawn by the workspace in Midnight at 100 and 150 % with the bundled
     // fonts, cropped to their windows and compared with tests/editor/data/kit_golden/dialogs/<dialog>/<variant>.jxl
     // under the kit's limits (kit_golden.h): the question before a change too large to undo, with its box ticked (the
-    // most text it shows), the same before a delete, which has no box, and Edit > Preferences > Undo history.
+    // most text it shows), the same before a delete, which has no box.
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     TEST_CASE("editor_workspace - the dialogs of the undo limits in Midnight at 100 and 150 % match [kit_visual]") {
         const std::filesystem::path fonts = editor_test::bundled_font_folder();
@@ -12419,11 +12214,6 @@ TEST_SUITE("editor/ui/editor_workspace") {
             golden = "dialogs/unrecorded_delete";
             deletes = true;
         }
-        SUBCASE("Undo history") {
-            dialogKey = HISTORY_DIALOG;
-            golden = "dialogs/undo_history";
-        }
-        const bool isQuestion = std::string_view(dialogKey) == UNRECORDED_DIALOG;
 
         std::vector<std::pair<std::string, core::image>> renders = {};
         for (const f32 scale : kit_test::GOLDEN_SCALES) {
@@ -12435,20 +12225,16 @@ TEST_SUITE("editor/ui/editor_workspace") {
             for (int frame = 0; frame < 3; ++frame) {
                 draw_frame(editor, workspace, scope);
             }
-            if (isQuestion) {
-                unrecorded_request asked = {};
-                asked.request.command = deletes ? "asset.delete" : "asset.import";
-                asked.label = std::format("{} 'assets://models/castle.glb'", deletes ? "Delete" : "Import");
-                asked.reason = "It needs 5.2 GiB of undo history and the limit is 4.0 GiB.";
-                asked.neededSizeMib = 5366;
-                asked.deletes = deletes;
-                REQUIRE(editor.context().raise_unrecorded_prompt(std::move(asked)));
-                show_unrecorded_question(editor, workspace, scope);
-                if (!deletes) {
-                    click_dialog_item(editor, workspace, scope, dialog_item(dialogKey, "unasked"));
-                }
-            } else {
-                click_submenu(editor, workspace, scope, "Edit", "Preferences", "Undo history...");
+            unrecorded_request asked = {};
+            asked.request.command = deletes ? "asset.delete" : "asset.import";
+            asked.label = std::format("{} 'assets://models/castle.glb'", deletes ? "Delete" : "Import");
+            asked.reason = "It needs 5.2 GiB of undo history and the limit is 4.0 GiB.";
+            asked.neededSizeMib = 5366;
+            asked.deletes = deletes;
+            REQUIRE(editor.context().raise_unrecorded_prompt(std::move(asked)));
+            show_unrecorded_question(editor, workspace, scope);
+            if (!deletes) {
+                click_dialog_item(editor, workspace, scope, dialog_item(dialogKey, "unasked"));
             }
             REQUIRE(popup_open(editor, workspace, scope, dialogKey));
             scope.set_mouse(away, false);

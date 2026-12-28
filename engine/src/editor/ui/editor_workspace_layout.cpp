@@ -8,6 +8,8 @@
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/ui/panels/preferences_panel.h"
+#include "conjure/editor/ui/panels/theme_editor_panel.h"
 
 #include "conjure/core/error.h"
 #include "conjure/core/uuid.h"
@@ -250,6 +252,9 @@ namespace conjure::editor::ui {
             editor_workspace *workspace = static_cast<editor_workspace *>(handler->UserData);
             buffer->appendf("[%s][%s]\n", SETTINGS_TYPE, SETTINGS_ENTRY);
             for (const panel_descriptor &descriptor : workspace->mPanels.descriptors()) {
+                if (descriptor.window) {
+                    continue;
+                }
                 const editor_panel *panel = workspace->find_panel(descriptor.name);
                 const bool open = panel != nullptr && panel->is_open();
                 buffer->appendf("%s=%d\n", descriptor.name.c_str(), open ? 1 : 0);
@@ -399,6 +404,9 @@ namespace conjure::editor::ui {
         };
         // Only registered panel names travel between projects. Do not copy the host's ini, window ids or tool data.
         for (const auto &descriptor : mPanels.descriptors()) {
+            if (descriptor.window) {
+                continue;
+            }
             const editor_panel *panel = find_panel(descriptor.name);
             const bool open = panel != nullptr && panel->is_open();
             const ImGuiID id = panel_window_id(descriptor.name);
@@ -475,7 +483,9 @@ namespace conjure::editor::ui {
         mPanelToShow.clear();
         mFrontFrames = 0;
         const auto known = [&](const layout_tab &tab) {
-            return mPanels.find(tab.name) != nullptr;
+            // A layout kept from before a panel became a window of its own still names it.
+            const auto *descriptor = mPanels.find(tab.name);
+            return descriptor != nullptr && !descriptor->window;
         };
         const auto usable = [&](auto &&self, const layout_node &node) -> bool {
             return std::ranges::any_of(node.tabs, known) || std::ranges::any_of(node.children, [&](const auto &child) {
@@ -493,7 +503,10 @@ namespace conjure::editor::ui {
         mDefaultLayoutPending = false;
         state.active = entry->id;
         for (auto &instance : mInstances) {
-            instance.panel->set_open(false);
+            const auto *descriptor = mPanels.find(instance.name);
+            if (descriptor == nullptr || !descriptor->window) {
+                instance.panel->set_open(false);
+            }
         }
         // A panel whose module is not loaded takes its state from the layout as well, for when the module loads. One
         // the layout does not name is closed, as the loaded ones are.
@@ -783,6 +796,9 @@ namespace conjure::editor::ui {
     void editor_workspace::reset_open_states() {
         mSavedOpenStates.clear();
         for (const panel_descriptor &descriptor : mPanels.descriptors()) {
+            if (descriptor.window) {
+                continue;
+            }
             if (descriptor.openByDefault) {
                 (void) open_panel(descriptor.name);
             } else if (editor_panel *panel = find_panel(descriptor.name); panel != nullptr) {
@@ -793,8 +809,10 @@ namespace conjure::editor::ui {
 
     void editor_workspace::apply_saved_open_states() {
         for (const std::pair<std::string, bool> &saved : mSavedOpenStates) {
-            if (mPanels.find(saved.first) == nullptr) {
+            const panel_descriptor *descriptor = mPanels.find(saved.first);
+            if (descriptor == nullptr || descriptor->window) {
                 // A module panel whose module is not loaded (yet): sync_module_panels reads it when the module loads.
+                // Or a panel that had a tab when the file was written and is a window of its own now.
                 continue;
             }
             if (saved.second) {
@@ -810,7 +828,9 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::draw_panel(editor_context &context, panel_instance &entry) {
-        if (entry.panel->is_open() && !mDefaultLayoutPending) {
+        const panel_descriptor *descriptor = mPanels.find(entry.name);
+        const bool docks = descriptor == nullptr || !descriptor->window;
+        if (docks && entry.panel->is_open() && !mDefaultLayoutPending) {
             dock_new_panel(*this, entry.name);
         }
         // The window show_panel() asked for takes the focus as it begins, which selects its tab in its node; a hidden
@@ -820,6 +840,13 @@ namespace conjure::editor::ui {
             mPanelToShow.clear();
         }
         entry.panel->draw(context);
+        if (entry.name == preferences_panel::REGISTRY_NAME) {
+            auto *preferences = dynamic_cast<preferences_panel *>(entry.panel.get());
+            if (preferences != nullptr && preferences->take_themes_request()) {
+                // Last: opening a panel may move the list 'entry' is in.
+                (void) show_panel(theme_editor_panel::REGISTRY_NAME);
+            }
+        }
     }
 
     void editor_workspace::submit_dockspace() const {

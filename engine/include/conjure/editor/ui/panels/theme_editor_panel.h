@@ -15,7 +15,7 @@
 #include <string_view>
 #include <vector>
 
-// The Theme editor (docs/design/04_editor.md 3.15), opened from Edit > Preferences > Themes: a closed-by-default
+// The Theme editor (docs/design/04_editor.md 3.15), opened with Edit Themes... in Preferences: a closed-by-default
 // panel drawn with the widget kit alone (docs/design/04b_editor_widget_kit.md 3.16.11, phase 4, the last surface) that
 // lists every theme (built-ins marked, user themes that cannot be applied in the error tone with their problems),
 // chooses the active one, and edits a working copy.

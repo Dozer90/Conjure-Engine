@@ -461,7 +461,7 @@ namespace conjure::editor::ui {
         shell.set_unsaved(unsaved());
         // The list and the grid keep their own padding (3.16.3).
         shell.set_flush(true);
-        // Opened from Edit > Preferences it floats: room for the list and a screenful of values at once.
+        // Opened from Preferences it floats: room for the list and a screenful of values at once.
         shell.set_floating_size(math::vec2(FLOATING_WIDTH, FLOATING_HEIGHT));
     }
 

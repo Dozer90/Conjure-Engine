@@ -70,8 +70,9 @@
 //
 // A change of the UI that is too large to undo asks "Continue without undo?" while the context's unrecorded_prompt()
 // names it; nothing was changed when the dialog comes. It opens after the trust question and after a drop's import, and
-// closes a dialog that is up (the one that sent the request). Edit > Preferences > Undo history... sets the limits, and
-// Warn before changes that can't be undone turns the question back on once its Don't show this again was ticked.
+// closes a dialog that is up (the one that sent the request). The Undo History page of the Preferences window
+// (Edit > Preferences...) sets the limits, and turns the question back on once its Don't Ask Again was ticked. That
+// window works on the start screen too; it and Project Settings are windows of their own, which no layout holds.
 //
 // Assets > Create > Script... and Assets > Compile scripts (code sweep W5-EDITOR-MENUS-B) send script.create, and
 // script.compile followed by script.reload, from the UI client; the compile's answer arrives frames later through a
@@ -208,7 +209,6 @@ namespace conjure::editor::ui {
                 STOP_EXPORT,
                 IMPORT_SETTINGS,
                 ABOUT,
-                UNDO_HISTORY,
                 MESSAGE
             };
 
@@ -305,9 +305,6 @@ namespace conjure::editor::ui {
             std::string mPanelToFront = "";             // bring_forward(): its tab selected, the focus left alone
             std::string mTabMenuPanel = "";             // the panel whose tab's context menu is open or opening
             kit::rect mTabMenuAnchor = {};              // where that menu opens: the pointer at the right click
-            i64 mUndoStepsField = 0;                    // Undo history's Steps, as typed
-            i64 mUndoSizeField = 0;                     // and its Size, in MiB
-            std::string_view mUndoRefusedField = {};    // the one whose typed text was no number, until Apply said so
             void *mSettingsContext = nullptr;           // the ImGui context (opaque here) the open-panel settings
                                                         // handler is registered on
             const editor_module_consumer *mModuleConsumer = nullptr;   // the consumer mModulePanelsSubscription is on
@@ -820,11 +817,6 @@ namespace conjure::editor::ui {
             /// scripts are compiled once they were moved, as Assets > Compile scripts does.
             /// </summary>
             void draw_script_move_prompt(editor_context &context);
-
-            /// <summary>
-            /// The body of Edit > Preferences > Undo history. True when the dialog closes.
-            /// </summary>
-            [[nodiscard]] bool draw_undo_history(editor_context &context, kit::modal_dialog &dialog);
 
             /// <summary>
             /// True while the context holds a question for the person: whether to trust a project, or to go on

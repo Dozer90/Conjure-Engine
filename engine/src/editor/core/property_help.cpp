@@ -35,6 +35,10 @@ namespace conjure::editor::help {
     std::string_view setting_text(std::string_view section, std::string_view key) noexcept {
         return find(SETTING_TEXTS, section, key);
     }
+
+    std::string_view preference_text(std::string_view key) noexcept {
+        return find(PREFERENCE_TEXTS, std::string_view(), key);
+    }
 }
 
 namespace conjure::editor {

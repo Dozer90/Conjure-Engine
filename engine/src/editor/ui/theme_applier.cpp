@@ -250,7 +250,7 @@ namespace conjure::editor::ui {
         if (ImGui::GetCurrentContext() == nullptr) {
             return false;
         }
-        // The user setting may change at any time (Edit > Preferences); it rebakes nothing.
+        // The user setting may change at any time (Preferences > Code Font); it rebakes nothing.
         typography().set_code_ligatures(context.user_settings().codeLigatures);
         track_current_context();
         const u64 revision = context.themes().revision();

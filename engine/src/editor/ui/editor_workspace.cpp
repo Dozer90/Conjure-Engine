@@ -34,6 +34,7 @@
 #include "conjure/editor/ui/panels/history_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/panels/persist_panel.h"
+#include "conjure/editor/ui/panels/preferences_panel.h"
 #include "conjure/editor/ui/panels/profiler_panel.h"
 #include "conjure/editor/ui/panels/project_settings_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
@@ -70,6 +71,8 @@ namespace conjure::editor::ui {
             const char *title = "";
             bool openByDefault = true;
             builtin_factory create = nullptr;
+            bool window = false;
+            bool listed = true;
         };
 
         template <typename PanelType>
@@ -92,6 +95,8 @@ namespace conjure::editor::ui {
             {"inspector", "Inspector", true, &make_panel<inspector_panel>},
             {asset_properties_panel::REGISTRY_NAME, "Properties", false, &make_panel<asset_properties_panel>},
             {"project_settings", "Project settings", true, &make_panel<project_settings_panel>},
+            // Opened from the Edit menu, which is there without a project too.
+            {preferences_panel::REGISTRY_NAME, "Preferences", false, &make_panel<preferences_panel>, true, false},
             {asset_browser_panel::REGISTRY_NAME, "Assets", true, &make_panel<asset_browser_panel>},
             {"persist", "Persist", true, &make_panel<persist_panel>},
             {"console", "Console", true, &make_panel<console_panel>},
@@ -183,6 +188,8 @@ namespace conjure::editor::ui {
             descriptor.title = builtin.title;
             descriptor.owner = std::string(BUILTIN_OWNER);
             descriptor.openByDefault = builtin.openByDefault;
+            descriptor.window = builtin.window;
+            descriptor.listed = builtin.listed;
             const builtin_factory create = builtin.create;
             descriptor.create = [create, drawers]() -> std::unique_ptr<editor_panel> {
                 return create(*drawers);
@@ -319,9 +326,10 @@ namespace conjure::editor::ui {
             draw_menu_bar(context);
             mStatusBar.draw(context);
             mStartScreen.draw(context);
-            // Themes are per-user, not per-project: Edit > Preferences > Themes works on the start screen too.
+            // Preferences and themes are per-user, not per-project: they work on the start screen too.
             for (usize index = 0; index < mInstances.size(); ++index) {
-                if (mInstances[index].name == theme_editor_panel::REGISTRY_NAME) {
+                const std::string &name = mInstances[index].name;
+                if (name == theme_editor_panel::REGISTRY_NAME || name == preferences_panel::REGISTRY_NAME) {
                     draw_panel(context, mInstances[index]);
                 }
             }
@@ -1160,8 +1168,11 @@ namespace conjure::editor::ui {
         question.add_button(asked.deletes ? "Delete" : "Continue", button_look::DESTRUCTIVE, [&] { confirmed = true; });
         if (asked.neededSizeMib) {
             question.add_button("Change Limit...", button_look::PLAIN, [&, needed = asked.neededSizeMib] {
-                open_dialog(context, dialog_kind::UNDO_HISTORY);
-                mUndoSizeField = static_cast<i64>(needed);
+                if (show_panel(preferences_panel::REGISTRY_NAME)) {
+                    if (auto *panel = dynamic_cast<preferences_panel *>(find_panel(preferences_panel::REGISTRY_NAME))) {
+                        panel->ask_for_undo_size(static_cast<u32>(needed));
+                    }
+                }
                 dismiss();
             });
         }
@@ -1319,7 +1330,10 @@ namespace conjure::editor::ui {
             const bool open = entry.panel->is_open();
             if (open != entry.lastOpen) {
                 entry.lastOpen = open;
-                mark_layout_changed();
+                const panel_descriptor *descriptor = mPanels.find(entry.name);
+                if (descriptor == nullptr || !descriptor->window) {
+                    mark_layout_changed();
+                }
             }
         }
     }

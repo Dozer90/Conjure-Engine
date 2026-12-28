@@ -746,4 +746,33 @@ namespace conjure::editor::help {
           "The name of this layer, whose number is on the left. Entities are put into a layer in the Inspector, and "
           "scripts find a layer's entities by its number."},
     }};
+
+    // Preferences, by their member of editor.preferences.get.
+    inline constexpr std::array<help_entry, 11> PREFERENCE_TEXTS = {{
+        {"", "graphicsBackend",
+          "What the editor draws with. Applies when the editor starts next or a project opens. If this PC lacks it, "
+          "the editor uses another one."},
+        {"", "gpuValidation",
+          "Checks the editor's use of the graphics card and slows it down. Turn it on only to look into a graphics "
+          "problem. Applies when the editor starts next or a project opens."},
+        {"", "boxSelection",
+          "What a box drawn in the Scene view selects."},
+        {"", "matchGameExposure",
+          "Shows the Scene view as bright as the game camera's picture. Off, the view keeps its own brightness."},
+        {"", "rotationForm",
+          "How the Inspector shows rotations. A row where you chose another form keeps it."},
+        {"", "colourForm",
+          "How the Inspector shows colours. A row where you chose another form keeps it."},
+        {"", "undoSteps",
+          "How many changes you can undo. Lowering it can drop older ones at once."},
+        {"", "undoSizeMib",
+          "How much space the undo history may take, in memory and on disk together. Lowering it can drop older "
+          "changes at once."},
+        {"", "warnUnrecorded",
+          "Asks before a change that is too large to undo. A change that deletes something always asks."},
+        {"", "activeTheme",
+          "The colours, fonts, and sizes of the whole editor."},
+        {"", "codeLigatures",
+          "Joins some characters into one sign where the editor shows code, such as an arrow."},
+    }};
 }

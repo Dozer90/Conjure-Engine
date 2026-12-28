@@ -95,7 +95,9 @@ namespace conjure::editor::ui {
             /// Draws one frame of the panel through a kit::panel_shell: the icon and decorate() publish the tab's
             /// decoration, the shell begins the window (no close button: the Window menu and the tab's context menu
             /// close panels), draw_contents() runs while the contents are visible and skip_contents() while they are
-            /// not, and the shell ends the window. Does nothing while closed or outside an ImGui frame.
+            /// not, and the shell ends the window. In a window of its own (kit::panel_shell::set_window) the close
+            /// button and Escape close the panel, which keeps what it holds. Does nothing while closed or outside an
+            /// ImGui frame.
             /// </summary>
             void draw(editor_context &context);
 
@@ -158,6 +160,9 @@ namespace conjure::editor::ui {
         std::string owner = "editor";                       // module name for module panels
         panel_factory create = {};
         bool openByDefault = true;
+        // A window of its own (kit::panel_shell::set_window): no layout docks it, keeps it, or closes it.
+        bool window = false;
+        bool listed = true;                                 // false: the Window menu leaves it out
     };
 
     class CONJURE_API panel_registry {

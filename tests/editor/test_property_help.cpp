@@ -315,6 +315,21 @@ TEST_SUITE("editor/property_help") {
         CHECK(help::setting_text("extensions", "physics_layers").empty());
     }
 
+    TEST_CASE("property_help - every preference has a text") {
+        editor_test::headless_editor editor = {};
+        const core::json::document stored = editor.ok("editor.preferences.get");
+        std::vector<named_text> texts = {};
+        for (const auto [key, value] : stored.root().members()) {
+            (void) value;
+            // The size of the UI has no control in the editor.
+            if (key != "uiScale") {
+                texts.emplace_back(std::string(key), std::string(help::preference_text(key)));
+            }
+        }
+        CHECK(texts.size() == help::PREFERENCE_TEXTS.size());
+        CHECK(missing_of(texts) == "");
+    }
+
     TEST_CASE("property_help - a text whose field or setting no longer exists is found, by name") {
         editor_test::headless_editor editor = {};
         REQUIRE(editor.context().project() != nullptr);

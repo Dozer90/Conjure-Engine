@@ -649,6 +649,7 @@ set(CONJURE_EDITOR_UI_PUBLIC_HEADERS
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/history_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/inspector_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/persist_panel.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/panels/preferences_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/profiler_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/project_settings_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/theme_editor_panel.h
@@ -700,6 +701,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/scene_picture.h
     ui/safe_mode_bar.cpp
     ui/safe_mode_bar.h
+    ui/settings_window.cpp
+    ui/settings_window.h
     ui/start_screen.cpp
     ui/status_bar.cpp
     ui/theme_applier.cpp
@@ -735,6 +738,7 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/history_panel.cpp
     ui/panels/inspector_panel.cpp
     ui/panels/persist_panel.cpp
+    ui/panels/preferences_panel.cpp
     ui/panels/profiler_panel.cpp
     ui/panels/project_list_sections.cpp
     ui/panels/project_list_sections.h

@@ -118,7 +118,7 @@ namespace conjure::editor {
     [[nodiscard]] CONJURE_API std::string_view to_string(assets_view view) noexcept;
 
     /// <summary>
-    /// What a box drawn in the Scene view selects (Edit > Preferences > Box selection, #381).
+    /// What a box drawn in the Scene view selects (Preferences > Scene View, #381).
     /// </summary>
     enum class box_selection : u8 {
         INTERSECT = 0,  // what the box touches, but not what fills all of it

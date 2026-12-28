@@ -93,6 +93,9 @@ namespace conjure::editor::ui {
         } else {
             skip_contents(context, shell);
         }
+        if (shell.close_requested()) {
+            mOpen = false;
+        }
         if (mLocalPicker) {
             (void) mLocalPicker->end();
         }

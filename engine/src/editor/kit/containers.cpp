@@ -1408,6 +1408,8 @@ namespace conjure::editor::kit {
               std::min(std::round(OWN_WINDOW_LEAST.y * tokens.scale), most.y)
             );
             ImGui::SetNextWindowSizeConstraints(least, most);
+            // A layout saved while the panel still had a tab can name its node: it never goes back into one.
+            ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, tokens.px(metric::LINE_WIDTH));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens.px(metric::RADIUS_GROUP));

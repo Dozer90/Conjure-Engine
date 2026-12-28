@@ -4,9 +4,9 @@
 
 // The help a person reads on a property's name: what changing it does, in one to three short sentences. The texts live
 // in one place, property_help_texts.h: those of the Inspector's component fields, of the render settings (the same in a
-// component and in the Project settings) and of the project settings. They stay in the editor, as a tooltip beside a
-// field's reflection would be in every exported game. A field a game's own module describes keeps its tooltip
-// attribute, which shows where the table has no text. The Inspector and the reflection commands ask here.
+// component and in Project Settings), of the project settings, and of the preferences. They stay in the editor, as a
+// tooltip beside a field's reflection would be in every exported game. A field a game's own module describes keeps its
+// tooltip attribute, which shows where the table has no text. The Inspector and the reflection commands ask here.
 
 namespace conjure::core::reflect {
     struct field_info;
@@ -30,4 +30,9 @@ namespace conjure::editor::help {
     /// ("layers"). "" for one without a text (a module's own section).
     /// </summary>
     [[nodiscard]] std::string_view setting_text(std::string_view section, std::string_view key) noexcept;
+
+    /// <summary>
+    /// The help of a user preference by its member of editor.preferences.get ("undoSteps"); "" for one without a text.
+    /// </summary>
+    [[nodiscard]] std::string_view preference_text(std::string_view key) noexcept;
 }

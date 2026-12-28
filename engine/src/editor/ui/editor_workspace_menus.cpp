@@ -4,7 +4,6 @@
 #include "editor/core/project_rename.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
-#include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/panels/asset_drop.h"
@@ -23,6 +22,7 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/ui/panels/game_panel.h"
+#include "conjure/editor/ui/panels/preferences_panel.h"
 #include "conjure/editor/ui/panels/project_settings_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
@@ -124,8 +124,6 @@ namespace conjure::editor::ui {
         constexpr std::string_view FOLDER_FIELD = "folder";
         constexpr std::string_view NAME_FIELD = "name";
         constexpr std::string_view FILE_FIELD = "file";
-        constexpr std::string_view STEPS_FIELD = "steps";
-        constexpr std::string_view SIZE_FIELD = "size";
 
         /// <summary>
         /// A dialog's popup key, hashed in the workspace's id stack as an ImGui label is, and its title.
@@ -139,9 +137,9 @@ namespace conjure::editor::ui {
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
         // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, WHICH_SCRIPT, COPY_SCRIPT,
-        // CREATE_PREFAB, UNSAVED_CHANGES, STOP_EXPORT, IMPORT_SETTINGS, ABOUT, UNDO_HISTORY, MESSAGE
+        // CREATE_PREFAB, UNSAVED_CHANGES, STOP_EXPORT, IMPORT_SETTINGS, ABOUT, MESSAGE
         // (draw_dialogs asserts the count).
-        constexpr std::array<dialog_text, 21> DIALOGS = {{
+        constexpr std::array<dialog_text, 20> DIALOGS = {{
             {},
             {.key = "open_project", .title = "Open Project"},
             {.key = "new_project", .title = "New Project"},
@@ -161,7 +159,6 @@ namespace conjure::editor::ui {
             {.key = "stop_export", .title = "Cancel Export"},
             {.key = "import_settings", .title = "Unsaved Settings"},
             {.key = "about", .title = "About Conjure"},
-            {.key = "undo_history", .title = "Undo History"},
             {.key = "message", .title = "Conjure"},
         }};
 
@@ -395,34 +392,6 @@ namespace conjure::editor::ui {
               .takeFocus = takeFocus,
             };
             (void) kit::path_field(key, value, props);
-        }
-
-        /// <summary>
-        /// A whole number across the dialog's width under its label, as support::labelled_field draws a text. Only a
-        /// drag stops at the ends of the range: a typed number stays as it is, marked while it is outside, for the
-        /// dialog to say so.
-        /// </summary>
-        kit::edit_result number_row(
-          kit::modal_dialog &dialog,
-          std::string_view key,
-          std::string_view label,
-          i64 &value,
-          i64 minimum,
-          i64 maximum,
-          kit::number_field_props props
-        ) {
-            dialog.form_row(label);
-            props.decimals = 0;
-            props.height = kit::field_height::REGULAR;
-            if (value < minimum || value > maximum) {
-                props.marks = kit::field_mark_flags::INVALID;
-            }
-            const i64 before = value;
-            const kit::edit_result edited = kit::number_field(key, value, props);
-            if (value != before && !edited.committed) {
-                value = std::clamp(value, minimum, maximum);
-            }
-            return edited;
         }
 
         /// <summary>
@@ -1171,7 +1140,7 @@ namespace conjure::editor::ui {
         const bool canRedo = context.undo().can_redo() && !undoFrozen;
         const bool hasScene = context.has_scene();
         const bool canDelete = hasScene && !context.selection().empty();
-        // Per-user preferences (3.15) are no project's, so they stay available on the start screen, and with them the
+        // The user's preferences (3.15) are no project's, so they stay available on the start screen, and with them the
         // title.
         const bool anyItem = any_enabled({canUndo, canRedo, hasScene, canDelete, true});
         const kit::menu menu("Edit", {.label = "Edit", .enabled = anyItem});
@@ -1196,62 +1165,8 @@ namespace conjure::editor::ui {
             destroy_selection(context);
         }
         kit::menu_separator();
-        if (const kit::menu preferences("Preferences", {.label = "Preferences"}); preferences.open()) {
-            if (item("Themes...")) {
-                (void) open_panel(theme_editor_panel::REGISTRY_NAME);
-            }
-            // The code font's ligatures (04b 3.16.2): editor.preferences.set from the UI client, as Themes... chooses
-            // a theme with editor.theme.set. It switches them at once and saves the choice.
-            const bool ligatures = context.user_settings().codeLigatures;
-            if (kit::menu_item("Code ligatures", {.label = "Code ligatures", .checked = ligatures})) {
-                core::json::document args = core::json::object({{"codeLigatures", !ligatures}});
-                support::fire_command(context, "editor.preferences.set", std::move(args));
-            }
-            // What a box drawn in the Scene view selects (#381).
-            if (const kit::menu box("Box selection", {.label = "Box selection"}); box.open()) {
-                struct style_item {
-                    box_selection style = box_selection::ENCOMPASS;
-                    std::string_view label = {};
-                    std::string_view tip = {};
-                };
-                constexpr std::array<style_item, 3> STYLES = {{
-                  {box_selection::INTERSECT, "Intersect", "Selects what the box touches, but not what fills all of it"},
-                  {box_selection::ORIGIN, "Origin", "Selects what has its origin in the box"},
-                  {box_selection::ENCOMPASS, "Encompass", "Selects what lies in the box whole"},
-                }};
-                const box_selection chosen = context.user_settings().boxSelection;
-                for (const style_item &entry : STYLES) {
-                    if (kit::menu_item(entry.label, {.label = entry.label, .checked = entry.style == chosen})) {
-                        core::json::document args = core::json::object({{"boxSelection", to_string(entry.style)}});
-                        support::fire_command(context, "editor.preferences.set", std::move(args));
-                    }
-                    (void) kit::tooltip(entry.tip);
-                }
-            }
-            constexpr std::string_view MODES = "Default Inspector Mode";
-            if (const kit::menu modes(MODES, {.label = MODES}); modes.open()) {
-                const auto &settings = context.user_settings();
-                const auto rotation = form_menu("Rotation", ROTATION_FORMS, settings.rotationForm);
-                if (!rotation.empty() && rotation != settings.rotationForm) {
-                    auto args = core::json::object({{"rotationForm", rotation}});
-                    support::fire_command(context, "editor.preferences.set", std::move(args));
-                }
-                const auto colour = form_menu("Colour", COLOUR_FORMS, settings.colourForm);
-                if (!colour.empty() && colour != settings.colourForm) {
-                    auto args = core::json::object({{"colourForm", colour}});
-                    support::fire_command(context, "editor.preferences.set", std::move(args));
-                }
-            }
-            if (item("Undo history...")) {
-                open_dialog(context, dialog_kind::UNDO_HISTORY);
-            }
-            // Where the question's Don't show this again is taken back.
-            constexpr std::string_view WARN_ITEM = "Warn before changes that can't be undone";
-            const bool warns = context.user_settings().warnUnrecorded;
-            if (kit::menu_item(WARN_ITEM, {.label = WARN_ITEM, .checked = warns})) {
-                core::json::document args = core::json::object({{"warnUnrecorded", !warns}});
-                support::fire_command(context, "editor.preferences.set", std::move(args));
-            }
+        if (item("Preferences...")) {
+            (void) show_panel(preferences_panel::REGISTRY_NAME);
         }
     }
 
@@ -1372,6 +1287,9 @@ namespace conjure::editor::ui {
         }
         // Keyed by the registry name, which is unique where a module panel's title may not be; checked while open.
         for (const panel_descriptor &descriptor : mPanels.descriptors()) {
+            if (!descriptor.listed) {
+                continue;
+            }
             editor_panel *instance = find_panel(descriptor.name);
             const bool open = instance != nullptr && instance->is_open();
             const kit::menu_item_props props = {.label = descriptor.title, .checked = open, .enabled = hasProject};
@@ -1437,11 +1355,6 @@ namespace conjure::editor::ui {
                    kind == dialog_kind::IMPORT_ASSET || kind == dialog_kind::IMPORT_MUSIC ||
                    kind == dialog_kind::IMPORT_SOUND) {
             mLocation->reset(context, open_assets_folder(context));
-        }
-        if (kind == dialog_kind::UNDO_HISTORY) {
-            mUndoStepsField = i64{context.user_settings().undoSteps};
-            mUndoSizeField = i64{context.user_settings().undoSizeMib};
-            mUndoRefusedField = {};
         }
         if (kind == dialog_kind::ATTACH_SCRIPT || kind == dialog_kind::CREATE_PREFAB) {
             prepare_entity_dialog(context, kind);
@@ -1836,9 +1749,6 @@ namespace conjure::editor::ui {
                 close = question.draw(dialog);
                 break;
             }
-            case dialog_kind::UNDO_HISTORY:
-                close = draw_undo_history(context, dialog);
-                break;
             case dialog_kind::MESSAGE: {
                 if (mMissingRecent.empty()) {
                     question.set_title("Something Went Wrong");
@@ -1873,76 +1783,5 @@ namespace conjure::editor::ui {
             dialog.close();
         }
         return close;
-    }
-
-    bool editor_workspace::draw_undo_history(editor_context &context, kit::modal_dialog &dialog) {
-        const auto take_edit = [this](std::string_view field, const kit::edit_result &edited, std::string_view range) {
-            if (edited.refused) {
-                mUndoRefusedField = field;
-                mDialogProblem = range;
-            } else if (edited.committed && (mUndoRefusedField.empty() || mUndoRefusedField == field)) {
-                mUndoRefusedField = {};
-                mDialogProblem.clear();
-            }
-        };
-        const std::string stepsRange = std::format(
-          "Steps takes a whole number from {} to {}.", MIN_UNDO_STEPS, MAX_UNDO_STEPS
-        );
-        const std::string sizeRange = std::format(
-          "Size takes a whole number of MB from {} to {}.", MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB
-        );
-        prompt question("Undo History");
-        question.add_widgets([&] {
-            take_edit(
-              STEPS_FIELD,
-              number_row(dialog, STEPS_FIELD, "Steps", mUndoStepsField, MIN_UNDO_STEPS, MAX_UNDO_STEPS, {.speed = 1.0}),
-              stepsRange
-            );
-            // The editable quantity stays in whole MB so even limits between GB steps round-trip exactly.
-            const std::string unit = mUndoSizeField >= 1024 && mUndoSizeField <= i64{MAX_UNDO_SIZE_MIB} ?
-              std::format("MB ({})", core::str::format_short_bytes(static_cast<u64>(mUndoSizeField) * 1024 * 1024)) :
-              "MB";
-            take_edit(
-              SIZE_FIELD,
-              number_row(
-                dialog, SIZE_FIELD, "Size", mUndoSizeField, MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB,
-                {.speed = 16.0, .unit = unit}
-              ),
-              sizeRange
-            );
-            support::hint_line("Lowering a limit can drop older steps immediately.");
-            support::problem_line(mDialogProblem);
-        });
-        question.add_button("Apply", button_look::PRIMARY, [&] {
-            // The Enter or the click that ends an edit is the one that applies, so what the field did not take is told
-            // here, once: the number it shows again is applied by the next Apply.
-            if (!std::exchange(mUndoRefusedField, {}).empty()) {
-                return false;
-            }
-            if (mUndoStepsField < i64{MIN_UNDO_STEPS} || mUndoStepsField > i64{MAX_UNDO_STEPS}) {
-                mDialogProblem = stepsRange;
-                return false;
-            }
-            if (mUndoSizeField < i64{MIN_UNDO_SIZE_MIB} || mUndoSizeField > i64{MAX_UNDO_SIZE_MIB}) {
-                mDialogProblem = sizeRange;
-                return false;
-            }
-            // Only what was changed: the settings file is shared, and another editor may have written the other limit.
-            core::json::document args = core::json::document::object();
-            if (mUndoStepsField != i64{context.user_settings().undoSteps}) {
-                args.set("undoSteps", mUndoStepsField);
-            }
-            if (mUndoSizeField != i64{context.user_settings().undoSizeMib}) {
-                args.set("undoSizeMib", mUndoSizeField);
-            }
-            if (args.root().size() == 0) {
-                return true;
-            }
-            return support::succeeded(
-              support::run_status(context, "editor.preferences.set", std::move(args)), mDialogProblem
-            );
-        });
-        question.add_button("Cancel");
-        return question.draw(dialog);
     }
 }
