@@ -676,7 +676,7 @@ void conjure::golden_test::check_scene(std::string_view sceneName, const scene_e
         std::error_code failure = {};
         std::filesystem::create_directories(hud, failure);
         REQUIRE_MESSAGE(!failure, "creating " << hud.string() << " failed: " << failure.message());
-        write_text(project / "project.cnjr", FRAMED_HUD_PROJECT);
+        write_text(project / "golden.cnjr", FRAMED_HUD_PROJECT);
         write_text(hud / "framed_hud.uiregistry.json", FRAMED_HUD_REGISTRY);
         write_text(hud / "framed_hud.ui.json", FRAMED_HUD);
     }
