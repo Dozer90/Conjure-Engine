@@ -6,12 +6,15 @@
 
 #include "editor/ui/project_flow.h"
 
+#include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/user_settings.h"
+#include "conjure/platform/user_directories.h"
 
 #include <filesystem>
 #include <string_view>
+#include <system_error>
 
 // editor/ui/project_flow.h: where a new project is offered, and what making one leaves behind for the next (#469). The
 // checks of a typed path and the switch to a project are the start screen's and the workspace's tests.
@@ -46,14 +49,18 @@ TEST_SUITE("editor/ui/project_flow") {
         CHECK(project_flow::default_location(editor.context()) == games.path());
     }
 
-    TEST_CASE("default_location - #469 with nothing to go by it is a folder that is there, or none") {
+    TEST_CASE("default_location - #469 with nothing to go by it is the person's own folder, or none") {
         editor_test::headless_editor editor(without_project());
-        const std::filesystem::path offered = project_flow::default_location(editor.context());
-        CHECK((offered.empty() || std::filesystem::is_directory(offered)));
+        // A machine may name no such folder, or one that is not there: then nothing is offered.
+        const core::result<std::filesystem::path> own = platform::user_documents_directory();
+        std::error_code ignored = {};
+        const bool there = own.has_value() && std::filesystem::is_directory(own.value(), ignored);
+        const std::filesystem::path expected = there ? own.value() : std::filesystem::path();
+        CHECK(project_flow::default_location(editor.context()) == expected);
         editor.context().user_settings().recentProjects.push_back(
           recent_project{std::filesystem::path("/nowhere/at/all/game").make_preferred(), "Elsewhere"}
         );
-        CHECK(project_flow::default_location(editor.context()) == offered);
+        CHECK(project_flow::default_location(editor.context()) == expected);
     }
 
     TEST_CASE("default_location - #469 beside the open project before a recent one, after the last new one's folder") {
