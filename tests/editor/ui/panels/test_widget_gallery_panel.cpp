@@ -1564,6 +1564,30 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         CHECK(widget_gallery_panel::section_hint({"x", "X", UNKNOWN}) == std::format("dot: {}", dot->summary));
     }
 
+    TEST_CASE("widget_gallery_panel - every type role has a specimen, in its own font") {
+        gallery_bench bench;
+        bench.draw();
+        bench.draw();
+        const kit::frame_record &record = bench.kit.record();
+        const kit::record_item *title = find_text(record, kit::widget_kind::LABEL, "Type roles");
+        const kit::record_item *next = find_text(record, kit::widget_kind::LABEL, "Progress");
+        REQUIRE(title != nullptr);
+        REQUIRE(next != nullptr);
+        std::vector<kit::type_role> roles = {};
+        for (const kit::record_item &item : record.items()) {
+            const bool inRows = item.bounds.min.y >= title->bounds.min.y && item.bounds.max.y <= next->bounds.min.y;
+            if (item.kind == kit::widget_kind::LABEL && inRows && item.text == kit::colour_token::BODY_TEXT) {
+                CHECK_FALSE(record.text_of(item).empty());
+                roles.push_back(item.role);
+            }
+        }
+        std::vector<kit::type_role> expected = {};
+        for (usize index = 0; index < kit::TYPE_ROLE_COUNT; ++index) {
+            expected.push_back(static_cast<kit::type_role>(index));
+        }
+        CHECK(roles == expected);
+    }
+
     TEST_CASE("widget_gallery_panel - each section draws the catalogued widgets it names, under its own header") {
         // Each named widget found by its own record item (its kind and the key the gallery draws it under, or the
         // sample row it is drawn in), not by any item of its kind: a section draws labels, vector fields and sections

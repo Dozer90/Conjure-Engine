@@ -1013,10 +1013,11 @@ namespace conjure::editor::ui {
             {type_role::MONO_SMALL, "mono small 1.21 ms"}, {type_role::LOG, "log 12:02:41.118"},
             {type_role::PAGE_TITLE, "Page title 15"}, {type_role::GROUP_CAPTION, "Group caption 11"},
         }};
-        for (usize half = 0; half < 2; ++half) {
-            const std::string_view title = half == 0 ? "Type roles" : "";
-            sample_row(half == 0 ? "roles" : "roles_more", title, 5, [&](usize index, const kit::rect &cell) {
-                const auto &[role, text] = ROLES[half * 5 + index];
+        for (usize first = 0; first < ROLES.size(); first += STATES.size()) {
+            const kit::id_scope ids(static_cast<u64>(first));
+            const usize count = std::min(ROLES.size() - first, STATES.size());
+            sample_row("roles", first == 0 ? "Type roles" : "", count, [&](usize index, const kit::rect &cell) {
+                const auto &[role, text] = ROLES[first + index];
                 kit::label({text, role, colour_token::BODY_TEXT}, cell);
             });
         }
