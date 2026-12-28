@@ -18,7 +18,8 @@
 // The Preferences window (docs/design/04_editor.md 3.14; registry name "preferences"), opened with Edit >
 // Preferences..., on the start screen too: what one person chose for the editor, whatever project is open. A window of
 // its own (kit::panel_shell::set_window) with a search and a list of pages at its left: Graphics, Scene View,
-// Inspector, Undo History, Themes, and Code Font. Drawn with the widget kit alone.
+// Inspector, Undo History, Themes, and Code Font. The styles of box selection are cards that show what each selects,
+// and that stand still where the system asks for less motion. Drawn with the widget kit alone.
 //
 // Each edit sends editor.preferences.set (a theme editor.theme.set) at once, with the one member that changed: another
 // editor may have written the rest. A refused edit keeps the value and shows why under its row.
@@ -56,6 +57,8 @@ namespace conjure::editor::ui {
             std::string mHeldRow = "";                              // the number being dragged or typed; "": none
             f64 mHeldNumber = 0.0;
             std::optional<u32> mNeededSizeMib = std::nullopt;       // what a change that did not fit asked for
+            f64 mCardSeconds = 0.0;                                 // how long the box selection cards have played
+            bool mCardsStill = false;                               // the system asks for less motion
             bool mThemesRequested = false;
 
         public:
@@ -91,6 +94,7 @@ namespace conjure::editor::ui {
 
         private:
             void draw_page(editor_context &context, kit::property_section &section, std::string_view page);
+            void draw_box_selection(editor_context &context, kit::property_section &section);
             void draw_themes(editor_context &context, kit::property_section &section);
             void draw_undo_history(editor_context &context, kit::property_section &section);
             void draw_choice(

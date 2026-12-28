@@ -4052,6 +4052,37 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("property_row - a height of its own is the values' room, with the label beside its middle") {
+        kit_test::kit_test_frame frame(math::vec2(700.0f, 600.0f));
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        rect bounds = {};
+        rect values = {};
+        rect label = {};
+        rect next = {};
+        const std::function<void()> body = [&] {
+            property_grid grid("page", {.width = 656.0f, .page = true});
+            property_section section(grid, "scene", {.title = "Scene View"});
+            {
+                const property_row row(section, "cards", {.label = "Box selection", .height = 116.0f});
+                bounds = row.bounds();
+                values = row.values();
+                label = row.slots().label;
+            }
+            const property_row row(section, "exposure", {.label = "Match game exposure"});
+            next = row.bounds();
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK(bounds.height() == 116.0f);
+        CHECK(values.min.y == bounds.min.y);
+        CHECK(values.max.y == bounds.max.y);
+        CHECK(label.height() == 26.0f);
+        CHECK(label.centre().y == bounds.centre().y);
+        CHECK(next.min.y == bounds.max.y + 9.0f);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("property_grid - a page has its title, 26 px rows 9 apart after a 200 px label, and subheadings") {
         kit_test::kit_test_frame frame(math::vec2(700.0f, 600.0f));
         const fixed_text_metrics metrics{};

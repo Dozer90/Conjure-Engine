@@ -17,6 +17,7 @@ set(CONJURE_PLATFORM_PUBLIC_HEADERS
     "${CONJURE_PLATFORM_INCLUDE_DIR}/key.h"
     "${CONJURE_PLATFORM_INCLUDE_DIR}/log_category.h"
     "${CONJURE_PLATFORM_INCLUDE_DIR}/monitor.h"
+    "${CONJURE_PLATFORM_INCLUDE_DIR}/motion.h"
     "${CONJURE_PLATFORM_INCLUDE_DIR}/mouse_button.h"
     "${CONJURE_PLATFORM_INCLUDE_DIR}/native_handle.h"
     "${CONJURE_PLATFORM_INCLUDE_DIR}/null_backend.h"
@@ -46,18 +47,21 @@ set(CONJURE_PLATFORM_SOURCES
     user_directories_internal.h
 )
 
-# The operating-system halves of user_directories.h, file_opener.h and file_picker.h are picked here, not with
-# preprocessor guards, so each file is a plain translation unit of one system (macOS differs from Linux only inside the
+# The operating-system halves of user_directories.h, motion.h, file_opener.h and file_picker.h are picked here, not
+# with preprocessor guards, so each file is a plain translation unit of one system (macOS differs from Linux only inside the
 # POSIX files). The Windows file picker is the system's COM dialog and the file opener asks its shell: ole32, shell32
 # and uuid ship with Windows.
 set(CONJURE_PLATFORM_PRIVATE_DEPS "")
 if(WIN32)
     list(APPEND CONJURE_PLATFORM_SOURCES
-        file_opener_windows.cpp file_opener_windows.h file_picker_windows.cpp user_directories_windows.cpp
+        file_opener_windows.cpp file_opener_windows.h file_picker_windows.cpp motion_windows.cpp
+        user_directories_windows.cpp
     )
     list(APPEND CONJURE_PLATFORM_PRIVATE_DEPS ole32 shell32 uuid)
 else()
-    list(APPEND CONJURE_PLATFORM_SOURCES file_opener_posix.cpp file_picker_posix.cpp user_directories_posix.cpp)
+    list(APPEND CONJURE_PLATFORM_SOURCES
+        file_opener_posix.cpp file_picker_posix.cpp motion_posix.cpp user_directories_posix.cpp
+    )
 endif()
 
 set(CONJURE_PLATFORM_HAS_GLFW 0)
@@ -96,7 +100,8 @@ conjure_add_module(platform
 # A unity build compiles these sources alone: they include <windows.h>, glfw_native.cpp through glfw3native.h (see
 # conjure_apply_build_speed_options).
 set_source_files_properties(
-    file_opener_windows.cpp file_picker_windows.cpp user_directories_windows.cpp glfw/glfw_native.cpp
+    file_opener_windows.cpp file_picker_windows.cpp motion_windows.cpp user_directories_windows.cpp
+    glfw/glfw_native.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
 # glfw_vulkan.cpp declares the Vulkan types glfw3.h needs and defines VK_VERSION_1_0 before including it, which an

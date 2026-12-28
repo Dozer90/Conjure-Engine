@@ -699,6 +699,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/cooked_files.h
     ui/scene_picture.cpp
     ui/scene_picture.h
+    ui/box_selection_cards.cpp
+    ui/box_selection_cards.h
     ui/project_icon.cpp
     ui/project_icon.h
     ui/safe_mode_bar.cpp

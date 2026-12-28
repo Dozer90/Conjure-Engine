@@ -266,6 +266,15 @@ TEST_SUITE("editor/ui/panels/preferences_panel") {
             view.toggle("warnUnrecorded");
             CHECK(view.saved().warnUnrecorded);
         }
+        SUBCASE("Box selection, by its cards") {
+            view.show(preferences_panel::SCENE_VIEW_PAGE);
+            REQUIRE(view.settings().boxSelection == box_selection::ENCOMPASS);
+            view.press(CONJURE_REQUIRE_NOT_NULL(record().find("origin")));
+            CHECK(view.settings().boxSelection == box_selection::ORIGIN);
+            CHECK(view.saved().boxSelection == box_selection::ORIGIN);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(record().find("origin")).line == kit::colour_token::ACCENT);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(record().find("encompass")).line != kit::colour_token::ACCENT);
+        }
         SUBCASE("Match game exposure") {
             view.show(preferences_panel::SCENE_VIEW_PAGE);
             view.toggle("matchGameExposure");

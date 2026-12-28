@@ -939,6 +939,41 @@ TEST_SUITE("editor/kit/paint") {
         CHECK(kit_test::count_vertices(kit_test::window_draw_list(empty), red) == 0);
     }
 
+    TEST_CASE("painter::polygon - a filled convex shape with an outline, each left out by a clear colour") {
+        kit_test::kit_test_frame frame;
+        const std::array<math::vec2, 3> points = {
+            math::vec2(60.0f, 10.0f), math::vec2(110.0f, 50.0f), math::vec2(10.0f, 50.0f),
+        };
+        const auto drawn = [&](colour_token fill, colour_token edge) {
+            const ImGuiWindow *window = frame.frame([&] {
+                painter::window().polygon(points, fill, edge, 2.0f);
+            });
+            const ImDrawList &list = kit_test::window_draw_list(window);
+            return std::pair(
+              kit_test::count_vertices(list, token_colour(frame, colour_token::CONTROL)),
+              kit_test::count_vertices(list, token_colour(frame, colour_token::ACCENT))
+            );
+        };
+        const auto both = drawn(colour_token::CONTROL, colour_token::ACCENT);
+        CHECK(both.first > 0);
+        CHECK(both.second > 0);
+        const auto filled = drawn(colour_token::CONTROL, colour_token::CLEAR);
+        CHECK(filled.first == both.first);
+        CHECK(filled.second == 0);
+        const auto outlined = drawn(colour_token::CLEAR, colour_token::ACCENT);
+        CHECK(outlined.first == 0);
+        CHECK(outlined.second == both.second);
+        const ImGuiWindow *none = frame.frame([&] {
+            const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+            const std::array<math::vec2, 3> broken = {points[0], points[1], math::vec2(nan, 50.0f)};
+            const painter paint = painter::window();
+            paint.polygon(std::span<const math::vec2>(points.data(), 2), colour_token::ACCENT, colour_token::ACCENT);
+            paint.polygon(broken, colour_token::ACCENT, colour_token::ACCENT);
+        });
+        const theme_colour accent = token_colour(frame, colour_token::ACCENT);
+        CHECK(kit_test::count_vertices(kit_test::window_draw_list(none), accent) == 0);
+    }
+
     TEST_CASE("painter::polyline - an open anti-aliased line through the points, nothing for fewer than two") {
         kit_test::kit_test_frame frame;
         const std::array<math::vec2, 3> points = {

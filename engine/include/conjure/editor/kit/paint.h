@@ -316,6 +316,18 @@ namespace conjure::editor::kit {
             void polyline(std::span<const math::vec2> points, colour_token colour, f32 thickness = 0.0f) const;
 
             /// <summary>
+            /// A convex shape through 'points', clockwise on the screen: filled with 'fill', then outlined with 'edge',
+            /// 'thickness' pixels (0: LINE_WIDTH) centred on its sides, with sharp corners. CLEAR leaves either out.
+            /// Nothing for fewer than three points, more than 16, or a point that is not finite.
+            /// </summary>
+            void polygon(
+              std::span<const math::vec2> points,
+              colour_token fill,
+              colour_token edge,
+              f32 thickness = 0.0f
+            ) const;
+
+            /// <summary>
             /// A filled circle of 'diameter' whose bounding square starts at the whole pixel nearest to 'centre' less
             /// half the diameter.
             /// </summary>

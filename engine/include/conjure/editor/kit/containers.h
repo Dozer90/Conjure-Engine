@@ -1723,6 +1723,8 @@ namespace conjure::editor::kit {
         std::string_view pinLabel = {};         // the status pin's accessible name and tooltip
         std::string_view changeLabel = {};      // the change dot's tooltip
         u32 lines = 1;                          // value lines (a matrix's four), ROW each, GAP_SECTION_ROW apart
+        f32 height = 0.0f;                      // the values' height in pixels where it is no number of lines (a row of
+                                                // cards), instead of 'lines'; the label is then beside its middle
         bool readOnly = false;                  // the values take READ_ONLY (field_marks())
         bool mixed = false;                     // the values take MIXED (field_marks())
         bool valueClicks = false;               // Shift + right click asks to copy the value (copy_requested())

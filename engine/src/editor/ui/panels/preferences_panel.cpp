@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/panels/preferences_panel.h"
 
 #include "editor/core/property_help.h"
+#include "editor/ui/box_selection_cards.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/settings_window.h"
 #include "editor/ui/ui_common.h"
@@ -12,6 +13,7 @@
 
 #include "conjure/core/json/value.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/platform/motion.h"
 #include "conjure/rhi/backend.h"
 
 #include <algorithm>
@@ -24,7 +26,7 @@
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr std::array<settings_page, 6> PAGES = {{
+        constexpr std::array<settings_page, 6> PREFERENCE_PAGES = {{
             {preferences_panel::GRAPHICS_PAGE, "Graphics"},
             {preferences_panel::SCENE_VIEW_PAGE, "Scene View"},
             {preferences_panel::INSPECTOR_PAGE, "Inspector"},
@@ -69,12 +71,12 @@ namespace conjure::editor::ui {
         }};
 
         // The fields' widths at 100 % UI scale.
-        constexpr f32 CHOICE_WIDTH = 160.0f;
-        constexpr f32 NUMBER_WIDTH = 110.0f;
+        constexpr f32 PREFERENCE_CHOICE_WIDTH = 160.0f;
+        constexpr f32 PREFERENCE_NUMBER_WIDTH = 110.0f;
 
         constexpr f64 MIB_IN_GIB = 1024.0;
 
-        [[nodiscard]] std::string_view label_of(std::string_view key) noexcept {
+        [[nodiscard]] std::string_view preference_label(std::string_view key) noexcept {
             const auto found = std::find_if(PREFERENCES.begin(), PREFERENCES.end(), [key](const preference &entry) {
                 return entry.key == key;
             });
@@ -84,7 +86,7 @@ namespace conjure::editor::ui {
         /// <summary>
         /// A choice that is stored but not offered: a backend of another platform's build.
         /// </summary>
-        [[nodiscard]] bool is_offered(engine::rhi_backend_choice choice) noexcept {
+        [[nodiscard]] bool is_offered_backend(engine::rhi_backend_choice choice) noexcept {
             switch (choice) {
                 case engine::rhi_backend_choice::AUTO:
                     return true;
@@ -122,7 +124,7 @@ namespace conjure::editor::ui {
         if (shell.close_requested()) {
             mNeededSizeMib.reset();
         }
-        const settings_page *page = mWindow->begin(shell, PAGES, [this](const settings_page &candidate) {
+        const settings_page *page = mWindow->begin(shell, PREFERENCE_PAGES, [this](const settings_page &candidate) {
             return std::any_of(PREFERENCES.begin(), PREFERENCES.end(), [&](const preference &entry) {
                 return entry.page == candidate.key &&
                   mWindow->finds({entry.label, help::preference_text(entry.key), entry.key});
@@ -130,6 +132,9 @@ namespace conjure::editor::ui {
         });
         if (page == nullptr) {
             return;
+        }
+        if (page->key != SCENE_VIEW_PAGE) {
+            mCardSeconds = 0.0;
         }
         kit::property_grid grid(GRID_KEY, {.page = true});
         kit::property_section section(grid, page->key, {.title = page->title});
@@ -155,7 +160,7 @@ namespace conjure::editor::ui {
     // Private methods
 
     bool preferences_panel::shows(std::string_view key) const {
-        return mWindow->shows({label_of(key), help::preference_text(key), key});
+        return mWindow->shows({preference_label(key), help::preference_text(key), key});
     }
 
     void preferences_panel::draw_page(
@@ -173,7 +178,7 @@ namespace conjure::editor::ui {
                 {engine::rhi_backend_choice::VULKAN, "Vulkan"},
             }};
             for (const auto &[choice, name] : BACKENDS) {
-                if (is_offered(choice)) {
+                if (is_offered_backend(choice)) {
                     ids.push_back(engine::to_string(choice));
                     names.push_back(name);
                 }
@@ -189,13 +194,7 @@ namespace conjure::editor::ui {
               context, section, VALIDATION, levels, LEVEL_NAMES, engine::to_string(settings.gpuValidation)
             );
         } else if (page == SCENE_VIEW_PAGE) {
-            const std::array<std::string_view, 3> styles = {
-                to_string(box_selection::INTERSECT),
-                to_string(box_selection::ORIGIN),
-                to_string(box_selection::ENCOMPASS),
-            };
-            constexpr std::array<std::string_view, 3> STYLE_NAMES = {"Intersect", "Origin", "Encompass"};
-            draw_choice(context, section, BOX_SELECTION, styles, STYLE_NAMES, to_string(settings.boxSelection));
+            draw_box_selection(context, section);
             draw_flag(context, section, EXPOSURE, settings.matchGameExposure);
         } else if (page == INSPECTOR_PAGE) {
             section.subheading("Default Inspector Mode");
@@ -223,13 +222,41 @@ namespace conjure::editor::ui {
         }
     }
 
+    void preferences_panel::draw_box_selection(editor_context &context, kit::property_section &section) {
+        if (!shows(BOX_SELECTION)) {
+            return;
+        }
+        // Asked each time the pictures start, so a change of the system's setting is seen without a restart.
+        if (mCardSeconds == 0.0) {
+            mCardsStill = platform::reduced_motion();
+        }
+        std::optional<box_selection> pressed = {};
+        {
+            const kit::property_row row(section, BOX_SELECTION, {
+              .label = preference_label(BOX_SELECTION), .hint = help::preference_text(BOX_SELECTION),
+              .height = box_selection_cards_size().y,
+            });
+            pressed = box_selection_cards(
+              row.values().min, context.user_settings().boxSelection, mCardSeconds, mCardsStill
+            );
+        }
+        mCardSeconds += static_cast<f64>(kit::frame_seconds());
+        if (mCardSeconds >= BOX_CARD_SECONDS) {
+            mCardSeconds = 0.0;
+        }
+        if (pressed.has_value()) {
+            send(context, BOX_SELECTION, core::json::init_value(to_string(*pressed)).to_document());
+        }
+        draw_problem(section, BOX_SELECTION);
+    }
+
     void preferences_panel::draw_themes(editor_context &context, kit::property_section &section) {
         if (!shows(THEME)) {
             return;
         }
         {
             const kit::property_row row(section, THEME, {
-              .label = label_of(THEME), .hint = help::preference_text(THEME),
+              .label = preference_label(THEME), .hint = help::preference_text(THEME),
             });
             // One with a problem is no choice: the Themes panel lists it with what is wrong.
             std::vector<std::string_view> names = {};
@@ -241,7 +268,7 @@ namespace conjure::editor::ui {
             const std::string_view current = context.themes().requested();
             usize selected = static_cast<usize>(std::find(names.begin(), names.end(), current) - names.begin());
             const kit::enum_field_props props = {.names = names, .placeholder = current};
-            if (kit::enum_field(VALUE_KEY, selected, props, setting_slot(row, CHOICE_WIDTH)).committed &&
+            if (kit::enum_field(VALUE_KEY, selected, props, setting_slot(row, PREFERENCE_CHOICE_WIDTH)).committed &&
                 selected < names.size()) {
                 const std::string name(names[selected]);
                 mErrorRow = THEME;
@@ -264,7 +291,7 @@ namespace conjure::editor::ui {
         if (shows(STEPS)) {
             {
                 const kit::property_row row(section, STEPS, {
-                  .label = label_of(STEPS), .hint = help::preference_text(STEPS),
+                  .label = preference_label(STEPS), .hint = help::preference_text(STEPS),
                 });
                 const std::string range = std::format(
                   "Steps takes a whole number from {} to {}.", MIN_UNDO_STEPS, MAX_UNDO_STEPS
@@ -282,7 +309,7 @@ namespace conjure::editor::ui {
         if (shows(SIZE_LIMIT)) {
             {
                 const kit::property_row row(section, SIZE_LIMIT, {
-                  .label = label_of(SIZE_LIMIT), .hint = help::preference_text(SIZE_LIMIT),
+                  .label = preference_label(SIZE_LIMIT), .hint = help::preference_text(SIZE_LIMIT),
                 });
                 // Kept in whole MiB, shown in GB: a size between two GB steps reads back exactly.
                 const f64 least = static_cast<f64>(MIN_UNDO_SIZE_MIB) / MIB_IN_GIB;
@@ -323,10 +350,12 @@ namespace conjure::editor::ui {
             return;
         }
         {
-            const kit::property_row row(section, key, {.label = label_of(key), .hint = help::preference_text(key)});
+            const kit::property_row row(section, key, {
+              .label = preference_label(key), .hint = help::preference_text(key),
+            });
             usize selected = static_cast<usize>(std::find(ids.begin(), ids.end(), current) - ids.begin());
             const kit::enum_field_props props = {.names = names, .placeholder = current};
-            if (kit::enum_field(VALUE_KEY, selected, props, setting_slot(row, CHOICE_WIDTH)).committed &&
+            if (kit::enum_field(VALUE_KEY, selected, props, setting_slot(row, PREFERENCE_CHOICE_WIDTH)).committed &&
                 selected < ids.size()) {
                 const std::string id(ids[selected]);
                 send(context, key, core::json::init_value(id).to_document());
@@ -345,7 +374,7 @@ namespace conjure::editor::ui {
             return;
         }
         {
-            const std::string_view label = label_of(key);
+            const std::string_view label = preference_label(key);
             const kit::property_row row(section, key, {.label = label, .hint = help::preference_text(key)});
             if (kit::checkbox(VALUE_KEY, {.checked = checked, .name = label}, row.line(0))) {
                 send(context, key, core::json::init_value(!checked).to_document());
@@ -374,7 +403,8 @@ namespace conjure::editor::ui {
           .unit = unit,
           .rounded = decimals < 0,
         };
-        const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, setting_slot(row, NUMBER_WIDTH));
+        const kit::rect slot = setting_slot(row, PREFERENCE_NUMBER_WIDTH);
+        const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
         if (edit.started && mErrorRow == key) {
             mLastError.clear();
         }

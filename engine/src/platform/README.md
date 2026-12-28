@@ -20,6 +20,7 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 | `platform_error.h`, `log_category.h`, `platform.h` | `platform_error` bound to the `"platform"` category; `LOG_PLATFORM`; umbrella plus `backend_version_string` |
 | `file_opener.h` | `open_with_default_program`, `show_in_file_manager`: a file in the program set for its kind, or in the file manager (#422) |
 | `file_picker.h` | `file_picker` (`pick`, `available`, `unavailable_reason`), `file_picker_request`: the system's open-file and pick-folder dialog, which waits for the person (#316) |
+| `motion.h` | `reduced_motion()`: whether the person asked the system for less motion (Windows' "Animation effects") |
 | `user_directories.h` | `user_config_directory()`: the per-user configuration folder (`%APPDATA%/Conjure`, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure`, `~/Library/Application Support/Conjure`), design P16 |
 
 ## Behaviour worth knowing

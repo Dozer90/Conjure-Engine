@@ -796,6 +796,35 @@ namespace conjure::editor::kit {
         }
     }
 
+    void painter::polygon(
+      std::span<const math::vec2> points,
+      colour_token fill,
+      colour_token edge,
+      f32 thickness
+    ) const {
+        constexpr usize MAX_POINTS = 16;
+        if (!usable() || points.size() < 3 || points.size() > MAX_POINTS) {
+            return;
+        }
+        std::array<ImVec2, MAX_POINTS> corners = {};
+        for (usize index = 0; index < points.size(); ++index) {
+            if (!std::isfinite(points[index].x) || !std::isfinite(points[index].y)) {
+                return;
+            }
+            corners[index] = to_imvec(points[index]);
+        }
+        const int count = static_cast<int>(points.size());
+        const theme_colour &inside = tokens().colour(fill);
+        if (inside.a != 0) {
+            mDrawList->AddConvexPolyFilled(corners.data(), count, to_imcolour(inside));
+        }
+        const theme_colour &outline = tokens().colour(edge);
+        if (outline.a != 0) {
+            const f32 width = positive_or(thickness, tokens().px(metric::LINE_WIDTH));
+            mDrawList->AddPolyline(corners.data(), count, to_imcolour(outline), ImDrawFlags_Closed, width);
+        }
+    }
+
     void painter::dot(const math::vec2 &centre, f32 diameter, colour_token colour) const {
         if (usable()) {
             dot(centre, diameter, tokens().colour(colour));

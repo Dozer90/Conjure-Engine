@@ -28,6 +28,7 @@ conjure_add_test_module(platform
         test_log_category.cpp
         test_monitor.cpp
         test_monitor_work_area.cpp
+        test_motion.cpp
         test_mouse_button.cpp
         test_native_handle.cpp
         test_null_backend.cpp

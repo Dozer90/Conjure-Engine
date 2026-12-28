@@ -3492,12 +3492,16 @@ namespace conjure::editor::kit {
         // The row spans the body from its left edge: only its label moves in under the groups around it.
         const f32 indent = section.indent();
         const u32 lines = std::max(1u, props.lines);
-        const f32 height = static_cast<f32>(lines) * mLineHeight + static_cast<f32>(lines - 1) * gap;
+        const bool tall = props.height > mLineHeight;
+        const f32 height = tall ? std::round(props.height) :
+          static_cast<f32>(lines) * mLineHeight + static_cast<f32>(lines - 1) * gap;
         rect area = section.take_line(height);
         area.min.x = section.mBodyLeft;
         mBounds = area;
-        const rect first{area.min, math::vec2(area.max.x, area.min.y + mLineHeight)};
+        const f32 labelTop = area.min.y + (tall ? std::round((height - mLineHeight) * 0.5f) : 0.0f);
+        const rect first{math::vec2(area.min.x, labelTop), math::vec2(area.max.x, labelTop + mLineHeight)};
         mSlots = section.slots_of(first);
+        mSlots.values.min.y = area.min.y;
         mSlots.values.max.y = area.max.y;
         const rect labelColumn = mSlots.label;
         mSlots.label.min.x = std::min(mSlots.label.min.x + indent, mSlots.label.max.x);
