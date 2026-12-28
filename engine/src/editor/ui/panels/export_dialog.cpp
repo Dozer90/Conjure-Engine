@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,8 +43,8 @@ namespace conjure::editor::ui {
 
         // The steps in the order they run. The window shows those of one title in one row.
         constexpr std::array STEP_ORDER = {
-            IMPORT_EXPORT_STEP,
             engine::export_pipeline::STEP_NAMES[0],
+            IMPORT_EXPORT_STEP,
             engine::export_pipeline::STEP_NAMES[1],
             engine::export_pipeline::STEP_NAMES[2],
             engine::export_pipeline::STEP_NAMES[3],
@@ -65,12 +66,32 @@ namespace conjure::editor::ui {
         constexpr usize STEP_NOTE_LINES = 2;
 
         /// <summary>
-        /// The room between the heading and the buttons: this many steps with one output open, whether one is or not,
-        /// and the note.
+        /// The heading above the steps, and the buttons below them.
         /// </summary>
-        [[nodiscard]] f32 steps_room(usize steps, const kit::token_set &tokens) {
-            const f32 note = kit::popup_px(STEP_NOTE_LINE, tokens) * static_cast<f32>(STEP_NOTE_LINES);
-            return prompt::steps_height(steps) + kit::popup_px(STEP_NOTE_GAP, tokens) + note;
+        [[nodiscard]] f32 height_around_steps(const kit::token_set &tokens) {
+            return kit::popup_px(kit::PROMPT_TITLE_HEIGHT, tokens) + kit::popup_px(TITLE_GAP, tokens) +
+              kit::height_of(kit::control_height::REGULAR, tokens);
+        }
+
+        /// <summary>
+        /// The box of an output, and all that lies between the heading and the buttons: the steps with one output open,
+        /// whether one is or not, and the note.
+        /// </summary>
+        struct steps_layout {
+            f32 output = 0.0f;
+            f32 height = 0.0f;
+        };
+
+        /// <summary>
+        /// In a low work area the output gives up the height that is missing. The window scrolls only when that is not
+        /// enough.
+        /// </summary>
+        [[nodiscard]] steps_layout lay_out_steps(usize steps, const kit::token_set &tokens) {
+            const f32 note = kit::popup_px(STEP_NOTE_GAP, tokens) +
+              kit::popup_px(STEP_NOTE_LINE, tokens) * static_cast<f32>(STEP_NOTE_LINES);
+            const f32 room = kit::panel_shell::prompt_room() - height_around_steps(tokens) - note;
+            const f32 output = prompt::log_height(steps, room);
+            return {output, prompt::steps_height(steps, output) + note};
         }
 
         constexpr std::string_view OTHER_EXPORT_TEXT = "Another export is running. Wait for it, or cancel it.";
@@ -115,7 +136,7 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A Console line as a step's output shows it: no text for one that only names a step.
+        /// A line of the log as a step's output shows it: no text for one that only names a step.
         /// </summary>
         struct output_line {
             string_builder text = {};
@@ -154,19 +175,19 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A compiler's message names its file from 'root', the project's folder, on, and what it says stands below.
+        /// What was logged while a step ran. 'own': the export said it, or a tool it ran. A compiler's message names
+        /// its file from 'root', the project's folder, on, and what it says stands below.
         /// </summary>
-        [[nodiscard]] output_line read_output(const console_record &record, const std::filesystem::path &root) {
-            constexpr std::string_view PREFIX = "export: ";
-            output_line line = {.level = record.level};
-            std::string_view text = record.text;
-            const bool own = text.starts_with(PREFIX);
-            if (own) {
-                text.remove_prefix(PREFIX.size());
-                const auto name = text.substr(0, text.find(" ("));
-                if (name.size() < text.size() && !export_step_title(name).empty()) {
-                    return line;
-                }
+        [[nodiscard]] output_line read_output(
+          core::log_level level,
+          std::string_view text,
+          bool own,
+          const std::filesystem::path &root
+        ) {
+            output_line line = {.level = level};
+            const auto name = text.substr(0, text.find(" ("));
+            if (own && name.size() < text.size() && !export_step_title(name).empty()) {
+                return line;
             }
             const auto mark = find_compiler_mark(text);
             if (!mark) {
@@ -252,14 +273,16 @@ namespace conjure::editor::ui {
     /// never touches a dead panel.
     /// </summary>
     struct export_dialog::export_state {
-        struct told_step {
-            std::string name = "";
-            u64 logged = 0;         // the Console's last line before the step began
+        struct told_item {
+            std::string text = "";
+            std::optional<core::log_level> level = {};      // of a line the Console doesn't get; none: a step begins
+            u64 logged = 0;                                 // the Console's last line before it
         };
 
         std::optional<protocol_response> response = std::nullopt;
+        std::optional<u64> number = {};         // export_status::number; none until the export tells of its first step
         export_status status = {};
-        std::vector<told_step> told = {};       // not in the window yet
+        std::vector<told_item> told = {};       // not in the window yet
         u32 clientId = 0;
         bool registered = false;
     };
@@ -296,12 +319,13 @@ namespace conjure::editor::ui {
             }
         }
         if (mFollows) {
-            if (context.export_cancel_flag() == nullptr) {
+            const export_status *own = own_status(context);
+            // The next export may run already.
+            if (context.export_cancel_flag() == nullptr || own != &context.last_export_status()) {
                 // Its answer went to whoever started it; the steps tell how it ended.
-                const export_status &last = context.last_export_status();
                 const bool finished = mState->status.step == DONE_STEP;
-                mStopped = !finished && last.stopped;
-                mFailed = !finished && !last.stopped;
+                mStopped = !finished && own != nullptr && own->stopped;
+                mFailed = !finished && !mStopped;
                 if (!finished) {
                     const bool told = mFailed && mStep < mSteps.size() && mSteps[mStep].errors != 0;
                     mStatus = told ? stopped_text(mSteps[mStep].errors, mSteps[mStep].warnings)
@@ -309,7 +333,7 @@ namespace conjure::editor::ui {
                     fail_step(mStatus);
                 } else {
                     mStatus = "The export is finished.";
-                    show_warnings(last.warnings);
+                    finish_steps(context);
                 }
                 end_export();
             }
@@ -319,7 +343,6 @@ namespace conjure::editor::ui {
             return;
         }
         const protocol_response &response = *mState->response;
-        const bool began = mStep < mSteps.size();
         if (response.ok) {
             // A count as people read it: "1 asset, 64 bytes".
             const u64 assets = response.result.root()["assetCount"].as_u64(0);
@@ -327,26 +350,24 @@ namespace conjure::editor::ui {
             const auto amount = bytes < 1024 ? std::format("{} {}", bytes, display::noun_for(bytes, "byte", "bytes"))
                                              : core::str::format_short_bytes(bytes);
             mStatus = std::format("Exported {} {}, {}.", assets, display::noun_for(assets, "asset", "assets"), amount);
-            // Without a player in the export there was nothing to check.
-            std::erase_if(mSteps, [](const step_row &step) { return step.state == step_state::WAITING; });
-            for (auto &step : mSteps) {
-                if (step.state == step_state::RUNNING) {
-                    end_step(step, step_state::DONE);
-                }
-            }
-            mStep = mSteps.size();
-            show_warnings(context.last_export_status().warnings);
+            finish_steps(context);
         } else if (const core::json::value held = response.errorDetails.root()["exportedGame"]; held.is_string()) {
             // The command's own words tell an agent which argument to pass; a person gets the question.
             mReplaceFolder = std::string(held.as_string());
             mStatus.clear();
             mShowsSteps = false;
-        } else if (response.errorCode == protocol_error_code::CANCELLED && mUnasked) {
-            mStatus = sentence(mReview->failure->cause);
-            mFailed = true;
         } else if (response.errorCode == protocol_error_code::CANCELLED) {
-            mStatus = "Export cancelled. The folder is as it was before.";
-            mShowsSteps = false;
+            // Nobody could be asked whether to keep it, which is a failure. Else somebody wanted it to end.
+            mFailed = mUnasked;
+            mStopped = !mUnasked;
+            mStatus = mUnasked ? sentence(mReview->failure->cause)
+                               : std::string("Export cancelled. The folder is as it was before.");
+            if (mStep < mSteps.size() && mSteps[mStep].state == step_state::FAILED) {
+                // The check of the game has said why.
+                open_output(&mSteps[mStep]);
+            } else {
+                fail_step(mStatus);
+            }
         } else if (response.errorCode == protocol_error_code::BUSY) {
             // The command's own words name a command.
             mStatus = OTHER_EXPORT_TEXT;
@@ -355,19 +376,40 @@ namespace conjure::editor::ui {
             mShowsSteps = false;
         } else {
             const auto [failedStep, cause] = read_failure(response.errorMessage);
+            const auto named = std::ranges::find(mSteps, export_step_title(failedStep), &step_row::title);
             mFailed = true;
-            if (!began) {
-                mStatus = sentence(cause);
-            } else {
-                if (std::ranges::find(mSteps, export_step_title(failedStep), &step_row::title) != mSteps.end()) {
+            if (mStep < mSteps.size()) {
+                if (named != mSteps.end()) {
                     // The step the error names, which need not be the last one that was told.
                     begin_step(failedStep);
                 }
                 mStatus = failure_text(cause, mSteps[mStep].errors, mSteps[mStep].warnings);
-                fail_step(mStatus);
+            } else {
+                // Refused: no step ran, so the rows above the one that fails get no check.
+                mStep = static_cast<usize>(named - mSteps.begin());
+                mStatus = sentence(cause);
             }
+            fail_step(mStatus);
         }
         end_export();
+    }
+
+    const export_status *export_dialog::own_status(const editor_context &context) const {
+        return mState->number ? context.export_status_of(*mState->number) : nullptr;
+    }
+
+    void export_dialog::finish_steps(editor_context &context) {
+        // Without a player in the export there was nothing to check.
+        std::erase_if(mSteps, [](const step_row &step) { return step.state == step_state::WAITING; });
+        for (auto &step : mSteps) {
+            if (step.state == step_state::RUNNING) {
+                end_step(step, step_state::DONE);
+            }
+        }
+        mStep = mSteps.size();
+        if (const auto *own = own_status(context); own != nullptr) {
+            show_warnings(own->warnings);
+        }
     }
 
     void export_dialog::end_export() {
@@ -401,16 +443,19 @@ namespace conjure::editor::ui {
     void export_dialog::take_progress(editor_context &context) {
         for (const auto &told : std::exchange(mState->told, {})) {
             take_log(context, told.logged);
-            begin_step(told.name);
+            if (told.level) {
+                take_line(context, *told.level, told.text, true);
+            } else {
+                begin_step(told.text);
+            }
         }
         take_log(context, context.console().last_seq());
-        const export_status &status = mState->status;
-        mWaiting = !status.waitingFor.empty();
-        mStatus = status.waitingFor;
-        if (!status.step.empty()) {
-            // Kept, as the context only knows the latest export, and this one's outcome may show for long.
-            mLogFile = context.last_export_status().logFile;
-            mLogProblem = context.last_export_status().logProblem;
+        mWaiting = !mState->status.waitingFor.empty();
+        mStatus = mState->status.waitingFor;
+        if (const auto *own = own_status(context); own != nullptr) {
+            // Kept, as the context only knows the latest exports, and this one's outcome may show for long.
+            mLogFile = own->logFile;
+            mLogProblem = own->logProblem;
         }
     }
 
@@ -418,39 +463,47 @@ namespace conjure::editor::ui {
         if (last <= mLogged) {
             return;
         }
-        const auto root = context.has_project() ? context.project()->root_directory() : std::filesystem::path();
         const auto count = static_cast<usize>(last - mLogged);
         for (const auto &record : context.console().read({.sinceSeq = mLogged, .limit = count})) {
             if (record.seq > last) {
                 break;
             }
-            // The output of a failed step ends with why it failed.
-            if (mStep >= mSteps.size() || mSteps[mStep].state == step_state::FAILED) {
-                continue;
-            }
-            auto &step = mSteps[mStep];
-            auto line = read_output(record, root);
-            const bool problem = line.level >= core::log_level::WARN;
-            if (line.text.empty()) {
-                continue;
-            }
-            // A build repeats its errors and warnings at the end.
-            if (problem && !step.problems.emplace(core::str::trim(line.text.text())).second) {
-                continue;
-            }
-            if (line.compiler) {
-                ++(line.level >= core::log_level::ERR ? step.errors : step.warnings);
-            }
-            step.say(std::move(line.text));
-            if (step.log.size() > MAX_LOG_LINES) {
-                // The errors stay as long as there is anything else.
-                const auto oldest = std::ranges::find_if(step.log, [](const string_builder &entry) {
-                    return entry.pieces().front().colour != kit::colour_token::ERR;
-                });
-                step.forget(oldest == step.log.end() ? 0 : static_cast<usize>(oldest - step.log.begin()));
-            }
+            constexpr std::string_view PREFIX = "export: ";
+            std::string_view text = record.text;
+            const bool own = text.starts_with(PREFIX);
+            text.remove_prefix(own ? PREFIX.size() : 0);
+            take_line(context, record.level, text, own);
         }
         mLogged = last;
+    }
+
+    void export_dialog::take_line(editor_context &context, core::log_level level, std::string_view text, bool own) {
+        // The output of a failed step ends with why it failed.
+        if (mStep >= mSteps.size() || mSteps[mStep].state == step_state::FAILED) {
+            return;
+        }
+        auto &step = mSteps[mStep];
+        const auto root = context.has_project() ? context.project()->root_directory() : std::filesystem::path();
+        auto line = read_output(level, text, own, root);
+        if (line.text.empty()) {
+            return;
+        }
+        // A build repeats its errors and warnings at the end.
+        const bool problem = line.level >= core::log_level::WARN;
+        if (problem && !step.problems.emplace(core::str::trim(line.text.text())).second) {
+            return;
+        }
+        if (line.compiler) {
+            ++(line.level >= core::log_level::ERR ? step.errors : step.warnings);
+        }
+        step.say(std::move(line.text));
+        if (step.log.size() > MAX_LOG_LINES) {
+            // The errors stay as long as there is anything else.
+            const auto oldest = std::ranges::find_if(step.log, [](const string_builder &entry) {
+                return entry.pieces().front().colour != kit::colour_token::ERR;
+            });
+            step.forget(oldest == step.log.end() ? 0 : static_cast<usize>(oldest - step.log.begin()));
+        }
     }
 
     void export_dialog::begin_step(std::string_view name) {
@@ -467,23 +520,14 @@ namespace conjure::editor::ui {
             return;
         }
         auto row = std::ranges::find(mSteps, title, &step_row::title);
-        if (row == mSteps.end() && name == CHECK_STEP) {
-            // An export that somebody else started has this row only once the check begins.
-            row = mSteps.insert(row, {.title = title});
-            mMostSteps = std::max(mMostSteps, mSteps.size());
-        }
         const bool listed = row != mSteps.end();
-        for (auto step = mSteps.begin(); step != mSteps.end(); ++step) {
-            if (step == row) {
-                continue;
-            }
-            const bool passed = ends_before(step->title, name);
-            if (step->state == step_state::RUNNING && (passed || listed)) {
-                // The files are written on after the check of the game, which stands below. A row above whose last step
-                // is still to come goes on later.
-                end_step(*step, passed || step > row ? step_state::DONE : step_state::WAITING);
-            } else if (step->state == step_state::WAITING && passed) {
-                step->state = step_state::DONE;
+        for (auto &step : mSteps) {
+            const bool passed = ends_before(step.title, name);
+            // The files are written on after the check of the game, whose row stands last. It ends then as well.
+            const bool ends = step.state == step_state::RUNNING ? passed || listed
+                                                                : step.state == step_state::WAITING && passed;
+            if (ends) {
+                end_step(step, step_state::DONE);
             }
         }
         if (!listed) {
@@ -511,14 +555,17 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::fail_step(std::string_view cause) {
-        if (mStep >= mSteps.size()) {
+        if (mSteps.empty()) {
             return;
         }
+        // An export that ended before it began has not got past its first step.
+        mStep = mStep < mSteps.size() ? mStep : 0;
         auto &step = mSteps[mStep];
+        const bool ran = step.state != step_state::WAITING;
         end_step(step, step_state::FAILED);
-        const std::string_view how = mStopped ? "stopped" : "failed";
+        const auto time = ran ? std::format(" after {:.1f} s", step.seconds) : std::string();
         string_builder end = {};
-        end.append_problem(std::format("{} {} after {:.1f} s\n{}", step.title, how, step.seconds, cause));
+        end.append_problem(std::format("{} {}{}\n{}", step.title, mStopped ? "stopped" : "failed", time, cause));
         step.say(std::move(end));
         open_output(&step);
     }
@@ -530,17 +577,21 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::show_warnings(const std::vector<export_warning> &warnings) {
-        std::optional<usize> last = {};
+        const auto failed = std::ranges::find(mSteps, step_state::FAILED, &step_row::state);
+        auto shows = mSteps.end();
         for (const auto &[step, text] : warnings) {
-            if (mSteps.empty()) {
-                return;
+            auto found = std::ranges::find(mSteps, export_step_title(step), &step_row::title);
+            if (found == mSteps.end()) {
+                const auto last = std::find_if(mSteps.rbegin(), mSteps.rend(), [](const step_row &row) {
+                    return row.state != step_state::FAILED;
+                });
+                found = last == mSteps.rend() ? mSteps.end() : std::prev(last.base());
             }
-            const auto found = std::ranges::find(mSteps, export_step_title(step), &step_row::title);
-            const usize index = std::min(static_cast<usize>(found - mSteps.begin()), mSteps.size() - 1);
-            last = std::max(last.value_or(0), index);
-            if (mSteps[index].state == step_state::FAILED) {
+            if (found == mSteps.end() || found == failed) {
+                // The check of the game that a person kept has said so itself.
                 continue;
             }
+            shows = shows == mSteps.end() ? found : std::max(shows, found);
             // One that was logged as it came up moves to the end, where it is seen.
             const auto shown = sentence(text);
             for (auto &row : mSteps) {
@@ -550,10 +601,13 @@ namespace conjure::editor::ui {
                     }
                 }
             }
-            mSteps[index].say(own_warning(text));
+            found->say(own_warning(text));
         }
-        if (last) {
-            open_output(&mSteps[*last]);
+        if (shows == mSteps.end() && !warnings.empty()) {
+            shows = failed;
+        }
+        if (shows != mSteps.end()) {
+            open_output(&*shows);
         }
     }
 
@@ -562,11 +616,9 @@ namespace conjure::editor::ui {
             shell.set_prompt("form");
             return;
         }
-        // What draw_contents() is about to draw: the heading, the steps, and the buttons.
+        // What draw_contents() is about to draw.
         const auto &tokens = kit::require_kit().tokens();
-        const f32 heading = kit::popup_px(kit::PROMPT_TITLE_HEIGHT, tokens) + kit::popup_px(TITLE_GAP, tokens);
-        const f32 buttons = kit::height_of(kit::control_height::REGULAR, tokens);
-        shell.set_prompt("steps", heading + steps_room(mMostSteps, tokens) + buttons);
+        shell.set_prompt("steps", height_around_steps(tokens) + lay_out_steps(mMostSteps, tokens).height);
     }
 
     void export_dialog::draw_form(editor_context &context) {
@@ -639,11 +691,8 @@ namespace conjure::editor::ui {
         } else {
             kit::prompt_heading("export_heading", "Export Your Game");
             draw_form(context);
-            // A failure is a problem, BODY in the error colour (3.16.12); a cancelled export is a hint.
             if (mFailed) {
                 support::problem_line(mStatus);
-            } else if (!mStatus.empty()) {
-                support::hint_line(mStatus);
             }
         }
         draw_buttons(context);
@@ -660,7 +709,8 @@ namespace conjure::editor::ui {
         kit::detail::set_line_gap(kit::popup_px(TITLE_GAP, tokens));
         const auto start = kit::save_layout_state();
         const f32 note = kit::popup_px(STEP_NOTE_LINE, tokens) * static_cast<f32>(STEP_NOTE_LINES);
-        const math::vec2 size(std::max(1.0f, kit::available_width()), steps_room(mMostSteps, tokens));
+        const auto layout = lay_out_steps(mMostSteps, tokens);
+        const math::vec2 size(std::max(1.0f, kit::available_width()), layout.height);
         const auto room = kit::rect::at(kit::layout_cursor(), size);
         {
             const kit::widget_scope place("steps", room, kit::detail::frame_options(kit::widget_kind::CONTAINER));
@@ -677,6 +727,7 @@ namespace conjure::editor::ui {
               .state = step.state,
               .log = step.log,
               .numbers = step.numbers,
+              .logHeight = layout.output,
               .open = step.open
             };
             if (step.state == step_state::RUNNING && mState != nullptr && mState->status.step == IMPORT_EXPORT_STEP) {
@@ -695,6 +746,10 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::draw_step_note(editor_context &context, const kit::rect &area) {
+        if (mFailed || mStopped) {
+            // The output of the step it ended in says why.
+            return;
+        }
         std::string text = mStatus;
         auto colour = kit::colour_token::MUTED;
         if (asks_to_keep()) {
@@ -711,12 +766,6 @@ namespace conjure::editor::ui {
         } else if (mRefused && mRunning) {
             text = OTHER_EXPORT_TEXT;
             colour = kit::colour_token::ERR;
-        } else if (mFailed || mStopped) {
-            // The output of the step it ended in says why.
-            if (std::ranges::find(mSteps, step_state::FAILED, &step_row::state) != mSteps.end()) {
-                return;
-            }
-            colour = mFailed ? kit::colour_token::ERR : kit::colour_token::MUTED;
         }
         if (!text.empty()) {
             support::cut_paragraph("note", text, area, STEP_NOTE_LINES, colour);
@@ -928,6 +977,7 @@ namespace conjure::editor::ui {
         show_export(context, true);
         // It may have told steps already, and what it waits for is told once.
         mState->status = context.last_export_status();
+        mState->number = mState->status.number;
         if (!mState->status.step.empty()) {
             begin_step(mState->status.step);
         }
@@ -941,13 +991,24 @@ namespace conjure::editor::ui {
                 editor_event::PROGRESS
               ) && event.data.root()["operation"].as_string("") == "project.export"
             ) {
+                const u64 number = context.last_export_status().number;
+                if (state->response || state->number.value_or(number) != number) {
+                    // The next export, before the window has seen how this one ended.
+                    return;
+                }
+                state->number = number;
                 state->status.step = std::string(event.data.root()["message"].as_string(""));
-                state->told.push_back({state->status.step, context.console().last_seq()});
+                state->told.push_back({.text = state->status.step, .logged = context.console().last_seq()});
                 state->status.waitingFor = std::string(event.data.root()["waitingFor"].as_string(""));
                 state->status.fraction = event.data.root()["fraction"].as_f32(0.0f);
             }
         });
         context.events().set_subscriptions(state->clientId, event_bit(editor_event::PROGRESS));
+        context.set_export_line_sink([state, &context](u64 number, core::log_level level, std::string_view line) {
+            if (state->number == number) {
+                state->told.push_back({std::string(line), level, context.console().last_seq()});
+            }
+        });
         state->registered = true;
         mRunning = true;
         mFollows = follows;
@@ -966,17 +1027,15 @@ namespace conjure::editor::ui {
                 mSteps.push_back({.title = title});
             }
         };
+        // A client may export with the last build of the C++ add-ons, or without the check of the game.
+        const export_status &last = context.last_export_status();
         if (const auto *project = context.project(); project != nullptr) {
-            // The assets come first, although their import and their cooking lie around the build of the C++ add-ons.
-            add_row(IMPORT_EXPORT_STEP);
-            // A client's export may copy the last build of those instead.
-            const bool builds = !follows || context.last_export_status().buildsModule;
+            const bool builds = !follows || last.buildsModule;
             for (const auto name : engine::export_pipeline::steps_with_work(*project, context.modules(), builds)) {
                 add_row(name);
             }
         }
-        // A client may export without the check. Its row comes when the check begins.
-        if (!follows && mSubmitted.root()["checkStartup"].as_bool(false)) {
+        if (follows ? last.checksStartup : mSubmitted.root()["checkStartup"].as_bool(false)) {
             add_row(CHECK_STEP);
         }
         mStep = mSteps.size();
@@ -992,6 +1051,7 @@ namespace conjure::editor::ui {
         }
         mContext->unregister_response_sink(mState->clientId);
         mContext->events().unregister_client(mState->clientId);
+        mContext->set_export_line_sink({});
         mState->registered = false;
     }
 }

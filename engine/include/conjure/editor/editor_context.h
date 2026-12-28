@@ -25,6 +25,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/event.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
@@ -180,8 +181,9 @@ namespace conjure::editor {
     };
 
     /// <summary>
-    /// The step a project.export tells of before those of export_pipeline::STEP_NAMES, while it waits for the imports
-    /// that the start of the editor put off. The first of them is told when it begins, after the imports.
+    /// The step a project.export tells of while it waits for the imports that the start of the editor put off: before
+    /// the one of export_pipeline::STEP_NAMES that comes next, which is told when it begins. C++ add-ons are built
+    /// meanwhile, as they take nothing from the assets.
     /// </summary>
     inline constexpr std::string_view IMPORT_EXPORT_STEP = "import";
 
@@ -202,11 +204,18 @@ namespace conjure::editor {
         std::string waitingFor = "";        // what the person has to do before the export can go on; empty: nothing
         f32 fraction = 0.0f;
         bool buildsModule = false;          // C++ add-ons are built first
+        bool checksStartup = false;         // the game is started once before its files go to their place
         bool stopped = false;               // somebody stopped it; one that ended before "done" without this failed
         std::filesystem::path logFile = {};         // empty: there is none, as the export did not start
         std::string logProblem = "";                // why the log file could not be written; empty: it could
         std::vector<export_warning> warnings = {};  // known once the export has worked
+        u64 number = 0;                             // the export's own: each one that starts gets the next
     };
+
+    /// <summary>
+    /// Gets a line that the export with this number says, but that the level of the log keeps out of the Console.
+    /// </summary>
+    using export_line_fn = std::function<void(u64 number, core::log_level level, std::string_view line)>;
 
     /// <summary>
     /// How the editor session presents itself, fixed for the context's lifetime (is_headless() and offscreen()
@@ -388,6 +397,8 @@ namespace conjure::editor {
             u32 mExportReviewer = 0;
             std::weak_ptr<engine::export_review> mExportReview = {};
             export_status mExportStatus = {};
+            export_status mEarlierExportStatus = {};        // of the export before that one
+            export_line_fn mExportLines = {};
             bool mReplacingExport = false;
             std::string mScenePath = "";
             std::string mDotnetExecutable = "dotnet";
@@ -1264,8 +1275,35 @@ namespace conjure::editor {
                 return mExportStatus;
             }
 
+            /// <summary>
+            /// The status of the export with this number, null when it is neither the last one nor the one before it.
+            /// An export can end and the next one begin before a panel looks again.
+            /// </summary>
+            [[nodiscard]] const export_status *export_status_of(u64 number) const noexcept {
+                if (number == mExportStatus.number) {
+                    return &mExportStatus;
+                }
+                return number == mEarlierExportStatus.number ? &mEarlierExportStatus : nullptr;
+            }
+
             void set_export_status(export_status status) {
+                if (status.number != mExportStatus.number) {
+                    mEarlierExportStatus = std::move(mExportStatus);
+                }
                 mExportStatus = std::move(status);
+            }
+
+            /// <summary>
+            /// Who shows the lines of a running export that the Console doesn't get. Nobody for an empty function.
+            /// </summary>
+            void set_export_line_sink(export_line_fn sink) {
+                mExportLines = std::move(sink);
+            }
+
+            void tell_export_line(u64 number, core::log_level level, std::string_view line) const {
+                if (mExportLines) {
+                    mExportLines(number, level, line);
+                }
             }
 
             /// <summary>

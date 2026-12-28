@@ -521,6 +521,13 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
+        /// The room a prompt's window keeps free around its body.
+        /// </summary>
+        [[nodiscard]] f32 prompt_inset(const token_set &tokens) {
+            return std::round(16.0f * tokens.scale);
+        }
+
+        /// <summary>
         /// Places a prompt's window (panel_shell::set_prompt) in the frame it is drawn in: in the middle when it
         /// appears or 'content' is another one, else where it is, and always inside the work area. 'body' is the
         /// window's width and the height of what it holds, 0 when nobody knows it yet. After its size constraints.
@@ -558,6 +565,24 @@ namespace conjure::editor::kit {
             corner.x = std::max(low.x, std::min(corner.x, low.x + viewport.WorkSize.x - size.x));
             corner.y = std::max(low.y, std::min(corner.y, low.y + viewport.WorkSize.y - size.y));
             ImGui::SetNextWindowPos(corner);
+        }
+
+        /// <summary>
+        /// Hides the focus mark when the item with the keyboard is no longer in this prompt, whose content or buttons
+        /// have changed. Tab finds no next item from one that is gone; without the mark it begins at the first one.
+        /// After the window's last item.
+        /// </summary>
+        void forget_gone_item(const ImGuiWindow &window) {
+            const ImGuiContext &context = *ImGui::GetCurrentContext();
+            const ImGuiWindow *focused = context.NavWindow;
+            if (focused == nullptr || focused->RootWindow != &window || context.NavId == 0 || context.NavIdIsAlive) {
+                return;
+            }
+            // The keyboard has just come back from a popup: its item was here before that, and ImGui sees it again in
+            // the next frame.
+            if (focused->LastFrameJustFocused != context.FrameCount) {
+                ImGui::SetNavCursorVisible(false);
+            }
         }
 
         /// <summary>
@@ -1213,6 +1238,9 @@ namespace conjure::editor::kit {
             }
             mChrome->mFooterShown = mFooter;
         }
+        if (mPrompt && mVisible) {
+            forget_gone_item(*mWindow);
+        }
         // Begin is always paired with End, whatever it returned.
         ImGui::End();
         if (mPrompt) {
@@ -1336,7 +1364,7 @@ namespace conjure::editor::kit {
             const ImGuiViewport *viewport = ImGui::GetMainViewport();
             const auto scale = mKit->tokens().scale;
             const f32 width = std::min(viewport->WorkSize.x, std::round(420.0f * scale));
-            const f32 inset = std::round(16.0f * scale);
+            const f32 inset = prompt_inset(mKit->tokens());
             const f32 gap = std::round(12.0f * scale);
             ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, viewport->WorkSize.y));
             place_prompt(chrome.mWindowName.c_str(), mPromptContent, {width, mPromptHeight}, inset);
@@ -1394,6 +1422,12 @@ namespace conjure::editor::kit {
             chrome.mTabMenuAt = math::vec2(mouse.x, mouse.y);
         }
         return mVisible;
+    }
+
+    f32 panel_shell::prompt_room() {
+        // ImGui keeps a window that fits its content this far from the edges.
+        const f32 edge = ImGui::GetStyle().DisplaySafeAreaPadding.y;
+        return ImGui::GetMainViewport()->WorkSize.y - 2.0f * (edge + prompt_inset(require_kit().tokens()));
     }
 
     rect panel_shell::body() const noexcept {

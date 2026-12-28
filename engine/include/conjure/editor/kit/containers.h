@@ -836,6 +836,11 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
+            /// How tall the body of a prompt can be in the work area, in pixels, before its window scrolls.
+            /// </summary>
+            [[nodiscard]] static f32 prompt_room();
+
+            /// <summary>
             /// Begins the panel's window: with the dock chrome, under the name that spells the tab's width (rebuilt
             /// only when the width changes, so a badge of the same width keeps it) in the chrome font and metrics, with
             /// the panel window class; a node whose tab bar a layout file hid gets it back. True when the window's

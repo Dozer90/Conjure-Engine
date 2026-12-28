@@ -2919,9 +2919,9 @@ std::vector<std::string_view> export_pipeline::steps_with_work(
             return ships_with_export(registry, id);
         });
     }
-    // An export that is refused because a build is not set up never gets to its steps.
+    // An add-on whose build is not set up is there too: the export is refused because of this step.
     const auto builds = addon_builds(loaded, find_cpp_addons(loaded, manager));
-    const bool buildsAddons = buildsModule && builds.has_value() && !builds.value().empty();
+    const bool buildsAddons = buildsModule && (!builds.has_value() || !builds.value().empty());
     std::vector<std::string_view> steps = {};
     const std::array<bool, STEP_NAMES.size()> works = {
         buildsAddons, true, loaded.description().scripting.enabled, ships, true, true

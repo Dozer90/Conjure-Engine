@@ -44,6 +44,11 @@ namespace conjure::editor::ui {
         constexpr f32 RUNNING_NAME_GAP = 10.0f;
         constexpr f32 LOG_BOX = 164.0f;
         constexpr f32 LOG_LINE = 14.0f;
+        constexpr f32 FEWEST_LOG_LINES = 3.0f;
+
+        [[nodiscard]] f32 step_line(const kit::token_set &tokens) {
+            return kit::height_of(kit::control_height::SMALL, tokens);
+        }
 
         // Words of one piece on one line, or a whole reference.
         struct text_strip {
@@ -528,7 +533,10 @@ namespace conjure::editor::ui {
                     return text_height(item.text, std::max(1.0f, width - lead), kit);
                 }
                 case line_kind::SUBTITLE: return text_height(item.text, width, kit);
-                case line_kind::STEP: return step_height() + (shows_log(item) ? px(LIST_GAP) + px(LOG_BOX) : 0.0f);
+                case line_kind::STEP: {
+                    const f32 log = item.logHeight > 0.0f ? item.logHeight : px(LOG_BOX);
+                    return step_height() + (shows_log(item) ? px(LIST_GAP) + log : 0.0f);
+                }
                 case line_kind::PROGRESS: return px(BAR) + (item.total != 0 ? px(LIST_GAP + TEXT_LINE) : 0.0f);
                 case line_kind::DROPDOWN:
                 case line_kind::CHECKBOX:
@@ -575,7 +583,7 @@ namespace conjure::editor::ui {
         }
 
         [[nodiscard]] f32 step_height() const {
-            return kit::height_of(kit::control_height::SMALL, kit.tokens());
+            return step_line(kit.tokens());
         }
 
         [[nodiscard]] static bool shows_log(const line &item) {
@@ -1059,15 +1067,21 @@ namespace conjure::editor::ui {
         );
         item.log = step.log;
         item.numbers = step.numbers;
+        item.logHeight = step.logHeight;
         item.done = step.done;
         item.total = step.total;
     }
 
-    f32 prompt::steps_height(usize steps) {
+    f32 prompt::log_height(usize steps, f32 room) {
         const auto &tokens = kit::require_kit().tokens();
-        const f32 gap = kit::popup_px(LIST_GAP, tokens);
-        const f32 step = kit::height_of(kit::control_height::SMALL, tokens) + gap;
-        return step * static_cast<f32>(steps) + kit::popup_px(LOG_BOX, tokens);
+        const f32 lines = FEWEST_LOG_LINES * kit::popup_px(LOG_LINE, tokens);
+        const f32 usual = kit::popup_px(LOG_BOX, tokens);
+        return std::clamp(room - steps_height(steps, 0.0f), kit::detail::log_box::height_for(lines), usual);
+    }
+
+    f32 prompt::steps_height(usize steps, f32 logHeight) {
+        const auto &tokens = kit::require_kit().tokens();
+        return (step_line(tokens) + kit::popup_px(LIST_GAP, tokens)) * static_cast<f32>(steps) + logHeight;
     }
 
     void prompt::add_widgets(std::function<void()> draw) {

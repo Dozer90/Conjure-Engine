@@ -50,7 +50,8 @@ namespace conjure::editor::kit::detail {
             return options;
         }
 
-        // How far the keys scroll while the keyboard is on the item 'id'. They don't move on to another item then.
+        // How far the keys scroll while the keyboard is on the item 'id'. They don't move on to another item then. A
+        // key that is held asks ImGui for a move more often than it counts as pressed.
         [[nodiscard]] math::vec2 scroll_of_keys(u32 id, f32 row, f32 page) {
             constexpr f32 ROWS_SIDEWAYS = 3.0f;
             struct scroll_key {
@@ -71,9 +72,11 @@ namespace conjure::editor::kit::detail {
                 scroll_key{ImGuiKey_PageDown, {0.0f, page}},
             };
             for (const auto &item : keys) {
+                if (ImGui::IsKeyDown(item.key)) {
+                    ImGui::NavMoveRequestCancel();
+                }
                 if (ImGui::IsKeyPressed(item.key)) {
                     by = by + item.by;
-                    ImGui::NavMoveRequestCancel();
                 }
             }
             return by;
@@ -209,6 +212,11 @@ namespace conjure::editor::kit::detail {
         enter_kit_submission();
         ImGui::EndChild();
         leave_kit_submission();
+    }
+
+    f32 log_box::height_for(f32 content) {
+        const auto &tokens = require_kit().tokens();
+        return popup_px(LOG_INSET, tokens) + content + log_bar_strip(tokens) + popup_px(LOG_BOTTOM, tokens);
     }
 
     f32 log_box::room(f32 width) {

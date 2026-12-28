@@ -1648,16 +1648,17 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// Tells the clients how far a project.export is: one progress event for each step, and one more whenever the
-        /// export starts to wait for the person. While imports the start put off are left, the pipeline's first step
-        /// has not begun: IMPORT_EXPORT_STEP is told in its place, and the first step once they are done. The export's
-        /// log file gets all of it.
+        /// export starts to wait for the person. While imports the start put off are left, no step begins that comes
+        /// after the build of the C++ add-ons: IMPORT_EXPORT_STEP is told in its place, and the step itself once they
+        /// are done. The export's log file gets all of it.
         /// </summary>
         class export_progress {
             private:
                 editor_context *mContext = nullptr;
                 export_status mStatus = {};
                 export_log mLog;
-                std::string mFirstStep = "";        // told once the imports are done; empty: nothing waits for them
+                std::string mHeldStep = "";         // told once the imports are done; empty: nothing waits for them
+                f32 mHeldFraction = 0.0f;
                 u32 mClientId = 0;
 
             public:
@@ -1668,12 +1669,15 @@ namespace conjure::editor::support {
                   editor_context &context,
                   u32 clientId,
                   std::vector<std::string_view> steps,
-                  bool buildsModule
+                  bool buildsModule,
+                  bool checksStartup
                 ) :
                     mContext(&context),
                     mLog(std::move(steps)),
                     mClientId(clientId) {
                     mStatus.buildsModule = buildsModule;
+                    mStatus.checksStartup = checksStartup;
+                    mStatus.number = context.last_export_status().number + 1;
                 }
 
             public:
@@ -1711,17 +1715,20 @@ namespace conjure::editor::support {
                 }
 
                 /// <summary>
-                /// A line that the level of the log hides, for the log file.
+                /// A line that the level of the log hides, for the log file and the window.
                 /// </summary>
                 void write_hidden(core::log_level level, std::string_view line) {
                     mLog.write(level, line);
+                    mContext->tell_export_line(mStatus.number, level, line);
                 }
 
                 void tell_step(std::string_view step, f32 fraction) {
-                    if (mContext->imports().running()) {
-                        mFirstStep = step;
+                    // The add-ons take nothing from the assets. The pack, which comes next, takes every one.
+                    const bool buildsAddons = mStatus.buildsModule && step == engine::export_pipeline::STEP_NAMES[0];
+                    if (!buildsAddons && mContext->imports().running()) {
+                        mHeldStep = step;
+                        mHeldFraction = fraction;
                         step = IMPORT_EXPORT_STEP;
-                        fraction = 0.0f;
                     }
                     mStatus.step = step;
                     mStatus.waitingFor.clear();
@@ -1731,18 +1738,18 @@ namespace conjure::editor::support {
                 }
 
                 /// <summary>
-                /// True from the first step until go_on(), when there was something to import.
+                /// True while a step waits for the imports, until go_on().
                 /// </summary>
                 [[nodiscard]] bool waits_for_imports() const noexcept {
-                    return !mFirstStep.empty();
+                    return !mHeldStep.empty();
                 }
 
                 /// <summary>
                 /// The imports are done: tells the step that waited for them.
                 /// </summary>
                 void go_on() {
-                    const std::string step = std::exchange(mFirstStep, std::string());
-                    tell_step(step, 0.0f);
+                    const std::string step = std::exchange(mHeldStep, std::string());
+                    tell_step(step, mHeldFraction);
                 }
 
                 /// <summary>
@@ -1880,7 +1887,7 @@ namespace conjure::editor::support {
                     }
                     const bool isAnswered = mRequest.reply.is_valid();
                     if (mProgress->waits_for_imports()) {
-                        // The pack takes every asset: the run has checked its folder, and works once all are imported.
+                        // The run has checked its folder, and has built the C++ add-ons if there are any.
                         if (*mCancel) {
                             drop("project.export was cancelled while it waited for the imports");
                             return true;
@@ -2194,7 +2201,8 @@ namespace conjure::editor::support {
               context,
               invocation.clientId,
               std::move(steps),
-              buildsAddons
+              buildsAddons,
+              settings.checkStartup && settings.copyRuntime
             );
             settings.hiddenLine = [progress](core::log_level level, std::string_view line) {
                 progress->write_hidden(level, line);

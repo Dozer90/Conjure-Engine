@@ -36,8 +36,8 @@ The dialog sends `project.export` with its output directory alone, so the editor
 an editor installed from a package copies its own `player/` folder, and an editor built from source copies none
 ([The AI control protocol](../../guides/ai-protocol.md#deleting-scenes-and-exporting) describes both). While the
 export runs, the dialog shows the last `progress` event: the step in words, or, in the warning colour, what the export
-waits for. **Cancel** sends `project.cancel_export`, and an answer of `CANCELLED` is shown as a hint, not as a failure.
-Closing the panel stops nothing.
+waits for. **Cancel** sends `project.cancel_export`. An answer of `CANCELLED` is no failure: the steps stay with how far
+the export came, and **Back** leads to the form. Closing the panel stops nothing.
 
 An export that a client of the AI protocol started is shown the same way, from the frame in which `update` finds
 `editor_context::export_cancel_flag()` set. The dialog begins at `editor_context::last_export_status()`, because the

@@ -92,6 +92,11 @@ namespace conjure::editor::kit::detail {
             }
 
             /// <summary>
+            /// How tall the box is that shows this much of the output, above the bar at its bottom.
+            /// </summary>
+            [[nodiscard]] static f32 height_for(f32 content);
+
+            /// <summary>
             /// How much of a line shows in a box this wide, beside the bar at its right.
             /// </summary>
             [[nodiscard]] static f32 room(f32 width);

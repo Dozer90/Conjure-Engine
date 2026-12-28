@@ -993,10 +993,13 @@ moment. A headless unattended run uses `BLOCK` throughout: nothing paces its fra
 the build. `export_progress` turns the pipeline's callback and `waiting_for()` into `progress` events, which
 `export_dialog` also shows for an export it did not start; the last one stays in `editor_context::last_export_status()`
 for a dialog that begins to look in the middle, with the way the export ended. A refused export leaves it as it is.
+Each export that starts has its own `export_status::number`. The dialog asks for the status of that number
+(`export_status_of`), as another export may begin before it looks again.
 
 `export_log` (`export_log.h`) keeps `<project>/.conjure/logs/export.log`: what was logged while the export ran, and
-through `export_settings::hiddenLine` also the tools' output and the warnings that the level of the log hides. It holds
-`export.lock` beside the file, so an export of the same project from another editor gets no log file and says why.
+through `export_settings::hiddenLine` also the tools' output and the warnings that the level of the log hides. The
+steps in the window get the same hidden lines (`editor_context::set_export_line_sink`). The log holds `export.lock`
+beside the file, so an export of the same project from another editor gets no log file and says why.
 
 A client's `editor.quit` or `project.open` waits in `editor_context::mHeldRequests` meanwhile (`hold_request`), with
 what the client sends after it; its token is checked and the audit log written as it is held, because the client may
@@ -1007,8 +1010,13 @@ before a quit or a project switch, ahead of the question about unsaved changes. 
 ends with the engine (`export_task::release_engine`), so taking the action back keeps it.
 
 Every export builds the game's C++ add-ons first; only a client can leave that out (`buildNativeModule: false`), and the
-export then warns that the last build was copied. `steps_with_work` says whether there is one to build: the window
-shows the row "Build C++ Add-On" only then.
+export then warns that the last build was copied. `steps_with_work` says whether there is one to build, also when its
+build is not set up: the window shows the row "Build C++ Add-On" only then. The build does not wait for the imports that
+the start put off. The next step does, as the pack takes every asset, and `import` is told in its place meanwhile.
+
+In the window a step that failed shows why in its output, which stays open. A refused export has run no step: the row its
+error names fails, or the first one. An export that a person stopped stays on its steps as well, and Back leads to the
+form.
 
 The export runs with the current editor project and its managed publish options. Changes to `assets_root` or
 `modules` need a reopen first, as the asset database and module manager belong to the running application.

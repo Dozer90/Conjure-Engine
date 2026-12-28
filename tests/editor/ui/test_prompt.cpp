@@ -243,16 +243,19 @@ TEST_SUITE("editor/ui/prompt") {
             }
             return lines;
         };
+        // A step only looks at its log.
+        const auto cooked = log_of("Cooked");
+        const auto packed = log_of("Packed");
         const std::function<void()> body = [&] {
             prompt question("Export");
             prompt_step first = {.name = "Cook", .state = running ? step_state::RUNNING : step_state::DONE};
-            first.log = log_of("Cooked");
+            first.log = cooked;
             first.open = open;
             first.done = 1;
             first.total = 4;
             question.add_step(std::move(first), [](bool) {});
             question.add_step(
-              {.name = "Pack", .state = step_state::DONE, .log = log_of("Packed"), .open = true}, [](bool) {}
+              {.name = "Pack", .state = step_state::DONE, .log = packed, .open = true}, [](bool) {}
             );
             question.draw_lines();
         };

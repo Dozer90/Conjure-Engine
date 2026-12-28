@@ -408,8 +408,8 @@ list ends with an ERROR and the next start goes on with it.
   scene edits still held when another scene opened answer `STALE_STATE`. If the scene got unsaved changes meanwhile,
   opening another one asks its question again. A prefab is not placed when another scene was opened or play changed, and
   a message says so, as it does when a scene does not open.
-- **An export** checks its folder at once, then waits for the list as a step of its own, `import`, before the pipeline's
-  first.
+- **An export** checks its folder at once and builds the C++ add-ons. Then it waits for the list as a step of its own,
+  `import`, as the pack takes every asset (amended 2026-12-29, before the add-ons until then).
 
 **The build of the scripts (amended 2026-12-26).** `editor_application` clears the game assembly in its
 engine description. The standalone runtime honours `project.json`'s `scripting.assembly`. The editor uses

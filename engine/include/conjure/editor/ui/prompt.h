@@ -181,6 +181,7 @@ namespace conjure::editor::ui {
         // A number for each entry of a log that loses its old ones, counted from the first it ever had. With them the
         // lines a person reads stay where they are. The caller keeps these too.
         std::span<const usize> numbers = {};
+        f32 logHeight = 0.0f;                   // of the log's box, in pixels (prompt::log_height); 0: the usual one
         bool open = false;                      // the log shows
         usize done = 0;                         // of 'total': how far round the ring of a running step goes
         usize total = 0;                        // 0 when nobody knows how much there is
@@ -253,6 +254,7 @@ namespace conjure::editor::ui {
                 usize number = 0;               // a step's
                 std::span<const string_builder> log = {};
                 std::span<const usize> numbers = {};
+                f32 logHeight = 0.0f;
             };
 
             struct button {
@@ -374,9 +376,15 @@ namespace conjure::editor::ui {
             void add_step(prompt_step step, std::function<void(bool)> toggled);
 
             /// <summary>
-            /// How tall this many steps are, in pixels, while the log of one of them is open.
+            /// How tall the box of a log is, in pixels, when this many steps have to fit into 'room': the usual height,
+            /// or what is left of it, but three lines of text at least.
             /// </summary>
-            [[nodiscard]] static f32 steps_height(usize steps);
+            [[nodiscard]] static f32 log_height(usize steps, f32 room);
+
+            /// <summary>
+            /// How tall this many steps are, in pixels, while the log of one of them is open in a box of this height.
+            /// </summary>
+            [[nodiscard]] static f32 steps_height(usize steps, f32 logHeight);
 
             /// <summary>
             /// Widgets the caller draws at the layout cursor. Not inside a content box.

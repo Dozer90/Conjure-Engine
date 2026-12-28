@@ -1201,8 +1201,9 @@ nobody would close it: the export then fails after about two seconds with `IO_ER
 The scripts are built after the assets were packed. When a script file was saved, added or deleted in between,
 `warnings` says to export again.
 
-An export that the person at the window starts while the project's files are still imported has a step before the
-others, `import`, and begins its work when they are done.
+An export that the person at the window starts while the project's files are still imported has one more step, `import`:
+it packs the assets when they are done. It builds the game's C++ add-ons before that; without any, `import` is the first
+step.
 
 One export runs at a time: another one answers `BUSY`. `project.cancel_export` stops the running one, whoever started
 it, and answers `{cancelling}`, `false` when none runs and no export of the client's own was waiting for the imports.

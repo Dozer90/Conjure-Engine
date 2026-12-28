@@ -7,6 +7,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/core/types.h"
 
 #include <filesystem>
@@ -20,7 +21,7 @@
 
 // The export dialog: the output directory, the project.export command and the progress events it emits. An
 // export is always a Distribution export, so there is no configuration to choose (code sweep F650). Each dialog
-// owns its export's state; the event client and response sink it registers are released when the export completes
+// owns its export's state; the event client and the sinks it registers are released when the export completes
 // or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone
 // (docs/design/04b_editor_widget_kit.md 3.16.11). The form becomes the running export's steps in place, each with what
 // it logged. The window keeps one height from the export's first frame to its last. An export that a client of the AI
@@ -164,12 +165,23 @@ namespace conjure::editor::ui {
 
         private:
             /// <summary>
-            /// Moves on to the step the last progress events told of. What the Console got meanwhile goes to the log of
-            /// the step it was logged in.
+            /// Moves on to the step the last progress events told of. What was logged meanwhile, whether the Console
+            /// got it or not, goes to the output of the step it was logged in.
             /// </summary>
             void take_progress(editor_context &context);
             void take_log(editor_context &context, u64 last);
+            void take_line(editor_context &context, core::log_level level, std::string_view text, bool own);
             void begin_step(std::string_view name);
+
+            /// <summary>
+            /// The status of the export that shows, whatever has begun since; null before its first step.
+            /// </summary>
+            [[nodiscard]] const export_status *own_status(const editor_context &context) const;
+
+            /// <summary>
+            /// The export worked: no step waits or runs any more, and its warnings show.
+            /// </summary>
+            void finish_steps(editor_context &context);
 
             /// <summary>
             /// The row stops running, and its output closes.
@@ -178,7 +190,7 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The running step failed, or was stopped: its output opens, and its last lines say so and 'cause'.
-            /// Nothing comes after them.
+            /// Nothing comes after them. The first step for an export that ended before it had one.
             /// </summary>
             void fail_step(std::string_view cause);
 
@@ -189,7 +201,7 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Puts what a finished export says needs attention into the output of the step it came up in, or of the
-            /// last one, and opens it.
+            /// last one that has not failed, and opens it.
             /// </summary>
             void show_warnings(const std::vector<export_warning> &warnings);
 
@@ -199,7 +211,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool asks_to_keep() const noexcept;
 
             /// <summary>
-            /// The steps, and below them a text that belongs to none. The buttons after them never move.
+            /// The steps, and below them what is no failure of theirs. The buttons after them never move.
             /// </summary>
             void draw_steps(editor_context &context);
             void draw_step_note(editor_context &context, const kit::rect &area);

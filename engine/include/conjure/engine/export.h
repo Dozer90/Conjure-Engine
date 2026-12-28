@@ -542,7 +542,8 @@ namespace conjure::engine {
             /// <summary>
             /// The steps, in order, that have something to do for this project: no step 1 without a C++ add-on to build
             /// or without 'buildsModule' (export_settings::buildNativeModule), no step 3 without scripts, no step 4
-            /// without a module that ships. 'manager' may be null.
+            /// without a module that ships. Step 1 is there for an add-on whose build is not set up, which begin()
+            /// refuses. 'manager' may be null.
             /// </summary>
             [[nodiscard]] static std::vector<std::string_view> steps_with_work(
               const project &loaded,
