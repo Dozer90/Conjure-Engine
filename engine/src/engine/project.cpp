@@ -52,10 +52,10 @@ namespace {
     /// <summary>
     /// The top-level keys the schema knows; everything else is preserved in extensions.
     /// </summary>
-    constexpr std::array<std::string_view, 19> KNOWN_KEYS = {
+    constexpr std::array<std::string_view, 20> KNOWN_KEYS = {
         "schema_version", "name", "version", "engine_version", "assets_root", "cooked_root", "startup_scene",
-        "cooked", "modules", "window", "time", "physics", "rendering", "audio", "assets", "scripting", "ui", "layers",
-        "runtime_components",
+        "icon", "cooked", "modules", "window", "time", "physics", "rendering", "audio", "assets", "scripting", "ui",
+        "layers", "runtime_components",
     };
 
     [[nodiscard]] core::error invalid(std::string_view pointer, std::string_view reason) {
@@ -612,6 +612,28 @@ namespace {
         return std::format("{}://{}", parts.value().first, rest);
     }
 
+    /// <summary>
+    /// Reads "icon" into 'target'. Absent or empty is none: Conjure's own icon. Which files are pictures is the
+    /// importers' to say, so any asset path is taken.
+    /// </summary>
+    [[nodiscard]] core::result<void> read_icon(const value &root, std::string &target) {
+        std::string given = {};
+        CONJURE_TRY(read_string(root, "icon", given));
+        if (given.empty()) {
+            target.clear();
+            return core::result<void>::success();
+        }
+        std::optional<std::string> path = asset_path_text(given);
+        if (!path.has_value()) {
+            return invalid(
+              "icon",
+              std::format("'{}' is no asset path (expected one such as assets://textures/icon.png)", given)
+            );
+        }
+        target = std::move(*path);
+        return core::result<void>::success();
+    }
+
     [[nodiscard]] core::result<void> read_assets(const value &root, project_description &description) {
         CONJURE_TRY_ASSIGN(const value section, read_object(root, "assets"));
         if (!section.is_valid()) {
@@ -1076,6 +1098,7 @@ core::result<project> project::parse_named(
     CONJURE_TRY(read_path(root, "assets_root", description.assetsRoot));
     CONJURE_TRY(read_path(root, "cooked_root", description.cookedRoot));
     CONJURE_TRY(read_path(root, "startup_scene", description.startupScene));
+    CONJURE_TRY(read_icon(root, description.icon));
     CONJURE_TRY(read_bool(root, "cooked", description.cooked));
     result.mFileName = description.cooked ? std::string(PROJECT_FILE_NAME) : project_file_name(description.name);
     CONJURE_TRY(read_modules(root, description.modules));
@@ -1166,6 +1189,9 @@ core::json::document project::to_json() const {
     root.set("assets_root", engine::detail::generic_path_text(desc.assetsRoot));
     root.set("cooked_root", engine::detail::generic_path_text(desc.cookedRoot));
     root.set("startup_scene", engine::detail::generic_path_text(desc.startupScene));
+    if (!desc.icon.empty()) {
+        root.set("icon", desc.icon);
+    }
     root.set("cooked", desc.cooked);
 
     core::json::document modules = core::json::document::object();

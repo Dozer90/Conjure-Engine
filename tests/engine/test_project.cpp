@@ -545,6 +545,47 @@ TEST_SUITE("engine/project") {
         CHECK_FALSE(written.root()["extensions"]["cache_dir"].is_valid());
     }
 
+    TEST_CASE("project - a file without an icon saves without one") {
+        const core::result<project> bare =
+          project::parse(R"({"schema_version": 1, "name": "bare"})", std::filesystem::path("."));
+        CONJURE_REQUIRE_OK(bare);
+        CHECK(bare.value().description().icon.empty());
+        CHECK_FALSE(bare.value().to_json().root().contains("icon"));
+    }
+
+    TEST_CASE("project - icon parses, refuses a path outside its mount, treats \"\" as none, and round-trips") {
+        const auto parse_icon = [](std::string_view icon) {
+            const std::string text = std::format(R"({{"schema_version": 1, "name": "x", "icon": {}}})", icon);
+            return project::parse(text, std::filesystem::path("."));
+        };
+        const log_capture logs = {};
+        // The file is not looked for: a picture deleted since the last save leaves the project loadable.
+        const core::result<project> named = parse_icon(R"("assets://textures//brand/../logo.png")");
+        CONJURE_REQUIRE_OK(named);
+        CHECK(named.value().description().icon == "assets://textures/logo.png");
+        CHECK_FALSE(named.value().description().extensions.root().contains("icon"));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(named.value().to_json().root()["icon"].as_string() == "assets://textures/logo.png");
+        const core::result<project> reread = reparse(named.value());
+        CONJURE_REQUIRE_OK(reread);
+        CHECK(reread.value().description().icon == "assets://textures/logo.png");
+
+        const core::result<project> none = parse_icon(R"("")");
+        CONJURE_REQUIRE_OK(none);
+        CHECK(none.value().description().icon.empty());
+        CHECK_FALSE(none.value().to_json().root().contains("icon"));
+
+        for (const std::string_view refused : {
+               "7", R"("textures/logo.png")", R"("assets://")", R"("assets://../logo.png")", R"("assets:///logo.png")",
+               R"("assets://C:/logo.png")"
+             }) {
+            CAPTURE(refused);
+            const core::result<project> parsed = parse_icon(refused);
+            CONJURE_CHECK_ERROR(parsed, engine_error::PROJECT_INVALID);
+            CHECK(parsed.get_error().message().find("project.json icon: ") != std::string::npos);
+        }
+    }
+
     TEST_CASE("project - assets.always_include is a list of asset paths that survives a save") {
         const auto parse_list = [](std::string_view list) {
             const std::string text =

@@ -122,6 +122,10 @@ namespace conjure::engine {
         std::filesystem::path assetsRoot = std::filesystem::path("assets");
         std::filesystem::path cookedRoot = std::filesystem::path("cooked");
         std::filesystem::path startupScene = {};    // relative to assetsRoot
+        // "icon": the asset path of the project's picture ("assets://textures/logo.png"); empty is Conjure's own.
+        // parse() refuses a path without a scheme or outside its mount, and does not look for the file. A file
+        // without the key is written without it.
+        std::string icon = {};
         modules_settings modules = {};
         window_settings window = {};
         time_settings time = {};

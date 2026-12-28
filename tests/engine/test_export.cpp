@@ -1361,6 +1361,35 @@ TEST_SUITE("engine/export") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("export_pipeline - the exported project.json has the project's backend and no icon") {
+        temp_directory directory("engine_export_icon");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = engine_test::write_project(
+          projectDir, "pictured", {}, R"("rendering": {"backend": "null"}, "icon": "assets://textures/logo.png")"
+        );
+        REQUIRE(loaded.description().icon == "assets://textures/logo.png");
+        {
+            application app(project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(app.initialise());
+            export_pipeline pipeline(app.context());
+            export_settings settings = {};
+            settings.outputDirectory = outputDir;
+            settings.buildNativeModule = false;
+            settings.publishManaged = false;
+            settings.copyRuntime = false;
+            CONJURE_REQUIRE_OK(pipeline.run(settings));
+            app.shutdown();
+        }
+        const core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        CHECK(exported.value().description().icon.empty());
+        CHECK(exported.value().description().rendering.backend == rhi_backend_choice::NULL_DEVICE);
+        const core::result<project> source = project::load(projectDir);
+        CONJURE_REQUIRE_OK(source);
+        CHECK(source.value().description().icon == "assets://textures/logo.png");
+    }
+
     TEST_CASE("export_pipeline - the exported project.json lists the runtime components the game may load") {
         // #222: the runtime loads only what the export lists (docs/CONVENTIONS.md section 9). This project renders
         // on the null device and ships no module or managed code, so only system components are listed.

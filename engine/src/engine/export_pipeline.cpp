@@ -4344,6 +4344,8 @@ core::result<void> export_run::state::write_project() {
     // F080 (d)).
     project shipped = loaded;
     shipped.description().rendering.gpuValidation = gpu_validation_level::OFF;
+    // The picture is no part of the pack, and nothing in the game reads the key.
+    shipped.description().icon.clear();
     if (!defaultFontCooked) {
         // The game loads what this key names at startup, and its pack is all it can load (19 12.8).
         shipped.description().ui.defaultFont.clear();
