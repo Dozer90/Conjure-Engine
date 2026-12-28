@@ -38,7 +38,8 @@ namespace {
 
     /// <summary>
     /// The area an icon's shapes cover in its viewBox's units, its holes left out: the area of the mesh the registry
-    /// draws at 'pixelSize', each triangle by the mean coverage of its corners.
+    /// draws at 'pixelSize', each triangle by the mean coverage of its corners. Signed: half a pixel of fringe turns
+    /// thin triangles of the fill over, and what they cover is covered already.
     /// </summary>
     [[nodiscard]] f32 drawn_area(kit_test::kit_test_frame &frame, std::string_view name, f32 pixelSize) {
         f32 area = 0.0f;
@@ -54,7 +55,7 @@ namespace {
                 const f32 twice = (b.pos.x - a.pos.x) * (c.pos.y - a.pos.y) - (b.pos.y - a.pos.y) * (c.pos.x - a.pos.x);
                 const u32 alpha = ((a.col >> IM_COL32_A_SHIFT) & 0xFFu) + ((b.col >> IM_COL32_A_SHIFT) & 0xFFu) +
                   ((c.col >> IM_COL32_A_SHIFT) & 0xFFu);
-                area += std::abs(twice) * 0.5f * static_cast<f32>(alpha) / (3.0f * 255.0f);
+                area += twice * 0.5f * static_cast<f32>(alpha) / (3.0f * 255.0f);
             }
         });
         const icon_definition *icon = frame.kit().icons().find(name);
