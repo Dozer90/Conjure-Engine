@@ -426,6 +426,31 @@ class LayoutTests(unittest.TestCase):
         self.assertTrue({"toolbar", "hierarchy", "inspector", "scene-view", "assets", "console", "keys",
                          "dock:splitters", "menu:File", "menu:Window"} <= set(soak.areas(self.targets)))
 
+    def test_the_map_names_menus_and_tabs_as_the_editor_does(self) -> None:
+        # The names are literals in the editor's sources: item("Quit"), {.label = "Delete Selection"}, an object that
+        # Entity creates, and the panels' table, whose order is the Window menu's.
+        ui = soak.ROOT / "engine" / "src" / "editor" / "ui"
+        workspace = (ui / "editor_workspace.cpp").read_text(encoding="utf-8")
+        menus = "".join((ui / f"editor_workspace_{name}.cpp").read_text(encoding="utf-8")
+                        for name in ("menus", "script_menus"))
+        objects = (ui.parent / "core" / "commands" / "starting_objects.h").read_text(encoding="utf-8")
+        labels = {*re.findall(r'\bitem\("([^"]+)"', menus), *re.findall(r'\.label = "([^"]+)"', menus),
+                  *re.findall(r'starting_object\{"\w+", "([^"]+)"', objects)}
+        table = re.findall(r'^ +\{[^,{}]+, "([^"]+)", (true|false), &make_panel<\w+>((?:, (?:true|false))*)\},$',
+                           workspace, re.MULTILINE)
+        self.assertGreater(len(table), 10)
+        listed = [title for title, _, flags in table if flags != ", true, false"]
+        tabs = {title for title, opens, flags in table if opens == "true" and not flags}
+        for target in self.targets:
+            if target["name"] == "menu:Window":
+                self.assertEqual([item["label"] for item in target["items"]], [*listed, "Reset layout"])
+            elif target["kind"] == "menu":
+                self.assertIn(target["name"].removeprefix("menu:"), labels)
+                self.assertEqual([], [item["label"] for item in target["items"]
+                                      if not set(item["label"].split(" > ")) <= labels], target["name"])
+            elif target["name"].startswith("dock:") and target["kind"] == "drag":
+                self.assertIn(target["name"].removeprefix("dock:"), tabs)
+
     def test_a_wrong_map_is_refused_with_each_problem(self) -> None:
         targets = [{"name": "a", "area": "x", "kind": "click", "points": [[1920, 5]]},
                    {"name": "a", "area": "x", "kind": "poke", "points": [[5, 5]]},
@@ -710,10 +735,10 @@ class ScenarioTests(unittest.TestCase):
             {"click": "toolbar:play"},
             {"click": "toolbar:play#2", "button": "right", "waitFrames": 3},
             {"click": "menu:File/Save scene"},
-            {"click": "menu:Edit/Preferences > Code ligatures"},
+            {"click": "menu:Assets/Create > Material..."},
             {"click": "hierarchy:rows#3/Rename"},
             {"click": "menu:Window/Hierarchy"},
-            {"open": "menu:Edit/Preferences > Themes...", "shot": "preferences"},
+            {"open": "menu:Assets/Create > Folder...", "shot": "create"},
             {"open": "hierarchy:rows#2"},
             {"text": "${name}", "into": "inspector:fields#2"},
             {"repeat": 2, "steps": [{"key": "escape"}, {"move": "toolbar:tools#3"}]},
@@ -729,13 +754,14 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(steps[1], [soak.click([1026, 47], "right"), soak.wait(3)])
         # An item through its menu's title; a submenu's through its parent's row; a context item through its row.
         self.assertEqual(steps[2], [soak.click([26, 13]), soak.wait(4), soak.click([60, 161]), soak.wait(5)])
-        self.assertEqual(steps[3], [soak.click([69, 13]), soak.wait(4), {"do": "move", "at": [100, 147]},
-                                    soak.wait(4), soak.click([270, 170]), soak.wait(5)])
+        self.assertEqual(steps[3], [soak.click([121, 13]), soak.wait(4), {"do": "move", "at": [140, 42]},
+                                    soak.wait(4), soak.click([270, 64]), soak.wait(5),
+                                    *soak.escape_unknown()])  # New Material's dialog
         self.assertEqual(steps[4], [soak.click([100, 215], "right"), soak.wait(4), soak.click([147, 273]),
                                     soak.wait(5), *soak.escape_unknown()])  # Rename's name field
         self.assertEqual(steps[5], [soak.click([287, 13]), soak.wait(4), soak.click([300, 85]), soak.wait(5)])
-        self.assertEqual(steps[6], [soak.click([69, 13]), soak.wait(4), {"do": "move", "at": [100, 147]},
-                                    soak.wait(4), soak.wait(5), {"do": "picture", "name": "preferences"}])
+        self.assertEqual(steps[6], [soak.click([121, 13]), soak.wait(4), {"do": "move", "at": [140, 42]},
+                                    soak.wait(4), soak.wait(5), {"do": "picture", "name": "create"}])
         self.assertEqual(steps[7], [soak.click([100, 193], "right"), soak.wait(4), soak.wait(5)])
         self.assertEqual(steps[8], [soak.click([1734, 257]), soak.wait(4), {"do": "text", "text": "Rock"},
                                     *soak.enter(), soak.wait(5)])
@@ -784,7 +810,7 @@ class ScenarioTests(unittest.TestCase):
         for action in actions:  # each opens one thing, which the run's normalise after it closes
             self.assertLessEqual(sum(step["do"] == "click" for step in action["steps"]), 1, action)
         pictures = [step["name"] for step in steps if step["do"] == "picture"]
-        self.assertTrue({"menu-file", "menu-edit-preferences", "hierarchy-row-menu", "assets-row-menu",
+        self.assertTrue({"menu-file", "menu-assets-create", "hierarchy-row-menu", "assets-row-menu",
                          "framed", "default-layout"} <= set(pictures))
 
     def test_a_wrong_scenario_is_refused_with_each_problem(self) -> None:
@@ -832,7 +858,7 @@ class ScenarioTests(unittest.TestCase):
         cases = {"named": ([{"click": "menu:File/Quit"}], "'menu:File/Quit' is an item the map avoids"),
                  "named context item": ([{"click": "assets:rows#2/Copy UUID"}], "is an item the map avoids"),
                  "named, Window's Export": ([{"click": "menu:Window/Export"}], "is an item the map avoids"),
-                 "A1 a title's edge, then a point": ([{"click": [316, 13]}, {"click": [300, 283]}], raw),
+                 "A1 a title's edge, then a point": ([{"click": [316, 13]}, {"click": [300, 305]}], raw),
                  "A2 Assets' edge, then Import": ([{"click": [148, 13]}, {"click": [140, 42]}], raw),
                  "C1 New project, text, Enter": ([{"click": "menu:File"}, {"text": "Soak"}, {"key": "enter"}],
                                                  "text goes only into a field of the map, which into names"),
@@ -841,10 +867,10 @@ class ScenarioTests(unittest.TestCase):
                  "Space": ([{"key": "space"}], focus),
                  "a chord ending in Space": ([{"chord": ["ctrl", "space"]}], focus),
                  "a chord ending in Enter": ([{"chord": ["shift", "enter"], "at": "keys"}], focus),
-                 "S1 a hovered submenu row": ([{"move": [100, 147]}], raw),
+                 "S1 a hovered submenu row": ([{"move": [140, 42]}], raw),
                  "S1b an offset from an item": (
-                     [{"move": {"target": "menu:Edit/Preferences > Themes...", "offset": [-160, 0]}}], raw),
-                 "a move to an item": ([{"move": "menu:Edit/Preferences > Themes..."}],
+                     [{"move": {"target": "menu:Assets/Create > Folder...", "offset": [-130, 0]}}], raw),
+                 "a move to an item": ([{"move": "menu:Assets/Create > Folder..."}],
                                        "a move names a target's point, not an item"),
                  "B1 a splitter by its point": ([{"drag": [[600, 819], [600, 300]]}], raw),
                  "a drag from a title": ([{"drag": ["menu:File", "toolbar:play"]}], "a drag starts at a point of a"),
@@ -871,10 +897,10 @@ class ScenarioTests(unittest.TestCase):
         # entry of a group finds the editor normalised (B1's Duplicate after the splitter's drag, B3's after Window's
         # Hierarchy, a row's point after the Themes panel and after a tab brought forward), and the run normalises
         # after the group's last.
-        entries = [{"click": "menu:Edit/Preferences > Themes..."}, {"click": "hierarchy:rows#3/Duplicate"},
+        entries = [{"click": "menu:Window/Themes"}, {"click": "hierarchy:rows#3/Duplicate"},
                    {"drag": ["dock:splitters#3", {"target": "dock:splitters#3", "offset": [0, -500]}]},
                    {"click": "hierarchy:rows#20/Duplicate"}, {"click": "menu:Window/Hierarchy"},
-                   {"click": "inspector:tabs#2"}, {"click": "inspector:fields"},
+                   {"click": "scene-view:tabs#2"}, {"click": "inspector:fields"},
                    {"drag": ["scene-view:gizmo", "inspector:fields"], "button": "right"}, {"open": "menu:File"},
                    {"key": "escape"}, {"move": "menu:File"}]
         alone = [built(entry)["steps"] for entry in entries]
@@ -1387,8 +1413,8 @@ class RunTests(SoakCase):
         # pointer at the rest point before every Escape, since a posted key reaches it before a move it has not yet
         # seen: the timeline holds the inputs and the requests in the order the driver gave them.
         scenario = pathlib.Path(self.folder.name) / "scenario.json"
-        scenario.write_text(json.dumps({"steps": [{"open": "menu:File"}, {"click": "menu:Edit/Preferences > Themes..."},
-                                                  {"click": "inspector:tabs#2"}],
+        scenario.write_text(json.dumps({"steps": [{"open": "menu:File"}, {"click": "menu:Window/Themes"},
+                                                  {"click": "scene-view:tabs#2"}],
                                         "tail": {"minutes": 1, "focus": ["scene-view", "toolbar", "menu"]}}),
                             encoding="utf-8")
         capture = FakeCapture()

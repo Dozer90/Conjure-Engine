@@ -48,15 +48,16 @@ each again from that and the current map, refuses a line that does not say how i
 it builds (the map changed since the run, or the line was edited) or whose format is not this driver's (its steps ran
 otherwise), and runs them, starting the editor again where its run did. So a scenario or a replay runs only actions the
 driver builds itself. After every action, a picker's, a scenario's or a replay's, and between the entries of a repeat
-group, the driver normalises: it closes what may be open (close_menus: the rest point, then Escape twice) and resets the
-layout (editor.layout.reset closes every panel the default layout does not show, such as the Themes panel Edit >
-Preferences floats, and brings each region's default tab to the front again; refused, it is an incident that ends the
-run). So no list says which steps open or move what, and each action starts with nothing open and every dock, open panel
-and front tab where the map measured them. What lies inside a panel is not reset: a tree's expanded rows, a list's
-scroll, a collapsed section and the selection stay as earlier actions left them, so a panel's points name whatever lies
-there by then. Avoided items stay avoided by name, and everything stays inside the editor. Before every Escape key of a
-step (a chord ends in none) the driver moves to REST_POINT and lets the editor draw a frame, since a hovered submenu row
-opens again at once and a posted key comes before a move the editor has not yet seen.
+group, the driver normalises: it closes what may be open (close_menus: the rest point, then Escape twice, which also
+closes Preferences and Project Settings, windows that belong to no layout) and resets the layout (editor.layout.reset
+closes every panel the default layout does not show, such as the Themes panel, which floats, and brings each region's
+default tab to the front again; refused, it is an incident that ends the run). So no list says which steps open or move
+what, and each action starts with nothing open and every dock, open panel and front tab where the map measured them.
+What lies inside a panel is not reset: a tree's expanded rows, a list's scroll, a collapsed section and the selection
+stay as earlier actions left them, so a panel's points name whatever lies there by then. Avoided items stay avoided by
+name, and everything stays inside the editor. Before every Escape key of a step (a chord ends in none) the driver moves
+to REST_POINT and lets the editor draw a frame, since a hovered submenu row opens again at once and a posted key comes
+before a move the editor has not yet seen.
 
 So, by construction, a scenario cannot: click a widget the map does not name and measure (a new widget gets a target,
 and the map check's pictures, first); work a widget from the keyboard (no key of FOCUS_KEYS but the Enter that ends a
