@@ -16,6 +16,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -285,13 +286,67 @@ TEST_SUITE("editor/object_shapes") {
         }
     }
 
-    TEST_CASE("object_shapes - a selected camera shows its whole view") {
-        shape_sink sink = {};
-        CHECK(emit_object_shape(view_shape(0.5f, 20.0f), 2.0f, true, sink));
-        CHECK(sink.lines().size() == 12);
-        CHECK(sink.fading() == 0);
+    TEST_CASE("object_shapes - a selected camera shows its whole view, which ends at one distance everywhere") {
         // One metre high at one metre away, twice as wide.
-        CHECK(near(sink.extent(overlay_mark::OBJECT), {-20.0f, -10.0f, -20.0f}, {20.0f, 10.0f, -0.5f}));
+        object_shape shape = view_shape(0.5f, 20.0f);
+        SUBCASE("at the origin") {}
+        SUBCASE("moved and turned") {
+            shape.position = math::vec3(3.0f, 4.0f, 5.0f);
+            shape.forward = math::vec3(0.0f, 1.0f, 0.0f);
+            shape.up = math::vec3(1.0f, 0.0f, 0.0f);
+        }
+        shape_sink sink = {};
+        CHECK(emit_object_shape(shape, 2.0f, true, sink));
+        CHECK(sink.fading() == 0);
+        const math::vec3 right = glm::cross(shape.forward, shape.up);
+        // Right, up, and ahead of the camera.
+        const auto seen = [&](const math::vec3 &point) {
+            const math::vec3 offset = point - shape.position;
+            return math::vec3(glm::dot(offset, right), glm::dot(offset, shape.up), glm::dot(offset, shape.forward));
+        };
+        usize ends = 0;
+        std::array<usize, 4> corners = {};
+        math::aabb box = {};
+        for (const recorded_line &line : sink.lines()) {
+            for (const math::vec3 &point : {seen(line.from), seen(line.to)}) {
+                CAPTURE(point.x);
+                CAPTURE(point.y);
+                CAPTURE(point.z);
+                box.expand(point);
+                CHECK(std::abs(point.x) <= point.z + TOLERANCE * 20.0f);
+                CHECK(std::abs(point.y) <= point.z * 0.5f + TOLERANCE * 20.0f);
+                if (near(point.z, 0.5f)) {
+                    continue;
+                }
+                ++ends;
+                CHECK(near(glm::length(point), 20.0f));
+                for (usize corner = 0; corner < corners.size(); ++corner) {
+                    const math::vec2 side(corner % 2 == 0 ? -1.0f : 1.0f, corner < 2 ? -0.5f : 0.5f);
+                    if (near(point, glm::normalize(math::vec3(side, 1.0f)) * 20.0f)) {
+                        ++corners[corner];
+                    }
+                }
+            }
+        }
+        CHECK(ends > 8);
+        // An edge and two arcs meet in every far corner.
+        for (const usize lines : corners) {
+            CHECK(lines == 3);
+        }
+        // The arcs over the middle reach the full distance straight ahead, and the sides bulge past the corners.
+        const f32 wide = 20.0f * std::sin(std::atan(1.0f));
+        const f32 high = 20.0f * std::sin(std::atan(0.5f));
+        CHECK(near(box, {-wide, -high, 0.5f}, {wide, high, 20.0f}));
+    }
+
+    TEST_CASE("object_shapes - a very wide camera with a short reach never ends before its near plane") {
+        // The near plane's corners are 2.7 m away, further than the camera's Far of 1 m.
+        object_shape shape = view_shape(0.9f, 1.0f);
+        shape.height = 4.0f;
+        shape_sink sink = {};
+        CHECK(emit_object_shape(shape, 1.0f, true, sink));
+        CHECK(near(sink.extent(overlay_mark::OBJECT).max.z, -0.9f));
+        CHECK(near(sink.extent(overlay_mark::OBJECT).min.z, -2.7f));
     }
 
     TEST_CASE("object_shapes - another camera shows its near plane and edges that fade between 1 m and 1.5 m") {
@@ -324,6 +379,7 @@ TEST_SUITE("editor/object_shapes") {
         shape.height = 6.0f;
         shape_sink sink = {};
         CHECK(emit_object_shape(shape, 1.5f, true, sink));
+        CHECK(sink.lines().size() == 12);
         CHECK(near(sink.extent(overlay_mark::OBJECT), {-4.5f, -3.0f, -8.0f}, {4.5f, 3.0f, 0.0f}));
         shape_sink none = {};
         CHECK(emit_object_shape(shape, 0.0f, true, none));

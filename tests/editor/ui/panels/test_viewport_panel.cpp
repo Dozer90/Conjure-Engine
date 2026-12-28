@@ -2065,7 +2065,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(panel.object_shapes_drawn() < LIGHTS);
     }
 
-    TEST_CASE("viewport_panel - a selected camera's view reaches its far plane past the Scene view's own") {
+    TEST_CASE("viewport_panel - a selected camera's view reaches its Far past the Scene view's own") {
         editor_test::headless_editor editor = {};
         const std::string eye = editor.create_entity("Camera");
         (void) editor.ok("component.add", core::json::object({{"entity", eye}, {"type", "camera"}}));
@@ -2087,11 +2087,11 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         draw_pinned(editor, panel, scope);
-        // The far plane's upper edge on the screen: 500 m ahead, half the camera's height at that distance up.
+        // The middle of the far end's upper edge on the screen: 500 m away along the top of the camera's view.
         const kit::rect picture = picture_of(panel);
         const math::mat4 clip = context.camera().projection_matrix(picture.width() / picture.height()) *
           context.camera().view_matrix();
-        const math::vec4 edge = clip * math::vec4(0.0f, 500.0f * std::tan(0.25f), -500.0f, 1.0f);
+        const math::vec4 edge = clip * math::vec4(0.0f, 500.0f * std::sin(0.25f), -500.0f * std::cos(0.25f), 1.0f);
         const f32 y = picture.min.y + (0.5f - 0.5f * edge.y / edge.w) * picture.height();
         REQUIRE(y > picture.min.y + 3.0f);
         REQUIRE(y < picture.centre().y - 30.0f);
