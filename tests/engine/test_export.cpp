@@ -10069,18 +10069,41 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(begun);
         begun.value()->advance(export_wait::POLL);
         REQUIRE(begun.value()->current_step() == export_pipeline::STEP_NAMES[0]);
-        // A folder with a file in it has the name now, which no removal of a file takes away.
         const std::filesystem::path last = fixture.last("alpha");
+        REQUIRE(std::filesystem::exists(last));
+        const auto finish = [&begun] {
+            while (!begun.value()->finished()) {
+                begun.value()->advance(export_wait::BLOCK);
+            }
+        };
+#if CONJURE_PLATFORM_WINDOWS
+        // A stream of Microsoft's standard library shares its file for reading and writing, never for deletion.
+        std::ifstream held(last, std::ios::binary);
+        REQUIRE(held.is_open());
+        finish();
+        held.close();
+#else
+        // POSIX removes a name from a folder only with write permission on the folder, which root does not need.
+        const std::filesystem::path folder = last.parent_path();
+        const std::filesystem::perm_options replace = std::filesystem::perm_options::replace;
+        const std::filesystem::perms readOnly = std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec;
         std::error_code error = {};
-        REQUIRE(std::filesystem::remove(last, error));
-        write_file(last / "held", "x");
-
-        while (!begun.value()->finished()) {
-            begun.value()->advance(export_wait::BLOCK);
+        std::filesystem::permissions(folder, readOnly, replace, error);
+        REQUIRE_FALSE(error);
+        finish();
+        // Restored before anything can stop the case, so the temp directory can be removed again.
+        std::filesystem::permissions(folder, std::filesystem::perms::owner_all, replace, error);
+        REQUIRE_FALSE(error);
+        if (!std::filesystem::exists(last)) {
+            MESSAGE("this process removes files from a folder without write permission (root): the failure of a "
+                    "removal is not exercised");
+            return;
         }
+#endif
 
         const core::result<export_report> ended = begun.value()->take_result();
         CONJURE_REQUIRE_OK(ended);
+        CHECK(file_text(last) == "last build");
         CHECK(file_text(fixture.binary("alpha")) == "new build");
         const std::string name = utf8(last.filename());
         CHECK(std::ranges::count_if(ended.value().warnings, [&name](const std::string &warning) {
@@ -10275,12 +10298,14 @@ TEST_SUITE("engine/export") {
         const addon_fixture fixture({"alpha"});
         fixture.set_up("alpha", UNNAMED_CACHE);
         std::string_view last = "last build";
+        std::string refusal = "'alpha'";
         SUBCASE("cmake ends well and the last build is back") {}
         SUBCASE("cmake ends well and there was no last build") {
             last = "";
         }
         SUBCASE("cmake fails after half a file and the last build is back") {
             fixture.script(fixture.build_line("alpha", "half a file") + "exit 3\n");
+            refusal = "exited with 3";
         }
         if (!last.empty()) {
             fixture.place("alpha", last);
@@ -10288,7 +10313,7 @@ TEST_SUITE("engine/export") {
 
         const core::result<export_report> ran = fixture.run(fixture.settings());
 
-        fixture.check_step_1_failed(ran, {"'alpha'"});
+        fixture.check_step_1_failed(ran, {refusal});
         CHECK(fixture.calls() == fixture.build_call("alpha"));
         CHECK(std::filesystem::exists(fixture.binary("alpha")) != last.empty());
         CHECK(file_text(fixture.binary("alpha")) == last);

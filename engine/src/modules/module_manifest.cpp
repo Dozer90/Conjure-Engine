@@ -37,6 +37,15 @@ namespace {
     /*=======================================================================*/
     // Error helpers: every message carries the source and the JSON pointer of the member.
 
+    /// <summary>
+    /// The path of a manifest in a message, as UTF-8. generic_string() throws on Windows for a letter that the code
+    /// page of the process does not have.
+    /// </summary>
+    [[nodiscard]] std::string source_name(const std::filesystem::path &path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string(text.begin(), text.end());
+    }
+
     error invalid(std::string_view source, std::string_view pointer, std::string_view reason) {
         return core::make_error(module_error::MANIFEST_INVALID, "{}: {}: {}", source, pointer, reason);
     }
@@ -382,15 +391,15 @@ result<module_manifest> conjure::modules::load_module_manifest(const std::filesy
         return core::make_error(
           module_error::MANIFEST_NOT_FOUND,
           "manifest '{}' does not exist",
-          path.generic_string()
+          source_name(path)
         );
     }
 
     result<json::document> parsed = json::document::parse_file(path);
     if (!parsed.has_value()) {
-        return invalid(path.generic_string(), "", parsed.get_error().message());
+        return invalid(source_name(path), "", parsed.get_error().message());
     }
-    return parse_manifest_root(parsed->root(), path.generic_string());
+    return parse_manifest_root(parsed->root(), source_name(path));
 }
 
 
