@@ -1074,7 +1074,7 @@ TEST_SUITE("editor/kit/golden") {
         }
     }
 
-    TEST_CASE("kit_golden - everyday Latin in the ten type roles in Midnight at 100 and 150 % matches [kit_visual]") {
+    TEST_CASE("kit_golden - everyday Latin in every type role in Midnight at 100 and 150 % matches [kit_visual]") {
         // The characters the kit adds when a text first uses them (04b 3.16.2). One theme: the glyphs do not depend on
         // its colours. The render also leaves itself as review.png in the test output.
         const std::filesystem::path fonts = editor_test::bundled_font_folder();
@@ -1094,25 +1094,33 @@ TEST_SUITE("editor/kit/golden") {
                 const theme_colour &colour = kit.tokens().colour(token);
                 return IM_COL32(colour.r, colour.g, colour.b, colour.a);
             };
-            scope.begin_frame();
-            ImDrawList *list = ImGui::GetForegroundDrawList();
-            const f32 margin = LATIN_PAGE_MARGIN * scale;
-            const f32 line = LATIN_LINE_HEIGHT * scale;
-            math::vec2 pen(margin, margin);
-            for (usize index = 0; index < kit::TYPE_ROLE_COUNT; ++index) {
-                const kit::type_role role = static_cast<kit::type_role>(index);
-                const std::string_view name = kit::to_string(role);
-                type.draw(list, kit::type_role::CAPTION, pen, packed(kit::colour_token::MUTED), name);
-                for (const std::string_view text : LATIN_LINES) {
-                    const math::vec2 at(pen.x + 100.0f * scale, pen.y);
-                    CHECK(at.x + type.measure(role, text).x <= LATIN_PAGE_WIDTH * scale);
-                    type.draw(list, role, at, packed(kit::colour_token::STRONG), text);
-                    pen.y += line;
+            const auto draw_page = [&]() {
+                scope.begin_frame();
+                ImDrawList *list = ImGui::GetForegroundDrawList();
+                const f32 margin = LATIN_PAGE_MARGIN * scale;
+                const f32 line = LATIN_LINE_HEIGHT * scale;
+                math::vec2 pen(margin, margin);
+                for (usize index = 0; index < kit::TYPE_ROLE_COUNT; ++index) {
+                    const kit::type_role role = static_cast<kit::type_role>(index);
+                    const std::string_view name = kit::to_string(role);
+                    type.draw(list, kit::type_role::CAPTION, pen, packed(kit::colour_token::MUTED), name);
+                    for (const std::string_view text : LATIN_LINES) {
+                        const math::vec2 at(pen.x + 100.0f * scale, pen.y);
+                        CHECK(at.x + type.measure(role, text).x <= LATIN_PAGE_WIDTH * scale);
+                        type.draw(list, role, at, packed(kit::colour_token::STRONG), text);
+                        pen.y += line;
+                    }
+                    pen.y += margin * 0.5f;
                 }
-                pen.y += margin * 0.5f;
+                CHECK(pen.y <= LATIN_PAGE_HEIGHT * scale);
+                scope.end_frame();
+            };
+            // The page brings more new characters than a frame is sure to have room for (text::MIN_FREE_GLYPHS): as in
+            // the editor, the font texture grows between two frames and the next one draws what found no room.
+            draw_page();
+            while (kit.type().make_room()) {
+                draw_page();
             }
-            CHECK(pen.y <= LATIN_PAGE_HEIGHT * scale);
-            scope.end_frame();
             const theme_colour &backdrop = kit.tokens().colour(kit::colour_token::PANEL);
             const kit_test::frame_capture capture = kit_test::capture_frame(backdrop);
             CHECK(capture.stats.unknownTextures == 0);
