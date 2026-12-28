@@ -533,28 +533,33 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// Whether the search finds a Defaults group by its title or its name in the file: all its rows show then.
+        /// How the search finds a Defaults group, by its title or its name in the file: all its rows show then.
         /// </summary>
-        [[nodiscard]] bool finds_default_group(const settings_window &window, renderer::render_settings_group group) {
-            return window.finds({GROUP_TITLES[static_cast<usize>(group)], defaults_group_name(group)});
+        [[nodiscard]] settings_match match_default_group(
+          const settings_window &window,
+          renderer::render_settings_group group
+        ) {
+            return window.match_section({GROUP_TITLES[static_cast<usize>(group)], defaults_group_name(group)});
         }
 
         /// <summary>
-        /// Whether the search finds a Defaults row by its label, its field's name in words ("MSAA sample count"), its
-        /// help, or its name in the file ("rendering.defaults.ssao.radius").
+        /// How the search finds a Defaults row, by its label, its field's name in words ("MSAA sample count"), its name
+        /// in the file ("rendering.defaults.ssao.radius"), or its help.
         /// </summary>
-        [[nodiscard]] bool finds_default_field(
+        [[nodiscard]] settings_match match_default_field(
           const settings_window &window,
           renderer::render_settings_group group,
           const core::reflect::type_info &type,
           const core::reflect::field_info &field
         ) {
-            return window.finds({
-              default_label_of(group, field.name),
-              display::field_title(field.name),
-              help::field_text(type, field),
-              file_key(defaults_group_name(group), file_key_of(group, field.name)),
-            });
+            return window.match_row(
+              {
+                default_label_of(group, field.name),
+                display::field_title(field.name),
+                file_key(defaults_group_name(group), file_key_of(group, field.name)),
+              },
+              help::field_text(type, field)
+            );
         }
 
         /// <summary>
@@ -871,7 +876,7 @@ namespace conjure::editor::ui {
         }
         const core::json::document file = project->to_json();
         const settings_page *page = mWindow->begin(shell, PAGES, [&](const settings_page &candidate) {
-            return page_matches(context, candidate.key, file);
+            return match_page(context, candidate.key, file);
         });
         mEditSeen = false;
         if (page != nullptr) {
@@ -890,12 +895,14 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Private methods
 
-    bool project_settings_panel::finds(std::string_view section, std::string_view key) const {
-        return mWindow->finds({label_of(section, key), help::setting_text(section, key), file_key(section, key)});
+    settings_match project_settings_panel::match_member(std::string_view section, std::string_view key) const {
+        return mWindow->match_row(
+          {label_of(section, key), file_key(section, key)}, help::setting_text(section, key)
+        );
     }
 
     bool project_settings_panel::shows(std::string_view section, std::string_view key) const {
-        return !mWindow->narrowed() || finds(section, key);
+        return !mWindow->narrowed() || match_member(section, key) != settings_match::NONE;
     }
 
     std::string project_settings_panel::group_key(std::string_view key) const {
@@ -903,67 +910,78 @@ namespace conjure::editor::ui {
         return mWindow->narrowed() ? std::format("found/{}", key) : std::string(key);
     }
 
-    bool project_settings_panel::finds_render_default(
+    settings_match project_settings_panel::match_render_default(
       const editor_context &context,
       usize group,
       const core::json::value &stored
     ) const {
+        settings_match best = settings_match::NONE;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         const auto settingsGroup = static_cast<renderer::render_settings_group>(group);
-        if (finds_default_group(*mWindow, settingsGroup)) {
-            return true;
-        }
+        best = match_default_group(*mWindow, settingsGroup);
         const renderer::render_settings &live = context.engine_context().renderDefaults->get();
         const core::json::value storedGroup = stored[renderer::to_string(settingsGroup)];
         const group_view view = group_of(live, settingsGroup);
-        return view.type != nullptr && std::any_of(
-          view.type->fields.begin(), view.type->fields.end(), [&](const core::reflect::field_info &field) {
-              return finds_default_field(*mWindow, settingsGroup, *view.type, field) &&
-                has_default_row(live, storedGroup, settingsGroup, field);
-          }
-        );
+        if (view.type == nullptr) {
+            return best;
+        }
+        for (const core::reflect::field_info &field : view.type->fields) {
+            if (has_default_row(live, storedGroup, settingsGroup, field)) {
+                best = std::max(best, match_default_field(*mWindow, settingsGroup, *view.type, field));
+            }
+        }
 #else
         (void) context;
         (void) group;
         (void) stored;
-        return false;
 #endif
+        return best;
     }
 
-    bool project_settings_panel::finds_text_limits() const {
-        return mWindow->finds({TEXT_LIMITS_TITLE}) || finds("ui", "text");
+    settings_match project_settings_panel::match_text_limits() const {
+        return std::max(mWindow->match_section({TEXT_LIMITS_TITLE}), match_member("ui", "text"));
     }
 
-    bool project_settings_panel::page_matches(
+    settings_match project_settings_panel::match_page(
       const editor_context &context,
       std::string_view page,
       const core::json::document &file
     ) const {
+        settings_match best = settings_match::NONE;
+        const auto add = [&best](settings_match match) {
+            best = std::max(best, match);
+        };
         if (page == PROJECT_SECTION_KEY) {
-            const auto found = [this](std::string_view key) {
-                return finds({}, key);
-            };
-            return finds({}, FOLDER_KEY) || finds({}, ICON_KEY) ||
-              std::any_of(PROJECT_MEMBERS.begin(), PROJECT_MEMBERS.end(), found) ||
-              std::any_of(ABOUT_MEMBERS.begin(), ABOUT_MEMBERS.end(), found);
+            add(match_member({}, FOLDER_KEY));
+            add(match_member({}, ICON_KEY));
+            for (const std::string_view key : PROJECT_MEMBERS) {
+                add(match_member({}, key));
+            }
+            for (const std::string_view key : ABOUT_MEMBERS) {
+                add(match_member({}, key));
+            }
+            return best;
         }
         const engine::project_description &description = context.project()->description();
         if (page == LAYERS_PAGE) {
-            const auto named = [this](const std::string &name) {
-                return mWindow->finds({name});
-            };
-            if (mWindow->finds({"Object Layers", "Collision Layers", "Collides With"}) || finds({}, "layers") ||
-                finds(EXTENSIONS_SECTION, PHYSICS_LAYERS_KEY) ||
-                std::any_of(description.layers.begin(), description.layers.end(), named)) {
-                return true;
+            add(mWindow->match_section({"Object Layers", "Collision Layers"}));
+            add(mWindow->match_row({"Collides With"}, {}));
+            add(match_member({}, "layers"));
+            add(match_member(EXTENSIONS_SECTION, PHYSICS_LAYERS_KEY));
+            for (const std::string &name : description.layers) {
+                add(mWindow->match_row({name}, {}));
             }
             const core::result<project_lists> lists = project_lists::read(description);
-            return lists.has_value() &&
-              std::any_of(lists.value().collisions.begin(), lists.value().collisions.end(), named);
+            if (lists.has_value()) {
+                for (const std::string &name : lists.value().collisions) {
+                    add(mWindow->match_row({name}, {}));
+                }
+            }
+            return best;
         }
-        if (page == "window" && finds(page, "title")) {
+        if (page == "window") {
             // Its row is there without the key in the file, showing the project's name.
-            return true;
+            add(match_member(page, "title"));
         }
         const core::json::value members = file.root()[page];
         const bool renderDefaults = draws_render_defaults(context, page);
@@ -971,42 +989,34 @@ namespace conjure::editor::ui {
             if (!has_own_row(page, key, item, renderDefaults)) {
                 continue;
             }
-            if (finds(page, key)) {
-                return true;
-            }
+            add(match_member(page, key));
             if (page == "ui" && key == "text") {
-                if (finds_text_limits()) {
-                    return true;
-                }
+                add(match_text_limits());
                 for (const auto [limit, value] : item.members()) {
                     (void) value;
-                    if (finds(TEXT_SECTION, limit)) {
-                        return true;
-                    }
+                    add(match_member(TEXT_SECTION, limit));
                 }
             }
         }
         if (page == "audio") {
-            return finds_sound_groups(context);
+            add(match_sound_groups(context));
         }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (renderDefaults) {
             for (usize group = 0; group < renderer::SETTINGS_GROUP_COUNT; ++group) {
-                if (finds_render_default(context, group, members[DEFAULTS_KEY])) {
-                    return true;
-                }
+                add(match_render_default(context, group, members[DEFAULTS_KEY]));
             }
         }
 #endif
-        return false;
+        return best;
     }
 
-    bool project_settings_panel::finds_sound_groups(const editor_context &context) const {
-        const auto &groups = context.project()->description().audio.groups;
-        return mWindow->finds({"Sound Groups"}) || finds("audio", "groups") ||
-          std::any_of(groups.begin(), groups.end(), [this](const auto &group) {
-              return mWindow->finds({group.name});
-          });
+    settings_match project_settings_panel::match_sound_groups(const editor_context &context) const {
+        settings_match best = std::max(mWindow->match_section({"Sound Groups"}), match_member("audio", "groups"));
+        for (const auto &group : context.project()->description().audio.groups) {
+            best = std::max(best, mWindow->match_row({group.name}, {}));
+        }
+        return best;
     }
 
     void project_settings_panel::draw_page(
@@ -1025,7 +1035,7 @@ namespace conjure::editor::ui {
             return;
         }
         draw_section(context, grid, page, title, file.root()[page]);
-        if (page == "audio" && (!mWindow->narrowed() || finds_sound_groups(context))) {
+        if (page == "audio" && (!mWindow->narrowed() || match_sound_groups(context) != settings_match::NONE)) {
             mLists->draw_sound_groups(grid);
         }
         if (page == EXTENSIONS_SECTION && file.root().contains(RUNTIME_SECTION) && !mWindow->narrowed()) {
@@ -1239,7 +1249,7 @@ namespace conjure::editor::ui {
       kit::property_section &section,
       const core::json::value &stored
     ) {
-        const bool both = finds_text_limits();
+        const bool both = match_text_limits() != settings_match::NONE;
         bool titled = false;
         for (const auto [key, item] : stored.members()) {
             if (!both && !shows(TEXT_SECTION, key)) {
@@ -1641,7 +1651,7 @@ namespace conjure::editor::ui {
         for (usize index = 0; index < renderer::SETTINGS_GROUP_COUNT; ++index) {
             const renderer::render_settings_group group = static_cast<renderer::render_settings_group>(index);
             const std::string_view groupKey = renderer::to_string(group);
-            if (mWindow->narrowed() && !finds_render_default(context, index, stored)) {
+            if (mWindow->narrowed() && match_render_default(context, index, stored) == settings_match::NONE) {
                 continue;
             }
             const kit::property_group_props bodyProps = {
@@ -1650,7 +1660,8 @@ namespace conjure::editor::ui {
               .defaultOpen = mWindow->narrowed() || group == renderer::render_settings_group::ANTI_ALIASING,
             };
             const kit::property_group body(section, group_key(groupKey), bodyProps);
-            const bool wholeGroup = !mWindow->narrowed() || finds_default_group(*mWindow, group);
+            const bool wholeGroup =
+              !mWindow->narrowed() || match_default_group(*mWindow, group) != settings_match::NONE;
             draw_copy_name_menu(body.menu_requested(), COPY_SETTING_NAME_ITEM, file_key(defaultsName, groupKey));
             draw_defaults_notes(section, defaults_pointer(groupKey), false);
             const group_view view = group_of(live, group);
@@ -1662,8 +1673,9 @@ namespace conjure::editor::ui {
             const core::json::document defaultValues = reflected_group(engineDefaults, group);
             const core::json::value storedGroup = stored[groupKey];
             for (const core::reflect::field_info &field : view.type->fields) {
-                if (!has_default_row(live, storedGroup, group, field) ||
-                    (!wholeGroup && !finds_default_field(*mWindow, group, *view.type, field))) {
+                const bool shown =
+                  wholeGroup || match_default_field(*mWindow, group, *view.type, field) != settings_match::NONE;
+                if (!shown || !has_default_row(live, storedGroup, group, field)) {
                     continue;
                 }
                 default_row row = {};

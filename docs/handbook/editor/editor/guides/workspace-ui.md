@@ -514,7 +514,9 @@ Window > Project Settings opens it (`project_settings_panel`, registry name `pro
 pages lie at its left (`settings_window`, which Preferences shares). Project is the project itself: its name, version,
 startup scene, and icon, then its folder, the version it was made with, and its two roots. Window, Time, Layers, and
 Extensions follow, and the Modules group has a page for each module's settings object. A search keeps the pages that
-hold a match and, on the page shown, the rows that do.
+hold a match and, on the page shown, the rows that do. It opens the page with the strongest match: one whose title or
+section has that name, then one with such a row, and last one where only a row's help says it. A page chosen in the
+list stays until something else is searched for.
 
 - The icon is an asset path like any other in the project file. `asset.move` and its Undo take it along, `asset.delete`
   lists the project file among the references, and the Assets panel's question calls that user "Project Settings". An

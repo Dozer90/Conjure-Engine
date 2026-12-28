@@ -125,10 +125,14 @@ namespace conjure::editor::ui {
             mNeededSizeMib.reset();
         }
         const settings_page *page = mWindow->begin(shell, PREFERENCE_PAGES, [this](const settings_page &candidate) {
-            return std::any_of(PREFERENCES.begin(), PREFERENCES.end(), [&](const preference &entry) {
-                return entry.page == candidate.key &&
-                  mWindow->finds({entry.label, help::preference_text(entry.key), entry.key});
-            });
+            settings_match best = settings_match::NONE;
+            for (const preference &entry : PREFERENCES) {
+                if (entry.page != candidate.key) {
+                    continue;
+                }
+                best = std::max(best, mWindow->match_row({entry.label, entry.key}, help::preference_text(entry.key)));
+            }
+            return best;
         });
         if (page == nullptr) {
             return;

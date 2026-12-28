@@ -941,17 +941,22 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         search("text memory");
         CHECK(has_row("/ui/text/dynamic_pool_pages"));
         CHECK_FALSE(has_row("/ui/registry"));
-        // A page's title shows all of its rows. The search shows the first page it finds, which is Time by its help.
+        // A page's title opens it, with all of its rows. Time is found by a help, Layers by a name in the file.
         search("physics");
-        const std::span<const kit::record_item> items = record().items();
-        const auto physics = std::ranges::find_if(items, [](const kit::record_item &item) {
-            return item.kind == kit::widget_kind::NAV_ROW && record().key_of(item) == "physics";
-        });
-        REQUIRE(physics != items.end());
-        ImGui::ActivateItemByID(physics->id);
-        frames(editor, panel, scope, 2);
+        CHECK(has_page("time"));
+        CHECK(has_page(project_settings_panel::LAYERS_PAGE));
         CHECK(has_row("/physics/max_bodies"));
         CHECK(has_row("/physics/gravity"));
+        // Chosen in the list, Time stays, with the rows that say it.
+        const std::span<const kit::record_item> items = record().items();
+        const auto time = std::ranges::find_if(items, [](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::NAV_ROW && record().key_of(item) == "time";
+        });
+        REQUIRE(time != items.end());
+        ImGui::ActivateItemByID(time->id);
+        frames(editor, panel, scope, 3);
+        CHECK(has_row("/time/fixed_hz"));
+        CHECK_FALSE(has_row("/physics/gravity"));
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         // A row of a group that starts closed.
         search("bloom intensity");

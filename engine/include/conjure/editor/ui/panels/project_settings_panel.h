@@ -59,6 +59,7 @@ namespace conjure::editor::ui {
     class project_icon;
     class project_list_sections;
     class settings_window;
+    enum class settings_match : u8;
 
     class CONJURE_API project_settings_panel final : public editor_panel {
         public:
@@ -230,28 +231,29 @@ namespace conjure::editor::ui {
 
         private:
             /// <summary>
-            /// Whether the search finds a member by its label, its help, or its name in the file; and whether its row
-            /// is drawn, which it is on every page the search does not narrow.
+            /// How the search finds a member, by its label, its name in the file, or its help; and whether its row is
+            /// drawn, which it is on every page the search does not narrow.
             /// </summary>
-            [[nodiscard]] bool finds(std::string_view section, std::string_view key) const;
+            [[nodiscard]] settings_match match_member(std::string_view section, std::string_view key) const;
             [[nodiscard]] bool shows(std::string_view section, std::string_view key) const;
 
             /// <summary>
-            /// Whether the search finds a row the rendering group 'group' has now, 'stored' being the file's defaults;
-            /// one of the text limits' heading, name, and help, which shows both; and the sound groups or one of them.
+            /// How the search finds the rendering group 'group' or a row it has now, 'stored' being the file's
+            /// defaults; the text limits by their heading, name, or help, which shows both; and the sound groups or
+            /// one of them.
             /// </summary>
-            [[nodiscard]] bool finds_render_default(
+            [[nodiscard]] settings_match match_render_default(
               const editor_context &context,
               usize group,
               const core::json::value &stored
             ) const;
-            [[nodiscard]] bool finds_text_limits() const;
-            [[nodiscard]] bool finds_sound_groups(const editor_context &context) const;
+            [[nodiscard]] settings_match match_text_limits() const;
+            [[nodiscard]] settings_match match_sound_groups(const editor_context &context) const;
 
             /// <summary>
-            /// Whether a page has something to draw that the search finds; the list leaves out every other page.
+            /// The strongest match among what a page has to draw; the list leaves out a page without one.
             /// </summary>
-            [[nodiscard]] bool page_matches(
+            [[nodiscard]] settings_match match_page(
               const editor_context &context,
               std::string_view page,
               const core::json::document &file

@@ -28,6 +28,16 @@ namespace conjure::editor::ui {
         std::string_view group = {};
     };
 
+    /// <summary>
+    /// What a search found something by, the weakest first. A page counts by the strongest match on it.
+    /// </summary>
+    enum class settings_match : u8 {
+        NONE = 0,
+        HELP,       // only what a row's help says
+        NAME,       // a row's label, its name in the file, or an entry of a list
+        TITLE       // the name of the page, or of a section on it
+    };
+
     class settings_window {
         public:
             /// <summary>
@@ -42,20 +52,22 @@ namespace conjure::editor::ui {
             std::string mSelected = "";     // the chosen page's key; "": the first page
             std::string mShown = "";        // the key of the page the last frame drew; "": none
             std::string mQuery = "";
+            std::string mSelectedQuery = "";    // what was searched for when the page was chosen
             bool mWholePage = true;         // the page shown was found by its title: every row of it shows
 
         public:
             /// <summary>
             /// Draws the column and opens the content for the page to draw, which is returned: the chosen one or, when
-            /// a search leaves it no match, the first page that has one. Another page than in the last frame starts at
-            /// its top. nullptr when nothing is to be drawn: the window's contents are clipped away, or no page
-            /// matches, which the content then says. 'rowsMatch' tells whether a page has a row the search finds
-            /// (finds()); it is asked only while there is a search.
+            /// a search finds others by more (settings_match), the first of those. A page chosen in the list of what
+            /// this search found stays. Another page than in the last frame starts at its top. nullptr when nothing is
+            /// to be drawn: the window's contents are clipped away, or no page matches, which the content then says.
+            /// 'bestMatch' gives the strongest match among a page's rows and sections; it is not asked about a page
+            /// whose title matches, as every title does without a search.
             /// </summary>
             [[nodiscard]] const settings_page *begin(
               kit::panel_shell &shell,
               std::span<const settings_page> pages,
-              const std::function<bool(const settings_page &page)> &rowsMatch
+              const std::function<settings_match(const settings_page &page)> &bestMatch
             );
 
             /// <summary>
@@ -68,6 +80,15 @@ namespace conjure::editor::ui {
             /// Whether the search finds one of the texts, in any letter case. Every text matches an empty search.
             /// </summary>
             [[nodiscard]] bool finds(std::initializer_list<std::string_view> texts) const;
+
+            /// <summary>
+            /// How the search finds a row, by one of its names or by its help, and a section by one of its names.
+            /// </summary>
+            [[nodiscard]] settings_match match_row(
+              std::initializer_list<std::string_view> names,
+              std::string_view help
+            ) const;
+            [[nodiscard]] settings_match match_section(std::initializer_list<std::string_view> names) const;
 
             /// <summary>
             /// Whether the page shown was only found by some of its rows: the others are left out.

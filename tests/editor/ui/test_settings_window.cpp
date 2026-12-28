@@ -14,7 +14,9 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <array>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,7 +35,7 @@ namespace {
     }};
 
     /// <summary>
-    /// A settings window over three pages, one of which has a row called "Gravity".
+    /// A settings window over three pages, one of which has a row called "Gravity" unless 'matches' says otherwise.
     /// </summary>
     struct window_view {
         // Without fonts a text has no height of its own, and a page of labels would never be too long for its window.
@@ -44,6 +46,9 @@ namespace {
         std::string shown = "";
         bool gravity = false;
         int rows = 0;       // lines of text on every page
+        std::function<settings_match(const settings_page &page)> matches = [this](const settings_page &page) {
+            return page.key == "third" ? window.match_row({"Gravity"}, {}) : settings_match::NONE;
+        };
 
         window_view() {
             frame.kit().set_metrics(&metrics);
@@ -57,9 +62,7 @@ namespace {
                     if (!shell.begin()) {
                         return;
                     }
-                    const settings_page *page = window.begin(shell, PAGES, [this](const settings_page &candidate) {
-                        return candidate.key == "third" && window.finds({"Gravity"});
-                    });
+                    const settings_page *page = window.begin(shell, PAGES, matches);
                     shown = page != nullptr ? std::string(page->key) : std::string();
                     gravity = page != nullptr && window.shows({"Gravity"});
                     for (int row = 0; page != nullptr && row < rows; ++row) {
@@ -78,6 +81,18 @@ namespace {
                 }
             }
             return keys;
+        }
+
+        void click(std::string_view page) {
+            const kit::record_item *row = kit::current()->record().find(page);
+            REQUIRE(row != nullptr);
+            const math::vec2 at = row->bounds.centre();
+            frame.set_mouse(at, false);
+            draw();
+            frame.set_mouse(at, true);
+            draw(1);
+            frame.set_mouse(at, false);
+            draw();
         }
 
         /// <summary>
@@ -115,15 +130,7 @@ TEST_SUITE("editor/ui/settings_window") {
         CHECK(view.shown == "first");
         CHECK(view.gravity);
         CHECK(view.pages() == std::vector<std::string>{"first", "second", "third"});
-        const kit::record_item *row = kit::current()->record().find("second");
-        REQUIRE(row != nullptr);
-        const math::vec2 at = row->bounds.centre();
-        view.frame.set_mouse(at, false);
-        view.draw();
-        view.frame.set_mouse(at, true);
-        view.draw(1);
-        view.frame.set_mouse(at, false);
-        view.draw();
+        view.click("second");
         CHECK(view.shown == "second");
         CHECK(view.window.selected() == "second");
     }
@@ -185,5 +192,41 @@ TEST_SUITE("editor/ui/settings_window") {
         view.draw();
         CHECK(view.shown == "second");
         CHECK(view.pages().size() == PAGES.size());
+    }
+
+    TEST_CASE("settings_window - a search opens the page with that name, then one with such a row, and last a help") {
+        using keys = std::vector<std::string>;
+        window_view view = {};
+        view.matches = [&view](const settings_page &page) {
+            if (page.key == "first") {
+                return view.window.match_row({"Speed"}, "How fast the physics go. The mixer keeps this rate.");
+            }
+            if (page.key == "second") {
+                return std::max(view.window.match_section({"Mixer"}), view.window.match_row({"Physics rate"}, {}));
+            }
+            return settings_match::NONE;
+        };
+        // The page chosen before has only a help that says it.
+        view.window.select("first");
+        view.draw();
+        const auto search = [&view](std::string_view text) {
+            view.window.set_query(text);
+            view.draw();
+            return view.shown;
+        };
+        // The list keeps its order.
+        CHECK(search("physics") == "third");
+        CHECK(view.pages() == keys{"first", "second", "third"});
+        CHECK(search("rate") == "second");
+        CHECK(view.pages() == keys{"first", "second"});
+        CHECK(search("mixer") == "second");
+        CHECK(search("how fast") == "first");
+        // A page chosen in the list of what was found stays, until something else is searched for.
+        CHECK(search("physics") == "third");
+        view.click("first");
+        CHECK(view.shown == "first");
+        CHECK(search("physics") == "first");
+        CHECK(search("physics r") == "second");
+        CHECK(search({}) == "first");
     }
 }

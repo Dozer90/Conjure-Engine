@@ -18,12 +18,20 @@ namespace conjure::editor::ui {
         constexpr f32 GROUP_INDENT = 10.0f;
         constexpr f32 GROUP_ABOVE = 12.0f;
         constexpr f32 GROUP_BELOW = 4.0f;
+
+        /// <summary>
+        /// A page the search found, and by what.
+        /// </summary>
+        struct found_page {
+            const settings_page *page = nullptr;
+            settings_match match = settings_match::NONE;
+        };
     }
 
     const settings_page *settings_window::begin(
       kit::panel_shell &shell,
       std::span<const settings_page> pages,
-      const std::function<bool(const settings_page &page)> &rowsMatch
+      const std::function<settings_match(const settings_page &page)> &bestMatch
     ) {
         const kit::token_set &tokens = kit::require_kit().tokens();
         const auto px = [&tokens](f32 value) {
@@ -48,22 +56,32 @@ namespace conjure::editor::ui {
             y = field.max.y + margin;
         }
 
-        const settings_page *shown = nullptr;
-        std::vector<const settings_page *> found = {};
+        std::vector<found_page> found = {};
+        settings_match best = settings_match::NONE;
         for (const settings_page &page : pages) {
-            if (!finds({page.title}) && !rowsMatch(page)) {
-                continue;
+            const settings_match match = finds({page.title}) ? settings_match::TITLE : bestMatch(page);
+            if (match != settings_match::NONE) {
+                found.push_back({&page, match});
+                best = std::max(best, match);
             }
-            found.push_back(&page);
-            if (shown == nullptr || page.key == mSelected) {
-                shown = &page;
+        }
+        const settings_page *shown = nullptr;
+        for (const found_page &entry : found) {
+            const bool isBest = entry.match == best;
+            if (entry.page->key == mSelected && (isBest || mQuery == mSelectedQuery)) {
+                shown = entry.page;
+                break;
+            }
+            if (shown == nullptr && isBest) {
+                shown = entry.page;
             }
         }
         if (column) {
             std::string_view group = {};
             const f32 height = tokens.px(kit::metric::CONTROL_HEIGHT);
             const settings_page *chosen = nullptr;
-            for (const settings_page *page : found) {
+            for (const auto &[page, match] : found) {
+                (void) match;
                 if (page->group != group && !page->group.empty()) {
                     const f32 inset = px(GROUP_INDENT);
                     const f32 line =
@@ -118,8 +136,23 @@ namespace conjure::editor::ui {
         });
     }
 
+    settings_match settings_window::match_row(
+      std::initializer_list<std::string_view> names,
+      std::string_view help
+    ) const {
+        if (finds(names)) {
+            return settings_match::NAME;
+        }
+        return finds({help}) ? settings_match::HELP : settings_match::NONE;
+    }
+
+    settings_match settings_window::match_section(std::initializer_list<std::string_view> names) const {
+        return finds(names) ? settings_match::TITLE : settings_match::NONE;
+    }
+
     void settings_window::select(std::string_view key) {
         mSelected.assign(key);
+        mSelectedQuery = mQuery;
     }
 
     void settings_window::set_query(std::string_view query) {
