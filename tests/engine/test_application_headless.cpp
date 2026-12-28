@@ -1150,6 +1150,55 @@ TEST_SUITE("engine/application_headless") {
         runtime.shutdown();
     }
 
+    TEST_CASE("application_headless - Safe Mode opens a project without starting any of its modules") {
+        // Nothing may be logged as an error: a module that is held back did not fail.
+        log_capture logs = {};
+        temp_directory directory("engine_project_safe_mode");
+        const project probe = write_native_probe_project(directory, "safe_mode");
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "modules/content_only/module.json",
+          R"({"schema": 1, "name": "content_only", "version": "1.0.0", "engine": "*"})"
+        ));
+        // Its own module cannot be read, and it requires one that would not load: opened normally it does not start.
+        CONJURE_REQUIRE_OK(directory.write_text("module.json", "{"));
+        const project loaded = engine_test::write_project(
+          probe.root_directory(),
+          "safe_mode",
+          {},
+          R"("modules": { "search_paths": ["modules"], "required": ["shadow_probe"] })"
+        );
+
+        application_desc desc = editor_project_desc(loaded);
+        desc.config.runsProjectCode = false;
+        application editor(std::move(desc));
+        CONJURE_REQUIRE_OK(editor.initialise());
+        modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().modules);
+        CHECK_FALSE(manager.desc().allowSharedLibraries);
+        const modules::module_registry &registry = manager.registry();
+        for (const std::string_view name : {SHADOW_PROBE_NAME, std::string_view("content_only")}) {
+            CAPTURE(name);
+            const modules::module_id held = registry.find(core::string_id(name));
+            REQUIRE(held.is_valid());
+            CHECK(registry.state(held) == modules::module_state::DISCOVERED);
+        }
+        // The engine's own features stay: they are part of the program.
+        const modules::module_id core = registry.find(core::string_id("conjure.core"));
+        REQUIRE(core.is_valid());
+        CHECK(registry.state(core) == modules::module_state::LOADED);
+
+        // Asked for by name it is refused before anything is copied or opened, as the start did not.
+        CONJURE_REQUIRE_OK(editor.step_frame());
+        CHECK_FALSE(path_exists(module_cache_root(loaded)));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        logs.allow_errors();
+        CONJURE_CHECK_ERROR(
+          manager.load(registry.find(core::string_id(SHADOW_PROBE_NAME))),
+          modules::module_error::SHARED_LIBRARIES_DISABLED
+        );
+        CHECK_FALSE(path_exists(module_cache_root(loaded)));
+        editor.shutdown();
+    }
+
     TEST_CASE("regression - code sweep W3-SCL-L3 an editor boot keeps the module cache folder another engine holds") {
         // Every module manager emptied the whole shared cache at its construction, so booting an editor on a
         // project another engine is still running on deleted that engine's copies (on POSIX; Windows refused to

@@ -626,6 +626,10 @@ engine::engine_config headless_engine::build_config() const {
     engine::engine_config config = engine::engine_config::headless_defaults();
     config.logLevel = core::log_level::WARN;
     config.modules.enginePlugins = false;
+    if (mOptions.safeMode) {
+        config.editor = true;
+        config.runsProjectCode = false;
+    }
 
     const f32 fixedDelta = static_cast<f32>(mOptions.fixedDeltaSeconds);
     config.time.fixedDeltaSeconds = fixedDelta;

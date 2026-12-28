@@ -120,7 +120,9 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
         desc.shadowCopyBinaries = true;
         desc.shadowCopyDirectory = context.project->root_directory() / ".conjure" / "module_cache";
     }
-    desc.allowSharedLibraries = !config.headless || context.project != nullptr;
+    // In Safe Mode the manager refuses every library, whoever asks: the start below, module.load, a reload, or a
+    // module that names another one.
+    desc.allowSharedLibraries = config.runsProjectCode && (!config.headless || context.project != nullptr);
     desc.isInsideFrame = &is_inside_frame;
     desc.insideFrameUser = context.app;
     mServices->modules = std::make_unique<modules::module_manager>(desc, mServices->events);
@@ -176,6 +178,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
     }
 
     // Built-in libraries as manifest-only static modules (R18).
+    std::vector<modules::module_id> builtins = {};
     for (const modules::static_module_desc *builtin : builtin_static_modules()) {
         const core::result<modules::module_id> added = manager.add_static_module(*builtin);
         if (!added.has_value()) {
@@ -187,6 +190,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
             );
             continue;
         }
+        builtins.push_back(added.value());
         ++mDiscovered;
     }
 
@@ -199,7 +203,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
         for (const project_module_entry &entry : context.project->module_manifests()) {
             const core::result<modules::module_id> added = manager.add_manifest(entry.manifestPath);
             if (!added.has_value()) {
-                if (entry.required) {
+                if (entry.required && config.runsProjectCode) {
                     return core::make_error(
                       engine_error::MODULE_LOAD_FAILED,
                       std::format(
@@ -254,11 +258,26 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
         }
     }
 
-    const core::result<void> loaded = manager.load_all();
-    if (!loaded.has_value()) {
-        CONJURE_LOG_WARN(LOG_ENGINE, "modules: load_all reported: {}", loaded.get_error().to_string());
-    }
     const modules::module_registry &registry = manager.registry();
+    if (config.runsProjectCode) {
+        const core::result<void> loaded = manager.load_all();
+        if (!loaded.has_value()) {
+            CONJURE_LOG_WARN(LOG_ENGINE, "modules: load_all reported: {}", loaded.get_error().to_string());
+        }
+    } else {
+        // Safe Mode: the project's modules stay registered, so what lists them shows them, and none of them is
+        // started. That is no failure of theirs, and none the project requires keeps it from opening.
+        mRequired.clear();
+        for (const modules::module_id id : builtins) {
+            const core::result<void> loaded = registry.state(id) == modules::module_state::LOADED
+              ? core::result<void>::success() : manager.load(id);
+            if (!loaded.has_value()) {
+                CONJURE_LOG_WARN(LOG_ENGINE, "modules: {}", loaded.get_error().to_string());
+            }
+        }
+        const usize heldBack = registry.all().size() - builtins.size();
+        CONJURE_LOG_INFO(LOG_ENGINE, "modules: Safe Mode holds back {} module(s)", heldBack);
+    }
     mLoaded = static_cast<u32>(registry.load_order().size());
     for (const std::string &required : mRequired) {
         const modules::module_id id = registry.find(core::string_id(std::string_view(required)));

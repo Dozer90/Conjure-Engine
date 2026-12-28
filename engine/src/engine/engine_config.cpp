@@ -99,6 +99,9 @@ engine_config engine_config::headless_defaults() {
 }
 
 core::result<void> engine_config::validate() const {
+    if (!runsProjectCode && !editor) {
+        return invalid_field("runsProjectCode", "only the editor opens a project without running its code");
+    }
     if (!std::isfinite(time.fixedDeltaSeconds) || time.fixedDeltaSeconds <= 0.0f) {
         return invalid_field("time.fixedDeltaSeconds", "must be a positive finite number of seconds");
     }

@@ -251,6 +251,12 @@ namespace conjure::engine {
     struct CONJURE_API engine_config {
         bool headless = false;
         bool editor = false;                    // set by conjure_editor; enables imgui_layer and editor hooks
+
+        // False: the editor's Safe Mode (04_editor.md D27). Nothing of the project runs: no module but the built-in
+        // ones loads, no script assembly loads and .NET does not start, and a cooked project's own runtime components
+        // stay closed (the engine's are used). Set in code only: no project.json key and no engine flag names it, so
+        // a project cannot turn itself on.
+        bool runsProjectCode = true;
         u64 maxFrames = 0;                      // 0 = run until quit
         std::filesystem::path projectPath = {}; // directory containing project.json; empty = no project
         std::filesystem::path startupSceneOverride = {};
@@ -283,7 +289,8 @@ namespace conjure::engine {
         [[nodiscard]] static engine_config headless_defaults();
 
         /// <summary>
-        /// Rejects (INVALID_CONFIG, the message names the field): a non-finite or non-positive
+        /// Rejects (INVALID_CONFIG, the message names the field): runsProjectCode == false outside the editor, a
+        /// non-finite or non-positive
         /// fixedDeltaSeconds, a non-finite maxFrameDeltaSeconds or one below fixedDeltaSeconds,
         /// maxFixedStepsPerFrame == 0, a forcedFrameDeltaSeconds that is negative, non-finite or above
         /// maxFrameDeltaSeconds, a negative or non-finite timeScale, a zero window size when not headless,

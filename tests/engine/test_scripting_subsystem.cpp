@@ -533,6 +533,36 @@ TEST_SUITE("engine/scripting_subsystem") {
         game.shutdown();
     }
 
+    TEST_CASE("scripting_subsystem - Safe Mode starts no .NET, loads no assembly, and keeps the script components") {
+        log_capture logs = {};
+        engine_config config = null_host_config();
+        config.editor = true;
+        config.runsProjectCode = false;
+        config.scripting.hotReload = true;
+        config.scripting.gameAssembly = "Scripts/bin/Game.dll";
+        SUBCASE("asked for the real host") {
+            config.scripting.useNullHost = false;
+        }
+        SUBCASE("asked for the null host") {
+        }
+        application app(engine_test::make_desc(config));
+        // The assembly is not there, and the configuration requires it: the start would fail if it were looked for.
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().scripting != nullptr);
+        CHECK(app.context().scripting->backend() == scripting::script_backend::NULL_HOST);
+        CHECK_FALSE(app.context().scripting->is_assembly_loaded());
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Game.dll"));
+
+        scene::scene_manager &scenes = *app.context().scenes;
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file("scenes/kept.scene.json", scripted_scene_text("Kept", 10)));
+        CONJURE_REQUIRE_OK(scenes.load_file(files, "scenes/kept.scene.json", scene::load_mode::ADDITIVE));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.context().scripting->is_assembly_loaded());
+        CHECK(saved_scene(scenes.active()).find(std::format("\"class\":\"{}\"", SLEEPER)) != std::string::npos);
+        app.shutdown();
+    }
+
     TEST_CASE("scripting_subsystem - a missing game assembly is fatal when required and a warning otherwise") {
         log_capture logs = {};
         logs.allow_errors();

@@ -1263,6 +1263,44 @@ TEST_SUITE("engine/application") {
         game.shutdown();
     }
 
+    TEST_CASE("application - Safe Mode opens an exported game without the libraries it brings") {
+        temp_directory directory("engine_application_safe_component");
+        std::filesystem::create_directories(directory.path() / "cooked");
+        {
+            core::vfs::native_file_system cooked(directory.path() / "cooked", false);
+            const assets::pack_writer pack = {};
+            CONJURE_REQUIRE_OK(pack.write(cooked, "content.cpak"));
+            CONJURE_REQUIRE_OK(pack.write_manifest(cooked, "manifest.json"));
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("brought_along.dll", "this is not a shared library"));
+        const project exported = engine_test::write_project(
+          directory.path(),
+          "exported",
+          "",
+          R"("cooked": true, "cooked_root": "cooked", "runtime_components": )"
+          R"([{"component": "freetype", "file": "brought_along.dll", "identity": "x"}])"
+        );
+        log_capture logs = {};
+        logs.allow_errors();    // the component itself may be missing beside this test program
+
+        // The control: opened normally, the listed file is what the start tries to load.
+        application normal(project_desc(exported, true));
+        const core::result<void> tried = normal.initialise();
+        REQUIRE_FALSE(tried.has_value());
+        CHECK(tried.get_error().is(engine_error::RUNTIME_COMPONENT_FAILED));
+        CHECK(tried.get_error().message().find("brought_along") != std::string::npos);
+
+        application_desc desc = project_desc(exported, true);
+        desc.config.runsProjectCode = false;
+        application safe(std::move(desc));
+        CONJURE_REQUIRE_OK(safe.initialise());
+        CONJURE_REQUIRE_OK(safe.step_frame());
+        for (const core::log_level level : {core::log_level::INFO, core::log_level::WARN, core::log_level::ERR}) {
+            CHECK_FALSE(logs.contains(level, "brought_along"));
+        }
+        safe.shutdown();
+    }
+
     TEST_CASE("application - starting and stopping the game UI without a registry creates nothing and draws nothing") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CHECK_FALSE(app.game_ui_has_list());

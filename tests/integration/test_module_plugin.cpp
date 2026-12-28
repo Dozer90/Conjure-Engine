@@ -261,6 +261,34 @@ TEST_SUITE("integration/module_plugin") {
         CHECK(engine.logs().count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("module_plugin - Safe Mode keeps the plugin closed and its component's data in the scene") {
+        temp_directory directory("integration_module_plugin_safe");
+        write_host_project(directory.path());
+        headless_engine_options options = integration_test::quiet_options();
+        options.projectDirectory = &directory.path();
+        options.checkMemory = false;   // LINK_ENGINE_SHARED: the counters see nothing here (ConjureTesting.cmake)
+        options.safeMode = true;
+        headless_engine engine(options);
+
+        modules::module_manager *manager = engine.context().modules;
+        REQUIRE(manager != nullptr);
+        const modules::module_id plugin = manager->registry().find(core::string_id(PLUGIN_NAME));
+        REQUIRE(manager->registry().is_valid(plugin));
+        CHECK(manager->registry().state(plugin) == modules::module_state::DISCOVERED);
+        CHECK_FALSE(engine.context().components->find(COUNTER_NAME).is_valid());
+
+        constexpr std::string_view COUNTED = R"("integration.plugin_counter":{"count":41})";
+        CONJURE_REQUIRE_OK(engine.load_scene_json(std::string(
+          R"({"format":"conjure.scene","version":1,"name":"counted","settings":{},)"
+          R"("roots":["00000000-0000-4000-8000-000000000001"],"archive":{"entities":[{"components":{)"
+          R"("conjure.scene.name":{"value":"Counted"},)"
+          R"("conjure.scene.guid":{"value":"00000000-0000-4000-8000-000000000001"},)"
+        ) + std::string(COUNTED) + "}}]}}"));
+        engine.step_frames(FRAMES);
+        CHECK(integration_test::serialise_scene(engine.active_scene()).find(COUNTED) != std::string::npos);
+        CHECK(engine.logs().count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("regression - issue #354: unloading a plugin in a running session drops its queued tasks only") {
         temp_directory directory("integration_posting_unload");
         headless_engine engine(posting_host_options(directory));

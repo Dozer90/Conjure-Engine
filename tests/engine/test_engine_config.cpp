@@ -117,6 +117,16 @@ TEST_SUITE("engine/engine_config") {
 #endif
     }
 
+    TEST_CASE("engine_config - only the editor holds a project's code back") {
+        for (engine_config config : {engine_config::defaults(), engine_config::headless_defaults()}) {
+            CHECK(config.runsProjectCode);
+            config.runsProjectCode = false;
+            CONJURE_CHECK_ERROR(config.validate(), engine_error::INVALID_CONFIG);
+            config.editor = true;
+            CONJURE_CHECK_OK(config.validate());
+        }
+    }
+
     TEST_CASE("engine_config - validate rejects a non-positive fixed delta") {
         engine_config config = engine_config::defaults();
         config.time.fixedDeltaSeconds = 0.0f;

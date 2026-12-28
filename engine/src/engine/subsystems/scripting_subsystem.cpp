@@ -94,7 +94,8 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
 
     // Probed for the directory the host starts from: a self-contained export carries its own hostfxr there and
     // runs where no .NET is installed (code sweep A10-1).
-    bool useNullHost = config.scripting.useNullHost;
+    // Safe Mode takes the null host without looking for .NET: it runs no script and keeps the script components.
+    bool useNullHost = config.scripting.useNullHost || !config.runsProjectCode;
     if (!useNullHost && !scripting::is_runtime_available(scripting_subsystem_managed_directory(context, *mServices))) {
         if (config.scripting.required) {
             return core::make_error(engine_error::SCRIPT_RUNTIME_NOT_FOUND, "no .NET runtime was found (hostfxr)");
@@ -228,9 +229,10 @@ core::result<void> scripting_subsystem::post_startup(engine_context &context) {
     }
     mInitialised = true;
 
-    // The null host that stands in for a missing .NET loads no game assembly: it could only pretend to.
-    const bool standsIn =
-      mServices->scripting->backend() == scripting::script_backend::NULL_HOST && !config.scripting.useNullHost;
+    // The null host that stands in for a missing .NET loads no game assembly: it could only pretend to. In Safe Mode
+    // none is loaded at all, and nothing watches for a newer one.
+    const bool standsIn = !config.runsProjectCode ||
+      (mServices->scripting->backend() == scripting::script_backend::NULL_HOST && !config.scripting.useNullHost);
     if (!assemblyPath.empty() && !standsIn) {
         const core::result<void> loaded = mServices->scripting->load_game_assembly(assemblyPath);
         if (!loaded.has_value()) {

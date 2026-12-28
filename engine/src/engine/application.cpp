@@ -873,11 +873,13 @@ core::result<void> application::start_core() {
     // loads exactly the ones its project.json lists, from the listed file below the exported folder (where the
     // runtime-loading gate admits it, beside the runtime in a shipped game), and stops when one does not load. Any
     // other run loads every row from the executable's directory; a missing or refused one is one ERROR, and work
-    // that needs it fails on its own.
+    // that needs it fails on its own. The editor's Safe Mode is such a run for a cooked project too: a listed file is
+    // a library of the project.
+    const bool loadsListed = services.cooked && config.runsProjectCode;
     for (usize index = 0; index < detail::RUNTIME_COMPONENT_TABLE.size(); ++index) {
         const detail::runtime_component_row &row = detail::RUNTIME_COMPONENT_TABLE[index];
         std::filesystem::path file = {};
-        if (services.cooked) {
+        if (loadsListed) {
             const std::optional<std::vector<core::runtime_component_listing>> &listed =
               loaded->description().runtimeComponents;
             const auto listsRow = [&row](const core::runtime_component_listing &entry) {
@@ -914,7 +916,7 @@ core::result<void> application::start_core() {
               runtime_component_path_text(file),
               library.get_error().to_string()
             );
-            if (services.cooked) {
+            if (loadsListed) {
                 return core::make_error(engine_error::RUNTIME_COMPONENT_FAILED, message);
             }
             CONJURE_LOG_ERROR(LOG_ENGINE, "{}; what needs it fails on its own", message);

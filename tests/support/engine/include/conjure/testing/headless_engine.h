@@ -116,6 +116,7 @@ namespace conjure::testing {
         bool enableAudio = true;                                // audio::null_backend
         bool enableScripting = false;                           // starts the .NET host; opt in per case
         bool useNullScriptHost = false;                         // with enableScripting: the C++ fake host instead
+        bool safeMode = false;                                  // an editor that runs no code of the project
         bool allowErrors = false;                               // forwarded to log_capture
         bool checkMemory = true;                                // the memory_guard check at destruction (D6)
         const std::filesystem::path *projectDirectory = nullptr;   // non-owning, must outlive the fixture;
