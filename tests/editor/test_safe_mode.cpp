@@ -472,6 +472,27 @@ TEST_SUITE("editor/safe_mode") {
         application.shutdown();
     }
 
+    TEST_CASE("safe_mode - an old project is told what to rename, because --safe-mode does not offer to do it") {
+        testing::log_capture logs = {};
+        const testing::temp_directory directory("safe_mode_old_project");
+        const std::filesystem::path file = directory.path() / "project" / "project.json";
+        editor_test::write_file_with_folders(file, R"({"name":"Older Game"})");
+        editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
+        options.projectPath = directory.path() / "project";
+        options.safeMode = true;
+        options.fallBackToStartScreen = true;
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        logs.allow_errors();
+        CHECK(application.context().project() == nullptr);
+        CHECK(application.context().rename_prompt() == nullptr);
+        CHECK(application.startup_problem().find("Older Game.cnjr") != std::string::npos);
+        // The engine's own message says to open it in the editor, which this is.
+        CHECK(application.startup_problem().find("in the editor") == std::string::npos);
+        CHECK(std::filesystem::is_regular_file(file));
+        application.shutdown();
+    }
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("safe_mode - script components keep their values in a scene saved in Safe Mode") {
         editor_test::headless_editor editor = {};

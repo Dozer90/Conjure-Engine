@@ -738,6 +738,14 @@ namespace conjure::editor {
             const auto offer = project_rename::inspect(file.value());
             if (!offer.has_value()) {
                 reason = offer.get_error();
+            } else if (options.safeMode && offer.value() != nullptr) {
+                // Nobody is asked about the rename with this flag (initialise), so say what to do instead.
+                reason = core::make_error(
+                  engine::engine_error::PROJECT_INVALID,
+                  "The project file has an old name. Rename '{}' to '{}' to open the project in Safe Mode.",
+                  editor_application_utf8_text(offer.value()->source),
+                  editor_application_utf8_text(offer.value()->target.filename())
+                );
             }
         }
         // initialise() logs the ERROR once the run's log file is held, so the file says why there is no project.
