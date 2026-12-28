@@ -719,7 +719,7 @@ namespace conjure::editor::kit {
             {"pinned", "The header's pin pressed."},
         }};
 
-        constexpr std::array<prop_desc, 10> PROPERTY_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 11> PROPERTY_ROW_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label slot's text."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
             {"valuesHint", STRING, "", {}, BOUND, "The tooltip over the values, where it is another."},
@@ -729,6 +729,7 @@ namespace conjure::editor::kit {
             {"pinLabel", STRING, "", {}, FIXED, "The pin's accessible name and tooltip."},
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"lines", INTEGER, "1", {}, FIXED, "Value lines (a matrix's four)."},
+            {"height", NUMBER, "0", {}, FIXED, "The values' height in pixels instead of lines (cards); 0: by lines."},
             {"readOnly", BOOL, "false", {}, BOUND, "The values take the read-only mark."},
             {"mixed", BOOL, "false", {}, BOUND, "The values take the mixed mark."},
             {"valueClicks", BOOL, "false", {}, FIXED, "Shift+right click copies the value, Shift+click pastes."},
