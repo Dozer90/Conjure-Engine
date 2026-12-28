@@ -1484,7 +1484,7 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   is asked about first: File > Open Project raises the trust question (D27) before anything else, and *Trust and open*
   then sends `project.trust` and goes through this question, so each question is asked once; while this question or
   Save Scene As holds another action (a waiting Quit), *Trust and open* is refused: nothing is recorded, the trust
-  question stays up and says "Answer the question about the open scene first, or choose Don't open." (amended
+  question stays up and says "Answer the question about the open scene first, or choose Cancel." (amended
   2026-12-11, code sweep F103). *Open in Safe Mode* takes the same way without `project.trust`, and so does *Trust and
   Reload*, which sends `project.trust` once this question is answered, so *Cancel* leaves the project as it was (#486).
 - **Deleting from the Assets panel (amended 2026-12-24, #382).** Del does what the menu's Delete does, for the selected
