@@ -691,14 +691,26 @@ namespace conjure::editor {
         return core::status::success();
     }
 
+    core::result<void> scene_autosave::can_replace_scene(editor_context &context) {
+        // A connected program can do both while the question is up.
+        if (!context.play().is_editing()) {
+            return support::invalid_args("Stop the game first.");
+        }
+        if (context.undo().has_open_transaction()) {
+            return support::invalid_args("A connected program is still changing the scene. Try again in a moment.");
+        }
+        return core::status::success();
+    }
+
     core::result<void> scene_autosave::leave_copy(
       editor_context &context, const std::function<core::result<void>()> &openSaved
     ) {
-        if (!context.play().is_editing()) {
-            // A connected program started it. The scene of a running game must not get into the copy.
-            return support::invalid_args("Stop the game first.");
-        }
+        // Neither the scene of a running game nor half a change may get into the copy.
+        CONJURE_TRY(can_replace_scene(context));
         finish(context);
+        if (!context.scene_dirty()) {
+            return openSaved();
+        }
         if (!captured(context) || absent(mActive.file) || absent(mActive.lock.path())) {
             CONJURE_TRY(capture(context));
             const auto write = mWrite;      // finish() only logs a failure

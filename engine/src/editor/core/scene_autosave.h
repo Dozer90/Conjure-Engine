@@ -146,8 +146,14 @@ namespace conjure::editor {
             void later();
 
             /// <summary>
+            /// The reason, in words for a person, why the open scene can't give way to another one right now.
+            /// </summary>
+            [[nodiscard]] static core::result<void> can_replace_scene(editor_context &context);
+
+            /// <summary>
             /// later() for the copy that is open. The copy is made to hold the scene as it is now, then 'openSaved'
-            /// puts the saved scene in its place. When either fails, the recovered scene stays open with its copy.
+            /// puts the saved scene in its place. When either fails, the recovered scene stays open with its copy. A
+            /// scene that was saved meanwhile needs no copy and gets none.
             /// </summary>
             [[nodiscard]] core::result<void> leave_copy(
               editor_context &context, const std::function<core::result<void>()> &openSaved

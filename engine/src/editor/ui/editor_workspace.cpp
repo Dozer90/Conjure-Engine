@@ -826,17 +826,19 @@ namespace conjure::editor::ui {
         };
         const auto finish = [&](const core::result<void> &answer) {
             if (!answer) {
-                show_message(answer.get_error().message());     // the recovered scene is still open
+                // The recovered scene is still open, and so is the question.
+                mRecovery->problem = answer.get_error().message();
+                return false;
             }
+            mRecovery.reset();
             return true;
         };
         request.discard = [&] {
-            mRecovery.reset();
-            return finish(openSaved());
+            const auto possible = scene_autosave::can_replace_scene(context);
+            return finish(possible.has_value() ? openSaved() : possible);
         };
         request.later = [&] {
             // The saved scene comes back as after Discard, but the copy stays.
-            mRecovery.reset();
             return finish(autosave->leave_copy(context, openSaved));
         };
         prompts::recovery_prompt(std::move(request)).draw(KEY);
