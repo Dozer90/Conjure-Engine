@@ -1527,7 +1527,7 @@ namespace conjure::editor::ui {
             case dialog_kind::NEW_PROJECT: {
                 question.add_widgets([&] {
                     // Enter in a field also presses Create, so what draw() says about it is not needed.
-                    (void) mNewProject->draw(context, kit::layout_cursor(), kit::available_width(), appearing);
+                    (void) mNewProject->draw(kit::layout_cursor(), kit::available_width(), appearing);
                 });
                 question.add_problem(mDialogProblem);
                 question.add_button("Create", button_look::PRIMARY, [&] {

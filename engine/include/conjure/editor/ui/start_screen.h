@@ -20,13 +20,14 @@
 // dockspace, the panels and the status bar while no project is open (an editor started without --project, or a windowed
 // one whose --project could not be opened: the first draw shows why, editor_host::startup_problem, as the Open
 // problem). Under Conjure's wordmark and the version are two tabs. Recent Projects lists the recent projects of the
-// user configuration (editor_user_settings::recentProjects, most recent first), each with its icon, its file and when
-// it was last opened; one whose folder no longer holds a project file is dimmed and marked missing. A click or Enter
-// opens a project; its context menu also shows it in the file manager or takes it off the list. New Project holds the
-// form that File > New Project shows too (project.create, then project.open). Open Project... beside the tabs asks the
-// system's file dialog for a .cnjr file. Opening restarts the engine at the end of the frame (editor_application),
-// which brings a new UI layer, a new workspace and a new start screen. It is drawn with the widget kit
-// (docs/design/04b_editor_widget_kit.md 3.16.11), in a column centred in the work area. Main thread only.
+// user configuration (editor_user_settings::recentProjects, most recent first), each with its icon (the picture its
+// file names, or Conjure's), its file and when it was last opened; one whose folder no longer holds a project file is
+// dimmed and marked missing. A click or Enter opens a project; its context menu also shows it in the file manager or
+// takes it off the list. New Project holds the form that File > New Project shows too (project.create, then
+// project.open). Open Project... beside the tabs asks the system's file dialog for a .cnjr file. Opening restarts the
+// engine at the end of the frame (editor_application), which brings a new UI layer, a new workspace and a new start
+// screen. It is drawn with the widget kit (docs/design/04b_editor_widget_kit.md 3.16.11), in a column centred in the
+// work area. Main thread only.
 
 namespace conjure::editor::kit {
     class wordmark;
@@ -34,6 +35,7 @@ namespace conjure::editor::kit {
 
 namespace conjure::editor::ui {
     class new_project_form;
+    class recent_icons;
 
     namespace project_flow {
         class recent_files;
@@ -87,6 +89,7 @@ namespace conjure::editor::ui {
             std::vector<start_screen_entry> mEntries = {};
             std::vector<recent_project> mListedFrom = {};   // the recent list mEntries was built from
             std::unique_ptr<project_flow::recent_files> mFiles{};   // their project files, found by a job
+            std::unique_ptr<recent_icons> mIcons{};         // the pictures of the rows that are drawn, read by a job
             std::unique_ptr<kit::wordmark> mWordmark{};         // keeps the flame's mesh between frames
             std::unique_ptr<new_project_form> mNewProject{};    // the New Project tab's fields
             std::string mOpenProblem = "";
@@ -123,7 +126,7 @@ namespace conjure::editor::ui {
             /// project. The next draw() also does it by itself when the recent projects changed or one was asked for
             /// (opened, or shown in its folder); the disk is read only then, never every frame. A job reads it. The
             /// call waits a moment for the answers, and a drive that takes longer fills its entries in at a later
-            /// draw().
+            /// draw(). The projects' own icons are read again too, each when its row is drawn.
             /// </summary>
             void refresh(editor_context &context);
 

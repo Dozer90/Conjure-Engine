@@ -54,7 +54,7 @@ namespace conjure::editor::ui {
             /// adds to the location is shown after it in faint. True in the frame Enter ended the edit of the location,
             /// the last field. Needs a current kit context, inside an ImGui window.
             /// </summary>
-            bool draw(const editor_context &context, const math::vec2 &position, f32 width, bool takeFocus);
+            bool draw(const math::vec2 &position, f32 width, bool takeFocus);
 
             [[nodiscard]] const std::string &name() const noexcept {
                 return mName;
@@ -78,10 +78,6 @@ namespace conjure::editor::ui {
             }
 
         private:
-            void draw_template(
-              const editor_context &context,
-              project_flow::project_template option,
-              const kit::rect &area
-            );
+            void draw_template(project_flow::project_template option, const kit::rect &area);
     };
 }

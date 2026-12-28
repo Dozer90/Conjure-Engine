@@ -69,7 +69,7 @@ namespace {
             bool draw() {
                 bool submitted = false;
                 frame.frame([this, &submitted] {
-                    submitted = form.draw(editor.context(), kit::layout_cursor(), 510.0f, false);
+                    submitted = form.draw(kit::layout_cursor(), 510.0f, false);
                 });
                 return submitted;
             }

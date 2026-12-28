@@ -46,7 +46,7 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// Reads a texture's picture out of its cooked file (open_cooked_file). UNSUPPORTED as well for one with
-        /// nothing to see in it, which would show as an empty tile: no texel of its first level has any alpha.
+        /// nothing to see in it, which would show as an empty tile (is_transparent).
         /// </summary>
         [[nodiscard]] core::result<renderer::texture_asset> read_picture(
           const cooked_place &place,
@@ -68,17 +68,21 @@ namespace conjure::editor::ui {
               picture,
               renderer::texture_asset::read_preview(*cooked.file, cooked.payloadOffset, side)
             );
-            const std::span<const renderer::texture_mip> levels = picture.mips();
-            const std::vector<std::byte> &texels = levels.front().pixels;
-            bool visible = false;
-            for (usize alpha = 3; alpha < texels.size() && !visible; alpha += 4) {
-                visible = texels[alpha] != std::byte{0};
-            }
-            if (!visible) {
+            if (is_transparent(picture)) {
                 return core::make_error(core::error_code::UNSUPPORTED, "a transparent texture");
             }
             return picture;
         }
+    }
+
+    bool is_transparent(const renderer::texture_asset &picture) noexcept {
+        const std::vector<std::byte> &texels = picture.mips().front().pixels;
+        for (usize alpha = 3; alpha < texels.size(); alpha += 4) {
+            if (texels[alpha] != std::byte{0}) {
+                return false;
+            }
+        }
+        return true;
     }
 
     struct asset_pictures::reads {

@@ -219,7 +219,8 @@ namespace conjure::editor::ui {
         /// A recent project's row and its context menu.
         /// </summary>
         [[nodiscard]] entry_reply draw_entry(
-          const editor_context &context,
+          editor_context &context,
+          recent_icons &icons,
           const start_screen_entry &entry,
           const kit::rect &area,
           const entry_place &place,
@@ -265,8 +266,9 @@ namespace conjure::editor::ui {
                     const f32 radius = tokens.px(kit::metric::RADIUS_CONTROL) * ROW_RADIUS_SHARE;
                     paint.fill(area, fill, radius);
                     paint.stroke(area, edge, radius);
-                    const std::string &file = entry.fileText.empty() ? entry.rootText : entry.fileText;
-                    draw_project_icon(paint, icon, context, support::path_from_utf8(file), dimmed);
+                    // Conjure's icon until the disk has said which file the project's is.
+                    const auto pixels = static_cast<u32>(std::ceil(icon.width() * kit::framebuffer_scale().x));
+                    draw_project_icon(paint, icon, icons.show(context, entry.fileText, pixels), dimmed);
                     const f32 top = icon.min.y + px(ROW_TEXT_PADDING);
                     const f32 pathTop = top + px(ROW_NAME_LINE) + px(ROW_PATH_GAP);
                     const f32 noteTop = icon.max.y - px(ROW_TEXT_PADDING) - px(ROW_SMALL_LINE);
@@ -314,6 +316,7 @@ namespace conjure::editor::ui {
 
     start_screen::start_screen() :
         mFiles(std::make_unique<project_flow::recent_files>()),
+        mIcons(std::make_unique<recent_icons>()),
         mWordmark(std::make_unique<kit::wordmark>()),
         mNewProject(std::make_unique<new_project_form>()) {}
 
@@ -390,6 +393,7 @@ namespace conjure::editor::ui {
         }
         mFiles->refresh(context);
         take_files();
+        mIcons->ask_again();
         mListed = true;
     }
 
@@ -641,7 +645,7 @@ namespace conjure::editor::ui {
               .chosen = mChosen == index,
               .wasPointed = mPointed == index
             };
-            const entry_reply reply = draw_entry(context, mEntries[index], row, place, now);
+            const entry_reply reply = draw_entry(context, *mIcons, mEntries[index], row, place, now);
             if (reply.action != entry_action::NONE) {
                 action = reply.action;
                 asked = index;
@@ -679,7 +683,7 @@ namespace conjure::editor::ui {
     void start_screen::draw_new(editor_context &context, const kit::rect &area) {
         const kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
-        bool create = mNewProject->draw(context, area.min, area.width(), false);
+        bool create = mNewProject->draw(area.min, area.width(), false);
         // Where the form ended: the layout goes on a row's gap below it.
         const f32 bottom = kit::layout_cursor().y - tokens.px(kit::metric::GAP_ROW);
         const kit::button_props props = {.label = "Create", .look = kit::button_look::PRIMARY};

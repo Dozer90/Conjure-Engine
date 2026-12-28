@@ -12,7 +12,9 @@
 #include "editor/ui/ui_common.h"
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/picture_test_support.h"
 
+#include "conjure/core/image.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/editor/editor_application.h"
@@ -31,6 +33,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
@@ -968,6 +971,68 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(rows[0]->bounds.height() == doctest::Approx(78.0f));
         CHECK(rows[1]->bounds.min.y - rows[0]->bounds.max.y == doctest::Approx(3.0f));
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("start_screen - #492 a recent project's row shows the project's own icon, once it is read") {
+        testing::temp_directory folders = {};
+        CONJURE_REQUIRE_OK(folders.write_text(
+          "own/own.cnjr",
+          R"({"schema_version": 1, "name": "Own", "assets_root": "assets", "icon": "assets://logo.png"})"
+        ));
+        std::filesystem::create_directories(folders.file("own/assets"));
+        core::image logo(128, 128);
+        logo.fill(core::rgba8{10, 200, 30, 255});
+        CONJURE_REQUIRE_OK(logo.save_png(folders.file("own/assets/logo.png")));
+        CONJURE_REQUIRE_OK(folders.write_text("plain/plain.cnjr", R"({"schema_version": 1, "name": "Plain"})"));
+        editor_test::picture_editor editor = {};
+        editor.use_window_renderer(true);
+        std::vector<recent_project> &recent = editor.context().user_settings().recentProjects;
+        recent.push_back({.root = folders.file("plain"), .name = "Plain"});
+        recent.push_back({.root = folders.file("own"), .name = "Own"});
+        start_screen screen = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] {
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame frame(editor.context());
+                screen.draw(editor.context());
+            }
+            scope.end_frame();
+            editor.end_frame();
+        };
+        // The tops of what is drawn with a texture of the renderer's, not the font atlas.
+        const auto pictures = [] {
+            std::vector<f32> tops = {};
+            for (const ImDrawList *list : ImGui::GetDrawData()->CmdLists) {
+                for (const ImDrawCmd &command : list->CmdBuffer) {
+                    if (command.ElemCount == 0 || command.GetTexID() == ImGui::GetIO().Fonts->TexID) {
+                        continue;
+                    }
+                    f32 top = 1e9f;
+                    for (u32 offset = 0; offset < command.ElemCount; ++offset) {
+                        const ImDrawIdx index = list->IdxBuffer[static_cast<int>(command.IdxOffset + offset)];
+                        top = std::min(top, list->VtxBuffer[static_cast<int>(command.VtxOffset + index)].pos.y);
+                    }
+                    tops.push_back(top);
+                }
+            }
+            return tops;
+        };
+        // Both have Conjure's icon until a job has read the file and its picture. No frame waits for that.
+        draw();
+        CHECK(pictures().empty());
+        REQUIRE(editor_test::step_until(draw, [&] {
+            return !pictures().empty();
+        }));
+        const std::vector<const kit::record_item *> rows = all_recorded(start_screen::RECENT_ROW_KEY);
+        REQUIRE(rows.size() == 2);
+        const std::vector<f32> tops = pictures();
+        REQUIRE(tops.size() == 1);
+        CHECK(tops[0] > rows[1]->bounds.min.y);
+        CHECK(tops[0] < rows[1]->bounds.max.y);
+    }
+#endif
 
     TEST_CASE("start_screen - #469 the pointer or the arrow keys light one recent project, and Enter opens it") {
         const testing::temp_directory folders = {};

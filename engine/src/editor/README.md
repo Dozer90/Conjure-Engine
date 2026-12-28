@@ -75,7 +75,7 @@ ui/                    editor_layer, editor_workspace (+ editor_workspace_layout
                        editor_icon_data.cpp, see docs/handbook/brand.md); private: ui_common (helpers without
                        ImGui), ui_forms (the kit forms of dialogs), project_flow (typed project paths, where a new
                        project goes), new_project_form (name, location and template: the start screen's New Project
-                       tab and File > New Project), project_icon (the icon of a project, Conjure's mark for every one),
+                       tab and File > New Project), project_icon (the icon of a project: its picture, or Conjure's),
                        safe_mode_bar (the line under the toolbar in Safe Mode),
                        scene_picture and scene_overlays (the Scene and Game pictures), module_compat (COMPAT for
                        legacy module panels), display_text.h, path_text.h
@@ -830,8 +830,10 @@ Recent Projects lights one row at a time, the one the pointer or the keyboard mo
 `platform::user_documents_directory()`. A drive that is away never holds the editor up: jobs look for those folders and
 for the files of the recent projects (`project_flow::recent_files`, shared with File > Recent projects), a frame waits a
 moment for them and goes on without the answer, and a row shows its project's folder until its file is known. Every
-project's icon goes through `draw_project_icon` (`ui/project_icon.cpp`), the one place to change when a project can have
-its own.
+project's icon goes through `draw_project_icon` (`ui/project_icon.cpp`): the picture `recent_icons` has for a row that is
+drawn, or Conjure's icon. No recent project is open, so there is no asset database to ask: a job reads the project file
+and the picture it names, one project after the other, and only a picture inside the project's own folder, since
+nobody answered for the projects in that list.
 
 Only the Scene panel supplies a `selection_outline` with its picture. Each outermost selected entity and
 its active descendants share a group. The panel resolves their membership again on every update and reuses

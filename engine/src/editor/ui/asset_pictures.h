@@ -31,7 +31,18 @@ namespace conjure::editor {
     class editor_context;
 }
 
+namespace conjure::renderer {
+    class texture_asset;
+}
+
 namespace conjure::editor::ui {
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// Whether a picture has nothing to see in it: no texel of its first level has any alpha. Any thread.
+    /// </summary>
+    [[nodiscard]] bool is_transparent(const renderer::texture_asset &picture) noexcept;
+#endif
 
     /// <summary>
     /// Who shows the pictures. Each has its own copies on the graphics card, so none lets another's go.

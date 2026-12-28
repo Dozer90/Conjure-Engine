@@ -23,7 +23,7 @@ namespace conjure::editor::ui {
         // The form's sizes at 100 %, as its approved mockup has them.
         constexpr f32 LABEL_WIDTH = 90.0f;
         constexpr f32 LABEL_GAP = 14.0f;
-        constexpr f32 ROW_GAP = 5.0f;
+        constexpr f32 NEW_PROJECT_FORM_ROW_GAP = 5.0f;
         constexpr f32 TEMPLATE_GAP = 19.0f;         // from the last field to the word above the templates
         constexpr f32 CAPTION_LINE = 15.0f;
         constexpr f32 CAPTION_GAP = 5.0f;
@@ -31,7 +31,7 @@ namespace conjure::editor::ui {
         constexpr f32 LIST_PADDING = 4.0f;          // its edge included
         constexpr f32 LIST_ROW_GAP = 1.0f;
         constexpr f32 ICON_SIDE = 32.0f;
-        constexpr f32 ICON_GAP = 8.0f;
+        constexpr f32 NEW_PROJECT_FORM_ICON_GAP = 8.0f;
         constexpr f32 TEMPLATE_PAD_X = 6.0f;
         constexpr f32 TEMPLATE_PAD_Y = 5.0f;
         constexpr f32 NAME_LINE = 15.0f;
@@ -105,19 +105,14 @@ namespace conjure::editor::ui {
         mTemplate = row_of(project_template::SIMPLE).needs.empty() ? project_template::SIMPLE : project_template::EMPTY;
     }
 
-    bool new_project_form::draw(
-      const editor_context &context,
-      const math::vec2 &position,
-      f32 width,
-      bool takeFocus
-    ) {
+    bool new_project_form::draw(const math::vec2 &position, f32 width, bool takeFocus) {
         const kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
         const auto px = [&tokens](f32 size) {
             return std::round(size * tokens.scale);
         };
         const f32 field = kit::height_of(kit::field_height::REGULAR, tokens);
-        const f32 locationTop = field + px(ROW_GAP);
+        const f32 locationTop = field + px(NEW_PROJECT_FORM_ROW_GAP);
         const f32 captionTop = locationTop + field + px(TEMPLATE_GAP);
         const f32 listTop = captionTop + px(CAPTION_LINE) + px(CAPTION_GAP);
         const math::vec2 size(std::max(1.0f, width), listTop + px(LIST_HEIGHT));
@@ -173,7 +168,6 @@ namespace conjure::editor::ui {
         for (const template_row &row : TEMPLATES) {
             const math::vec2 corner(list.min.x + padding, top);
             draw_template(
-              context,
               row.option,
               {corner, math::vec2(std::max(corner.x, list.max.x - padding), top + rowHeight)}
             );
@@ -196,11 +190,7 @@ namespace conjure::editor::ui {
         return folder;
     }
 
-    void new_project_form::draw_template(
-      const editor_context &context,
-      project_flow::project_template option,
-      const kit::rect &area
-    ) {
+    void new_project_form::draw_template(project_flow::project_template option, const kit::rect &area) {
         const template_row &row = row_of(option);
         const kit::disabled_scope unavailable(!row.needs.empty());
         kit::widget_scope item(row.key, area, {.kind = kit::widget_kind::LIST_ROW});
@@ -233,9 +223,9 @@ namespace conjure::editor::ui {
             const f32 side = px(ICON_SIDE);
             const math::vec2 corner = area.min + math::vec2(px(TEMPLATE_PAD_X), px(TEMPLATE_PAD_Y));
             const kit::rect icon = kit::rect::at(corner, math::vec2(side, side));
-            draw_project_icon(paint, icon, context, {}, off);
+            draw_project_icon(paint, icon, 0, off);
             const f32 lines = px(NAME_LINE) + px(NOTE_LINE);
-            const f32 left = icon.max.x + px(ICON_GAP);
+            const f32 left = icon.max.x + px(NEW_PROJECT_FORM_ICON_GAP);
             const f32 top = kit::centre_in(icon.min.y, side, lines);
             const f32 right = std::max(left, area.max.x - px(TEMPLATE_PAD_X));
             const f32 middle = top + px(NAME_LINE);
