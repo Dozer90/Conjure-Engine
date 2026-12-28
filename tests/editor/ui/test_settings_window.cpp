@@ -7,6 +7,7 @@
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/widget.h"
 
@@ -35,12 +36,18 @@ namespace {
     /// A settings window over three pages, one of which has a row called "Gravity".
     /// </summary>
     struct window_view {
+        // Without fonts a text has no height of its own, and a page of labels would never be too long for its window.
+        kit::fixed_text_metrics metrics{};
         kit_test::kit_test_frame frame{math::vec2(1000.0f, 700.0f)};
         kit::panel_chrome chrome{"Settings", "settings"};
         settings_window window = {};
         std::string shown = "";
         bool gravity = false;
         int rows = 0;       // lines of text on every page
+
+        window_view() {
+            frame.kit().set_metrics(&metrics);
+        }
 
         void draw(int count = 3) {
             for (int index = 0; index < count; ++index) {
