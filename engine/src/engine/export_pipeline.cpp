@@ -2939,6 +2939,12 @@ struct export_run::state {
     [[nodiscard]] core::result<void> build_module();        // step 1
 
     /// <summary>
+    /// Puts back each last Distribution build that an editor which died in step 1 left aside. Asked before every
+    /// export, as one that builds nothing copies the last build too.
+    /// </summary>
+    [[nodiscard]] core::result<void> recover_last_builds();
+
+    /// <summary>
     /// Takes the last Distribution build out of the way where nobody knows the configuration: of each add-on with a
     /// preset, whose folder is not known, else of those with cpp_addon::hasNoBuildType. A build of another
     /// configuration ignores the one it is told and succeeds: the old binary would ship as the new one.
@@ -3570,6 +3576,9 @@ core::result<void> export_run::state::build_module() {
     const std::string_view step = export_pipeline::STEP_NAMES[0];
     const bool builds = !commands.empty();
     const std::string preset = builds ? build_preset_of(loaded) : std::string();
+    if (nextCommand == 0) {
+        CONJURE_TRY(recover_last_builds());
+    }
     if (nextCommand < commands.size()) {
         if (nextCommand == 0) {
             if (preset.empty()) {
@@ -3601,27 +3610,43 @@ core::result<void> export_run::state::build_module() {
     return core::result<void>::success();
 }
 
+core::result<void> export_run::state::recover_last_builds() {
+    // One that is still aside was left by an editor that died in the middle of this step. It is the good one, as what
+    // lies in its place may be unfinished. Without sources, a person has put a finished binary there since.
+    for (const cpp_addon &addon : addons) {
+        const std::filesystem::path last = last_build_of(addon.binary);
+        if (!core::vfs::native_kind_of(last).has_value()) {
+            continue;
+        }
+        if (!addon.hasSources && core::vfs::native_kind_of(addon.binary).has_value()) {
+            (void) remove_binary(last);
+            continue;
+        }
+        core::result<void> back = remove_binary(addon.binary);
+        if (back.has_value()) {
+            back = core::vfs::move_native_entry(last, addon.binary);
+        }
+        if (!back.has_value()) {
+            return export_error(
+              export_pipeline::STEP_NAMES[0],
+              std::format(
+                "The last build of the C++ add-on '{}' is '{}' and could not be put back: {}",
+                addon.name,
+                display_utf8(last),
+                back.get_error().message()
+              )
+            );
+        }
+    }
+    return core::result<void>::success();
+}
+
 core::result<void> export_run::state::set_last_builds_aside(bool usesPreset) {
     for (cpp_addon &addon : addons) {
-        if (!usesPreset && !addon.hasNoBuildType) {
+        if ((!usesPreset && !addon.hasNoBuildType) || !core::vfs::native_kind_of(addon.binary).has_value()) {
             continue;
         }
-        const std::filesystem::path last = last_build_of(addon.binary);
-        const bool isInPlace = core::vfs::native_kind_of(addon.binary).has_value();
-        const bool isLeftOver = core::vfs::native_kind_of(last).has_value();
-        if (!isInPlace && !isLeftOver) {
-            continue;
-        }
-        // One that is still aside was left by an editor that died in the middle of this step. It is the good one, as
-        // what lies in its place may be unfinished. Without sources, a person has put a finished binary there since.
-        const bool keepsLeftOver = isLeftOver && (addon.hasSources || !isInPlace);
-        core::result<void> moved = core::result<void>::success();
-        if (isLeftOver) {
-            moved = remove_binary(keepsLeftOver ? addon.binary : last);
-        }
-        if (moved.has_value() && !keepsLeftOver) {
-            moved = core::vfs::move_native_entry(addon.binary, last);
-        }
+        const auto moved = core::vfs::move_native_entry(addon.binary, last_build_of(addon.binary));
         if (!moved.has_value()) {
             return export_error(
               export_pipeline::STEP_NAMES[0],

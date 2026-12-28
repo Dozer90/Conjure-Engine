@@ -130,8 +130,8 @@ must not ship as the new one. How step 1 notices that depends on who builds:
 - **With a preset** nobody knows the folder. Step 1 moves the last Distribution binary of every add-on to
   `<module>/bin/last_<file>`. An add-on with sources that gets no new binary fails the step. One without sources gets
   its own back, and a line in the log says so. When the step fails or is cancelled, the old binaries are back in their
-  places. A warning names one that could not be put back. The next export keeps it, unless the add-on has no sources and
-  a finished binary lies in its place again.
+  places. A warning names one that could not be put back. The next export puts it back before it does anything else,
+  unless the add-on has no sources and a finished binary lies in its place again.
 
 A project that was copied or moved with its `build/` folders still has caches that name the first one. Step 1 compares
 `CMAKE_CACHEFILE_DIR` with the folder the cache lies in, and fails before any cmake runs when they differ.

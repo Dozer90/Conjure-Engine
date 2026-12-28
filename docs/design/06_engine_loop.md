@@ -1101,8 +1101,8 @@ asset paths, scripts reached through directory links, and source links that leav
      `<module>/bin/last_<file>`, which never ships. An add-on with sources that has no new one after the build fails the
      step. One without gets its own back, and a line in the log says so. All are back when the step fails or is
      cancelled, and a warning names one that could not be put back. A `last_<file>` that is already there is from an
-     editor that died in this step: it is kept, and what lies in its place goes. For an add-on without sources it is the
-     other way round, as a person has put the finished binary there since.
+     editor that died in this step. Every export first puts it back in its place, also one that builds nothing. For an
+     add-on without sources it goes instead when a file lies in that place, as a person has put it there since.
 
    The editor builds Development in the same tree, so a game needs a generator with several configurations, and the
    messages say that. `module.build` holds `<project>/.conjure/addon_build.lock` (`engine::lock_addon_builds`) while its
