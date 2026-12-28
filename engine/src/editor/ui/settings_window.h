@@ -40,15 +40,17 @@ namespace conjure::editor::ui {
 
         private:
             std::string mSelected = "";     // the chosen page's key; "": the first page
+            std::string mShown = "";        // the key of the page the last frame drew; "": none
             std::string mQuery = "";
             bool mWholePage = true;         // the page shown was found by its title: every row of it shows
 
         public:
             /// <summary>
             /// Draws the column and opens the content for the page to draw, which is returned: the chosen one or, when
-            /// a search leaves it no match, the first page that has one. nullptr when nothing is to be drawn: the
-            /// window's contents are clipped away, or no page matches, which the content then says. 'rowsMatch' tells
-            /// whether a page has a row the search finds (finds()); it is asked only while there is a search.
+            /// a search leaves it no match, the first page that has one. Another page than in the last frame starts at
+            /// its top. nullptr when nothing is to be drawn: the window's contents are clipped away, or no page
+            /// matches, which the content then says. 'rowsMatch' tells whether a page has a row the search finds
+            /// (finds()); it is asked only while there is a search.
             /// </summary>
             [[nodiscard]] const settings_page *begin(
               kit::panel_shell &shell,

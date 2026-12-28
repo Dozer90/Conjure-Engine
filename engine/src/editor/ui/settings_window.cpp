@@ -90,6 +90,12 @@ namespace conjure::editor::ui {
             }
         }
         shell.end_side();
+        // All pages are drawn into one scrolling area, which would keep the place of the page before.
+        const std::string_view key = shown != nullptr ? shown->key : std::string_view{};
+        if (key != mShown) {
+            shell.content_from_top();
+            mShown.assign(key);
+        }
         if (!shell.begin_content()) {
             return nullptr;
         }

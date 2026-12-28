@@ -6,8 +6,12 @@
 
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/widget.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
 
 #include <array>
 #include <string>
@@ -36,6 +40,7 @@ namespace {
         settings_window window = {};
         std::string shown = "";
         bool gravity = false;
+        int rows = 0;       // lines of text on every page
 
         void draw(int count = 3) {
             for (int index = 0; index < count; ++index) {
@@ -50,6 +55,9 @@ namespace {
                     });
                     shown = page != nullptr ? std::string(page->key) : std::string();
                     gravity = page != nullptr && window.shows({"Gravity"});
+                    for (int row = 0; page != nullptr && row < rows; ++row) {
+                        kit::label({.text = "Row", .role = kit::type_role::BODY});
+                    }
                 });
             }
         }
@@ -63,6 +71,31 @@ namespace {
                 }
             }
             return keys;
+        }
+
+        /// <summary>
+        /// The scrolling area the pages are drawn into.
+        /// </summary>
+        [[nodiscard]] static ImGuiWindow *content() {
+            for (ImGuiWindow *candidate : ImGui::GetCurrentContext()->Windows) {
+                if (std::string_view(candidate->Name).find("##panel_content") != std::string_view::npos) {
+                    return candidate;
+                }
+            }
+            return nullptr;
+        }
+
+        /// <summary>
+        /// Scrolls the page shown to its end.
+        /// </summary>
+        void scroll_down() {
+            ImGuiWindow *page = content();
+            REQUIRE(page != nullptr);
+            REQUIRE(page->ScrollMax.y > 0.0f);
+            ImGui::SetScrollY(page, page->ScrollMax.y);
+            draw();
+            // It stays there while the page does.
+            REQUIRE(page->Scroll.y == doctest::Approx(page->ScrollMax.y));
         }
     };
 }
@@ -86,6 +119,28 @@ TEST_SUITE("editor/ui/settings_window") {
         view.draw();
         CHECK(view.shown == "second");
         CHECK(view.window.selected() == "second");
+    }
+
+    TEST_CASE("settings_window - another page starts at its top, however far the one before was scrolled down") {
+        window_view view = {};
+        view.rows = 120;
+        view.draw();
+        view.scroll_down();
+        SUBCASE("chosen in the list") {
+            view.window.select("second");
+            view.draw();
+            CHECK(view.shown == "second");
+        }
+        SUBCASE("brought by a search") {
+            view.window.set_query("GRAV");
+            view.draw();
+            CHECK(view.shown == "third");
+        }
+        REQUIRE(view.content() != nullptr);
+        CHECK(view.content()->ScrollMax.y > 0.0f);
+        CHECK(view.content()->Scroll.y == doctest::Approx(0.0f));
+        // It scrolls as before.
+        view.scroll_down();
     }
 
     TEST_CASE("settings_window - a search keeps matching pages and rows, and says when nothing matches") {

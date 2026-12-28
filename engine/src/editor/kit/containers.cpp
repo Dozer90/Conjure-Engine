@@ -1586,6 +1586,10 @@ namespace conjure::editor::kit {
         ImGui::SetCursorScreenPos(ImVec2(mSideCorner.x, mSideCorner.y));
     }
 
+    void panel_shell::content_from_top() noexcept {
+        mFromTop = true;
+    }
+
     rect panel_shell::body() const noexcept {
         if (mWindow == nullptr || (!mVisible && docked_node(*mWindow) == nullptr)) {
             return {};
@@ -1734,6 +1738,9 @@ namespace conjure::editor::kit {
             const ImVec2 padding(std::round(OWN_WINDOW_PADDING.x * scale), std::round(OWN_WINDOW_PADDING.y * scale));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
             childFlags |= ImGuiChildFlags_AlwaysUseWindowPadding;
+        }
+        if (mFromTop) {
+            ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
         }
         const bool visible = ImGui::BeginChild(CONTENT_CHILD, ImVec2(0.0f, height), childFlags, flags);
         if (mOwnWindow) {

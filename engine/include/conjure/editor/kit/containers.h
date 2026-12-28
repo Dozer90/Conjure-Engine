@@ -761,6 +761,7 @@ namespace conjure::editor::kit {
             bool mScrollable = true;            // the window may scroll (set_scrollable)
             bool mOwnWindow = false;            // a window of its own, never docked (set_window)
             bool mSideOpen = false;             // begin_side() ran and end_side() has not
+            bool mFromTop = false;              // the content is shown from its top (content_from_top)
             bool mCloseRequested = false;
             math::vec2 mSideCorner = math::vec2(0.0f);  // where the body goes on, right of the side column
             math::vec2 mFloatingSize = math::vec2(FLOATING_PANEL_WIDTH, FLOATING_PANEL_HEIGHT);
@@ -950,6 +951,12 @@ namespace conjure::editor::kit {
             /// Ends the column begin_side() opened. The body goes on at its right.
             /// </summary>
             void end_side();
+
+            /// <summary>
+            /// Shows this frame's content from its top, however far it was scrolled down: for a body that shows
+            /// something else than in the last frame. Before begin_content().
+            /// </summary>
+            void content_from_top() noexcept;
 
             /// <summary>
             /// The panel's footer (3.16.3): 24 px with a 1 px line2 line above, padding 0 10, 'start' at the left and
