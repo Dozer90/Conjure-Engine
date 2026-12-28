@@ -41,6 +41,7 @@ struct editor_user_settings
 <tr><td>public</td><td><code class="signature">console<wbr>Levels</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_<wbr>CONSOLE_<wbr>LEVELS</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">group<wbr>Duplicates</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">match<wbr>Game<wbr>Exposure</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">new<wbr>Project<wbr>Location</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">recent<wbr>Projects</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="recent-project.html">recent_<wbr>project</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">rotationForm</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"angles"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">showOnPlay</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>

@@ -73,7 +73,9 @@ ui/                    editor_layer, editor_workspace (+ editor_workspace_layout
                        property_drawer, gizmo_controller, imgui_frame_scope, start_screen, status_bar,
                        theme_applier, editor_icon (+ generated
                        editor_icon_data.cpp, see docs/handbook/brand.md); private: ui_common (helpers without
-                       ImGui), ui_forms (the kit forms of dialogs), project_flow (typed project paths),
+                       ImGui), ui_forms (the kit forms of dialogs), project_flow (typed project paths, where a new
+                       project goes), new_project_form (name, location and template: the start screen's New Project
+                       tab and File > New Project), project_icon (the icon of a project, Conjure's mark for every one),
                        safe_mode_bar (the line under the toolbar in Safe Mode),
                        scene_picture and scene_overlays (the Scene and Game pictures), module_compat (COMPAT for
                        legacy module panels), display_text.h, path_text.h
@@ -815,7 +817,16 @@ submits the dockspace, the menu bar, the toolbar and the status bar (both `kit::
 as a panel may open another), the shortcuts, the dialogs and the two questions the context holds, paints the dock
 chrome, and writes `project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). A modal dialog
 blocks all five global shortcuts, including on the frames when a panel opens or closes it. Without a project the start
-screen replaces the dockspace.
+screen replaces everything below the menu bar, the status bar included.
+
+The start screen (`start_screen`) places its parts at explicit rectangles in a `kit::screen` column 558 px wide: the
+wordmark (`kit/wordmark`, drawn from the icon registry's meshes) with the version, two tabs, and the open tab's content.
+Recent Projects lights one row at a time, the one the pointer or the keyboard moved to last (`choose_row`), and says
+when each was opened (`recent_project::lastOpened`, worded by `display::time_ago`). New Project and File > New Project
+both draw `new_project_form`. It starts where `project_flow::default_location` says: the folder the last new project
+went into (`newProjectLocation` of the user settings), else beside the open or the most recent project, else
+`platform::user_documents_directory()`. Every project's icon goes through `draw_project_icon` (`ui/project_icon.cpp`),
+the one place to change when a project can have its own.
 
 Only the Scene panel supplies a `selection_outline` with its picture. Each outermost selected entity and
 its active descendants share a group. The panel resolves their membership again on every update and reuses

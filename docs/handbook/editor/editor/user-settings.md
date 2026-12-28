@@ -103,9 +103,10 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
 <div class="function-declaration" id="function-add-recent-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_recent_project(
     <a href="user-settings/editor-user-settings.html">editor_user_settings</a> &amp;settings,
     <span class="k">const</span> std::filesystem::path &amp;root,
-    std::string_view name);</code></pre></div>
+    std::string_view name,
+    <a href="../../engine/core/types.html#symbol-i64">i64</a> openedAt = <span class="mi">0</span>);</code></pre></div>
 
-<p>Puts a project at the front of the recent list: an entry naming the same project (<code>same_recent_root</code>) is removed first and the list is cut to <code>MAX_RECENT_PROJECTS</code>. An empty <code>name</code> is replaced by the root&#x27;s folder name. <code>INVALID_ARGUMENT</code>, and the list unchanged, when <code>root</code> is empty or not absolute.</p>
+<p>Puts a project at the front of the recent list: an entry naming the same project (<code>same_recent_root</code>) is removed first and the list is cut to <code>MAX_RECENT_PROJECTS</code>. An empty <code>name</code> is replaced by the root&#x27;s folder name. <code>openedAt</code> (<code>recent_project::lastOpened</code>) never puts back the time of an entry it replaces: the later one stays. <code>INVALID_ARGUMENT</code>, and the list unchanged, when <code>root</code> is empty or not absolute.</p>
 
 #### `load_user_settings` {#function-load-user-settings}
 
@@ -133,14 +134,15 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
 <div class="function-declaration" id="function-parse-user-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../engine/core/result/result.html">core::result</a>&lt;<a href="user-settings/editor-user-settings.html">editor_user_settings</a>&gt; parse_user_settings(
     std::string_view text);</code></pre></div>
 
-<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> or <code>warnUnrecorded</code> is not a boolean, <code>undoSteps</code> or <code>undoSizeMib</code> is not an integer in its range, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. An unknown <code>rotationForm</code> or <code>colourForm</code> falls back to its own default. A <code>columnWidths</code> or <code>valueForms</code> member that is not an object, each entry of them <code>set_column_width</code> or <code>set_value_form</code> would not keep, an <code>assetsView</code> that names no view, a <code>boxSelection</code> that names no style, and a non-boolean <code>matchGameExposure</code> are dropped on their own, without a message.</p>
+<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> or <code>warnUnrecorded</code> is not a boolean, <code>undoSteps</code> or <code>undoSizeMib</code> is not an integer in its range, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. An unknown <code>rotationForm</code> or <code>colourForm</code> falls back to its own default. A <code>columnWidths</code> or <code>valueForms</code> member that is not an object, each entry of them <code>set_column_width</code> or <code>set_value_form</code> would not keep, an <code>assetsView</code> that names no view, a <code>boxSelection</code> that names no style, a non-boolean <code>matchGameExposure</code>, a <code>lastOpened</code> that is not a whole number above 0 and a <code>newProjectLocation</code> that is not an absolute folder are dropped on their own, without a message.</p>
 
 #### `record_recent_project` {#function-record-recent-project}
 
 <div class="function-declaration" id="function-record-recent-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../engine/core/result/result.html">core::result</a>&lt;<a href="user-settings/editor-user-settings.html">editor_user_settings</a>&gt; record_recent_project(
     <span class="k">const</span> std::filesystem::path &amp;configDirectory,
     <span class="k">const</span> std::filesystem::path &amp;root,
-    std::string_view name);</code></pre></div>
+    std::string_view name,
+    <a href="../../engine/core/types.html#symbol-i64">i64</a> openedAt = <span class="mi">0</span>);</code></pre></div>
 
 <p>Records a project as the most recent one: <code>update_user_settings</code> with <code>add_recent_project</code>. <code>INVALID_ARGUMENT</code>, nothing written, when <code>root</code> is empty or not absolute.</p>
 

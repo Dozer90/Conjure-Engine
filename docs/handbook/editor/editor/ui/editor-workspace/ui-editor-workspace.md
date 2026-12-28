@@ -67,7 +67,6 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Drawn<wbr>Chromes</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><span class="k">const</span> <a href="../../kit/containers/kit-panel-chrome.html">kit::<wbr>panel_<wbr>chrome</a> *&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dropped<wbr>Files</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Drop<wbr>Wait<wbr>Frames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mEmptyScene</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFramesDrawn</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrontFocus</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrontFrames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -88,6 +87,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Consumer</code></td><td><code class="signature"><span class="k">const</span> <a href="../../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Panels<wbr>Changed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Panels<wbr>Subscription</code></td><td><code class="signature"><a href="../../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mNewProject</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">new_<wbr>project_<wbr>form</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Open<wbr>Diagnostic</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPanels</code></td><td><code class="signature"><a href="../editor-panel/ui-panel-registry.html">panel_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Panels<wbr>To<wbr>Hide</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -344,7 +344,7 @@ class CONJURE_API editor_workspace
     std::string_view parentFolder,
     std::string_view name);</code></pre></div>
 
-<p>File &gt; New project: checks the name and the folder to create the project in, then sends <code>project.create</code> for &lt;<code>parentFolder</code>&gt;/&lt;name&gt; and <code>project.open</code> after the same questions as <code>request_open_project</code>. Fails like <code>request_open_project</code> (<code>ALREADY_EXISTS</code> for a folder in the way).</p>
+<p>File &gt; New project: checks the name and the folder to create the project in, then sends <code>project.create</code> for &lt;<code>parentFolder</code>&gt;/&lt;name&gt; and <code>project.open</code> after the same questions as <code>request_open_project</code>. The project starts from the template chosen in the dialog (Simple until one was). Fails like <code>request_open_project</code> (<code>ALREADY_EXISTS</code> for a folder in the way).</p>
 
 #### `request_layout_reset` {#function-request-layout-reset}
 

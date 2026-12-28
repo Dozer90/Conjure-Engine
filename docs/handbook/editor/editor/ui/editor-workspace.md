@@ -86,6 +86,12 @@ enum class pending_kind : u8 {
 
 What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held while the prompt asks, and before that while questions about an export or imports do (<code>ends_engine</code>).
 
+### `ui::project_flow::project_template` {#symbol-ui-project-flow-project-template}
+
+```cpp
+enum class project_template : u8;
+```
+
 ### `ui::unsaved_choice` {#symbol-ui-unsaved-choice}
 
 ```cpp
@@ -110,6 +116,12 @@ struct layout_menu_state;
 
 ```cpp
 struct layout_snapshot;
+```
+
+### `ui::new_project_form` {#symbol-ui-new-project-form}
+
+```cpp
+class new_project_form;
 ```
 
 ### `ui::support::folder_picker` {#symbol-ui-support-folder-picker}

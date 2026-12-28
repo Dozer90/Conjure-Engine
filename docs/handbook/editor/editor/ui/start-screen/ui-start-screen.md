@@ -48,24 +48,29 @@ class CONJURE_API start_screen final
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">CREATE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"create_project"</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mEmptyScene</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mChosen</code></td><td><code class="signature">std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-start-screen-entry.html">start_<wbr>screen_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mFiles</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../start-screen.html">project_<wbr>flow::<wbr>recent_<wbr>files</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">MENU_<wbr>OPEN_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"open"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">MENU_<wbr>REMOVE_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"remove"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">MENU_<wbr>SHOW_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"show_in_folder"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFocused</code></td><td><code class="signature">std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListedFrom</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../user-settings/recent-project.html">recent_<wbr>project</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mNewFolder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mNewName</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNewProblem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mOpenPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mNewProject</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../start-screen.html">new_<wbr>project_<wbr>form</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpenProblem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPointed</code></td><td><code class="signature">std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Recent<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mStarted</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Startup<wbr>Problem<wbr>Taken</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">NEW_<wbr>FOLDER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"new_folder"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">NEW_NAME_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"new_name"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTab</code></td><td><code class="signature"><a href="../start-screen.html#symbol-ui-start-screen-tab">tab</a></code></td><td><code class="signature">tab::RECENT</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">NEW_<wbr>FOLDER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"folder"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">NEW_NAME_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"name"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">NEW_TAB_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"new_tab"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">OPEN_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"open_project"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">OPEN_<wbr>PATH_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"open_path"</span></code></td><td>The kit keys of the screen&#x27;s fields and buttons, as the frame record lists them (a field&#x27;s key is its hidden label, &quot;##<code>open_path</code>&quot;). A recent project&#x27;s Open and Remove are <code>RECENT_OPEN_KEY</code> and <code>RECENT_REMOVE_KEY</code> under the id scope of its index (<code><a href="../../kit/widget/kit-id-scope.html">kit::id_scope</a></code>).</td></tr>
-<tr><td>public</td><td><code class="signature">RECENT_<wbr>OPEN_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"open"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">RECENT_<wbr>REMOVE_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"remove"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">RECENT_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"recent_menu"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">RECENT_<wbr>ROW_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"recent"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">RECENT_<wbr>TAB_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"recent_tab"</span></code></td><td>The kit keys of the screen&#x27;s widgets, as the frame record lists them (a field&#x27;s key is its hidden label, &quot;##name&quot;). A recent project&#x27;s row is <code>RECENT_ROW_KEY</code> and its context menu <code>RECENT_MENU_KEY</code> under the id scope of its index (<code><a href="../../kit/widget/kit-id-scope.html">kit::id_scope</a></code>), and the menu&#x27;s items follow.</td></tr>
 <tr><td>public</td><td><code class="signature">WINDOW_NAME</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature"><span class="s">"Start###conjure_<wbr>start_<wbr>screen"</span></code></td><td>The ImGui window name of the screen.</td></tr>
 </tbody>
 </table>
@@ -81,14 +86,14 @@ class CONJURE_API start_screen final
     std::string_view parentFolder,
     std::string_view name);</code></pre></div>
 
-<p>What New does: checks the name and the folder to create the project in, sends <code>project.create</code> for &lt;<code>parentFolder</code>&gt;/&lt;name&gt;, then <code>project.open</code>. On failure the sentence is kept (<code><a href="#function-new-problem-1">new_problem</a>()</code>) and the error returned: <code>INVALID_ARGUMENT</code>, <code>NOT_FOUND</code> or <code>ALREADY_EXISTS</code> from the check, or the failing command&#x27;s error.</p>
+<p>What Create does: checks the name and the folder to create the project in, sends <code>project.create</code> for &lt;<code>parentFolder</code>&gt;/&lt;name&gt; and the template chosen on the screen (Simple until one was), then <code>project.open</code>. On failure the sentence is kept (<code><a href="#function-new-problem-1">new_problem</a>()</code>) and the error returned: <code>INVALID_ARGUMENT</code>, <code>NOT_FOUND</code> or <code>ALREADY_EXISTS</code> from the check, or the failing command&#x27;s error.</p>
 
 #### `draw` {#function-draw}
 
 <div class="function-declaration" id="function-draw-1"><pre><code><span class="k">void</span> draw(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Draws the screen over the main viewport&#x27;s work area (between the menu bar and the status bar). Does nothing outside an ImGui frame. The first draw in a frame takes the host&#x27;s startup problem (why --project could not be opened) as the Open problem, so the screen says it until the next Open attempt, and the first draw after a question about renaming an old project takes it again (why the rename failed); drawing needs a current kit context, without which nothing is drawn.</p>
+<p>Draws the screen over the main viewport&#x27;s work area (below the menu bar). Does nothing outside an ImGui frame. The first draw in a frame takes the host&#x27;s startup problem (why --project could not be opened) as the Open problem, so the screen says it until the next Open attempt, and starts on New Project when there is no recent one; drawing needs a current kit context, without which nothing is drawn.</p>
 
 #### `entries` {#function-entries}
 
@@ -112,7 +117,7 @@ class CONJURE_API start_screen final
 
 <div class="function-declaration" id="function-open-problem-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;open_problem() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The last problem of Open, New and the recent list (&quot;&quot; when the last attempt worked).</p>
+<p>The last problem of Open, New and the recent list (&quot;&quot; when the last attempt worked). Opening a project one way takes back what the other way said.</p>
 
 #### `open_project` {#function-open-project}
 
@@ -120,7 +125,7 @@ class CONJURE_API start_screen final
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view folder);</code></pre></div>
 
-<p>What Open does: checks the typed folder (a project&#x27;s folder, or its .cnjr file; quotes around it are dropped) and sends <code>project.open</code>. On failure the sentence for the user is kept (<code><a href="#function-open-problem-1">open_problem</a>()</code>) and the error returned: <code>INVALID_ARGUMENT</code> or <code>NOT_FOUND</code> from the check, or the command&#x27;s error.</p>
+<p>What Open Project... does with the file it was given: checks the path (a project&#x27;s folder, or its .cnjr file; quotes around it are dropped) and sends <code>project.open</code>. On failure the sentence for the user is kept (<code><a href="#function-open-problem-1">open_problem</a>()</code>) and the error returned: <code>INVALID_ARGUMENT</code> or <code>NOT_FOUND</code> from the check, or the command&#x27;s error.</p>
 
 #### `open_recent` {#function-open-recent}
 
@@ -151,22 +156,40 @@ class CONJURE_API start_screen final
 
 ### Private
 
+#### `ask_for_project` {#function-ask-for-project}
+
+<div class="function-declaration" id="function-ask-for-project-1"><pre><code><span class="k">void</span> ask_for_project(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `choose_row` {#function-choose-row}
+
+<div class="function-declaration" id="function-choose-row-1"><pre><code><span class="k">void</span> choose_row(
+    std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt; pointed,
+    std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt; focused) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Lights the recent project the pointer or the keyboard moved to last (<code>mChosen</code>).</p>
+
 #### `draw_new` {#function-draw-new}
 
 <div class="function-declaration" id="function-draw-new-1"><pre><code><span class="k">void</span> draw_new(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <span class="k">bool</span> busy);</code></pre></div>
-
-#### `draw_open` {#function-draw-open}
-
-<div class="function-declaration" id="function-draw-open-1"><pre><code><span class="k">void</span> draw_open(
-    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <span class="k">bool</span> busy);</code></pre></div>
+    <span class="k">const</span> <a href="../../kit/layout/kit-rect.html">kit::rect</a> &amp;area);</code></pre></div>
 
 #### `draw_recent` {#function-draw-recent}
 
 <div class="function-declaration" id="function-draw-recent-1"><pre><code><span class="k">void</span> draw_recent(
-    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../kit/layout/kit-rect.html">kit::rect</a> &amp;area);</code></pre></div>
+
+<p>A tab&#x27;s content, across <code>area</code> from its top down; its bottom is not read.</p>
+
+#### `draw_tabs` {#function-draw-tabs}
+
+<div class="function-declaration" id="function-draw-tabs-1"><pre><code><span class="k">void</span> draw_tabs(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../kit/layout/kit-rect.html">kit::rect</a> &amp;row);</code></pre></div>
+
+<p>The two tabs from the left of <code>row</code> and Open Project... at its right end.</p>
 
 #### `sync_entries` {#function-sync-entries}
 
@@ -185,3 +208,8 @@ class CONJURE_API start_screen final
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-draw-open"></a>
+<a id="function-draw-open-1"></a>
+<!-- doc-legacy-anchors:end -->
