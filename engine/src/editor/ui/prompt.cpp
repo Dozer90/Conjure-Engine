@@ -25,6 +25,7 @@ namespace conjure::editor::ui {
     namespace {
         // All at 100 %.
         constexpr f32 PROMPT_WIDTH = 420.0f;
+        constexpr f32 RECOVERY_TABLE_WIDTH = 840.0f;    // a name, a time, and a size beside each other in one line
         constexpr f32 TEXT_LINE = 18.0f;
         constexpr f32 REFERENCE_ICON = 14.0f;
         constexpr f32 REFERENCE_GAP = 5.0f;
@@ -1098,7 +1099,7 @@ namespace conjure::editor::ui {
     }
 
     void prompt::append_button(std::string_view label, button_look look, bool enabled, prompt_action action) {
-        CONJURE_ASSERT(mButtons.size() < 3, "a prompt takes three buttons at most");
+        CONJURE_ASSERT(mButtons.size() < 4, "a prompt takes four buttons at most");
         mButtons.push_back({std::string(label), look, enabled, std::move(action)});
     }
 
@@ -1134,7 +1135,7 @@ namespace conjure::editor::ui {
             return false;
         }
 
-        // The dialog's row knows three places: the main button, another one and the way out.
+        // The dialog's row knows four places: the main button, another one, an extra one, and the way out.
         const auto with = [&](button_look look) {
             return std::ranges::find(mButtons, look, &button::look);
         };
@@ -1150,7 +1151,9 @@ namespace conjure::editor::ui {
             }
         }
         const auto main = destructive != none ? destructive : primary;
+        auto extra = none;
         if (destructive != none && primary != none) {
+            extra = other;
             other = primary;
         }
         const auto text = [&](auto item) {
@@ -1163,12 +1166,15 @@ namespace conjure::editor::ui {
           .confirmEnabled = main != none && main->enabled,
           .destructive = destructive != none,
           .primaryAlternative = destructive != none && primary != none,
-          .alternativeEnabled = other == none || other->enabled
+          .alternativeEnabled = other == none || other->enabled,
+          .extra = text(extra),
+          .extraEnabled = extra == none || extra->enabled
         });
         auto pressed = none;
         switch (choice) {
             case kit::dialog_choice::CONFIRM: pressed = main; break;
             case kit::dialog_choice::ALTERNATIVE: pressed = other; break;
+            case kit::dialog_choice::EXTRA: pressed = extra; break;
             case kit::dialog_choice::CANCEL: pressed = leave != none ? leave : primary; break;
             case kit::dialog_choice::NONE: return false;
         }
@@ -1281,7 +1287,10 @@ namespace conjure::editor::ui {
         question.add_text_line(std::format(
           "The following {} recovered after an unexpected shutdown:", one ? "file was" : "files were"
         ));
-        question.begin_content_box({.columns = one ? usize{1} : usize{2}});
+        if (!one) {
+            question.set_width(RECOVERY_TABLE_WIDTH);
+        }
+        question.begin_content_box({.columns = one ? usize{1} : usize{3}});
         for (const auto &file : request.files) {
             string_builder name = {};
             if (is_asset_path(file.path)) {
@@ -1291,16 +1300,23 @@ namespace conjure::editor::ui {
             }
             if (one) {
                 question.add_label_line("File", std::move(name));
-                question.add_label_line("Recovered", file.time);
+                question.add_label_line("Last Saved", file.time);
+                if (!file.size.empty()) {
+                    question.add_label_line("Size", file.size);
+                }
             } else {
                 question.add_text_line(std::move(name));
-                string_builder time = {};
-                question.add_text_line(std::move(time.append_note(file.time)));
+                for (const auto &detail : {file.time, file.size}) {
+                    string_builder note = {};
+                    question.add_text_line(std::move(note.append_note(detail)));
+                }
             }
         }
         question.end_content_box();
         question.add_button("Keep", button_look::PRIMARY, std::move(request.keep));
+        question.add_button("Save As...", button_look::PLAIN, std::move(request.saveAs));
         question.add_button("Discard", button_look::DESTRUCTIVE, std::move(request.discard));
+        question.add_button("Later", button_look::PLAIN, std::move(request.later));
         return question;
     }
 
@@ -1315,7 +1331,8 @@ namespace conjure::editor::ui {
             question.add_button("Replace...", button_look::PRIMARY, std::move(request.replace));
         }
         if (request.remove) {
-            question.add_button("Remove References", button_look::DESTRUCTIVE, std::move(request.remove));
+            const auto label = request.anyway ? "Remove Anyway" : "Remove References";
+            question.add_button(label, button_look::DESTRUCTIVE, std::move(request.remove));
         }
         question.add_button("Cancel");
         return question;

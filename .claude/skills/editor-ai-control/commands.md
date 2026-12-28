@@ -81,10 +81,12 @@ The file behind the open scene is refused unless closeOpenScene is true, which a
 changes are dropped and the undo history cleared; undoing the delete restores the file without reopening it). When
 that file is missing, the open scene is the only copy: scene.save writes it back, and undoing the delete restores
 the record alone. dryRun previews references. To resolve them, preview resolutions (asset and action: clear or
-replace with a same-type UUID in to), then repeat with expected. Legacy calls list brokenReferences. Deleting the
-project's startup scene succeeds and emits warning {code: "STARTUP_SCENE_DELETED"}. previous is what an import's
-undo passes: the .meta (metaBase64) and the record (registered) that were there before the file came, which are left
-as they were. keepFiles is history's too: the undo files that get the deleted files.
+replace with a same-type UUID in to), then repeat with expected. deadLinks in a missing source's row lists the files
+with a place that can't be cleared. Clear needs force then, and its refusal has the same details as above. Legacy
+calls list brokenReferences. Deleting the project's startup scene succeeds and emits warning {code:
+"STARTUP_SCENE_DELETED"}. previous is what an import's undo passes: the .meta (metaBase64) and the record
+(registered) that were there before the file came, which are left as they were. keepFiles is history's too: the undo
+files that get the deleted files.
 
 Arguments:
 
@@ -93,7 +95,7 @@ Arguments:
 | `asset` | `string` | no | |
 | `closeOpenScene` | `boolean` | no | |
 | `assets` | `array<string>` | no | |
-| `force` | `boolean` | no | |
+| `force` | `boolean` | no | Remove the record of a missing source although files still name it. With resolutions, clear then leaves the places that can't be cleared as dead links and lists their files in brokenReferences. A source that exists is never deleted that way. |
 | `resolutions` | `array<object>` | no | |
 | `referenceRevision` | `string` | no | |
 | `dryRun` | `boolean` | no | |

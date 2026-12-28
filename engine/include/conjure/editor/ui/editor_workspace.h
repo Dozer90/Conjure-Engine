@@ -292,6 +292,7 @@ namespace conjure::editor::ui {
             std::unique_ptr<prompts::recovery> mRecovery{}; // the recovered scene the prompt tells about
             u64 mRecoveryScene = 0;                     // the scene generation it was opened as
             std::string mRecoveryError = "";
+            bool mRecoverySaving = false;               // Save Scene As is up for the scene the prompt tells about
             std::string mDialogField = "";
             std::string mDialogSecondField = "";
             bool mEmptyScene = false;
@@ -853,6 +854,16 @@ namespace conjure::editor::ui {
             // editor_workspace_menus.cpp
             void handle_global_shortcuts(editor_context &context, bool modalAtStart);
             void draw_save_as_modal(editor_context &context);
+
+            /// <summary>
+            /// Opens Save Scene As with this path filled in. 'allowMissing': its folder is made by the save.
+            /// </summary>
+            void open_save_as(editor_context &context, std::string path, bool allowMissing);
+
+            /// <summary>
+            /// Save Scene As for the scene the recovery prompt tells about: the open one, or the copy that waits.
+            /// </summary>
+            [[nodiscard]] bool save_recovered_as(editor_context &context);
             void draw_menu_bar(editor_context &context);
             void draw_file_menu(editor_context &context);
             void undo_from_workspace(editor_context &context);

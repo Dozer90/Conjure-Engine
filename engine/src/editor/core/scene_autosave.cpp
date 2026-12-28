@@ -236,6 +236,88 @@ namespace conjure::editor {
             return vfs::write_native_file_atomic(file, std::as_bytes(std::span(data)));
         }
 
+        [[nodiscard]] core::result<std::string> unchanged_copy(
+          const std::filesystem::path &file, std::string_view checksum
+        ) {
+            CONJURE_TRY_ASSIGN(auto record, read_copy(file));
+            if (digest(record) != checksum) {
+                return io_error("The recovery copy changed outside Conjure.");
+            }
+            return record;
+        }
+
+        // Puts a recovered scene in a file that isn't there yet. 'copy' says whose the scene was, so a deleted
+        // original can come back under its own name.
+        [[nodiscard]] core::result<void> store_recovered(
+          editor_context &context,
+          std::string &path,
+          std::string_view original,
+          const scene_autosave::recovery &copy,
+          std::string_view scene
+        ) {
+            const bool restoring = path == original;
+            if (!restoring && core::str::iequals(path, original)) {
+                return support::invalid_args("Use the original spelling or choose another name.");
+            }
+            CONJURE_TRY(support::prepare_asset_write(
+              context, path, restoring ? support::asset_write_target::SOURCE : support::asset_write_target::NEW_SOURCE
+            ));
+
+            // A racing writer may have taken the name since the Save As dialog checked it.
+            const auto &root = context.project()->assets_directory();
+            const auto name = std::string_view(path).substr(PREFIX.size());
+            const auto relative = native(name);
+            const auto *former = restoring ? &copy : nullptr;
+            if ((restoring && path != original) || !available(context, path, former)) {
+                return support::invalid_args("The file name or its .meta is in use. Choose another name.");
+            }
+            const auto stage = relative.parent_path() / native(".tmp-" + core::uuid::generate().to_string());
+            vfs::native_file_system files(root);
+            CONJURE_TRY(files.write_file_atomic(text(stage), std::as_bytes(std::span(scene))));
+            if (!available(context, path, former)) {
+                (void) vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
+                return io_error("The destination changed. The recovered scene is still unsaved.");
+            }
+            // STORE, because some Linux drives (NFS) have no rename that refuses a taken name, and no name could be
+            // saved there. On those it checks the name once more and renames. Elsewhere it is the same move as COMMIT.
+            const auto moved = vfs::move_native_entry_below(root, stage, relative, vfs::native_move::STORE);
+            if (!moved.has_value()) {
+                (void) vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
+                return moved.get_error();
+            }
+
+            // register_scene_file handles new names. A known missing asset needs to be
+            // marked present instead. The editor's existing helper rebuilds a missing
+            // sidecar with that asset's id. Never pass it a retained or unreadable file.
+            auto *database = context.asset_database();
+            if (restoring && database) {
+                if (const auto id = database->find_by_path(path)) {
+                    const auto meta = root / native(std::string(name) + ".meta");
+                    auto restored = core::status::success();
+                    if (absent(meta)) {
+                        restored = database->mark_source_missing(*id);
+                        if (restored.has_value()) {
+                            restored = support::take_up_returned_source(*database, *id);
+                        }
+                    } else {
+                        restored = database->mark_source_present(*id);
+                    }
+                    if (!restored.has_value()) {
+                        CONJURE_LOG_WARN(LOG_EDITOR, "Saved '{}'. {}", path, restored.get_error().message());
+                    }
+                }
+            }
+            return core::status::success();
+        }
+
+        // Beside a sentence "310 B" would look like a typing error.
+        [[nodiscard]] std::string spoken_size(u64 bytes) {
+            if (bytes >= 1024) {
+                return core::str::format_short_bytes(bytes);
+            }
+            return std::format("{} byte{}", bytes, bytes == 1 ? "" : "s");
+        }
+
     }   // namespace
 
     std::string scene_autosave::recovery::local_time() const {
@@ -380,6 +462,7 @@ namespace conjure::editor {
             item.details.sourceHash = info["source"].as_string();
             item.details.asset = info["asset"].as_string();
             item.details.metaHash = info["metaHash"].as_string();
+            item.details.size = payload(record.value()).size();
             mOffers.push_back(std::move(item));
         }
         std::ranges::sort(mOffers, {}, [](const slot &item) { return item.details.time; });
@@ -590,6 +673,60 @@ namespace conjure::editor {
         return core::status::success();
     }
 
+    void scene_autosave::leave_copy(editor_context &context) {
+        finish(context);
+        // Without the lock the copy is nobody's: neither retire() nor the next capture() touches its file.
+        mActive.lock.release();
+        mActive.checksum.clear();
+        mCaptured = 0;
+    }
+
+    core::result<void> scene_autosave::save_copy(editor_context &context, std::string &path) {
+        if (mOffers.empty()) {
+            return support::invalid_args("The recovery copy is no longer there.");
+        }
+        if (!scene_path(path)) {
+            return support::invalid_args("Choose a scene name under Assets.");
+        }
+        if (core::str::iequals(path, context.scene_path())) {
+            // Its file may be gone, but the next Save of the open scene goes there.
+            return support::invalid_args("The open scene has this name. Choose another name.");
+        }
+        auto &item = mOffers.back();
+        CONJURE_TRY_ASSIGN(const auto record, unchanged_copy(item.file, item.checksum));
+        CONJURE_TRY(store_recovered(context, path, item.details.path, item.details, payload(record)));
+        support::register_scene_file(context, path);
+        const auto removed = remove(item);
+        if (!removed.has_value()) {
+            // The scene is saved. The worst that can follow is that the copy is offered once more.
+            CONJURE_LOG_WARN(LOG_EDITOR, "Could not remove '{}'. {}", text(item.file), removed.get_error().message());
+        }
+        later();
+        return core::status::success();
+    }
+
+    std::string scene_autosave::size_text(editor_context &context, const recovery &copy) {
+        const auto size = spoken_size(copy.size);
+        if (!scene_path(copy.path)) {
+            return size;    // never saved
+        }
+        const auto saved = context.filesystem().read_text_file(copy.path);
+        if (!saved.has_value()) {
+            return size;
+        }
+        // Another program may have written the file with line breaks and spaces, which Save leaves out.
+        const auto parsed = core::json::document::parse(saved.value());
+        const u64 before = parsed.has_value() ? parsed.value().to_canonical_string().size() : saved.value().size();
+        if (copy.size == before) {
+            return std::format("{}, the same as the saved file", size);
+        }
+        const bool more = copy.size > before;
+        return std::format(
+          "{}, {} {} than the saved file",
+          size, spoken_size(more ? copy.size - before : before - copy.size), more ? "more" : "less"
+        );
+    }
+
     bool scene_autosave::untouched(const editor_context &context) const noexcept {
         return context.scene_generation() == mFirstScene && context.scene_edits() == mFirstEdits;
     }
@@ -606,10 +743,7 @@ namespace conjure::editor {
             return support::invalid_args("Finish the current edit before opening the recovery copy.");
         }
         auto &item = mOffers.back();
-        CONJURE_TRY_ASSIGN(const auto record, read_copy(item.file));
-        if (digest(record) != item.checksum) {
-            return io_error("The recovery copy changed outside Conjure.");
-        }
+        CONJURE_TRY_ASSIGN(const auto record, unchanged_copy(item.file, item.checksum));
         const auto &details = item.details;
         const bool matches = !details.sourceHash.empty() && source_hash(context, details.path) == details.sourceHash;
         vfs::memory_file_system files;
@@ -637,75 +771,21 @@ namespace conjure::editor {
         if (!scene_path(path)) {
             return support::invalid_args("Choose a scene name under Assets.");
         }
-        const bool original = path == context.scene_path();
-        const bool restoring = !original && path == mOriginal;
-        if (!original && !restoring && core::str::iequals(path, mOriginal)) {
-            return support::invalid_args("Use the original spelling or choose another name.");
-        }
-        CONJURE_TRY(support::prepare_asset_write(
-          context, path, original || restoring ? support::asset_write_target::SOURCE :
-            support::asset_write_target::NEW_SOURCE
-        ));
         core::json::writer writer = {};
         CONJURE_TRY(scene::scene_serializer::save_scene(context.scene(), writer));
         const auto scene = writer.finish();
-        const auto bytes = std::as_bytes(std::span(scene));
-        if (original) {
-            if (mSourceHash.empty() || source_hash(context, path) != mSourceHash) {
-                mOriginal = path;
-                mSourceHash.clear();
-                context.set_scene_path({});
-                context.set_scene_dirty(true);
-                return io_error("The original is missing or changed. Use Save As to keep the recovered scene.");
-            }
-            return context.filesystem().write_file_atomic(path, bytes);
+        if (path != context.scene_path()) {
+            return store_recovered(context, path, mOriginal, mActive.details, scene);
         }
-
-        // A racing writer may have taken the name since the Save As dialog checked it.
-        const auto &root = context.project()->assets_directory();
-        const auto name = std::string_view(path).substr(PREFIX.size());
-        const auto relative = native(name);
-        const auto *former = restoring ? &mActive.details : nullptr;
-        if ((restoring && path != mOriginal) || !available(context, path, former)) {
-            return support::invalid_args("The file name or its .meta is in use. Choose another name.");
+        CONJURE_TRY(support::prepare_asset_write(context, path));
+        if (mSourceHash.empty() || source_hash(context, path) != mSourceHash) {
+            mOriginal = path;
+            mSourceHash.clear();
+            context.set_scene_path({});
+            context.set_scene_dirty(true);
+            return io_error("The original is missing or changed. Use Save As to keep the recovered scene.");
         }
-        const auto stage = relative.parent_path() / native(".tmp-" + core::uuid::generate().to_string());
-        vfs::native_file_system files(root);
-        CONJURE_TRY(files.write_file_atomic(text(stage), bytes));
-        if (!available(context, path, former)) {
-            (void) vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
-            return io_error("The destination changed. The recovered scene is still unsaved.");
-        }
-        // STORE, because some Linux drives (NFS) have no rename that refuses a taken name, and no name could be saved
-        // there. On those it checks the name once more and renames. Elsewhere it is the same move as COMMIT.
-        const auto moved = vfs::move_native_entry_below(root, stage, relative, vfs::native_move::STORE);
-        if (!moved.has_value()) {
-            (void) vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
-            return moved.get_error();
-        }
-
-        // register_scene_file handles new names. A known missing asset needs to be
-        // marked present instead. The editor's existing helper rebuilds a missing
-        // sidecar with that asset's id. Never pass it a retained or unreadable file.
-        auto *database = context.asset_database();
-        if (restoring && database) {
-            if (const auto id = database->find_by_path(path)) {
-                const auto meta = root / native(std::string(name) + ".meta");
-                auto restored = core::status::success();
-                if (absent(meta)) {
-                    restored = database->mark_source_missing(*id);
-                    if (restored.has_value()) {
-                        restored = support::take_up_returned_source(*database, *id);
-                    }
-                } else {
-                    restored = database->mark_source_present(*id);
-                }
-                if (!restored.has_value()) {
-                    CONJURE_LOG_WARN(LOG_EDITOR, "Saved '{}'. {}", path, restored.get_error().message());
-                }
-            }
-        }
-        return core::status::success();
+        return context.filesystem().write_file_atomic(path, std::as_bytes(std::span(scene)));
     }
 
 }   // namespace conjure::editor

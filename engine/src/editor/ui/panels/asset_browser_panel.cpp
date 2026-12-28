@@ -549,6 +549,25 @@ namespace conjure::editor::ui {
                         }));
                     }
                 }
+                return send(context, answers);
+            }
+
+            /// <summary>
+            /// Clears every reference. 'anyway' leaves those that can't be cleared as dead links.
+            /// </summary>
+            [[nodiscard]] bool clear_all(editor_context &context, bool anyway) {
+                auto answers = core::json::document::array();
+                for (const auto item : preview->root()["referenceRows"]) {
+                    answers.push_back(core::json::object({{"asset", item["asset"]}, {"action", "clear"}}));
+                }
+                request.erase("force");
+                if (anyway) {
+                    request.set("force", true);
+                }
+                return send(context, answers);
+            }
+
+            [[nodiscard]] bool send(editor_context &context, const core::json::document &answers) {
                 const auto taken = refresh(context, answers);
                 if (!taken.has_value()) {
                     CONJURE_LOG_WARN(LOG_EDITOR, "ui: {} failed: {}", command(), taken.get_error().message());
@@ -728,27 +747,60 @@ namespace conjure::editor::ui {
         };
 
         /// <summary>
-        /// Every file that uses a missing one.
+        /// Whether a file goes on naming the missing one after everything that can be cleared is.
         /// </summary>
-        [[nodiscard]] std::shared_ptr<prompt> user_lines(editor_context &context, const core::json::value &users) {
-            if (users.size() == 0) {
+        [[nodiscard]] bool leaves_dead_links(const core::json::value &rows) {
+            return std::any_of(rows.begin(), rows.end(), [](const auto row) { return row["deadLinks"].size() != 0; });
+        }
+
+        /// <summary>
+        /// Every file that uses a missing one, once. Those that would keep a dead link stand apart.
+        /// </summary>
+        [[nodiscard]] std::shared_ptr<prompt> user_lines(editor_context &context, const core::json::value &rows) {
+            std::set<std::string_view> dead = {};
+            std::set<std::string_view> cleared = {};
+            for (const auto row : rows) {
+                for (const auto user : row["deadLinks"]) {
+                    dead.insert(user.as_string());
+                }
+            }
+            for (const auto row : rows) {
+                for (const auto user : row["users"]) {
+                    if (!dead.contains(user.as_string())) {
+                        cleared.insert(user.as_string());
+                    }
+                }
+            }
+            if (dead.empty() && cleared.empty()) {
                 return {};
             }
             auto list = std::make_shared<prompt>();
-            list->begin_content_box();
-            list->add_subtitle("Used By");
-            std::vector<std::string> files = {};
-            for (const auto item : users) {
-                const auto user = item.as_string();
-                if (is_file(context, user)) {
-                    files.emplace_back(user);
-                } else {
-                    string_builder line = {};
-                    list->add_text_line(std::move(line.append_name(user, icons::SCENE)));
+            const auto add_box = [&](const std::set<std::string_view> &users, std::string_view heading) {
+                list->begin_content_box();
+                if (!heading.empty()) {
+                    list->add_subtitle(heading);
                 }
+                std::vector<std::string> files = {};
+                for (const auto user : users) {
+                    if (is_file(context, user)) {
+                        files.emplace_back(user);
+                    } else {
+                        string_builder line = {};
+                        list->add_text_line(std::move(line.append_name(user, icons::SCENE)));
+                    }
+                }
+                list->add_asset_lines(files, files.size());
+                list->end_content_box();
+            };
+            if (!cleared.empty()) {
+                add_box(cleared, "Used By");
             }
-            list->add_asset_lines(files, files.size());
-            list->end_content_box();
+            if (!dead.empty()) {
+                list->add_text_line(std::format(
+                  "The following {} will keep a dead link:", dead.size() == 1 ? "file" : "files"
+                ));
+                add_box(dead, {});
+            }
             return list;
         }
 
@@ -1432,7 +1484,10 @@ namespace conjure::editor::ui {
             }
             return confirmed;
         }
-        if (file_presence(context, uuid) == editor::support::source_presence::THERE || rows.size() > 1) {
+        // The parts of a file, such as a model's meshes, each get an answer in the table of the files in use, except
+        // when a missing file leaves dead links: it can only be removed whole.
+        const bool there = file_presence(context, uuid) == editor::support::source_presence::THERE;
+        if (there || (rows.size() > 1 && !leaves_dead_links(rows))) {
             mPendingFolder = std::make_unique<folder_delete>();
             auto &question = *mPendingFolder;
             question.database = context.asset_database();
@@ -1503,16 +1558,14 @@ namespace conjure::editor::ui {
         auto &choices = state->choices;
         const auto preview = choices.preview;   // until the choice has replaced it
         const auto rows = preview->root()["referenceRows"];
-        if (rows.size() != 1) {
+        const bool anyway = leaves_dead_links(rows);
+        if (rows.size() != 1 && !anyway) {
             // Asked again after a refusal. Nothing uses the asset any more, or several parts of it are in use, which
             // take the table of the files in use.
             (void) send_delete(context, state->uuid, state->path, state->closesScene, true);
             return;
         }
-        if (!rows[0]["reason"].as_string().empty()) {
-            return;
-        }
-        if (!choices.choose(context, rows[0], "clear")) {
+        if (!choices.clear_all(context, anyway)) {
             mPendingMissing = std::move(state);     // the question stays, with the reason
             return;
         }
@@ -3085,15 +3138,16 @@ namespace conjure::editor::ui {
         const auto preview = choices.preview;   // until a choice has replaced it
         const auto rows = preview->root()["referenceRows"];
         const auto row = rows[0];
-        const auto why = row["reason"].as_string();
-        const bool canRemove = editing && why.empty() && !state.taken;
-        const bool canReplace = canRemove && rows.size() == 1 && row["canReplace"].as_bool();
+        const bool anyway = leaves_dead_links(rows);
+        const std::string_view label = anyway ? "Remove Anyway" : "Remove References";
+        const bool canRemove = editing && !state.taken;
+        const bool canReplace = canRemove && !anyway && rows.size() == 1 && row["canReplace"].as_bool();
         bool replace = false;
         bool remove = false;
         if (!choices.names) {
-            choices.names = user_lines(context, row["users"]);
+            choices.names = user_lines(context, rows);
         }
-        prompts::broken_reference broken = {.missing = path, .users = choices.names};
+        prompts::broken_reference broken = {.missing = path, .users = choices.names, .anyway = anyway};
         broken.remove = [&] { return remove = true; };
         if (canReplace) {
             broken.replace = [&] {
@@ -3102,17 +3156,16 @@ namespace conjure::editor::ui {
             };
         }
         prompt question = prompts::broken_reference_prompt(std::move(broken));
-        question.set_button_enabled("Remove References", canRemove);
+        question.set_button_enabled(label, canRemove);
         if (state.taken) {
             question.add_text_line("Another asset now has its name.");
         }
         if (closes) {
-            question.add_text_line("Remove References closes the open scene, and Undo can't bring it back.");
+            question.add_text_line(std::format("{} closes the open scene, and Undo can't bring it back.", label));
         }
         if (!editing) {
             question.add_problem("Stop playing before removing the asset.");
         }
-        question.add_problem(why);
         question.add_problem(choices.problem);
         if (question.draw(dialog)) {
             if (remove) {

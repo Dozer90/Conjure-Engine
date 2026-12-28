@@ -293,7 +293,8 @@ namespace conjure::editor::resolving {
                 continue;
             }
             for (const auto &use : entry.sites) {
-                if (work.removed.contains(use.owner)) {
+                // A place that can't be cleared got past preview() only with force. It stays as a dead link.
+                if (work.removed.contains(use.owner) || !use.reason.empty()) {
                     continue;
                 }
                 const auto &answer = work.choices.at(key);

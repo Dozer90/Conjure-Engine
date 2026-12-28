@@ -20,50 +20,50 @@
 
 namespace conjure::editor::support {
 
+    void register_scene_file(editor_context &context, std::string_view path) {
+        assets::asset_database *database = context.asset_database();
+        if (database == nullptr || database->find_by_path(path).has_value()) {
+            return;
+        }
+        const core::result<assets::asset_id> added = database->add_file(path);
+        if (!added.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "scene file '{}' was not registered as an asset: {}",
+              path,
+              added.get_error().message()
+            );
+            return;
+        }
+        if (context.engine_context().jobs == nullptr) {
+            return;
+        }
+        const std::array<assets::asset_id, 1> ids = {added.value()};
+        const core::result<assets::import_report> imported = database->import(ids, *context.engine_context().jobs);
+        // The scene file itself is saved; only its asset record lags behind, so this is worth a warning, not a
+        // failed save.
+        if (!imported.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "scene file '{}' was registered but its import failed: {}",
+              path,
+              imported.get_error().message()
+            );
+            return;
+        }
+        if (imported.value().sourcesFailed > 0) {
+            const std::vector<assets::import_failure> &failures = imported.value().failures;
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "scene file '{}' was registered but its import failed: {}",
+              path,
+              failures.empty() ? std::string_view("no reason given") : std::string_view(failures.front().message)
+            );
+        }
+    }
+
     namespace {
         constexpr u32 MAX_HIERARCHY_DEPTH_ARG = 64;
-
-        void register_scene_file(editor_context &context, std::string_view path) {
-            assets::asset_database *database = context.asset_database();
-            if (database == nullptr || database->find_by_path(path).has_value()) {
-                return;
-            }
-            const core::result<assets::asset_id> added = database->add_file(path);
-            if (!added.has_value()) {
-                CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "scene file '{}' was not registered as an asset: {}",
-                  path,
-                  added.get_error().message()
-                );
-                return;
-            }
-            if (context.engine_context().jobs == nullptr) {
-                return;
-            }
-            const std::array<assets::asset_id, 1> ids = {added.value()};
-            const core::result<assets::import_report> imported = database->import(ids, *context.engine_context().jobs);
-            // The scene file itself is saved; only its asset record lags behind, so this is worth a warning, not a
-            // failed save.
-            if (!imported.has_value()) {
-                CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "scene file '{}' was registered but its import failed: {}",
-                  path,
-                  imported.get_error().message()
-                );
-                return;
-            }
-            if (imported.value().sourcesFailed > 0) {
-                const std::vector<assets::import_failure> &failures = imported.value().failures;
-                CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "scene file '{}' was registered but its import failed: {}",
-                  path,
-                  failures.empty() ? std::string_view("no reason given") : std::string_view(failures.front().message)
-                );
-            }
-        }
 
         /// <summary>
         /// INVALID_ARGS for a path argument that normalise_scene_path() cannot turn into a scene path inside a

@@ -441,6 +441,12 @@ namespace conjure::editor::support {
     );
 
     /// <summary>
+    /// Adds a scene file that was just written to the asset database and imports it. A problem is only logged: the
+    /// file itself is saved.
+    /// </summary>
+    void register_scene_file(editor_context &context, std::string_view path);
+
+    /// <summary>
     /// File replay never regenerates prefab ids. Restore the corresponding scene markers by entity guid,
     /// including the links that belonged to nested instances before Create.
     /// </summary>

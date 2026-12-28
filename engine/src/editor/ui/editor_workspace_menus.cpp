@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/project_rename.h"
+#include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
@@ -466,12 +467,15 @@ namespace conjure::editor::ui {
         }
         const std::string_view name = context.scene().name();
         if (!context.scene_path().empty()) {
-            mSaveAsPath = context.scene_path();
-        } else if (name.empty()) {
-            mSaveAsPath = "scenes/untitled";
+            open_save_as(context, context.scene_path(), false);
         } else {
-            mSaveAsPath = std::format("scenes/{}", name);
+            const bool plain = name.find('/') == std::string_view::npos;
+            open_save_as(context, std::format("scenes/{}", name.empty() ? "untitled" : name), plain);
         }
+    }
+
+    void editor_workspace::open_save_as(editor_context &context, std::string path, bool allowMissing) {
+        mSaveAsPath = std::move(path);
         std::string_view relative = mSaveAsPath;
         if (relative.starts_with(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME)) {
             relative.remove_prefix(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME.size());
@@ -482,7 +486,7 @@ namespace conjure::editor::ui {
         const usize slash = relative.rfind('/');
         mSaveName = slash == std::string_view::npos ? relative : relative.substr(slash + 1);
         const auto folder = slash == std::string_view::npos ? std::string_view() : relative.substr(0, slash);
-        mSaveLocation->reset(context, folder, context.scene_path().empty() && folder == "scenes");
+        mSaveLocation->reset(context, folder, allowMissing);
         mSaveAsError.clear();
         mSaveAsPending = true;
         mSaveAsOpenRequested = true;
@@ -510,6 +514,27 @@ namespace conjure::editor::ui {
                 show_message(done.get_error().message());
             }
         }
+        return true;
+    }
+
+    bool editor_workspace::save_recovered_as(editor_context &context) {
+        if (context.moment().generation != mRecoveryScene) {
+            return false;   // another scene was opened in this very frame, and draw_recovery() closes the prompt
+        }
+        if (!mRecovery->keep) {
+            // It is the open scene.
+            if (!save_scene_as(context, mSaveAsPath)) {
+                return false;
+            }
+        } else {
+            std::string path = editor_context::normalise_scene_path(mSaveAsPath);
+            if (!support::succeeded(scene_autosave::get(context)->save_copy(context, path), mSaveAsError)) {
+                return false;
+            }
+            mSaveAsPending = false;
+        }
+        mRecovery.reset();
+        mRecoverySaving = false;
         return true;
     }
 
@@ -971,7 +996,8 @@ namespace conjure::editor::ui {
         }
         // Saved through save_scene_as() from elsewhere, or the scene went away while the dialog was up: then an action
         // the unsaved-changes prompt held for this save goes with it, rather than follow some later save.
-        if (!mSaveAsPending || !context.has_scene()) {
+        // A recovery copy can be saved without a scene.
+        if (!mSaveAsPending || (!context.has_scene() && !mRecoverySaving)) {
             if (mSaveAsPending) {
                 mPending.reset();
             }
@@ -991,7 +1017,9 @@ namespace conjure::editor::ui {
             }
             question.set_button_enabled("Save", valid);
         });
-        question.add_button("Save", button_look::PRIMARY, [&] { return save_scene_as(context, mSaveAsPath); });
+        question.add_button("Save", button_look::PRIMARY, [&] {
+            return mRecoverySaving ? save_recovered_as(context) : save_scene_as(context, mSaveAsPath);
+        });
         question.add_button("Cancel", button_look::PLAIN, [&] {
             // Cancelling the save also cancels what the unsaved-changes prompt held for it.
             mSaveAsPending = false;

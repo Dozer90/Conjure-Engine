@@ -1957,6 +1957,8 @@ namespace conjure::editor::kit {
                 return "alternative";
             case dialog_choice::CANCEL:
                 return "cancel";
+            case dialog_choice::EXTRA:
+                return "extra";
             default:
                 return {};
         }
@@ -1973,24 +1975,28 @@ namespace conjure::editor::kit {
             bool enabled = true;
         };
 
-        [[nodiscard]] std::array<dialog_button, 3> buttons_of(const dialog_buttons &buttons) {
-            std::array<dialog_button, 3> row = {};
+        [[nodiscard]] std::array<dialog_button, 4> buttons_of(const dialog_buttons &buttons) {
+            std::array<dialog_button, 4> row = {};
             row[0].key = "confirm";
             row[0].props.label = buttons.confirm;
             row[0].props.look = buttons.destructive ? button_look::FRAMED : button_look::PRIMARY;
             row[0].props.emphasis = buttons.destructive ? tone::ERR : tone::NONE;
             row[0].choice = dialog_choice::CONFIRM;
             row[0].enabled = buttons.confirmEnabled;
-            row[1].key = "alternative";
-            row[1].props.label = buttons.alternative;
-            row[1].choice = dialog_choice::ALTERNATIVE;
-            row[1].enabled = buttons.alternativeEnabled;
-            row[2].key = "cancel";
-            row[2].props.label = buttons.cancel;
-            row[2].choice = dialog_choice::CANCEL;
+            row[1].key = "extra";
+            row[1].props.label = buttons.extra;
+            row[1].choice = dialog_choice::EXTRA;
+            row[1].enabled = buttons.extraEnabled;
+            row[2].key = "alternative";
+            row[2].props.label = buttons.alternative;
+            row[2].choice = dialog_choice::ALTERNATIVE;
+            row[2].enabled = buttons.alternativeEnabled;
+            row[3].key = "cancel";
+            row[3].props.label = buttons.cancel;
+            row[3].choice = dialog_choice::CANCEL;
             if (buttons.primaryAlternative && !buttons.alternative.empty()) {
-                row[1].props.look = button_look::PRIMARY;
-                std::swap(row[0], row[1]);
+                row[2].props.look = button_look::PRIMARY;
+                std::swap(row[0], row[2]);
             }
             return row;
         }
@@ -2172,8 +2178,10 @@ namespace conjure::editor::kit {
                 }
                 const f32 buttonWidth = measure(button.props, metrics, tokens).x;
                 const bool left = row.alternativeLeft && button.choice == dialog_choice::ALTERNATIVE;
-                const f32 shift = row.alternativeLeft && button.choice == dialog_choice::CONFIRM
-                  ? measure(buttons_of(row)[1].props, metrics, tokens).x + gap : 0.0f;
+                // What stands before the alternative takes the place it leaves.
+                const bool leading = button.choice == dialog_choice::CONFIRM || button.choice == dialog_choice::EXTRA;
+                const f32 shift = row.alternativeLeft && leading
+                  ? measure(button_props{.label = row.alternative}, metrics, tokens).x + gap : 0.0f;
                 const math::vec2 origin(left ? area.min.x : x + shift, area.min.y);
                 const rect bounds = rect::at(origin, math::vec2(buttonWidth, natural.y));
                 x += buttonWidth + gap;

@@ -706,8 +706,8 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
-    /// The buttons of a dialog's row, right-aligned in this order: the default (PRIMARY), an alternative and the cancel
-    /// button (FRAMED). An empty label leaves its button out.
+    /// The buttons of a dialog's row, right-aligned in this order: the default (PRIMARY), an extra one, an alternative,
+    /// and the cancel button (FRAMED). An empty label leaves its button out.
     /// </summary>
     struct dialog_buttons {
         std::string_view confirm = {};          // the default button ("Save"), which Enter presses
@@ -723,6 +723,8 @@ namespace conjure::editor::kit {
                                                 // confirm: it stands first, Enter presses it and the keyboard starts
                                                 // on it
         bool alternativeEnabled = true;         // false: the alternative is disabled
+        std::string_view extra = {};            // a fourth choice, always second ("Save As...")
+        bool extraEnabled = true;
     };
 
     /// <summary>
@@ -732,11 +734,12 @@ namespace conjure::editor::kit {
         NONE = 0,
         CONFIRM,
         ALTERNATIVE,
-        CANCEL
+        CANCEL,
+        EXTRA
     };
 
     /// <summary>
-    /// "none", "confirm", "alternative", "cancel"; "" outside the enumeration.
+    /// "none", "confirm", "alternative", "cancel", "extra"; "" outside the enumeration.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(dialog_choice choice) noexcept;
 
@@ -815,7 +818,7 @@ namespace conjure::editor::kit {
 
             /// <summary>
             /// The dialog's note as the body's last line, when it has one, and the button row, DIALOG_PADDING below
-            /// the body: kit buttons keyed "confirm", "alternative" and "cancel".
+            /// the body: kit buttons keyed "confirm", "extra", "alternative", and "cancel".
             /// Returns the button pressed, or CONFIRM on Enter (when the default button is enabled and not
             /// destructive; ALTERNATIVE when that is the safe primary action beside a destructive one) and CANCEL on
             /// Escape, as long as the dialog has the keyboard and nothing was open above it when the frame began:

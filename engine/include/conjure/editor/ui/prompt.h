@@ -311,7 +311,7 @@ namespace conjure::editor::ui {
             void add_subtitle(std::string_view text);
 
             /// <summary>
-            /// A label and its text: "Recovered", "02:00 pm on December 28th 2026". The texts of neighbours line up.
+            /// A label and its text: "Last Saved", "02:00 pm on December 28th 2026". The texts of neighbours line up.
             /// </summary>
             void add_label_line(std::string_view label, string_builder text);
 
@@ -398,7 +398,8 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// A button. They stand at the right in the order they are added. An action that returns nothing closes the
-            /// prompt, one that returns false keeps it open. A prompt takes three buttons at most.
+            /// prompt, one that returns false keeps it open. A prompt takes four buttons at most: a fourth one needs a
+            /// PRIMARY one and a DESTRUCTIVE one beside it. The last PLAIN one is the way out, which Escape presses.
             /// </summary>
             template <std::invocable Action>
             void add_button(std::string_view label, button_look look, Action &&action, bool enabled = true) {
@@ -494,12 +495,15 @@ namespace conjure::editor::ui {
         struct recovered_file {
             std::string path = {};              // a scene that was never saved has only its name here
             std::string time = {};
+            std::string size = {};              // and the difference from the saved file; empty: not shown
         };
 
         struct recovery {
             std::vector<recovered_file> files = {};
             prompt_action keep = {};
             prompt_action discard = {};
+            prompt_action saveAs = {};
+            prompt_action later = {};
         };
 
         struct broken_reference {
@@ -507,6 +511,7 @@ namespace conjure::editor::ui {
             std::shared_ptr<prompt> users = {};     // a line for each file that uses it, kept by the caller
             prompt_action replace = {};         // empty: no such button
             prompt_action remove = {};          // empty: no such button
+            bool anyway = false;                // 'remove' leaves dead links behind, and says so
         };
 
         [[nodiscard]] CONJURE_API prompt delete_prompt(deletion request);

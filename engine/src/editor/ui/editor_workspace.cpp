@@ -40,6 +40,8 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -118,6 +120,31 @@ namespace conjure::editor::ui {
         constexpr std::string_view TRUST_DIALOG_KEY = "trust_project";
         constexpr std::string_view IMPORT_WAIT_KEY = "import_wait";
         constexpr std::string_view UNRECORDED_DIALOG_KEY = "unrecorded_change";
+
+        // Where Save As... of a recovered scene starts: beside its file, under the first free name, counted as
+        // Duplicate counts. A scene that was never saved is told by its name and starts where a new one is saved.
+        [[nodiscard]] std::string recovered_path(editor_context &context, std::string_view scene) {
+            constexpr std::string_view SCHEME = "assets://";
+            constexpr std::string_view ENDING = ".scene.json";
+            std::string stem(scene);
+            if (!scene.starts_with(SCHEME)) {
+                stem = std::format("{}scenes/{}", SCHEME, scene.empty() ? "untitled" : scene);
+            } else if (core::str::iends_with(scene, ENDING)) {
+                stem.resize(stem.size() - ENDING.size());
+            }
+            const auto taken = [&context](std::string_view path) {
+                auto &files = context.filesystem();
+                const auto *database = context.asset_database();
+                return files.exists(path) || files.exists(assets::meta_path_of(path)) ||
+                  (database != nullptr && database->find_by_path(path).has_value());
+            };
+            stem += "_recovered";
+            auto path = std::format("{}{}", stem, ENDING);
+            for (usize next = 2; taken(path); ++next) {
+                path = std::format("{} {}{}", stem, next, ENDING);
+            }
+            return path;
+        }
     }
 
     editor_workspace::editor_workspace() :
@@ -688,7 +715,11 @@ namespace conjure::editor::ui {
                 return;
             }
             mRecovery = std::make_unique<prompts::recovery>();
-            mRecovery->files = {{copy->path.empty() ? copy->name : copy->path, copy->local_time()}};
+            mRecovery->files = {{
+              .path = copy->path.empty() ? copy->name : copy->path,
+              .time = copy->local_time(),
+              .size = scene_autosave::size_text(context, *copy)
+            }};
             mRecoveryError.clear();
             const auto openCopy = [this, &context] {
                 const auto opened = scene_autosave::get(context)->open_copy(context);
@@ -722,17 +753,30 @@ namespace conjure::editor::ui {
             mRecoveryScene = context.moment().generation;
             kit::open_popup(KEY);
         }
+        if (mRecoverySaving && !mSaveAsPending) {
+            // Save Scene As was cancelled, so the question comes back.
+            mRecoverySaving = false;
+            kit::open_popup(KEY);
+        }
         const kit::stock_canary_scope canary;
         const bool failed = !mRecoveryError.empty();
-        if (!kit::is_popup_open(KEY) || !autosave || (!failed && context.moment().generation != mRecoveryScene)) {
+        const bool shown = mRecoverySaving || kit::is_popup_open(KEY);
+        if (!shown || !autosave || (!failed && context.moment().generation != mRecoveryScene)) {
             // Another scene was opened meanwhile, so there is nothing left to decide.
             prompt::close(KEY);
+            if (std::exchange(mRecoverySaving, false)) {
+                mSaveAsPending = false;
+            }
             mRecovery.reset();
+            return;
+        }
+        if (mRecoverySaving) {
             return;
         }
         const auto later = [&] {
             autosave->later();
             mRecovery.reset();
+            return true;
         };
         const auto &file = mRecovery->files.front();
         if (failed) {
@@ -759,8 +803,14 @@ namespace conjure::editor::ui {
             return;
         }
         auto request = *mRecovery;
+        request.saveAs = [&] {
+            mRecoverySaving = true;
+            open_save_as(context, recovered_path(context, file.path), true);
+            return true;
+        };
         if (request.keep) {
             // The copy still waits and brought its answers.
+            request.later = later;
             prompts::recovery_prompt(std::move(request)).draw(KEY);
             return;
         }
@@ -778,6 +828,11 @@ namespace conjure::editor::ui {
                 show_message(answer.get_error().message());
             }
             return true;
+        };
+        request.later = [&, back = request.discard] {
+            // The saved scene comes back as after Discard, but the copy stays.
+            autosave->leave_copy(context);
+            return back();
         };
         prompts::recovery_prompt(std::move(request)).draw(KEY);
     }

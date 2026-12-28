@@ -370,7 +370,8 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// Remove References clears editable fields and removes the missing asset in one step.
+            /// Remove References clears editable fields and removes the missing asset in one step. Remove Anyway, its
+            /// name when some places can't be cleared, leaves those as dead links.
             /// Closing an open scene also requires its separate confirmation.
             /// Nothing without a pending one, or when the file is back. When something else uses the asset by now, the
             /// question stays and names what does.

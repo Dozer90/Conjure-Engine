@@ -25,6 +25,7 @@ namespace conjure::editor {
                 std::string sourceHash = "";
                 std::string asset = "";
                 std::string metaHash = "";
+                u64 size = 0;               // of the scene alone, in bytes
 
                 [[nodiscard]] std::string local_time() const;
             };
@@ -118,12 +119,34 @@ namespace conjure::editor {
             [[nodiscard]] core::result<void> discard_copy();
 
             /// <summary>
+            /// Saves the waiting copy as a new scene, whose file and .meta must not exist yet, and removes the copy.
+            /// The open scene and its Undo history stay as they are. 'path' becomes the spelling on disk.
+            /// </summary>
+            [[nodiscard]] core::result<void> save_copy(editor_context &context, std::string &path);
+
+            /// <summary>
+            /// How large a copy's scene is, and how far from its saved file: "48.2 KB, 310 bytes less than the saved
+            /// file". Both count as Save writes them. A scene without a saved file has only its own size.
+            /// </summary>
+            [[nodiscard]] static std::string size_text(editor_context &context, const recovery &copy);
+
+            /// <summary>
             /// The saved file the open recovered scene was made from; empty for a scene that never had one.
             /// </summary>
             [[nodiscard]] const std::string &original() const noexcept {
                 return mOriginal;
             }
+
+            /// <summary>
+            /// Leaves the waiting copy on disk. It is offered again the next time the project opens.
+            /// </summary>
             void later();
+
+            /// <summary>
+            /// later() for the copy that is open: the recovered scene may be closed now and its copy stays. The next
+            /// copy goes to a file of its own.
+            /// </summary>
+            void leave_copy(editor_context &context);
 
         private:
             void discover();

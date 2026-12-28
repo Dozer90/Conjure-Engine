@@ -142,6 +142,17 @@ namespace conjure::editor::resolving {
             return core::status::success();
         }
 
+        [[nodiscard]] core::json::document names_array(const std::set<std::string> &names, usize most) {
+            auto list = core::json::document::array();
+            for (const auto &name : names) {
+                if (most-- == 0) {
+                    break;
+                }
+                list.push_back(name);
+            }
+            return list;
+        }
+
         // The importer finds a font's glyph list by the font's own name, so the list moves along under the new one, as
         // in asset.move. Nothing else can be chosen for it then.
         [[nodiscard]] core::result<std::map<std::string, std::string>> glyph_lists_of_moves(
@@ -218,8 +229,12 @@ namespace conjure::editor::resolving {
         using row_place = std::tuple<std::string_view, std::string_view, std::string_view>;     // into work.items
         std::map<row_place, core::json::document> byPath = {};
         bool complete = true;
+        // A missing file may go although something keeps naming it. One that exists never does.
+        const bool force = work.folder.empty() && invocation.args["force"].as_bool();
+        std::set<std::string> broken = {};
         for (const auto &[key, entry] : work.items) {
             std::set<std::string> users = {};
+            std::set<std::string> stuck = {};       // the users with a place that can't be cleared
             std::string why = "";
             bool instances = false;
             for (const auto &use : entry.sites) {
@@ -232,6 +247,7 @@ namespace conjure::editor::resolving {
                 instances = instances || use.kind == storage::INSTANCE;
                 if (!use.reason.empty()) {
                     why = use.reason;
+                    stuck.insert(use.owner);
                 }
             }
             const auto follows = glyphLists.find(entry.path);
@@ -243,10 +259,6 @@ namespace conjure::editor::resolving {
             if (users.empty()) {
                 work.choices.erase(key);
                 continue;
-            }
-            auto paths = core::json::document::array();
-            for (const auto &user : users) {
-                paths.push_back(user);
             }
             const auto &answer = work.choices[key];
             if (answer.action.empty()) {
@@ -262,7 +274,13 @@ namespace conjure::editor::resolving {
                 if (work.retained.contains(entry.path)) {
                     return invalid_args("Keep or move all parts of the same file together.");
                 }
-                if (!why.empty()) {
+                if (!why.empty() && force && entry.missing && answer.action == "clear") {
+                    broken.insert(stuck.begin(), stuck.end());
+                } else if (!why.empty()) {
+                    invocation.errorDetails.set("missingSource", entry.missing);
+                    invocation.errorDetails.set("path", entry.path);
+                    invocation.errorDetails.set("count", static_cast<u64>(stuck.size()));
+                    invocation.errorDetails.set("references", names_array(stuck, 20));
                     return invalid_args(std::format("{}: {}", entry.path, why));
                 }
                 if (instances && answer.action == "replace") {
@@ -273,7 +291,9 @@ namespace conjure::editor::resolving {
             }
             byPath.emplace(row_place(entry.path, entry.part, key), core::json::object({
               {"asset", key}, {"path", entry.path}, {"part", entry.part}, {"type", entry.type},
-              {"users", paths}, {"action", answer.action}, {"to", answer.to}, {"reason", why},
+              {"users", names_array(users, users.size())},
+              {"action", answer.action}, {"to", answer.to}, {"reason", why},
+              {"deadLinks", names_array(stuck, work.folder.empty() && entry.missing ? stuck.size() : 0)},
               {"canMove", !work.folder.empty() && !entry.missing && !entry.type.empty()},
               {"canReplace", why.empty() && !instances && !entry.type.empty()}
             }));
@@ -331,6 +351,9 @@ namespace conjure::editor::resolving {
             CONJURE_TRY(check_rest(work));
         }
         outcome.result.set("referenceRows", rows);
+        if (force) {
+            outcome.result.set("brokenReferences", names_array(broken, broken.size()));
+        }
         outcome.result.set("ready", work.ready);
         outcome.result.set("referenceRevision", revision);
         outcome.result.set("expected", expected);

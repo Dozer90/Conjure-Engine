@@ -483,7 +483,14 @@ In a windowed editing session, `scene_autosave` copies the dirty edit scene afte
 at most once a minute while it changes. Entering Play also captures outstanding changes first.
 The editor thread serializes the scene. One job replaces a checksummed record below
 `.conjure/autosave`, independent of import, Startup Scene and Undo. Save and intentional discard
-wait for that writer before removing the copy. Closing an offer with Later keeps it for another launch.
+wait for that writer before removing the copy.
+
+The File Recovery prompt has four answers. Keep leaves the recovered scene open as unsaved changes.
+Discard removes the copy. Later leaves the copy on disk for the next time the project opens, and
+brings the saved scene back if the copy was open already. Later copies of the same scene go to files
+of their own, so none replaces the one that waits. Save As... writes the recovered scene to a new
+file, "<name>_recovered" unless the person changes it. If they have worked on a scene since the
+project opened, the open scene and its Undo history stay as they are.
 
 A session lock excludes active writers. Each abandoned copy from this computer can open as a dirty
 scene. Only a matching original file keeps its path, with a second check before saving over it.
