@@ -6,12 +6,16 @@
 #include "conjure/core/types.h"
 
 #include <Windows.h>
+#include <objbase.h>
+#include <shlobj_core.h>
 
 #include <filesystem>
 #include <string>
+#include <utility>
 
 // Windows backend of user_directories.h: the environment is read through the wide API, so a user name outside the
-// active code page survives into the path unchanged (docs/design/11_platform.md P16).
+// active code page survives into the path unchanged (docs/design/11_platform.md P16). The Documents folder is the
+// shell's (shell32, part of Windows), which knows where a person moved it.
 
 using namespace conjure;
 using namespace conjure::platform;
@@ -65,6 +69,21 @@ namespace {
         }
         return {};
     }
+
+    /// <summary>
+    /// The Documents folder as the shell knows it; empty when it names none or a path that is not well-formed UTF-16.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path shell_documents() {
+        PWSTR text = nullptr;
+        const HRESULT found = SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT, nullptr, &text);
+        std::wstring folder = {};
+        if (SUCCEEDED(found) && text != nullptr) {
+            folder = text;
+        }
+        // Freed whether or not the call worked, as its documentation asks.
+        CoTaskMemFree(text);
+        return is_well_formed_utf16(folder) ? std::filesystem::path(std::move(folder)) : std::filesystem::path();
+    }
 }
 
 core::result<std::filesystem::path> conjure::platform::user_config_directory() {
@@ -73,4 +92,12 @@ core::result<std::filesystem::path> conjure::platform::user_config_directory() {
     environment.appData = environment_path(L"APPDATA");
     environment.userProfile = environment_path(L"USERPROFILE");
     return detail::resolve_user_config_directory(detail::user_config_convention::WINDOWS, environment);
+}
+
+core::result<std::filesystem::path> conjure::platform::user_documents_directory() {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "user_documents_directory must run on the main thread");
+    detail::user_config_environment environment = {};
+    environment.documents = shell_documents();
+    environment.userProfile = environment_path(L"USERPROFILE");
+    return detail::resolve_user_documents_directory(detail::user_config_convention::WINDOWS, environment);
 }

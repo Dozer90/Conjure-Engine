@@ -23,6 +23,11 @@ using namespace conjure;
 using namespace conjure::platform;
 
 namespace {
+#if CONJURE_PLATFORM_MACOS
+    constexpr detail::user_config_convention CONVENTION = detail::user_config_convention::MACOS;
+#else
+    constexpr detail::user_config_convention CONVENTION = detail::user_config_convention::XDG;
+#endif
 
     /// <summary>
     /// The value of an environment variable as a path; empty when it is unset.
@@ -58,24 +63,31 @@ namespace {
         }
         return {};
     }
+
+    /// <summary>
+    /// The values the rules read, from the environment and, only when it is needed, the user database.
+    /// </summary>
+    [[nodiscard]] detail::user_config_environment read_environment() {
+        detail::user_config_environment environment = {};
+        if constexpr (CONVENTION == detail::user_config_convention::XDG) {
+            environment.xdgConfigHome = environment_path("XDG_CONFIG_HOME");
+        }
+        environment.home = environment_path("HOME");
+        // The user database is only asked when HOME cannot be used (a service started without it, a relative value):
+        // a lookup may go to a network name service.
+        if (!detail::is_absolute_for(CONVENTION, environment.home)) {
+            environment.accountHome = account_home();
+        }
+        return environment;
+    }
 }
 
 core::result<std::filesystem::path> conjure::platform::user_config_directory() {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "user_config_directory must run on the main thread");
-#if CONJURE_PLATFORM_MACOS
-    constexpr detail::user_config_convention CONVENTION = detail::user_config_convention::MACOS;
-#else
-    constexpr detail::user_config_convention CONVENTION = detail::user_config_convention::XDG;
-#endif
-    detail::user_config_environment environment = {};
-    if constexpr (CONVENTION == detail::user_config_convention::XDG) {
-        environment.xdgConfigHome = environment_path("XDG_CONFIG_HOME");
-    }
-    environment.home = environment_path("HOME");
-    // The user database is only asked when HOME cannot be used (a service started without it, a relative value):
-    // a lookup may go to a network name service.
-    if (!detail::is_absolute_for(CONVENTION, environment.home)) {
-        environment.accountHome = account_home();
-    }
-    return detail::resolve_user_config_directory(CONVENTION, environment);
+    return detail::resolve_user_config_directory(CONVENTION, read_environment());
+}
+
+core::result<std::filesystem::path> conjure::platform::user_documents_directory() {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "user_documents_directory must run on the main thread");
+    return detail::resolve_user_documents_directory(CONVENTION, read_environment());
 }

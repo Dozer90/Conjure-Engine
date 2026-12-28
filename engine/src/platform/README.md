@@ -21,7 +21,7 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 | `file_opener.h` | `open_with_default_program`, `show_in_file_manager`: a file in the program set for its kind, or in the file manager (#422) |
 | `file_picker.h` | `file_picker` (`pick`, `available`, `unavailable_reason`), `file_picker_request`: the system's open-file and pick-folder dialog, which waits for the person (#316) |
 | `motion.h` | `reduced_motion()`: whether the person asked the system for less motion (Windows' "Animation effects") |
-| `user_directories.h` | `user_config_directory()`: the per-user configuration folder (`%APPDATA%/Conjure`, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure`, `~/Library/Application Support/Conjure`), design P16 |
+| `user_directories.h` | `user_config_directory()`: the per-user configuration folder (`%APPDATA%/Conjure`, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure`, `~/Library/Application Support/Conjure`), design P16; `user_documents_directory()`: where a person keeps their own files (Documents on Windows and macOS, the home folder on Linux) |
 
 ## Behaviour worth knowing
 
@@ -112,7 +112,9 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   when `HOME` is unset or relative (the user database is asked only then: the lookup may reach a network name
   service). "Absolute" is judged by the target system's rules (`detail::is_absolute_for`), not the host's
   `std::filesystem::path::is_absolute()`. The answer is lexically normal and the folder is never created;
-  `core::error_code::NOT_FOUND` when no value the rule needs is absolute.
+  `core::error_code::NOT_FOUND` when no value the rule needs is absolute. `user_documents_directory()` works the same
+  way (`detail::resolve_user_documents_directory`): Windows asks the shell (`SHGetKnownFolderPath`), so a Documents
+  folder the person moved is found, and falls back to `USERPROFILE`/Documents.
 - **File picker (#316).** `pick()` blocks until the person closes the dialog. Windows: `IFileOpenDialog` owned by the
   window, on the main thread when it is in a single-threaded apartment, otherwise on a `dedicated_thread` with its
   own while the main thread waits for the window's events. Linux: `zenity`, else `kdialog`, through `core::process`
@@ -132,9 +134,9 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 ## Threading model
 
 Every window call (`create_window`, destruction, `pump_events`, every setter and getter that touches GLFW,
-clipboard, monitors), `user_config_directory()` (it reads the process environment, which `setenv` on another
-thread could change) and every `input` mutation (`apply`, `inject`, `end_frame`, `release_all`) is **main thread
-only** and asserts `core::jobs::is_main_thread()` in Debug and Development. `input::snapshot()` may be read from
+clipboard, monitors), `user_config_directory()` and `user_documents_directory()` (they read the process environment,
+which `setenv` on another thread could change) and every `input` mutation (`apply`, `inject`, `end_frame`,
+`release_all`) is **main thread only** and asserts `core::jobs::is_main_thread()` in Debug and Development. `input::snapshot()` may be read from
 any thread between two `end_frame()` calls; the reference must not be held across one. GLFW callbacks run on the
 main thread inside `glfwPollEvents`, or the `glfwWaitEventsTimeout` of a file picker or of the Windows file opener, and
 only append to the window's event vector. The module creates no threads but the file picker's, while its dialog is up,

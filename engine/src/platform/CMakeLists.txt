@@ -48,9 +48,9 @@ set(CONJURE_PLATFORM_SOURCES
 )
 
 # The operating-system halves of user_directories.h, motion.h, file_opener.h and file_picker.h are picked here, not
-# with preprocessor guards, so each file is a plain translation unit of one system (macOS differs from Linux only inside the
-# POSIX files). The Windows file picker is the system's COM dialog and the file opener asks its shell: ole32, shell32
-# and uuid ship with Windows.
+# with preprocessor guards, so each file is a plain translation unit of one system (macOS differs from Linux only inside
+# the POSIX files). The Windows file picker is the system's COM dialog, and the file opener and the Documents folder ask
+# its shell: ole32, shell32 and uuid ship with Windows.
 set(CONJURE_PLATFORM_PRIVATE_DEPS "")
 if(WIN32)
     list(APPEND CONJURE_PLATFORM_SOURCES

@@ -9,9 +9,10 @@
 #include <string>
 #include <string_view>
 
-// user_directories.h (docs/design/11_platform.md P16): the per-user configuration folder. The rule of every
-// operating system is checked on every host through the pure resolver, with the environment given as values (tests
-// never read the environment); user_config_directory() itself is checked for the shape of its answer only.
+// user_directories.h (docs/design/11_platform.md P16): the per-user configuration folder and the folder of a person's
+// own files. The rule of every operating system is checked on every host through the pure resolvers, with the
+// environment given as values (tests never read the environment); the public functions are checked for the shape of
+// their answers only.
 
 using namespace conjure;
 using namespace conjure::platform;
@@ -212,6 +213,42 @@ TEST_SUITE("platform/user_directories") {
         environment.xdgConfigHome.clear();
         environment.home = utf8_path("/home/jo/");
         CHECK(resolved(user_config_convention::XDG, environment) == "/home/jo/.config/conjure");
+    }
+
+    TEST_CASE("user_documents_directory - #469 answers an absolute, lexically normal folder or NOT_FOUND") {
+        const core::result<std::filesystem::path> directory = user_documents_directory();
+        if (!directory.has_value()) {
+            CHECK(directory.get_error().is(core::error_code::NOT_FOUND));
+            return;
+        }
+        CHECK(directory.value().is_absolute());
+        CHECK(directory.value() == directory.value().lexically_normal());
+    }
+
+    TEST_CASE("resolve_user_documents_directory - #469 each system's folder of a person's own files") {
+        const auto documents = [](user_config_convention convention, const user_config_environment &environment) {
+            const auto folder = resolve_user_documents_directory(convention, environment);
+            return folder.has_value() ? generic_utf8(folder.value()) : std::string();
+        };
+        user_config_environment environment = {};
+        environment.userProfile = utf8_path("C:/Users/Jo");
+        CHECK(documents(user_config_convention::WINDOWS, environment) == "C:/Users/Jo/Documents");
+        // Where the person moved it, before the place it usually has.
+        environment.documents = utf8_path("D:/Papers");
+        CHECK(documents(user_config_convention::WINDOWS, environment) == "D:/Papers");
+        environment.home = utf8_path("/home/jo");
+        CHECK(documents(user_config_convention::XDG, environment) == "/home/jo");
+        environment.home = utf8_path("/Users/jo");
+        CHECK(documents(user_config_convention::MACOS, environment) == "/Users/jo/Documents");
+        environment.home = utf8_path("jo");
+        environment.accountHome = utf8_path("/srv/jo");
+        CHECK(documents(user_config_convention::XDG, environment) == "/srv/jo");
+        for (const user_config_convention convention :
+             {user_config_convention::WINDOWS, user_config_convention::XDG, user_config_convention::MACOS}) {
+            const core::result<std::filesystem::path> none = resolve_user_documents_directory(convention, {});
+            REQUIRE_FALSE(none.has_value());
+            CHECK(none.get_error().is(core::error_code::NOT_FOUND));
+        }
     }
 
     TEST_CASE("is_absolute_for - judges a path by the convention's operating system, not by the host") {

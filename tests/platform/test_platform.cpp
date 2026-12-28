@@ -31,6 +31,8 @@ TEST_SUITE("platform/platform") {
         // user_directories.h: naming the function proves the umbrella declares it.
         core::result<std::filesystem::path> (*const userConfigDirectory)() = &user_config_directory;
         CHECK(userConfigDirectory != nullptr);
+        core::result<std::filesystem::path> (*const userDocumentsDirectory)() = &user_documents_directory;
+        CHECK(userDocumentsDirectory != nullptr);
     }
 
     TEST_CASE("platform - backend_version_string names the null backend") {

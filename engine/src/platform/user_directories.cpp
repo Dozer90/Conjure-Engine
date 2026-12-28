@@ -5,9 +5,10 @@
 #include <filesystem>
 #include <string_view>
 
-// The host-independent rule of platform::user_config_directory() (docs/design/11_platform.md P16). The paths are
-// compared character by character instead of through std::filesystem::path::is_absolute(), whose answer belongs
-// to the host: on Windows "/home/user" has no root name, on Linux "C:/Users" is a relative name.
+// The host-independent rules of platform::user_config_directory() and user_documents_directory()
+// (docs/design/11_platform.md P16). The paths are compared character by character instead of through
+// std::filesystem::path::is_absolute(), whose answer belongs to the host: on Windows "/home/user" has no root name, on
+// Linux "C:/Users" is a relative name.
 
 using namespace conjure;
 using namespace conjure::platform;
@@ -101,4 +102,34 @@ core::result<std::filesystem::path> conjure::platform::detail::resolve_user_conf
         return (home / "Library" / "Application Support" / MACOS_FOLDER_NAME).lexically_normal();
     }
     return (home / ".config" / XDG_FOLDER_NAME).lexically_normal();
+}
+
+core::result<std::filesystem::path> conjure::platform::detail::resolve_user_documents_directory(
+  user_config_convention convention,
+  const user_config_environment &environment
+) {
+    constexpr std::string_view DOCUMENTS = "Documents";
+    if (convention == user_config_convention::WINDOWS) {
+        if (is_absolute_for(convention, environment.documents)) {
+            return environment.documents.lexically_normal();
+        }
+        if (is_absolute_for(convention, environment.userProfile)) {
+            return (environment.userProfile / DOCUMENTS).lexically_normal();
+        }
+        return core::error(
+          core::error_code::NOT_FOUND,
+          "no documents folder: neither the system nor USERPROFILE names an absolute folder"
+        );
+    }
+    const std::filesystem::path home = first_absolute(convention, environment.home, environment.accountHome);
+    if (home.empty()) {
+        return core::error(
+          core::error_code::NOT_FOUND,
+          "no home folder: neither HOME nor the user database names an absolute one"
+        );
+    }
+    if (convention == user_config_convention::MACOS) {
+        return (home / DOCUMENTS).lexically_normal();
+    }
+    return home.lexically_normal();
 }
