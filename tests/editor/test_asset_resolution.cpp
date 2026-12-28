@@ -611,6 +611,22 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(editor_test::read_text_file(note) == "inside");
     }
 
+    TEST_CASE("asset.delete_folder - the files still in use come in the order of their paths") {
+        resolution_fixture test;
+        for (const std::string_view name : {"d.png", "a.png", "e.png", "c.png", "b.png"}) {
+            test.show(test.editor.create_entity(name), test.texture(std::format("box/{}", name)));
+        }
+        const auto preview = test.editor.ok("asset.delete_folder", test.ask({}, {}, true));
+        std::vector<std::string> paths = {};
+        for (const auto row : preview.root()["referenceRows"]) {
+            paths.emplace_back(row["path"].as_string());
+        }
+        CHECK(paths == std::vector<std::string>{
+          "assets://box/a.png", "assets://box/b.png", "assets://box/c.png", "assets://box/d.png",
+          "assets://box/e.png", "assets://box/sky.png"
+        });
+    }
+
     TEST_CASE("asset.delete_folder - a font that moves out takes its glyph list along") {
         constexpr std::string_view LIST =
           R"({"format":"conjure.font_glyphs","version":1,"characters":[97],"sizesPx":[16],"outlinesPx":[]})";

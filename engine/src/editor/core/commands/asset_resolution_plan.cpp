@@ -12,6 +12,10 @@
 
 #include <algorithm>
 #include <format>
+#include <map>
+#include <set>
+#include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace conjure::editor::resolving {
@@ -210,7 +214,8 @@ namespace conjure::editor::resolving {
         CONJURE_TRY_ASSIGN(const auto glyphLists, glyph_lists_of_moves(context, work));
         std::map<std::string, std::string> moved = {};
         std::set<std::string> kept = {};
-        auto rows = core::json::document::array();
+        // The items go by their identities. A person reads the rows by path.
+        std::map<std::tuple<std::string_view, std::string_view, std::string_view>, core::json::document> byPath = {};
         bool complete = true;
         for (const auto &[key, entry] : work.items) {
             std::set<std::string> users = {};
@@ -265,12 +270,15 @@ namespace conjure::editor::resolving {
                     ));
                 }
             }
-            auto row = core::json::object({
+            byPath.emplace(std::tuple(entry.path, entry.part, key), core::json::object({
               {"asset", key}, {"path", entry.path}, {"part", entry.part}, {"type", entry.type},
               {"users", paths}, {"action", answer.action}, {"to", answer.to}, {"reason", why},
               {"canMove", !work.folder.empty() && !entry.missing && !entry.type.empty()},
               {"canReplace", why.empty() && !instances && !entry.type.empty()}
-            });
+            }));
+        }
+        auto rows = core::json::document::array();
+        for (const auto &[place, row] : byPath) {
             rows.push_back(row);
         }
         auto moves = core::json::document::array();
