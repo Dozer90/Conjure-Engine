@@ -504,7 +504,8 @@ step 16, when the bindings module is built: `CONJURE_EDITOR_WITH_BINDINGS`); `vi
 `view.debug_draw` answer `NOT_AVAILABLE` (the first on the null device, the second without `--offscreen`)
 and `script.compile` / `module.build` spawn `dotnet` / `cmake` when present (`module.build` always runs the
 `cmake` on the PATH; `config` and `target` must be plain names, and only MSVC / GCC / Clang / CMake diagnostic
-lines count as errors or warnings). `--offscreen` requires `--headless` (exit 3 otherwise) and renders without a
+lines count as errors or warnings; it answers `BUSY` while an export runs, which builds in the same folders).
+`--offscreen` requires `--headless` (exit 3 otherwise) and renders without a
 swapchain. The editor uses `--rhi` to select the backend, defaulting to `auto`. Add `--software-adapter` for WARP
 (`d3d12`) or a CPU driver (`vulkan`). Without it the editor warns and falls back to the null device. Explicit
 `--rhi null` needs no software adapter and produces no fallback warning. With `--headless` alone rendering stays
@@ -994,6 +995,10 @@ refusal. When `scene_edits()` moved meanwhile, `protocol_request::changedScene` 
 `require_current_discard` refuses a `discard: true`: the person's newer changes are not the client's to drop. The window asks instead: `editor_workspace::guard_action` puts "An export is running. Stop it?"
 before a quit or a project switch, ahead of the question about unsaved changes. The answer cancels nothing: the export
 ends with the engine (`export_task::release_engine`), so taking the action back keeps it.
+
+Every export builds the game's C++ add-ons first; only a client can leave that out (`buildNativeModule: false`), and the
+export then warns that the last build was copied. `steps_with_work` says whether there is one to build: the window
+shows the row "Build C++ Add-On" only then.
 
 The export runs with the current editor project and its managed publish options. Changes to `assets_root` or
 `modules` need a reopen first, as the asset database and module manager belong to the running application.

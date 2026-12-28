@@ -59,7 +59,7 @@ namespace conjure::editor {
         constexpr auto &NAMES = engine::export_pipeline::STEP_NAMES;
         constexpr std::array TITLES = {
             titled_step{IMPORT_EXPORT_STEP, "Prepare Assets"},
-            titled_step{NAMES[0], "Build C++ Add-on"},
+            titled_step{NAMES[0], "Build C++ Add-On"},
             titled_step{NAMES[1], "Prepare Assets"},
             titled_step{NAMES[2], "Build Scripts"},
             titled_step{NAMES[3], "Copy the Player"},

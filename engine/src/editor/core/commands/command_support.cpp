@@ -1549,20 +1549,6 @@ namespace conjure::editor::support {
         return diagnostic;
     }
 
-    bool is_safe_tool_argument(std::string_view text) noexcept {
-        if (text.empty() || text.front() == '-') {
-            return false;
-        }
-        for (const char character : text) {
-            const bool allowed = core::str::is_alnum(character) || character == '_' || character == '-' ||
-              character == '.';
-            if (!allowed) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     /*===========================================================================*/
     /*===========================================================================*/
     // The installed editor's player (ticket #101)

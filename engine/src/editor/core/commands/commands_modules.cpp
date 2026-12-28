@@ -456,17 +456,6 @@ namespace conjure::editor::support {
             return "Development";
         }
 
-        std::string build_preset_of(const engine::project &project) {
-            const core::json::value build = project.description().extensions.root()["build"];
-            if (build.is_string()) {
-                return std::string(build.as_string());
-            }
-            if (build.is_object() && build["preset"].is_string()) {
-                return std::string(build["preset"].as_string());
-            }
-            return "";
-        }
-
         /// <summary>
         /// Polls the running CMake build; on exit parses the diagnostics, answers and requests the reload.
         /// </summary>
@@ -593,6 +582,14 @@ namespace conjure::editor::support {
             if (project == nullptr) {
                 return core::make_error(protocol_error_code::PROJECT_NOT_OPEN, "module.build needs a project");
             }
+            if (context.export_cancel_flag() != nullptr) {
+                // Two CMakes in one build folder spoil each other's files.
+                return core::make_error(
+                  protocol_error_code::BUSY,
+                  "an export is running, which builds the C++ add-ons too: wait for it, or stop it with "
+                  "project.cancel_export"
+                );
+            }
             std::string name = std::string(string_or(invocation.args, "name", ""));
             std::filesystem::path moduleRoot = project->root_directory();
             if (!name.empty()) {
@@ -620,9 +617,6 @@ namespace conjure::editor::support {
             if (!tooDeep.empty()) {
                 return not_available(std::move(tooDeep));
             }
-            const std::string preset = build_preset_of(*project);
-            std::error_code ignored = {};
-            std::vector<std::string> arguments = {};
             // Everything handed to the child comes from the project (preset) or passes a conservative character
             // set, so no value can be read by cmake as an option of its own ("--target x" smuggled into a
             // configuration name). The checks are about well-formed arguments, not about confining the client:
@@ -640,21 +634,11 @@ namespace conjure::editor::support {
             if (!target.empty() && !is_safe_tool_argument(target)) {
                 return invalid_args("args.target: expected a target name (letters, digits, '_', '-', '.')");
             }
-            if (!preset.empty() && !is_safe_tool_argument(preset)) {
-                return not_available("project.json extensions.build names a preset with unsupported characters");
+            auto built = engine::addon_build_arguments(*project, name, moduleRoot, configuration);
+            if (!built.has_value()) {
+                return not_available(built.get_error().message());
             }
-            if (!preset.empty()) {
-                arguments = {"--build", "--preset", preset, "--config", std::string(configuration)};
-            } else if (std::filesystem::is_directory(core::native_path(moduleRoot / "build"), ignored)) {
-                arguments = {"--build", (
-                  moduleRoot / "build"
-                ).generic_string(), "--config", std::string(configuration)};
-            } else {
-                return not_available(
-                  "project.json has no extensions.build preset and the module has no build/ directory; configure the "
-                  "module first"
-                );
-            }
+            std::vector<std::string> arguments = std::move(built).value();
             if (!target.empty()) {
                 arguments.emplace_back("--target");
                 arguments.emplace_back(target);

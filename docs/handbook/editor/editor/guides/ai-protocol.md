@@ -1176,6 +1176,12 @@ the project opened, the command returns `NOT_AVAILABLE` before writing any outpu
 assets folder (a trailing separator, another letter case on a volume that ignores case, or a link to it) needs no
 reopen.
 
+Every export first builds the game's C++ add-ons in Distribution, with the `cmake` on the PATH. When their build is not
+set up, or CMake makes no Distribution build, it answers `IO_ERROR` and says what is missing ([Building the C++
+add-ons](../../../engine/engine/guides/export-and-diagnostics.md#building-the-c-add-ons)). Pass
+`buildNativeModule: false` to copy the last Distribution build instead; `warnings` then names each add-on that was not
+built. `module.build` answers `BUSY` while an export runs.
+
 A `directory` that holds an exported game answers `INVALID_ARGS` before any work unless `overwrite` is `true`: ask
 the person before you pass it. The earlier game stays whole until the new one is complete, so an export that fails
 costs nothing ([Exporting into the same folder
@@ -1232,7 +1238,7 @@ and a named `distributionDirectory` still wins. An editor built from source has 
 runtime and its warning names the folder where the player was looked for.
 
 The answer's `steps` lists the export steps that did work, in order; a step that had nothing to do, such as the
-native module of a project without one, is not in it, and the answer has no list of the skipped steps. Its
+build of C++ add-ons in a project without any, is not in it, and the answer has no list of the skipped steps. Its
 `warnings` carry the export's own, for example the names in a folder that no export made, which stay and ship with the
 game ([Exporting into the same folder
 again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)).

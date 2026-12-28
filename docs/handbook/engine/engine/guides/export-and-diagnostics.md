@@ -67,7 +67,7 @@ skipped. The editor's `project.export` answers with the `steps` list alone: its 
 
 | Step | What happens | Skipped when |
 |---|---|---|
-| `build_game_module` | builds the project's native module in Distribution through CMake | it builds no module: `buildNativeModule` is false, the project has no `module.json` with a binary, or `project.json` names no `extensions.build` preset (a warning says so) |
+| `build_game_module` | builds the game's C++ add-ons in Distribution through CMake ([Building the C++ add-ons](#building-the-c-add-ons)) | the project has no C++ add-on to build, or `buildNativeModule` is false (a warning names each add-on whose last build was copied) |
 | `cook_assets` | runs `asset_cooker::cook` from the startup scene, the project's `assets.always_include` and `alwaysInclude` into `<out>/cooked/content.cpak` + `manifest.json`; a project without a startup scene, or whose startup scene is not a known asset, cooks every asset (`includeAll`): stray files no importer handles and deleted sources are skipped with an export warning (`'<path>' skipped: record is NO_IMPORTER`) unless a cooked asset depends on them or one of the two lists names a file no importer handles. The cook skips `never_packed()` types in this sweep. Other unloadable assets still fail the step. The assets that script fields name join the cook ([What scripts name](#what-scripts-name)). The game's UI registry is always cooked, and its fonts only when text uses them ([The game UI in an export](#the-game-ui-in-an-export)); the licences the cooked content asks to credit go into `<out>/CONTENT_NOTICES.txt` | never |
 | `publish_managed` | publishes the bootstrap or stages the prebuilt SDK, then builds the [game assembly](#the-game-assembly) against it in Release if a scripts project was selected. The export omits assembly XML documentation and keeps symbols only when `scripting.debug_symbols` is true. | `publishManaged` is false, scripting is off, or neither `bootstrapProject` nor `prebuiltManagedDirectory` is supplied (a warning in the last case) |
 | `export_modules` | `module_manager::export_layout(<out>, DISTRIBUTION)` ships the loaded modules. Before the first step the pipeline refuses to start, naming each module, when one failed to load, did not come back from a reload or is faulted, when its manifest was rejected (`module_manager::rejected_manifests()`), when one the project requires is not loaded, or when one that ships requires an editor-only module; an unloaded module that is not required is a warning | the context has no module manager; with one, the step runs even when the project ships no module |
@@ -102,6 +102,31 @@ the integration suite runs (C++ guide: [The runtime](../../runtime/guides/index.
 > several frames](#exporting-over-several-frames)). The output must be a folder of its own: the project directory itself
 > or a folder inside the assets root or a loaded module's content folder is `BAD_ARGUMENTS` (`<project>/export` is
 > fine).
+
+### Building the C++ Add-Ons
+
+Step 1 builds the project's own modules that ship with a binary: the one in the project's folder
+(`<project>/module.json`), and the loaded ones in its module folders (`modules.search_paths`). A plugin of the engine is
+never built. How an add-on is built depends on what the project holds:
+
+| The project has | What step 1 does |
+|---|---|
+| a CMake build preset in `project.json`, `"extensions": {"build": "<preset>"}` | one `cmake --build --preset <preset> --config Distribution` in the project's folder, for all add-ons |
+| no preset, and an add-on with a `build/` folder that CMake has configured | `cmake --build <module>/build --config Distribution` for each of them |
+| neither, but a `CMakeLists.txt` in the add-on's folder | the export is refused before it writes anything: `EXPORT_FAILED` names the add-on and what to set up |
+| none of these | it came as a finished binary, which ships as it is |
+
+The build has to offer the Distribution configuration. Ninja and Makefiles build a tree of one configuration and ignore
+the one they are told, so such a build ends well without a Distribution binary. To notice that, step 1 moves the last
+Distribution binary of each add-on with sources to `<module>/bin/last_<file>` and fails when the build leaves no new
+one. When the step fails or is cancelled, the old binary is back in its place. The binaries of the other configurations
+lie in folders of their own, and the editor loads a copy, so step 1 neither overwrites them nor waits for them.
+
+What a failed cmake printed is in the log line by line and at the end of the error. When the preset is unknown, the
+build was never configured, or it has no Distribution configuration, the error says that instead.
+
+With `buildNativeModule` false nothing is built: the last Distribution build ships, and the report warns about each
+add-on that has sources.
 
 ### Exporting over several frames
 

@@ -116,7 +116,7 @@ itself through `modules://` does not work in an exported game.
 ## Export layout
 
 `module_manager::export_layout(outputDirectory, build_config::DISTRIBUTION)` is step 4 of the engine's export
-pipeline, after the project was built in Distribution. For every `LOADED` module
+pipeline, after step 1 built the project's own modules in Distribution. For every `LOADED` module
 that is not an engine module, not `editorOnly` and not static it writes:
 
 ```
@@ -155,8 +155,8 @@ Consequences for module authors and SDK maintainers:
 
 - A plugin binary is tied to one engine build. Shipping a plugin means shipping one `bin/<triplet>/` per engine
   version and configuration it supports, or shipping source and letting the project build it (the editor's
-  `module.build`). A third-party binary marketplace with relaxed `major.minor` compatibility is explicitly out of
-  scope for the first version.
+  `module.build`, and every export). A third-party binary marketplace with relaxed `major.minor` compatibility is
+  explicitly out of scope for the first version.
 - `CONJURE_MODULE_ABI_VERSION` (`conjure/modules/module_abi.h`) is bumped whenever `conjure_module_abi_signature`,
   `module_context`, `module_registrar` or `module_registration_set` changes layout. Any other public header change
   is caught by the header hash, which the installed SDK ships frozen in `abi_identity.h`.

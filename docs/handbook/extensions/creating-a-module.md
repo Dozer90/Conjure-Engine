@@ -167,7 +167,9 @@ gameplay_module`. The fixtures show the pattern for a module whose binary should
 "${PROJECT_BINARY_DIR}/test_modules/<name>"...)` and copies the manifest beside the output with
 `configure_file(... COPYONLY)`, so the build tree holds a complete module directory. Against an installed SDK,
 `find_package(conjure CONFIG)` provides the same function. The editor's `module.build` protocol command
-runs the project's CMake build for the editor's configuration and then requests a reload.
+runs the project's CMake build for the editor's configuration and then requests a reload. Every export runs the same
+build for the Distribution configuration ([Building the C++
+add-ons](../engine/engine/guides/export-and-diagnostics.md#building-the-c-add-ons)).
 
 > [!WARNING]
 > Every public engine header feeds `CONJURE_ABI_HEADER_HASH`, and so do the two public macro tables. After pulling

@@ -201,7 +201,7 @@ namespace conjure::editor {
                                             // the last; empty: none yet
         std::string waitingFor = "";        // what the person has to do before the export can go on; empty: nothing
         f32 fraction = 0.0f;
-        bool buildsModule = false;          // the game module is built first
+        bool buildsModule = false;          // C++ add-ons are built first
         bool stopped = false;               // somebody stopped it; one that ended before "done" without this failed
         std::filesystem::path logFile = {};         // empty: there is none, as the export did not start
         std::string logProblem = "";                // why the log file could not be written; empty: it could

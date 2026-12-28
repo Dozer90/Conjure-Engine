@@ -195,7 +195,8 @@ namespace {
 
     /// <summary>
     /// Starts a tool for 'step', with 'environment' added to the inherited one and its error output merged into its
-    /// output. EXPORT_FAILED naming the step when it cannot be started.
+    /// output. EXPORT_FAILED naming the step when it cannot be started, with 'missing' as the cause when this computer
+    /// does not have it.
     /// </summary>
     [[nodiscard]] core::result<tool_run> start_tool(
       std::string_view step,
@@ -203,7 +204,8 @@ namespace {
       std::vector<std::string> arguments,
       const std::filesystem::path &workingDirectory,
       f64 timeoutSeconds,
-      std::vector<std::pair<std::string, std::string>> environment
+      std::vector<std::pair<std::string, std::string>> environment,
+      std::string_view missing = {}
     ) {
         core::process_desc desc = {};
         desc.executable = std::move(executable);
@@ -214,6 +216,9 @@ namespace {
         desc.environment = std::move(environment);
         core::result<core::process> started = core::process::start(desc);
         if (!started.has_value()) {
+            if (!missing.empty() && started.get_error().is(core::error_code::NOT_FOUND)) {
+                return export_error(step, missing);
+            }
             return export_error(
               step,
               std::format("'{}' could not be started: {}", desc.executable, started.get_error().to_string())
@@ -1234,18 +1239,8 @@ namespace {
     }
 
     /// <summary>
-    /// True when the project's own module.json declares a binary, which step 1 builds.
+    /// The CMake build preset that "extensions": {"build": ...} of the project names, empty for none.
     /// </summary>
-    [[nodiscard]] bool has_native_module(const project &loaded) {
-        std::error_code ignored = {};
-        const std::filesystem::path manifestPath = loaded.root_directory() / modules::MODULE_MANIFEST_FILE_NAME;
-        if (!std::filesystem::is_regular_file(core::native_path(manifestPath), ignored)) {
-            return false;
-        }
-        const core::result<modules::module_manifest> manifest = modules::load_module_manifest(manifestPath);
-        return manifest.has_value() && !manifest.value().binary.empty();
-    }
-
     [[nodiscard]] std::string build_preset_of(const project &loaded) {
         const core::json::value build = loaded.description().extensions.root()["build"];
         if (build.is_string()) {
@@ -1369,18 +1364,19 @@ namespace {
 
     /// <summary>
     /// EXPORT_FAILED naming the step whose tool Windows cannot start in the project's folder because the folder is too
-    /// long: cmake for a native module (step 1), dotnet for managed code (step 3).
+    /// long: cmake for a C++ add-on (step 1, 'buildsAddons'), dotnet for managed code (step 3).
     /// </summary>
     [[nodiscard]] core::result<void> check_build_folder(
       const export_settings &settings,
       const scripting_settings &scripting,
-      const project &loaded
+      const project &loaded,
+      bool buildsAddons
     ) {
         const std::string tooDeep = deep_build_folder_message(loaded.root_directory());
         if (tooDeep.empty()) {
             return core::result<void>::success();
         }
-        if (settings.buildNativeModule && !build_preset_of(loaded).empty() && has_native_module(loaded)) {
+        if (buildsAddons) {
             return export_error(export_pipeline::STEP_NAMES[0], tooDeep);
         }
         if (runs_dotnet(settings, scripting)) {
@@ -2491,6 +2487,162 @@ namespace {
           gone.empty() ? "export again" : "load them again before you export, or the game ships without them";
         return std::format("the project's modules changed while the export ran ({}); {}", changes, advice);
     }
+
+    // The C++ add-ons of a game, which step 1 builds
+
+    /// <summary>
+    /// A module of the project that ships with a binary.
+    /// </summary>
+    struct cpp_addon {
+        std::string name = {};
+        std::filesystem::path folder = {};
+        std::filesystem::path binary = {};      // its Distribution build
+        bool hasSources = false;                // false: it came as a finished binary, which ships as it is
+    };
+
+    /// <summary>
+    /// The folder an add-on is built in when the project names no preset.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path addon_build_folder(const std::filesystem::path &addon) {
+        return addon / "build";
+    }
+
+    [[nodiscard]] bool has_build_folder(const std::filesystem::path &addon) {
+        // The folder alone says nothing: a person may export a game into one of that name.
+        std::error_code ignored = {};
+        return std::filesystem::is_regular_file(
+          core::native_path(addon_build_folder(addon) / "CMakeCache.txt"),
+          ignored
+        );
+    }
+
+    /// <summary>
+    /// The C++ add-ons of the project, as their module.json says now: the module in the project's folder, and those in
+    /// its module folders that are loaded. Never a plugin of the engine.
+    /// </summary>
+    [[nodiscard]] std::vector<cpp_addon> find_cpp_addons(
+      const project &loaded,
+      const modules::module_manager *manager
+    ) {
+        const std::vector<std::string> shipped = shipped_module_names(manager);
+        std::vector<cpp_addon> addons = {};
+        for (const project_module_entry &entry : loaded.module_manifests()) {
+            const core::result<modules::module_manifest> read = modules::load_module_manifest(entry.manifestPath);
+            if (!read.has_value()) {
+                continue;       // check_modules_ship() says so
+            }
+            const modules::module_manifest &manifest = read.value();
+            const std::filesystem::path folder = entry.manifestPath.parent_path();
+            const bool ships = !manifest.editorOnly && has_flag(manifest.platforms, modules::host_platform_flag())
+              && (is_same_folder(folder, loaded.root_directory())
+                || std::ranges::binary_search(shipped, manifest.name));
+            if (manifest.binary.empty() || !ships) {
+                continue;
+            }
+            std::error_code ignored = {};
+            addons.push_back({
+              .name = manifest.name,
+              .folder = folder,
+              .binary = modules::module_binary_path(
+                manifest,
+                folder,
+                modules::host_binary_triplet(modules::build_config::DISTRIBUTION)
+              ),
+              .hasSources = has_build_folder(folder)
+                || std::filesystem::is_regular_file(core::native_path(folder / "CMakeLists.txt"), ignored),
+            });
+        }
+        return addons;
+    }
+
+    /// <summary>
+    /// What step 1 tells cmake, one command after the other: one for all add-ons when the project names a preset, else
+    /// one for each that has sources. EXPORT_FAILED naming the first whose build nobody has set up.
+    /// </summary>
+    [[nodiscard]] core::result<std::vector<std::vector<std::string>>> addon_builds(
+      const project &loaded,
+      std::span<const cpp_addon> addons
+    ) {
+        const bool usesPreset = !build_preset_of(loaded).empty();
+        std::vector<std::vector<std::string>> commands = {};
+        for (const cpp_addon &addon : addons) {
+            if (usesPreset ? !commands.empty() : !addon.hasSources) {
+                continue;
+            }
+            auto arguments = addon_build_arguments(loaded, addon.name, addon.folder, "Distribution");
+            if (!arguments.has_value()) {
+                return export_error(export_pipeline::STEP_NAMES[0], arguments.get_error().message());
+            }
+            commands.push_back(std::move(arguments).value());
+        }
+        return commands;
+    }
+
+    /// <summary>
+    /// The cause when CMake has no Distribution build of what 'names' lists.
+    /// </summary>
+    [[nodiscard]] core::error no_distribution_build(std::string_view names) {
+        return export_error(
+          export_pipeline::STEP_NAMES[0],
+          std::format(
+            "CMake made no Distribution build of the C++ add-on '{}'. Set its CMake build up for the Distribution "
+            "configuration, then export again.",
+            names
+          )
+        );
+    }
+
+    /// <summary>
+    /// The error of a cmake that failed: 'error', or what is missing when the build is not set up, since CMake's own
+    /// words say little to a person. 'command' is what cmake was told and 'output' what it printed.
+    /// </summary>
+    [[nodiscard]] core::error addon_build_error(
+      core::error error,
+      std::span<const std::string> command,
+      std::string_view output,
+      std::span<const cpp_addon> addons
+    ) {
+        const auto says = [&output](std::string_view text) { return output.find(text) != std::string_view::npos; };
+        // Ninja Multi-Config, and Visual Studio.
+        if (says("build-Distribution.ninja") || says("MSB8013")) {
+            std::vector<std::string> names = {};
+            for (const cpp_addon &addon : addons) {
+                if (addon.hasSources) {
+                    names.push_back(addon.name);
+                }
+            }
+            return no_distribution_build(core::str::join(names, "', '"));
+        }
+        if (says("No such build preset") || says("Could not read presets")) {
+            return export_error(
+              export_pipeline::STEP_NAMES[0],
+              std::format(
+                "CMake can't use the build preset '{}' for the game's C++ add-on. Set it up in CMakePresets.json in "
+                "the project's folder, or correct \"extensions\": {{\"build\": ...}} in the project file, then export "
+                "again.",
+                command.size() > 2 ? command[2] : std::string()
+              )
+            );
+        }
+        // A build folder that is not there or empty, in the words of CMake itself.
+        if (output.starts_with("Error: ") && (says("is not a directory") || says("CMakeCache.txt"))) {
+            return export_error(
+              export_pipeline::STEP_NAMES[0],
+              "The CMake build of the game's C++ add-on is not set up on this computer. Configure it with CMake once, "
+              "then export again."
+            );
+        }
+        return error;
+    }
+
+    /// <summary>
+    /// Where the last Distribution build of an add-on lies while step 1 makes a new one: outside the folder that ships.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path last_build_of(const std::filesystem::path &binary) {
+        std::filesystem::path name = "last_";
+        name += binary.filename();
+        return binary.parent_path().parent_path() / name;
+    }
 }
 
 /*===========================================================================*/
@@ -2524,7 +2676,7 @@ struct export_run::state {
     // The pieces a run is made of, in order, and DONE once it has ended. A step that runs tools has a piece that
     // starts one and is visited again when the tool has ended.
     enum class phase : u8 {
-        BUILD_MODULE,       // step 1: starts cmake, or has nothing to build
+        BUILD_MODULE,       // step 1: starts the next cmake, or has nothing to build
         COOK,               // step 2
         MANAGED_BEGIN,      // step 3: the prebuilt SDK, the Conjure.Ui reference, the staging directory, the commands
         MANAGED_COMMANDS,   // step 3: starts the next dotnet command
@@ -2565,12 +2717,15 @@ struct export_run::state {
     // The modules that ship, as begin() found them (shipped_module_names): step 2 and step 4 fail when they are no
     // longer these.
     std::vector<std::string> shippingModules = {};
-    // Step 3: where the managed code goes (empty when the step publishes none), what its dotnet commands import
-    // from, and the commands, of which nextCommand is the first that has not ended.
-    std::filesystem::path managed = {};
-    std::optional<managed_export_staging> staging = {};
+    // What the tools of step 1, and then of step 3, are told. nextCommand is the first that has not ended.
     std::vector<std::vector<std::string>> commands = {};
     usize nextCommand = 0;
+    std::vector<cpp_addon> addons = {};                     // also when step 1 builds none
+    std::vector<std::filesystem::path> buildsAside = {};    // the binaries last_build_of() names a file for
+    // Step 3: where the managed code goes (empty when the step publishes none) and what its dotnet commands import
+    // from.
+    std::filesystem::path managed = {};
+    std::optional<managed_export_staging> staging = {};
     // The scripts as step 2 found them, before it packed the assets: step 3 builds them later.
     std::vector<script_stamp> scriptsAtCook = {};
     std::vector<project_script> scripts = {};
@@ -2618,6 +2773,18 @@ struct export_run::state {
     void tell_waiting(std::string text);
 
     [[nodiscard]] core::result<void> build_module();        // step 1
+
+    /// <summary>
+    /// Takes the last Distribution build of each add-on that step 1 builds out of the way. A build folder or preset for
+    /// another configuration ignores the one it is told and succeeds, and the old binary would ship as the new one.
+    /// </summary>
+    [[nodiscard]] core::result<void> set_last_builds_aside();
+
+    /// <summary>
+    /// Afterwards: with 'built' the old binaries go, and without it they are back in their places.
+    /// </summary>
+    void settle_last_builds(bool built);
+
     [[nodiscard]] core::result<void> cook();                // step 2
     [[nodiscard]] core::result<void> begin_managed();       // step 3
     [[nodiscard]] core::result<void> start_managed_command();
@@ -2695,6 +2862,51 @@ std::string export_pipeline::runtime_executable_name() {
 #endif
 }
 
+bool conjure::engine::is_safe_tool_argument(std::string_view text) noexcept {
+    if (text.empty() || text.front() == '-') {
+        return false;
+    }
+    return std::ranges::all_of(text, [](char character) {
+        return core::str::is_alnum(character) || character == '_' || character == '-' || character == '.';
+    });
+}
+
+core::result<std::vector<std::string>> conjure::engine::addon_build_arguments(
+  const project &loaded,
+  std::string_view name,
+  const std::filesystem::path &folder,
+  std::string_view configuration
+) {
+    const std::string preset = build_preset_of(loaded);
+    if (!preset.empty()) {
+        if (!is_safe_tool_argument(preset)) {
+            return core::make_error(
+              core::error_code::INVALID_STATE,
+              "\"extensions\": {{\"build\": ...}} in {} names a CMake build preset with characters other than letters, "
+              "digits, '_', '-', and '.'",
+              loaded.file_name()
+            );
+        }
+        return std::vector<std::string>{"--build", "--preset", preset, "--config", std::string(configuration)};
+    }
+    if (has_build_folder(folder)) {
+        return std::vector<std::string>{
+          "--build",
+          display_utf8(addon_build_folder(folder)),
+          "--config",
+          std::string(configuration)
+        };
+    }
+    return core::make_error(
+      core::error_code::INVALID_STATE,
+      "The build of the C++ add-on '{}' is not set up. Configure it with CMake into '{}', or name a CMake build preset "
+      "in {} with \"extensions\": {{\"build\": \"<preset>\"}}, then try again.",
+      name,
+      display_utf8(addon_build_folder(folder)),
+      loaded.file_name()
+    );
+}
+
 std::vector<std::string_view> export_pipeline::steps_with_work(
   const project &loaded,
   const modules::module_manager *manager,
@@ -2707,9 +2919,12 @@ std::vector<std::string_view> export_pipeline::steps_with_work(
             return ships_with_export(registry, id);
         });
     }
+    // An export that is refused because a build is not set up never gets to its steps.
+    const auto builds = addon_builds(loaded, find_cpp_addons(loaded, manager));
+    const bool buildsAddons = buildsModule && builds.has_value() && !builds.value().empty();
     std::vector<std::string_view> steps = {};
     const std::array<bool, STEP_NAMES.size()> works = {
-        buildsModule && has_native_module(loaded), true, loaded.description().scripting.enabled, ships, true, true
+        buildsAddons, true, loaded.description().scripting.enabled, ships, true, true
     };
     for (usize index = 0; index < works.size(); ++index) {
         if (works[index]) {
@@ -2834,8 +3049,14 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     // rendering.defaults as the project has it).
     CONJURE_TRY(check_rendering_defaults(*loaded));
     CONJURE_TRY(check_distribution_shaders(settings));
-    // And before it too: a native module or managed code that no tool could build in the project's folder.
-    CONJURE_TRY(check_build_folder(settings, config.scripting, *loaded));
+    // And before it too: a C++ add-on whose build is not set up, and an add-on or managed code that no tool could build
+    // in the project's folder.
+    std::vector<cpp_addon> addons = find_cpp_addons(*loaded, mContext->modules);
+    std::vector<std::vector<std::string>> builds = {};
+    if (settings.buildNativeModule) {
+        CONJURE_TRY_ASSIGN(builds, addon_builds(*loaded, addons));
+    }
+    CONJURE_TRY(check_build_folder(settings, config.scripting, *loaded, !builds.empty()));
     CONJURE_TRY(check_modules_ship(*mContext, *loaded, warnings));
     // The rules of the move, asked here so that a folder it would refuse is refused before any work.
     const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
@@ -3041,6 +3262,8 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     }
 #endif
     initial->shippingModules = shipped_module_names(mContext->modules);
+    initial->addons = std::move(addons);
+    initial->commands = std::move(builds);
     initial->report.warnings = std::move(warnings);
     initial->name_warnings("");
     initial->folder = output;
@@ -3142,33 +3365,80 @@ void export_run::state::end_step(phase next, bool didWork) {
 }
 
 core::result<void> export_run::state::build_module() {
-    // 1. Native game module. The piece is visited again once the tool it started has ended, with the module built.
-    if (!report.nativeModuleBuilt) {
-        if (settings.buildNativeModule && has_native_module(loaded)) {
-            const std::string preset = build_preset_of(loaded);
-            if (preset.empty()) {
-                report.warnings.push_back(std::format(
-                  "the game module declares a binary but {} has no extensions.build preset; not built",
-                  loaded.file_name()
-                ));
-            } else {
-                CONJURE_TRY_ASSIGN(
-                  tool,
-                  start_tool(
-                    export_pipeline::STEP_NAMES[0],
-                    settings.cmakeExecutable,
-                    {"--build", "--preset", preset, "--config", "Distribution"},
-                    loaded.root_directory(),
-                    settings.processTimeoutSeconds,
-                    {}
-                  )
-                );
-                return core::result<void>::success();
-            }
+    // 1. The C++ add-ons. The piece is visited again after each cmake it started.
+    const std::string_view step = export_pipeline::STEP_NAMES[0];
+    const bool builds = !commands.empty();
+    if (nextCommand < commands.size()) {
+        if (nextCommand == 0) {
+            CONJURE_TRY(set_last_builds_aside());
+        }
+        CONJURE_TRY_ASSIGN(
+          tool,
+          start_tool(
+            step,
+            settings.cmakeExecutable,
+            commands[nextCommand],
+            loaded.root_directory(),
+            settings.processTimeoutSeconds,
+            {},
+            "CMake could not be started. It is needed because this game has a C++ add-on. Install CMake, make sure it "
+            "is on the PATH, restart the editor, and export again."
+          )
+        );
+        return core::result<void>::success();
+    }
+    for (const cpp_addon &addon : addons) {
+        std::error_code ignored = {};
+        if (builds && addon.hasSources && !std::filesystem::exists(core::native_path(addon.binary), ignored)) {
+            return no_distribution_build(addon.name);
         }
     }
-    end_step(phase::COOK, report.nativeModuleBuilt);
+    settle_last_builds(true);
+    commands.clear();
+    nextCommand = 0;
+    report.nativeModuleBuilt = builds;
+    end_step(phase::COOK, builds);
     return core::result<void>::success();
+}
+
+core::result<void> export_run::state::set_last_builds_aside() {
+    for (const cpp_addon &addon : addons) {
+        if (!addon.hasSources) {
+            continue;
+        }
+        const std::filesystem::path last = last_build_of(addon.binary);
+        if (core::vfs::native_kind_of(addon.binary).has_value()) {
+            core::result<void> moved = core::vfs::remove_native_entry(last);
+            if (moved.has_value()) {
+                moved = core::vfs::move_native_entry(addon.binary, last);
+            }
+            if (!moved.has_value()) {
+                return export_error(
+                  export_pipeline::STEP_NAMES[0],
+                  std::format(
+                    "The last build of the C++ add-on '{}' could not be moved out of the way: {}",
+                    addon.name,
+                    moved.get_error().message()
+                  )
+                );
+            }
+        } else if (!core::vfs::native_kind_of(last).has_value()) {
+            continue;       // else an editor that died in the middle of this step left it there
+        }
+        buildsAside.push_back(addon.binary);
+    }
+    return core::result<void>::success();
+}
+
+void export_run::state::settle_last_builds(bool built) {
+    for (const std::filesystem::path &binary : buildsAside) {
+        const std::filesystem::path last = last_build_of(binary);
+        (void) core::vfs::remove_native_entry(built ? last : binary);
+        if (!built) {
+            (void) core::vfs::move_native_entry(last, binary);
+        }
+    }
+    buildsAside.clear();
 }
 
 core::result<void> export_run::state::check_modules(std::string_view step) const {
@@ -3637,12 +3907,14 @@ core::result<void> export_run::state::export_modules() {
                 if (!binary.empty()) {
                     moduleBinaries.push_back(binary);
                 }
-                // With a build asked for, step 1 has built it or said why not.
-                if (!settings.buildNativeModule && is_game_module(registry, id, loaded) && has_native_module(loaded)) {
-                    report.warnings.emplace_back(
-                      "The game module was not built by this export; the last Distribution build was copied."
-                    );
-                }
+            }
+        }
+        for (const cpp_addon &addon : addons) {
+            if (!settings.buildNativeModule && addon.hasSources) {
+                report.warnings.push_back(std::format(
+                  "This export did not build the C++ add-on '{}'. Its last Distribution build was copied.",
+                  addon.name
+                ));
             }
         }
     }
@@ -3964,18 +4236,18 @@ void export_run::state::advance(export_wait wait) {
         if (!ended.has_value()) {
             return;
         }
+        const std::string printed = std::move(tool->output);
         tool.reset();
         if (!ended->has_value()) {
-            fail(std::move(*ended).get_error());
+            core::error error = std::move(*ended).get_error();
+            if (current == phase::BUILD_MODULE) {
+                error = addon_build_error(std::move(error), commands[nextCommand], printed, addons);
+            }
+            fail(std::move(error));
             return;
         }
         // What the piece that started the tool goes by when it is visited again, so that it starts nothing twice.
-        if (current == phase::BUILD_MODULE) {
-            report.nativeModuleBuilt = true;
-        } else {
-            CONJURE_ASSERT(current == phase::MANAGED_COMMANDS, "only steps 1 and 3 start a tool");
-            ++nextCommand;
-        }
+        ++nextCommand;
     }
     // A piece that neither starts a tool nor ends its step goes on to the next in the same call, so a call returns
     // with a tool running, a step ended, the move waiting for a file or the run ended, and an export without tools
@@ -4084,6 +4356,7 @@ void export_run::state::fail(core::error error) {
     // and for whatever holds its output; other processes it started are told to end and not waited for, so the
     // directory may still be in use, and then it stays with a warning (managed_export_staging).
     tool.reset();
+    settle_last_builds(false);
     if (current == phase::CHECK_STARTUP) {
         startup->finish(true, report);
     }

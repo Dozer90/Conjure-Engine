@@ -31,7 +31,13 @@
 // process dies during the move, <dir> holds parts of two exports: project::load refuses it, and
 // repair_interrupted_export() below, which every export into <dir> begins with, puts the earlier files back.
 //
-//   1  build the native game module in Distribution (when <project>/module.json declares a binary)
+//   1  build the game's C++ add-ons in Distribution with cmake: the project's own modules that ship with a binary, the
+//      one in <project> and those in its module folders, never a plugin of the engine. One cmake --build --preset when
+//      project.json names a preset ("extensions": {"build": ...}), else one for each <module>/build that CMake has
+//      configured. An add-on with a CMakeLists.txt and neither refuses the export before step 1 (EXPORT_FAILED naming
+//      this step), so nothing is written. One without sources came as a finished binary and ships as it is. The last
+//      Distribution binary lies outside bin/<platform>-<arch>-distribution/ meanwhile and is back there when the step
+//      fails: a build set up for another configuration succeeds without a new one, which is EXPORT_FAILED too
 //   2  assets::asset_cooker::cook -> cooked/content.cpak + manifest.json, and CONTENT_NOTICES.txt when a cooked
 //      asset's licence asks for a notice. The pack also holds the content folder of each module step 4 ships, as
 //      modules://<name>/ assets, whether something refers to them or not (code sweep F034)
@@ -184,6 +190,25 @@ namespace conjure::engine {
       std::string_view name = "project's folder"
     );
 
+    /// <summary>
+    /// True for a non-empty text of letters, digits, '_', '-', and '.' that does not start with '-', so that no tool
+    /// can read it as an option.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool is_safe_tool_argument(std::string_view text) noexcept;
+
+    /// <summary>
+    /// What cmake is told, in the project's folder, to build the C++ add-on 'name' in 'folder': the preset that
+    /// "extensions": {"build": ...} of the project names, else the build folder CMake has configured in 'folder'/build.
+    /// INVALID_STATE (core), saying what the person has to set up, when there is neither or the preset's name is not
+    /// safe. Step 1 of an export and module.build share it.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<std::vector<std::string>> addon_build_arguments(
+      const project &loaded,
+      std::string_view name,
+      const std::filesystem::path &folder,
+      std::string_view configuration
+    );
+
     // A game's scripts project written before Conjure.Ui existed references Conjure.Managed.dll alone. Conjure.Managed
     // names types that now live in Conjure.Ui (Color, the base class of the engine's exceptions): its type forwarders
     // let a Game.dll built earlier bind, but a compile of a script that names one of them needs the Conjure.Ui
@@ -249,7 +274,8 @@ namespace conjure::engine {
         // Asset paths ("assets://...") cooked with the closure, added to the project's own list (project.json
         // assets.always_include, project_description::alwaysInclude).
         std::vector<std::string> alwaysInclude = {};
-        bool buildNativeModule = true;                          // step 1 (skipped without a native game module)
+        // Step 1 (skipped without a C++ add-on to build). False: the last Distribution build is copied, with a warning.
+        bool buildNativeModule = true;
         std::string cmakeExecutable = "cmake";
         // Step 3. With scripting disabled in the engine's configuration it publishes nothing, and run() refuses the
         // export unless the project disables scripting as well.
@@ -329,7 +355,7 @@ namespace conjure::engine {
         bool nativeModuleBuilt = false;
         bool managedPublished = false;
         // The names of the steps that did work, in order (export_pipeline::STEP_NAMES), and of those that had none to
-        // do: build_game_module when it built no module (no binary declared, no preset, buildNativeModule false),
+        // do: build_game_module when it built nothing (no C++ add-on to build, or buildNativeModule false),
         // publish_managed when it published nothing, export_modules without a module manager and copy_runtime when
         // copyRuntime is false or no distribution directory was given. Every step is in one of the two lists.
         // export_modules runs even when the project ships no module, and cook_assets and write_project always run.
@@ -514,9 +540,9 @@ namespace conjure::engine {
             [[nodiscard]] static std::vector<std::string> runtime_component_files();
 
             /// <summary>
-            /// The steps, in order, that have something to do for this project: no step 1 without a native module of
-            /// its own or without 'buildsModule' (export_settings::buildNativeModule), no step 3 without scripts, no
-            /// step 4 without a module that ships. 'manager' may be null.
+            /// The steps, in order, that have something to do for this project: no step 1 without a C++ add-on to build
+            /// or without 'buildsModule' (export_settings::buildNativeModule), no step 3 without scripts, no step 4
+            /// without a module that ships. 'manager' may be null.
             /// </summary>
             [[nodiscard]] static std::vector<std::string_view> steps_with_work(
               const project &loaded,
@@ -549,6 +575,8 @@ namespace conjure::engine {
             /// the content folder of a loaded module, and for an artifacts directory inside the output directory or
             /// one of those (checked once the output directory exists, before step 1; the refusal removes the folders
             /// the export created for the output again, so it writes nothing).
+            /// EXPORT_FAILED naming build_game_module, before the output directory is created, when buildNativeModule
+            /// is set and the build of a C++ add-on is not set up (addon_build_arguments()).
             /// EXPORT_FAILED naming publish_managed, before the output directory is created, when publishManaged is
             /// set and the project enables scripting but the engine's configuration disables it (--no-scripting):
             /// the exported runtime would start the .NET host and find no managed code. EXPORT_FAILED naming

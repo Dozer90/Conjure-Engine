@@ -2037,7 +2037,8 @@ namespace conjure::editor::support {
         /// </summary>
         [[nodiscard]] std::string export_details(
           const engine::project &game,
-          const engine::export_settings &settings
+          const engine::export_settings &settings,
+          bool buildsAddons
         ) {
             const auto &description = game.description();
             const auto answer = [](bool value) { return value ? "yes" : "no"; };
@@ -2045,7 +2046,7 @@ namespace conjure::editor::support {
               "Project: {} ({})\n"
               "Destination: {}\n"
               "Graphics: {}\n"
-              "Build C++ Add-on: {}\n"
+              "Build C++ Add-On: {}\n"
               "Build Scripts: {} ({})\n"
               "Script Debug Symbols: {}\n"
               "Player: {}\n"
@@ -2056,7 +2057,7 @@ namespace conjure::editor::support {
               display_path(game.root_directory()),
               display_path(settings.outputDirectory),
               engine::to_string(description.rendering.backend),
-              answer(settings.buildNativeModule),
+              answer(buildsAddons),
               answer(settings.publishManaged && description.scripting.enabled),
               engine::to_string(description.scripting.exportMode),
               answer(description.scripting.exportDebugSymbols),
@@ -2147,7 +2148,7 @@ namespace conjure::editor::support {
                     return unusable_path(settings.distributionDirectory, "not a directory");
                 }
             }
-            settings.buildNativeModule = bool_or(invocation.args, "buildNativeModule", false);
+            settings.buildNativeModule = bool_or(invocation.args, "buildNativeModule", true);
             // The default follows what the exported game needs, not how this editor runs its own scripts: a project
             // that enables scripting makes the runtime start the .NET host, which needs the managed directory, also
             // when the editor runs the null host (a headless editor does unless --dotnet) or no script runtime at all
@@ -2187,11 +2188,13 @@ namespace conjure::editor::support {
             request.clientId = invocation.clientId;
             request.note =
               std::make_unique<export_note>(context.project()->root_directory(), settings.outputDirectory);
+            auto steps = engine::export_pipeline::steps_with_work(game, context.modules(), settings.buildNativeModule);
+            const bool buildsAddons = steps.front() == engine::export_pipeline::STEP_NAMES[0];
             const std::shared_ptr<export_progress> progress = std::make_shared<export_progress>(
               context,
               invocation.clientId,
-              engine::export_pipeline::steps_with_work(game, context.modules(), settings.buildNativeModule),
-              settings.buildNativeModule
+              std::move(steps),
+              buildsAddons
             );
             settings.hiddenLine = [progress](core::log_level level, std::string_view line) {
                 progress->write_hidden(level, line);
@@ -2207,7 +2210,7 @@ namespace conjure::editor::support {
                 fail_export(invocation.reply, started.get_error(), settings.outputDirectory);
                 return command_outcome{};
             }
-            progress->open_log(export_details(game, settings));
+            progress->open_log(export_details(game, settings, buildsAddons));
             if (!request.missingPlayer.empty()) {
                 CONJURE_LOG_WARN(LOG_EDITOR, "export: {}", MISSING_PLAYER_TEXT);
             }
@@ -2479,6 +2482,10 @@ namespace conjure::editor::support {
             "answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An "
             "editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, "
             "and the log then has the result. "
+            "The game's C++ add-ons (the project's own modules with a binary and sources) are built in Distribution "
+            "first, with the cmake on the PATH: the extensions.build preset, or each module's build/ folder. IO_ERROR "
+            "says what to set up when there is neither or CMake makes no Distribution build. buildNativeModule false "
+            "copies the last Distribution build instead, with a warning. "
             "publishManaged (default: the project enables scripting) copies the "
             "prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), "
             "otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds "

@@ -302,7 +302,7 @@ renders on the null device).
 ### Export pipeline
 
 `export_pipeline::run` performs six export steps through the context's project, database, module manager
-and jobs: the native game module in Distribution through CMake, `asset_cooker::cook` into `cooked/content.cpak` +
+and jobs: the game's C++ add-ons in Distribution through CMake, `asset_cooker::cook` into `cooked/content.cpak` +
 `manifest.json`, `dotnet publish` / `dotnet build`
 into `managed/` (then every XML documentation file there, an `.xml` beside a `.dll` of its stem, is removed: only IDEs
 read them, and a file that cannot be removed fails the step), `module_manager::export_layout`, the copy of the

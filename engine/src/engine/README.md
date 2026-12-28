@@ -306,12 +306,20 @@ inside a piece (the `dotnet --version` that step 3 asks first still does): `star
 `tool_run`, and `state::advance` looks at it first (`poll_tool`, which returns nothing while the tool runs and the
 caller asked with `export_wait::POLL`), then runs pieces (`state::phase`) until one starts a tool or a step ends. The
 piece that started a tool is visited again when the tool has ended and goes by what `advance` recorded
-(`report.nativeModuleBuilt`, `nextCommand`), so it starts nothing twice. `state::fail` destroys the tool before
+(`nextCommand`, the first of `commands` that has not ended), so it starts nothing twice. `state::fail` destroys the tool before
 step 3's staging directory goes: that kills the tool, tells what it started to end, and waits for the tool and
 whatever holds its output, so a process that is still ending can keep the directory, which then stays with a warning.
 `begin` records which modules ship (`shipped_module_names`), and steps 2 and 4 fail when they are no longer the same
 (`state::check_modules`, which names the modules that came or went), which only a host that advances over several
 frames can cause.
+
+Step 1 builds the game's C++ add-ons on every export (06 3.6). `find_cpp_addons` lists the project's own modules that
+ship with a binary, and `addon_builds` the cmake commands: one for the preset the project names, else one for each
+add-on that has a configured `build/` folder. One with sources and neither refuses the export in `begin`; one without
+sources came as a finished binary and ships as it is. `addon_build_arguments` gives `module.build` the same arguments.
+CMake succeeds without a Distribution binary in a tree of another configuration, so `set_last_builds_aside` moves the
+old binaries out of the way first and the step fails when no new one is there. `state::fail` brings the old ones back.
+`addon_build_error` puts what CMake says about a build that is not set up into words for a person.
 
 `export_pipeline::run` refuses (`BAD_ARGUMENTS`) the project directory itself and any folder inside the assets
 root as output, ships only `index.json` and the `.dxil` / `.spv` blobs of `shaders/` (subfolders included, `.d`

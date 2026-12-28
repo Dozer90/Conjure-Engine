@@ -1072,8 +1072,26 @@ the project or engine enables scripting, `find_game_scripts` checks for sources 
 asset paths, scripts reached through directory links, and source links that leave the assets. If no
 `scriptsProject` was supplied and the assets contain eligible sources, it selects `<project>/Game.csproj`.
 
-1. If the project has a native game module (`<project>/module.json` with a `binary`), build it in Distribution
-   through `core::process` (CMake preset named in `project.json` `extensions.build`), else skip.
+1. Build the game's C++ add-ons in Distribution through `core::process`, on every export (owner, 2026-12-29:
+   "if a game adds it, then yes, it will need to be built on export"; before, the editor copied the last build).
+   An add-on is a module of the project that ships and declares a `binary`: `<project>/module.json`, and the
+   loaded ones among `<search path>/*/module.json`. A plugin of the engine is never built.
+   - `project.json` `extensions.build` names a CMake preset: one build in the project's folder for all of them,
+     `cmake --build --preset <preset> --config Distribution`.
+   - No preset: `cmake --build <module>/build --config Distribution` for each whose `build/` folder CMake has
+     configured (`CMakeCache.txt`).
+   - Neither, but a `CMakeLists.txt` in the module's folder: `EXPORT_FAILED` before anything is written, naming the
+     add-on and what to set up.
+   - None of the three: a finished binary somebody else built. It ships as it is, without a word.
+
+   Without an add-on to build the step is skipped. `module.build` takes its cmake arguments from the same function
+   (`engine::addon_build_arguments`). Ninja and Makefiles build a tree of one configuration and ignore `--config`: such
+   a build succeeds without a Distribution binary, and the old one would ship as the new one. So the step moves the last
+   Distribution binary of each add-on with sources to `<module>/bin/last_<file>`, which never ships, and fails when
+   there is no new one after the build. The old one is back in its place when the step fails or is cancelled. The
+   binaries of the other configurations lie in folders of their own (07), and the editor loads a copy of its own, so the
+   step neither overwrites them nor finds them locked. `export_settings::buildNativeModule` false copies the last
+   Distribution build, with a warning for each add-on with sources.
 2. `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
    + `manifest.json` (`05_assets.md` 3.8). The assets that script fields name join them (05 3.8; amended 2026-12-23,
    #267). `always_include` is project.json's `assets.always_include`, the asset paths that only code names, followed by

@@ -67,7 +67,7 @@ The export works in six steps. The Export panel describes them, and the Console 
 
 | Step | In the Export panel | What it does |
 |---|---|---|
-| `build_game_module` | Building the game's module | builds a native game module, when your project has one; the editor skips it |
+| `build_game_module` | Build C++ Add-On | builds your game's own C++ add-ons, when it has any ([C++ add-ons](#c-add-ons)) |
 | `cook_assets` | Preparing the assets | packs the assets your game uses into one file ([What goes into the pack](#what-goes-into-the-pack)) |
 | `publish_managed` | Building the scripts | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
 | `export_modules` | Copying the plugins | copies the modules your project uses ([Modules](#modules)) |
@@ -234,6 +234,28 @@ not require, is left out, with a warning in the Export panel. Modules made only 
 After you repair a module, reopen the project: that loads it. An agent can send `module.load` instead. If Conjure could
 not read the `module.json`, the agent first sends `module.discover` for the folder that holds the module's folder.
 
+### C++ Add-Ons
+
+A module with a compiled part is a C++ add-on. Every export builds the ones that belong to your project, so the game
+never ships an old build: the one in the project's folder, and those in its `modules` folder. That takes
+[CMake](https://cmake.org/download/) on your computer. A game without a C++ add-on skips this step and needs no CMake.
+
+How an add-on is built depends on what the project holds:
+
+| The project has | What the export does |
+|---|---|
+| a CMake build preset, named in the project file as `"extensions": {"build": "<preset>"}` | builds that preset once, for all add-ons |
+| no preset, and a `build` folder in the add-on's folder that CMake has configured | builds that folder |
+| neither, but a `CMakeLists.txt` in the add-on's folder | stops before it writes anything, and says what to set up |
+| only the finished add-on, without its sources, such as one you downloaded | copies it as it is |
+
+The build uses the **Distribution** configuration, so the preset or the `build` folder must offer it. While you work,
+the editor uses another configuration, which has its own files, and an export never touches those. When a build fails,
+the export stops, its output shows why, and the add-on's last build is back in its place.
+
+An agent can send `project.export` with `"buildNativeModule": false`. The export then copies the last Distribution
+build, and a warning says so for each add-on.
+
 ## Runtime components
 
 Some parts of Conjure ship with your game only when it needs them. These are runtime components. The only one so far
@@ -344,8 +366,13 @@ mistakes.
 | `module '...' is not loaded, and the project requires it; ...` | reopen the project, which loads the module, then export again |
 | `module '...' is faulted: ...; restart the editor; ...` | something still used the module when it was unloaded. Restart the editor, then export again |
 | `module '...' requires '...', which is editor-only and stays out of the game; ...` | ask the module's author: a module your game uses cannot need one made for the editor |
+| `The build of the C++ add-on '...' is not set up. ...` | configure the add-on with CMake into the folder the message names, or name a CMake build preset in the project file ([C++ add-ons](#c-add-ons)) |
+| `CMake could not be started. ...` | your game has a C++ add-on, and building it takes CMake. Install it, make sure it is on the PATH, restart the editor, and export again |
+| `CMake can't use the build preset '...' ...` | the project file names a preset that `CMakePresets.json` in the project's folder does not have. Correct one of the two |
+| `The CMake build of the game's C++ add-on is not set up on this computer. ...` | run CMake's configure step for the preset once on this computer, then export again |
+| `CMake made no Distribution build of the C++ add-on '...'. ...` | the preset or the `build` folder is set up for another configuration. Add Distribution to it, then export again |
 | `... outside assets and would be missing from the game: ...` | move the named scripts into `assets/` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
-| `The project's folder is ... characters long. Windows starts no build tool in a folder longer than 258. ...` | your project has scripts or a native game module, and its folder lies too deep inside other folders for Windows to build them there. Move the project to a shorter path |
+| `The project's folder is ... characters long. Windows starts no build tool in a folder longer than 258. ...` | your project has scripts or a C++ add-on, and its folder lies too deep inside other folders for Windows to build them there. Move the project to a shorter path |
 | `'.../shaders/index.json' does not exist, so the exported game could not draw; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the engine's shaders. Name the editor's `player` folder, or that of a complete Distribution build |
 | `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the FreeType library or its notice. Copy `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) and `THIRD_PARTY_NOTICES.freetype.txt` into it from the editor's `player` folder |
 | `the editor's player folder '...' has no ...` | part of your Conjure install is missing, such as the FreeType library or its notice. Every export checks the whole folder before it writes anything, even for a game without text: reinstall Conjure ([Getting Conjure](getting-conjure.md#exporting-your-game)) |

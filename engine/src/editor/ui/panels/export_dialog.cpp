@@ -967,10 +967,10 @@ namespace conjure::editor::ui {
             }
         };
         if (const auto *project = context.project(); project != nullptr) {
-            // The assets come first, although their import and their cooking lie around the build of the game module.
+            // The assets come first, although their import and their cooking lie around the build of the C++ add-ons.
             add_row(IMPORT_EXPORT_STEP);
-            // This window's export never builds that module: it copies the last Distribution build.
-            const bool builds = follows && context.last_export_status().buildsModule;
+            // A client's export may copy the last build of those instead.
+            const bool builds = !follows || context.last_export_status().buildsModule;
             for (const auto name : engine::export_pipeline::steps_with_work(*project, context.modules(), builds)) {
                 add_row(name);
             }

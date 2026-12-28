@@ -389,7 +389,8 @@ requests; `editor_module_consumer` applies module panels and commands (R14).
 
 `conjure_editor --export <dir>` and the `project.export` command both use `engine::export_pipeline`, a step a frame:
 
-1. Build the project's native game module in Distribution (if `<project>/module.json` declares a binary).
+1. Build the game's C++ add-ons in Distribution with CMake: the project's own modules that declare a binary and have
+   sources, never a plugin of the engine.
 2. `assets::asset_cooker::cook` -> `<dir>/cooked/content.cpak` + `manifest.json` (closure from the startup
    scene and `always_include`, deterministic, all-or-nothing).
 3. `dotnet publish managed/Conjure.Bootstrap` (framework-dependent or self-contained) and `dotnet build` of

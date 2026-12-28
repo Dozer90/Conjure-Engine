@@ -21,6 +21,7 @@
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene.h"
 
@@ -811,11 +812,7 @@ namespace conjure::editor::support {
     /// </summary>
     [[nodiscard]] std::optional<tool_diagnostic> parse_tool_diagnostic(std::string_view line);
 
-    /// <summary>
-    /// True for a non-empty argument of letters, digits, '_', '-' and '.' that does not start with '-' (so it
-    /// can never be read as an option by the child process).
-    /// </summary>
-    [[nodiscard]] bool is_safe_tool_argument(std::string_view text) noexcept;
+    using engine::is_safe_tool_argument;
 
     /*-----------------------------------------------------------------------*/
     // Rendering settings
