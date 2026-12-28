@@ -5,6 +5,7 @@
 #include "conjure/core/log.h"
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/project.h"
 #include "conjure/rhi/native_window.h"
@@ -64,12 +65,16 @@ namespace editor_test {
 
     picture_editor::~picture_editor() {
         // The window's renderer lives on the engine's device, so it goes first. Then as editor_application does it:
-        // the context lets go of what it holds of the engine, among it the scene's assets, and the engine shuts down
-        // while the context (whose module consumer the module manager calls) still exists.
+        // Play stops while its snapshot's world still exists, the context lets go of what it holds of the engine,
+        // among it the scene's assets, and the engine shuts down while the context (whose module consumer the module
+        // manager calls) still exists.
         use_window_renderer(false);
         mWindowRenderer.reset();
         mSwapchain.reset();
         if (mContext != nullptr) {
+            if (!mContext->play().is_editing()) {
+                (void) mContext->play().stop();
+            }
             mContext->release_engine_work();
         }
         mApplication->shutdown();

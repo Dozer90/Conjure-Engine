@@ -298,6 +298,18 @@ namespace {
         source.add(assets::make_cooked_blob(header, {}, {std::byte{1}}), id.to_string());
     }
 
+    /// <summary>
+    /// The file of a prefab made from 'root'. Only text leaves here: a document reads its components' types from the
+    /// scene's world, so it may not outlive the application.
+    /// </summary>
+    [[nodiscard]] std::string prefab_file(scene::scene &from, ecs::entity root, std::string_view name) {
+        const auto prefab = scene::prefab::build_document(from, root, name);
+        CONJURE_REQUIRE_OK(prefab);
+        core::json::writer writer = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(prefab.value(), writer));
+        return writer.finish();
+    }
+
     [[nodiscard]] scripting::script_class_info script_asset_class(const core::uuid &id) {
         auto info = sleeper_class();
         using kind = scripting::script_field_kind;
@@ -361,11 +373,7 @@ TEST_SUITE("engine/scripting_subsystem") {
         const core::uuid id(23, 1);
         const auto root = active.create_entity(core::string_id("Spawner"));
         CONJURE_REQUIRE_OK(root);
-        const auto prefab = scene::prefab::build_document(active, root.value(), "Bullet");
-        CONJURE_REQUIRE_OK(prefab);
-        core::json::writer writer = {};
-        CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(prefab.value(), writer));
-        const std::string data = writer.finish();
+        const std::string data = prefab_file(active, root.value(), "Bullet");
         const auto bytes = std::as_bytes(std::span<const char>(data.data(), data.size()));
         auto source = std::make_unique<batch_source>();
         source->manager = &manager;
@@ -473,11 +481,7 @@ TEST_SUITE("engine/scripting_subsystem") {
             }
             const auto fields = core::json::object({{"Link", ""}, {"Links", list}, {"Label", text.to_string()}});
             REQUIRE(scripts.add_script(child.value(), SLEEPER, fields.root()).is_valid());
-            const auto prefab = scene::prefab::build_document(active, child.value(), "child");
-            CONJURE_REQUIRE_OK(prefab);
-            core::json::writer writer = {};
-            CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(prefab.value(), writer));
-            const std::string data = writer.finish();
+            const std::string data = prefab_file(active, child.value(), "child");
             const auto bytes = std::as_bytes(std::span<const char>(data.data(), data.size()));
             const assets::cooked_blob_header header = {
               .type = assets::asset_type_traits<scene::prefab_asset>::id(),
@@ -733,11 +737,7 @@ TEST_SUITE("engine/scripting_subsystem") {
         auto &host = null_host_of(scripts);
         const auto holder = scenes.active().create_entity(core::string_id("Holder"));
         CONJURE_REQUIRE_OK(holder);
-        const auto prefab = scene::prefab::build_document(scenes.active(), holder.value(), "Holder");
-        CONJURE_REQUIRE_OK(prefab);
-        core::json::writer writer = {};
-        CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(prefab.value(), writer));
-        const std::string data = writer.finish();
+        const std::string data = prefab_file(scenes.active(), holder.value(), "Holder");
         const auto bytes = std::as_bytes(std::span<const char>(data.data(), data.size()));
         const core::uuid id(7, 5);
         const assets::cooked_blob_header header = {

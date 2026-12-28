@@ -7370,9 +7370,13 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
                     const editor_test::kit_frame frame(context);
                 }
                 test.scope.end_frame();
+                test.editor.end_frame();
             };
             hide();
             hide();
+            // The frame that shows the panel again queued its view before the panel drew, so the spray starts anew in
+            // the next one.
+            CHECK(preview() == nullptr);
             const auto picture = preview();
             REQUIRE(picture != nullptr);
             CHECK(*picture == *initial);
@@ -7381,6 +7385,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             test.panel.set_open(false);
             test.panel.update(context);
             test.panel.set_open(true);
+            CHECK(preview() == nullptr);
             const auto picture = preview();
             REQUIRE(picture != nullptr);
             CHECK(*picture == *initial);

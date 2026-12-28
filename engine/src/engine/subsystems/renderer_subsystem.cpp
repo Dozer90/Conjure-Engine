@@ -1003,7 +1003,8 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
       });
 
     const auto *time = mApplication != nullptr ? mApplication->context().time : nullptr;
-    const bool interpolate = time != nullptr && mApplication->current_simulation_mode() == simulation_mode::RUNNING &&
+    const bool interpolate = time != nullptr && mServices->scenes != nullptr &&
+      mApplication->current_simulation_mode() == simulation_mode::RUNNING &&
       mServices->scenes->transforms().interpolation_enabled(time->fixedStepIndex);
     const f32 lag = interpolate ? (1.0f - time->interpolationAlpha) * time->fixedDeltaTime : 0.0f;
     mParticles.extract(world, instance, target, lag);
