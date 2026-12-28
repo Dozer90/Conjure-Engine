@@ -801,9 +801,12 @@ TEST_SUITE("editor/script_build") {
         CHECK(section.state == engine::script_section_state::NO_RUNTIME);
         CHECK(section.name == "Game.Swing");
         CHECK(section.lines[1] == "Safe Mode");
-        // Neither what is there, nor a saved script, nor the time that passes makes it compile.
+        // Neither what is there, nor Project Settings, nor a saved script, nor the time that passes makes it compile.
         session.clock.advance(5.0);
         session.editor.pump(3);
+        (void) session.editor.ok("project.set_settings", core::json::object({{"settings", core::json::object({
+          {"scripting", core::json::object({{"debug_symbols", true}})},
+        })}}));
         session.save("Swing.cs", "// changed\n");
         session.wait_a_second();
         session.clock.advance(5.0);

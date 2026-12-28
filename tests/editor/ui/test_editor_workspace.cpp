@@ -7353,6 +7353,44 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.context().trust_prompt().has_value());
     }
 
+    TEST_CASE("editor_workspace - Open in Safe Mode opens a project of the start screen, unless its assets lie "
+              "outside it") {
+        const testing::temp_directory directory("start_screen_safe_mode");
+        const std::filesystem::path project = directory.path() / "downloaded";
+        bool opens = false;
+        SUBCASE("a project in its own folder") {
+            opens = true;
+            editor_test::write_project(project, "downloaded");
+        }
+        SUBCASE("assets in another folder") {
+            editor_test::write_file_with_folders(
+              project / "downloaded.cnjr",
+              R"({"schema_version": 1, "name": "downloaded", "assets_root": "../shared"})"
+            );
+        }
+        editor_test::headless_editor_options options = {};
+        options.withProject = false;
+        editor_test::headless_editor editor(options);
+        editor.context().set_trust_prompt_enabled(true);
+        editor.context().user_settings().recentProjects.push_back({.root = project, .name = "downloaded"});
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        start_screen &screen = workspace.start();
+        screen.refresh(editor.context());
+        REQUIRE(screen.entries().size() == 1);
+        CONJURE_REQUIRE_OK(screen.open_recent(editor.context(), 0));
+        REQUIRE(editor.context().trust_prompt().has_value());
+        CHECK_FALSE(editor.application().has_pending_project_open());
+
+        CHECK(workspace.answer_trust_prompt_in_safe_mode(editor.context()) == opens);
+        CHECK(editor.application().has_pending_project_open() == opens);
+        editor.pump(1);
+        CHECK(editor.context().has_project() == opens);
+        CHECK(editor.context().safe_mode() == opens);
+        CHECK_FALSE(editor.application().trust().is_trusted(project));
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "shared"));
+    }
+
     TEST_CASE("editor_workspace - Enter on Trust and Open or Open in Safe Mode does not answer the trust question") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path other = editor.project_directory() / "downloaded";

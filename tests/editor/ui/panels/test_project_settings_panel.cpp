@@ -1616,6 +1616,52 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(description(editor).window.width == width);
     }
 
+    TEST_CASE("project_settings_panel - in Safe Mode an edit of what the project runs is saved, and starts none of "
+              "it") {
+        editor_test::headless_editor_options options = {};
+        options.safeMode = true;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            editor_test::write_file_with_folders(
+              project / "modules" / "held_back" / "module.json",
+              R"({"schema": 1, "name": "test.held_back", "version": "1.0.0", "kind": "plugin", "engine": "*"})"
+            );
+        };
+        options.extraProjectJson = R"("modules": {"search_paths": ["modules"]})";
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().safe_mode());
+        const auto module_state = [&editor]() {
+            const core::json::document list = editor.ok("module.list");
+            for (const core::json::value entry : list.root()["modules"]) {
+                if (entry["name"].as_string() == "test.held_back") {
+                    return std::string(entry["state"].as_string());
+                }
+            }
+            return std::string();
+        };
+        const std::string heldBack = module_state();
+        REQUIRE_FALSE(heldBack.empty());
+        REQUIRE(heldBack != "LOADED");
+        editor.clear_events();
+
+        project_settings_panel panel = {};
+        const auto apply = [&](std::string_view section, std::string_view key, const core::json::document &value) {
+            return panel.apply_setting(editor.context(), section, key, value);
+        };
+        CHECK(apply("modules", "required", core::json::array({"test.held_back"})));
+        CHECK(apply("scripting", "assembly", core::json::init_value("bin/Other.dll").to_document()));
+        CHECK(panel.edits_sent() == 2);
+        editor.pump(3);
+        CHECK(description(editor).scripting.gameAssembly.generic_string() == "bin/Other.dll");
+        CHECK(module_state() == heldBack);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        editor.pump(3);
+        CHECK(module_state() == heldBack);
+        CHECK(editor.context().safe_mode());
+        CHECK_FALSE(editor.context().can_run_scripts());
+        CHECK_FALSE(editor.saw_event("progress"));
+    }
+
     TEST_CASE("project_settings_panel - a refused edit keeps the stored value and says why") {
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};
