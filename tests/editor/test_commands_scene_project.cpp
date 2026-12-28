@@ -3583,6 +3583,26 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.context().project()->to_json() == opened);
     }
 
+    TEST_CASE("project.set_settings - an icon that is no asset path is refused, and the file is left alone") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
+        const std::string original = editor_test::read_text_file(file);
+        const usize steps = editor.context().undo().size();
+        const auto with_icon = [](const core::json::init_value &icon) {
+            return core::json::object({{"settings", core::json::object({{"icon", icon}})}});
+        };
+        for (const auto &icon : {core::json::init_value("logo.png"), core::json::init_value(7)}) {
+            const protocol_response refused = editor.send("project.set_settings", with_icon(icon));
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorMessage.find("args.settings.icon: ") != std::string::npos);
+        }
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(editor.context().undo().size() == steps);
+        (void) editor.ok("project.set_settings", with_icon("assets://textures/logo.png"));
+        CHECK(editor.context().project()->description().icon == "assets://textures/logo.png");
+    }
+
     TEST_CASE("project.set_settings - undo restores the original fixed timestep in memory and on disk") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("time": {"fixed_hz": 60.0004})";
@@ -3605,6 +3625,10 @@ TEST_SUITE("editor/commands_scene_project") {
         SUBCASE("an unknown top-level key") {
             options.extraProjectJson = R"("my_tool": {"level": 3})";
             reported = "unknown key 'my_tool' preserved in extensions";
+        }
+        SUBCASE("an icon that is no asset path, as another tool may have written it") {
+            options.extraProjectJson = R"("icon": "logo.png")";
+            reported = "icon: 'logo.png' is no asset path";
         }
         SUBCASE("runtime_components in a source project") {
             options.extraProjectJson = R"("runtime_components": [])";

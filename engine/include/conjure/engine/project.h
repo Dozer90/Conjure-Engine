@@ -123,8 +123,8 @@ namespace conjure::engine {
         std::filesystem::path cookedRoot = std::filesystem::path("cooked");
         std::filesystem::path startupScene = {};    // relative to assetsRoot
         // "icon": the asset path of the project's picture ("assets://textures/logo.png"); empty is Conjure's own.
-        // parse() refuses a path without a scheme or outside its mount, and does not look for the file. A file
-        // without the key is written without it.
+        // One that read_icon() refuses is kept in extensions, with a WARN, and the file opens; whether the picture is
+        // there is not looked at. A file without the key is written without it.
         std::string icon = {};
         modules_settings modules = {};
         window_settings window = {};
@@ -246,6 +246,13 @@ namespace conjure::engine {
               std::filesystem::path rootDirectory,
               project_parse_warnings warnings = project_parse_warnings::LOG
             );
+
+            /// <summary>
+            /// The picture an "icon" member names, its path made lexically normal; "" (Conjure's own) for an absent or
+            /// empty one. PROJECT_INVALID for one that is no text, has no scheme, or lies outside its mount. Which
+            /// files are pictures is the importers' to say, so any asset path is taken.
+            /// </summary>
+            [[nodiscard]] static core::result<std::string> read_icon(const core::json::value &given);
 
             /// <summary>
             /// Reads edited JSON for this exact file, retaining its name independently of the new title.

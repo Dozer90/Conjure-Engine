@@ -1044,6 +1044,14 @@ namespace conjure::editor::support {
             if (!textArg.is_null() && (!textArg.is_string() || !replace)) {
                 return invalid_args("args.text: expected a string, sent with replace true");
             }
+            // A file with a foreign "icon" opens without it, but nothing new may add one. A replace puts back what was
+            // there.
+            if (const core::json::value icon = settings["icon"]; !replace && !icon.is_null()) {
+                const core::result<std::string> picture = engine::project::read_icon(icon);
+                if (!picture.has_value()) {
+                    return invalid_args(std::format("args.settings.{}", picture.get_error().message()));
+                }
+            }
             auto checked = read_project_settings(*project, settings, replace, invocation.takingBack);
             if (!checked.has_value()) {
                 return checked.get_error();

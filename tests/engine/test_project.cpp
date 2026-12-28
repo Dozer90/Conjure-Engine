@@ -553,7 +553,7 @@ TEST_SUITE("engine/project") {
         CHECK_FALSE(bare.value().to_json().root().contains("icon"));
     }
 
-    TEST_CASE("project - icon parses, refuses a path outside its mount, treats \"\" as none, and round-trips") {
+    TEST_CASE("project - icon parses, treats \"\" as none, and round-trips, and another tool's stays in extensions") {
         const auto parse_icon = [](std::string_view icon) {
             const std::string text = std::format(R"({{"schema_version": 1, "name": "x", "icon": {}}})", icon);
             return project::parse(text, std::filesystem::path("."));
@@ -575,14 +575,28 @@ TEST_SUITE("engine/project") {
         CHECK(none.value().description().icon.empty());
         CHECK_FALSE(none.value().to_json().root().contains("icon"));
 
+        // A file may have used the key before it meant anything here. It opens as it did: the member is an unknown
+        // one, kept in extensions with one WARN.
         for (const std::string_view refused : {
                "7", R"("textures/logo.png")", R"("assets://")", R"("assets://../logo.png")", R"("assets:///logo.png")",
                R"("assets://C:/logo.png")"
              }) {
             CAPTURE(refused);
+            log_capture opening = {};
             const core::result<project> parsed = parse_icon(refused);
-            CONJURE_CHECK_ERROR(parsed, engine_error::PROJECT_INVALID);
-            CHECK(parsed.get_error().message().find("project.json icon: ") != std::string::npos);
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(opening.count(core::log_level::WARN) == 1);
+            CHECK(opening.contains(core::log_level::WARN, "icon: "));
+            CHECK(parsed.value().description().icon.empty());
+            const core::json::document written = parsed.value().to_json();
+            CHECK_FALSE(written.root().contains("icon"));
+            const core::result<core::json::document> given = core::json::document::parse(refused);
+            CONJURE_REQUIRE_OK(given);
+            CHECK(written.root()["extensions"]["icon"] == given.value().root());
+            const core::result<project> saved = reparse(parsed.value());
+            CONJURE_REQUIRE_OK(saved);
+            CHECK(saved.value().to_json().root()["extensions"]["icon"] == given.value().root());
+            CONJURE_CHECK_ERROR(project::read_icon(given.value().root()), engine_error::PROJECT_INVALID);
         }
     }
 

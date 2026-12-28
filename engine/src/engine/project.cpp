@@ -49,12 +49,14 @@ namespace {
         return std::string(text.begin(), text.end());
     }
 
+    constexpr std::string_view ICON_KEY = "icon";
+
     /// <summary>
     /// The top-level keys the schema knows; everything else is preserved in extensions.
     /// </summary>
     constexpr std::array<std::string_view, 20> KNOWN_KEYS = {
         "schema_version", "name", "version", "engine_version", "assets_root", "cooked_root", "startup_scene",
-        "icon", "cooked", "modules", "window", "time", "physics", "rendering", "audio", "assets", "scripting", "ui",
+        ICON_KEY, "cooked", "modules", "window", "time", "physics", "rendering", "audio", "assets", "scripting", "ui",
         "layers", "runtime_components",
     };
 
@@ -612,28 +614,6 @@ namespace {
         return std::format("{}://{}", parts.value().first, rest);
     }
 
-    /// <summary>
-    /// Reads "icon" into 'target'. Absent or empty is none: Conjure's own icon. Which files are pictures is the
-    /// importers' to say, so any asset path is taken.
-    /// </summary>
-    [[nodiscard]] core::result<void> read_icon(const value &root, std::string &target) {
-        std::string given = {};
-        CONJURE_TRY(read_string(root, "icon", given));
-        if (given.empty()) {
-            target.clear();
-            return core::result<void>::success();
-        }
-        std::optional<std::string> path = asset_path_text(given);
-        if (!path.has_value()) {
-            return invalid(
-              "icon",
-              std::format("'{}' is no asset path (expected one such as assets://textures/icon.png)", given)
-            );
-        }
-        target = std::move(*path);
-        return core::result<void>::success();
-    }
-
     [[nodiscard]] core::result<void> read_assets(const value &root, project_description &description) {
         CONJURE_TRY_ASSIGN(const value section, read_object(root, "assets"));
         if (!section.is_valid()) {
@@ -1026,6 +1006,27 @@ core::result<project> project::load(const std::filesystem::path &path, project_p
     return loaded;
 }
 
+core::result<std::string> project::read_icon(const core::json::value &given) {
+    if (!given.is_valid()) {
+        return std::string();
+    }
+    if (!given.is_string()) {
+        return core::make_error(engine_error::PROJECT_INVALID, "icon: expected a string");
+    }
+    if (given.as_string().empty()) {
+        return std::string();
+    }
+    std::optional<std::string> path = asset_path_text(given.as_string());
+    if (!path.has_value()) {
+        return core::make_error(
+          engine_error::PROJECT_INVALID,
+          "icon: '{}' is no asset path (expected one such as assets://textures/icon.png)",
+          given.as_string()
+        );
+    }
+    return std::move(*path);
+}
+
 core::result<project> project::reparse(std::string_view text, project_parse_warnings warnings) const {
     auto parsed = parse_named(text, mRootDirectory, warnings, mFileName);
     if (!parsed.has_value()) {
@@ -1098,7 +1099,10 @@ core::result<project> project::parse_named(
     CONJURE_TRY(read_path(root, "assets_root", description.assetsRoot));
     CONJURE_TRY(read_path(root, "cooked_root", description.cookedRoot));
     CONJURE_TRY(read_path(root, "startup_scene", description.startupScene));
-    CONJURE_TRY(read_icon(root, description.icon));
+    core::result<std::string> icon = read_icon(root[ICON_KEY]);
+    if (icon.has_value()) {
+        description.icon = std::move(icon).value();
+    }
     CONJURE_TRY(read_bool(root, "cooked", description.cooked));
     result.mFileName = description.cooked ? std::string(PROJECT_FILE_NAME) : project_file_name(description.name);
     CONJURE_TRY(read_modules(root, description.modules));
@@ -1142,8 +1146,11 @@ core::result<project> project::parse_named(
         if (entry.key == "extensions") {
             continue;
         }
+        // A file may have had an "icon" of its own before the key meant anything here: one that is no asset path is
+        // kept as any other unknown key is, and the project opens.
+        const bool foreignIcon = entry.key == ICON_KEY && !icon.has_value();
         const bool known = std::find(KNOWN_KEYS.begin(), KNOWN_KEYS.end(), entry.key) != KNOWN_KEYS.end();
-        if (known) {
+        if (known && !foreignIcon) {
             continue;
         }
         // The explicit extensions member is the canonical place (06 2.10): a stray top-level copy never replaces it.
@@ -1158,7 +1165,14 @@ core::result<project> project::parse_named(
             }
             continue;
         }
-        if (logWarnings) {
+        if (logWarnings && foreignIcon) {
+            CONJURE_LOG_WARN(
+              LOG_ENGINE,
+              "{}: {}. It is preserved in extensions, and the project has Conjure's icon",
+              fileName,
+              icon.get_error().message()
+            );
+        } else if (logWarnings) {
             CONJURE_LOG_WARN(LOG_ENGINE, "{}: unknown key '{}' preserved in extensions", fileName, entry.key);
         }
         description.extensions.set(entry.key, entry.item);
