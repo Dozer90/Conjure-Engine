@@ -2260,6 +2260,10 @@ void audio_engine::reset_fade_cursor(u64 entity) {
 }
 
 void audio_engine::sync_source_fade(u64 entity, audio_source &source) {
+    sync_source_fade(entity, source, false);
+}
+
+void audio_engine::sync_source_fade(u64 entity, audio_source &source, bool pendingPlay) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::sync_source_fade is main-thread only");
     state &engine = *mState;
     if (engine.fades.empty()) {
@@ -2271,7 +2275,8 @@ void audio_engine::sync_source_fade(u64 entity, audio_source &source) {
     }
     auto &fade = found->second;
     const voice_id voice = source.handle.voice;
-    if (!voice.is_valid() && source.playOnStart && !source.handle.started_once()
+    const bool automatic = source.playOnStart && !source.handle.started_once();
+    if (!voice.is_valid() && (automatic || (pendingPlay && !fade.voice.is_valid()))
       && source.playbackRequest != audio_playback_request::STOP
       && source.clip.id() == fade.clip && source.volume == fade.last) {
         // The clip can take several frames to arrive. A copy can also carry a

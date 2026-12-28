@@ -974,9 +974,9 @@ bool one_way_filter::drop(
             continue;
         }
         const auto &hit = value.contact;
-        for (const auto &plane : opened) {
-            if (plane.normal.Dot(hit.normal) >= 0.5f
-              && std::abs(plane.normal.Dot(JPH::Vec3(hit.plane - plane.plane))) <= LIP) {
+        for (const auto &open : opened) {
+            if (open.normal.Dot(hit.normal) >= 0.5f
+              && std::abs(open.normal.Dot(JPH::Vec3(hit.plane - open.plane))) <= LIP) {
                 value.state = answer::PASSING;
                 value.drop = true;
                 value.owner = owner;

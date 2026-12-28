@@ -1144,8 +1144,8 @@ TEST_SUITE("renderer/renderer") {
         core::result<std::unique_ptr<renderer_type>> multisampled = renderer_type::create(desc);
         CONJURE_REQUIRE_OK(multisampled);
         renderer_type &instance = *multisampled.value();
-        // Nine multisampled variants, the five mesh ones in both cull modes.
-        CHECK(graphics_pipelines_created(*device) == singleSamplePipelines + 14);
+        // Ten multisampled variants, the five mesh ones in both cull modes, and two blend modes for sprites.
+        CHECK(graphics_pipelines_created(*device) == singleSamplePipelines + 15);
         CHECK(instance.desc().antiAliasing.msaaSampleCount == requested);
         CHECK(instance.anti_aliasing().msaaSampleCount == created);
         CHECK(instance.anti_aliasing().post == post_anti_aliasing::FXAA);

@@ -350,6 +350,12 @@ namespace conjure::audio {
             void sync_source_fade(u64 entity, audio_source &source);
 
             /// <summary>
+            /// Keep a fade for a Play waiting for its clip or Resume. Even while waiting, a change
+            /// of clip or volume cancels it. Main thread.
+            /// </summary>
+            void sync_source_fade(u64 entity, audio_source &source, bool pendingPlay);
+
+            /// <summary>
             /// Forget a copied voice's playback position without cancelling this source's requested fade.
             /// The next voice starts the fade from frame zero. Main thread.
             /// </summary>

@@ -1072,6 +1072,44 @@ TEST_SUITE("audio/audio_engine") {
         CHECK(testing::slot_stats(engine, 0).pan == doctest::Approx(0.0));
     }
 
+    TEST_CASE("audio_engine - only a pending Play can keep a manual fade without a voice") {
+        audio_engine engine(testing::null_settings());
+        constexpr u64 ENTITY = 123;
+        audio_source source = {};
+        source.playOnStart = false;
+        bool pending = false;
+        bool follows = false;
+        SUBCASE("waiting to replay a source that already played once") {
+            pending = true;
+            follows = true;
+            source.handle.flags = source_handle::FLAG_STARTED_ONCE;
+            source.playbackRequest = audio_playback_request::PLAY;
+        }
+        SUBCASE("a fade already playing belongs only to that voice") {
+            const auto previous = engine.play(testing::make_sine_pcm(440.0, 1.0), retained());
+            CONJURE_REQUIRE_OK(previous);
+            source.handle.voice = previous.value();
+            pending = true;
+        }
+        SUBCASE("no Play at all") {}
+        engine.fade_source(ENTITY, source, 0.25f, 0.1f);
+        if (source.handle.voice.is_valid()) {
+            engine.release(source.handle.voice);
+            source.handle.voice = {};
+        }
+        source.playbackRequest = audio_playback_request::NONE;
+        engine.sync_source_fade(ENTITY, source, pending);
+        CHECK(source.volume == 1.0f);
+
+        const auto voice = engine.play(testing::make_sine_pcm(440.0, 1.0), retained());
+        CONJURE_REQUIRE_OK(voice);
+        source.handle.voice = voice.value();
+        engine.sync_source_fade(ENTITY, source);
+        testing::step_frames(engine, 12);
+        engine.sync_source_fade(ENTITY, source);
+        CHECK(source.volume == (follows ? 0.25f : 1.0f));
+    }
+
     TEST_CASE("audio_engine - apply_source applies every authored field of a component at once") {
         testing::log_capture logs = {};
         audio_settings settings = testing::null_settings();

@@ -422,7 +422,7 @@ TEST_SUITE("ui/label_text") {
             const detail::paint_services services = {.layouts = &rig.layouts, .pool = &rig.pool, .fonts = &rig.fonts};
             std::vector<text::font_family> families = {};
             rig.pool.begin_frame();
-            detail::prewarm_labels(tree, false, 1.0f, services, families);
+            detail::prewarm_labels(tree, {}, 1.0f, services, families);
             rig.pool.start_prewarm(nullptr);
             rig.pool.begin_frame();
             return rig.pool.stats().glyphsPrewarmed;

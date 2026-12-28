@@ -533,6 +533,9 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   a forced fixed step can retire it. A pending play request, a restart or removal of the source protects
   its entity from that cleanup. A component whose `handle` names a voice its entity does not own is a copy (duplicate,
   prefab, restored snapshot). It starts fresh so it cannot act on the original's voice (code sweep F144).
+  A manual Play that finds a clip loading waits for the same clip and carries a subsequent fade until
+  playback begins. Pause holds both until Resume. Stop, a failed read, replacing the clip, or removing
+  the source cancels the wait. Editing the volume cancels only the fade.
   SYNC releases a source's voice and clears playback if the component, its object or any parent is off.
   Switching the component off directly releases its voice immediately. An interrupted one-shot
   keeps its entity. On return, Play on start begins the clip anew. Other sources wait for a fresh request.

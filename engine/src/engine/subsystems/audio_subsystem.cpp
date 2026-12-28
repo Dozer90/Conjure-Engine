@@ -494,14 +494,16 @@ void audio_subsystem::sync_source(
         source.playbackRequest = audio::audio_playback_request::NONE;
     }
 
-    if (!valid && !held && !loading && source.playOnStart && !source.handle.started_once()
-      && !mWaiting.contains(entity)) {
+    // The request has been consumed, but its fade still belongs to the voice we are waiting for.
+    // Keep checking the clip and volume while paused, even after the clip finishes loading.
+    const bool pendingPlay = !valid && !mWaiting.empty() && mWaiting.contains(entity);
+    if (!valid && !held && !loading && source.playOnStart && !source.handle.started_once() && !pendingPlay) {
         start_voice(entity, source);
         valid = engine.is_valid(source.handle.voice);
     }
 
     if (!waits) {
-        engine.sync_source_fade(entity.to_u64(), source);
+        engine.sync_source_fade(entity.to_u64(), source, pendingPlay);
     }
     if (valid) {
         engine.apply_source(source.handle.voice, source, group_of(source));
@@ -598,7 +600,7 @@ void audio_subsystem::start_voice(ecs::entity entity, audio::audio_source &sourc
     audio::play_params params = audio::play_params_from(source, group_of(source));
     core::result<audio::voice_id> started = engine.play(source.clip, params);
     if (!started.has_value()) {
-        // Typically CLIP_NOT_LOADED: the clip is still in flight, the next frame tries again.
+        // A manual Play waits only while its clip is in flight. The loader reports a failed read.
         return;
     }
     source.handle.voice = started.value();

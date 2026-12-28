@@ -1551,6 +1551,143 @@ TEST_SUITE("engine/audio_subsystem") {
         CHECK(world.is_alive(extra));
     }
 
+    TEST_CASE("audio_subsystem - FadeTo follows manual Play through loading and a paused wait") {
+        using request = audio::audio_playback_request;
+        assets::asset_slot loading = {};
+        audio_fixture fixture = {};
+        auto &engine = *fixture.app.context().audio;
+        loading.id = fixture.clipId;
+        loading.state = assets::asset_state::QUEUED;
+        const auto speaker = fixture.add_source("bell", [&](audio::audio_source &source) {
+            source.playOnStart = false;
+            source.loop = true;
+            source.clip = assets::asset_ref<audio::audio_clip>(fixture.clipId, &loading);
+            source.playbackRequest = request::PLAY;
+        });
+
+        bool paused = false;
+        SUBCASE("Play then FadeTo before the first sync") {
+            engine.fade_source(speaker.to_u64(), fixture.source(speaker), 0.25f, 0.2f);
+        }
+        SUBCASE("FadeTo after the request was consumed and the clip arrives during Pause") {
+            paused = true;
+        }
+        fixture.step();
+        REQUIRE(fixture.subsystem->stats().requestsHandled == 1);
+        REQUIRE(fixture.source(speaker).playbackRequest == request::NONE);
+        loading.state = assets::asset_state::LOADING;
+        if (paused) {
+            engine.fade_source(speaker.to_u64(), fixture.source(speaker), 0.25f, 0.2f);
+            fixture.source(speaker).playbackRequest = request::PAUSE;
+        }
+        fixture.step(18);   // Longer than the fade. No frames of this voice have played.
+        loading.state = assets::asset_state::FINALISING;
+        fixture.step();
+        CHECK(fixture.subsystem->stats().requestsHandled == 0);
+        CHECK_FALSE(fixture.source(speaker).handle.voice.is_valid());
+        CHECK(fixture.source(speaker).volume == 1.0f);
+
+        fixture.source(speaker).clip = fixture.clip.ref<audio::audio_clip>();
+        if (paused) {
+            fixture.step(18);
+            CHECK_FALSE(fixture.source(speaker).handle.voice.is_valid());
+            CHECK(fixture.source(speaker).volume == 1.0f);
+            fixture.source(speaker).playbackRequest = request::RESUME;
+        }
+        fixture.step();
+        REQUIRE(fixture.subsystem->stats().voicesStarted == 1);
+        const auto voice = fixture.source(speaker).handle.voice;
+        REQUIRE(engine.is_playing(voice));
+        CHECK(fixture.source(speaker).volume == 1.0f);
+        fixture.step(6);
+        CHECK(fixture.source(speaker).volume > 0.25f);
+        CHECK(fixture.source(speaker).volume < 1.0f);
+        fixture.step(12);
+        CHECK(fixture.source(speaker).handle.voice == voice);
+        CHECK(fixture.source(speaker).volume == 0.25f);
+        REQUIRE(engine.voice(voice).has_value());
+        CHECK(engine.voice(voice)->volume == 0.25f);
+    }
+
+    TEST_CASE("audio_subsystem - cancelling a waiting Play or editing its volume ends its fade") {
+        using request = audio::audio_playback_request;
+        log_capture logs = {};
+        assets::asset_slot loading = {};
+        audio_fixture fixture = {};
+        loading.id = fixture.clipId;
+        loading.state = assets::asset_state::LOADING;
+        const auto speaker = fixture.add_source("bell", [&](audio::audio_source &source) {
+            source.playOnStart = false;
+            source.loop = true;
+            source.clip = assets::asset_ref<audio::audio_clip>(fixture.clipId, &loading);
+            source.playbackRequest = request::PLAY;
+        });
+        fixture.app.context().audio->fade_source(speaker.to_u64(), fixture.source(speaker), 0.25f, 0.1f);
+        fixture.step();
+        REQUIRE_FALSE(fixture.source(speaker).handle.voice.is_valid());
+
+        bool cancelled = true;
+        SUBCASE("Stop before arrival") {
+            fixture.source(speaker).playbackRequest = request::STOP;
+        }
+        SUBCASE("a different clip") {
+            loading.id = core::uuid(14, 3);
+            fixture.source(speaker).clip = assets::asset_ref<audio::audio_clip>(loading.id, &loading);
+        }
+        SUBCASE("a failed clip") {
+            loading.state = assets::asset_state::FAILED;
+        }
+        SUBCASE("the source goes away and comes back") {
+            auto &world = *fixture.app.context().world;
+            CONJURE_REQUIRE_OK(world.remove<audio::audio_source>(speaker));
+            CONJURE_REQUIRE_OK(world.add<audio::audio_source>(speaker));
+            fixture.source(speaker).playOnStart = false;
+            fixture.source(speaker).loop = true;
+            fixture.source(speaker).clip = assets::asset_ref<audio::audio_clip>(fixture.clipId, &loading);
+        }
+        SUBCASE("an edit cancels only the fade even if the volume is changed back") {
+            fixture.source(speaker).volume = 0.5f;
+            cancelled = false;
+        }
+        fixture.step();
+        fixture.source(speaker).volume = 1.0f;
+        fixture.source(speaker).clip = fixture.clip.ref<audio::audio_clip>();
+        fixture.step();
+        CHECK(fixture.source(speaker).isPlaying == !cancelled);
+        if (cancelled) {
+            fixture.source(speaker).playbackRequest = request::PLAY;
+            fixture.step();
+        }
+        REQUIRE(fixture.source(speaker).isPlaying);
+        fixture.step(12);
+        CHECK(fixture.source(speaker).volume == 1.0f);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("audio_subsystem - a failed manual Play with a fade reports the missing clip only once") {
+        audio_fixture fixture = {};
+        log_capture logs = {};
+        logs.allow_errors();
+        auto &manager = *fixture.app.context().assets;
+        const auto missing = core::uuid(14, 4);
+        const auto speaker = fixture.add_source("missing", [&](audio::audio_source &source) {
+            source.playOnStart = false;
+            source.clip = manager.bind<audio::audio_clip>(missing);
+            source.playbackRequest = audio::audio_playback_request::PLAY;
+        });
+        const auto handle = manager.load(missing);
+        fixture.app.context().audio->fade_source(speaker.to_u64(), fixture.source(speaker), 0.25f, 0.1f);
+        fixture.step(12);
+        REQUIRE(handle.state() == assets::asset_state::FAILED);
+        fixture.step(12);
+        CHECK(logs.contains(core::log_level::ERR, "failed to load"));
+        CHECK(count_warnings(logs, "failed to load") == 0);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK_FALSE(fixture.source(speaker).isPlaying);
+        CHECK(fixture.source(speaker).volume == 1.0f);
+        CHECK(fixture.subsystem->stats().requestsHandled == 0);
+    }
+
     TEST_CASE("audio_subsystem - a fade waits for the first play on start voice") {
         audio_fixture fixture = {};
         auto &assets = *fixture.app.context().assets;

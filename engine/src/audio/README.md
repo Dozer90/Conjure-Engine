@@ -4,6 +4,8 @@ Source fades live in the audio engine, keyed by the emitter's full handle. The m
 output frames once per block, excluding pause ramps and missed samples. Audio sync interpolates Volume
 from that clock and applies the existing short smoothing ramp. Loops, pitch changes, seeks, and silent
 playback do not reset it. Stopping, replacing, or removing the voice clears its fade.
+A fade requested after Play waits for that voice, even if the clip loads during Pause. Audio sync still
+checks for changes of clip or volume during the wait. The fade clock starts with the voice's first samples.
 
 Mixer, voices, mix groups, 3D spatialisation, the `conjure.audio.clip` asset type with its decoder,
 importer and loader, and two backends: `miniaudio` (real devices) and `null` (headless). Binding
