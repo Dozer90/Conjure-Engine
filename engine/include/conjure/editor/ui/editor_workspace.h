@@ -889,6 +889,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool save_recovered_as(editor_context &context);
             void draw_menu_bar(editor_context &context);
             void draw_file_menu(editor_context &context);
+            void ask_for_project(editor_context &context);
             void undo_from_workspace(editor_context &context);
             void draw_edit_menu(editor_context &context);
             void draw_assets_menu(editor_context &context);

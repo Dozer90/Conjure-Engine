@@ -588,16 +588,16 @@ namespace conjure::editor::ui {
         const kit::button_props open = {.label = "Open Project...", .height = kit::control_height::TINY};
         const math::vec2 size = kit::measure(open, kit.metrics(), tokens);
         const math::vec2 corner(row.max.x - size.x, kit::centre_in(row.min.y, row.height() - line, size.y));
-        const kit::path_picker &picker = kit.picker();
-        const bool usable = picker.pick != nullptr && picker.unavailable.empty();
+        const bool usable = project_flow::can_pick_project();
         bool pressed = false;
         {
             const kit::disabled_scope off(!usable);
             pressed = kit::button(OPEN_KEY, open, kit::rect::at(corner, size));
             if (!usable) {
                 // The picker's own reason asks for a typed path, which this screen has no field for.
-                const std::string_view reason = picker.unavailable.empty() ?
-                  std::string_view("There is no file picker here.") : std::string_view(picker.unavailable);
+                const std::string &unavailable = kit.picker().unavailable;
+                const std::string_view reason = unavailable.empty() ?
+                  std::string_view("There is no file picker here.") : std::string_view(unavailable);
                 kit::tooltip(std::format("{} File > Open Project... takes a typed path.", reason));
             }
         }
@@ -607,15 +607,7 @@ namespace conjure::editor::ui {
     }
 
     void start_screen::ask_for_project(editor_context &context) {
-        const std::string folder = support::native_path_text(project_flow::default_location(context));
-        // The dialog waits for the person: this frame stands still until it closes.
-        const std::optional<std::string> picked = kit::require_kit().picker().pick({
-          .kind = kit::path_kind::OPEN_FILE,
-          .filterName = "Conjure Project",
-          .extensions = "cnjr",
-          .folder = folder,
-        });
-        if (picked.has_value()) {
+        if (const std::optional<std::string> picked = project_flow::pick_project(context)) {
             (void) open_project(context, *picked);
         }
     }

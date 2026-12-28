@@ -9,6 +9,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,8 +18,8 @@
 // Opening and creating projects from the UI (docs/design/04_editor.md 3.14, code sweep F105): the start screen and
 // the File menu check what the user typed before anything is sent, so a typo gets a sentence that says what to do
 // instead of a command error, then send project.open (and project.create) from the UI client like any other request.
-// Paths are typed, pasted or chosen with the system's folder dialog (kit::path_field), and both helpers accept a path
-// copied from a file manager with quotes around it. Main thread only.
+// Paths are typed, pasted, or chosen in the system's file window (pick_project, kit::path_field), and both helpers
+// accept a path copied from a file manager with quotes around it. Main thread only.
 
 namespace conjure::editor::ui::project_flow {
 
@@ -147,4 +148,16 @@ namespace conjure::editor::ui::project_flow {
     /// each answer: a folder on a drive that takes longer counts as gone, so that the editor never freezes over it.
     /// </summary>
     [[nodiscard]] std::filesystem::path default_location(const editor_context &context);
+
+    /// <summary>
+    /// Whether the system has a file window to ask with (kit::path_picker). It has none on a Linux desktop without
+    /// zenity or kdialog, and in a session that scripts drive.
+    /// </summary>
+    [[nodiscard]] bool can_pick_project();
+
+    /// <summary>
+    /// Asks for a project file in the system's file window, which opens at default_location(). The frame stands still
+    /// until the person is done. Nothing when they chose none, or when there is no such window.
+    /// </summary>
+    [[nodiscard]] std::optional<std::string> pick_project(const editor_context &context);
 }

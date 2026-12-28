@@ -5,6 +5,8 @@
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/user_settings.h"
@@ -398,5 +400,23 @@ namespace conjure::editor::ui::project_flow {
         }
         const core::result<std::filesystem::path> own = platform::user_documents_directory();
         return own.has_value() && folder_answers(context, own.value()) ? own.value() : std::filesystem::path();
+    }
+
+    bool can_pick_project() {
+        const kit::path_picker &picker = kit::require_kit().picker();
+        return picker.pick != nullptr && picker.unavailable.empty();
+    }
+
+    std::optional<std::string> pick_project(const editor_context &context) {
+        if (!can_pick_project()) {
+            return std::nullopt;
+        }
+        const std::string folder = support::native_path_text(default_location(context));
+        return kit::require_kit().picker().pick({
+          .kind = kit::path_kind::OPEN_FILE,
+          .filterName = "Conjure Project",
+          .extensions = "cnjr",
+          .folder = folder,
+        });
     }
 }

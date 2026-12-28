@@ -5205,7 +5205,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(support::path_from_utf8(record.text_of(folder)) == games.path());
     }
 
-    TEST_CASE("editor_workspace - New project, Open project and Import take a path from the system's dialog") {
+    TEST_CASE("editor_workspace - New project and Import take a path from the system's dialog") {
         // #316: "..." only fills the field; the dialog's own button acts, on the chosen path as on a typed one.
         editor_test::headless_editor editor = {};
         const std::filesystem::path first = editor.project_directory();
@@ -5267,23 +5267,88 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor.pump();
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->description().name == "Picked Parent");
+    }
 
-        // Open project: the first project's folder again.
-        asked.clear();
+    TEST_CASE("editor_workspace - #469 File > Open project asks in the system's file window, and a message tells why a "
+      "file can't be opened") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory other = {};
+        CONJURE_REQUIRE_OK(other.write_text(
+          "Other.cnjr",
+          R"({"schema_version": 1, "name": "other", "assets_root": "assets"})"
+        ));
+        CONJURE_REQUIRE_OK(other.write_text("notes.txt", "not a project"));
+        editor.trust_project(other.path());
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        std::optional<std::string> answer = std::nullopt;
+        std::vector<kit::path_kind> asked = {};
+        std::string extensions = {};
+        std::string folder = {};
+        uiKit.kit().set_picker({.pick = [&](const kit::path_request &request) {
+            asked.push_back(request.kind);
+            extensions = request.extensions;
+            folder = request.folder;
+            return answer;
+        }});
         draw_frame(editor, workspace, scope);
+        const auto host = editor.context().host();
+        REQUIRE(host != nullptr);
+
+        // Closed without a choice: nothing opens, not even a dialog of the editor's own.
         click_menu(editor, workspace, scope, "File", "Open project...");
-        REQUIRE(popup_open(editor, workspace, scope, "open_project"));
-        answer = first.generic_string();
-        click_dialog_item(editor, workspace, scope, dialog_picker("open_project", "folder"));
         CHECK(asked == std::vector<kit::path_kind>{kit::path_kind::OPEN_FILE});
-        CHECK(shown("open_project", "folder") == *answer);
-        CHECK(popup_open(editor, workspace, scope, "open_project"));
-        CHECK(editor.context().project()->description().name == "Picked Parent");
-        click_dialog_button(editor, workspace, scope, "open_project", "confirm");
-        CHECK(workspace.dialog_problem().empty());
+        CHECK(extensions == "cnjr");
+        CHECK(std::filesystem::equivalent(support::path_from_utf8(folder), editor.project_directory().parent_path()));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "open_project"));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        CHECK_FALSE(host->has_pending_project_open());
+
+        answer = other.file("notes.txt").generic_string();
+        click_menu(editor, workspace, scope, "File", "Open project...");
+        REQUIRE(popup_open(editor, workspace, scope, "message"));
+        CHECK(label_contains("is a file. Choose a .cnjr project file."));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "open_project"));
+        CHECK_FALSE(host->has_pending_project_open());
+        click_dialog_button(editor, workspace, scope, "message", "confirm");
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+
+        answer = other.file("Other.cnjr").generic_string();
+        click_menu(editor, workspace, scope, "File", "Open project...");
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        CHECK(asked.size() == 3);
+        REQUIRE(host->has_pending_project_open());
         editor.pump();
-        REQUIRE(editor.context().project() != nullptr);
-        CHECK(std::filesystem::equivalent(editor.context().project()->root_directory(), first));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(editor.context().project()).description().name == "other");
+    }
+
+    TEST_CASE("editor_workspace - a recent project with several project files names them in a message") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory other = {};
+        for (const char *file : {"One.cnjr", "Two.cnjr"}) {
+            CONJURE_REQUIRE_OK(other.write_text(file, R"({"schema_version": 1, "name": "other"})"));
+        }
+        editor.context().user_settings().recentProjects.push_back(recent_project{other.path(), "Other"});
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        std::string last = {};
+        const ImGuiWindow *recent = open_submenus(
+          editor, workspace, scope, open_menu(editor, workspace, scope, "File"), "Recent projects > project", last
+        );
+        const u64 index = 0;
+        ImGui::ActivateItemByID(ImHashStr(last.c_str(), 0, ImHashData(&index, sizeof(index), recent->ID)));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "message"));
+        CHECK(label_contains("This folder contains 'One.cnjr', 'Two.cnjr'. Choose a project file."));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "open_project"));
+        CHECK_FALSE(editor.application().has_pending_project_open());
     }
 
     TEST_CASE("editor_workspace - prompt choices keep paths and namespaces for ambiguous names") {

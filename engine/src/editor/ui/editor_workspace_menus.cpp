@@ -1062,7 +1062,7 @@ namespace conjure::editor::ui {
             open_dialog(context, dialog_kind::NEW_PROJECT);
         }
         if (item("Open project...", {}, canSwitch)) {
-            open_dialog(context, dialog_kind::OPEN_PROJECT);
+            ask_for_project(context);
         }
         const kit::menu_props recentProps = {.label = "Recent projects", .enabled = canReopen};
         if (const kit::menu projects("Recent projects", recentProps); projects.open()) {
@@ -1080,11 +1080,7 @@ namespace conjure::editor::ui {
                 if (recent_project_item(name, mRecentPaths[index])) {
                     // Always resolve again on selection. A file may have moved while the menu was open.
                     const auto opened = request_open_project(context, root);
-                    if (!opened.has_value() && opened.get_error().is(engine::engine_error::PROJECT_INVALID)) {
-                        open_dialog(context, dialog_kind::OPEN_PROJECT);
-                        mDialogField = root;
-                        mDialogProblem = support::error_text(opened.get_error());
-                    } else if (!opened.has_value()) {
+                    if (!opened.has_value()) {
                         show_message(opened.get_error().message());
                         const auto file = engine::project::locate(recent[index].root);
                         if (!file.has_value() && file.get_error().is(engine::engine_error::PROJECT_NOT_FOUND)) {
@@ -1120,6 +1116,22 @@ namespace conjure::editor::ui {
         kit::menu_separator();
         if (item("Quit")) {
             request_quit(context);
+        }
+    }
+
+    void editor_workspace::ask_for_project(editor_context &context) {
+        if (!project_flow::can_pick_project()) {
+            // Without the system's file window there is still a path to type.
+            open_dialog(context, dialog_kind::OPEN_PROJECT);
+            return;
+        }
+        const std::optional<std::string> picked = project_flow::pick_project(context);
+        if (!picked.has_value()) {
+            return;
+        }
+        const auto opened = request_open_project(context, *picked);
+        if (!opened.has_value()) {
+            show_message(opened.get_error().message());
         }
     }
 
