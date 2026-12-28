@@ -27,7 +27,7 @@ namespace conjure::editor {
         DIRECTION = 0,      // a directional light: an arrow of one size on the screen, as the light has no place
         SPHERE,             // a point light: its range
         CONE,               // a spot light: its inner and outer cone, as far as its range
-        FRUSTUM,            // a perspective camera's view
+        FRUSTUM,            // a perspective camera's view: its far end is curved, as Far is a distance
         BOX                 // an orthographic camera's view
     };
 

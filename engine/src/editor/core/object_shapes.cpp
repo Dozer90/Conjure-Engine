@@ -195,15 +195,44 @@ namespace conjure::editor {
             return !inside || emit_cone(shape, axes, shape.innerRadians, whole, overlay_mark::OBJECT_INNER, sink);
         }
 
+        // The far end of a perspective view. The camera sees as far in every direction, so it is the piece of a sphere
+        // the four edges cut out, with two arcs over its middle that show the bulge.
+        [[nodiscard]] bool emit_far_end(
+          const object_shape &shape, const std::array<math::vec3, 4> &corners, f32 reach, overlay_line_sink &sink
+        ) {
+            const auto arc = [&](const math::vec3 &from, const math::vec3 &to) {
+                const math::vec3 x = glm::normalize(from - shape.position);
+                const math::vec3 end = glm::normalize(to - shape.position);
+                const f32 along = glm::dot(x, end);
+                const math::vec3 rest = end - x * along;
+                const f32 aside = glm::length(rest);
+                if (!(aside > 0.0f)) {
+                    return true;
+                }
+                return emit_arc(
+                  shape.position, plane_axes{x, rest / aside}, reach, 0.0f, std::atan2(aside, along),
+                  overlay_mark::OBJECT, sink
+                );
+            };
+            for (usize corner = 0; corner < corners.size(); ++corner) {
+                if (!arc(corners[corner], corners[(corner + 1) % corners.size()])) {
+                    return false;
+                }
+            }
+            return arc((corners[0] + corners[3]) * 0.5f, (corners[1] + corners[2]) * 0.5f) &&
+              arc((corners[0] + corners[1]) * 0.5f, (corners[2] + corners[3]) * 0.5f);
+        }
+
         [[nodiscard]] bool emit_view(
           const object_shape &shape, f32 aspect, bool selected, overlay_line_sink &sink
         ) {
             if (!(aspect > 0.0f) || !std::isfinite(aspect)) {
                 return true;
             }
+            const bool perspective = shape.kind == object_shape_kind::FRUSTUM;
             const math::vec3 right = glm::cross(shape.forward, shape.up);
             const auto corners = [&](f32 distance) {
-                const f32 height = 0.5f * shape.height * (shape.kind == object_shape_kind::FRUSTUM ? distance : 1.0f);
+                const f32 height = 0.5f * shape.height * (perspective ? distance : 1.0f);
                 const math::vec3 centre = shape.position + shape.forward * distance;
                 const math::vec3 x = right * (height * aspect);
                 const math::vec3 y = shape.up * height;
@@ -213,7 +242,8 @@ namespace conjure::editor {
             const bool whole = selected || depth < CAMERA_EDGE_LENGTH;
             const auto front = corners(shape.nearPlane);
             const auto solid = corners(shape.nearPlane + CAMERA_EDGE_SOLID);
-            const auto back = corners(whole ? shape.farPlane : shape.nearPlane + CAMERA_EDGE_LENGTH);
+            auto back = corners(whole ? shape.farPlane : shape.nearPlane + CAMERA_EDGE_LENGTH);
+            // The flat end lies around the curved one, so this box holds both.
             math::aabb box = {};
             for (usize corner = 0; corner < front.size(); ++corner) {
                 box.expand(front[corner]);
@@ -222,6 +252,17 @@ namespace conjure::editor {
             if (!sink.sees(box)) {
                 return true;
             }
+            const bool curved = whole && perspective;
+            // Not before the near plane's corners, which a very wide view has further away than its far limit.
+            const f32 reach = std::max(shape.farPlane, glm::distance(front[0], shape.position));
+            if (curved) {
+                for (math::vec3 &corner : back) {
+                    corner = shape.position + glm::normalize(corner - shape.position) * reach;
+                }
+                if (!emit_far_end(shape, back, reach, sink)) {
+                    return false;
+                }
+            }
             for (usize corner = 0; corner < front.size(); ++corner) {
                 const usize next = (corner + 1) % front.size();
                 if (!sink.line(front[corner], front[next], overlay_mark::OBJECT)) {
@@ -229,7 +270,7 @@ namespace conjure::editor {
                 }
                 if (whole) {
                     if (!sink.line(front[corner], back[corner], overlay_mark::OBJECT) ||
-                      !sink.line(back[corner], back[next], overlay_mark::OBJECT)) {
+                      (!curved && !sink.line(back[corner], back[next], overlay_mark::OBJECT))) {
                         return false;
                     }
                 } else if (!sink.line(front[corner], solid[corner], overlay_mark::OBJECT) ||
