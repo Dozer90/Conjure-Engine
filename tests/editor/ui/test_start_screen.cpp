@@ -908,6 +908,15 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(recorded(start_screen::RECENT_TAB_KEY).bounds.min.x == doctest::Approx(24.0f));
         CHECK(recorded("wordmark").bounds.width() <= 420.0f - 48.0f);
         CHECK(recorded(start_screen::OPEN_KEY).bounds.max.x <= 420.0f - 24.0f);
+
+        // One too low for the list scrolls, and nothing moves aside for the scrollbar.
+        scope.set_display_size(math::vec2(1600.0f, 400.0f));
+        draw_frame(editor, screen, scope);
+        draw_frame(editor, screen, scope);
+        REQUIRE(window->ScrollbarY);
+        CHECK(recorded("wordmark").bounds.min.x == doctest::Approx(mark.min.x));
+        CHECK(recorded(start_screen::OPEN_KEY).bounds.max.x == doctest::Approx(right));
+        CHECK(all_recorded(start_screen::RECENT_ROW_KEY)[0]->bounds.max.x == doctest::Approx(right - 24.0f));
     }
 
     TEST_CASE("start_screen - #469 without a recent project it starts on New Project, with one on Recent Projects") {

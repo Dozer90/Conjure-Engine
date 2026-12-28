@@ -134,6 +134,9 @@ namespace conjure::editor::kit {
         // The column is centred by the window's padding, so every widget in it fills the column's width; a work area
         // narrower than the column and two margins keeps the margins.
         const f32 side = column > 0.0f ? std::max(margin, std::floor((viewport->WorkSize.x - column) * 0.5f)) : margin;
+        // A margin narrower than the scrollbar takes the rest of its room from the column's right end.
+        const f32 end = std::max(side, tokens.px(metric::SCROLLBAR));
+        mColumnWidth = std::max(0.0f, viewport->WorkSize.x - side - end);
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
         // The spacing stays pushed while the content is laid out (the destructor pops it); the padding and the border

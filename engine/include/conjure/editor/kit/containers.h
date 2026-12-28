@@ -207,6 +207,7 @@ namespace conjure::editor::kit {
     class CONJURE_API screen final {
         private:
             std::array<char, MAX_BAR_NAME + 1> mName = {};
+            f32 mColumnWidth = 0.0f;
             bool mVisible = false;
 
         public:
@@ -234,6 +235,14 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] bool visible() const noexcept {
                 return mVisible;
+            }
+
+            /// <summary>
+            /// The column's width in pixels, the same with and without the scrollbar, which stands in the margin.
+            /// available_width() gives way to it, so what is centred or right-aligned by that moves when it shows.
+            /// </summary>
+            [[nodiscard]] f32 column_width() const noexcept {
+                return mColumnWidth;
             }
 
             /// <summary>

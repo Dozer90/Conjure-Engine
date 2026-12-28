@@ -1326,8 +1326,12 @@ TEST_SUITE("editor/kit/containers") {
         const fixed_text_metrics metrics;
         frame.kit().set_metrics(&metrics);
         i32 lines = 4;
+        f32 column = 0.0f;
+        f32 available = 0.0f;
         const std::function<void()> body = [&] {
             const screen shown("##tall_screen", {.columnWidth = 400.0f, .margin = 24.0f});
+            column = shown.column_width();
+            available = available_width();
             for (i32 line = 0; line < lines; ++line) {
                 label({.text = "A line of the screen's column"});
             }
@@ -1338,6 +1342,8 @@ TEST_SUITE("editor/kit/containers") {
         REQUIRE(window != nullptr);
         // A column that fits shows no scrollbar.
         CHECK_FALSE(window->ScrollbarY);
+        CHECK(column == doctest::Approx(400.0f));
+        CHECK(available == doctest::Approx(400.0f));
         lines = 40;
         (void) frame.frame(body);
         (void) frame.frame(body);
@@ -1345,6 +1351,9 @@ TEST_SUITE("editor/kit/containers") {
         REQUIRE(window->ScrollbarY);
         CHECK(window->ScrollMax.y > 0.0f);
         CHECK_FALSE(window->ScrollbarX);
+        // It stands in the margin: the column keeps its width, though ImGui takes the bar from what a line has.
+        CHECK(column == doctest::Approx(400.0f));
+        CHECK(available < 400.0f);
         // ImGui draws it in the scrollbar's PRIMITIVE colours, at the screen's right edge.
         const ImU32 packedGrab = ImGui::GetColorU32(ImGuiCol_ScrollbarGrab);
         const theme_colour grab = {

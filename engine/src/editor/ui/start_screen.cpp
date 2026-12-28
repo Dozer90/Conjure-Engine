@@ -350,7 +350,7 @@ namespace conjure::editor::ui {
         const auto px = [&tokens](f32 size) {
             return std::round(size * tokens.scale);
         };
-        const math::vec2 width(std::max(1.0f, kit::available_width()), 0.0f);
+        const math::vec2 width(std::max(1.0f, screen.column_width()), 0.0f);
         const kit::rect column = kit::rect::at(kit::layout_cursor(), width);
         const f32 tabsTop = draw_title(*mWordmark, column);
         const f32 tabsBottom = tabsTop + px(TAB_ROW_HEIGHT);
