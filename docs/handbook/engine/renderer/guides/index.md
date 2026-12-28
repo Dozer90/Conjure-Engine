@@ -116,7 +116,7 @@ core::result<void> draw_one_cube(rhi::device &device, rhi::shader_library &shade
 | Pass | one step of the frame's render graph (`depth_prepass`, `forward_opaque`, `tonemap`,...); `render_stats::passNames` lists the ones that ran |
 | Game picture | the picture the player sees, which the game's own UI draws onto (`ui_draw_list::gamePicture`): the window's swapchain, a headless runtime's off-screen target, or the target a host such as the editor's Game panel shows |
 | UI-only view | the view the renderer adds for a game picture no camera renders into: a clear to opaque black, then the UI pass alone; counted in `render_stats::uiOnlyViews`, not in `viewsRendered` ([The game picture and the UI-only view](rendering-a-frame.md#the-game-picture-and-the-ui-only-view)) |
-| Reverse-Z | depth 1 at the near plane and 0 at the far plane, for precision; `camera.h` builds such projections |
+| Reverse-Z | depth 1 at the near plane and 0 at the far plane, for precision; `camera.h` builds such projections. The renderer draws a perspective view without a far plane: its depth falls towards 0 with distance |
 
 ## See also
 

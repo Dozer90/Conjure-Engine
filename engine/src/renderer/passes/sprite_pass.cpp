@@ -1,5 +1,7 @@
 #include "renderer/passes/passes.h"
 
+#include <algorithm>
+
 // Sprites (docs/design/02_renderer.md R12, 3.9): WORLD runs draw into the HDR target (the
 // multisampled one under MSAA) after the blended meshes (depth-tested, premultiplied alpha), SCREEN runs
 // after tonemapping (and FXAA) into the LDR target in pixel space. One drawIndexed per run; the sampler
@@ -52,8 +54,41 @@ void sprite_pass::execute(pass_context &context) {
         if (run.space != mSpace || run.indexCount == 0) {
             continue;
         }
-        draw_sprite_run(context, mShared, framebuffer, pipeline, viewport, run, 0, nullptr);
+        // One draw for each stretch of sprites in range: the whole run unless some are too far away.
+        sprite_run span = run;
+        span.indexCount = 0;
+        for (u32 index = run.firstIndex; index < run.firstIndex + run.indexCount; index += 6) {
+            if (sprite_in_range(*mShared.view, run.space, mShared.spriteVertices.subspan(index / 6 * 4, 4))) {
+                span.indexCount += 6;
+                continue;
+            }
+            if (span.indexCount != 0) {
+                draw_sprite_run(context, mShared, framebuffer, pipeline, viewport, span, 0, nullptr);
+            }
+            span.firstIndex = index + 6;
+            span.indexCount = 0;
+        }
+        if (span.indexCount != 0) {
+            draw_sprite_run(context, mShared, framebuffer, pipeline, viewport, span, 0, nullptr);
+        }
     }
+}
+
+bool conjure::renderer::sprite_in_range(
+  const frame_view_state &view,
+  sprite_space space,
+  std::span<const sprite_vertex> quad
+) noexcept {
+    if (space != sprite_space::WORLD || !view.farLimit.has_value()) {
+        return true;
+    }
+    // Opposite corners. A sheared sprite has one diagonal longer than the other.
+    const math::vec3 centre = (quad[0].position + quad[2].position) * 0.5f;
+    const f32 diagonal = std::max(
+      glm::distance(quad[0].position, quad[2].position),
+      glm::distance(quad[1].position, quad[3].position)
+    );
+    return view.farLimit->reaches(centre, diagonal * 0.5f);
 }
 
 void conjure::renderer::draw_sprite_run(

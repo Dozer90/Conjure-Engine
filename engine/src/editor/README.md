@@ -897,7 +897,7 @@ The shell after editor UX round 2 (2026-12-09):
   offers Create empty at the asset drop point. Hold right in 3D to look around and fly with WASD and E/Q.
   Shift triples speed. The wheel scales it by 1.2 per notch, with the speed saved on release under
   `.conjure/editor_camera.json`. Hold Alt and drag with the left button to orbit.
-  The automatic 3D far plane follows the scene from 1,000 to 65,504 m. An explicit far plane takes priority.
+  The automatic 3D far follows the furthest object's distance from the camera, from 1,000 to 65,504 m. An explicit far plane takes priority.
   `view.get_camera` reports `autoFar`. Sending a numeric far fixes it, and null restores fitting.
   A parent-first walk also gathers visible Bounds candidates. Loose sprites and meshes contribute
   their local poses even outside the hierarchy. Game cameras keep their own planes. Flying leaves

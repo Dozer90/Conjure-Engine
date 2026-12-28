@@ -7,10 +7,17 @@
 using namespace conjure;
 using namespace conjure::renderer;
 
+bool radial_far_limit::reaches(const math::vec3 &centre, f32 radius) const noexcept {
+    const math::vec3 offset = centre - cameraPosition;
+    const f32 reach = distance + radius;
+    return glm::dot(offset, offset) <= reach * reach;
+}
+
 bool conjure::renderer::box_intersects(
   const math::aabb &box,
   const math::frustum &frustum,
-  bool ignoreFarPlane
+  bool ignoreFarPlane,
+  const std::optional<radial_far_limit> &farLimit
 ) noexcept {
     if (!box.is_valid()) {
         return false;
@@ -18,10 +25,19 @@ bool conjure::renderer::box_intersects(
     const math::vec3 centre = box.center();
     const math::vec3 extents = box.extents();
     for (usize index = 0; index < math::FRUSTUM_PLANE_COUNT; ++index) {
-        if (ignoreFarPlane && index == static_cast<usize>(math::frustum_plane::FAR_PLANE)) {
-            continue;
-        }
         const math::plane &plane = frustum.planes[index];
+        if (index == static_cast<usize>(math::frustum_plane::FAR_PLANE)) {
+            if (ignoreFarPlane) {
+                continue;
+            }
+            if (farLimit.has_value()) {
+                // Half the box's diagonal, not its reach along a plane's normal: that one turns with the camera.
+                if (!farLimit->reaches(centre, glm::length(extents))) {
+                    return false;
+                }
+                continue;
+            }
+        }
         const f32 radius = extents.x * math::absolute(plane.normal.x) + extents.y * math::absolute(plane.normal.y) +
           extents.z * math::absolute(plane.normal.z);
         if (plane.signed_distance(centre) < -radius) {
@@ -67,7 +83,7 @@ bool conjure::renderer::instance_visible(
     if (options.shadowCastersOnly && !instance.castsShadows) {
         return false;
     }
-    return box_intersects(instance.worldBounds, frustum, options.ignoreFarPlane);
+    return box_intersects(instance.worldBounds, frustum, options.ignoreFarPlane, options.farLimit);
 }
 
 void conjure::renderer::cull_instances(

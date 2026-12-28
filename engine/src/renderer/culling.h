@@ -6,11 +6,14 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
+#include <optional>
 #include <span>
 #include <vector>
 
 // Frustum culling (docs/design/02_renderer.md 3.2): plane-vs-AABB with centre / extents, layer masks
-// tested first, five planes (no far plane) for cascades so casters behind the camera still cast.
+// tested first, five planes (no far plane) for cascades so casters behind the camera still cast. A
+// perspective view replaces the far plane with a radius around the camera, so turning never changes
+// what the far limit culls (R22).
 // Above PARALLEL_THRESHOLD instances the work is split into chunks of PARALLEL_GRAIN over the job
 // system; each chunk appends to its own slice of a caller-owned scratch buffer and the slices are
 // concatenated in order, so the result equals the serial one and a warm scratch never allocates.
@@ -20,10 +23,27 @@ namespace conjure::renderer {
     inline constexpr u32 CULLING_PARALLEL_THRESHOLD = 2048;
     inline constexpr u32 CULLING_PARALLEL_GRAIN = 1024;
 
+    /// <summary>
+    /// A far limit that is the same in every direction: a sphere around the camera.
+    /// </summary>
+    struct radial_far_limit {
+        math::vec3 cameraPosition = math::vec3(0.0f);
+        f32 distance = 0.0f;
+
+        /// <summary>
+        /// True when any part of the sphere is within the limit. It depends on where the camera is and not on
+        /// where it looks.
+        /// </summary>
+        [[nodiscard]] bool reaches(const math::vec3 &centre, f32 radius) const noexcept;
+    };
+
     struct cull_options {
         u32 layerMask = 0xFFFFFFFFu;
-        bool ignoreFarPlane = false;        // cascades: five planes
+        bool ignoreFarPlane = false;        // cascades: five planes, and no far limit of either kind
         bool shadowCastersOnly = false;     // skip instances that do not cast shadows
+        // Perspective views: replaces the far plane. Empty keeps the flat plane (orthographic views and the
+        // shadow tiles of local lights).
+        std::optional<radial_far_limit> farLimit = std::nullopt;
     };
 
     /// <summary>
@@ -75,11 +95,15 @@ namespace conjure::renderer {
     ) noexcept;
 
     /// <summary>
-    /// True when the box is not entirely behind any of the tested planes (p-vertex test).
+    /// True when the box is not entirely behind any of the tested planes (p-vertex test). With a farLimit the
+    /// far plane is not tested: the sphere around the box must reach the limit's sphere instead. That sphere is
+    /// the same from every side, so the answer depends on where the camera is and not on where it looks.
+    /// ignoreFarPlane skips both.
     /// </summary>
     [[nodiscard]] bool box_intersects(
       const math::aabb &box,
       const math::frustum &frustum,
-      bool ignoreFarPlane
+      bool ignoreFarPlane,
+      const std::optional<radial_far_limit> &farLimit = std::nullopt
     ) noexcept;
 }

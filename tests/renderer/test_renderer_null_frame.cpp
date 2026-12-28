@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -816,6 +817,96 @@ TEST_SUITE("renderer/null_frame") {
         CONJURE_REQUIRE_OK(fixture->render(scene));
         CHECK(fixture->stats().instancesCulled == 400);
         CHECK(fixture->stats().instancesDrawn == 0);
+    }
+
+    TEST_CASE("null_frame - a perspective view culls by distance, an orthographic one and a spot light do not") {
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(160, 90));
+        const math::vec3 eye(100.0f, 0.0f, 30.0f);
+        // 60 m away and 40 degrees to the side: 46 m deep, so in front of a flat far plane at 50 m.
+        const math::vec3 position = eye + 60.0f * math::vec3(std::sin(0.698f), 0.0f, -std::cos(0.698f));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(eye, eye + math::vec3(0.0f, 0.0f, -1.0f), target));
+        camera &cameraData = scene.views[0].cameraData;
+        cameraData.farPlane = 50.0f;
+        cameraData.orthographicHeight = 100.0f;
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, position, assets.cubeBounds));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().instancesCulled == 1);
+        CHECK(fixture->stats().instancesDrawn == 0);
+
+        // The camera cannot see the cube, but it still casts into the light's shadow tile.
+        light spot = {};
+        spot.type = light_type::SPOT;
+        spot.position = position + math::vec3(0.0f, 5.0f, 0.0f);
+        spot.direction = math::vec3(0.0f, -1.0f, 0.0f);
+        spot.range = 20.0f;
+        spot.castsShadows = true;
+        scene.lights.push_back(spot);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().instancesCulled == 1);
+        CHECK(fixture->stats().instancesDrawn == 1);
+
+        scene.lights.clear();
+        cameraData.projection = projection_type::ORTHOGRAPHIC;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().instancesCulled == 0);
+        CHECK(fixture->stats().instancesDrawn > 0);
+
+        // With the limit moved out to the cube, the perspective view draws it too.
+        cameraData.projection = projection_type::PERSPECTIVE;
+        cameraData.farPlane = 60.0f;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().instancesCulled == 0);
+    }
+
+    TEST_CASE("null_frame - world sprites end at the far limit's distance and so do their outlines") {
+        headless_renderer fixture = make_headless_renderer();
+        const render_target_id target = make_target(*fixture, math::uvec2(160, 90));
+        const math::vec3 eye(100.0f, 0.0f, 30.0f);
+        // 60 m away and 40 degrees to the side: in front of a flat far plane at 50 m, beyond a radius of 50 m.
+        const math::vec3 beyond = eye + 60.0f * math::vec3(std::sin(0.698f), 0.0f, -std::cos(0.698f));
+        const math::vec3 within = eye + math::vec3(0.0f, 0.0f, -40.0f);
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(eye, eye + math::vec3(0.0f, 0.0f, -1.0f), target));
+        camera &cameraData = scene.views[0].cameraData;
+        cameraData.farPlane = 50.0f;
+        cameraData.orthographicHeight = 100.0f;
+        const auto add = [&](sprite_space space, const math::vec3 &position) {
+            sprite value = {};
+            value.entityId = static_cast<u32>(scene.sprites.size());
+            value.space = space;
+            value.worldFromLocal = glm::translate(math::mat4(1.0f), position);
+            scene.sprites.push_back(value);
+        };
+        add(sprite_space::WORLD, within);
+        add(sprite_space::WORLD, beyond);
+        add(sprite_space::WORLD, within);
+        add(sprite_space::SCREEN, beyond);
+        const auto drawn = [&] {
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            return fixture->stats().spritesDrawn;
+        };
+        CHECK(drawn() == 3);
+        const u32 splitDraws = fixture->stats().drawCalls;
+
+        // A sprite large enough to reach back inside the limit is drawn, and the run is one draw again.
+        scene.sprites[1].size = math::vec2(16.0f);
+        CHECK(drawn() == 4);
+        CHECK(fixture->stats().drawCalls + 1 == splitDraws);
+        scene.sprites[1].size = math::vec2(1.0f);
+
+        auto selection = std::make_shared<selection_outline>();
+        selection->members = {{1, 1}};
+        scene.views[0].outline = selection;
+        CHECK(drawn() == 3);
+        CHECK(fixture->stats().count("selection_mask") == 0);
+
+        // The orthographic far plane is flat, and the sprite stands in front of it.
+        cameraData.projection = projection_type::ORTHOGRAPHIC;
+        CHECK(drawn() == 4);
+        CHECK(fixture->stats().count("selection_mask") == 1);
     }
 
     TEST_CASE("null_frame - NO_POST_PROCESS culls exposure, bloom and SSAO and SKIP_SHADOWS the shadow passes") {

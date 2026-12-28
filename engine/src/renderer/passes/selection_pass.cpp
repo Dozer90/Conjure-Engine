@@ -124,7 +124,8 @@ namespace {
                 const u32 quad = first / 6;
                 const sprite &source = scene.sprites[sprites.source_indices()[quad]];
                 const u32 group = group_of(*view.view->outline, source.entityId, source.entityGeneration);
-                if (group == 0) {
+                const std::span<const sprite_vertex> corners = sprites.vertices().subspan(quad * 4, 4);
+                if (group == 0 || !sprite_in_range(view, run.space, corners)) {
                     previousGroup = 0;
                     continue;
                 }
@@ -135,7 +136,7 @@ namespace {
                     previousGroup = group;
                 }
                 selected.back().run.indexCount += 6;
-                for (const sprite_vertex &vertex : sprites.vertices().subspan(quad * 4, 4)) {
+                for (const sprite_vertex &vertex : corners) {
                     if (run.space == sprite_space::WORLD) {
                         bounds.project(clipFromWorld, vertex.position);
                     } else {

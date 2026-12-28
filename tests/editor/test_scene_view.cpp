@@ -239,7 +239,9 @@ TEST_SUITE("editor/scene_view") {
         REQUIRE(matrix[3].z == doctest::Approx(-5000.0f));
         scene_view_items items = {};
         items.collect(context);
-        CHECK(context.camera().far_plane() == doctest::Approx(5010.0f * 1.01f));
+        // The far limit of a perspective view is a distance (02_renderer.md R22).
+        const math::vec3 eye = context.camera().position();
+        CHECK(context.camera().far_plane() == doctest::Approx(glm::distance(math::vec3(matrix[3]), eye) * 1.01f));
 
         const auto guid = editor.scene().guid_of(tip);
         REQUIRE(guid.has_value());
@@ -262,7 +264,8 @@ TEST_SUITE("editor/scene_view") {
         context.debug_draw().bounds = true;
         items.collect(context);
         const auto reach = context.camera().far_plane();
-        CHECK(reach == doctest::Approx((10.0f - expected.min.z) * 1.01f));
+        const math::vec3 corner(expected.max.x, expected.max.y, expected.min.z);
+        CHECK(reach == doctest::Approx(glm::distance(corner, eye) * 1.01f));
         struct bounds_sink final : overlay_line_sink {
             math::aabb drawn = {};
 
@@ -289,6 +292,30 @@ TEST_SUITE("editor/scene_view") {
         CONJURE_REQUIRE_OK(editor.scene().destroy_now(tip));
         items.collect(context);
         CHECK(context.camera().far_plane() == 1000.0f);
+    }
+
+    TEST_CASE("scene_view_items - a perspective view's far reaches objects to the side, an orthographic one's their "
+              "depth") {
+        editor_test::headless_editor editor = {};
+        const auto aside = editor.scene().create_entity(core::string_id("Aside"));
+        CONJURE_REQUIRE_OK(aside);
+        math::transform place = {};
+        place.position = math::vec3(3000.0f, 0.0f, -4000.0f);
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(aside.value(), place));
+        editor_camera &camera = editor.context().camera();
+        camera.set_look_at(math::vec3(0.0f), math::vec3(0.0f, 0.0f, -1.0f));
+        scene_view_items items = {};
+        items.collect(editor.context());
+        CHECK(camera.far_plane() == doctest::Approx(5000.0f * 1.01f));
+        camera.set_orthographic(true);
+        items.collect(editor.context());
+        CHECK(camera.far_plane() == doctest::Approx(4000.0f * 1.01f));
+
+        // Behind the camera it needs no reach at all.
+        camera.set_orthographic(false);
+        camera.set_look_at(math::vec3(0.0f), math::vec3(0.0f, 0.0f, 1.0f));
+        items.collect(editor.context());
+        CHECK(camera.far_plane() == 1000.0f);
     }
 
     TEST_CASE("scene_view_items - the icon and shape share the first enabled source and dim together") {

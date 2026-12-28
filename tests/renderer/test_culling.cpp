@@ -13,6 +13,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
+#include <cmath>
 #include <span>
 #include <vector>
 
@@ -78,6 +79,60 @@ TEST_SUITE("renderer/culling") {
         CHECK_FALSE(box_intersects(behind, frustum, true));   // still rejected by the near plane
         const math::aabb beside = box_at(math::vec3(500.0f, 0.0f, -200.0f), 1.0f);
         CHECK_FALSE(box_intersects(beside, frustum, true));
+    }
+
+    TEST_CASE("box_intersects - turning the camera in place never changes what the far limit culls") {
+        camera value = {};
+        value.nearPlane = 1.0f;
+        value.farPlane = 100.0f;
+        const math::vec3 eye(40.0f, -7.0f, 25.0f);
+        const radial_far_limit limit = {.cameraPosition = eye, .distance = value.farPlane};
+        const math::vec3 shapes[] = {
+            math::vec3(1.0f), math::vec3(1.0f, 1.0f, 10.0f), math::vec3(12.0f, 0.5f, 2.0f), math::vec3(0.0f),
+        };
+        u32 kept = 0;
+        u32 culled = 0;
+        for (const math::vec3 &extents : shapes) {
+            for (i32 step = -30; step <= 30; ++step) {
+                // Straight ahead at yaw 0, from well inside the limit to well outside it.
+                const math::vec3 centre = eye + math::vec3(0.0f, 0.0f, -100.0f - 0.5f * static_cast<f32>(step));
+                const math::aabb box = math::aabb::from_center_extents(centre, extents);
+                // The rule itself, worked out without a frustum.
+                const bool expected = glm::distance(centre, eye) <= value.farPlane + glm::length(extents);
+                for (i32 degrees = -25; degrees <= 25; degrees += 5) {
+                    const f32 yaw = glm::radians(static_cast<f32>(degrees));
+                    const math::vec3 forward(std::sin(yaw), 0.0f, -std::cos(yaw));
+                    const math::mat4 view = math::look_at(eye, eye + forward, math::vec3(0.0f, 1.0f, 0.0f));
+                    const math::frustum frustum = frustum_from_clip(clip_from_view(value, 1.0f) * view);
+                    REQUIRE(box_intersects(box, frustum, true));    // only the far limit can cull it
+                    CHECK(box_intersects(box, frustum, false, limit) == expected);
+                }
+                ++(expected ? kept : culled);
+            }
+        }
+        CHECK(kept > 0);
+        CHECK(culled > 0);
+    }
+
+    TEST_CASE("box_intersects - the far limit counts the whole box, and ignoring the far plane skips it") {
+        const math::frustum frustum = test_frustum();
+        const radial_far_limit limit = {.cameraPosition = math::vec3(0.0f), .distance = 100.0f};
+        // A 200 m wall that starts 5 m ahead: its centre is beyond the limit.
+        const math::aabb wall = math::aabb::from_center_extents(
+          math::vec3(0.0f, 0.0f, -105.0f),
+          math::vec3(0.5f, 2.0f, 100.0f)
+        );
+        CHECK(box_intersects(wall, frustum, false, limit));
+        CHECK(box_intersects(box_at(math::vec3(0.0f), 1000.0f), frustum, false, limit));    // around the camera
+        CHECK_FALSE(box_intersects(math::aabb(), frustum, false, limit));
+        // In front of the flat plane, but farther away than the limit.
+        const math::aabb corner = box_at(math::vec3(50.0f, 50.0f, -95.0f), 1.0f);
+        CHECK(box_intersects(corner, frustum, false));
+        CHECK_FALSE(box_intersects(corner, frustum, false, limit));
+        CHECK(box_intersects(corner, frustum, true, limit));
+        // The near and side planes still cull inside the limit.
+        CHECK_FALSE(box_intersects(box_at(math::vec3(0.0f, 0.0f, 10.0f), 1.0f), frustum, false, limit));
+        CHECK_FALSE(box_intersects(box_at(math::vec3(60.0f, 0.0f, -20.0f), 1.0f), frustum, false, limit));
     }
 
     TEST_CASE("instance_visible - the layer mask and the caster filter are tested before the planes") {

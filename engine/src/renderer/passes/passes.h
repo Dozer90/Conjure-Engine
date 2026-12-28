@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer/binding_layouts.h"
+#include "renderer/culling.h"
 #include "renderer/draw_list_builder.h"
 #include "renderer/frame_resources.h"
 #include "renderer/gpu_resource_cache.h"
@@ -18,6 +19,7 @@
 #include <nvrhi/nvrhi.h>
 
 #include <array>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -129,6 +131,8 @@ namespace conjure::renderer {
         nvrhi::ITexture *targetDepth = nullptr;
         gpu::view_constants constants = {};
         math::frustum frustum = {};
+        // Perspective views: how far meshes and world sprites are drawn. Their projection has no far plane.
+        std::optional<radial_far_limit> farLimit = std::nullopt;
         bool postProcess = true;
         bool autoExposure = false;
         bool bloom = false;
@@ -320,6 +324,7 @@ namespace conjure::renderer {
         frame_view_state *view = nullptr;
         view_graph_resources graph = {};
         std::span<const sprite_run> spriteRuns = {};
+        std::span<const sprite_vertex> spriteVertices = {};     // four for each sprite, in the runs' order
         nvrhi::ISampler *shadowSampler = nullptr;
         nvrhi::ISampler *linearClampSampler = nullptr;
         nvrhi::ISampler *pointClampSampler = nullptr;
@@ -660,6 +665,16 @@ namespace conjure::renderer {
       u32 group,
       nvrhi::ITexture *sceneDepth
     );
+
+    /// <summary>
+    /// True when the sprite with these four vertices is drawn in the view: a world sprite beyond the view's
+    /// farLimit is not.
+    /// </summary>
+    [[nodiscard]] bool sprite_in_range(
+      const frame_view_state &view,
+      sprite_space space,
+      std::span<const sprite_vertex> quad
+    ) noexcept;
 
     /// <summary>
     /// Select from the sorted main list while it still names the scene's instances. Tags the unused

@@ -1540,10 +1540,22 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     const f32 aspect = static_cast<f32>(
       stateOfView.viewport.width
     ) / static_cast<f32>(std::max<u32>(stateOfView.viewport.height, 1));
-    const math::mat4 clipFromView = clip_from_view(cameraData, aspect);
-    const math::mat4 clipFromWorld = clipFromView * view.viewFromWorld;
+    math::mat4 clipFromView = clip_from_view(cameraData, aspect);
     const math::mat4 worldFromView = glm::inverse(view.viewFromWorld);
-    stateOfView.frustum = frustum_from_clip(clipFromWorld);
+    stateOfView.frustum = frustum_from_clip(clipFromView * view.viewFromWorld);
+    stateOfView.farLimit = std::nullopt;
+    if (cameraData.projection == projection_type::PERSPECTIVE) {
+        // From the matrix the frustum came from, so the two can never disagree about where the camera is.
+        stateOfView.farLimit = radial_far_limit{
+          .cameraPosition = math::vec3(worldFromView[3]), .distance = cameraData.farPlane,
+        };
+        // The limit is all that ends the view (R22): a far plane would cut into what straddles it, and cut it
+        // somewhere else as the camera turns. This is clip_from_view as the far plane goes to infinity:
+        // depth = near / distance, still 1 at the near plane.
+        clipFromView[2][2] = 0.0f;
+        clipFromView[3][2] = cameraData.nearPlane;
+    }
+    const math::mat4 clipFromWorld = clipFromView * view.viewFromWorld;
 
     // Settings: the frame's sanitised shadow group, and the view's post-process and SSAO groups.
     const shadow_settings &shadowSettings = state.frameSettings.settings.shadows;
@@ -1581,6 +1593,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     // Visibility and the main region.
     cull_options options = {};
     options.layerMask = view.layerMask;
+    options.farLimit = stateOfView.farLimit;
     cull_instances(scene.meshes, stateOfView.frustum, options, state.desc.jobs, state.cullScratch, state.visible);
     state.stats.instancesCulled += static_cast<u32>(scene.meshes.size() - state.visible.size());
     build_region(
@@ -2059,6 +2072,7 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     shared.view = &stateOfView;
     shared.graph = view_graph_resources();
     shared.spriteRuns = state.sprites.runs();
+    shared.spriteVertices = state.sprites.vertices();
     shared.frameIndex = state.frameIndex;
     stateOfView.hdrCleared = false;
     stateOfView.depthCleared = false;

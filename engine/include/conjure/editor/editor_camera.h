@@ -121,10 +121,11 @@ namespace conjure::editor {
             void set_planes(f32 nearPlane, f32 farPlane) noexcept;
 
             /// <summary>
-            /// Fits the working projection to a forward depth without changing the camera's stored planes.
-            /// A far plane set explicitly always wins. A zero depth restores the ordinary reach.
+            /// Fits the working far to a reach without changing the camera's stored planes: a distance from the
+            /// camera in perspective, a depth in an orthographic view. A far plane set explicitly always wins.
+            /// A zero reach restores the ordinary one.
             /// </summary>
-            void fit_far(f64 depth) noexcept;
+            void fit_far(f64 reach) noexcept;
 
             [[nodiscard]] const math::vec3 &position() const noexcept {
                 return mPosition;

@@ -159,6 +159,10 @@ fails to load. Draws of the default material batch apart from every real materia
 aspect)` builds the reverse-Z projection, `frustum_from_clip` the culling planes and `ray_from_viewport` a picking
 ray from a pixel.
 
+In a perspective view `farPlane` is a distance from the camera, not a flat plane: turning the camera in place never
+changes which meshes and world sprites are in range. A mesh that reaches across the limit is drawn whole, because the
+renderer draws the view without a far plane, and debug lines have no limit. An orthographic view ends at the flat plane.
+
 Everything beyond a budget is clamped and counted, never fatal: views past `MAX_VIEWS` are skipped
 (`render_stats::viewsSkipped`), lights past `MAX_LIGHTS_PER_VIEW` dropped (`lightsDropped`), sprites past
 `MAX_SPRITES_PER_FRAME` dropped (`spritesDropped`), debug vertices past `MAX_DEBUG_VERTICES` refused

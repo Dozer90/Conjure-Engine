@@ -93,9 +93,9 @@ class CONJURE_API editor_camera
 #### `fit_far` {#function-fit-far}
 
 <div class="function-declaration" id="function-fit-far-1"><pre><code><span class="k">void</span> fit_far(
-    <a href="../../../engine/core/types.html#symbol-f64">f64</a> depth) <span class="k">noexcept</span>;</code></pre></div>
+    <a href="../../../engine/core/types.html#symbol-f64">f64</a> reach) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Fits the working projection to a forward depth without changing the camera&#x27;s stored planes. A far plane set explicitly always wins. A zero depth restores the ordinary reach.</p>
+<p>Fits the working far to a reach without changing the camera&#x27;s stored planes: a distance from the camera in perspective, a depth in an orthographic view. A far plane set explicitly always wins. A zero reach restores the ordinary one.</p>
 
 #### `fly` {#function-fly}
 

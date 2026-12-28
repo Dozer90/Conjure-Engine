@@ -43,8 +43,9 @@ namespace conjure::renderer {
 
     /// <summary>
     /// A render target's depth as renderer::read_back_depth returns it: size.x * size.y reverse-Z values
-    /// row by row from the top-left pixel, 1 at the near plane and 0 at the far plane, where nothing was
-    /// drawn and in a target no view has rendered into yet.
+    /// row by row from the top-left pixel, 1 at the near plane and 0 where nothing was drawn and in a target
+    /// no view has rendered into yet. A perspective view has no far plane: its depth is the near plane's
+    /// distance divided by the view depth. An orthographic one falls evenly to 0 at the far plane.
     /// </summary>
     struct depth_read_back {
         math::uvec2 size = math::uvec2(0, 0);

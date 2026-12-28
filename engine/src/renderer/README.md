@@ -245,7 +245,8 @@ therefore owned by the renderer and reset in place:
 The null device the gates measure through is allocation-free in steady state as well (`rhi` README,
 "Null device"); the renderer gate therefore counts device-side allocations and does not exclude them.
 
-Conventions: reverse-Z everywhere (near = 1, far = 0, `GreaterOrEqual`), classic NVRHI binding sets
+Conventions: reverse-Z everywhere (near = 1, far = 0, `GreaterOrEqual`; a perspective view is drawn without a far
+plane, so its depth is near / view depth and Far is the distance culling uses), classic NVRHI binding sets
 with `registerSpaceIsDescriptorSet`, a volatile constant buffer at `b0` and 16 bytes of push constants
 at `b1` in space 0 (32 for `imgui.hlsl`: `gpu::imgui_constants`, the display rectangle and a flags word, and 32
 for `ui.hlsl`: `gpu::ui_constants`, which shares the `imgui` binding layout; both compared with the shaders by

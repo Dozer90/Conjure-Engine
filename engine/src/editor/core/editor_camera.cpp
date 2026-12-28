@@ -242,10 +242,10 @@ namespace conjure::editor {
         }
     }
 
-    void editor_camera::fit_far(f64 depth) noexcept {
+    void editor_camera::fit_far(f64 reach) noexcept {
         // Keep a little room beyond an object's back face. The AO pass stores view depth in R16_FLOAT.
-        const f64 reach = std::isfinite(depth) ? std::clamp(depth, 0.0, 65504.0) : 0.0;
-        mFittedFar = static_cast<f32>(std::clamp(reach * 1.01, 1000.0, 65504.0));
+        const f64 finite = std::isfinite(reach) ? std::clamp(reach, 0.0, 65504.0) : 0.0;
+        mFittedFar = static_cast<f32>(std::clamp(finite * 1.01, 1000.0, 65504.0));
     }
 
     math::vec3 editor_camera::forward() const noexcept {

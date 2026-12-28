@@ -1774,6 +1774,87 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - #224: turning the camera in place never cuts into a mesh that straddles the far limit "
+              "[gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset floorMesh = floor_mesh();
+        const gpu_mesh_id floor = fixture->upload_mesh(test_asset_id(1), floorMesh);
+        material_asset white = {};
+        white.desc().unlit = true;
+        const gpu_material_id material = fixture->upload_material(test_asset_id(2), white);
+        render_scene scene = {};
+        scene.meshes.push_back(instance_at(floor, material, math::vec3(0.0f), floorMesh.bounds()));
+        scene.ssao.enabled = false;
+        scene.shadows.enabled = false;
+
+        const math::vec3 eye(0.0f, 3.0f, 0.0f);
+        const math::vec3 inside(0.0f, 0.0f, -6.0f);
+        const math::vec3 outside(0.0f, 0.0f, -15.0f);    // on the floor, beyond the limit
+        for (i32 step = -4; step <= 4; ++step) {
+            const f32 yaw = static_cast<f32>(step) * 0.1f;
+            CAPTURE(yaw);
+            const math::vec3 forward(std::sin(yaw), -0.3f, -std::cos(yaw));
+            render_view view = look_at_view(eye, eye + forward, target);
+            view.flags = view_flags::NO_POST_PROCESS;
+            view.cameraData.farPlane = 10.0f;
+            scene.views.assign(1, view);
+            const core::image image = render_and_read(*fixture, scene, target);
+            const math::mat4 clipFromWorld = clip_from_world_of(view);
+            CHECK(pixel_at(image, clipFromWorld, inside).r == 255);
+            CHECK(pixel_at(image, clipFromWorld, outside).r == 255);
+
+            // Reverse-Z without a far plane: depth = near / distance along the view direction.
+            core::result<depth_read_back> depth = fixture->read_back_depth(target);
+            CONJURE_REQUIRE_OK(depth);
+            const math::uvec2 pixel = project_to_pixel(clipFromWorld, inside, TARGET_SIZE);
+            const f32 viewDepth = -(view.viewFromWorld * math::vec4(inside, 1.0f)).z;
+            const f32 expected = view.cameraData.nearPlane / viewDepth;
+            CHECK(depth.value().depth[pixel.y * TARGET_SIZE.x + pixel.x] == doctest::Approx(expected).epsilon(0.03));
+        }
+
+        // The whole floor out of reach: nothing is drawn.
+        scene.meshes[0] = instance_at(floor, material, math::vec3(0.0f, 0.0f, -45.0f), floorMesh.bounds());
+        const core::image empty = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().instancesCulled == 1);
+        CHECK(empty.pixel(TARGET_SIZE.x / 2, TARGET_SIZE.y / 2).r == 0);
+    }
+
+    TEST_CASE("gpu - the sky is where it belongs for a perspective and an orthographic camera [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        render_scene scene = {};
+        scene.environment = patch_environment(*fixture, 1, 0.2f, 1.0f);
+        const math::vec3 eye(500.0f, 20.0f, -300.0f);
+        // The patch lies around +Z: 0.3 rad to the side of where the camera looks.
+        render_view view = look_at_view(eye, eye + math::vec3(std::sin(0.3f), 0.0f, std::cos(0.3f)), target);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        const auto toward = [&](const core::image &image, f32 yaw, f32 pitch) {
+            const math::vec3 direction(std::sin(yaw), std::tan(pitch), std::cos(yaw));
+            return pixel_at(image, clip_from_world_of(view), eye + direction * 100.0f).r;
+        };
+        const core::image perspective = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().executed("skybox"));
+        CHECK(toward(perspective, 0.0f, 0.0f) > 240);
+        CHECK(toward(perspective, 0.14f, 0.0f) > 240);
+        CHECK(toward(perspective, 0.0f, 0.14f) > 240);
+        CHECK(toward(perspective, 0.0f, -0.14f) > 240);
+        CHECK(toward(perspective, 0.27f, 0.0f) < 15);
+        CHECK(toward(perspective, 0.0f, 0.27f) < 15);
+        CHECK(toward(perspective, 0.0f, -0.27f) < 15);
+
+        // Orthographic: every pixel looks the same way.
+        scene.views[0] = look_at_view(eye, eye + math::vec3(std::sin(0.14f), 0.0f, std::cos(0.14f)), target);
+        scene.views[0].flags = view_flags::NO_POST_PROCESS;
+        scene.views[0].cameraData.projection = projection_type::ORTHOGRAPHIC;
+        const core::image orthographic = render_and_read(*fixture, scene, target);
+        CHECK(orthographic.pixel(2, 2).r > 240);
+        CHECK(orthographic.pixel(125, 64).r > 240);
+    }
+
     TEST_CASE("regression - a normal-mapped quad under non-uniform scale bends its normal along the world "
               "tangent [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);

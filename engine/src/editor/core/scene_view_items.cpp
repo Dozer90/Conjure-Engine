@@ -29,9 +29,15 @@ namespace conjure::editor {
             std::span<const ecs::entity> remaining = {};
         };
 
-        [[nodiscard]] f64 depth_of(const math::vec3 &point, const math::vec3 &eye, const math::vec3 &forward) {
-            const f64 depth = glm::dot(glm::dvec3(point) - glm::dvec3(eye), glm::dvec3(forward));
-            return std::isfinite(depth) ? depth : 0.0;
+        /// <summary>
+        /// The Far the camera needs to show 'point', at most 0 for a point behind it. The far limit of a perspective
+        /// view is a distance, so a point off to the side needs more than its depth (02_renderer.md R22).
+        /// </summary>
+        [[nodiscard]] f64 far_for(const math::vec3 &point, const editor_camera &camera, const math::vec3 &forward) {
+            const glm::dvec3 offset = glm::dvec3(point) - glm::dvec3(camera.position());
+            const f64 depth = glm::dot(offset, glm::dvec3(forward));
+            const f64 reach = depth > 0.0 && !camera.is_orthographic() ? glm::length(offset) : depth;
+            return std::isfinite(reach) ? reach : 0.0;
         }
 
         // The farthest point of the upright box around 'box' as 'pose' places it, without its eight corners.
@@ -137,7 +143,7 @@ namespace conjure::editor {
         const math::vec3 eye = camera.position();
         const math::vec3 toward =
           glm::mix(math::vec3(-1.0f), math::vec3(1.0f), glm::greaterThanEqual(forward, math::vec3(0.0f)));
-        f64 depth = 0.0;
+        f64 reach = 0.0;
         // Every frame asks this of every object, so an object's component set is looked up once.
         const auto include = [&](ecs::entity entity, const ecs::component_mask &mask, const math::mat4 &pose) {
             const auto has = [&mask](ecs::component_id id) {
@@ -148,19 +154,19 @@ namespace conjure::editor {
             const bool shown = renderable || has(ids.camera) || has(ids.light);
             math::aabb local = {};
             if (fit) {
-                depth = std::max(depth, depth_of(math::vec3(pose[3]), eye, forward));
+                reach = std::max(reach, far_for(math::vec3(pose[3]), camera, forward));
                 // The Bounds overlay works the box out itself, so only an object it leaves out is asked here.
                 if ((renderable && !bounds) || (!shown && has(scene.ids().localBounds))) {
                     local = drawn_box(world, ids, mask, entity);
                 }
                 if (local.is_valid()) {
-                    depth = std::max(depth, depth_of(farthest_of(local, pose, toward), eye, forward));
+                    reach = std::max(reach, far_for(farthest_of(local, pose, toward), camera, forward));
                 }
             }
             const auto box = shown && (bounds || (fit && !local.is_valid())) ?
               prepared_bounds(scene, ids, entity, pose) : std::optional<math::aabb>{};
             if (fit && box) {
-                depth = std::max(depth, depth_of(box->center() + box->extents() * toward, eye, forward));
+                reach = std::max(reach, far_for(box->center() + box->extents() * toward, camera, forward));
             }
             if (bounds && box && scene.is_active(entity)) {
                 if (mWalk.visited >= MAX_OVERLAY_ENTITIES) {
@@ -263,7 +269,7 @@ namespace conjure::editor {
             const math::vec3 away = shape.position - eye;
             return std::pair(glm::dot(away, away), shape.guid);
         });
-        camera.fit_far(depth);
+        camera.fit_far(reach);
     }
 
     void scene_view_items::project(const math::mat4 &clipFromWorld, bool show, bool twoD) {
