@@ -516,7 +516,8 @@ namespace conjure::editor::ui {
         }
         const auto remember = [&](auto &&self, const layout_node &node) -> void {
             for (const auto &tab : node.tabs) {
-                if (!known(tab)) {
+                // Not one that has become a window of its own: it is loaded, and no layout opens or closes it.
+                if (mPanels.find(tab.name) == nullptr) {
                     remember_open_state(tab.name, tab.open);
                 }
             }

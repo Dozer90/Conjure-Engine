@@ -530,7 +530,7 @@ TEST_SUITE("editor/ui/asset_pictures") {
         project.import("gone.png", 64, core::rgba8{200, 10, 30, 255});
         project.import("grass.png", 128, core::rgba8{10, 200, 30, 255});
         const auto gone = project.record("gone.png").id;
-        const auto choice = asset_pictures::picture_id(project.record("grass.png").id, false, true);
+        const auto choice = asset_pictures::picture_id(project.record("grass.png").id, picture_user::PICKER);
         const auto sprite = core::json::object({{"texture", gone.to_string()}});
         (void) project.editor().ok("entity.create", core::json::object({
           {"name", "Sprite"},
