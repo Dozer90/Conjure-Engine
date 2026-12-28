@@ -550,6 +550,11 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::start_script_compile(editor_context &context) {
+        if (context.safe_mode()) {
+            // Scripts that were just moved or located compile once the project is trusted. Asking now would only show
+            // a refusal, as if the move had failed.
+            return;
+        }
         if (mCompileRequest == nullptr) {
             mCompileRequest = std::make_unique<support::tracked_command>();
         }

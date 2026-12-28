@@ -7381,6 +7381,75 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
+    TEST_CASE("editor_workspace - old scripts move into the assets in Safe Mode, and no compile is asked for") {
+        editor_test::headless_editor_options options = {};
+        options.safeMode = true;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            editor_test::write_file_with_folders(project / "scripts" / "Mover.cs", "class Mover { }");
+        };
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path root = editor.project_directory();
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor.context().set_script_move_prompt_enabled(true);
+        editor.context().look_for_old_scripts();
+        for (int frame = 0; frame < 3; ++frame) {
+            REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+        }
+        click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
+        pump_answer(editor, workspace, scope);
+        CHECK(std::filesystem::exists(root / "assets" / "scripts" / "Mover.cs"));
+        CHECK_FALSE(std::filesystem::exists(root / "scripts"));
+        CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+        // Safe Mode refuses a compile. The files moved, so nothing may look like a failure.
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, "script.compile"));
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("editor_workspace - Locate links a script in Safe Mode, and no compile is asked for [scripting]") {
+        editor_test::headless_editor_options options = {};
+        options.safeMode = true;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            editor_test::write_file_with_folders(
+              project / "assets" / "Door.cs", "public class Door : Conjure.ScriptBehaviour { }"
+            );
+        };
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path door = editor.project_directory() / "assets" / "Door.cs";
+        const std::string guid = editor.create_entity("Gate");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Gone"}}));
+        select_only(editor, guid);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        editor_test::ui_kit uiKit;
+        uiKit.kit().set_picker({.pick = [&door](const kit::path_request &) -> std::optional<std::string> {
+            return support::utf8_from_path(door);
+        }});
+        REQUIRE(editor_test::step_until([&]() {
+            editor.pump(1);
+            draw_frame(editor, workspace, scope);
+        }, []() {
+            return find_text(kit::widget_kind::BUTTON, "Locate") != nullptr;
+        }));
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(find_text(kit::widget_kind::BUTTON, "Locate")).id);
+        for (int frame = 0; frame < 5; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        pump_answer(editor, workspace, scope);
+        const core::json::document component = editor.ok(
+          "component.get", core::json::object({{"entity", guid}, {"path", "script"}})
+        );
+        CHECK(component.root()["value"]["scripts"][0]["class"].as_string() == "Door");
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, "script.compile"));
+    }
+#endif
+
     TEST_CASE("regression - code sweep F103 the workspace's own New scene, Open scene and Quit pass the guard after "
       "Discard") {
         // scene.new, scene.open and editor.quit refuse unsaved changes without discard; the prompt's Discard is that
