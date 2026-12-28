@@ -205,11 +205,4 @@ namespace conjure::editor::ui::support {
     void hint_line(std::string_view text) {
         paragraph(text, kit::type_role::BODY, kit::colour_token::MUTED);
     }
-
-    void warning_line(std::string_view text) {
-        if (text.empty()) {
-            return;
-        }
-        paragraph(text, kit::type_role::BODY, kit::colour_token::WARNING);
-    }
 }

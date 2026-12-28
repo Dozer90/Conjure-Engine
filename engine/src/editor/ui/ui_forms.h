@@ -92,10 +92,4 @@ namespace conjure::editor::ui::support {
     /// A sentence that says what to do or what a field takes, wrapped (BODY in MUTED).
     /// </summary>
     void hint_line(std::string_view text);
-
-    /// <summary>
-    /// A sentence that says what succeeded but needs attention, wrapped (BODY in WARNING); nothing for an empty
-    /// text.
-    /// </summary>
-    void warning_line(std::string_view text);
 }
