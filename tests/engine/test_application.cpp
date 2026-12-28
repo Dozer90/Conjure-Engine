@@ -1278,7 +1278,7 @@ TEST_SUITE("engine/application") {
           "exported",
           "",
           R"("cooked": true, "cooked_root": "cooked", "runtime_components": )"
-          R"([{"component": "freetype", "file": "brought_along.dll", "identity": "x"}])"
+          R"([{"component": "freetype", "file": "brought_along.dll", "identity": "fnv1a64:0123456789abcdef"}])"
         );
         log_capture logs = {};
         logs.allow_errors();    // the component itself may be missing beside this test program
