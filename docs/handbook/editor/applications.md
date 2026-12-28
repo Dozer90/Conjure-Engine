@@ -74,7 +74,8 @@ starts one, in this order:
    file; a missing or malformed file is `BAD_ARGUMENTS` and no engine starts.
 4. **The trust check.** `plan_startup(options, trust)` runs `resolve_startup_project`, which opens a project somebody
    answered for, leaves one nobody answered for out as `unanswered` where `can_ask_about_trust(options)` holds (a
-   window, and neither `--exec` nor `--export`), and fails with `PROJECT_NOT_TRUSTED` everywhere else. It then makes
+   window, and neither `--exec` nor `--export`), and fails with `PROJECT_NOT_TRUSTED` everywhere else. With
+   `--safe-mode` it lets the project through without an answer, and the engine runs none of its code. It then makes
    the engine description over the project it let through and no other. A project that fell back in step 1 is not
    asked about.
 5. **The engine.** `boot_engine` starts the engine with the editor's core layer. The first time, it creates the

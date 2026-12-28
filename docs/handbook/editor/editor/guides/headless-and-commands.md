@@ -78,6 +78,7 @@ finite number; `0` is refused), `headless`, `offscreen` (`--offscreen`, which ne
 `aiStdio`, `noScripting` (`--no-scripting`, also handed on to the engine), `dotnetHost`
 (`--dotnet`: a headless session keeps the real .NET script host), `trustProject` and `trustStoreFile`
 (`--trust-project`, which needs `--project`, and `--trust-store <file>`; see [Project trust](#project-trust)),
+`safeMode` (`--safe-mode`, which needs `--project`; see [Safe Mode](#safe-mode)),
 `userConfigDirectory` (`--user-config <dir>`, read as UTF-8 whatever the code page: the folder of the user's own
 settings, themes and recent projects, for tests, agents and portable installs; see
 [User settings and the UI host](#user-settings-and-the-ui-host)), `showHelp` and `engineArguments` (everything the
@@ -178,7 +179,7 @@ asset scan. In order:
 4. **Project trust**, over the project that is left (`plan_startup`). A project that fell back to the start screen
    is never asked about. A project nobody answered for fails the start with `PROJECT_NOT_TRUSTED` (exit code 2)
    where nobody can be asked (`--headless`, `--exec`, `--export`); a windowed session starts without it, and the
-   window asks ([Project trust](#project-trust)).
+   window asks ([Project trust](#project-trust)). With `--safe-mode` there is nothing to ask ([Safe Mode](#safe-mode)).
 5. **The engine.** It starts over the project the trust check let through, and no other. The context is created
    (its user configuration folder resolved and its `editor_settings.json` loaded), the trust question is raised,
    the protocol server starts (headless, a busy explicit `--ai-port` fails with `IO_ERROR`; a windowed editor
@@ -197,11 +198,11 @@ A `--headless`, `--exec` or `--export` run has neither: it exits with 2.
 
 Opening a project can run native modules, a current game assembly, and build instructions with your rights.
 The editor checks trust before starting the project. Commands such as `script.compile`, `module.build`, and
-`play.start` can run further code. There is no mode for opening an untrusted project with its code suppressed.
+`play.start` can run further code. A project can be opened without any of it in [Safe Mode](#safe-mode).
 
 | Where | A project nobody answered for | The explicit answer |
 |---|---|---|
-| The editor window | the editor starts without it, on the start screen, and asks "Trust this project?" in a dialog over it | *Trust and open*, or *Don't open* (also Escape; nothing is recorded). Enter does not trust: only a press of *Trust and open* does |
+| The editor window | the editor starts without it, on the start screen, and asks "Trust this project?" in a dialog over it | *Trust and Open*. *Open in Safe Mode* and *Cancel* (also Escape) record nothing. Enter presses only *Cancel* |
 | `--headless`, `--exec`, `--export` | `initialise` fails with `PROJECT_NOT_TRUSTED` before the engine starts (exit code 2) | `--trust-project` for this run, or an earlier `project.trust` |
 | `project.open` | `PROJECT_NOT_TRUSTED` with `details {path, state, prompt}`; nothing is scheduled, and a window asks the person at it | `project.trust {path}` first |
 | `request_open_project(dir)` | `PROJECT_NOT_TRUSTED` | `application.trust().trust(dir, remember, origin)` |
@@ -231,6 +232,34 @@ empty one, is asked about like any other. The window's question is `editor_conte
 move it, and `editor_application::can_ask_about_trust(options)` says whether a session has a window to ask in.
 The question in the window, and what it does to the open flows of the start screen and the File menu, is on
 [The workspace UI](workspace-ui.md#the-start-screen).
+
+### Safe Mode
+
+Safe Mode opens a project without running anything of it, so it needs no answer and records none. The project can be
+looked at, changed, and saved; it can't be played or exported.
+
+| Open it with | |
+|---|---|
+| The editor window | *Open in Safe Mode* in the trust question |
+| The command line | `--safe-mode` with `--project`; refused together with `--trust-project`, `--export`, and `--dotnet` |
+| `project.open` | `safeMode: true`, for a trusted project too |
+| C++ | `request_open_project(dir, project_open_mode::SAFE_MODE)`, or `editor_options::safeMode` for the project of the start |
+
+While it is on:
+
+- `editor_context::safe_mode()` is true, and `editor.state` answers `safeMode` true.
+- Only the modules built into the engine start. Every other module stays off, one without code too, so the assets of
+  such a module are missing.
+- No script is compiled or loaded, and .NET does not start. Script components keep their values when the scene is saved,
+  and so do the components of a module that is off.
+- Commands flagged `RUNS_PROJECT_CODE` answer `SAFE_MODE` and do nothing: `play.start`, `project.export`,
+  `script.compile`, `script.reload`, `module.load`, `module.reload`, and `module.build`.
+
+Trust alone does not end Safe Mode: send `project.trust`, then `project.open` for the same project. *Trust and Reload*
+in the window does both.
+
+Code of your own that has to know asks `editor_context::safe_mode()`. A command you add that runs scripts, a module, or
+a build of the project needs the flag `command_flags::RUNS_PROJECT_CODE`, and the dispatcher refuses it for you.
 
 > [!IMPORTANT]
 > A script that runs `conjure_editor --headless --project <dir> ...` must pass `--trust-project`, or trust the

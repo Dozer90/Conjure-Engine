@@ -97,13 +97,21 @@ started with `--project` on a project nobody answered for, or when a `project.op
 ([Project trust](headless-and-commands.md#project-trust)). It is drawn over the start screen or the panels, and over
 any other dialog, which closes, so it is answered first.
 
-- *Trust and open* calls `answer_trust_prompt(context, true)`: it sends `project.trust` and then `project.open`, the
+- *Open in Safe Mode*, the main button, calls `answer_trust_prompt_in_safe_mode(context)`: the project opens without
+  running its code, and nothing is recorded ([Safe Mode](headless-and-commands.md#safe-mode)).
+- *Trust and Open* calls `answer_trust_prompt(context, true)`: it sends `project.trust` and then `project.open`, the
   two requests a protocol client would send, and keeps the error text when the first fails
   (`trust_prompt_error()`).
-- *Don't open*, or Escape, calls `answer_trust_prompt(context, false)`: the dialog closes and nothing is recorded.
-- Enter presses neither: the answer lets the project's code run, so only a press of *Trust and open* trusts.
+- *Cancel*, or Escape, calls `answer_trust_prompt(context, false)`: the dialog closes and nothing is recorded.
+- Enter presses only *Cancel*, where the keyboard starts: the question is about running the project's code, so nobody
+  answers it by accident.
 
 The dialog also closes by itself when a protocol client trusts the project meanwhile, or the project is opened.
+
+While the project is open in Safe Mode, a bar under the toolbar says that scripts and modules are off. Its *Trust and
+Reload* calls `trust_and_reload(context)`: after the question about unsaved changes, it trusts the project and opens it
+again with its code. Cancelling that question leaves the project untrusted and in Safe Mode. Play, F5, Export, Compile
+Scripts, and Attach Script are disabled until then, and a script in the Inspector says "Safe Mode" under its name.
 
 ## The default layout and the menus
 
@@ -285,8 +293,9 @@ Edit > Preferences > Themes... works here too: themes belong to the user, not to
 
 Opening or creating a project, from the start screen or from the File menu, can meet the trust question:
 `project.open` refuses a project nobody answered for with `PROJECT_NOT_TRUSTED`, and the window raises the question.
-That is not a failure. No problem line appears, the Open project dialog closes, and *Trust and open* completes the
-open. Where nobody can be asked (no window), the refusal stays as the problem line. A project created in a folder
+That is not a failure. No problem line appears, the Open project dialog closes, and *Open in Safe Mode* or *Trust and
+Open* completes the open. Where nobody can be asked (no window), the refusal stays as the problem line. A project
+created in a folder
 that already existed (New accepts an empty one) is untrusted, so its open meets the question as well; a project
 created in a new folder is trusted at once.
 
@@ -772,7 +781,8 @@ one). Nothing is rendered, so every panel can be drawn against the null device i
 | `result<void> editor_workspace::load_layout(editor_context &)` / `save_layout(editor_context &)` / `void set_layout_file(std::string)` / `request_layout_reset()` / `bool default_layout_pending()` / `static u32 dockspace_id()` | the layout and its file |
 | `void editor_workspace::request_save_scene(editor_context &)` / `request_save_scene_as` / `bool save_scene_as(editor_context &, string_view)` / `save_as_pending()` | Save scene and Save scene as |
 | `result<void> editor_workspace::request_open_project(editor_context &, string_view)` / `request_create_project(editor_context &, string_view, string_view)` / `request_open_scene` / `void request_new_scene` / `request_quit` / `bool request_close(editor_context &)` / `result<void> resolve_unsaved_prompt(editor_context &, unsaved_choice)` | switching projects and scenes, quitting |
-| `bool editor_workspace::answer_trust_prompt(editor_context &, bool trust)` / `trust_prompt_error()` | the answer to the project trust question: Trust and open, or Don't open |
+| `bool editor_workspace::answer_trust_prompt(editor_context &, bool trust)` / `answer_trust_prompt_in_safe_mode(editor_context &)` / `trust_prompt_error()` | the answer to the project trust question: Trust and Open, Cancel, or Open in Safe Mode |
+| `void editor_workspace::trust_and_reload(editor_context &)` | the Safe Mode bar's Trust and Reload |
 | `result<void> start_screen::open_project(editor_context &, string_view)` / `create_project(editor_context &, string_view, string_view)` / `open_recent(editor_context &, usize)` / `remove_recent(editor_context &, const path &)` / `void refresh(editor_context &)` / `entries()` | the start screen |
 | `void property_drawer_registry::set(field_kind, draw_fn)` / `const draw_fn &drawer(field_kind)` | drawers per field kind |
 | `bool property_drawer_registry::draw_object(const type_info &, json::document &, bool, kit::property_section &, const property_walk &)` / `draw_json(string_view, json::document &, bool, kit::property_section &, const property_walk &)` | a whole value with its paths, pointers and marks |

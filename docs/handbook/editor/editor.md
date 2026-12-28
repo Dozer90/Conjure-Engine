@@ -360,15 +360,25 @@ for. The pieces:
 | the gate | `editor_application::require_trusted`, called by `initialise`, `request_open_project` and `apply_pending_project_open` | `PROJECT_NOT_TRUSTED`; the last caller drops the restart with a WARN before the running engine is touched |
 | who can be asked | `editor_application::can_ask_about_trust(options)` | a window without `--exec` and `--export`: `initialise` then boots without the project and raises the prompt; every other session fails |
 | the startup decision | `editor_application::resolve_startup_project` -> `plan_startup` | static, no engine: open `--project`, leave it out as `unanswered`, or `PROJECT_NOT_TRUSTED`; `plan_startup` builds the one engine description `initialise` boots from, over the project let through and no other, so the windowed branch is tested headless |
-| the prompt | `editor_context::raise_trust_prompt` / `trust_prompt` / `close_trust_prompt_for`, drawn by `editor_workspace::draw_trust_prompt` | context state that survives `rebind`; closed by `project.trust` for that project, by its opening (`bind_engine`) and by Don't open (`dismiss_trust_prompt`); the dialog's buttons are Trust and open and Don't open, Escape answers Don't open, and nothing acts behind it: the global shortcuts wait while it is up |
+| the prompt | `editor_context::raise_trust_prompt` / `trust_prompt` / `close_trust_prompt_for`, drawn by `editor_workspace::draw_trust_prompt` | context state that survives `rebind`; closed by `project.trust` for that project, by its opening (`bind_engine`) and by Cancel (`dismiss_trust_prompt`); the dialog's buttons are Open in Safe Mode, Trust and Open, and Cancel, Escape answers Cancel, and nothing acts behind it: the global shortcuts wait while it is up |
 | the commands | `commands_project.cpp`: `project.trust`, `project.revoke_trust`, `project.trust_state`, and the trust `project.create` records | the first two are `NOT_IN_BATCH` and need full control, the third is `READ_ONLY`; `load_project` gives `project.trust` the path errors of `project.open` |
 | the store's place | `default_trust_store_file()` over `user_state_directory()` (`core/user_paths_*.cpp`); `posix_user_state_directory` in `core/user_paths.cpp` is the POSIX rule as a plain function, compiled and tested on every host | only `editor/src/main.cpp` calls it; a library user that names no file remembers nothing |
 
 A new way to open a project must go through `require_trusted`, and a new command must not record trust as a
 side effect: `project.create` is the one exception, and only for a folder it made itself. Nothing of an
 untrusted project is read except `project.json`, which is data (`make_engine_desc` parses it to tell a missing
-project from an untrusted one). There is no restricted mode because `modules_subsystem` loads every manifest
-`project::module_manifests()` finds and has no switch for it.
+project from an untrusted one), unless somebody opens it in Safe Mode.
+
+**Safe Mode** opens a project without its code, so it asks nobody and records nothing. It is held in three places, so
+that no caller has to know about it:
+
+| Place | What it holds back |
+|---|---|
+| the engine: `engine_config::runsProjectCode` false | `modules_subsystem` lets the module manager start the built-in modules only, `scripting_subsystem` stays on the null host and loads no assembly, and a cooked project's own runtime components stay closed. Only code sets the field, and `validate()` refuses it outside an editor |
+| the boot: `editor_application::boot_engine` | every engine of the editor starts here, and one that runs the code of a project without an answer does not start |
+| the commands: `command_flags::RUNS_PROJECT_CODE` | the dispatcher answers `SAFE_MODE` before the handler, for every sender. `play_controller` and `script_build`, which also start work without a command, ask `safe_mode()` or the same field themselves |
+
+`editor_context::safe_mode()` reads the running engine's configuration, so there is no second copy that could differ.
 
 ### User configuration
 

@@ -99,7 +99,8 @@ PowerShell returns at once from a GUI one.
 Opening a project runs its scripts and native modules, so the editor opens one only after you answered for it.
 The window asks the first time, in a dialog titled "Trust this project?", and remembers the answer for you on this
 machine, outside the project. A headless run cannot ask: `--trust-project` answers for that run, and without an
-answer it exits with 2. A project the editor created itself in a new folder is trusted from the start
+answer it exits with 2. `--safe-mode` opens the project without running any of it, and needs no answer. A project the
+editor created itself in a new folder is trusted from the start
 ([Project trust](headless-and-commands.md#project-trust)).
 
 `--distribution` names the folder `conjure_runtime`, `conjure_shared`, `shaders/` and `THIRD_PARTY_NOTICES.txt`

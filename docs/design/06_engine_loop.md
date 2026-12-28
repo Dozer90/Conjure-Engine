@@ -362,6 +362,9 @@ feature level 11_0). Settings structs (all fields initialised):
 struct engine_config {
     bool headless = false;
     bool editor = false;                        // Set by conjure_editor; enables imgui_layer and editor hooks.
+    bool runsProjectCode = true;                // False: the editor's Safe Mode (04_editor.md D27, #486). No module but
+                                                // the built-in ones, no script assembly, and no .NET loads. Set in code
+                                                // only: no project.json key and no engine flag names it.
     uint64_t maxFrames = 0;                     // 0 = run until quit.
     std::filesystem::path projectPath = {};     // Directory containing project.json; empty = no project.
     std::filesystem::path startupSceneOverride = {};

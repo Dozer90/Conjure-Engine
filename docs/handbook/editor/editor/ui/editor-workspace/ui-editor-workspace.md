@@ -164,6 +164,13 @@ class CONJURE_API editor_workspace
 
 <p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. While editing, the open goes through the same questions as File &gt; Open project. With <code>trust</code> while another question or Save scene as holds an action (a Quit, say), nothing is recorded, the question stays up and <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> asks for that answer first: <code>false</code>. Without <code>trust</code> (&quot;Cancel&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
 
+#### `answer_trust_prompt_in_safe_mode` {#function-answer-trust-prompt-in-safe-mode}
+
+<div class="function-declaration" id="function-answer-trust-prompt-in-safe-mode-1"><pre><code><span class="k">bool</span> answer_trust_prompt_in_safe_mode(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Answers the same question with &quot;Open in Safe Mode&quot;: the project opens without running its scripts or loading its modules (<code>editor_context::safe_mode</code>), and no trust is recorded. The open goes through the same questions as File &gt; Open project, and waits for a held action as Trust and Open does: <code>false</code>, with <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> saying what to answer first. False too when nothing is asked, or when the open is refused, which a message shows.</p>
+
 #### `assets_importing` {#function-assets-importing}
 
 <div class="function-declaration" id="function-assets-importing-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> assets_importing() <span class="k">noexcept</span>;</code></pre></div>
@@ -503,6 +510,13 @@ class CONJURE_API editor_workspace
 #### `toolbar` {#function-toolbar}
 
 <div class="function-declaration" id="function-toolbar-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a> &amp;toolbar() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `trust_and_reload` {#function-trust-and-reload}
+
+<div class="function-declaration" id="function-trust-and-reload-1"><pre><code><span class="k">void</span> trust_and_reload(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The Safe Mode bar&#x27;s &quot;Trust and Reload&quot;: trusts the open project and opens it again with its scripts and modules, after the same questions as File &gt; Open project. Cancelling one of them leaves the project untrusted and in Safe Mode. Nothing outside Safe Mode, or while another question is up.</p>
 
 #### `trust_prompt_error` {#function-trust-prompt-error}
 
@@ -928,6 +942,12 @@ class CONJURE_API editor_workspace
 #### `track_open_states` {#function-track-open-states}
 
 <div class="function-declaration" id="function-track-open-states-1"><pre><code><span class="k">void</span> track_open_states();</code></pre></div>
+
+#### `trust_answer_waits` {#function-trust-answer-waits}
+
+<div class="function-declaration" id="function-trust-answer-waits-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> trust_answer_waits();</code></pre></div>
+
+<p>True, with <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> saying what to answer first, while a question or Save scene as holds an action that opening a project would drop.</p>
 
 #### `undo_from_workspace` {#function-undo-from-workspace}
 

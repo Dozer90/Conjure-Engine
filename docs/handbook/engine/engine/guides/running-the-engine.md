@@ -92,6 +92,7 @@ combination once (`INVALID_CONFIG` names the field). The merge order is fixed: d
 | `physics` | `enabled`, `gravity`, `maxBodies`; the rest of the physics settings come from the project's `"physics"` section |
 | `audio` | `enabled`, `backend` (`AUTO`, `MINIAUDIO`, `NULL_DEVICE`), `sampleRate`, `deviceName` (the `project.json` key `device`), `masterGain`, `dopplerFactor`, `speedOfSound`, `groups` |
 | `assets` | `hotReload`: the file watcher that re-imports changed sources while a development project runs (on by default, off in `headless_defaults()`, ignored in Distribution and by cooked projects) |
+| `runsProjectCode` | `false` is the editor's Safe Mode: only the built-in modules start, no script assembly loads, and .NET does not start. Code sets it, for an editor only; no `project.json` key and no flag does |
 | `scripting` | `enabled`, `required`, `gameAssembly`, `managedDirectory`, `hotReload`, `exportMode`, `exportDebugSymbols`, `useNullHost` |
 | `modules` | `searchPaths`, `enginePlugins`, `required` |
 | `jobs` | `workerCount`: `AUTO_WORKER_COUNT` (default) resolves to `hardware_concurrency - 1` clamped to `[1, 16]`; `0` runs every job on the calling thread |

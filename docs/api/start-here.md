@@ -70,11 +70,14 @@ project that came from somewhere else, or create one in a folder that already ex
 this project?**. Opening a project runs code from its folder with your rights on this computer, such as its C#
 scripts, so:
 
-- Select **Trust and open** only when you know where the project came from. Pressing Enter does not choose it: you
+- Select **Open in Safe Mode** to look around first. The project opens with its scripts and modules off. You can look at
+  the scenes, change them, and save, but you can't play or export the game. A line under the toolbar says so. When you
+  know that the project is safe, select **Trust and Reload** there.
+- Select **Trust and Open** only when you know where the project came from. Pressing Enter does not choose it: you
   have to click it.
-- Select **Don't open** to close the question without opening anything.
+- Select **Cancel** to close the question without opening anything.
 
-Normally the editor remembers your answer for that folder, so it asks only once.
+Normally the editor remembers that you trust that folder, so it asks only until then.
 
 <!-- screenshot: start-here/trust-question: the Trust this project? dialog over the start screen, asking about a project folder copied from elsewhere; Midnight theme, 100 % scale -->
 

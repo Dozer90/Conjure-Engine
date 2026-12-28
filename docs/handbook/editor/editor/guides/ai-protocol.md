@@ -35,6 +35,7 @@ Usage and complete examples are described in the reference sections below.
 | Let a program look without letting it change anything | give it `ai_token_inspect` instead: it runs the commands flagged `read_only` and is refused the rest (see [Two tokens](access-and-audit.md#two-tokens-full-control-and-inspect-only)) |
 | See what clients did | `<project>/.conjure/ai_audit.log`, one JSON line per command (see [The audit log](access-and-audit.md#the-audit-log)) |
 | Open a project the editor did not create | `project.trust {"path": "<dir>"}` once (the answer is remembered per user on this machine, outside the project), then `project.open`; `--trust-project` answers for one run. Until then `project.open` answers `PROJECT_NOT_TRUSTED` and a headless `--project` exits with 2: opening runs the project's scripts and native modules, and that is never implied (see [Project trust](headless-and-commands.md#project-trust)) |
+| Look at or edit a project without running its code | `project.open {"path": "<dir>", "safeMode": true}`, or `--safe-mode` instead of `--trust-project`; needs no trust, and play, export, and script builds answer `SAFE_MODE` (see [Safe Mode](headless-and-commands.md#safe-mode)) |
 | Talk over standard input and output | `conjure_editor --project <dir> --trust-project --headless --ai-stdio` (on Windows from a terminal, its console twin `conjure_editor_cli`; requests on stdin, responses and events on stdout, logs on stderr); without `--ai-port` the editor exits with code 0 once standard input has ended and every request sent before it is answered, so a command list can be piped in ([Piping a command list](#piping-a-command-list)) |
 | Run a prepared command file and exit | `conjure_editor --project <dir> --trust-project --headless --exec commands.json [--out replies.ndjson] [--keep-going]` (on Windows `conjure_editor_cli`, which a shell waits for; without `--out` standard output carries only the NDJSON and the log goes to stderr) |
 | Choose a token yourself | `--ai-token <t>` replaces the generated full-control token, `--ai-inspect-token <t>` the inspect-only one; either makes stdio and loopback clients present a token too. A command line is visible to other users of the machine, so prefer the generated tokens there |
@@ -119,11 +120,13 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
   rest of the file never runs on the project about to close: the restart cancels it (`CANCELLED`). An open dropped
   before its restart lets the file go on.
 - `editor.state` answers `{project, scene, playState, revision, selection, headless, offscreen, port, clients,
-  agents, frame, trustPrompt}`. `clients` counts every connection of the server, in-process loopback clients such
+  agents, frame, trustPrompt, safeMode}`. `clients` counts every connection of the server, in-process loopback clients
+  such
   as the AI session panel included. `agents` counts only the TCP and stdio clients, the [agents](../../../project-reference/glossary.md)
   the status bar counts: a client that must present a token (every TCP client, and a stdio client when a token was
   set) counts once its `session.hello` carried a valid one. `trustPrompt` is the folder the editor window asks
-  about ([Project trust](headless-and-commands.md#project-trust)), or null.
+  about ([Project trust](headless-and-commands.md#project-trust)), or null. `safeMode` is true while the project is
+  open in [Safe Mode](headless-and-commands.md#safe-mode).
 - Every mutating result carries `revision`; `scene.changed {revision, label}` follows it.
 - `selection.changed {guids, primary}` follows every selection change (also a change of the primary alone, and
   `play.stop`'s restore); `primary` is null when nothing is selected, as in `selection.get`. In the same way
@@ -142,6 +145,7 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 | `READ_ONLY_MOUNT` | the command would write into the engine's content (`engine://`) or a module's (`modules://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
 | `UI_CONTRACT_NAME_TAKEN` | a UI contract name another document of the project, the generated code or the UI library takes; the message names both files, and `ui.edit` and `ui.generate` list every problem in `details.diagnostics` ([Game UI documents](#game-ui-documents)) |
 | `UNDO_TOO_LARGE` (`details {label, reason, neededBytes, limitBytes, limit, allowable}`) | the change is too large for the undo history; nothing was changed ([A change too large to undo](#a-change-too-large-to-undo)) |
+| `SAFE_MODE` | the command would run the project's code, which is off in [Safe Mode](headless-and-commands.md#safe-mode); nothing ran. `project.trust`, then `project.open`, turns it on: a decision for the user |
 | `UNAUTHORISED`, `INTERNAL` | the handshake (a first request without a token where one is required: answered once, then the client is disconnected; a later `session.hello` with a wrong token: answered, the client stays), a command the client's token does not open (`details {required, granted}`; the client stays), an invariant |
 
 ### Requests while a project is imported
@@ -1286,6 +1290,8 @@ its own pipes, as `--ai-stdio` needs, may run either.
   the editor exits with 1.
 - `--trust-project`: needs `--project`. Trust that project for this run only
   ([Project trust](headless-and-commands.md#project-trust)).
+- `--safe-mode`: needs `--project`. Open that project without running any of its code, so without trust
+  ([Safe Mode](headless-and-commands.md#safe-mode)). Not with `--trust-project`, `--export`, or `--dotnet`.
 - `--trust-store <file>`: keep the remembered trust answers in `<file>` instead of the per-user store.
 - `--no-scripting`: run without the scripting runtime.
 - `--scripting`: turn scripting on in a windowed session of a project that disables it. It has no effect with
@@ -1310,8 +1316,9 @@ at the first failure unless `--keep-going`. `editor.quit` ends the run after its
 becomes the process exit code (its default 0 still reports 1 when an earlier request failed under `--keep-going`). The
 warning logged for a failed request names its 1-based position and its `id`. Exit codes of `conjure_editor`: 0 every
 request ok, 1 a request failed (the NDJSON names the index), 2 the project or engine failed to start
-(`editor::EXIT_STARTUP_FAILURE`: project.json missing or invalid, a project nobody answered for and no
-`--trust-project`, a device or subsystem that did not start, a busy explicit `--ai-port`, or a `project.open` in the
+(`editor::EXIT_STARTUP_FAILURE`: project.json missing or invalid, a project nobody answered for and neither
+`--trust-project` nor `--safe-mode`, a device or subsystem that did not start, a busy explicit `--ai-port`, or a
+`project.open` in the
 file whose restart failed for the new and the previous project) or the responses could not be written (the run stops
 after the request whose answer was lost); a windowed editor (no `--headless`, `--exec` or `--export`) whose `--project`
 cannot be opened does not exit but starts on the start screen, which says why
