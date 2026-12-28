@@ -1011,7 +1011,7 @@ namespace conjure::editor::support {
         // Display the setting in one line even for a key supplied by an extension.
         [[nodiscard]] std::string project_setting_name(std::string path) {
             if (path.empty()) {
-                return "Project settings";
+                return "Project Settings";
             }
             for (char &letter : path) {
                 if (letter == '_' || letter == '/' || letter == '\n' || letter == '\r') {
@@ -1205,7 +1205,7 @@ namespace conjure::editor::support {
             return changed;
         }
         const auto removed = setting_conflict(patch, before, before);
-        return removed.empty() ? "Project settings" : removed;
+        return removed.empty() ? "Project Settings" : removed;
     }
 
     core::result<core::file_lock> lock_project_settings(const std::filesystem::path &root) {

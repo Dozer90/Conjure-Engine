@@ -818,7 +818,7 @@ namespace conjure::editor::ui {
         } else if (keeps) {
             choices.push_back({KEEP_KEY, {.label = "Keep", .look = MAIN}});
         } else if (!mRunning && !mShowsSteps) {
-            // An export builds the project's scripts, so there is none in Safe Mode.
+            // An export builds the project's C++ add-ons and its scripts, so there is none in Safe Mode.
             choices.push_back({EXPORT_KEY, {.label = "Export", .look = MAIN}, context.safe_mode()});
         } else if (!mRunning && (mFailed || mStopped)) {
             choices.push_back({BACK_KEY, {.label = "Back"}});
