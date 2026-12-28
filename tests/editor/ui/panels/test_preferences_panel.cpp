@@ -12,6 +12,7 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
+#include "conjure/editor/editor_ui_host.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <format>
 #include <span>
 #include <string>
 #include <string_view>
@@ -55,6 +57,20 @@ namespace {
         REQUIRE(kit::current() != nullptr);
         return kit::current()->record();
     }
+
+    /// <summary>
+    /// Stands in for the UI layer, which the theme commands ask for: the active theme is a windowed editor's.
+    /// </summary>
+    class silent_host final : public editor_ui_host {
+        public:
+            silent_host() = default;
+            ~silent_host() override = default;
+
+        public:
+            void request_layout_reset() override {}
+
+            void request_theme_refresh() override {}
+    };
 
     /// <summary>
     /// The Preferences window over an editor, drawn at its own size.
@@ -380,13 +396,16 @@ TEST_SUITE("editor/ui/panels/preferences_panel") {
     }
 
     TEST_CASE("preferences_panel - Themes chooses a theme, and Edit Themes asks for the Themes panel once") {
+        silent_host host = {};
         preferences_view view{};
+        view.editor.context().set_ui_host(&host);
         view.show(preferences_panel::THEMES_PAGE);
         view.choose("activeTheme", "Aurora");
         CHECK(view.settings().activeTheme == "Aurora");
         CHECK(view.saved().activeTheme == "Aurora");
         CHECK_FALSE(view.panel.take_themes_request());
-        view.press(CONJURE_REQUIRE_NOT_NULL(record().find(preferences_panel::EDIT_THEMES_KEY)));
+        // The button and the row it is in share a key.
+        view.press(preferences_view::field_in(preferences_panel::EDIT_THEMES_KEY, kit::widget_kind::BUTTON));
         CHECK(view.panel.take_themes_request());
         CHECK_FALSE(view.panel.take_themes_request());
     }
@@ -482,7 +501,8 @@ TEST_SUITE("editor/ui/panels/preferences_panel") {
     TEST_CASE("preferences_panel - a search finds rows on every page, by label, help, and name in the file") {
         preferences_view view{};
         const auto search = [&view](const char *text) {
-            const auto &field = CONJURE_REQUIRE_NOT_NULL(record().find(settings_window::SEARCH_KEY));
+            const std::string key = std::format("##{}", settings_window::SEARCH_KEY);
+            const auto &field = CONJURE_REQUIRE_NOT_NULL(record().find(key));
             ImGui::ActivateItemByID(field.id);
             view.draw(2);
             ImGuiIO &io = ImGui::GetIO();

@@ -79,6 +79,9 @@ using editor_test::rendering_on_disk;
 #endif
 
 namespace {
+    // The window's search field as the frame record names it: a text field's key is its hidden label.
+    constexpr std::string_view SEARCH_FIELD = "##search";
+
     /// <summary>
     /// update() and one kit frame of the panel in a window pinned at the origin, 700 x 4000, so every row shows.
     /// </summary>
@@ -811,7 +814,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
 
         // The search finds it by its name in the file, and the page's title shows every row again.
         const auto search = [&](const char *text) {
-            type_into(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find("search")).id, text);
+            type_into(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find(SEARCH_FIELD)).id, text);
         };
         search("physics.enabled");
         CHECK(has_row(SWITCH));
@@ -916,7 +919,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         editor_test::ui_kit uiKit;
         frames(editor, panel, scope, 2);
         const auto search = [&](const char *text) {
-            const kit::record_item *field = record().find("search");
+            const kit::record_item *field = record().find(SEARCH_FIELD);
             REQUIRE(field != nullptr);
             type_into(editor, panel, scope, field->id, text);
         };
@@ -938,8 +941,15 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         search("text memory");
         CHECK(has_row("/ui/text/dynamic_pool_pages"));
         CHECK_FALSE(has_row("/ui/registry"));
-        // A page's title shows all of its rows.
+        // A page's title shows all of its rows. The search shows the first page it finds, which is Time by its help.
         search("physics");
+        const std::span<const kit::record_item> items = record().items();
+        const auto physics = std::ranges::find_if(items, [](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::NAV_ROW && record().key_of(item) == "physics";
+        });
+        REQUIRE(physics != items.end());
+        ImGui::ActivateItemByID(physics->id);
+        frames(editor, panel, scope, 2);
         CHECK(has_row("/physics/max_bodies"));
         CHECK(has_row("/physics/gravity"));
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -994,7 +1004,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             return pages;
         };
         const auto search = [&](const char *text) {
-            type_into(view.editor, view.panel, view.scope, CONJURE_REQUIRE_NOT_NULL(record().find("search")).id, text);
+            const u32 field = CONJURE_REQUIRE_NOT_NULL(record().find(SEARCH_FIELD)).id;
+            type_into(view.editor, view.panel, view.scope, field, text);
             return listed();
         };
         // The rows of the page 'key', which the search listed.
@@ -1964,9 +1975,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         editor_test::ui_kit uiKit;
         panel.show_page("ui");
         frames(editor, panel, scope, 2);
-        const kit::record_item *section = record().find("ui");
-        REQUIRE(section != nullptr);
-        CHECK(section->kind == kit::widget_kind::SECTION);
+        // The page's row in the list has the section's key too.
+        CHECK(record().text_of(record().items()[section_index("ui")]) == "UI");
         for (const std::string_view key : {"registry", "default_font"}) {
             CAPTURE(key);
             const kit::record_item *field = field_in(project_settings_panel::field_pointer("ui", key));
