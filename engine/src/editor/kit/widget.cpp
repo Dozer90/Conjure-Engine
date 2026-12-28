@@ -473,6 +473,44 @@ namespace conjure::editor::kit {
 
     /*===========================================================================*/
     /*===========================================================================*/
+    // Lists that light one row
+
+    detail::row_reach detail::reach_row(const widget_scope &row, bool first, bool wasPointed) {
+        ImGuiContext &context = *ImGui::GetCurrentContext();
+        if (first) {
+            // ImGui takes it only in the frame the window appears in.
+            ImGui::SetItemDefaultFocus();
+        }
+        row_reach reach = {};
+        // ImGui calls the keyboard's row hovered while keys move the focus, and lets the pointer hover nothing until
+        // it moves again.
+        reach.pointed = row.hovered() && !context.NavHighlightItemUnderNav;
+        const bool here = row.id() != 0 && context.NavId == row.id();
+        // Home, End and the page keys take the row they go to even where the keyboard already is: they are no step.
+        const bool steps = context.NavMoveSubmitted && context.NavMoveDir != ImGuiDir_None &&
+          (context.NavMoveFlags & ImGuiNavMoveFlags_AllowCurrentNavId) == 0;
+        if (reach.pointed && !(here && context.NavCursorVisible)) {
+            ImGui::SetFocusID(row.id(), ImGui::GetCurrentWindow());
+            // SetFocusID leaves both as the last press had them, a key's or the pointer's.
+            context.NavCursorVisible = true;
+            context.NavHighlightItemUnderNav = false;
+        } else if (here && wasPointed && !reach.pointed && !context.NavHighlightItemUnderNav) {
+            context.NavCursorVisible = false;
+        } else if (here && steps && !context.NavCursorVisible) {
+            ImGui::NavMoveRequestCancel();
+            context.NavCursorVisible = true;
+            context.NavHighlightItemUnderNav = true;
+        }
+        reach.focused = row.id() != 0 && context.NavId == row.id() && context.NavCursorVisible;
+        return reach;
+    }
+
+    void detail::hide_keyboard_focus() {
+        ImGui::GetCurrentContext()->NavCursorVisible = false;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
     // Drags
 
     bool detail::drag_past_threshold() {

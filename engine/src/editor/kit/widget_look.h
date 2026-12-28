@@ -375,6 +375,30 @@ namespace conjure::editor::kit::detail {
     void pointer_cursor(const widget_scope &scope, bool clickable = true);
 
     /// <summary>
+    /// What a row of a list has of the pointer and of the keyboard.
+    /// </summary>
+    struct row_reach {
+        bool pointed = false;       // the pointer is on it (widget_scope::hovered() also says so of the keyboard's row)
+        bool focused = false;       // the keyboard is on it and shows where it is, so Enter presses it
+    };
+
+    /// <summary>
+    /// For a list that lights one row, the one Enter opens: keeps the pointer and the keyboard on the same row. The row
+    /// the pointer is on takes the keyboard, which goes on from there; once the pointer has left it ('wasPointed': it
+    /// was the pointed row in the last frame), nothing shows where the keyboard is. The 'first' row is where the
+    /// keyboard starts in a window that appears, without showing it. An arrow key pressed while nothing shows where the
+    /// keyboard is lights that row instead of going on from it. Called for every row right after its scope opens, while
+    /// it is ImGui's last item. Defined in widget.cpp.
+    /// </summary>
+    [[nodiscard]] row_reach reach_row(const widget_scope &row, bool first, bool wasPointed);
+
+    /// <summary>
+    /// Shows nowhere where the keyboard is until a key moves it: for a menu the pointer opened over a row reach_row()
+    /// gave the keyboard, which would light the menu's first item. Defined in widget.cpp.
+    /// </summary>
+    void hide_keyboard_focus();
+
+    /// <summary>
     /// ImGui's DRAG_MOUSE_THRESHOLD_FACTOR: a drag starts at half the mouse drag threshold (imgui_widgets.cpp), as the
     /// kit's number fields' scrub and its dividers' drags do.
     /// </summary>

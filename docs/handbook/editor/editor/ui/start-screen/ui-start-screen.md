@@ -53,7 +53,6 @@ class CONJURE_API start_screen final
 <tr><td>public</td><td><code class="signature">MENU_<wbr>OPEN_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"open"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MENU_<wbr>REMOVE_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"remove"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MENU_<wbr>SHOW_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"show_in_folder"</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mFocused</code></td><td><code class="signature">std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListedFrom</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../user-settings/recent-project.html">recent_<wbr>project</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNewProblem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -161,14 +160,6 @@ class CONJURE_API start_screen final
 <div class="function-declaration" id="function-ask-for-project-1"><pre><code><span class="k">void</span> ask_for_project(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-#### `choose_row` {#function-choose-row}
-
-<div class="function-declaration" id="function-choose-row-1"><pre><code><span class="k">void</span> choose_row(
-    std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt; pointed,
-    std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt; focused) <span class="k">noexcept</span>;</code></pre></div>
-
-<p>Lights the recent project the pointer or the keyboard moved to last (<code>mChosen</code>).</p>
-
 #### `draw_new` {#function-draw-new}
 
 <div class="function-declaration" id="function-draw-new-1"><pre><code><span class="k">void</span> draw_new(
@@ -210,6 +201,8 @@ class CONJURE_API start_screen final
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->
+<a id="function-choose-row"></a>
+<a id="function-choose-row-1"></a>
 <a id="function-draw-open"></a>
 <a id="function-draw-open-1"></a>
 <!-- doc-legacy-anchors:end -->

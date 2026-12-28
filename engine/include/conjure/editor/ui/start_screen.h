@@ -89,11 +89,10 @@ namespace conjure::editor::ui {
             std::string mRecentProblem = "";
             tab mTab = tab::RECENT;
             bool mStarted = false;                          // the first draw chose the tab and filled the form in
-            // The recent project that is lit, one at most, and where the pointer and the keyboard were in the last
-            // frame: whichever of them moved last chose it.
+            // The recent project that is lit, one at most, and the one the pointer was on in the last frame. The
+            // keyboard is on the lit one, so Enter opens it: whichever of the pointer and the keys moved last chose it.
             std::optional<usize> mChosen = std::nullopt;
             std::optional<usize> mPointed = std::nullopt;
-            std::optional<usize> mFocused = std::nullopt;
             bool mListed = false;
             bool mStartupProblemTaken = false;              // the host's startup problem became mOpenProblem
 
@@ -203,10 +202,5 @@ namespace conjure::editor::ui {
             /// </summary>
             void draw_recent(editor_context &context, const kit::rect &area);
             void draw_new(editor_context &context, const kit::rect &area);
-
-            /// <summary>
-            /// Lights the recent project the pointer or the keyboard moved to last (mChosen).
-            /// </summary>
-            void choose_row(std::optional<usize> pointed, std::optional<usize> focused) noexcept;
     };
 }

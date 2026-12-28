@@ -186,8 +186,17 @@ namespace conjure::editor::ui {
 
         struct entry_reply {
             entry_action action = entry_action::NONE;
-            bool hovered = false;
-            bool focused = false;       // the keyboard is on it, and shows where it is
+            kit::detail::row_reach reach = {};
+        };
+
+        /// <summary>
+        /// A recent project's row in the list: whether it is the first, whether it is lit, and whether the pointer was
+        /// on it in the last frame.
+        /// </summary>
+        struct entry_place {
+            bool first = false;
+            bool chosen = false;
+            bool wasPointed = false;
         };
 
         /// <summary>
@@ -207,13 +216,13 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A recent project's row and its context menu. 'chosen' lights it: the pointer or the keyboard is on it.
+        /// A recent project's row and its context menu.
         /// </summary>
         [[nodiscard]] entry_reply draw_entry(
           const editor_context &context,
           const start_screen_entry &entry,
           const kit::rect &area,
-          bool chosen,
+          const entry_place &place,
           i64 now
         ) {
             using colour = kit::colour_token;
@@ -239,12 +248,12 @@ namespace conjure::editor::ui {
             {
                 kit::widget_scope row(start_screen::RECENT_ROW_KEY, area, {.kind = kit::widget_kind::LIST_ROW});
                 kit::detail::pointer_cursor(row);
-                reply.hovered = row.hovered();
-                reply.focused = row.focused();
+                reply.reach = kit::detail::reach_row(row, place.first, place.wasPointed);
                 if (row.pressed()) {
                     reply.action = entry_action::OPEN;
                 }
-                const bool lit = !row.disabled() && (chosen || kit::is_popup_open(start_screen::RECENT_MENU_KEY));
+                const bool menuOpen = kit::is_popup_open(start_screen::RECENT_MENU_KEY);
+                const bool lit = !row.disabled() && (place.chosen || menuOpen);
                 const bool dimmed = entry.missing || row.disabled();
                 const colour fill = lit ? (row.held() ? colour::CONTROL_HELD : colour::CONTROL) : colour::CLEAR;
                 const colour edge = lit ? colour::ACCENT : colour::CLEAR;
@@ -271,6 +280,10 @@ namespace conjure::editor::ui {
                 kit::tooltip(entry.shownPath);
             }
             const kit::context_menu menu(start_screen::RECENT_MENU_KEY);
+            if (reply.reach.pointed && (menu.open() || reply.action != entry_action::NONE)) {
+                // What the pointer opens, the menu or a question about the project, starts with nothing chosen.
+                kit::detail::hide_keyboard_focus();
+            }
             if (!menu.open()) {
                 return reply;
             }
@@ -619,21 +632,27 @@ namespace conjure::editor::ui {
         for (usize index = 0; index < mEntries.size(); ++index) {
             const kit::id_scope scope(static_cast<u64>(index));
             const kit::rect row{math::vec2(area.min.x, top), math::vec2(area.max.x, top + height)};
-            const entry_reply reply = draw_entry(context, mEntries[index], row, mChosen == index, now);
+            const entry_place place = {
+              .first = index == 0,
+              .chosen = mChosen == index,
+              .wasPointed = mPointed == index
+            };
+            const entry_reply reply = draw_entry(context, mEntries[index], row, place, now);
             if (reply.action != entry_action::NONE) {
                 action = reply.action;
                 asked = index;
             }
-            if (reply.focused) {
-                focused = index;
-            }
-            // ImGui may call the row the keyboard is on hovered too: another one is where the pointer is.
-            if (reply.hovered && (!pointed.has_value() || !reply.focused)) {
+            if (reply.reach.pointed) {
                 pointed = index;
+            }
+            if (reply.reach.focused) {
+                focused = index;
             }
             top += height + std::round(ROW_GAP * tokens.scale);
         }
-        choose_row(pointed, focused);
+        // The row the pointer is on has taken the keyboard, maybe from one that was drawn before it.
+        mChosen = pointed.has_value() ? pointed : focused;
+        mPointed = pointed;
         // After the loop: removing one rebuilds the entries being drawn.
         switch (action) {
             case entry_action::OPEN:
@@ -650,16 +669,6 @@ namespace conjure::editor::ui {
             case entry_action::NONE:
                 break;
         }
-    }
-
-    void start_screen::choose_row(std::optional<usize> pointed, std::optional<usize> focused) noexcept {
-        if (focused.has_value() && focused != mFocused) {
-            mChosen = focused;
-        } else if (pointed != mPointed || (mChosen != pointed && mChosen != focused)) {
-            mChosen = pointed.has_value() ? pointed : focused;
-        }
-        mPointed = pointed;
-        mFocused = focused;
     }
 
     void start_screen::draw_new(editor_context &context, const kit::rect &area) {

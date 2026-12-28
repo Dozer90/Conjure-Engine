@@ -821,10 +821,11 @@ screen replaces everything below the menu bar, the status bar included.
 
 The start screen (`start_screen`) places its parts at explicit rectangles in a `kit::screen` column 558 px wide: the
 wordmark (`kit/wordmark`, drawn from the icon registry's meshes) with the version, two tabs, and the open tab's content.
-Recent Projects lights one row at a time, the one the pointer or the keyboard moved to last (`choose_row`), and says
-when each was opened (`recent_project::lastOpened`, worded by `display::time_ago`). New Project and File > New Project
-both draw `new_project_form`. It starts where `project_flow::default_location` says: the folder the last new project
-went into (`newProjectLocation` of the user settings), else beside the open or the most recent project, else
+Recent Projects lights one row at a time, the one the pointer or the keyboard moved to last, and Enter opens that one:
+`kit::detail::reach_row` gives the row under the pointer the keyboard too. Each row says when its project was opened
+(`recent_project::lastOpened`, worded by `display::time_ago`). New Project and File > New Project both draw
+`new_project_form`. It starts where `project_flow::default_location` says: the folder the last new project went into
+(`newProjectLocation` of the user settings), else beside the open or the most recent project, else
 `platform::user_documents_directory()`. Every project's icon goes through `draw_project_icon` (`ui/project_icon.cpp`),
 the one place to change when a project can have its own.
 

@@ -205,6 +205,81 @@ namespace {
         kit_test::key(ImGuiKey_Enter, false);
         draw_frame(editor, screen, scope);
     }
+
+    /// <summary>
+    /// Presses a key and draws until the keyboard has moved.
+    /// </summary>
+    void press(editor_test::headless_editor &editor, start_screen &screen, imgui_frame_scope &scope, ImGuiKey key) {
+        kit_test::key(key, true);
+        draw_frame(editor, screen, scope);
+        kit_test::key(key, false);
+        draw_frame(editor, screen, scope);
+        draw_frame(editor, screen, scope);
+    }
+
+    /// <summary>
+    /// Moves the pointer and draws until what it is on shows it.
+    /// </summary>
+    void point_at(
+      editor_test::headless_editor &editor,
+      start_screen &screen,
+      imgui_frame_scope &scope,
+      const math::vec2 &position
+    ) {
+        scope.set_mouse(position, false);
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, screen, scope);
+        }
+    }
+
+    /// <summary>
+    /// The middle of a recent project's row.
+    /// </summary>
+    [[nodiscard]] math::vec2 middle_of_row(usize index) {
+        const std::vector<const kit::record_item *> rows = all_recorded(start_screen::RECENT_ROW_KEY);
+        REQUIRE(index < rows.size());
+        return rows[index]->bounds.centre();
+    }
+
+    /// <summary>
+    /// The recent projects' rows that are lit.
+    /// </summary>
+    [[nodiscard]] std::vector<usize> lit_rows() {
+        std::vector<usize> indices = {};
+        const std::vector<const kit::record_item *> rows = all_recorded(start_screen::RECENT_ROW_KEY);
+        for (usize index = 0; index < rows.size(); ++index) {
+            if (rows[index]->line == kit::colour_token::ACCENT) {
+                CHECK(rows[index]->fill == kit::colour_token::CONTROL);
+                indices.push_back(index);
+            }
+        }
+        return indices;
+    }
+
+    /// <summary>
+    /// True when the keyboard is on a recent project's row and shows it.
+    /// </summary>
+    [[nodiscard]] bool keyboard_on_row(usize index) {
+        const std::vector<const kit::record_item *> rows = all_recorded(start_screen::RECENT_ROW_KEY);
+        return index < rows.size() && rows[index]->has(kit::item_state_flags::FOCUSED);
+    }
+
+    /// <summary>
+    /// Makes the projects one, two and three in 'folders' and returns the settings that list them in this order.
+    /// </summary>
+    [[nodiscard]] std::string three_projects(const testing::temp_directory &folders) {
+        for (const char *name : {"one", "two", "three"}) {
+            CONJURE_REQUIRE_OK(folders.write_text(
+              std::format("{}/{}.cnjr", name, name),
+              std::format(R"({{"schema_version": 1, "name": "{}", "assets_root": "assets"}})", name)
+            ));
+        }
+        return settings_listing({
+          {(folders.path() / "one").generic_string(), "One"},
+          {(folders.path() / "two").generic_string(), "Two"},
+          {(folders.path() / "three").generic_string(), "Three"},
+        });
+    }
 }
 
 TEST_SUITE("editor/ui/start_screen") {
@@ -855,18 +930,8 @@ TEST_SUITE("editor/ui/start_screen") {
     }
 
     TEST_CASE("start_screen - #469 the pointer or the arrow keys light one recent project, and Enter opens it") {
-        testing::temp_directory folders = {};
-        for (const char *name : {"one", "two", "three"}) {
-            CONJURE_REQUIRE_OK(folders.write_text(
-              std::format("{}/{}.cnjr", name, name),
-              std::format(R"({{"schema_version": 1, "name": "{}", "assets_root": "assets"}})", name)
-            ));
-        }
-        editor_test::headless_editor editor(without_project(settings_listing({
-          {(folders.path() / "one").generic_string(), "One"},
-          {(folders.path() / "two").generic_string(), "Two"},
-          {(folders.path() / "three").generic_string(), "Three"},
-        })));
+        const testing::temp_directory folders = {};
+        editor_test::headless_editor editor(without_project(three_projects(folders)));
         editor.trust_project(folders.path() / "two");
         start_screen screen = {};
         imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
@@ -874,66 +939,109 @@ TEST_SUITE("editor/ui/start_screen") {
         editor_test::ui_kit uiKit;
         draw_frame(editor, screen, scope);
         draw_frame(editor, screen, scope);
-        const auto lit = [&] {
-            std::vector<usize> indices = {};
-            const std::vector<const kit::record_item *> rows = all_recorded(start_screen::RECENT_ROW_KEY);
-            for (usize index = 0; index < rows.size(); ++index) {
-                if (rows[index]->line == kit::colour_token::ACCENT) {
-                    CHECK(rows[index]->fill == kit::colour_token::CONTROL);
-                    indices.push_back(index);
-                }
-            }
-            return indices;
-        };
-        const auto focused = [&](usize index) {
-            return all_recorded(start_screen::RECENT_ROW_KEY)[index]->has(kit::item_state_flags::FOCUSED);
-        };
-        const auto press = [&](ImGuiKey key) {
-            kit_test::key(key, true);
-            draw_frame(editor, screen, scope);
-            kit_test::key(key, false);
-            draw_frame(editor, screen, scope);
-            draw_frame(editor, screen, scope);
-        };
-        const auto point_at = [&](const math::vec2 &position) {
-            scope.set_mouse(position, false);
-            for (int frame = 0; frame < 3; ++frame) {
-                draw_frame(editor, screen, scope);
-            }
-        };
         REQUIRE(all_recorded(start_screen::RECENT_ROW_KEY).size() == 3);
-        CHECK(lit().empty());
-        point_at(all_recorded(start_screen::RECENT_ROW_KEY)[2]->bounds.centre());
-        CHECK(lit() == std::vector<usize>{2});
-        point_at(all_recorded(start_screen::RECENT_ROW_KEY)[0]->bounds.centre());
-        CHECK(lit() == std::vector<usize>{0});
-        point_at(math::vec2(4.0f, 4.0f));
-        CHECK(lit().empty());
+        CHECK(lit_rows().empty());
+        point_at(editor, screen, scope, middle_of_row(2));
+        CHECK(lit_rows() == std::vector<usize>{2});
+        point_at(editor, screen, scope, middle_of_row(0));
+        CHECK(lit_rows() == std::vector<usize>{0});
+        point_at(editor, screen, scope, math::vec2(4.0f, 4.0f));
+        CHECK(lit_rows().empty());
 
         // The keyboard: Tab gets to the list, the arrows go along it, one row lit at a time.
-        for (int presses = 0; presses < 8 && !focused(0); ++presses) {
-            press(ImGuiKey_Tab);
+        for (int presses = 0; presses < 8 && !keyboard_on_row(0); ++presses) {
+            press(editor, screen, scope, ImGuiKey_Tab);
         }
-        REQUIRE(focused(0));
-        CHECK(lit() == std::vector<usize>{0});
-        press(ImGuiKey_DownArrow);
-        REQUIRE(focused(1));
-        CHECK(lit() == std::vector<usize>{1});
-        // The pointer takes the light from the keyboard, and the keyboard takes it back when it moves on.
-        point_at(all_recorded(start_screen::RECENT_ROW_KEY)[2]->bounds.centre());
-        CHECK(lit() == std::vector<usize>{2});
-        press(ImGuiKey_UpArrow);
-        REQUIRE(focused(0));
-        CHECK(lit() == std::vector<usize>{0});
-        press(ImGuiKey_DownArrow);
-        REQUIRE(focused(1));
+        REQUIRE(keyboard_on_row(0));
+        CHECK(lit_rows() == std::vector<usize>{0});
+        press(editor, screen, scope, ImGuiKey_DownArrow);
+        REQUIRE(keyboard_on_row(1));
+        CHECK(lit_rows() == std::vector<usize>{1});
+        // The pointer takes the light and the keyboard with it, and the arrows go on from the row that is lit.
+        point_at(editor, screen, scope, middle_of_row(2));
+        CHECK(lit_rows() == std::vector<usize>{2});
+        CHECK(keyboard_on_row(2));
+        press(editor, screen, scope, ImGuiKey_UpArrow);
+        REQUIRE(keyboard_on_row(1));
+        CHECK(lit_rows() == std::vector<usize>{1});
+        press(editor, screen, scope, ImGuiKey_UpArrow);
+        REQUIRE(keyboard_on_row(0));
+        CHECK(lit_rows() == std::vector<usize>{0});
+        press(editor, screen, scope, ImGuiKey_DownArrow);
+        REQUIRE(keyboard_on_row(1));
         CHECK_FALSE(editor.context().host()->has_pending_project_open());
-        press(ImGuiKey_Enter);
+        press(editor, screen, scope, ImGuiKey_Enter);
         CHECK(screen.recent_problem().empty());
         REQUIRE(editor.context().host()->has_pending_project_open());
         editor.pump();
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->file_name() == "two.cnjr");
+    }
+
+    TEST_CASE("start_screen - #469 Enter opens the recent project that is lit when the pointer chose it") {
+        const testing::temp_directory folders = {};
+        editor_test::headless_editor editor(without_project(three_projects(folders)));
+        // Only this one opens: another one would be refused and say so.
+        editor.trust_project(folders.path() / "three");
+        start_screen screen = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, screen, scope);
+        draw_frame(editor, screen, scope);
+        SUBCASE("the pointer alone") {}
+        SUBCASE("the pointer after the keyboard was on another one") {
+            press(editor, screen, scope, ImGuiKey_DownArrow);
+            press(editor, screen, scope, ImGuiKey_DownArrow);
+            REQUIRE(lit_rows() == std::vector<usize>{1});
+        }
+        SUBCASE("the pointer, back after it left") {
+            point_at(editor, screen, scope, middle_of_row(0));
+            REQUIRE(lit_rows() == std::vector<usize>{0});
+            point_at(editor, screen, scope, math::vec2(4.0f, 4.0f));
+            REQUIRE(lit_rows().empty());
+            // Nothing is lit, so Enter opens nothing.
+            press(editor, screen, scope, ImGuiKey_Enter);
+            CHECK(screen.recent_problem().empty());
+            REQUIRE_FALSE(editor.context().host()->has_pending_project_open());
+        }
+        point_at(editor, screen, scope, middle_of_row(2));
+        CHECK(lit_rows() == std::vector<usize>{2});
+        press(editor, screen, scope, ImGuiKey_Enter);
+        CHECK(screen.recent_problem().empty());
+        REQUIRE(editor.context().host()->has_pending_project_open());
+        editor.pump();
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->file_name() == "three.cnjr");
+    }
+
+    TEST_CASE("start_screen - #469 the first key on a fresh screen lights the project opened last") {
+        const testing::temp_directory folders = {};
+        editor_test::headless_editor editor(without_project(three_projects(folders)));
+        start_screen screen = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, screen, scope);
+        draw_frame(editor, screen, scope);
+        // Before a key is pressed nothing shows where the keyboard is, and Enter opens nothing.
+        CHECK(lit_rows().empty());
+        press(editor, screen, scope, ImGuiKey_Enter);
+        CHECK(screen.recent_problem().empty());
+        CHECK_FALSE(editor.context().host()->has_pending_project_open());
+        CHECK(lit_rows().empty());
+        ImGuiKey first = ImGuiKey_DownArrow;
+        SUBCASE("an arrow") {
+            first = ImGuiKey_DownArrow;
+        }
+        SUBCASE("Tab") {
+            first = ImGuiKey_Tab;
+        }
+        press(editor, screen, scope, first);
+        CHECK(lit_rows() == std::vector<usize>{0});
+        CHECK(keyboard_on_row(0));
+        press(editor, screen, scope, ImGuiKey_DownArrow);
+        CHECK(lit_rows() == std::vector<usize>{1});
     }
 
     TEST_CASE("start_screen - #469 a recent project's menu opens it, shows its file, and takes it off the list") {
@@ -947,6 +1055,7 @@ TEST_SUITE("editor/ui/start_screen") {
         editor.trust_project(present.path());
         start_screen screen = {};
         imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Escape closes a popup only with it
         editor_test::ui_kit uiKit;
         draw_frame(editor, screen, scope);
         const auto open_menu = [&](usize index) {
@@ -963,6 +1072,8 @@ TEST_SUITE("editor/ui/start_screen") {
             CHECK(record().text_of(recorded(start_screen::MENU_OPEN_KEY)) == "Open");
             CHECK(record().text_of(recorded(start_screen::MENU_SHOW_KEY)) == "Show in Folder");
             CHECK(record().text_of(recorded(start_screen::MENU_REMOVE_KEY)) == "Remove from List");
+            // The pointer opened it, so no item is chosen yet, though the row it is on had the keyboard.
+            CHECK_FALSE(recorded(start_screen::MENU_OPEN_KEY).has(kit::item_state_flags::FOCUSED));
         };
         const auto enabled = [&](std::string_view key) {
             return !recorded(key).has(kit::item_state_flags::DISABLED);
