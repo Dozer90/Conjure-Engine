@@ -6,6 +6,9 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/project_rename.h"
+#include "editor/core/scene_autosave.h"
+
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
@@ -21,8 +24,10 @@
 
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 // Safe Mode (docs/design/04_editor.md D27): a project opened without running any of its code, however it is opened and
@@ -114,6 +119,65 @@ namespace {
         }
         return project->description().name;
     }
+
+    /// <summary>
+    /// Starts the editor as for a person, on the start screen, and without a window to draw. Only such a session
+    /// renames an old project file.
+    /// </summary>
+    void start_for_a_person(editor_application &application, const std::filesystem::path &userConfig) {
+        editor_options options = editor_test::scratch_editor_options(userConfig);
+        options.headless = false;
+        options.engineArguments.emplace_back("--headless");
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        REQUIRE(application.context().project() == nullptr);
+    }
+
+    /// <summary>
+    /// What the window finds in an old project file and asks the person about.
+    /// </summary>
+    [[nodiscard]] std::shared_ptr<const project_rename> find_rename(const std::filesystem::path &file) {
+        const auto found = project_rename::inspect(file);
+        CONJURE_REQUIRE_OK(found);
+        REQUIRE(found.value() != nullptr);
+        return found.value();
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>
+    /// Saves the test scene with an object that has two scripts, one of a class nobody has a source of. Returns
+    /// scripts_in() of its file.
+    /// </summary>
+    [[nodiscard]] std::string save_scene_with_scripts(editor_test::headless_editor &editor) {
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({
+            {"Speed", 2.5}, {"Count", 7}, {"Label", "first"}, {"Weights", core::json::array({1, 0.5, -3})},
+            {"Target", 0},
+          })},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Target"}, {"guid", target}})})},
+        }));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Gone"}, {"fields", core::json::object({{"Kept", true}})},
+        }));
+        (void) editor.ok("scene.save");
+        std::string scripts = scripts_in(editor_test::test_scene_file(editor));
+        CHECK(scripts.find("Game.Gone") != std::string::npos);
+        return scripts;
+    }
+
+    /// <summary>
+    /// Opens the editor's own project again as one that nobody has answered for.
+    /// </summary>
+    void reopen_in_safe_mode(editor_test::headless_editor &editor) {
+        CONJURE_REQUIRE_OK(editor.application().trust().revoke(editor.project_directory()));
+        (void) editor.ok("project.open", open_args(editor.project_directory(), true));
+        editor.pump(1);
+        REQUIRE(open_in_safe_mode(editor) == "editor_test");
+    }
+#endif
 }
 
 TEST_SUITE("editor/safe_mode") {
@@ -496,25 +560,8 @@ TEST_SUITE("editor/safe_mode") {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("safe_mode - script components keep their values in a scene saved in Safe Mode") {
         editor_test::headless_editor editor = {};
-        const std::string holder = editor.create_entity("Holder");
-        const std::string target = editor.create_entity("Target");
-        (void) editor.ok("script.attach", core::json::object({
-          {"entity", holder},
-          {"className", "Game.Follower"},
-          {"fields", core::json::object({
-            {"Speed", 2.5}, {"Count", 7}, {"Label", "first"}, {"Weights", core::json::array({1, 0.5, -3})},
-            {"Target", 0},
-          })},
-          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Target"}, {"guid", target}})})},
-        }));
-        // A class nobody has a source of.
-        (void) editor.ok("script.attach", core::json::object({
-          {"entity", holder}, {"className", "Game.Gone"}, {"fields", core::json::object({{"Kept", true}})},
-        }));
-        (void) editor.ok("scene.save");
+        const std::string before = save_scene_with_scripts(editor);
         const std::filesystem::path file = editor_test::test_scene_file(editor);
-        const std::string before = scripts_in(file);
-        CHECK(before.find("Game.Gone") != std::string::npos);
 
         (void) editor.ok("project.open", open_args(editor.project_directory(), true));
         editor.pump(1);
@@ -535,5 +582,112 @@ TEST_SUITE("editor/safe_mode") {
         (void) editor.ok("scene.save");
         CHECK(scripts_in(file) == before);
     }
+
+    TEST_CASE("safe_mode - a recovery copy opens in Safe Mode, stays in it, and saves the scripts it had") {
+        editor_test::headless_editor editor = {};
+        const std::string before = save_scene_with_scripts(editor);
+        const std::filesystem::path file = editor_test::test_scene_file(editor);
+        // What a crash leaves: a copy that nobody holds, of a scene with one more object.
+        scene_autosave::begin(editor.context());
+        (void) editor.create_entity("Unsaved");
+        CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(editor.context())).tick(editor.context(), true);
+        (void) scene_autosave::detach(editor.context());
+
+        reopen_in_safe_mode(editor);
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}}));
+        scene_autosave::begin(editor.context());
+        scene_autosave &autosave = CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(editor.context()));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(autosave.offer()).path == editor_test::TEST_SCENE);
+        CONJURE_REQUIRE_OK(autosave.open_copy(editor.context()));
+        CHECK(autosave.recovered());
+        CHECK(editor.context().scene_dirty());
+        CHECK(open_in_safe_mode(editor) == "editor_test");
+        CHECK(editor.fail("play.start") == protocol_error_code::SAFE_MODE);
+
+        (void) editor.ok("scene.save");
+        CHECK(editor_test::read_text_file(file).find("Unsaved") != std::string::npos);
+        CHECK(scripts_in(file) == before);
+        const std::filesystem::path copies = editor.project_directory() / ".conjure" / "autosave";
+        std::error_code missing = {};
+        for (const auto &left : std::filesystem::directory_iterator(copies, missing)) {
+            CHECK_MESSAGE(left.path().extension() != ".snapshot", "a copy stays after the save");
+        }
+        CHECK(open_in_safe_mode(editor) == "editor_test");
+    }
+
+    TEST_CASE("safe_mode - Duplicate copies a scene with its scripts and follows no note the project brought along") {
+        editor_test::headless_editor editor = {};
+        const std::string before = save_scene_with_scripts(editor);
+        const std::filesystem::path project = editor.project_directory();
+        plant_move(project);
+        const std::string note = editor_test::read_text_file(project / MOVE_NOTE);
+        reopen_in_safe_mode(editor);
+
+        const core::json::document made = editor.ok("asset.duplicate", core::json::object({
+          {"assets", core::json::array({editor_test::TEST_SCENE})}
+        }));
+        constexpr std::string_view COPY = "assets://scenes/test 2.scene.json";
+        REQUIRE(made.root()["copies"].size() == 1);
+        CHECK(made.root()["copies"][0]["to"].as_string() == COPY);
+        const std::filesystem::path copy = project / "assets" / "scenes" / "test 2.scene.json";
+        CHECK(std::filesystem::exists(project / "assets" / "scenes" / "test 2.scene.json.meta"));
+        CHECK(scripts_in(copy) == before);
+        // The copy is a scene like any other.
+        (void) editor.ok("scene.open", core::json::object({{"path", COPY}}));
+        (void) editor.create_entity("Only in the copy");
+        (void) editor.ok("scene.save");
+        CHECK(scripts_in(copy) == before);
+        CHECK(editor_test::read_text_file(copy).find("Only in the copy") != std::string::npos);
+
+        // A copy goes through the same notes as a move, and still nobody answered for the planted one.
+        CHECK_FALSE(planted_file_moved(project));
+        CHECK(editor_test::read_text_file(project / MOVE_NOTE) == note);
+        CHECK(open_in_safe_mode(editor) == "editor_test");
+    }
 #endif
+
+    TEST_CASE("safe_mode - Undo takes a duplicated file away in Safe Mode") {
+        editor_test::headless_editor_options options = {};
+        options.safeMode = true;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            editor_test::write_file_with_folders(project / "assets" / "Notes.txt", "kept");
+        };
+        editor_test::headless_editor editor(options);
+        REQUIRE(open_in_safe_mode(editor) == "editor_test");
+        const std::filesystem::path copy = editor.project_directory() / "assets" / "Notes 2.txt";
+        (void) editor.ok("asset.duplicate", core::json::object({
+          {"assets", core::json::array({"assets://Notes.txt"})}
+        }));
+        CHECK(editor_test::read_text_file(copy) == "kept");
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(copy));
+        CHECK(editor_test::read_text_file(editor.project_directory() / "assets" / "Notes.txt") == "kept");
+    }
+
+    TEST_CASE("safe_mode - an old project file is renamed for Safe Mode without anybody trusting the project") {
+        const testing::log_capture logs = {};
+        const testing::temp_directory userConfig = {};
+        const testing::temp_directory directory("safe_mode_rename");
+        const std::filesystem::path folder = directory.path() / "project";
+        editor_test::write_file_with_folders(folder / "project.json", R"({"name":"Older Game"})");
+        editor_application application = {};
+        start_for_a_person(application, userConfig.path());
+        const auto rename = find_rename(folder / "project.json");
+        // For any other opening somebody has to answer for the project first.
+        CONJURE_CHECK_ERROR(application.request_project_rename(rename), protocol_error_code::PROJECT_NOT_TRUSTED);
+        CHECK_FALSE(application.has_pending_project_open());
+
+        CONJURE_REQUIRE_OK(application.request_project_rename(rename, project_open_mode::SAFE_MODE));
+        CHECK(std::filesystem::is_regular_file(folder / "project.json"));
+        CONJURE_REQUIRE_OK(application.pump_frame());
+        CHECK(application.startup_problem().empty());
+        CHECK_FALSE(std::filesystem::exists(folder / "project.json"));
+        CHECK(std::filesystem::is_regular_file(folder / "Older Game.cnjr"));
+        const engine::project &project = CONJURE_REQUIRE_NOT_NULL(application.context().project());
+        CHECK(project.description().name == "Older Game");
+        CHECK(application.context().safe_mode());
+        CHECK_FALSE(application.context().can_run_scripts());
+        CHECK_FALSE(application.trust().is_trusted(folder));
+        application.shutdown();
+    }
 }
