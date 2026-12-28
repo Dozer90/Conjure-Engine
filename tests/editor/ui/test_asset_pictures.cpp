@@ -188,6 +188,8 @@ TEST_SUITE("editor/ui/asset_pictures") {
         project_icon icon = {};
         project_icon_look look = {};
         const auto wait_for = [&](std::string_view path) {
+            // Not the last call's picture: step_until takes no step when there is one already.
+            look = {};
             REQUIRE(editor_test::step_until([&] {
                 look = icon.show(project.context(), path, 128);
                 project.editor().end_frame();
