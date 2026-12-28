@@ -2,6 +2,7 @@
 
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/golden_image.h"
+#include "conjure/testing/rgbe.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_environment.h"
 #include "gltf_test_builder.h"
@@ -83,9 +84,6 @@ namespace {
     const math::vec3 SKY_HORIZON = math::vec3(0.9f, 0.85f, 0.8f);
     const math::vec3 SKY_GROUND = math::vec3(0.12f, 0.1f, 0.08f);
     const math::vec3 SKY_SUN = math::vec3(40.0f, 36.0f, 30.0f);
-
-    // Radiance .hdr run-length chunks hold at most 128 literal bytes.
-    constexpr usize HDR_MAX_LITERAL_RUN = 128;
 
     // The shadow and ambient-occlusion scenes compare with the looser limits of 08_testing.md 6.2.
     constexpr u8 LOOSE_CHANNEL_TOLERANCE = 8;
@@ -323,63 +321,19 @@ namespace {
     }
 
     /// <summary>
-    /// The shared-exponent RGBE bytes of a non-negative radiance (Radiance's float2rgbe).
-    /// </summary>
-    [[nodiscard]] std::array<u8, 4> rgbe(const math::vec3 &radiance) {
-        const f32 largest = std::max(radiance.x, std::max(radiance.y, radiance.z));
-        if (largest < 1.0e-32f) {
-            return {0, 0, 0, 0};
-        }
-        int exponent = 0;
-        static_cast<void>(std::frexp(largest, &exponent));
-        const f32 scale = 256.0f / std::ldexp(1.0f, exponent);
-        return {
-          static_cast<u8>(radiance.x * scale),
-          static_cast<u8>(radiance.y * scale),
-          static_cast<u8>(radiance.z * scale),
-          static_cast<u8>(exponent + 128)
-        };
-    }
-
-    void append_text(std::vector<std::byte> &out, std::string_view text) {
-        for (const char character : text) {
-            out.push_back(static_cast<std::byte>(character));
-        }
-    }
-
-    /// <summary>
     /// The sky as a Radiance .hdr with new-style run-length scanlines (2, 2, width) whose channels are written as
     /// literal chunks only, which every reader accepts at this width.
     /// </summary>
     [[nodiscard]] std::vector<std::byte> sky_hdr() {
-        std::vector<std::byte> bytes = {};
-        append_text(bytes, std::format("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {} +X {}\n", SKY_HEIGHT, SKY_WIDTH));
-        std::array<std::vector<u8>, 4> channels = {};
+        std::vector<u8> scanlines = {};
+        std::array<rgbe_pixel, SKY_WIDTH> row = {};
         for (u32 y = 0; y < SKY_HEIGHT; ++y) {
-            for (std::vector<u8> &channel : channels) {
-                channel.clear();
-            }
             for (u32 x = 0; x < SKY_WIDTH; ++x) {
-                const std::array<u8, 4> texel = rgbe(sky_radiance(x, y));
-                for (usize component = 0; component < channels.size(); ++component) {
-                    channels[component].push_back(texel[component]);
-                }
+                row[x] = to_rgbe(sky_radiance(x, y));
             }
-            bytes.push_back(std::byte{2});
-            bytes.push_back(std::byte{2});
-            bytes.push_back(static_cast<std::byte>(SKY_WIDTH >> 8));
-            bytes.push_back(static_cast<std::byte>(SKY_WIDTH & 0xFFu));
-            for (const std::vector<u8> &channel : channels) {
-                for (usize start = 0; start < channel.size(); start += HDR_MAX_LITERAL_RUN) {
-                    const usize count = std::min(HDR_MAX_LITERAL_RUN, channel.size() - start);
-                    bytes.push_back(static_cast<std::byte>(count));
-                    for (usize index = start; index < start + count; ++index) {
-                        bytes.push_back(static_cast<std::byte>(channel[index]));
-                    }
-                }
-            }
+            append_run_length_scanline(scanlines, row, rgbe_runs::LITERALS_ONLY);
         }
-        return bytes;
+        return radiance_file(radiance_header(SKY_WIDTH, SKY_HEIGHT), scanlines);
     }
 
     void write_file(const std::filesystem::path &path, std::span<const std::byte> bytes) {

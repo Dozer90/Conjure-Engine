@@ -1,13 +1,19 @@
 #include "conjure/testing/doctest.h"
 
+#include "editor_test_support.h"
+
 #include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
+#include "conjure/core/result.h"
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/protocol/protocol_message.h"
 
 #include <format>
 #include <string>
+#include <utility>
 #include <vector>
 
 // command_registry.h: registration rules, lookup, description and the schema hash.
@@ -45,6 +51,52 @@ TEST_SUITE("editor/command_registry") {
         CHECK(names[1] == "zeta.run");
         CHECK(registry.args_schema("alpha.run") != nullptr);
         CHECK(registry.args_schema("missing") == nullptr);
+    }
+
+    TEST_CASE("command_registry - add preserves the stored handler and metadata with both schemas") {
+        command_registry registry = {};
+        command_descriptor command = make("studio.check", command_flags::READ_ONLY, "studio");
+        command.title = "Check Count";
+        command.summary = "Reports whether the count is positive.";
+        command.argsSchema = R"({"type":"object","properties":{"count":{"type":"integer"}},"required":["count"]})";
+        command.resultSchema = R"({"type":"object","properties":{"positive":{"type":"boolean"}}})";
+        command.handler = [](command_invocation &call) -> core::result<command_outcome> {
+            command_outcome outcome = {};
+            outcome.result.set("positive", call.args["count"].as_i64() > 0);
+            return outcome;
+        };
+        CONJURE_REQUIRE_OK(registry.add(command));
+        // Insert before it so the stored entry moves once more before lookup.
+        CONJURE_REQUIRE_OK(registry.add(make("alpha.run")));
+
+        const command_descriptor &stored = CONJURE_REQUIRE_NOT_NULL(registry.find(command.name));
+        CHECK(stored.name == command.name);
+        CHECK(stored.title == command.title);
+        CHECK(stored.summary == command.summary);
+        CHECK(stored.owner == command.owner);
+        CHECK(stored.flags == command.flags);
+        CHECK(stored.argsSchema == command.argsSchema);
+        CHECK(stored.resultSchema == command.resultSchema);
+
+        const auto argsSchema = core::json::document::parse(command.argsSchema);
+        const auto resultSchema = core::json::document::parse(command.resultSchema);
+        CONJURE_REQUIRE_OK(argsSchema);
+        CONJURE_REQUIRE_OK(resultSchema);
+        const core::json::document description = registry.describe(stored);
+        CHECK(description.root()["args"] == argsSchema.value().root());
+        CHECK(description.root()["result"] == resultSchema.value().root());
+
+        REQUIRE(static_cast<bool>(stored.handler));
+        editor_test::headless_editor editor = {};
+        const core::json::document args = core::json::object({{"count", 7}});
+        const core::json::value root = args.root();
+        const auto &schema = CONJURE_REQUIRE_NOT_NULL(registry.args_schema(command.name));
+        CONJURE_CHECK_OK(schema.validate(root));
+        CONJURE_CHECK_ERROR(schema.validate(core::json::document::object().root()), protocol_error_code::INVALID_ARGS);
+        command_invocation invocation{editor.context(), root};
+        const core::result<command_outcome> response = stored.handler(invocation);
+        CONJURE_REQUIRE_OK(response);
+        CHECK(response.value().result == core::json::object({{"positive", true}}));
     }
 
     TEST_CASE("command_registry - a duplicate name is rejected") {

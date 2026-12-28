@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/approx.h"
+#include "conjure/testing/rgbe.h"
 #include "conjure/testing/test_environment.h"
 #include "renderer_test_support.h"
 
@@ -52,32 +53,8 @@ namespace ibl = conjure::renderer::detail;
 
 namespace {
 
-    using rgbe_pixel = std::array<u8, 4>;
-
     // The bias of a Radiance exponent byte plus the mantissa's 8 fraction bits: radiance = mantissa x 2^(e - 136).
     constexpr int RGBE_EXPONENT_BIAS = 128 + 8;
-
-    // Radiance's float2rgbe. tests/golden/golden_test_support.cpp has the same encoder as rgbe() and a literal-only
-    // run-length writer in sky_hdr(): a fix to one belongs in the other until they share a test-support header.
-
-    /// <summary>
-    /// The RGBE bytes of a radiance: the largest channel sets the shared exponent, black is all zero.
-    /// </summary>
-    [[nodiscard]] rgbe_pixel to_rgbe(const math::vec3 &pixel) {
-        const f32 largest = std::max(pixel.x, std::max(pixel.y, pixel.z));
-        if (largest < 1.0e-32f) {
-            return {0, 0, 0, 0};
-        }
-        int exponent = 0;
-        static_cast<void>(std::frexp(largest, &exponent));
-        const f32 scale = 256.0f / std::ldexp(1.0f, exponent);
-        return {
-          static_cast<u8>(pixel.x * scale),
-          static_cast<u8>(pixel.y * scale),
-          static_cast<u8>(pixel.z * scale),
-          static_cast<u8>(exponent + 128)
-        };
-    }
 
     /// <summary>
     /// The radiance an RGBE pixel stands for, exact in a float.
@@ -106,68 +83,6 @@ namespace {
         return rgb;
     }
 
-    [[nodiscard]] std::string radiance_header(u32 width, u32 height) {
-        return "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y " + std::to_string(height) + " +X " + std::to_string(width) +
-          "\n";
-    }
-
-    /// <summary>
-    /// A Radiance file: the header text, then the scanline bytes as given.
-    /// </summary>
-    [[nodiscard]] std::vector<std::byte> radiance_file(std::string_view header, std::span<const u8> scanlines) {
-        std::vector<std::byte> bytes = {};
-        for (const char character : header) {
-            bytes.push_back(static_cast<std::byte>(character));
-        }
-        for (const u8 value : scanlines) {
-            bytes.push_back(static_cast<std::byte>(value));
-        }
-        return bytes;
-    }
-
-    void append_flat_scanline(std::vector<u8> &out, std::span<const rgbe_pixel> pixels) {
-        for (const rgbe_pixel &pixel : pixels) {
-            out.insert(out.end(), pixel.begin(), pixel.end());
-        }
-    }
-
-    /// <summary>
-    /// One scanline in new-style run-length form: the marker 2, 2 and the width, then each channel as runs of 3 to
-    /// 127 equal bytes and literal chunks of up to 128 other bytes.
-    /// </summary>
-    void append_run_length_scanline(std::vector<u8> &out, std::span<const rgbe_pixel> pixels) {
-        const usize width = pixels.size();
-        out.insert(out.end(), {2, 2, static_cast<u8>(width >> 8u), static_cast<u8>(width & 0xFFu)});
-        for (usize channel = 0; channel < 4; ++channel) {
-            const auto value = [&](usize x) { return pixels[x][channel]; };
-            const auto run_at = [&](usize x) {
-                usize length = 1;
-                while (x + length < width && length < 127 && value(x + length) == value(x)) {
-                    ++length;
-                }
-                return length;
-            };
-            usize x = 0;
-            while (x < width) {
-                const usize run = run_at(x);
-                if (run >= 3) {
-                    out.push_back(static_cast<u8>(128 + run));
-                    out.push_back(value(x));
-                    x += run;
-                    continue;
-                }
-                const usize start = x;
-                while (x < width && x - start < 128 && run_at(x) < 3) {
-                    ++x;
-                }
-                out.push_back(static_cast<u8>(x - start));
-                for (usize index = start; index < x; ++index) {
-                    out.push_back(value(index));
-                }
-            }
-        }
-    }
-
     /// <summary>
     /// Pixels whose every row and column differ: mantissas 128 + x and 128 + y, so a row decoded from the wrong
     /// bytes, or not at all, shows.
@@ -186,20 +101,13 @@ namespace {
     /// A Radiance .hdr with flat (non run-length) RGBE scanlines; width below 8 keeps every reader on the
     /// flat path. Row 0 is the top (zenith).
     /// </summary>
-    [[nodiscard]] std::vector<std::byte> encode_hdr(u32 width, u32 height, std::span<const math::vec3> rgb) {
-        std::vector<u8> scanlines = {};
-        for (const math::vec3 &pixel : rgb) {
-            const rgbe_pixel encoded = to_rgbe(pixel);
-            scanlines.insert(scanlines.end(), encoded.begin(), encoded.end());
-        }
-        return radiance_file(radiance_header(width, height), scanlines);
-    }
-
     [[nodiscard]] std::vector<std::byte> two_row_hdr() {
-        std::vector<math::vec3> rgb = {};
-        rgb.insert(rgb.end(), 4, math::vec3(0.0f, 0.0f, 2.0f));   // top row: blue
-        rgb.insert(rgb.end(), 4, math::vec3(2.0f, 0.0f, 0.0f));   // bottom row: red
-        return encode_hdr(4, 2, rgb);
+        std::vector<rgbe_pixel> pixels = {};
+        pixels.insert(pixels.end(), 4, to_rgbe(math::vec3(0.0f, 0.0f, 2.0f)));   // top row: blue
+        pixels.insert(pixels.end(), 4, to_rgbe(math::vec3(2.0f, 0.0f, 0.0f)));   // bottom row: red
+        std::vector<u8> scanlines = {};
+        append_flat_scanline(scanlines, pixels);
+        return radiance_file(radiance_header(4, 2), scanlines);
     }
 
     /// <summary>
@@ -373,6 +281,25 @@ TEST_SUITE("renderer/environment_asset") {
                 }
             }
         }
+    }
+
+    TEST_CASE("equirect_image - decode_hdr reads the golden sky writer across a literal boundary") {
+        // Use exact powers of two as the oracle, independent of the writer and of from_rgbe.
+        constexpr u32 WIDTH = 129;
+        std::vector<rgbe_pixel> pixels(WIDTH, to_rgbe(math::vec3(2.0f, 1.0f, 0.5f)));
+        pixels.at(WIDTH - 1) = to_rgbe(math::vec3(0.0f, 0.25f, 4.0f));
+        std::vector<u8> scanlines = {};
+        append_run_length_scanline(scanlines, pixels, rgbe_runs::LITERALS_ONLY);
+        const auto decoded = equirect_image::decode_hdr(radiance_file(radiance_header(WIDTH, 1), scanlines));
+        CONJURE_REQUIRE_OK(decoded);
+        CHECK(decoded.value().width == WIDTH);
+        CHECK(decoded.value().height == 1);
+        std::vector<f32> expected = {};
+        for (u32 x = 0; x < WIDTH - 1; ++x) {
+            expected.insert(expected.end(), {2.0f, 1.0f, 0.5f});
+        }
+        expected.insert(expected.end(), {0.0f, 0.25f, 4.0f});
+        CHECK(decoded.value().rgb == expected);
     }
 
     TEST_CASE("equirect_image - decode_hdr reads flat RGBE scanlines and sample looks up by direction") {
