@@ -2628,7 +2628,7 @@
         "public struct CameraData"
       ],
       "doc": {
-        "summary": "A camera's projection. The vertical field of view (radians) applies to a perspective camera, OrthographicHeight\n(metres visible vertically) to an orthographic one; the planes are metres along the forward axis."
+        "summary": "A camera's projection. The vertical field of view (radians) applies to a perspective camera, OrthographicHeight\n(metres visible vertically) to an orthographic one. NearPlane is in metres straight ahead. FarPlane is a distance\nfrom the camera in perspective, in metres, and an object that reaches across it is drawn whole. An orthographic\ncamera measures FarPlane straight ahead, and cuts there."
       },
       "members": [
         {

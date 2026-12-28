@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>A camera's projection. The vertical field of view (radians) applies to a perspective camera, <code><a href="CameraData.html#field-orthographicheight">OrthographicHeight</a></code> (metres visible vertically) to an orthographic one; the planes are metres along the forward axis.</p>
+<p>A camera's projection. The vertical field of view (radians) applies to a perspective camera, <code><a href="CameraData.html#field-orthographicheight">OrthographicHeight</a></code> (metres visible vertically) to an orthographic one. <code><a href="CameraData.html#field-nearplane">NearPlane</a></code> is in metres straight ahead. <code><a href="CameraData.html#field-farplane">FarPlane</a></code> is a distance from the camera in perspective, in metres, and an object that reaches across it is drawn whole. An orthographic camera measures <code><a href="CameraData.html#field-farplane">FarPlane</a></code> straight ahead, and cuts there.</p>
 
 ## Syntax
 

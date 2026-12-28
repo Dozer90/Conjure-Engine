@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/renderer/camera.h` |
 | C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
-<p>Cameras and projection helpers. Every projection is reverse-Z: the near plane maps to depth 1 and the far plane to depth 0, for perspective and orthographic cameras alike, so a single GreaterOrEqual depth test serves every pass.</p>
+<p>Cameras and projection helpers. Every projection is reverse-Z: depth is 1 at the near plane and falls towards 0 with distance, for perspective and orthographic cameras alike, so a single GreaterOrEqual depth test serves every pass. An orthographic view reaches 0 at its flat far plane. The renderer draws a perspective view without a far plane, because its far limit is a distance from the <code><a href="camera/camera.html">camera</a></code>.</p>
 
 ## Structs
 
@@ -40,7 +40,7 @@ enum class projection_type : u8 {
     <span class="k">const</span> <a href="camera/camera.html">camera</a> &amp;camera,
     <a href="../core/types.html#symbol-f32">f32</a> aspectRatio) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Reverse-Z projection: near maps to depth 1, far to depth 0, for both projection types. A non-positive aspect ratio, near plane or field of view, or a far plane at or before the near plane, asserts and yields the identity.</p>
+<p>Reverse-Z projection: near maps to depth 1, far to depth 0, for both projection types. The renderer draws a perspective view with depth = near / view depth instead, without this matrix&#x27;s far plane, so use this one for frustums and for where a point is on screen, not to turn that picture&#x27;s depth into a distance. A non-positive aspect ratio, near plane or field of view, or a far plane at or before the near plane, asserts and yields the identity.</p>
 
 #### `frustum_from_clip` {#function-frustum-from-clip}
 

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/editor_camera.h` |
 | C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
-<p>The editor viewport camera: lives in core so <code>view.pick</code>, <code>view.set_camera</code> and <code>view.focus</code> work headless. An orbit camera (position, target, up) with perspective or orthographic projection; the reverse-Z convention of the renderer is used for the projection matrix so gizmos and picking agree with what the renderer draws.</p>
+<p>The editor viewport camera: lives in core so <code>view.pick</code>, <code>view.set_camera</code> and <code>view.focus</code> work headless. An orbit camera (position, target, up) with perspective or orthographic projection; the reverse-Z convention of the renderer is used for the projection matrix so gizmos and picking agree with what the renderer draws. As in the renderer, Far is a distance from the camera in perspective, and an object that reaches across it is drawn whole; an orthographic view measures it straight ahead and cuts there.</p>
 
 ## Structs
 
