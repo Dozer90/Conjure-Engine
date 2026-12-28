@@ -706,6 +706,31 @@ TEST_SUITE("editor/asset_move") {
         CHECK(project.description().ui.registry == "assets://ui/project.uiregistry.json");
     }
 
+    TEST_CASE("asset.move - an icon that is another tool's names no asset, even one with that name") {
+        constexpr std::string_view FILE = "project.cnjr";
+        constexpr std::string_view LOGO = "assets://logo.png";
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("icon":"logo.png")";
+        options.beforeStart = [](const std::filesystem::path &project) {
+            (void) editor_test::write_tiny_png(project / "assets/logo.png");
+        };
+        headless_editor editor(options);
+        const auto file = editor.project_directory() / FILE;
+        const auto before = read_text_file(file);
+        REQUIRE(before.find(R"("icon":"logo.png")") != std::string::npos);
+        // Nothing uses the picture, so a deletion asks about nobody.
+        const auto asked = editor.ok("asset.delete", core::json::object({
+          {"asset", LOGO}, {"dryRun", true}, {"resolutions", core::json::document::array()}
+        }));
+        REQUIRE(asked.root()["referenceRows"].is_array());
+        CHECK(asked.root()["referenceRows"].size() == 0);
+        const auto moved = editor.ok("asset.move", core::json::object({{"moves", core::json::array({
+          core::json::object({{"from", LOGO}, {"to", "assets://art.png"}}),
+        })}}));
+        CHECK(moved.root()["documents"].as_u64(1) == 0);
+        CHECK(read_text_file(file) == before);
+    }
+
     TEST_CASE("asset.move - a renamed font takes its glyph list along, and Undo brings both back") {
         constexpr std::string_view LIST =
           R"({"format":"conjure.font_glyphs","version":1,"characters":[97],"sizesPx":[16],"outlinesPx":[]})";

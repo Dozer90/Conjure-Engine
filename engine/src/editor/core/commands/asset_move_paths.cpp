@@ -239,7 +239,10 @@ namespace conjure::editor::moving {
             };
             if (name.empty()) {
                 CONJURE_TRY(update("/startup_scene"));
-                CONJURE_TRY(update("/icon"));
+                // One that is no asset path is another tool's (project::read_icon): what it names lies elsewhere.
+                if (engine::project::read_icon(root["icon"]).has_value()) {
+                    CONJURE_TRY(update("/icon"));
+                }
                 CONJURE_TRY(update("/ui/registry"));
                 CONJURE_TRY(update("/ui/default_font"));
                 for (usize i = 0; i < root["assets"]["always_include"].size(); ++i) {

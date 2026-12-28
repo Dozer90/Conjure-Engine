@@ -4206,14 +4206,14 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(uiKit.kit().take_link() == "assets/box/sub/image.png");
     }
 
-    TEST_CASE("asset_browser_panel - the project file that uses a scene is not called missing") {
+    TEST_CASE("asset_browser_panel - the project that uses a scene is Project Settings and not called missing") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         (void) editor.ok("project.set_settings", core::json::object({
           {"settings", core::json::object({{"startup_scene", TEST_SCENE}})}
         }));
         (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
-        const auto file = editor.context().project()->file_name();
+        constexpr std::string_view USER = "Project Settings";
         asset_browser_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
@@ -4227,7 +4227,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         std::optional<math::vec2> at = {};
         for (const auto &item : record().items()) {
             const auto text = record().text_of(item);
-            const auto place = text.find(file);
+            const auto place = text.find(USER);
             if (record().key_of(item) == "text" && place != std::string_view::npos) {
                 const auto before = uiKit.kit().metrics().measure(kit::type_role::BODY, text.substr(0, place));
                 at = math::vec2(item.bounds.min.x + before.x + 30.0f, item.bounds.centre().y);
@@ -4236,11 +4236,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(at.has_value());
         scope.set_mouse(*at, false);
         frames(scope, panel, editor, 60);
-        const auto labels = items_of(kit::widget_kind::LABEL);
-        CHECK(std::ranges::any_of(labels, [&](const auto &item) {
-            return record().text_of(item) == file;
-        }));
         CHECK_FALSE(label_holds("Missing: "));
+        // Its file is no name a person sees in the editor.
+        CHECK_FALSE(label_holds(editor.context().project()->file_name()));
     }
 
     TEST_CASE("asset_browser_panel - keeping every used file leaves Delete disabled") {
@@ -4500,7 +4498,23 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
             frames(scope, panel, editor, 2);
             CHECK(label_holds("startup scene"));
-            CHECK(label_holds("project.cnjr"));
+            CHECK(label_holds("Project Settings"));
+            CHECK_FALSE(label_holds("project.cnjr"));
+        }
+        SUBCASE("the picture of the project's icon") {
+            (void) editor_test::write_tiny_png(folder / "logo.png");
+            (void) editor.ok("asset.import", core::json::object({{"source", "box/logo.png"}}));
+            (void) editor.ok("project.set_settings", core::json::object({
+              {"settings", core::json::object({{"icon", "assets://box/logo.png"}})}
+            }));
+            frames(scope, panel, editor, 3);
+            const auto row = listed_row("box");
+            REQUIRE(row.has_value());
+            click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+            frames(scope, panel, editor, 2);
+            CHECK(label_holds("logo.png"));
+            CHECK(label_holds("Project Settings"));
+            CHECK_FALSE(label_holds("project.cnjr"));
         }
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
         frames(scope, panel, editor, 2);

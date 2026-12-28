@@ -334,10 +334,17 @@ namespace conjure::editor::ui {
     namespace {
 
         /// <summary>
-        /// Whether what uses an asset is named by its file. A scene that was never saved has only its name.
+        /// Adds what uses an asset under the name a person knows it by: a file by its own, and the project's file by
+        /// the window that shows what is in it. A scene that was never saved has only its name.
         /// </summary>
-        [[nodiscard]] bool is_file(editor_context &context, std::string_view user) {
-            return user.starts_with(ASSET_PATH_SCHEME) || user == context.project()->file_name();
+        void append_user(string_builder &line, editor_context &context, std::string_view user) {
+            if (user.starts_with(ASSET_PATH_SCHEME)) {
+                line.append_file_ref(user);
+            } else if (user == context.project()->file_name()) {
+                line.append_name("Project Settings", icons::of_asset(user));
+            } else {
+                line.append_name(user, icons::SCENE);
+            }
         }
 
         /// <summary>
@@ -736,12 +743,7 @@ namespace conjure::editor::ui {
                     const usize named = std::min<usize>(users.size(), 2);
                     for (usize i = 0; i < named; ++i) {
                         used.append_note(i == 0 ? "" : users.size() > named ? ", " : " and ");
-                        const auto user = users[i].as_string();
-                        if (is_file(context, user)) {
-                            used.append_file_ref(user);
-                        } else {
-                            used.append_name(user, icons::SCENE);
-                        }
+                        append_user(used, context, users[i].as_string());
                     }
                     if (users.size() > named) {
                         used.append_note(std::format(", and {} more", users.size() - named));
@@ -795,11 +797,12 @@ namespace conjure::editor::ui {
                 }
                 std::vector<std::string> files = {};
                 for (const auto user : users) {
-                    if (is_file(context, user)) {
+                    if (user.starts_with(ASSET_PATH_SCHEME)) {
                         files.emplace_back(user);
                     } else {
                         string_builder line = {};
-                        list->add_text_line(std::move(line.append_name(user, icons::SCENE)));
+                        append_user(line, context, user);
+                        list->add_text_line(std::move(line));
                     }
                 }
                 list->add_asset_lines(files, files.size());
