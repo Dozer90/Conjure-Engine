@@ -758,7 +758,10 @@ maxAllocations, threshold)`) implements 3.6. Command line:
 - Forbidden in tests: `sleep_for`, real clock reads (a standard clock's `now()`, `core::stopwatch`,
   `core::default_clock()`; amended 2026-12-22, #346), `std::thread`, randomness not derived from
   `environment().seed`, file I/O outside `temp_directory`, third-party headers (test through the
-  public API), absolute paths, reading environment variables (only `test_main` does). The sanctioned exceptions to the
+  public API), absolute paths, reading environment variables (only `test_main` does). A case of code that looks at a
+  variable the system or a compiler sets, such as `PATH` or `INCLUDE`, may change it for its own process: it reads the
+  old value only to put it back, does both through one object, and changes it before it starts an editor or any other
+  thread (amended 2026-12-29). The sanctioned exceptions to the
   wall-clock rule are the steady-clock cases of `test_clock.cpp`, which test that clock itself (amended 2026-12-11, code
   sweep F230), and a case that tests a function taking a steady-clock deadline (`job_system::wait_until`), which may
   read that clock to build the deadline, also through `testing::far_deadline()` in `tests/core/jobs/jobs_test_support.h`

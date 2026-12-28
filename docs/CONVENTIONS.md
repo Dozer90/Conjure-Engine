@@ -167,7 +167,8 @@ is its summary.
   `core::default_clock()`: inject a clock instead; amended 2026-12-22, #346), `std::thread` (use `core::jobs`),
   randomness not derived from `environment().seed`, file I/O outside `temp_directory`, third-party headers
   (test through the public API), absolute paths, reading environment variables (only `test_main`
-  does). `* doctest::skip()` requires a comment with the tracking issue; `[scripting]` cases carry
+  does; a case of code that looks at `PATH` or `INCLUDE` may change it for its own process and put it back,
+  08_testing.md, amended 2026-12-29). `* doctest::skip()` requires a comment with the tracking issue; `[scripting]` cases carry
   `* doctest::timeout(60)`. Two kinds of case are sanctioned exceptions to the wall-clock rule. The steady-clock cases
   of `tests/core/time/test_clock.cpp` test `core::steady_clock` and `default_clock()` themselves (monotonic readings,
   `sleep_until` never returning early, the `[timing]` overshoot case), so they read and sleep on the real clock
