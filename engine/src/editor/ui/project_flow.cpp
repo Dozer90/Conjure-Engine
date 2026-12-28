@@ -21,6 +21,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <format>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -30,8 +31,8 @@
 namespace conjure::editor::ui::project_flow {
 
     namespace {
-        // How long a new list of recent projects holds one frame back for its files. A drive that is there answers
-        // within it, so the rows don't change under the pointer.
+        // How long a frame waits for the disk: a new list of recent projects for its files, a new project's form for a
+        // folder to offer. A drive that is there answers within it, so nothing changes under the pointer.
         constexpr std::chrono::milliseconds PATIENCE(500);
 
         [[nodiscard]] recent_file find_file(const std::filesystem::path &root) {
@@ -43,6 +44,43 @@ namespace conjure::editor::ui::project_flow {
               .missing = selected.get_error().is(engine::engine_error::PROJECT_NOT_FOUND),
               .ambiguous = selected.get_error().is(engine::engine_error::PROJECT_INVALID)
             };
+        }
+
+        /// <summary>
+        /// Whether 'folder' is there. A job looks, and one on a drive that doesn't answer in time counts as gone.
+        /// </summary>
+        [[nodiscard]] bool folder_answers(const editor_context &context, const std::filesystem::path &folder) {
+            if (!folder.is_absolute()) {
+                return false;
+            }
+            struct reply {
+                std::mutex mutex = {};
+                std::condition_variable answered = {};
+                std::optional<bool> there = std::nullopt;
+            };
+            // Shared with the job, which may still wait for the drive when nobody waits for it anymore.
+            const auto shared = std::make_shared<reply>();
+            const auto look = [shared, folder]() {
+                std::error_code ignored = {};
+                const bool there = std::filesystem::is_directory(core::native_path(folder), ignored);
+                {
+                    const std::scoped_lock lock(shared->mutex);
+                    shared->there = there;
+                }
+                shared->answered.notify_one();
+            };
+            core::jobs::job_system *jobs = context.engine_context().jobs;
+            if (jobs == nullptr) {
+                look();
+            } else {
+                // LOW, as the recent projects' files are looked up.
+                (void) jobs->schedule(look, core::jobs::job_priority::LOW);
+            }
+            std::unique_lock lock(shared->mutex);
+            (void) shared->answered.wait_for(lock, PATIENCE, [&shared]() {
+                return shared->there.has_value();
+            });
+            return shared->there.value_or(false);
         }
 
         /// <summary>
@@ -342,27 +380,23 @@ namespace conjure::editor::ui::project_flow {
     }
 
     std::filesystem::path default_location(const editor_context &context) {
-        const auto usable = [](const std::filesystem::path &folder) {
-            std::error_code ignored = {};
-            return folder.is_absolute() && std::filesystem::is_directory(core::native_path(folder), ignored);
-        };
         const editor_user_settings &settings = context.user_settings();
-        if (usable(settings.newProjectLocation)) {
-            return settings.newProjectLocation;
+        const std::filesystem::path &last = settings.newProjectLocation;
+        if (folder_answers(context, last)) {
+            return last;
         }
         if (context.project() != nullptr) {
-            const std::filesystem::path beside = context.project()->root_directory().parent_path();
-            if (usable(beside)) {
-                return beside;
-            }
+            // A project is open from there, so nobody has to ask the disk. The jobs may be busy with its imports.
+            return context.project()->root_directory().parent_path();
         }
         if (!settings.recentProjects.empty()) {
+            // The last new project is often the one opened last too. A drive that is away is asked about it once.
             const std::filesystem::path beside = settings.recentProjects.front().root.parent_path();
-            if (usable(beside)) {
+            if (beside != last && folder_answers(context, beside)) {
                 return beside;
             }
         }
         const core::result<std::filesystem::path> own = platform::user_documents_directory();
-        return own.has_value() && usable(own.value()) ? own.value() : std::filesystem::path();
+        return own.has_value() && folder_answers(context, own.value()) ? own.value() : std::filesystem::path();
     }
 }

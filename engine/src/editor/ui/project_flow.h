@@ -143,7 +143,8 @@ namespace conjure::editor::ui::project_flow {
     /// <summary>
     /// The folder a new project is offered in, the first of these that is there: the one the last new project went
     /// into, the open project's parent, the parent of the project opened last, and the folder a person keeps their own
-    /// files in (platform::user_documents_directory). Empty when none is.
+    /// files in (platform::user_documents_directory). Empty when none is. A job looks, and the call waits a moment for
+    /// each answer: a folder on a drive that takes longer counts as gone, so that the editor never freezes over it.
     /// </summary>
     [[nodiscard]] std::filesystem::path default_location(const editor_context &context);
 }

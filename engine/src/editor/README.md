@@ -827,8 +827,11 @@ Recent Projects lights one row at a time, the one the pointer or the keyboard mo
 (`recent_project::lastOpened`, worded by `display::time_ago`). New Project and File > New Project both draw
 `new_project_form`. It starts where `project_flow::default_location` says: the folder the last new project went into
 (`newProjectLocation` of the user settings), else beside the open or the most recent project, else
-`platform::user_documents_directory()`. Every project's icon goes through `draw_project_icon` (`ui/project_icon.cpp`),
-the one place to change when a project can have its own.
+`platform::user_documents_directory()`. A drive that is away never holds the editor up: jobs look for those folders and
+for the files of the recent projects (`project_flow::recent_files`, shared with File > Recent projects), a frame waits a
+moment for them and goes on without the answer, and a row shows its project's folder until its file is known. Every
+project's icon goes through `draw_project_icon` (`ui/project_icon.cpp`), the one place to change when a project can have
+its own.
 
 Only the Scene panel supplies a `selection_outline` with its picture. Each outermost selected entity and
 its active descendants share a group. The panel resolves their membership again on every update and reuses

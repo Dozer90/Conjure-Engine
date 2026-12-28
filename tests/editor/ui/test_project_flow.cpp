@@ -6,6 +6,7 @@
 
 #include "editor/ui/project_flow.h"
 
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/editor_context.h"
@@ -13,6 +14,7 @@
 #include "conjure/platform/user_directories.h"
 
 #include <filesystem>
+#include <semaphore>
 #include <string_view>
 #include <system_error>
 
@@ -72,6 +74,40 @@ TEST_SUITE("editor/ui/project_flow") {
         const std::filesystem::path beside = editor.project_directory().parent_path();
         CHECK(std::filesystem::equivalent(project_flow::default_location(editor.context()), beside));
         settings.newProjectLocation = last.path();
+        CHECK(project_flow::default_location(editor.context()) == last.path());
+    }
+
+    TEST_CASE("default_location - #469 a drive that does not answer holds nobody up, its folder is not offered") {
+        const testing::temp_directory last = {};
+        editor_test::headless_editor_options options = editor_test::one_worker_options();
+        SUBCASE("without a project nothing is left to offer") {
+            options.withProject = false;
+        }
+        SUBCASE("with one its parent is offered") {
+            options.withProject = true;
+        }
+        editor_test::headless_editor editor(options);
+        core::jobs::job_system &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs);
+        REQUIRE(jobs.worker_count() == 1);
+        jobs.wait_idle();
+        editor.context().user_settings().newProjectLocation = last.path();
+        // The only worker is busy, which stands for a drive that takes its time.
+        std::binary_semaphore entered{0};
+        std::binary_semaphore release{0};
+        (void) jobs.schedule([&] {
+            entered.release();
+            release.acquire();
+        });
+        entered.acquire();
+        const std::filesystem::path offered = project_flow::default_location(editor.context());
+        release.release();
+        jobs.wait_idle();
+        if (options.withProject) {
+            CHECK(std::filesystem::equivalent(offered, editor.project_directory().parent_path()));
+        } else {
+            CHECK(offered.empty());
+        }
+        // The drive answers again.
         CHECK(project_flow::default_location(editor.context()) == last.path());
     }
 
