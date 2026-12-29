@@ -57,6 +57,8 @@
 #include "conjure/ui/ui_runtime.h"
 #include "engine/export_commands.h"
 #include "engine/export_startup.h"
+#include "engine/game_icon.h"
+#include "conjure/platform/null_backend.h"
 #include "engine/script_asset_source.h"
 #include "text/freetype/freetype_component.h"
 
@@ -4336,6 +4338,181 @@ TEST_SUITE("engine/export") {
             }
         }
         check_no_machine_paths(binaries, machine_roots(directory));
+    }
+#endif
+
+#if CONJURE_PLATFORM_WINDOWS || CONJURE_PLATFORM_LINUX
+    TEST_CASE("export_pipeline - missing game picture still ships a window icon and the intact unknown player") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_icon");
+        project game = engine_test::write_project(directory.path() / "project", "Light");
+        game.description().icon = "assets://lost.png";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("dist/" + runtime_name(), "unknown"));
+        const auto output = directory.path() / "out";
+        const auto ran = export_from_distribution(game, output, directory.path() / "dist", true);
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(count_warnings(*ran, "assets://lost.png") == 1);
+        CHECK(file_text(output / game_program("Light")) == "unknown");
+        if constexpr (CONJURE_PLATFORM_WINDOWS != 0) {
+            CHECK(count_warnings(*ran, "Light.exe': couldn't check") == 1);
+        }
+        CHECK(file_text(output / "project.json").find("lost.png") == std::string::npos);
+        const auto &copied = ran->copiedFiles;
+        CHECK(std::find(copied.begin(), copied.end(), "cooked/icons/256.png") != copied.end());
+        const auto icons = game_icon::load(output);
+        CONJURE_REQUIRE_OK(icons);
+        REQUIRE(icons->size() == 9);
+        CHECK(icons->back().pixel(128, 225).a == 255);
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/icons/16.png", "damaged"));
+        CHECK_FALSE(game_icon::load(output).has_value());
+        platform::null_backend window(platform::window_desc{});
+        game_icon::apply(window, output);
+        REQUIRE(window.icons().size() == 9);
+        CHECK(window.icons().back().pixel(128, 225).a == 255);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("export_pipeline - a new export replaces the whole window icon from the chosen file") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_custom");
+        project game = engine_test::write_project(directory.path() / "project", "Player");
+        game.description().icon = "assets://logo.png";
+        write_distribution(directory);
+        const auto output = directory.path() / "out";
+        core::image square(256, 256);
+        for (const u8 red : {u8{40}, u8{150}}) {
+            const core::rgba8 colour = {red, 0, 255, 255};
+            square.fill(colour);
+            CONJURE_REQUIRE_OK(square.save_png(game.assets_directory() / "logo.png"));
+            const auto ran = export_from_distribution(game, output, directory.path() / "dist", true);
+            CONJURE_REQUIRE_OK(ran);
+            platform::null_backend window(platform::window_desc{});
+            game_icon::apply(window, output);
+            const auto icons = window.icons();
+            REQUIRE(icons.size() == 9);
+            for (const auto &image : icons) {
+                CHECK(image.pixel(0, 0) == colour);
+            }
+        }
+    }
+#endif
+#endif
+
+#if CONJURE_PLATFORM_LINUX
+    TEST_CASE("export_pipeline - Linux launcher and install directions use a matching portable alias") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_launcher");
+        project game = engine_test::write_project(directory.path() / "project", "Player");
+        game.description().name = "Star\\Light\nExec=other";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        const auto output = directory.path() / "out";
+        const auto ran = export_from_distribution(game, output, directory.path() / "dist", true);
+        CONJURE_REQUIRE_OK(ran);
+        const auto id = game_icon::launcher_id(game.game_name());
+        CHECK(id.starts_with("conjure-game-"));
+        const auto folder = output / "cooked/icons";
+        const auto launcher = file_text(folder / (id + ".desktop"));
+        CHECK(launcher.starts_with("[Desktop Entry]\nType=Application\n"));
+        CHECK(launcher.find("Name=Star\\\\Light\\nExec=other\n") != std::string::npos);
+        CHECK(launcher.find("\nExec=other") == std::string::npos);
+        CHECK(launcher.find("\nExec=" + id + "\n") != std::string::npos);
+        CHECK(launcher.find("\nIcon=" + id + "\n") != std::string::npos);
+        CHECK(launcher.find("\nStartupWMClass=" + id + "\n") != std::string::npos);
+        CHECK(launcher.find(directory.path().string()) == std::string::npos);
+        const auto install = file_text(folder / "INSTALL.txt");
+        CHECK(install.find(id) != std::string::npos);
+        CHECK(install.find("hicolor") != std::string::npos);
+        CHECK(install.find(directory.path().string()) == std::string::npos);
+    }
+#endif
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("export_pipeline - a certificate directory keeps the complete player and names the signed program") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_signed");
+        const project game = engine_test::write_project(directory.path() / "project", "Signed");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        auto player = file_text(CONJURE_EXPORT_TOOL_STUB_PATH);
+        // PE certificate table stand-in. Presence alone vetoes an edit, irrespective of whether the signature
+        // could be validated on this machine. Use the two PE layouts' actual data-directory offsets.
+        const auto word = [&player](usize at) {
+            return static_cast<usize>(static_cast<u8>(player.at(at))) |
+              (static_cast<usize>(static_cast<u8>(player.at(at + 1))) << 8);
+        };
+        const usize optional = word(60) + (word(62) << 16) + 24;
+        const usize certificate = optional + (word(optional) == 0x20b ? 112u : 96u) + 4 * 8;
+        REQUIRE(certificate + 8 <= player.size());
+        for (usize i = 0; i < 4; ++i) {
+            player[certificate + i] = static_cast<char>((player.size() >> (8 * i)) & 255);
+        }
+        player[certificate + 4] = 8;
+        player.append(8, '\0');
+        CONJURE_REQUIRE_OK(directory.write_text("dist/" + runtime_name(), player));
+        const auto output = directory.path() / "out";
+        const auto ran = export_from_distribution(game, output, directory.path() / "dist", true);
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(count_warnings(*ran, "Signed.exe': the program is signed") == 1);
+        CHECK(file_text(output / "Signed.exe") == player);
+        CHECK(file_text(directory.path() / "dist" / runtime_name()) == player);
+        CONJURE_REQUIRE_OK(game_icon::load(output));
+    }
+
+    TEST_CASE("export_pipeline - the resource edit precedes the receipt and startup and survives safe replacement") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_resources");
+        const project game = engine_test::write_project(directory.path() / "project", "Flight");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        const auto original = file_text(CONJURE_EXPORT_TOOL_STUB_PATH);
+        REQUIRE_FALSE(original.empty());
+        CONJURE_REQUIRE_OK(directory.write_text("dist/" + runtime_name(), original));
+        const auto output = directory.path() / "out";
+        application app(project_desc(game, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = output;
+        settings.distributionDirectory = directory.path() / "dist";
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = true;
+        settings.copyShaders = false;
+        auto review = std::make_shared<export_review>();
+        settings.review = review;
+        settings.checkStartup = true;
+        auto begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        auto &run = *begun.value();
+        while (!run.finished() && !review->failure) {
+            run.advance(export_wait::POLL);
+        }
+        // The tool stub launches and exits zero without producing the player's report. Reaching this particular
+        // refusal proves startup saw the edited binary with the matching identity.
+        REQUIRE(review->failure.has_value());
+        REQUIRE(review->failure->cause == "The game quit without confirming 60 startup frames.");
+        const auto stage = output / ".conjure_export/new";
+        const auto edited = file_text(stage / "Flight.exe");
+        REQUIRE_FALSE(edited.empty());
+        REQUIRE(edited != original);
+        const auto identity = core::runtime_loading::file_identity(stage / "Flight.exe");
+        CONJURE_REQUIRE_OK(identity);
+        CHECK(file_text(stage / "cooked/program.json").find(*identity) != std::string::npos);
+        review->keep = true;
+        while (!run.finished()) {
+            run.advance(export_wait::POLL);
+        }
+        CONJURE_REQUIRE_OK(run.take_result());
+        app.shutdown();
+        CHECK(file_text(output / "Flight.exe") == edited);
+        CHECK(file_text(directory.path() / "dist" / runtime_name()) == original);
+        CONJURE_REQUIRE_OK(export_from_distribution(game, output, directory.path() / "dist", true));
+        CONJURE_REQUIRE_OK(directory.write_text("out/Flight.exe", "replacement"));
+        CHECK_FALSE(export_from_distribution(game, output, directory.path() / "dist", true).has_value());
+        CHECK(file_text(output / "Flight.exe") == "replacement");
     }
 #endif
 

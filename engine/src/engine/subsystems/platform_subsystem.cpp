@@ -1,8 +1,11 @@
 #include "engine/subsystems/platform_subsystem.h"
 
+#include "engine/game_icon.h"
+
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/log_category.h"
+#include "conjure/engine/project.h"
 
 #include "conjure/core/log.h"
 #include "conjure/platform/backend.h"
@@ -33,7 +36,7 @@ std::string_view platform_subsystem::name() const noexcept {
 }
 
 core::result<void> platform_subsystem::startup(engine_context &context) {
-    const platform::window_desc desc = make_window_desc(*context.config);
+    const platform::window_desc desc = make_window_desc(*context.config, context.project);
     core::result<std::unique_ptr<platform::window>> created = platform::create_window(desc);
     if (!created.has_value()) {
         return core::make_error(
@@ -42,6 +45,9 @@ core::result<void> platform_subsystem::startup(engine_context &context) {
         );
     }
     mServices->window = std::move(created).value();
+    if (!desc.applicationId.empty()) {
+        game_icon::apply(*mServices->window, context.project->root_directory());
+    }
     mServices->input = std::make_unique<platform::input>();
     context.window = mServices->window.get();
     context.input = mServices->input.get();
@@ -63,10 +69,15 @@ void platform_subsystem::shutdown(engine_context &context) {
     mServices->window.reset();
 }
 
-platform::window_desc platform_subsystem::make_window_desc(const engine_config &config) {
+platform::window_desc platform_subsystem::make_window_desc(const engine_config &config, const project *game) {
     platform::window_desc desc = {};
     desc.backend = config.headless ? platform::backend_kind::NULL_BACKEND : platform::default_backend_kind();
     desc.title = config.window.title;
+    if constexpr (CONJURE_PLATFORM_WINDOWS != 0 || CONJURE_PLATFORM_LINUX != 0) {
+        if (game != nullptr && game->description().cooked && !config.editor && !config.headless) {
+            desc.applicationId = game_icon::launcher_id(game->game_name());
+        }
+    }
     desc.width = config.window.width;
     desc.height = config.window.height;
     desc.fullscreen = config.window.fullscreen;

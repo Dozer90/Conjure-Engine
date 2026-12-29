@@ -15,6 +15,8 @@
 
 namespace conjure::engine {
 
+    class project;
+
     class platform_subsystem final : public engine_subsystem {
         private:
             engine_services *mServices = nullptr;
@@ -31,6 +33,9 @@ namespace conjure::engine {
             /// <summary>
             /// The window_desc the engine derives from its configuration (headless picks the null backend).
             /// </summary>
-            [[nodiscard]] static platform::window_desc make_window_desc(const engine_config &config);
+            [[nodiscard]] static platform::window_desc make_window_desc(
+              const engine_config &config,
+              const project *game = nullptr
+            );
     };
 }

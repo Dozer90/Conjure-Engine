@@ -1163,7 +1163,12 @@ namespace conjure::editor::ui {
         const f32 large = px(ICON_LARGE);
         const project_icon_look look =
           mIcon->show(context, path, static_cast<u32>(std::ceil(large * kit::framebuffer_scale().x)));
-        const kit::rect area = section.place(math::vec2(0.0f, px(ICON_HEIGHT)));
+        constexpr std::string_view CAPTION = "Used for the start screen and exported game";
+        const f32 width = section.header().width() - 2.0f * tokens.px(kit::metric::PAD_CONTROL);
+        const f32 room = std::max(1.0f, width - large - px(ICON_COLUMN_GAP));
+        const bool wrap = kit::cuts_text(kit.metrics().measure(kit::type_role::BODY, CAPTION).x, room);
+        const f32 extra = wrap ? px(ICON_LINE) : 0.0f;
+        const kit::rect area = section.place(math::vec2(0.0f, px(ICON_HEIGHT) + extra));
         const auto picture = [&](std::string_view key, f32 side, const math::vec2 &corner) {
             const kit::rect box = kit::rect::at(corner, math::vec2(side));
             const kit::widget_scope block(key, box, ICON_PICTURE);
@@ -1191,11 +1196,8 @@ namespace conjure::editor::ui {
             x += side + gap;
         }
         y += gap;
-        const f32 room = std::max(1.0f, area.max.x - left);
-        const kit::rect line = kit::rect::at(math::vec2(left, y), math::vec2(room, px(ICON_LINE)));
-        // An export leaves the picture out (export_run::state::write_project), so it isn't promised for the game.
-        constexpr std::string_view CAPTION = "Used for the start screen";
-        kit::label({CAPTION, kit::type_role::BODY, kit::colour_token::MUTED}, line);
+        const kit::rect line = kit::rect::at(math::vec2(left, y), math::vec2(room, px(ICON_LINE) + extra));
+        support::cut_paragraph("icon_caption", CAPTION, line, wrap ? 2u : 1u, kit::colour_token::MUTED);
         y = line.max.y + gap;
 
         const kit::button_props choose = {.label = "Choose Picture..."};

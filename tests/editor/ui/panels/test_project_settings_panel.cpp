@@ -2393,9 +2393,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             CHECK(picture.bounds.height() == doctest::Approx(side));
             CHECK(mark_in(key).height() > side * 0.6f);
         }
-        // An exported game doesn't have the picture as its icon, so the row doesn't say so.
         CHECK(label_holds("Used for the start screen"));
-        CHECK_FALSE(label_holds("exported game"));
+        CHECK(label_holds("Used for the start screen and exported game"));
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("choose_picture"))) == "Choose Picture...");
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("use_conjure_icon"))) == "Use Conjure Icon");
         CHECK(disabled("use_conjure_icon"));

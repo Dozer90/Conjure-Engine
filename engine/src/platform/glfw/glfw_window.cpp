@@ -201,6 +201,11 @@ core::result<void> glfw_window::initialise(const window_desc &desc) {
     const bool startBorderless = desc.fullscreen && mBorderlessFullscreen;
 
     glfwDefaultWindowHints();
+    if (!desc.applicationId.empty()) {
+        glfwWindowHintString(GLFW_X11_CLASS_NAME, desc.applicationId.c_str());
+        glfwWindowHintString(GLFW_X11_INSTANCE_NAME, desc.applicationId.c_str());
+        glfwWindowHintString(GLFW_WAYLAND_APP_ID, desc.applicationId.c_str());
+    }
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);   // NVRHI owns the graphics API; never a GL context
     glfwWindowHint(GLFW_RESIZABLE, glfw_bool(has_flag(desc.flags, window_flags::RESIZABLE)));
     glfwWindowHint(GLFW_DECORATED, glfw_bool(has_flag(desc.flags, window_flags::DECORATED)));

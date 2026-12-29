@@ -5,6 +5,7 @@
 #include "engine/export_folder.h"
 #include "engine/export_script_assets.h"
 #include "engine/export_startup.h"
+#include "engine/game_icon.h"
 #include "engine/runtime_components.h"
 
 #include "conjure/engine/application.h"
@@ -4476,7 +4477,23 @@ core::status export_run::state::copy_runtime(const export_copy_progress &tell) {
             const auto leaf = program_name(loaded);
             CONJURE_TRY(copy_into(step, source / runtimeName, output / leaf, copied, output, tell));
             report.runtimeFile = display_utf8(leaf);
-            // The staged program is complete here. Finish any edits to its icon before recording its identity.
+            // The icon is optional. Leave room for the remaining copies and for a private resource update.
+            if constexpr (CONJURE_PLATFORM_WINDOWS != 0 || CONJURE_PLATFORM_LINUX != 0) {
+                const auto proceed = [this, &tell] { return (!tell || tell(0, 0)) && work && work->owns_stage(); };
+                const auto available = free_space_at(output);
+                const u64 reserve = certain_copy_bytes(settings, {}, false, nullptr) + 2 * 1024 * 1024;
+                if (available && *available < reserve) {
+                    report.warnings.push_back(std::format(
+                      "Skipped the game icon for '{}': too little free space.", report.runtimeFile
+                    ));
+                } else {
+                    game_icon::stage(loaded, output, report, proceed);
+                }
+                if (!proceed()) {
+                    return core::make_error(core::error_code::CANCELLED, "stopped while copying the game icon");
+                }
+            }
+            // Record the exact program that will ship, including its resources.
             const auto recorded = record_program(output, report.runtimeFile);
             if (!recorded.has_value()) {
                 return export_error(step, recorded.get_error());

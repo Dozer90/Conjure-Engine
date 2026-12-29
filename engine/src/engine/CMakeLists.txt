@@ -67,6 +67,7 @@ set(CONJURE_ENGINE_SOURCES
     export_folder.h
     export_font_use.cpp
     export_font_use.h
+    export_icon.cpp
     export_pipeline.cpp
     export_script_assets.cpp
     export_script_assets.h
@@ -79,6 +80,8 @@ set(CONJURE_ENGINE_SOURCES
     frame_pacer.cpp
     frame_pacer.h
     frame_stats.cpp
+    game_icon.cpp
+    game_icon.h
     game_layer.cpp
     layer.cpp
     layer_stack.cpp
@@ -127,6 +130,11 @@ set(CONJURE_ENGINE_PRIVATE_DEPS
     conjure::text
     conjure::ui
 )
+
+if(WIN32)
+    list(APPEND CONJURE_ENGINE_SOURCES game_icon_windows.cpp)
+    set_source_files_properties(game_icon_windows.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()
 
 if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
     list(APPEND CONJURE_ENGINE_SOURCES

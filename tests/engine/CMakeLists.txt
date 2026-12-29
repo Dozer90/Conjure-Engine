@@ -36,6 +36,7 @@ set(CONJURE_ENGINE_TEST_SOURCES
     test_exit_code.cpp
     test_export.cpp
     test_export_folder.cpp
+    test_game_icon.cpp
     test_fixed_step_clock.cpp
     test_frame_memory.cpp
     test_frame_pacer.cpp
@@ -60,6 +61,11 @@ set(CONJURE_ENGINE_TEST_SOURCES
     test_ui_event_router.cpp
     test_ui_subsystem.cpp
 )
+
+if(WIN32)
+    list(APPEND CONJURE_ENGINE_TEST_SOURCES test_game_icon_windows.cpp)
+    set_source_files_properties(test_game_icon_windows.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()
 
 set(CONJURE_ENGINE_TEST_DEPS
     conjure::assets

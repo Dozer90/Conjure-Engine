@@ -13,11 +13,10 @@
     #include "conjure/core/error.h"
     #include "conjure/core/jobs/job_system.h"
     #include "conjure/core/jobs/main_thread.h"
-    #include "conjure/core/native_path.h"
     #include "conjure/core/result.h"
     #include "conjure/core/vfs/file_system.h"
     #include "conjure/core/vfs/memory_file_system.h"
-    #include "conjure/core/vfs/mount_table.h"
+    #include "engine/game_icon.h"
     #include "conjure/engine/project.h"
     #include "conjure/renderer/imgui_renderer.h"
     #include "conjure/renderer/renderer.h"
@@ -47,39 +46,6 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// Whether 'path' names something below 'folder', by their spelling.
-        /// </summary>
-        [[nodiscard]] bool icon_lies_in(const std::filesystem::path &path, const std::filesystem::path &folder) {
-            const std::filesystem::path relative = path.lexically_relative(folder);
-            return !relative.empty() && *relative.begin() != std::filesystem::path("..");
-        }
-
-        /// <summary>
-        /// The file of the picture a project names as its icon. NOT_FOUND for a project with Conjure's icon and for a
-        /// picture outside the project's own folder, links followed: the list shows projects that nobody answered for,
-        /// and what such a file names is not looked for elsewhere on the machine or the network.
-        /// </summary>
-        [[nodiscard]] core::result<std::filesystem::path> find_icon(const engine::project &project) {
-            const std::string &named = project.description().icon;
-            if (named.empty()) {
-                return core::make_error(core::error_code::NOT_FOUND, "no icon of its own");
-            }
-            CONJURE_TRY_ASSIGN(const auto parts, core::vfs::mount_table::split(named));
-            const std::filesystem::path &root = project.root_directory();
-            const std::filesystem::path file = project.assets_directory() / support::path_from_utf8(parts.second);
-            if (parts.first != "assets" || !icon_lies_in(file, root.lexically_normal())) {
-                return core::make_error(core::error_code::NOT_FOUND, "'{}' is not in the project", named);
-            }
-            std::error_code error = {};
-            const std::filesystem::path realRoot = core::canonical_path(root, error);
-            const std::filesystem::path real = error ? std::filesystem::path() : core::canonical_path(file, error);
-            if (error || !icon_lies_in(real, realRoot)) {
-                return core::make_error(core::error_code::NOT_FOUND, "'{}' is not in the project", named);
-            }
-            return real;
-        }
-
-        /// <summary>
         /// A project's icon for 'side' pixels, cut from the picture's own file as read_preview cuts it from the cooked
         /// one for the Assets panel and Project Settings. A job's work: a large picture takes a while.
         /// </summary>
@@ -92,11 +58,7 @@ namespace conjure::editor::ui {
               const engine::project project,
               engine::project::load(projectFile, engine::project_parse_warnings::QUIET)
             );
-            CONJURE_TRY_ASSIGN(const std::filesystem::path file, find_icon(project));
-            CONJURE_TRY_ASSIGN(
-              const renderer::texture_asset whole,
-              renderer::texture_asset::load_from_file(file, SRGB)
-            );
+            CONJURE_TRY_ASSIGN(const auto whole, engine::game_icon::read_picture(project, true));
             // Only the level the preview is cut from goes through the cooked form.
             const std::span<const renderer::texture_mip> levels = whole.mips();
             usize index = 0;

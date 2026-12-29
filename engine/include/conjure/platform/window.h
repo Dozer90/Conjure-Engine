@@ -107,6 +107,7 @@ namespace conjure::platform {
         display_server_hint displayServer = display_server_hint::ANY;
         std::string_view gamepadMappings = {};              // extra SDL_GameControllerDB lines
         math::vec2 nullContentScale = math::vec2(1.0f);     // null backend only: reported content scale
+        std::string applicationId = {};                    // Linux desktop entry ID without .desktop, or OS default
     };
 
     class CONJURE_API window {
