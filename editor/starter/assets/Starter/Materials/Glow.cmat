@@ -1,0 +1,17 @@
+{
+  "name": "Glow",
+  "baseColourFactor": [
+    1,
+    0.46,
+    0.06,
+    1
+  ],
+  "roughnessFactor": 0.45,
+  "metallicFactor": 0,
+  "emissiveFactor": [
+    1,
+    0.46,
+    0.06
+  ],
+  "emissiveStrength": 4
+}

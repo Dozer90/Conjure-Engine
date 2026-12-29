@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editor/core/starter_content.h"
 #include "editor/ui/project_flow.h"
 
 #include "conjure/editor/kit/layout.h"
@@ -7,8 +8,10 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The form a new project is described in (#469): its name, the folder it goes into and the template it starts from.
 // The start screen's New Project tab and File > New Project show this one form, so both ask the same and start with the
@@ -20,6 +23,21 @@ namespace conjure::editor {
 }
 
 namespace conjure::editor::ui {
+
+    // The editable part of a pack excludes the unavailable and the required rows. Both still count in the total.
+    struct starter_pack {
+        std::span<const starter::item> items = {};
+        usize checked = 0;
+        bool canAdd = false;
+        bool canRemove = false;
+
+        starter_pack(
+          std::span<const starter::item> group,
+          const starter::choices &picked,
+          const starter::sources &needs
+        );
+        void toggle(starter::choices &picked, const starter::sources &needs) const;
+    };
 
     class new_project_form final {
         public:
@@ -39,6 +57,11 @@ namespace conjure::editor::ui {
         private:
             std::string mName = std::string(FIRST_NAME);
             std::string mLocation = "";
+            starter::catalogue mCatalogue = {};
+            starter::choices mPicked = {};
+            starter::choices mOpen = {};
+            std::string mProblem = {};
+            bool mResetScroll = true;
             project_flow::project_template mTemplate = project_flow::project_template::SIMPLE;
 
         public:
@@ -51,8 +74,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Draws the form 'width' pixels wide with its top-left corner at 'position'; the layout goes on below it.
             /// 'takeFocus' starts the name's edit in this frame. The name is read as it is typed, and the folder it
-            /// adds to the location is shown after it in faint. True in the frame Enter ended the edit of the location,
-            /// the last field. Needs a current kit context, inside an ImGui window.
+            /// adds to the location appears in the full project path below. True in the frame Enter ended the
+            /// location edit. Needs a current kit context, inside an ImGui window.
             /// </summary>
             bool draw(const math::vec2 &position, f32 width, bool takeFocus);
 
@@ -77,7 +100,15 @@ namespace conjure::editor::ui {
                 return mTemplate;
             }
 
+            /// <summary>
+            /// A copy for the pending Create request. The command resolves dependencies afresh.
+            /// </summary>
+            [[nodiscard]] std::vector<std::string> starter_items() const {
+                return {mPicked.begin(), mPicked.end()};
+            }
+
         private:
+            void draw_packs(const kit::rect &area);
             void draw_template(project_flow::project_template option, const kit::rect &area);
     };
 }

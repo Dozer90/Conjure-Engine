@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "name": "First Person",
+  "assets_root": "assets",
+  "startup_scene": "scenes/main.scene.json"
+}

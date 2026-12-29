@@ -1,0 +1,11 @@
+{
+  "name": "Clay",
+  "baseColourFactor": [
+    0.68,
+    0.19,
+    0.09,
+    1
+  ],
+  "roughnessFactor": 0.8,
+  "metallicFactor": 0
+}

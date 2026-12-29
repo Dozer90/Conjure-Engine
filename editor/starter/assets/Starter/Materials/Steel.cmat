@@ -1,0 +1,11 @@
+{
+  "name": "Steel",
+  "baseColourFactor": [
+    0.67,
+    0.72,
+    0.78,
+    1
+  ],
+  "roughnessFactor": 0.3,
+  "metallicFactor": 1
+}

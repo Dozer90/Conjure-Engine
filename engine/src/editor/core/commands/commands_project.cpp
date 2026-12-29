@@ -6,6 +6,7 @@
 #include "editor/core/export_note.h"
 #include "editor/core/project_lists.h"
 #include "editor/core/script_move.h"
+#include "editor/core/starter_content.h"
 
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/project_trust.h"
@@ -48,6 +49,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -388,7 +390,7 @@ namespace conjure::editor::support {
             return outcome;
         }
 
-        [[nodiscard]] core::result<void> undo_new_scene(
+        [[nodiscard]] core::result<void> undo_new_source(
           const std::filesystem::path &root,
           const std::filesystem::path &relative,
           const core::vfs::native_file_identity &id,
@@ -398,11 +400,51 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const auto current, core::vfs::identify_native_file(path));
             CONJURE_TRY_ASSIGN(const auto content, read_file_if_there(path));
             if (!current.same_file_and_time(id) || content != text) {
-                return io_error("The new scene changed outside Conjure and was kept.");
+                return io_error("The new file changed outside Conjure and was kept.");
             }
             return core::vfs::remove_native_entry_below(root, relative, core::vfs::native_cleanup::ENTRY);
         }
+    }
 
+    core::result<void> publish_created_project(
+      const std::filesystem::path &root,
+      const starter::sources &files,
+      const std::filesystem::path &project,
+      std::string_view description
+    ) {
+        // Only this prefix of the ordered set belongs to us. A later failure unwinds it in reverse, checking
+        // each identity and its bytes in case somebody already began editing their new project.
+        std::vector<core::vfs::native_file_identity> owned = {};
+        auto next = files.begin();
+        std::string failure = {};
+        while (next != files.end()) {
+            const auto written = publish_new(root, path_from(next->first), next->second);
+            if (!written.has_value()) {
+                failure = std::format("cannot write {}: {}", next->first, written.get_error().message());
+                break;
+            }
+            owned.push_back(written.value());
+            ++next;
+        }
+        if (failure.empty()) {
+            const auto saved = publish_new(root, project, description);
+            if (saved.has_value()) {
+                return core::status::success();
+            }
+            failure = std::format("cannot write {}: {}", shown_path(project), saved.get_error().message());
+        }
+        while (!owned.empty()) {
+            --next;
+            const auto removed = undo_new_source(root, path_from(next->first), owned.back(), next->second);
+            if (!removed.has_value()) {
+                failure += std::format(". Cannot remove {}: {}", next->first, removed.get_error().message());
+            }
+            owned.pop_back();
+        }
+        return io_error(std::move(failure));
+    }
+
+    namespace {
         /// <summary>
         /// project.create's template, or what a script from before it had a name says in 'scene'. An invalid value
         /// when neither is given.
@@ -455,11 +497,49 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const auto choice, chosen_template(invocation.args));
             const bool simple = choice.as_string() == "simple";
             const auto assetsRoot = root / "assets";
-            std::string sceneText = {};
-            if (choice.is_valid()) {
-                if (!simple && choice.as_string() != "empty") {
-                    return invalid_args("args.template: expected simple or empty");
+            const auto selected = invocation.args["starter"];
+            starter::choices picked = {};
+            if (selected.is_valid()) {
+                if (!selected.is_array()) {
+                    return invalid_args("args.starter: expected an array of starter item IDs");
                 }
+                for (const auto id : selected) {
+                    if (!id.is_string() || id.as_string().empty()) {
+                        return invalid_args("args.starter: each ID must be a nonempty string");
+                    }
+                    picked.emplace(id.as_string());
+                }
+            }
+            const bool game = choice.as_string() == "game-2d" || choice.as_string() == "first-person";
+            if (choice.is_valid() && !simple && !game && choice.as_string() != "empty") {
+                return invalid_args("args.template: expected simple, empty, game-2d, or first-person");
+            }
+            const bool copy = game || !picked.empty();
+            starter::sources files = {};
+            core::json::document description = core::json::object({{"schema_version", 1}, {"assets_root", "assets"}});
+            if (copy) {
+                if (!invocation.context.play().is_editing()) {
+                    return core::make_error(protocol_error_code::WRONG_PLAY_STATE, "Stop Play before copying assets.");
+                }
+                const auto installed = invocation.context.engine().engine_directory() / "starter";
+                CONJURE_TRY_ASSIGN(const auto available, starter::read(installed));
+                const auto id = game ? choice.as_string() : std::string_view();
+                CONJURE_TRY_ASSIGN(files, starter::prepare(invocation.context, available, id, picked));
+                if (game) {
+                    const auto projectFile = files.extract(available.find(id)->name + ".cnjr");
+                    if (projectFile.empty()) {
+                        return io_error("Cannot find the starter project.");
+                    }
+                    CONJURE_TRY_ASSIGN(description, core::json::document::parse(projectFile.mapped()));
+                    if (description.root()["assets_root"].as_string() != "assets" ||
+                        description.root()["startup_scene"].as_string() != MAIN_SCENE) {
+                        return io_error("The starter project needs assets/scenes/main.scene.json.");
+                    }
+                }
+                CONJURE_TRY(starter::check_target(root, files));
+            }
+            description.set("name", name);
+            if (choice.is_valid() && !game) {
                 if (simple && !NEEDS_SHAPES.empty()) {
                     return invalid_args(std::format("Simple scene unavailable. {}", NEEDS_SHAPES));
                 }
@@ -479,7 +559,8 @@ namespace conjure::editor::support {
                       "cannot prepare assets/{}: {}", MAIN_SCENE, built.get_error().message()
                     ));
                 }
-                sceneText = std::move(built.value());
+                files.emplace(std::format("assets/{}", MAIN_SCENE), std::move(built.value()));
+                description.set("startup_scene", MAIN_SCENE);
             }
             // Fresh only when this call made the folder, under the account that runs the editor. An empty folder
             // that was already there is not: its owner, or anyone it lets write, can add a module.json later.
@@ -494,6 +575,10 @@ namespace conjure::editor::support {
             }
             new_project_folders folders(folder, freshFolder);
             CONJURE_TRY(folders.lock());
+            if (copy) {
+                CONJURE_TRY(check_creation_folder(root));
+                CONJURE_TRY(starter::check_target(root, files));
+            }
             const std::filesystem::path assets = "assets";
             for (const auto &directory : {assets, assets / "scenes", assets / "prefabs",
                                          engine::default_scripts_folder(assets)}) {
@@ -506,44 +591,23 @@ namespace conjure::editor::support {
                     ));
                 }
             }
-            // Built as a document so any name (quotes, backslashes, control characters) serialises correctly.
-            core::json::document description = core::json::object({
-              {"schema_version", 1},
-              {"name", name},
-              {"assets_root", "assets"},
-            });
-            if (choice.is_valid()) {
-                description.set("startup_scene", MAIN_SCENE);
+            if (copy) {
+                std::set<std::filesystem::path> made = {};
+                for (const auto &file : files) {
+                    std::filesystem::path parent = {};
+                    for (const auto &part : path_from(file.first).parent_path()) {
+                        parent /= part;
+                        if (made.insert(parent).second) {
+                            CONJURE_TRY(folders.make(parent));
+                        }
+                    }
+                }
             }
             core::result<engine::project> project = engine::project::parse(description.to_string(), root);
             if (!project.has_value()) {
                 return wrap(project.get_error());
             }
-            // publish_new refuses a file that appeared at the destination meanwhile.
-            const auto relative = assets / MAIN_SCENE;
-            std::optional<core::vfs::native_file_identity> scene = {};
-            if (choice.is_valid()) {
-                const auto written = publish_new(root, relative, sceneText);
-                if (!written.has_value()) {
-                    return io_error(std::format(
-                      "cannot write assets/{}: {}", MAIN_SCENE, written.get_error().message()
-                    ));
-                }
-                scene = written.value();
-            }
-            const auto saved = publish_new(root, fileName, project.value().to_json().to_string(true));
-            if (!saved.has_value()) {
-                if (scene.has_value()) {
-                    const auto removed = undo_new_scene(root, relative, *scene, sceneText);
-                    if (!removed.has_value()) {
-                        return io_error(std::format(
-                          "cannot write {}: {}. Cannot remove assets/{}: {}",
-                          leaf, saved.get_error().message(), MAIN_SCENE, removed.get_error().message()
-                        ));
-                    }
-                }
-                return io_error(std::format("cannot write {}: {}", leaf, saved.get_error().message()));
-            }
+            CONJURE_TRY(publish_created_project(root, files, fileName, project.value().to_json().to_string(true)));
             folders.keep();
             // A project the editor wrote into a folder it made holds nothing but what the editor put there, so it
             // is trusted without a question (decision D27). One created in a folder that was already there, empty
@@ -2345,13 +2409,15 @@ namespace conjure::editor::support {
             "project.create",
             "Create Project",
             "Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. "
-            "Writes without opening. Set template to simple (a scene with ground, sun, sky, and camera) or empty (a "
-            "scene with no objects) to write assets/scenes/main.scene.json as startup. Omit template for no scene. "
+            "Writes without opening. Set template to simple, empty, game-2d, or first-person for a main scene. "
+            "Omit template for no scene. Pass starter item IDs such as materials.stone or sounds.jump in the "
+            "starter array to copy those items and their dependencies. "
             "scene is the older name of template. A project created in a folder that did not exist is trusted "
             "(result.trust); one created in an existing folder, even an empty one, is not, see project.trust.",
             R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},)"
-            R"("template":{"type":"string","enum":["simple","empty"]},)"
-            R"("scene":{"type":"string","enum":["simple","empty"]}},)"
+            R"("template":{"type":"string","enum":["simple","empty","game-2d","first-person"]},)"
+            R"("starter":{"type":"array","items":{"type":"string"}},)"
+            R"("scene":{"type":"string","enum":["simple","empty","game-2d","first-person"]}},)"
             R"("required":["path","name"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::NO_UNDO | command_flags::NOT_IN_BATCH,

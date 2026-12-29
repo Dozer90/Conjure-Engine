@@ -28,8 +28,15 @@ namespace conjure::editor::ui::project_flow {
     /// </summary>
     enum class project_template : u8 {
         SIMPLE = 0,     // ground, a sun, a sky and a camera (needs the renderer and physics)
-        EMPTY           // no objects
+        EMPTY,          // no objects
+        GAME_2D,
+        FIRST_PERSON
     };
+
+    /// <summary>
+    /// The name project.create uses for this template in the current build.
+    /// </summary>
+    [[nodiscard]] std::string_view template_id(project_template start) noexcept;
 
     /// <summary>
     /// The project file a typed path names: a .cnjr file, or the one in a folder. INVALID_ARGUMENT for an empty or
@@ -76,7 +83,8 @@ namespace conjure::editor::ui::project_flow {
       editor_context &context,
       const std::filesystem::path &folder,
       std::string_view name,
-      project_template start
+      project_template start,
+      std::span<const std::string> starterItems = {}
     );
 
     /// <summary>

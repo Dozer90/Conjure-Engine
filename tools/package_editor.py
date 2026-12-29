@@ -447,6 +447,31 @@ def expected_layout(windows: bool) -> list[str]:
     return layout
 
 
+def starter_problems(top: pathlib.Path) -> list[str]:
+    """Compare the editor's complete starter tree with the release checkout, including its two template projects."""
+    source = ROOT / "editor" / "starter"
+    catalogue = json.loads((source / "catalogue.json").read_bytes())
+    files = {"README.md", "catalogue.json"}
+    for pack in catalogue["packs"]:
+        for item in pack["items"]:
+            files.update(item["files"])
+    for game in catalogue["templates"]:
+        files.update(f"templates/{game['id']}/{path}" for path in game["files"])
+    problems = []
+    folder = top / "starter"
+    for path in sorted(files):
+        if not (folder / path).is_file():
+            problems.append(f"missing starter/{path}")
+        elif (folder / path).read_bytes() != (source / path).read_bytes():
+            problems.append(f"changed starter/{path}")
+    for path in sorted(folder.rglob("*")):
+        if path.is_file() and path.relative_to(folder).as_posix() not in files:
+            problems.append(f"unexpected {path.relative_to(top).as_posix()}")
+    if (top / "player" / "starter").exists():
+        problems.append("starter content in player/")
+    return problems
+
+
 def pe_subsystem(path: pathlib.Path) -> int | None:
     """The Subsystem field of the Windows executable <path> (PE_SUBSYSTEM_GUI, PE_SUBSYSTEM_CONSOLE, ...): the u16 at
     offset 68 of the optional header, which follows the PE signature and the 20-byte file header, in PE32 and PE32+
@@ -790,7 +815,7 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
                 raise PackagingError(f"{len(owners)} headers of {archive.name} name an owner:\n" + "\n".join(owners))
             print(f"smoke test: no header of {archive.name} names an owner", flush=True)
         top = unpack(archive, work / "unpacked")
-        problems = layout_problems(top, WINDOWS)
+        problems = layout_problems(top, WINDOWS) + starter_problems(top)
         if problems:
             raise PackagingError(f"{archive.name}: " + "; ".join(problems))
         print(f"smoke test: {archive.name} holds the editor, its folders and player/", flush=True)
@@ -991,6 +1016,10 @@ def main() -> int:
             installer = packages / f"{base_name}-setup.exe"
             if not installer.is_file():
                 raise PackagingError(f"cpack wrote no {installer.name}: is NSIS 3.03 or newer installed?")
+            staged, _ = installer_sources(dev_dir, installer)
+            problems = starter_problems(staged)
+            if problems:
+                raise PackagingError(f"{installer.name}: " + "; ".join(problems))
             symbols = write_symbols(dev_dir, packages, base_name, env, args.local_symbols)
             if args.local_symbols:
                 local_symbols = symbols

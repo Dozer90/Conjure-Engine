@@ -208,6 +208,13 @@ endif()
 if(TARGET conjure_thirdparty_engine_content_files)
     install(DIRECTORY "${conjurePackageBinDirectory}/engine/" DESTINATION engine COMPONENT editor)
 endif()
+# Both archives and the Windows installer take the same sources as the editor. No editor data under player/.
+# Take them straight from the checkout so an old file in an incremental build cannot slip into a download.
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/editor/starter/" DESTINATION starter COMPONENT editor
+    PATTERN ".conjure" EXCLUDE
+    PATTERN "bin" EXCLUDE
+    PATTERN "obj" EXCLUDE
+)
 # managed/ comes from the folder the SDK's build target names (CONJURE_MANAGED_OUTPUT_DIR), never from a path written
 # here. A tree whose binaries ship stops its configure when there is none (cmake/ConjurePackagingChecks.cmake).
 set(conjurePackageHasManagedExport OFF)

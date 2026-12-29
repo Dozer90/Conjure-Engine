@@ -1,0 +1,11 @@
+{
+  "name": "Chalk",
+  "baseColourFactor": [
+    0.9,
+    0.87,
+    0.8,
+    1
+  ],
+  "roughnessFactor": 0.95,
+  "metallicFactor": 0
+}

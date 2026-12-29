@@ -263,22 +263,36 @@ namespace conjure::editor::ui::project_flow {
         return opened.get_error();
     }
 
+    std::string_view template_id(project_template start) noexcept {
+        switch (start) {
+            case project_template::GAME_2D: return "game-2d";
+            case project_template::FIRST_PERSON: return "first-person";
+            case project_template::SIMPLE: return editor::support::NEEDS_SHAPES.empty() ? "simple" : "empty";
+            case project_template::EMPTY: return "empty";
+        }
+        return "empty";
+    }
+
     core::result<void> create_project(
       editor_context &context,
       const std::filesystem::path &folder,
       std::string_view name,
-      project_template start
+      project_template start,
+      std::span<const std::string> starterItems
     ) {
-        const bool simple = start == project_template::SIMPLE && editor::support::NEEDS_SHAPES.empty();
-        const core::result<core::json::document> created = support::run_command(
-          context,
-          "project.create",
-          core::json::object({
-            {"path", support::utf8_from_path(folder / "")},
-            {"name", core::str::trim(name)},
-            {"template", simple ? "simple" : "empty"},
-          })
-        );
+        auto args = core::json::object({
+          {"path", support::utf8_from_path(folder / "")},
+          {"name", core::str::trim(name)},
+          {"template", template_id(start)},
+        });
+        if (!starterItems.empty()) {
+            auto selected = core::json::document::array();
+            for (const auto &id : starterItems) {
+                selected.push_back(std::string_view(id));
+            }
+            args.set("starter", selected);
+        }
+        const auto created = support::run_command(context, "project.create", args);
         if (!created.has_value()) {
             return created.get_error();
         }

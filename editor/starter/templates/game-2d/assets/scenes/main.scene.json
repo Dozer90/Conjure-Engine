@@ -1,0 +1,196 @@
+{
+  "format": "conjure.scene",
+  "version": 1,
+  "name": "Main",
+  "settings": {
+    "gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "layers": [
+      "Default"
+    ]
+  },
+  "roots": [
+    "324dd242-3df4-5343-a481-5392f0f72d4f",
+    "a5645d3e-8cb4-58a0-a5c1-8863bac89d53",
+    "592f6118-12bc-55f2-afd9-dad813585604",
+    "bbbb8168-b5c4-5c45-95d3-cbbdafc83628",
+    "574bd72d-2105-5f70-952a-6143eb18c032"
+  ],
+  "archive": {
+    "entities": [
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "324dd242-3df4-5343-a481-5392f0f72d4f"
+          },
+          "conjure.scene.name": {
+            "value": "Camera"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              0,
+              10
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "conjure.renderer.camera": {
+            "isMain": true,
+            "postProcess": false,
+            "cameraData": {
+              "projection": "ORTHOGRAPHIC",
+              "orthographicHeight": 9
+            }
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "a5645d3e-8cb4-58a0-a5c1-8863bac89d53"
+          },
+          "conjure.scene.name": {
+            "value": "Player"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              -6,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "conjure.renderer.sprite": {
+            "texture": "9745e48f-e3f6-5d4f-88b7-4384f4d2757e",
+            "order": 1
+          },
+          "conjure.scripting.script_component": {
+            "scripts": [
+              {
+                "class": "Game.Starter.CollectStars",
+                "hash": 2026686649573443999,
+                "fields": {}
+              }
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "592f6118-12bc-55f2-afd9-dad813585604"
+          },
+          "conjure.scene.name": {
+            "value": "Star 1"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              -3,
+              2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "conjure.renderer.sprite": {
+            "texture": "90e4159b-33f4-58b2-b864-b54624b97dcc"
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "bbbb8168-b5c4-5c45-95d3-cbbdafc83628"
+          },
+          "conjure.scene.name": {
+            "value": "Star 2"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              1,
+              -2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "conjure.renderer.sprite": {
+            "texture": "90e4159b-33f4-58b2-b864-b54624b97dcc"
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "574bd72d-2105-5f70-952a-6143eb18c032"
+          },
+          "conjure.scene.name": {
+            "value": "Star 3"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              6,
+              1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "conjure.renderer.sprite": {
+            "texture": "90e4159b-33f4-58b2-b864-b54624b97dcc"
+          }
+        }
+      }
+    ]
+  }
+}

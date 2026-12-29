@@ -1,0 +1,496 @@
+{
+  "format": "conjure.scene",
+  "version": 1,
+  "name": "Main",
+  "settings": {
+    "gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "layers": [
+      "Default"
+    ]
+  },
+  "roots": [
+    "58781dd6-eabe-5145-b4ac-4755b2c449d4",
+    "dc48c1f8-3fda-528b-a07f-68e7773238a8",
+    "749a0043-a227-58a3-980a-0ff7cba49a2a",
+    "7458a828-0f38-5ac0-a56b-ee968b4b4389",
+    "84d58257-ce6a-5446-b58e-79867de45818",
+    "29915451-df84-5272-b371-fbeb0a5abef3",
+    "19e79336-78da-55b1-89d8-ad95e6b7b0f4",
+    "d28300e3-2589-586c-8cd9-ac4b1f7388c3",
+    "6bb42478-7dbf-561c-b180-15767e6d8443",
+    "b94238ef-c403-5425-b4df-83b3c847d7da",
+    "2b733f73-8e7e-50ee-b7f9-f629c9e354aa"
+  ],
+  "archive": {
+    "entities": [
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "58781dd6-eabe-5145-b4ac-4755b2c449d4"
+          },
+          "conjure.scene.name": {
+            "value": "Camera"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              1.65,
+              5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "conjure.renderer.camera": {
+            "isMain": true
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "dc48c1f8-3fda-528b-a07f-68e7773238a8"
+          },
+          "conjure.scene.name": {
+            "value": "Player"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              0.05,
+              5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "conjure.physics.character_controller": {},
+          "conjure.scripting.script_component": {
+            "scripts": [
+              {
+                "class": "Game.Starter.ClimbSteps",
+                "hash": 13183710339202608224,
+                "fields": {}
+              }
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "749a0043-a227-58a3-980a-0ff7cba49a2a"
+          },
+          "conjure.scene.name": {
+            "value": "Sun"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              6,
+              3
+            ],
+            "rotation": [
+              0.3,
+              0,
+              0,
+              0.9539392014169457
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "conjure.renderer.light": {
+            "lightData": {
+              "type": "DIRECTIONAL",
+              "intensity": 3,
+              "castsShadows": true
+            }
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "7458a828-0f38-5ac0-a56b-ee968b4b4389"
+          },
+          "conjure.scene.name": {
+            "value": "Sky"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "conjure.renderer.environment": {
+            "environment": "d9e2451c-7cbb-5936-8b75-f5a2b192d93f"
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "84d58257-ce6a-5446-b58e-79867de45818"
+          },
+          "conjure.scene.name": {
+            "value": "Grass"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              -0.5,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              14,
+              1,
+              18
+            ]
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "9cd32a43-ae2e-5086-a197-5795cadfe40b",
+            "materials": [
+              "e6a16d6a-6b06-592f-bb93-2105eec82492",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ]
+          },
+          "conjure.physics.box_collider": {
+            "halfExtents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "29915451-df84-5272-b371-fbeb0a5abef3"
+          },
+          "conjure.scene.name": {
+            "value": "Step 1"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              0.125,
+              2
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3,
+              0.25,
+              1
+            ]
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "9cd32a43-ae2e-5086-a197-5795cadfe40b",
+            "materials": [
+              "b30e9d27-55f9-54af-b695-6a88e9d3f640",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ]
+          },
+          "conjure.physics.box_collider": {
+            "halfExtents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "19e79336-78da-55b1-89d8-ad95e6b7b0f4"
+          },
+          "conjure.scene.name": {
+            "value": "Step 2"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              0.25,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3,
+              0.5,
+              1
+            ]
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "9cd32a43-ae2e-5086-a197-5795cadfe40b",
+            "materials": [
+              "b30e9d27-55f9-54af-b695-6a88e9d3f640",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ]
+          },
+          "conjure.physics.box_collider": {
+            "halfExtents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "d28300e3-2589-586c-8cd9-ac4b1f7388c3"
+          },
+          "conjure.scene.name": {
+            "value": "Step 3"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              0.375,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3,
+              0.75,
+              1
+            ]
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "9cd32a43-ae2e-5086-a197-5795cadfe40b",
+            "materials": [
+              "b30e9d27-55f9-54af-b695-6a88e9d3f640",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ]
+          },
+          "conjure.physics.box_collider": {
+            "halfExtents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "6bb42478-7dbf-561c-b180-15767e6d8443"
+          },
+          "conjure.scene.name": {
+            "value": "Step 4"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              0.5,
+              -1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3,
+              1.0,
+              1
+            ]
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "9cd32a43-ae2e-5086-a197-5795cadfe40b",
+            "materials": [
+              "b30e9d27-55f9-54af-b695-6a88e9d3f640",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ]
+          },
+          "conjure.physics.box_collider": {
+            "halfExtents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "b94238ef-c403-5425-b4df-83b3c847d7da"
+          },
+          "conjure.scene.name": {
+            "value": "Platform"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              0.875,
+              -3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4,
+              1.75,
+              3
+            ]
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "9cd32a43-ae2e-5086-a197-5795cadfe40b",
+            "materials": [
+              "1c7a8338-c2d2-5c1a-9fa9-d0ee6398ed77",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ]
+          },
+          "conjure.physics.box_collider": {
+            "halfExtents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "conjure.scene.guid": {
+            "value": "2b733f73-8e7e-50ee-b7f9-f629c9e354aa"
+          },
+          "conjure.scene.name": {
+            "value": "Goal"
+          },
+          "conjure.scene.local_transform": {
+            "position": [
+              0,
+              2.4,
+              -3.5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.8,
+              0.8,
+              0.8
+            ]
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "9cd32a43-ae2e-5086-a197-5795cadfe40b",
+            "materials": [
+              "dfd5b5e9-1a92-5696-80b5-747cbb303fce",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

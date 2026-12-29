@@ -41,6 +41,11 @@ core/commands/commands_project  project.create writes an optional Simple or Empt
                        Simple has a ground, a sky, a sun with shadows, and a camera whose picture is 1.5 stops
                        brighter than automatic exposure alone makes it. These live in the scene, so older
                        projects keep their look.
+core/starter_content   Optional starter IDs and game-2d or first-person in project.create read starter/catalogue.json
+                       beside the editor. Material dependency discovery uses a private in-memory database. Copies
+                       keep their IDs because each project owns its database. Reject occupied paths and duplicate
+                       IDs, publish the project last, and take back only unchanged files on failure. There is no
+                       mount into the installed packs and no special export rule.
 core/commands/starting_objects  entity.create expands a kind once, including the active main camera decision.
                        Entity and the scene row put roots on the ground. Scene keeps the snapped point in
                        2D and over empty sky. On a 3D surface or the ground, solids and sprites stand on
@@ -77,7 +82,7 @@ ui/                    editor_layer, editor_workspace (+ editor_workspace_layout
                        prompt (every question the editor asks), theme_applier, editor_icon (+ generated
                        editor_icon_data.cpp, see docs/handbook/brand.md); private: ui_common (helpers without
                        ImGui), ui_forms (the kit forms of dialogs), project_flow (typed project paths, where a new
-                       project goes), new_project_form (name, location and template: the start screen's New Project
+                       project goes), new_project_form (name, location, template and packs: New Project
                        tab and File > New Project), project_icon (the icon of a project: its picture, or Conjure's),
                        safe_mode_bar (the line under the toolbar in Safe Mode),
                        own_layouts (layouts.json), folder_picker (name and folder of a new asset), asset_picker,
@@ -867,7 +872,9 @@ changes) with the version, two tabs, and the open tab's content.
 Recent Projects lights one row at a time, the one the pointer or the keyboard moved to last, and Enter opens that one:
 `kit::detail::reach_row` gives the row under the pointer the keyboard too. Each row says when its project was opened
 (`recent_project::lastOpened`, worded by `display::time_ago`). New Project and File > New Project both draw
-`new_project_form`. It starts where `project_flow::default_location` says: the folder the last new project went into
+`new_project_form`. Templates and packs share a row. A partial tick selects the rest, while dependencies
+stay ticked until their owners are released. Create keeps a copy of the optional IDs across save prompts.
+It starts where `project_flow::default_location` says: the folder the last new project went into
 (`newProjectLocation` of the user settings), else beside the open or the most recent project, else
 `platform::user_documents_directory()`. A drive that is away never holds the editor up: jobs look for those folders and
 for the files of the recent projects (`project_flow::recent_files`, shared with File > Recent projects), a frame waits a

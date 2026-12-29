@@ -1,0 +1,11 @@
+{
+  "name": "Grass",
+  "baseColourFactor": [
+    0.09,
+    0.39,
+    0.14,
+    1
+  ],
+  "roughnessFactor": 0.85,
+  "metallicFactor": 0
+}

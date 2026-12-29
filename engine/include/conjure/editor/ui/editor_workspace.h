@@ -185,6 +185,7 @@ namespace conjure::editor::ui {
                 std::string path = "";                  // project folder (UTF-8) or scene path
                 std::string name = "";                  // CREATE_PROJECT: the project's name
                 std::shared_ptr<const project_rename> rename = {};
+                std::vector<std::string> starterItems = {};            // CREATE_PROJECT: optional IDs
                 project_flow::project_template projectTemplate = {};    // CREATE_PROJECT: what its scene starts with
                 project_open_mode mode = project_open_mode::TRUSTED;    // OPEN_PROJECT: with or without its code
                 bool trustsFirst = false;               // OPEN_PROJECT: Trust and Reload, which trusts it on the way

@@ -142,6 +142,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/play_controller.cpp
     core/project_lists.cpp
     core/project_lists.h
+    core/starter_content.cpp
+    core/starter_content.h
     core/play_edit_log.cpp
     core/project_trust.cpp
     core/property_help.cpp
@@ -359,6 +361,18 @@ file(CONFIGURE
     NEWLINE_STYLE UNIX
 )
 target_include_directories(conjure_editor_core PRIVATE "${editorGeneratedSourceDirectory}")
+
+# Starter content is editor data, outside engine://. Headless project.create and the editor tests use it too.
+set(editorStarterDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/starter")
+if(CMAKE_CONFIGURATION_TYPES)
+    set(editorStarterDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/starter")
+endif()
+add_custom_target(conjure_editor_starter
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different "${PROJECT_SOURCE_DIR}/editor/starter" "${editorStarterDir}"
+    VERBATIM
+)
+add_dependencies(conjure_editor_core conjure_editor_starter)
+
 # project.export publishes Conjure.Bootstrap from the engine's own sources (follow-up FU-PDB): an editor run from a
 # build tree finds the project where this configure found it (editor_context::bootstrap_project()). Without scripting
 # the definition is absent; then, and where the file is gone (an installed editor), project.export copies the prebuilt

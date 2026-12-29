@@ -536,6 +536,7 @@ namespace conjure::editor::ui {
         }
         pending_action action(pending_kind::CREATE_PROJECT);
         action.projectTemplate = mNewProject->chosen_template();
+        action.starterItems = mNewProject->starter_items();
         action.path = support::utf8_from_path(resolved.value());
         action.name = std::string(core::str::trim(name));
         return guard_action(context, std::move(action));
@@ -844,7 +845,11 @@ namespace conjure::editor::ui {
                 return project_flow::open_project(context, support::path_from_utf8(action.path), action.mode);
             case pending_kind::CREATE_PROJECT:
                 return project_flow::create_project(
-                  context, support::path_from_utf8(action.path), action.name, action.projectTemplate
+                  context,
+                  support::path_from_utf8(action.path),
+                  action.name,
+                  action.projectTemplate,
+                  action.starterItems
                 );
             case pending_kind::OPEN_SCENE:
                 return open_scene_once_imported(context, action.path, mSceneToAskAgain);

@@ -21,6 +21,7 @@ import io
 import json
 import pathlib
 import re
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -146,6 +147,28 @@ def layout_checked(tool) -> None:
             "the debug Visual C++ runtime player/MSVCP140D_ATOMIC_WAIT.dll",
             "the debug Visual C++ runtime vcruntime140_1d.dll",
             "the debug Visual C++ runtime vcruntime140d.dll",
+        ], problems
+
+
+def starter_checked(tool) -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        top = pathlib.Path(scratch)
+        folder = top / "starter"
+        ignore = shutil.ignore_patterns(".conjure", "bin", "obj")
+        shutil.copytree(tool.ROOT / "editor" / "starter", folder, ignore=ignore)
+        assert tool.starter_problems(top) == []
+        scene = "templates/game-2d/assets/scenes/main.scene.json"
+        meta = "assets/Starter/Pictures/Player.jxl.meta"
+        (folder / scene).unlink()
+        (folder / meta).write_bytes(b"old")
+        (folder / "extra.cs").write_bytes(b"unlisted")
+        (top / "player" / "starter").mkdir(parents=True)
+        problems = tool.starter_problems(top)
+        assert problems == [
+            f"changed starter/{meta}",
+            f"missing starter/{scene}",
+            "unexpected starter/extra.cs",
+            "starter content in player/",
         ], problems
 
 
@@ -831,6 +854,7 @@ def main() -> int:
         ("package_editor - the project's version is read from CMakeLists.txt", project_version_read),
         ("package_editor - the package name is read from the CPack configuration", package_name_read),
         ("package_editor - the checksum file has CPack's format", checksum_format),
+        ("package_editor - the editor alone gets exact starter files and templates", starter_checked),
         ("package_editor - the layout check names what is missing and every debug runtime", layout_checked),
         ("package_editor - a .zip and a .tar.gz unpack into their one top folder", archives_unpacked),
         ("package_editor - the subsystem of a PE file is read, the editor's two executables are held to theirs and "

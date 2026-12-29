@@ -1,0 +1,14 @@
+{
+  "name": "Planks",
+  "baseColourFactor": [
+    1,
+    1,
+    1,
+    1
+  ],
+  "roughnessFactor": 0.55,
+  "metallicFactor": 0,
+  "textures": {
+    "baseColour": "5e7406ba-3c09-536b-b1bf-fdc0749e2772"
+  }
+}

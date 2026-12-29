@@ -423,7 +423,9 @@ namespace conjure::editor::ui {
             return keep_problem(resolved.get_error(), mNewProblem);
         }
         return keep_problem(
-          project_flow::create_project(context, resolved.value(), name, mNewProject->chosen_template()),
+          project_flow::create_project(
+            context, resolved.value(), name, mNewProject->chosen_template(), mNewProject->starter_items()
+          ),
           mNewProblem
         );
     }

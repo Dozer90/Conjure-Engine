@@ -1,0 +1,14 @@
+{
+  "name": "Checker",
+  "baseColourFactor": [
+    1,
+    1,
+    1,
+    1
+  ],
+  "roughnessFactor": 0.75,
+  "metallicFactor": 0,
+  "textures": {
+    "baseColour": "0527575f-9fd0-54b2-a970-7ea1b0e85287"
+  }
+}

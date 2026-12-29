@@ -1,0 +1,14 @@
+{
+  "name": "Stone",
+  "baseColourFactor": [
+    1,
+    1,
+    1,
+    1
+  ],
+  "roughnessFactor": 0.9,
+  "metallicFactor": 0,
+  "textures": {
+    "baseColour": "b42b035c-d6d5-5f2a-b240-0c2a6f31516a"
+  }
+}

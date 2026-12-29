@@ -1,0 +1,382 @@
+{
+  "schema": 1,
+  "packs": [
+    {
+      "name": "Scripts",
+      "items": [
+        {
+          "id": "scripts.fly-camera",
+          "name": "Fly Camera",
+          "requires": [],
+          "files": {
+            "assets/scripts/Starter/FlyCamera.cs": "a77f8a1763280edc",
+            "assets/scripts/Starter/FlyCamera.cs.meta": "2933bf24260565f0"
+          }
+        },
+        {
+          "id": "scripts.follow-camera",
+          "name": "Follow Camera",
+          "requires": [],
+          "files": {
+            "assets/scripts/Starter/FollowCamera.cs": "bc21acde1c50d3b6",
+            "assets/scripts/Starter/FollowCamera.cs.meta": "fbd3147e72e36cf1"
+          }
+        },
+        {
+          "id": "scripts.spin-and-bob",
+          "name": "Spin and Bob",
+          "requires": [],
+          "files": {
+            "assets/scripts/Starter/SpinAndBob.cs": "9739036774cdba8e",
+            "assets/scripts/Starter/SpinAndBob.cs.meta": "5e12451bf80b4fae"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Materials",
+      "items": [
+        {
+          "id": "materials.chalk",
+          "name": "Chalk",
+          "requires": [],
+          "files": {
+            "assets/Starter/Materials/Chalk.cmat": "96ddd8dad48619c7",
+            "assets/Starter/Materials/Chalk.cmat.meta": "de844f5f480924d2"
+          }
+        },
+        {
+          "id": "materials.clay",
+          "name": "Clay",
+          "requires": [],
+          "files": {
+            "assets/Starter/Materials/Clay.cmat": "362e8627a83bd3ca",
+            "assets/Starter/Materials/Clay.cmat.meta": "3f7fba37bf32d62e"
+          }
+        },
+        {
+          "id": "materials.grass",
+          "name": "Grass",
+          "requires": [],
+          "files": {
+            "assets/Starter/Materials/Grass.cmat": "55befb0403d0b365",
+            "assets/Starter/Materials/Grass.cmat.meta": "0be0d69eaf81ddef"
+          }
+        },
+        {
+          "id": "materials.steel",
+          "name": "Steel",
+          "requires": [],
+          "files": {
+            "assets/Starter/Materials/Steel.cmat": "a92b2761cfb312c4",
+            "assets/Starter/Materials/Steel.cmat.meta": "44780053aa9efabd"
+          }
+        },
+        {
+          "id": "materials.glow",
+          "name": "Glow",
+          "requires": [],
+          "files": {
+            "assets/Starter/Materials/Glow.cmat": "40edd84656def200",
+            "assets/Starter/Materials/Glow.cmat.meta": "696d6d8b521707f6"
+          }
+        },
+        {
+          "id": "materials.checker",
+          "name": "Checker",
+          "requires": [
+            "pictures.checker"
+          ],
+          "files": {
+            "assets/Starter/Materials/Checker.cmat": "50b896b384194e42",
+            "assets/Starter/Materials/Checker.cmat.meta": "949414940f6527a6"
+          }
+        },
+        {
+          "id": "materials.planks",
+          "name": "Planks",
+          "requires": [
+            "pictures.planks"
+          ],
+          "files": {
+            "assets/Starter/Materials/Planks.cmat": "9eda9bec70bae4b3",
+            "assets/Starter/Materials/Planks.cmat.meta": "3494bbb2bd706d7e"
+          }
+        },
+        {
+          "id": "materials.stone",
+          "name": "Stone",
+          "requires": [
+            "pictures.stone"
+          ],
+          "files": {
+            "assets/Starter/Materials/Stone.cmat": "148ed67b36cdfe6f",
+            "assets/Starter/Materials/Stone.cmat.meta": "ded74608124ea667"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Skies",
+      "items": [
+        {
+          "id": "skies.dawn",
+          "name": "Dawn",
+          "requires": [],
+          "files": {
+            "assets/Starter/Skies/Dawn.jxl": "3086b69a2fb11497",
+            "assets/Starter/Skies/Dawn.jxl.meta": "77e7ea4b931c0f1c"
+          }
+        },
+        {
+          "id": "skies.clear",
+          "name": "Clear",
+          "requires": [],
+          "files": {
+            "assets/Starter/Skies/Clear.jxl": "fc7663b003c365a1",
+            "assets/Starter/Skies/Clear.jxl.meta": "8abebcd7b1c50c78"
+          }
+        },
+        {
+          "id": "skies.overcast",
+          "name": "Overcast",
+          "requires": [],
+          "files": {
+            "assets/Starter/Skies/Overcast.jxl": "86f3f523d4dc72bb",
+            "assets/Starter/Skies/Overcast.jxl.meta": "59ce8eff3566f6f9"
+          }
+        },
+        {
+          "id": "skies.dusk",
+          "name": "Dusk",
+          "requires": [],
+          "files": {
+            "assets/Starter/Skies/Dusk.jxl": "b3a16a8209d30666",
+            "assets/Starter/Skies/Dusk.jxl.meta": "765dbf903392214f"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sounds",
+      "items": [
+        {
+          "id": "sounds.click",
+          "name": "Click",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Click.wav": "c68c2846c7a53096",
+            "assets/Starter/Sounds/Click.wav.meta": "72904e676f6bc598"
+          }
+        },
+        {
+          "id": "sounds.back",
+          "name": "Back",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Back.wav": "9f29c48de81b52ba",
+            "assets/Starter/Sounds/Back.wav.meta": "978cc048d8dc10e3"
+          }
+        },
+        {
+          "id": "sounds.step",
+          "name": "Step",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Step.wav": "89329ed6ed4e4dbf",
+            "assets/Starter/Sounds/Step.wav.meta": "b8f6173535b37301"
+          }
+        },
+        {
+          "id": "sounds.land",
+          "name": "Land",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Land.wav": "bac1e50ae570f437",
+            "assets/Starter/Sounds/Land.wav.meta": "2c1ba6002b1c5b43"
+          }
+        },
+        {
+          "id": "sounds.jump",
+          "name": "Jump",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Jump.wav": "8cd6b8df5abedc01",
+            "assets/Starter/Sounds/Jump.wav.meta": "61ed6a7d1aec9fae"
+          }
+        },
+        {
+          "id": "sounds.pickup",
+          "name": "Pickup",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Pickup.wav": "0ebab346b4feb50d",
+            "assets/Starter/Sounds/Pickup.wav.meta": "c0b4b466de00f99e"
+          }
+        },
+        {
+          "id": "sounds.hit",
+          "name": "Hit",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Hit.wav": "102093b660f4510c",
+            "assets/Starter/Sounds/Hit.wav.meta": "9d41eb21c9edc0ca"
+          }
+        },
+        {
+          "id": "sounds.switch",
+          "name": "Switch",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Switch.wav": "2b310b753dc17db2",
+            "assets/Starter/Sounds/Switch.wav.meta": "089f7827883656cf"
+          }
+        },
+        {
+          "id": "sounds.door",
+          "name": "Door",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Door.wav": "af77d21011d398aa",
+            "assets/Starter/Sounds/Door.wav.meta": "616e29c1c01fc5c9"
+          }
+        },
+        {
+          "id": "sounds.checkpoint",
+          "name": "Checkpoint",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Checkpoint.wav": "621421b5775b9e1e",
+            "assets/Starter/Sounds/Checkpoint.wav.meta": "5cfc1c469ac90915"
+          }
+        },
+        {
+          "id": "sounds.win",
+          "name": "Win",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Win.wav": "73d9e6a5f80ffc62",
+            "assets/Starter/Sounds/Win.wav.meta": "77f235b9732e45dc"
+          }
+        },
+        {
+          "id": "sounds.lose",
+          "name": "Lose",
+          "requires": [],
+          "files": {
+            "assets/Starter/Sounds/Lose.wav": "4d1db1f48cd6519c",
+            "assets/Starter/Sounds/Lose.wav.meta": "7bfc528ffec8bdbc"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Pictures",
+      "items": [
+        {
+          "id": "pictures.checker",
+          "name": "Checker",
+          "requires": [],
+          "files": {
+            "assets/Starter/Pictures/Checker.jxl": "4755a19b299fed10",
+            "assets/Starter/Pictures/Checker.jxl.meta": "a4f344b7ae418995"
+          }
+        },
+        {
+          "id": "pictures.planks",
+          "name": "Planks",
+          "requires": [],
+          "files": {
+            "assets/Starter/Pictures/Planks.jxl": "7d1a9ae36fa76e93",
+            "assets/Starter/Pictures/Planks.jxl.meta": "299e3818fb9527c2"
+          }
+        },
+        {
+          "id": "pictures.stone",
+          "name": "Stone",
+          "requires": [],
+          "files": {
+            "assets/Starter/Pictures/Stone.jxl": "3045f40bd736f0b7",
+            "assets/Starter/Pictures/Stone.jxl.meta": "4478afc5766743eb"
+          }
+        },
+        {
+          "id": "pictures.player",
+          "name": "Player",
+          "requires": [],
+          "files": {
+            "assets/Starter/Pictures/Player.jxl": "c0be1c9842b6b066",
+            "assets/Starter/Pictures/Player.jxl.meta": "efb73897aff7dbb5"
+          }
+        },
+        {
+          "id": "pictures.star",
+          "name": "Star",
+          "requires": [],
+          "files": {
+            "assets/Starter/Pictures/Star.jxl": "eaa5f428665c6a1d",
+            "assets/Starter/Pictures/Star.jxl.meta": "bfb7d7049616a9db"
+          }
+        },
+        {
+          "id": "pictures.heart",
+          "name": "Heart",
+          "requires": [],
+          "files": {
+            "assets/Starter/Pictures/Heart.jxl": "4bca7f98fa824681",
+            "assets/Starter/Pictures/Heart.jxl.meta": "3e38ba06af4fcebf"
+          }
+        }
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "id": "game-2d",
+      "name": "2D Game",
+      "requires": [
+        "pictures.player",
+        "pictures.star"
+      ],
+      "files": {
+        "2D Game.cnjr": "eb8d9b692dd829cd",
+        "assets/scenes/main.scene.json": "94827a9a3f5bf657",
+        "assets/scenes/main.scene.json.meta": "c0a197e6abed49d1",
+        "assets/scripts/Starter/CollectStars.cs": "d64d4ac40bb5a74c",
+        "assets/scripts/Starter/CollectStars.cs.meta": "8ee9f94d1306c83d",
+        "assets/Starter/Pictures/Player.jxl": "c0be1c9842b6b066",
+        "assets/Starter/Pictures/Player.jxl.meta": "efb73897aff7dbb5",
+        "assets/Starter/Pictures/Star.jxl": "eaa5f428665c6a1d",
+        "assets/Starter/Pictures/Star.jxl.meta": "bfb7d7049616a9db"
+      }
+    },
+    {
+      "id": "first-person",
+      "name": "First Person",
+      "requires": [
+        "materials.chalk",
+        "materials.clay",
+        "materials.grass",
+        "materials.glow",
+        "skies.clear"
+      ],
+      "files": {
+        "First Person.cnjr": "e65f44861c08071a",
+        "assets/scenes/main.scene.json": "17dca14e6470127d",
+        "assets/scenes/main.scene.json.meta": "8c5592520e0c0249",
+        "assets/scripts/Starter/ClimbSteps.cs": "1f0bba8c519660cc",
+        "assets/scripts/Starter/ClimbSteps.cs.meta": "6a8f05c26db3dd04",
+        "assets/Starter/Materials/Chalk.cmat": "96ddd8dad48619c7",
+        "assets/Starter/Materials/Chalk.cmat.meta": "de844f5f480924d2",
+        "assets/Starter/Materials/Clay.cmat": "362e8627a83bd3ca",
+        "assets/Starter/Materials/Clay.cmat.meta": "3f7fba37bf32d62e",
+        "assets/Starter/Materials/Grass.cmat": "55befb0403d0b365",
+        "assets/Starter/Materials/Grass.cmat.meta": "0be0d69eaf81ddef",
+        "assets/Starter/Materials/Glow.cmat": "40edd84656def200",
+        "assets/Starter/Materials/Glow.cmat.meta": "696d6d8b521707f6",
+        "assets/Starter/Skies/Clear.jxl": "fc7663b003c365a1",
+        "assets/Starter/Skies/Clear.jxl.meta": "8abebcd7b1c50c78"
+      }
+    }
+  ]
+}

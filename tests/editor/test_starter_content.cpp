@@ -1,0 +1,305 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/folder_link.h"
+#include "conjure/testing/temp_directory.h"
+
+#include "editor_test_support.h"
+
+#include "editor/core/starter_content.h"
+#include "editor/ui/new_project_form.h"
+
+#include "conjure/core/json/document.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/project.h"
+
+#include <array>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+using namespace conjure;
+using namespace conjure::editor;
+
+namespace {
+    [[nodiscard]] core::json::document create_args(const std::filesystem::path &root) {
+        return core::json::object({{"path", root.generic_string()}, {"name", "Adventure"}});
+    }
+
+}
+
+TEST_SUITE("editor/starter_content") {
+    TEST_CASE("starter_pack - a partial click completes the pack without unlocking or enabling items") {
+        const std::array group = {
+            starter::item{.id = "one"},
+            starter::item{.id = "two"},
+            starter::item{.id = "locked"},
+            starter::item{.id = "broken", .problem = "Not installed"},
+        };
+        const starter::sources needs = {{"locked", "2D Game"}};
+        starter::choices picked = {"one", "another pack"};
+        const editor::ui::starter_pack partial(group, picked, needs);
+        CHECK(partial.checked == 2);
+        CHECK(partial.canAdd);
+        partial.toggle(picked, needs);
+        CHECK((picked == starter::choices{"one", "two", "another pack"}));
+        const editor::ui::starter_pack full(group, picked, needs);
+        CHECK(full.checked == 3);
+        CHECK_FALSE(full.canAdd);
+        CHECK(full.canRemove);
+        full.toggle(picked, needs);
+        CHECK(picked == starter::choices{"another pack"});
+        const editor::ui::starter_pack rest(group, picked, needs);
+        CHECK(rest.checked == 1);
+        CHECK_FALSE(rest.canRemove);
+    }
+
+    TEST_CASE("project.create - no selected items leaves a bare project bare") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto root = temporary.path() / "Game";
+        auto args = create_args(root);
+        args.set("starter", core::json::array({}));
+        const auto created = editor.ok("project.create", args);
+        CHECK(created.root()["startupScene"].as_string().empty());
+        CHECK_FALSE(std::filesystem::exists(root / "assets/Starter"));
+        CHECK_FALSE(std::filesystem::exists(root / "assets/scripts/Starter"));
+    }
+
+    TEST_CASE("project.create - starter IDs are checked before making a project folder") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto root = temporary.path() / "Game";
+        auto args = create_args(root);
+        SUBCASE("an unknown item") {
+            args.set("starter", core::json::array({"pictures.star", "../Star"}));
+        }
+        SUBCASE("a project in place of an item") {
+            args.set("starter", core::json::array({"game-2d"}));
+        }
+        SUBCASE("a number in place of an ID") {
+            args.set("starter", core::json::array({1}));
+        }
+        CHECK(editor.fail("project.create", args) == protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(std::filesystem::exists(root));
+    }
+
+    TEST_CASE("project.create - starter sources wait for Play to stop") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto root = temporary.path() / "Game";
+        auto args = create_args(root);
+        args.set("starter", core::json::array({"pictures.player"}));
+        (void) editor.ok("play.start");
+        CHECK(editor.fail("project.create", args) == protocol_error_code::WRONG_PLAY_STATE);
+        CHECK_FALSE(std::filesystem::exists(root));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("project.create - a late collision rolls back just the files we published") {
+        testing::temp_directory temporary = {};
+        const auto root = temporary.path();
+        const starter::sources files = {
+            {"assets/a", "first"},
+            {"assets/a.meta", "sidecar"},
+            {"assets/b", "last"},
+        };
+        editor_test::write_file_with_folders(root / "assets/mine", "original");
+        SUBCASE("occupied source") {
+            editor_test::write_file_with_folders(root / "assets/b", "somebody else");
+        }
+        SUBCASE("another project arrived before the final rename") {
+            editor_test::write_file_with_folders(root / "Other.cnjr", "somebody else");
+        }
+        const auto result = support::publish_created_project(root, files, "Adventure.cnjr", "{}");
+        REQUIRE_FALSE(result.has_value());
+        CHECK_FALSE(std::filesystem::exists(root / "Adventure.cnjr"));
+        CHECK_FALSE(std::filesystem::exists(root / "assets/a"));
+        CHECK_FALSE(std::filesystem::exists(root / "assets/a.meta"));
+        CHECK(editor_test::read_text_file(root / "assets/mine") == "original");
+        if (std::filesystem::exists(root / "Other.cnjr")) {
+            CHECK(editor_test::read_text_file(root / "Other.cnjr") == "somebody else");
+            CHECK_FALSE(std::filesystem::exists(root / "assets/b"));
+        } else {
+            CHECK(editor_test::read_text_file(root / "assets/b") == "somebody else");
+        }
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("create_project - the start screen can copy a selection without a mounted project") {
+        namespace flow = editor::ui::project_flow;
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor_options options = {};
+        options.withProject = false;
+        editor_test::headless_editor editor(options);
+        const auto root = temporary.path() / "Game";
+        const std::array<std::string, 1> picked = {"materials.planks"};
+        CONJURE_REQUIRE_OK(flow::create_project(editor.context(), root, "Game", flow::project_template::EMPTY, picked));
+        CHECK(std::filesystem::exists(root / "Game.cnjr"));
+        CHECK(std::filesystem::exists(root / "assets/Starter/Materials/Planks.cmat"));
+        CHECK(std::filesystem::exists(root / "assets/Starter/Pictures/Planks.jxl"));
+        CHECK(flow::template_id(flow::project_template::GAME_2D) == "game-2d");
+        CHECK(flow::template_id(flow::project_template::FIRST_PERSON) == "first-person");
+    }
+
+    TEST_CASE("project.create - two owners get independent sources with the same starter IDs") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto installed = editor.context().engine().engine_directory() / "starter";
+        const auto catalogue = starter::read(installed);
+        CONJURE_REQUIRE_OK(catalogue);
+        REQUIRE(catalogue.value().entries.size() == 35);
+        const auto first = temporary.path() / "One";
+        const auto second = temporary.path() / "Two";
+        for (const auto &root : {first, second}) {
+            auto args = create_args(root);
+            args.set("starter", core::json::array({"materials.checker", "materials.checker"}));
+            (void) editor.ok("project.create", args);
+            CHECK_FALSE(std::filesystem::exists(root / "assets/Starter/Pictures/Stone.jxl"));
+            CHECK_FALSE(std::filesystem::exists(root / "assets/scenes/main.scene.json"));
+            for (const auto *file : {"Materials/Checker.cmat", "Pictures/Checker.jxl"}) {
+                const auto path = std::filesystem::path("assets/Starter") / file;
+                const auto meta = std::filesystem::path("assets/Starter") / (std::string(file) + ".meta");
+                CHECK(editor_test::read_text_file(root / path) == editor_test::read_text_file(installed / path));
+                CHECK(editor_test::read_text_file(root / meta) == editor_test::read_text_file(installed / meta));
+            }
+        }
+        const auto material = "assets/Starter/Materials/Checker.cmat";
+        const auto original = editor_test::read_text_file(first / material);
+        editor_test::write_file_with_folders(first / material, "edited");
+        CHECK(editor_test::read_text_file(second / material) == original);
+        CHECK(editor_test::read_text_file(installed / material) == original);
+    }
+
+    TEST_CASE("starter - a selection locks only its required pictures until released") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.context().engine().engine_directory() / "starter";
+        const auto loaded = starter::read(root);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto &items = loaded.value();
+        CHECK(items.required_by({}, {}).empty());
+        const auto locked = items.required_by({}, {"materials.stone", "pictures.heart"});
+        REQUIRE(locked.size() == 1);
+        REQUIRE(locked.contains("pictures.stone"));
+        CHECK(locked.at("pictures.stone") == "Stone");
+        CHECK(items.required_by({}, {"pictures.heart"}).empty());
+    }
+
+    TEST_CASE("starter - the importer finds a material texture even without the displayed requirement") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.context().engine().engine_directory() / "starter";
+        auto loaded = starter::read(root);
+        CONJURE_REQUIRE_OK(loaded);
+        for (auto &item : loaded.value().entries) {
+            item.needs.clear();
+        }
+        const auto files = starter::prepare(editor.context(), loaded.value(), {}, {"materials.stone"});
+        CONJURE_REQUIRE_OK(files);
+        CHECK(files.value().contains("assets/Starter/Pictures/Stone.jxl"));
+        CHECK(files.value().contains("assets/Starter/Pictures/Stone.jxl.meta"));
+        CHECK(files.value().size() == 4);
+    }
+
+    TEST_CASE("starter - a damaged picture disables its material but leaves other choices available") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto root = editor.context().engine().engine_directory() / "starter";
+        const auto copied = temporary.path() / "starter";
+        std::error_code error = {};
+        std::filesystem::copy(root, copied, std::filesystem::copy_options::recursive, error);
+        REQUIRE_FALSE(error);
+        const auto picture = copied / "assets/Starter/Pictures/Checker.jxl";
+        SUBCASE("edited bytes") {
+            editor_test::write_file_with_folders(picture, "changed");
+        }
+        SUBCASE("missing sidecar") {
+            REQUIRE(std::filesystem::remove(copied / "assets/Starter/Pictures/Checker.jxl.meta", error));
+        }
+        const auto available = starter::read(copied);
+        CONJURE_REQUIRE_OK(available);
+        const auto *material = available.value().find("materials.checker");
+        const auto *star = available.value().find("pictures.star");
+        REQUIRE(material != nullptr);
+        REQUIRE(star != nullptr);
+        CHECK_FALSE(material->problem.empty());
+        CHECK(star->problem.empty());
+        CHECK_FALSE(starter::prepare(editor.context(), available.value(), {}, {"materials.checker"}).has_value());
+    }
+
+    TEST_CASE("project.create - existing paths and IDs stop copying before any write") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto installed = editor.context().engine().engine_directory() / "starter";
+        const auto root = temporary.path() / "Game";
+        const auto pictures = root / "assets/Starter/Pictures";
+        std::filesystem::path occupied = {};
+        SUBCASE("case alias") {
+            occupied = pictures / "STAR.jxl";
+            editor_test::write_file_with_folders(occupied, "mine");
+        }
+        SUBCASE("orphan sidecar") {
+            occupied = pictures / "Star.jxl.meta";
+            const auto meta = installed / "assets/Starter/Pictures/Player.jxl.meta";
+            editor_test::write_file_with_folders(occupied, editor_test::read_text_file(meta));
+        }
+        SUBCASE("another source already holds that ID") {
+            occupied = root / "assets/Other.jxl.meta";
+            const auto meta = installed / "assets/Starter/Pictures/Star.jxl.meta";
+            editor_test::write_file_with_folders(occupied, editor_test::read_text_file(meta));
+        }
+        SUBCASE("redirected ancestor") {
+            std::error_code failure = {};
+            REQUIRE(std::filesystem::create_directories(root / "assets/Starter", failure));
+            occupied = temporary.path() / "Outside/Existing";
+            editor_test::write_file_with_folders(occupied, "mine");
+            const auto reason = testing::link_folder(occupied.parent_path(), pictures);
+            REQUIRE_MESSAGE(reason.empty(), reason);
+        }
+        const auto original = editor_test::read_text_file(occupied);
+        auto args = create_args(root);
+        args.set("starter", core::json::array({"pictures.star", "pictures.heart"}));
+        CHECK(editor.fail("project.create", args) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor_test::read_text_file(occupied) == original);
+        CHECK_FALSE(std::filesystem::exists(root / "Adventure.cnjr"));
+        CHECK_FALSE(std::filesystem::exists(root / ".conjure"));
+        CHECK_FALSE(std::filesystem::exists(pictures / "Heart.jxl"));
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("project.create - a game template keeps its scene and script under the chosen name") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto root = temporary.path() / "Game";
+        auto args = create_args(root);
+        std::string game = "game-2d";
+        std::string script = "CollectStars";
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        SUBCASE("first person") {
+            game = "first-person";
+            script = "ClimbSteps";
+            args.set("starter", core::json::array({"materials.grass", "scripts.fly-camera"}));
+        }
+        SUBCASE("2D game")
+#endif
+        {
+            args.set("starter", core::json::array({"pictures.player", "scripts.fly-camera"}));
+        }
+        args.set("template", game);
+        const auto created = editor.ok("project.create", args);
+        CHECK(created.root()["startupScene"].as_string() == "scenes/main.scene.json");
+        const auto installed = editor.context().engine().engine_directory() / "starter/templates" / game;
+        const auto project = engine::project::load(root);
+        CONJURE_REQUIRE_OK(project);
+        CHECK(project.value().description().name == "Adventure");
+        CHECK(std::filesystem::exists(root / "Adventure.cnjr"));
+        CHECK(std::filesystem::exists(root / "assets/scripts/Starter/FlyCamera.cs"));
+        CHECK(std::filesystem::exists(root / "assets/scripts/Starter" / (script + ".cs")));
+        const auto scene = "assets/scenes/main.scene.json";
+        CHECK(editor_test::read_text_file(root / scene) == editor_test::read_text_file(installed / scene));
+        CHECK(editor_test::read_text_file(root / scene).find("Game.Starter." + script) != std::string::npos);
+    }
+#endif
+#endif
+}

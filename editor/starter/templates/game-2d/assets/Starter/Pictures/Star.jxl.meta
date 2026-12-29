@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "uuid": "90e4159b-33f4-58b2-b864-b54624b97dcc",
+  "importer": "conjure.renderer.texture",
+  "importerVersion": 2,
+  "settings": {
+    "colourSpace": "srgb",
+    "filter": "point",
+    "wrap": "clamp",
+    "generateMips": false
+  },
+  "subAssets": {}
+}
