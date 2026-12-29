@@ -647,7 +647,16 @@ input protocol sessions, explicit ports (including zero), and explicit credentia
 server on a normal launch does not. The card uses Midnight colours and bundled fonts independent of the
 project, with no ImGui context, rendering device, or project pointers on the card thread.
 
-The Windows tool window never requests activation. X11 uses a separate connection and an unmanaged window.
+The window clips the outer corners. The software picture keeps a scaled, one-pixel Midnight edge
+(`#121418`) around the panel, including when the project name or activity changes.
+
+On Windows the editor manifest sets PerMonitorV2 before either thread creates a window. The tool window
+never requests activation. The first paint after a project or monitor update raises the card once, even
+if the monitor stayed the same. Animation leaves the stacking order alone.
+
+X11 uses a separate connection and a managed splash window. Before mapping it, the card requests a
+position, declines keyboard input, and asks to stay out of the taskbar and pager. The window manager can
+place other windows above it. A `WM_DELETE_WINDOW` request closes just the card.
 Wayland controls placement and focus itself, so the editor opens directly there. See
 [Startup order](../../../docs/handbook/editor/applications.md#startup-order) for the lifetime of the card.
 

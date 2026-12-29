@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,6 +17,16 @@ namespace conjure::editor::ui {
         i32 x = 0;    // monitor centre, in desktop pixels
         i32 y = 0;
         f32 scale = 1.0f;
+    };
+
+    // The card lock covers this pending change. A name can arrive before the new window has a monitor.
+    struct splash_target {
+        std::optional<splash_screen> screen = {};
+        std::string name = {};
+        bool changed = false;
+
+        void follow(std::string_view project, std::optional<splash_screen> monitor);
+        [[nodiscard]] bool take(splash_screen &destination, std::string &project);
     };
 
     struct splash_frame {
@@ -59,7 +70,9 @@ namespace conjure::editor::ui {
         public:
             virtual ~splash_surface() = default;
             [[nodiscard]] virtual splash_screen initial_screen() const = 0;
-            [[nodiscard]] virtual bool paint(const splash_frame &frame, const splash_screen &screen) = 0;
+            [[nodiscard]] virtual bool paint(
+              const splash_frame &frame, const splash_screen &screen, bool followed
+            ) = 0;
     };
 
     [[nodiscard]] std::unique_ptr<splash_surface> open_splash_surface();

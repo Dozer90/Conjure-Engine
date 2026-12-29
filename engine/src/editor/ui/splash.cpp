@@ -51,6 +51,24 @@ namespace conjure::editor::ui {
         return static_cast<i32>((distance * 251u + 600u) / 1200u);
     }
 
+    void splash_target::follow(std::string_view project, std::optional<splash_screen> monitor) {
+        name = project;
+        if (monitor) {
+            screen = monitor;
+        }
+        changed = true;
+    }
+
+    bool splash_target::take(splash_screen &destination, std::string &project) {
+        if (!changed) {
+            return false;
+        }
+        destination = screen.value_or(destination);
+        project = std::move(name);
+        changed = false;
+        return true;
+    }
+
 #if defined(CONJURE_EDITOR_STARTUP_WINDOW) && CONJURE_EDITOR_STARTUP_WINDOW
     namespace {
         // A snapshot taken only by the main thread. The card never calls GLFW or follows a project pointer.
@@ -83,9 +101,7 @@ namespace conjure::editor::ui {
             private:
                 std::mutex mMutex = {};
                 std::condition_variable_any mWake = {};
-                std::optional<splash_screen> mScreen = {};
-                std::string mName = {};
-                bool mChanged = false;
+                splash_target mTarget = {};
                 std::unique_ptr<core::jobs::dedicated_thread> mThread{};
 
             public:
@@ -106,9 +122,7 @@ namespace conjure::editor::ui {
                         return;
                     }
 #endif
-                    mName.clear();
-                    mScreen = screen_for_card(previous);
-                    mChanged = false;
+                    mTarget = {.screen = screen_for_card(previous), .changed = true};
                     mThread = std::make_unique<core::jobs::dedicated_thread>(
                       "startup-card",
                       [this, activity = std::move(activity)](std::stop_token stop) {
@@ -123,11 +137,7 @@ namespace conjure::editor::ui {
                     const auto screen = screen_for_card(window);
                     {
                         const std::lock_guard guard(mMutex);
-                        mName = project;
-                        if (screen) {
-                            mScreen = screen;
-                        }
-                        mChanged = true;
+                        mTarget.follow(project, screen);
                     }
                     mWake.notify_one();
                 }
@@ -151,11 +161,10 @@ namespace conjure::editor::ui {
                     std::string name = {};
                     f32 scale = 0.0f;
                     while (!stop.stop_requested()) {
+                        bool followed = false;
                         {
                             const std::lock_guard guard(mMutex);
-                            screen = mScreen.value_or(screen);
-                            name = mName;
-                            mChanged = false;
+                            followed = mTarget.take(screen, name);
                         }
                         if (screen.scale != scale) {
                             if (!picture.prepare(screen.scale)) {
@@ -168,11 +177,11 @@ namespace conjure::editor::ui {
                         }
                         const auto elapsed = std::chrono::duration_cast<milliseconds>(card_clock::now() - start);
                         const auto &frame = picture.draw(activity.stage(), name, static_cast<u64>(elapsed.count()));
-                        if (!stop.stop_requested() && !surface->paint(frame, screen)) {
+                        if (!stop.stop_requested() && !surface->paint(frame, screen, followed)) {
                             return false;
                         }
                         std::unique_lock lock(mMutex);
-                        mWake.wait_for(lock, stop, milliseconds(16), [this]() { return mChanged; });
+                        mWake.wait_for(lock, stop, milliseconds(16), [this]() { return mTarget.changed; });
                     }
                     return true;
                 }

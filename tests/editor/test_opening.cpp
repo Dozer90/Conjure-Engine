@@ -93,7 +93,10 @@ TEST_SUITE("editor/opening") {
         CHECK_FALSE(card.handoff(false));
         CHECK(card.handoff(false)); // The renderer also refused the retry.
         CHECK(window->closed == 1);
+        CHECK_FALSE(window->activity->failed.load());
         CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "Couldn't draw into the editor's window while it was hidden"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "startup card"));
         card.restart(nullptr);
         window->activity->drawn = true;
         CHECK_FALSE(card.handoff(false));

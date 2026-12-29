@@ -3,6 +3,7 @@
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/runtime_loading.h"
 
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/Xinerama.h>
@@ -44,6 +45,11 @@ namespace conjure::editor::ui {
             decltype(&XCloseDisplay) close = xlib.symbol_as<decltype(&XCloseDisplay)>("XCloseDisplay");
             decltype(&XCreateWindow) create = xlib.symbol_as<decltype(&XCreateWindow)>("XCreateWindow");
             decltype(&XDestroyWindow) destroy = xlib.symbol_as<decltype(&XDestroyWindow)>("XDestroyWindow");
+            decltype(&XInternAtom) atom = xlib.symbol_as<decltype(&XInternAtom)>("XInternAtom");
+            decltype(&XChangeProperty) property = xlib.symbol_as<decltype(&XChangeProperty)>("XChangeProperty");
+            decltype(&XSetWMHints) hints = xlib.symbol_as<decltype(&XSetWMHints)>("XSetWMHints");
+            decltype(&XSetWMNormalHints) normal = xlib.symbol_as<decltype(&XSetWMNormalHints)>("XSetWMNormalHints");
+            decltype(&XSetWMProtocols) protocols = xlib.symbol_as<decltype(&XSetWMProtocols)>("XSetWMProtocols");
             decltype(&XMapWindow) map = xlib.symbol_as<decltype(&XMapWindow)>("XMapWindow");
             decltype(&XMoveResizeWindow) place = xlib.symbol_as<decltype(&XMoveResizeWindow)>("XMoveResizeWindow");
             decltype(&XCreateImage) image = xlib.symbol_as<decltype(&XCreateImage)>("XCreateImage");
@@ -63,7 +69,8 @@ namespace conjure::editor::ui {
               xext.symbol_as<decltype(&XShapeCombineRectangles)>("XShapeCombineRectangles");
 
             bool ready() const {
-                return init && open && close && create && destroy && map && place && image && put && flush &&
+                return init && open && close && create && destroy && atom && property && hints && normal && protocols &&
+                  map && place && image && put && flush &&
                   pending && next && release && resources && active && screens && shapes && shape;
             }
         };
@@ -99,6 +106,8 @@ namespace conjure::editor::ui {
                 Display *mDisplay = nullptr;
                 Screen *mScreen = nullptr;
                 Window mWindow = 0;
+                Atom mProtocols = 0;
+                Atom mDelete = 0;
                 i32 mXPos = 0;
                 i32 mYPos = 0;
                 i32 mWidth = 0;
@@ -147,16 +156,25 @@ namespace conjure::editor::ui {
                     return result;
                 }
 
-                bool paint(const splash_frame &frame, const splash_screen &screen) override {
+                bool paint(const splash_frame &frame, const splash_screen &screen, bool) override {
                     while (mX.pending(mDisplay) > 0) {
                         XEvent event = {};
                         mX.next(mDisplay, &event);
-                        if (event.type == DestroyNotify) {
+                        if (event.type == DestroyNotify && event.xdestroywindow.window == mWindow) {
                             mWindow = 0;
+                            mClosed = true;
+                        } else if (event.type == ClientMessage && event.xclient.window == mWindow &&
+                          event.xclient.message_type == mProtocols && event.xclient.format == 32 &&
+                          static_cast<Atom>(event.xclient.data.l[0]) == mDelete) {
                             mClosed = true;
                         }
                     }
                     if (mClosed) {
+                        if (mWindow != 0) {
+                            mX.destroy(mDisplay, mWindow);
+                            mWindow = 0;
+                            mX.flush(mDisplay);
+                        }
                         return true;
                     }
                     const int x = screen.x - frame.width / 2;
@@ -165,17 +183,15 @@ namespace conjure::editor::ui {
                     const auto height = static_cast<unsigned int>(frame.height);
                     const bool first = mWindow == 0;
                     if (first) {
-                        // Unmanaged, like a tooltip. No activation, task entry, decorations, keyboard
-                        // events or request to stay above other windows.
+                        // Let the window manager stack the card normally so another program can cover it.
                         XSetWindowAttributes attrs = {};
-                        attrs.override_redirect = True;
                         attrs.event_mask = StructureNotifyMask;
                         attrs.background_pixel = frame.pixels.front();
                         mWindow = mX.create(
                           mDisplay, RootWindowOfScreen(mScreen), x, y, width, height, 0, CopyFromParent, InputOutput,
-                          DefaultVisualOfScreen(mScreen), CWOverrideRedirect | CWEventMask | CWBackPixel, &attrs
+                          DefaultVisualOfScreen(mScreen), CWEventMask | CWBackPixel, &attrs
                         );
-                        if (mWindow == 0) {
+                        if (mWindow == 0 || !set_hints(x, y)) {
                             return false;
                         }
                     } else if (x != mXPos || y != mYPos || frame.width != mWidth) {
@@ -209,6 +225,40 @@ namespace conjure::editor::ui {
                 }
 
             private:
+                bool set_hints(int x, int y) {
+                    const Atom type = mX.atom(mDisplay, "_NET_WM_WINDOW_TYPE", False);
+                    const Atom splash = mX.atom(mDisplay, "_NET_WM_WINDOW_TYPE_SPLASH", False);
+                    const Atom state = mX.atom(mDisplay, "_NET_WM_STATE", False);
+                    const Atom skipped[] = {
+                      mX.atom(mDisplay, "_NET_WM_STATE_SKIP_TASKBAR", False),
+                      mX.atom(mDisplay, "_NET_WM_STATE_SKIP_PAGER", False)
+                    };
+                    mProtocols = mX.atom(mDisplay, "WM_PROTOCOLS", False);
+                    mDelete = mX.atom(mDisplay, "WM_DELETE_WINDOW", False);
+                    if (!type || !splash || !state || !skipped[0] || !skipped[1] || !mProtocols || !mDelete) {
+                        return false;
+                    }
+                    mX.property(
+                      mDisplay, mWindow, type, XA_ATOM, 32, PropModeReplace,
+                      reinterpret_cast<const unsigned char *>(&splash), 1
+                    );
+                    mX.property(
+                      mDisplay, mWindow, state, XA_ATOM, 32, PropModeReplace,
+                      reinterpret_cast<const unsigned char *>(skipped), 2
+                    );
+                    XSizeHints position = {};
+                    position.flags = PPosition;
+                    position.x = x;
+                    position.y = y;
+                    mX.normal(mDisplay, mWindow, &position);
+                    // Request no keyboard input. Advertise only close, so the WM never has to kill our client.
+                    XWMHints hints = {};
+                    hints.flags = InputHint;
+                    hints.input = False;
+                    return mX.hints(mDisplay, mWindow, &hints) != 0 &&
+                      mX.protocols(mDisplay, mWindow, &mDelete, 1) != 0;
+                }
+
                 void round_edges(const splash_frame &frame, f32 scale) const {
                     std::vector<XRectangle> rows = {};
                     const int radius = static_cast<int>(std::round(6.0f * scale));

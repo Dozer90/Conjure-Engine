@@ -84,7 +84,7 @@ namespace conjure::editor::ui {
 
             public:
                 bool create() {
-                    // GLFW sets the editor's process policy independently on the main thread.
+                    // Match the editor manifest even when another host loads the editor UI.
                     (void) SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                     WNDCLASSEXW descriptor = {};
                     descriptor.cbSize = sizeof(descriptor);
@@ -118,7 +118,7 @@ namespace conjure::editor::ui {
                     };
                 }
 
-                bool paint(const splash_frame &frame, const splash_screen &screen) override {
+                bool paint(const splash_frame &frame, const splash_screen &screen, bool followed) override {
                     mPaint.frame = &frame;
                     MSG message = {};
                     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -137,15 +137,19 @@ namespace conjure::editor::ui {
                     const int x = screen.x - frame.width / 2;
                     const int y = screen.y - frame.height / 2;
                     const RECT bounds = {x, y, x + frame.width, y + frame.height};
-                    if (!EqualRect(&bounds, &mBounds)) {
+                    const bool moved = !EqualRect(&bounds, &mBounds);
+                    if (moved) {
                         const int diameter = static_cast<int>(12.0f * screen.scale);
                         HRGN shape = CreateRoundRectRgn(0, 0, frame.width + 1, frame.height + 1, diameter, diameter);
                         if (shape != nullptr && !SetWindowRgn(mWindow, shape, FALSE)) {
                             DeleteObject(shape);
                         }
+                    }
+                    // Closing the old editor can bring another program forward. Raise the card on this
+                    // handover even on the same monitor, then leave the stacking order alone as it animates.
+                    if (moved || followed) {
                         if (!SetWindowPos(
-                              mWindow, nullptr, x, y, frame.width, frame.height,
-                              SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW
+                              mWindow, HWND_TOP, x, y, frame.width, frame.height, SWP_NOACTIVATE | SWP_SHOWWINDOW
                             )) {
                             return false;
                         }

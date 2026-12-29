@@ -8,6 +8,7 @@
 #include "kit/text/bundled_font_support.h"
 #include "ui/module_test_support.h"
 
+#include "editor/core/opening.h"
 #include "editor/core/project_rename.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/text/baked_characters.h"
@@ -29,6 +30,7 @@
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
@@ -64,6 +66,7 @@
 #include <imgui_internal.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -214,6 +217,76 @@ namespace {
         pump_frames(application, 2);
     }
 
+    // Keep the last activity after close so a missed stage or an early reveal is visible to the test.
+    struct layer_startup_window final : startup_window {
+        std::shared_ptr<engine::startup_activity> activity = {};
+        std::shared_ptr<core::callback_log_sink> observer = {};
+        std::shared_ptr<std::atomic<bool>> sawScan = {};
+        std::string beforeWindow = {};
+        std::string afterPlacement = {};
+        int opened = 0;
+        int closed = 0;
+        bool hadPrevious = false;
+
+        void open(std::shared_ptr<engine::startup_activity> current, const platform::window *previous) override {
+            ++opened;
+            activity = std::move(current);
+            hadPrevious = previous != nullptr;
+            beforeWindow.clear();
+            afterPlacement.clear();
+            // scan() logs its report synchronously just before returning. Observe the actual flag there,
+            // even when the entire scan runs inside initialise() without a single frame.
+            sawScan = std::make_shared<std::atomic<bool>>(false);
+            observer = std::make_shared<core::callback_log_sink>(
+              [seen = sawScan, state = activity](const core::log_message &message) {
+                  if (message.text.starts_with("scanned ") && state->scanning.load()) {
+                      seen->store(true);
+                  }
+              }
+            );
+            core::log::add_sink(observer);
+        }
+
+        void follow(std::string_view project, const platform::window *window) override {
+            if (window == nullptr) {
+                beforeWindow = project;
+            } else {
+                afterPlacement = project;
+            }
+        }
+
+        void close() override {
+            core::log::remove_sink(observer);
+            ++closed;
+        }
+    };
+
+    // Show the card with normal launch options, but initialise the windowed editor over null devices.
+    std::shared_ptr<layer_startup_window> start_covered(
+      editor_application &application, editor_options options, bool render = false
+    ) {
+        auto card = std::make_shared<layer_startup_window>();
+        application.show_startup({}, card);
+        options.headless = false;
+        options.compileScripts = false;
+        options.engineArguments = {"--headless", "--log-level", "info"};
+        if (!render) {
+            options.engineArguments.emplace_back("--no-render");
+        }
+        CONJURE_REQUIRE_OK(application.initialise(options, [](editor_context &context) {
+            return create_editor_layer(context);
+        }));
+        REQUIRE(card->activity);
+        CHECK(card->opened == 1);
+        CHECK(card->closed == 0);
+        CHECK_FALSE(card->hadPrevious);
+        CHECK_FALSE(card->activity->drawn);
+        auto &window = CONJURE_REQUIRE_NOT_NULL(application.engine().context().window);
+        REQUIRE(window.as_null() != nullptr);
+        CHECK_FALSE(window.is_visible());
+        return card;
+    }
+
     /// <summary>
     /// Writes a project whose file still has the old name, as an earlier editor left it; returns that file.
     /// </summary>
@@ -359,6 +432,158 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/editor_layer") {
+
+    TEST_CASE("editor_layer - drawing the start screen hands the hidden window to the user") {
+        testing::log_capture logs = {};
+        const testing::temp_directory config = {};
+        editor_application application = {};
+        const auto card = start_covered(application, editor_test::scratch_editor_options(config.path()));
+        pump_frames(application, 3);
+        REQUIRE(live_layer<editor_layer>(application) != nullptr);
+        CHECK(card->activity->drawn);
+        CHECK(card->closed == 1);
+        CHECK(application.engine().context().window->is_visible());
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "while it was hidden"));
+        application.shutdown();
+        CHECK(card->closed == 1);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_layer - a hidden window without a swapchain opens after one retry and explains why") {
+        testing::log_capture logs = {};
+        const testing::temp_directory config = {};
+        editor_application application = {};
+        const auto card = start_covered(application, editor_test::scratch_editor_options(config.path()), true);
+        REQUIRE(application.engine().context().renderer != nullptr);
+        for (int frame = 0; frame < 3 && !card->activity->drawn; ++frame) {
+            pump_frames(application, 1);
+        }
+        REQUIRE(card->activity->drawn);
+        CHECK(card->closed == 0);
+        CHECK_FALSE(application.engine().context().window->is_visible());
+        pump_frames(application, 1);
+        CHECK(card->closed == 1);
+        CHECK(application.engine().context().window->is_visible());
+        CHECK_FALSE(card->activity->failed.load());
+        CHECK(logs.contains(
+          core::log_level::WARN, "Couldn't draw into the editor's window while it was hidden, so it opens now."
+        ));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "startup card"));
+        application.shutdown();
+    }
+#endif
+
+    TEST_CASE("editor_layer - a switch follows the project before scanning and after placement even on fallback") {
+        testing::log_capture logs = {};
+        const testing::temp_directory config = {};
+        const testing::temp_directory parent = {};
+        const auto original = parent.path() / "Original";
+        const auto next = parent.path() / "Next";
+        editor_test::write_project(original, "Orchard");
+        std::string_view expected = "Garden";
+        SUBCASE("open the next project") {
+            editor_test::write_project(next, "Garden");
+        }
+        SUBCASE("the next engine fails so the old project opens again") {
+            logs.allow_errors();
+            editor_test::write_project(next, "Broken", R"("time": {"max_frame_delta_seconds": 0.001})");
+            expected = "Orchard";
+        }
+        auto options = editor_test::scratch_editor_options(config.path());
+        options.projectPath = original;
+        options.trustProject = true;
+        editor_application application = {};
+        const auto card = start_covered(application, options);
+        CHECK(card->beforeWindow == "Orchard");
+        CHECK(card->afterPlacement == "Orchard");
+        CHECK(card->sawScan->load());
+        CHECK_FALSE(card->activity->scanning.load());
+        pump_frames(application, 3);
+        REQUIRE(card->closed == 1);
+        REQUIRE(application.engine().context().window->is_visible());
+        const auto previous = card->activity;
+        CONJURE_REQUIRE_OK(application.trust().trust(next, false, "test"));
+        CONJURE_REQUIRE_OK(application.request_open_project(next));
+        pump_frames(application, 1);
+        REQUIRE(card->opened == 2);
+        CHECK(card->hadPrevious);
+        CHECK(card->closed == 1);
+        REQUIRE(card->activity != previous);
+        CHECK_FALSE(card->activity->drawn);
+        CHECK_FALSE(application.engine().context().window->is_visible());
+        CHECK(card->beforeWindow == expected);
+        CHECK(card->afterPlacement == expected);
+        CHECK(card->sawScan->load());
+        CHECK_FALSE(card->activity->scanning.load());
+        CHECK(CONJURE_REQUIRE_NOT_NULL(application.context().project()).game_name() == expected);
+        CHECK(application.startup_problem().empty() == (expected == "Garden"));
+        pump_frames(application, 3);
+        CHECK(card->activity->drawn);
+        CHECK(card->closed == 2);
+        CHECK(application.engine().context().window->is_visible());
+        application.shutdown();
+    }
+
+    TEST_CASE("editor_layer - quitting or shutting down before the first picture closes the card once") {
+        testing::log_capture logs = {};
+        const testing::temp_directory config = {};
+        editor_application application = {};
+        const auto card = start_covered(application, editor_test::scratch_editor_options(config.path()));
+        SUBCASE("quit during opening") {
+            application.request_quit(0);
+            pump_frames(application, 1);
+            CHECK(card->closed == 1);
+            CHECK_FALSE(application.engine().context().window->is_visible());
+        }
+        SUBCASE("shutdown without a frame") {}
+        application.shutdown();
+        CHECK(card->closed == 1);
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("editor_layer - a script build during opening marks the card until the tool exits") {
+        testing::log_capture logs = {};
+        const testing::temp_directory config = {};
+        const testing::temp_directory project = {};
+        const testing::temp_directory tools = {};
+        editor_test::write_project(project.path(), "Orchard");
+        auto options = editor_test::scratch_editor_options(config.path());
+        options.projectPath = project.path();
+        options.trustProject = true;
+        editor_application application = {};
+        const auto card = start_covered(application, options);
+        // The replay child runs in the project. Hold it inside the real runner across the first UI frame.
+        const auto fake = testing::replaying_copy(
+          tools, std::filesystem::path(CONJURE_EDITOR_TEST_PROCESS_CHILD), "fake_dotnet",
+          "when build lock-hold compile.lock compiling.ready release.build\necho 10.0.100\n"
+        );
+        CONJURE_REQUIRE_OK(fake);
+        const auto path = fake.value().u8string();
+        auto &context = application.context();
+        context.set_dotnet_executable(std::string(path.begin(), path.end()));
+        command_request script = {};
+        script.name = "script.create";
+        script.args = core::json::object({{"name", "Tree"}});
+        CONJURE_REQUIRE_OK(context.dispatcher().execute(script));
+        CHECK_FALSE(card->activity->compiling.load());
+        protocol_request request = {};
+        request.command = "script.compile";
+        REQUIRE_FALSE(context.dispatcher().dispatch(request).has_value());
+        REQUIRE(context.script_compile_pending());
+        REQUIRE(editor_test::step_until([] {}, [&]() {
+            return std::filesystem::exists(project.path() / "compiling.ready");
+        }));
+        CHECK(card->activity->compiling.load());
+        CHECK(card->activity->stage() == engine::startup_stage::COMPILING);
+        pump_frames(application, 3);
+        CHECK(card->closed == 1);
+        CHECK(application.engine().context().window->is_visible());
+        CHECK(card->activity->compiling.load());
+        editor_test::write_file_with_folders(project.path() / "release.build", "done");
+        REQUIRE(editor_test::step_until([] {}, [&]() { return !card->activity->compiling.load(); }));
+        application.shutdown();
+    }
+#endif
 
     TEST_CASE("editor_layer - attaches a workspace over the project's layout file and detaches it") {
         editor_test::headless_editor editor = {};

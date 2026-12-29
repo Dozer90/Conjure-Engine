@@ -65,11 +65,15 @@ position and scale. It reads the scan and build flags even when the main thread 
 
 The editor draws the first workspace or start screen into a hidden window. After a successful presentation,
 it stops and joins the card thread, then shows the window. A question about trust, moving scripts, or recovery
-therefore appears in the editor. If the hidden window cannot present even after a retry, the editor logs a
-warning and shows its window anyway. Startup errors close the card before the error dialog.
+therefore appears in the editor. If the hidden window cannot present even after a retry, the editor
+warns that it could not draw into the hidden window and shows it anyway. This leaves the card's
+`failed` flag clear. A failure to display the card itself has a separate warning. Startup errors close
+the card before the error dialog.
 
 Opening another project reuses this sequence after the current editor has dealt with questions about the
-switch. A failed project switch that reopens the previous project keeps the same card through both attempts.
+switch. The card gets the new project name before the engine starts and follows the new window once
+the platform places it. A failed switch that reopens the previous project keeps the same card through
+both attempts and restores the previous project's name.
 
 `editor_application::initialise(options, uiFactory)` checks everything that can be wrong without an engine before it
 starts one, in this order:

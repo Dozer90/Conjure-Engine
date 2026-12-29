@@ -25,6 +25,7 @@
 namespace conjure::editor::ui {
 
     namespace {
+        constexpr u32 CARD_EDGE = 0x121418;
         constexpr u32 CARD_PANEL = 0x1d2026;
         constexpr u32 CARD_TEXT = 0xc9ced8;
         constexpr u32 CARD_MUTED = 0x9aa1ad;
@@ -37,6 +38,19 @@ namespace conjure::editor::ui {
 
         usize offset(i32 x, i32 y, i32 width) {
             return static_cast<usize>(y * width + x);
+        }
+
+        // The native window clips the outside of the six-pixel corners. Fill only the rounded
+        // interior, including when replacing the lower part of the picture for a new label.
+        void fill_panel(splash_frame &frame, f32 scale, i32 firstRow) {
+            const i32 edge = pixels(scale);
+            const i32 radius = pixels(6.0f * scale) - edge;
+            for (i32 y = std::max(firstRow, edge); y < frame.height - edge; ++y) {
+                const i32 distance = std::min(y, frame.height - 1 - y) - edge;
+                const i32 dy = std::max(0, radius - 1 - distance);
+                const i32 inset = edge + radius - static_cast<i32>(std::sqrt(radius * radius - dy * dy));
+                std::fill_n(frame.pixels.data() + offset(inset, y, frame.width), frame.width - 2 * inset, CARD_PANEL);
+            }
         }
 
         void ink(splash_frame &frame, i32 x, i32 y, u32 colour, u32 coverage) {
@@ -239,7 +253,8 @@ namespace conjure::editor::ui {
         auto &frame = card.frame;
         frame.width = pixels(392.0f * scale);
         frame.height = pixels(150.0f * scale);
-        frame.pixels.assign(static_cast<usize>(frame.width * frame.height), CARD_PANEL);
+        frame.pixels.assign(static_cast<usize>(frame.width * frame.height), CARD_EDGE);
+        fill_panel(frame, scale, 0);
         if (!draw_brand(frame, scale, false) || !draw_brand(frame, scale, true)) {
             return false;
         }
@@ -259,7 +274,7 @@ namespace conjure::editor::ui {
             card.line = splash_label(stage, project, 348.0f * card.scale, [&](std::string_view value) {
                 return card.label.write(value);
             });
-            std::fill(frame.pixels.begin() + px(84.0f) * frame.width, frame.pixels.end(), CARD_PANEL);
+            fill_panel(frame, card.scale, px(84.0f));
             card.label.write(card.line, &frame, px(22.0f), px(111.0f), CARD_TEXT);
         }
         const int left = px(22.0f + static_cast<f32>(splash_highlight(milliseconds)));

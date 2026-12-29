@@ -55,10 +55,16 @@ namespace conjure::editor {
                     mRetry = true;
                     return false;
                 }
-                mActivity->failed = true;
             }
         }
+        const auto activity = mActivity;
         end();
+        // A genuine card failure has its own warning in end(), including one observed during the join.
+        if (!presented && !activity->failed.load()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "Couldn't draw into the editor's window while it was hidden, so it opens now."
+            );
+        }
         return true;
     }
 

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -48,6 +49,30 @@ TEST_SUITE("editor/splash") {
         CHECK(splash_highlight(2400) == first);
     }
 
+    TEST_CASE("splash - each follow reaches one paint even without a change of monitor") {
+        splash_target target = {};
+        splash_screen screen = {100, 200, 1.5f};
+        std::string name = {};
+        CHECK_FALSE(target.take(screen, name));
+        target.follow("Garden", std::nullopt);
+        CHECK(target.take(screen, name));
+        CHECK(name == "Garden");
+        CHECK(screen.x == 100);
+        CHECK_FALSE(target.take(screen, name));
+        target.follow("Garden", screen);
+        CHECK(target.take(screen, name));
+        CHECK_FALSE(target.take(screen, name));
+        // If both notifications arrive before paint, keep the latest name and the last known screen.
+        target.follow("Garden", splash_screen{300, 400, 2.0f});
+        target.follow("Orchard", std::nullopt);
+        CHECK(target.take(screen, name));
+        CHECK(name == "Orchard");
+        CHECK(screen.x == 300);
+        CHECK(screen.y == 400);
+        CHECK(screen.scale == 2.0f);
+        CHECK_FALSE(target.take(screen, name));
+    }
+
     TEST_CASE("splash - the bundled card scales as a whole and changes the line without clearing the name") {
         splash_picture picture = {};
         float scale = 1.0f;
@@ -66,5 +91,42 @@ TEST_SUITE("editor/splash") {
         CHECK_FALSE(std::equal(
           before.begin(), before.begin() + static_cast<std::ptrdiff_t>(count), next.pixels.begin()
         ));
+    }
+
+    TEST_CASE("splash - the scaled rounded edge survives a change of stage and project") {
+        splash_picture picture = {};
+        float scale = 1.0f;
+        int edge = 1;
+        int corner = 2;
+        SUBCASE("100 percent") {}
+        SUBCASE("150 percent") {
+            scale = 1.5f;
+            edge = 2;
+            corner = 3;
+        }
+        REQUIRE(picture.prepare(scale));
+        const auto checkEdge = [edge, corner](const splash_frame &frame) {
+            const auto pixel = [&frame](int x, int y) {
+                return frame.pixels[static_cast<usize>(y * frame.width + x)];
+            };
+            const int right = frame.width - 1;
+            const int bottom = frame.height - 1;
+            for (int i = 0; i < edge; ++i) {
+                CHECK(pixel(20, i) == 0x121418u);
+                CHECK(pixel(20, bottom - i) == 0x121418u);
+                CHECK(pixel(i, bottom - 20) == 0x121418u);
+                CHECK(pixel(right - i, bottom - 20) == 0x121418u);
+            }
+            CHECK(pixel(20, edge) == 0x1d2026u);
+            CHECK(pixel(20, bottom - edge) == 0x1d2026u);
+            CHECK(pixel(edge, bottom - 20) == 0x1d2026u);
+            CHECK(pixel(right - edge, bottom - 20) == 0x1d2026u);
+            // Just inside the rounded window, where a square inner fill would cover the edge.
+            CHECK(pixel(corner, edge) == 0x121418u);
+            CHECK(pixel(right - corner, bottom - edge) == 0x121418u);
+        };
+        checkEdge(picture.draw(engine::startup_stage::STARTING, "", 0));
+        checkEdge(picture.draw(engine::startup_stage::SCANNING, "Garden", 600));
+        checkEdge(picture.draw(engine::startup_stage::COMPILING, "Orchard", 1200));
     }
 }
