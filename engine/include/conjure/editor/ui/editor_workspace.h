@@ -232,6 +232,24 @@ namespace conjure::editor::ui {
                 bool isError = false;                   // the severity: an error, or else a warning
             };
 
+            // Show on Play can replace one front tab. Keep ids, never ImGui pointers, across frames.
+            struct play_front {
+                u32 node = 0;
+                u32 tab = 0;
+            };
+
+            struct play_return {
+                std::vector<play_front> fronts = {};
+                u32 gameNode = 0;
+                u32 gameTab = 0;
+                u32 root = 0;
+                u32 focus = 0;
+                int gameOrder = -1;
+                int previousOrder = -1;
+                math::vec2 floatingPosition = {};
+            };
+
+            play_return mPlayReturn = {};
             panel_registry mPanels = {};
             property_drawer_registry mDrawers = {};
             std::unique_ptr<layout_menu_state> mLayouts{};
@@ -866,6 +884,9 @@ namespace conjure::editor::ui {
             void settle_default_tabs();
             void settle_front_panel();
             [[nodiscard]] bool can_reveal_game();
+            void update_play_tabs(bool playing, bool showOnPlay, bool layoutChanged);
+            void remember_game_tab();
+            [[nodiscard]] bool check_play_tabs(bool stopping);
             void reset_open_states();
             [[nodiscard]] layout_snapshot capture_layout();
             [[nodiscard]] bool use_layout();

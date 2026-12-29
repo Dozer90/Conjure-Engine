@@ -422,7 +422,11 @@ project has an [aspect ratio](project-settings.md#aspect-ratio), the picture kee
 rest of the panel, as in the exported game's window.
 
 Play brings the **Game** tab forward while **Show on Play** is ticked, in the panel's header or in its tab's menu. The
-editor remembers your choice. Click inside the panel to give it the focus before you use the keyboard. For ordinary
+editor remembers your choice. If Play brought **Game** forward, **Stop** returns to the tab it covered. Switch tabs
+in that group, move or close either tab, or change layouts during Play, and the editor keeps your new arrangement.
+You can still check **Console** or **History** in another group without losing the return.
+
+Click inside the panel to give it the focus before you use the keyboard. For ordinary
 mouse input, a click on the picture reaches the game. The bars beside the picture pass movement and releases along, so
 you can finish a drag there. They ignore new presses and scrolling, unless the game holds the pointer.
 

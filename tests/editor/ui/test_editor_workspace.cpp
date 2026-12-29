@@ -2982,6 +2982,202 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(saved.find("history=0") != std::string::npos);
     }
 
+    TEST_CASE("editor_workspace - #504 Stop returns to the displaced tab with its earlier focus") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        const auto settle = [&] {
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        settle();
+        REQUIRE(shown_in_node("viewport"));
+        const char *focus = "viewport";
+        bool quit = false;
+        bool open = false;
+        SUBCASE("agent Stop from Pause") {
+            REQUIRE(editor.context().play().is_editing());
+        }
+        SUBCASE("Game was closed") {
+            workspace.find_panel("game")->set_open(false);
+            settle();
+        }
+        SUBCASE("the Console keeps the keyboard") {
+            focus = "console";
+        }
+        SUBCASE("opening another scene immediately after Stop") {
+            (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
+            (void) editor.ok("scene.new", core::json::object({{"name", "Play Here"}}));
+            open = true;
+        }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        SUBCASE("the game ends itself") {
+            quit = true;
+        }
+#endif
+        REQUIRE(workspace.show_panel(focus));
+        settle();
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(ImGui::GetCurrentContext()->NavWindow).RootWindow == panel_window(focus));
+        (void) editor.ok("play.start");
+        settle();
+        REQUIRE(shown_in_node("game"));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (quit) {
+            CONJURE_REQUIRE_NOT_NULL(editor.context().scripting()).request_play_stop();
+            editor.pump(2);
+            REQUIRE(editor.context().play().is_editing());
+        }
+#endif
+        if (!quit) {
+            (void) editor.ok("play.pause");
+            settle();
+            REQUIRE(shown_in_node("game"));
+            (void) editor.ok("play.stop");
+            if (open) {
+                (void) editor.ok("scene.open", core::json::object({{"path", "scenes/other"}, {"discard", true}}));
+            }
+        }
+        settle();
+        CHECK(shown_in_node("viewport"));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(ImGui::GetCurrentContext()->NavWindow).RootWindow == panel_window(focus));
+    }
+
+    TEST_CASE("editor_workspace - #504 navigating or changing the dock during Play cancels the return") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        const auto settle = [&] {
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        const auto show = [&](const char *name) {
+            REQUIRE(workspace.show_panel(name));
+            settle();
+            REQUIRE(shown_in_node(name));
+        };
+        settle();
+        show("viewport");
+        (void) editor.ok("play.start");
+        settle();
+        REQUIRE(shown_in_node("game"));
+        SUBCASE("Scene and back") {
+            show("viewport");
+        }
+        SUBCASE("close and reopen Scene") {
+            workspace.find_panel("viewport")->set_open(false);
+            settle();
+            show("viewport");
+        }
+        SUBCASE("close and reopen Game") {
+            workspace.find_panel("game")->set_open(false);
+            settle();
+            REQUIRE(shown_in_node("viewport"));
+        }
+        SUBCASE("undock Scene and put it back") {
+            const ImGuiID dock = panel_window("game")->DockNode->ID;
+            ImGui::DockBuilderDockWindow("###viewport", 0);
+            settle();
+            REQUIRE(panel_window("viewport")->DockNode == nullptr);
+            ImGui::DockBuilderDockWindow("###viewport", dock);
+            settle();
+        }
+        SUBCASE("restore the default layout") {
+            workspace.request_layout_reset();
+            settle();
+        }
+        show("game");
+        (void) editor.ok("play.stop");
+        settle();
+        CHECK(shown_in_node("game"));
+    }
+
+    TEST_CASE("editor_workspace - #504 switching other groups preserves the return and their focus") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        const auto settle = [&] {
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        settle();
+        REQUIRE(workspace.show_panel("ai_session"));
+        settle();
+        REQUIRE(shown_in_node("ai_session"));
+        REQUIRE(shown_in_node("viewport"));
+        (void) editor.ok("play.start");
+        settle();
+        REQUIRE(shown_in_node("game"));
+        const char *focused = "assets";
+        SUBCASE("another group and back") {
+            REQUIRE(workspace.show_panel("history"));
+            settle();
+            REQUIRE(shown_in_node("history"));
+            REQUIRE(workspace.show_panel("assets"));
+        }
+        SUBCASE("an error brings Console forward") {
+            focused = "console";
+            editor.context().console().push(core::log_level::ERR, "Game", "Missing sound");
+            REQUIRE(workspace.show_panel("console"));
+        }
+        settle();
+        REQUIRE(shown_in_node(focused));
+        REQUIRE(shown_in_node("game"));
+        (void) editor.ok("play.stop");
+        settle();
+        CHECK(shown_in_node("viewport"));
+        CHECK(shown_in_node(focused));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(ImGui::GetCurrentContext()->NavWindow).RootWindow == panel_window(focused));
+    }
+
+    TEST_CASE("editor_workspace - #504 only an automatic switch can return on Stop") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        const auto settle = [&] {
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        settle();
+        REQUIRE(shown_in_node("viewport"));
+        SUBCASE("Game was already selected") {
+            REQUIRE(workspace.show_panel("game"));
+            settle();
+        }
+        SUBCASE("Show on Play is off") {
+            editor.context().user_settings().showOnPlay = false;
+        }
+        SUBCASE("no Play frame") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.stop");
+            settle();
+            CHECK(shown_in_node("viewport"));
+            return;
+        }
+        (void) editor.ok("play.start");
+        settle();
+        if (!editor.context().user_settings().showOnPlay) {
+            REQUIRE(shown_in_node("viewport"));
+            REQUIRE(workspace.show_panel("game"));
+            settle();
+        }
+        REQUIRE(shown_in_node("game"));
+        (void) editor.ok("play.stop");
+        settle();
+        CHECK(shown_in_node("game"));
+    }
+
     TEST_CASE("editor_workspace - #495 Show on Play brings Game forward once and both controls save the choice") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};

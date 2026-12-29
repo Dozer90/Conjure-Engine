@@ -908,6 +908,10 @@ selected light gets a silhouette with a dark outer edge, while the light gets a 
 the previous draw's editor and framebuffer scales. If the outline pipeline fails, the panel draws boxes
 while the renderer retries.
 
+Show on Play remembers the front tab in each group for one Play session. Stop can restore the tab that Game
+covered while another panel keeps the keyboard. A change of tab in Game's group, a move or close of either
+panel, or a change of layout cancels that return. The workspace holds IDs across frames because a node can disappear.
+
 `ui/scene_picture` is what the Scene and Game panels share: a `scene_view` sized to the panel in
 framebuffer pixels every frame, including during a splitter drag. The renderer queues the view with
 `renderer::submit_view` and its `imgui_renderer` registers the colour texture. The format is set at construction

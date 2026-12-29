@@ -335,6 +335,7 @@ namespace conjure::editor::ui {
         if (!context.has_project()) {
             mInPlay = false;
             mRevealGame = false;
+            mPlayReturn = {};
             // Nowhere to import a drop to.
             mDroppedFiles.clear();
             mDropWaitFrames = 0;
@@ -390,14 +391,7 @@ namespace conjure::editor::ui {
             trust_and_reload(context);
         }
         mStatusBar.draw(context);
-        const bool playing = !context.play().is_editing();
-        mRevealGame = playing && (!mInPlay || mRevealGame) && context.user_settings().showOnPlay &&
-          mPanelToShow.empty();
-        if (mRevealGame && can_reveal_game()) {
-            (void) bring_forward("game");
-            mRevealGame = false;
-        }
-        mInPlay = playing;
+        update_play_tabs(!context.play().is_editing(), context.user_settings().showOnPlay, built);
         // The pump used the last picture's keyboard handoff. Keep it for Scene regardless of panel draw order.
         if (auto *scene = dynamic_cast<viewport_panel *>(find_panel("viewport")); scene != nullptr) {
             scene->mGameKeys = game_takes_keys();

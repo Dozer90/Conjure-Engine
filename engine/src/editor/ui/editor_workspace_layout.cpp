@@ -305,6 +305,8 @@ namespace conjure::editor::ui {
         }
         ensure_settings_handler();
         mLayoutLoaded = true;
+        mPlayReturn = {};
+        mRevealGame = false;
         mLayouts->active.clear();
         if (!context.user_config_directory().empty()) {
             const auto loaded = mLayouts->library.load(context.user_config_directory());
@@ -695,6 +697,125 @@ namespace conjure::editor::ui {
         }
     }
 
+    void editor_workspace::update_play_tabs(bool playing, bool showOnPlay, bool layoutChanged) {
+        // Reopening Game can create its tab at the start of this frame.
+        if (mFrontFrames > 0 && !layoutChanged) {
+            remember_game_tab();
+        }
+        if (mInPlay && (layoutChanged || !check_play_tabs(!playing) || !playing)) {
+            // A pending reveal must not fight the user's next tab, even in the first frame after Play.
+            if (mPanelToFront == "game" && !mPlayReturn.fronts.empty()) {
+                mFrontFrames = 0;
+            }
+            mPlayReturn = {};
+            mRevealGame = false;
+        }
+        if (playing && !mInPlay && showOnPlay && mPanelToShow.empty()) {
+            mRevealGame = true;
+            // A closed Game may have to dock first. Only its eventual group's earlier tab matters.
+            for (const auto &entry : mInstances) {
+                if (!entry.panel->is_open()) {
+                    continue;
+                }
+                const auto *window = ImGui::FindWindowByID(entry.panel->chrome().window_id());
+                const auto *node = window != nullptr ? window->DockNode : nullptr;
+                if (node != nullptr && node->VisibleWindow == window) {
+                    mPlayReturn.fronts.push_back({node->ID, window->TabId});
+                }
+            }
+        }
+        mInPlay = playing;
+        if (mRevealGame && (!showOnPlay || !mPanelToShow.empty())) {
+            mRevealGame = false;
+            mPlayReturn = {};
+        }
+        if (mRevealGame && can_reveal_game()) {
+            const auto *focus = ImGui::GetCurrentContext()->NavWindow;
+            mPlayReturn.focus = focus != nullptr ? focus->RootWindow->ID : 0;
+            (void) bring_forward("game");
+            mRevealGame = false;
+        }
+    }
+
+    void editor_workspace::remember_game_tab() {
+        // A closed Game rejoins its group only when its window begins. Match against the earlier front
+        // then, before settle_front_panel selects Game. A loose window has no other tab to return to.
+        auto &state = mPlayReturn;
+        if (mPanelToFront != "game" || mRevealGame || state.fronts.empty() || state.gameNode != 0) {
+            return;
+        }
+        auto *game = ImGui::FindWindowByID(panel_window_id("game"));
+        auto *node = game != nullptr ? game->DockNode : nullptr;
+        if (node == nullptr || node->TabBar == nullptr) {
+            return;
+        }
+        auto *bar = node->TabBar;
+        const auto front = std::ranges::find(state.fronts, node->ID, &play_front::node);
+        if (front == state.fronts.end() || front->tab == game->TabId) {
+            state = {};
+            return;
+        }
+        auto *before = ImGui::TabBarFindTabByID(bar, front->tab);
+        auto *now = ImGui::TabBarFindTabByID(bar, game->TabId);
+        if (before != nullptr && now != nullptr) {
+            state.gameNode = node->ID;
+            state.gameTab = now->ID;
+            state.gameOrder = ImGui::TabBarGetTabOrder(bar, now);
+            state.previousOrder = ImGui::TabBarGetTabOrder(bar, before);
+            const auto *root = ImGui::DockNodeGetRootNode(node);
+            state.root = root->ID;
+            state.floatingPosition = {root->Pos.x, root->Pos.y};
+        }
+    }
+
+    bool editor_workspace::check_play_tabs(bool stopping) {
+        const auto &state = mPlayReturn;
+        const auto *moving = ImGui::IsMouseDragging(ImGuiMouseButton_Left)
+          ? ImGui::GetCurrentContext()->MovingWindow : nullptr;
+        ImGuiWindow *previous = nullptr;
+        for (const auto &front : state.fronts) {
+            if (front.node != state.gameNode) {
+                continue;
+            }
+            auto *node = ImGui::DockBuilderGetNode(front.node);
+            auto *bar = node != nullptr ? node->TabBar : nullptr;
+            const u32 expected = state.gameTab;
+            if (node == nullptr || node->VisibleWindow == nullptr || node->VisibleWindow->TabId != expected ||
+              (bar != nullptr && bar->NextSelectedTabId != 0 && bar->NextSelectedTabId != expected)) {
+                return false;
+            }
+            auto *game = bar != nullptr ? ImGui::TabBarFindTabByID(bar, state.gameTab) : nullptr;
+            auto *before = bar != nullptr ? ImGui::TabBarFindTabByID(bar, front.tab) : nullptr;
+            const auto *root = ImGui::DockNodeGetRootNode(node);
+            const bool movingGroup = moving != nullptr && moving == root->HostWindow;
+            if (game == nullptr || before == nullptr || before->Window == nullptr ||
+              before->Window->DockNode != node ||
+              bar->ReorderRequestTabId == front.tab || bar->ReorderRequestTabId == state.gameTab ||
+              movingGroup || moving == before->Window || moving == game->Window ||
+              ImGui::TabBarGetTabOrder(bar, game) != state.gameOrder ||
+              ImGui::TabBarGetTabOrder(bar, before) != state.previousOrder ||
+              root->ID != state.root || (root->IsFloatingNode() &&
+              math::vec2(root->Pos.x, root->Pos.y) != state.floatingPosition)) {
+                return false;
+            }
+            previous = before->Window;
+            break;
+        }
+        if (stopping && previous != nullptr) {
+            // Keep an edit in another group live. Otherwise give the old tab its keyboard focus back,
+            // including when the Stop button itself just took it.
+            previous->DockNode->TabBar->SelectedTabId = previous->TabId;
+            const auto *nav = ImGui::GetCurrentContext()->NavWindow;
+            const auto *focused = nav != nullptr ? nav->RootWindow : nullptr;
+            if ((focused != nullptr && focused->DockNode == previous->DockNode) ||
+              (state.focus == previous->ID && !kit::any_popup_open() && !kit::text_input_active() &&
+              (focused == nullptr || focused->DockNode == nullptr))) {
+                ImGui::FocusWindow(previous, ImGuiFocusRequestFlags_RestoreFocusedChild);
+            }
+        }
+        return true;
+    }
+
     bool editor_workspace::can_reveal_game() {
         // Closing a popup restores its previous tab. Wait for that, and never raise a floating
         // Game above a dialog while its buttons still need the pointer.
@@ -774,6 +895,9 @@ namespace conjure::editor::ui {
             }
         }
         if (node == nullptr) {
+            if (mPanelToFront == "game") {
+                mPlayReturn = {};
+            }
             mFrontFrames = 0;
             return;
         }
@@ -782,6 +906,7 @@ namespace conjure::editor::ui {
             // Not in its node's bar yet: it joins as it next begins.
             return;
         }
+        remember_game_tab();
         // As settle_default_tabs: a node selects the focused window's tab every frame, so where the focus is on
         // another window of this node it moves with the tab (as a click on the tab moves it); elsewhere the tab is
         // selected and the focus stays where it is (the Inspector keeps the keyboard while a pin is made).

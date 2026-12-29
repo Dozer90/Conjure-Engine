@@ -1841,7 +1841,9 @@ As built (2026-12-28), what the first games asked for:
   `layouts.json` that is damaged, too large, or changed by another editor meanwhile is never written over: saving is off
   and says why.
 - **Game** (#489). Show on Play, in the panel's tab row and tab menu, brings the panel to the front when play starts. It
-  waits for an open popup and for a text field that has the keyboard. On at first, kept per user.
+  waits for an open popup and for a text field that has the keyboard. On at first, kept per user. On Stop (#504)
+  the displaced tab returns unless someone switched tabs in that group, moved or closed either panel, or changed
+  layouts. Another group with the keyboard keeps it.
 - **Console** (#489). Levels is a list of check boxes, Info and above at first. Group duplicates, on at first, shows
   equal lines as one with a count, at the place of the latest. Both are kept per user; the category filter is not.
 - **AI Session** (#498; `panels/session_actions`). One row for each request with its time, what it does, to what, and
