@@ -1,5 +1,7 @@
 #include "conjure/renderer/gltf_importer.h"
+#include "conjure/renderer/jpeg_xl.h"
 #include "conjure/renderer/log_category.h"
+#include "conjure/renderer/renderer_error.h"
 #include "renderer/assets/blob_io.h"
 #include "renderer/import/file_bytes.h"
 #include "renderer/import/tangent_generator.h"
@@ -858,6 +860,7 @@ namespace {
       const cgltf_mesh &mesh,
       std::string_view meshName,
       const imported_mesh &imported,
+      std::span<const u32> textureMap,
       bool split
     ) {
         std::vector<const cgltf_material *> affected = {};
@@ -871,7 +874,8 @@ namespace {
             const u32 slotOwner = imported.asset.submeshes()[primitiveIndex].materialSlot;
             const cgltf_material *material = mesh.primitives[split ? primitiveIndex : slotOwner].material;
             // The unlit path of the forward shader never samples the normal texture.
-            if (material == nullptr || material->unlit || material->normal_texture.texture == nullptr) {
+            if (material == nullptr || material->unlit || material->normal_texture.texture == nullptr ||
+              textureMap[index_of(data, material->normal_texture.texture)] == INVALID_INDEX) {
                 continue;
             }
             if (std::find(affected.begin(), affected.end(), material) == affected.end()) {
@@ -983,6 +987,9 @@ namespace {
             const cgltf_options options = make_options();
             void *decoded = nullptr;
             const cgltf_result result = cgltf_load_buffer_base64(&options, decodedSize, encoded.data(), &decoded);
+            if (result == cgltf_result_out_of_memory) {
+                return core::make_error(core::error_code::OUT_OF_MEMORY, "gltf: cannot unpack image {}", imageIndex);
+            }
             if (result != cgltf_result_success || decoded == nullptr) {
                 return parse_failure(std::format("image {} base64 data does not decode", imageIndex));
             }
@@ -999,12 +1006,15 @@ namespace {
         path.resize(std::strlen(path.c_str()));
         core::result<std::vector<std::byte>> bytes = reader(path);
         if (!bytes.has_value()) {
-            return core::make_error(
-              core::error_code::NOT_FOUND,
-              "gltf: external image '{}': {}",
-              path,
-              bytes.get_error().message()
-            );
+            const core::error &failure = bytes.get_error();
+            const bool missing = failure.generic_code() == core::error_code::NOT_FOUND ||
+              failure.is(assets::assets_error::NOT_FOUND);
+            // A transient read failure must leave the last good import intact.
+            if (failure.generic_code() == core::error_code::INVALID_ARGUMENT) {
+                return failure;
+            }
+            const core::error_code code = missing ? core::error_code::NOT_FOUND : core::error_code::IO_FAILURE;
+            return core::make_error(code, "gltf: external image '{}': {}", path, failure.message());
         }
         return bytes;
     }
@@ -1015,17 +1025,19 @@ namespace {
     [[nodiscard]] core::result<material_desc> import_material(
       const cgltf_data &data,
       const cgltf_material &material,
+      std::span<const u32> textureMap,
       material_texture_indices &textureIndices,
       std::vector<std::string> &warnings
     ) {
         material_desc desc = {};
         textureIndices.fill(INVALID_INDEX);
         const auto bind = [&](const cgltf_texture_view &view, material_texture slot) {
-            if (view.texture == nullptr) {
+            const u32 source = index_of(data, view.texture);
+            if (source == INVALID_INDEX || textureMap[source] == INVALID_INDEX) {
                 return;
             }
             const usize index = static_cast<usize>(slot);
-            textureIndices[index] = index_of(data, view.texture);
+            textureIndices[index] = textureMap[source];
             desc.textureUvSets[index] = static_cast<u8>(std::min(view.texcoord, 1));
             if (view.has_transform) {
                 warnings.push_back(
@@ -1424,6 +1436,7 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
     // Textures: one per glTF texture, decoded in the colour space of its first use.
     std::vector<texture_colour_space> colourSpaces(data.textures_count, texture_colour_space::LINEAR);
     std::vector<bool> colourSpaceKnown(data.textures_count, false);
+    std::vector<std::pair<u32, std::string_view>> mixedUses = {};
     const auto noteUse = [&](
       const cgltf_texture_view &view,
       texture_colour_space space,
@@ -1437,9 +1450,7 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
             colourSpaces[index] = space;
             colourSpaceKnown[index] = true;
         } else if (colourSpaces[index] != space) {
-            result.warnings.push_back(
-              std::format("material '{}': texture {} is used both as colour and as data", materialName, index)
-            );
+            mixedUses.emplace_back(index, materialName);
         }
     };
     for (cgltf_size index = 0; index < data.materials_count; ++index) {
@@ -1457,21 +1468,56 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
         noteUse(material.occlusion_texture, texture_colour_space::LINEAR, materialName);
         noteUse(material.emissive_texture, texture_colour_space::SRGB, materialName);
     }
+    // Slots index the packed successes. Asset paths keep the original indices, including any gaps.
+    std::vector<u32> textureMap(data.textures_count, INVALID_INDEX);
     for (cgltf_size index = 0; index < data.textures_count; ++index) {
         const cgltf_texture &texture = data.textures[index];
-        if (texture.image == nullptr) {
-            return parse_failure(std::format("texture {} has no image", index));
-        }
-        std::vector<std::byte> encoded = {};
-        CONJURE_TRY_ASSIGN(encoded, image_bytes(*texture.image, reader, static_cast<u32>(texture.image - data.images)));
-        core::result<texture_asset> decoded = texture_asset::decode(encoded, colourSpaces[index], true);
-        if (!decoded.has_value()) {
-            return core::make_error(
-              core::error_code::PARSE_FAILURE,
-              "gltf: texture {}: {}",
+        const auto skip = [&](std::string_view reason) {
+            std::string_view name = name_or_empty(texture.name);
+            if (name.empty() && texture.image != nullptr) {
+                name = name_or_empty(texture.image->name);
+                const std::string_view uri = name_or_empty(texture.image->uri);
+                if (name.empty() && !uri.starts_with("data:")) {
+                    name = uri;
+                }
+            }
+            result.warnings.push_back(std::format(
+              "Texture {}{} was left empty. {} Restore or replace the picture and reimport the model.",
               index,
-              decoded.get_error().message()
-            );
+              name.empty() ? std::string() : std::format(" ('{}')", name),
+              reason
+            ));
+        };
+        if (texture.image == nullptr) {
+            skip("The model gives no supported picture for this texture.");
+            continue;
+        }
+        const cgltf_image &image = *texture.image;
+        const auto encoded = image_bytes(image, reader, static_cast<u32>(&image - data.images));
+        if (!encoded.has_value()) {
+            const core::error_code code = encoded.get_error().generic_code();
+            if (code == core::error_code::INVALID_ARGUMENT) {
+                // As for buffers, refusing a path outside the directory still fails with NOT_FOUND.
+                return core::make_error(core::error_code::NOT_FOUND, encoded.get_error().message());
+            }
+            if (image.buffer_view != nullptr ||
+              (code != core::error_code::NOT_FOUND && code != core::error_code::PARSE_FAILURE)) {
+                return encoded.get_error();
+            }
+            skip(code == core::error_code::NOT_FOUND ? "The picture is missing." : "The embedded picture is damaged.");
+            continue;
+        }
+        core::result<texture_asset> decoded = texture_asset::decode(encoded.value(), colourSpaces[index], true);
+        if (!decoded.has_value()) {
+            const core::error &failure = decoded.get_error();
+            const core::error_code code = failure.generic_code();
+            if (!failure.is(renderer_error::DECODE_FAILED) && code != core::error_code::INVALID_ARGUMENT &&
+              code != core::error_code::UNSUPPORTED) {
+                return failure;
+            }
+            skip(is_jpeg_xl(encoded.value()) ? "The JPEG XL picture is damaged or unsupported." :
+              "The picture is damaged or in a format Conjure can't read.");
+            continue;
         }
         texture_asset &asset = decoded.value();
         apply_sampler(texture.sampler, asset);
@@ -1480,7 +1526,16 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
             texture.image->name != nullptr ? texture.image->name : std::format("texture_{}", index)
           )
         );
+        textureMap[index] = static_cast<u32>(result.textures.size());
+        result.textureSubPaths.push_back(std::format("texture/{}", index));
         result.textures.push_back(std::move(asset));
+    }
+    for (const auto &[index, materialName] : mixedUses) {
+        if (textureMap[index] != INVALID_INDEX) {
+            result.warnings.push_back(
+              std::format("material '{}': texture {} is used both as colour and as data", materialName, index)
+            );
+        }
     }
 
     // Materials.
@@ -1488,7 +1543,7 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
         const cgltf_material &material = data.materials[index];
         material_texture_indices textureIndices = {};
         material_desc desc = {};
-        CONJURE_TRY_ASSIGN(desc, import_material(data, material, textureIndices, result.warnings));
+        CONJURE_TRY_ASSIGN(desc, import_material(data, material, textureMap, textureIndices, result.warnings));
         result.materials.emplace_back(desc, material_asset_name(data, material));
         result.materialTextures.push_back(textureIndices);
     }
@@ -1518,7 +1573,7 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
             result.warnings.push_back(std::move(warning));
         }
         if (!options.generateTangents) {
-            warning = normal_tangent_warning(data, mesh, meshName, imported, split);
+            warning = normal_tangent_warning(data, mesh, meshName, imported, textureMap, split);
             if (!warning.empty()) {
                 result.warnings.push_back(std::move(warning));
             }
@@ -1748,10 +1803,9 @@ core::result<assets::import_output> gltf_asset_importer::import(assets::import_c
     assets::import_output output = {};
     std::vector<assets::asset_id> textureIds = {};
     for (usize index = 0; index < result.textures.size(); ++index) {
-        const assets::asset_id id = context.sub_asset_id(std::format("texture/{}", index));
-        textureIds.push_back(id);
         assets::imported_asset asset = {};
-        asset.subPath = std::format("texture/{}", index);
+        asset.subPath = result.textureSubPaths[index];
+        textureIds.push_back(context.sub_asset_id(asset.subPath));
         asset.displayName = std::string(result.textures[index].name());
         asset.type = assets::asset_type_traits<texture_asset>::id();
         asset.payload = result.textures[index].write_blob();

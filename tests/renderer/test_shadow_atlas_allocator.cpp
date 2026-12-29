@@ -10,6 +10,7 @@
 
 #include <set>
 #include <span>
+#include <utility>
 #include <vector>
 
 // The quadtree shadow atlas (docs/design/02_renderer.md R9, 3.4, 10 "test_shadow_atlas_allocator"):
@@ -320,6 +321,150 @@ TEST_SUITE("renderer/shadow_atlas_allocator") {
         allocator.allocate(rotated);
         CONJURE_CHECK_NO_ALLOCATIONS(allocator.allocate(requests));
         CONJURE_CHECK_NO_ALLOCATIONS(allocator.allocate(rotated));
+        CHECK(tiles_disjoint(allocator));
+    }
+
+    TEST_CASE("regression - F376 a new shadow displaces only the lowest ranked reservation") {
+        shadow_atlas_allocator allocator(512);
+        const std::vector<atlas_request> old = {
+          request(1, 256), request(2, 256), request(3, 256), request(4, 256)
+        };
+        allocator.allocate(old);
+        const std::vector<atlas_tile> tiles(allocator.tiles().begin(), allocator.tiles().end());
+        REQUIRE(tiles.size() == 4);
+
+        // Light 3 now ranks last. Light 4 keeps its spot even though it was last in the old order.
+        const std::vector<atlas_request> changed = {request(5, 512), old[3], old[0], old[1], old[2]};
+        allocator.allocate(changed);
+        REQUIRE(allocator.tiles().size() == 4);
+        CHECK(allocator.dropped_count() == 1);
+        CHECK(allocator.reused_count() == 3);
+        CHECK(allocator.allocations()[0].grantedSize == 256);
+        CHECK(allocator.allocations()[4].tileCount == 0);
+        CHECK(allocator.tiles()[0] == tiles[2]);
+        CHECK(allocator.tiles()[1] == tiles[3]);
+        CHECK(allocator.tiles()[2] == tiles[0]);
+        CHECK(allocator.tiles()[3] == tiles[1]);
+        CHECK(tiles_disjoint(allocator));
+        allocator.allocate(changed);
+        CONJURE_CHECK_NO_ALLOCATIONS(allocator.allocate(changed));
+        CHECK(allocator.reused_count() == 4);
+        CHECK(allocator.allocations()[4].tileCount == 0);
+    }
+
+    TEST_CASE("regression - F376 an incoming point shadow can reclaim two reservations and reuse all six faces") {
+        shadow_atlas_allocator allocator(1024);
+        std::vector<atlas_request> lights = {
+          request(1, 512), request(2, 512), request(3, 512), request(4, 512)
+        };
+        allocator.allocate(lights);
+        lights.insert(lights.begin(), request(5, 512, 6));
+        allocator.allocate(lights);
+        CHECK(allocator.reused_count() == 2);
+        CHECK(allocator.dropped_count() == 0);
+        REQUIRE(allocator.tiles().size() == 10);
+        REQUIRE(allocator.allocations()[0].tileCount == 6);
+        for (u32 face = 0; face < 6; ++face) {
+            CHECK(allocator.tiles()[face].size == 256);
+        }
+        CHECK(allocator.allocations()[1].grantedSize == 512);
+        CHECK(allocator.allocations()[2].grantedSize == 512);
+        CHECK(allocator.allocations()[3].grantedSize == 256);
+        CHECK(allocator.allocations()[4].grantedSize == 256);
+        CHECK(tiles_disjoint(allocator));
+        allocator.allocate(lights);
+        CHECK(allocator.reused_count() == 10);
+    }
+
+    TEST_CASE("regression - F376 an impossible point light leaves lower reservations in place") {
+        shadow_atlas_allocator allocator(1024);
+        std::vector<atlas_request> lights = {};
+        for (u64 key = 1; key <= 16; ++key) {
+            lights.push_back(request(key, 256));
+        }
+        allocator.allocate(lights);
+        const std::vector<atlas_tile> before(allocator.tiles().begin(), allocator.tiles().end());
+        lights.insert(lights.begin() + 11, request(17, 256, 6));
+        allocator.allocate(lights);
+        CHECK(allocator.allocations()[11].tileCount == 0);
+        CHECK(allocator.dropped_count() == 1);
+        CHECK(allocator.reused_count() == 16);
+        CHECK(std::vector<atlas_tile>(allocator.tiles().begin(), allocator.tiles().end()) == before);
+
+        // Move the point up one place. Then an extra spot outranks it, taking only one of six cells.
+        std::swap(lights[10], lights[11]);
+        allocator.allocate(lights);
+        CHECK(allocator.allocations()[10].tileCount == 6);
+        CHECK(allocator.reused_count() == 10);
+        CHECK(allocator.dropped_count() == 6);
+        std::swap(lights[10], lights[11]);
+        CONJURE_CHECK_NO_ALLOCATIONS(allocator.allocate(lights));
+        CHECK(allocator.allocations()[11].tileCount == 0);
+        CHECK(allocator.reused_count() == 10);
+        CHECK(allocator.dropped_count() == 1);
+        CHECK(allocator.tiles().size() == 16);
+        CHECK(tiles_disjoint(allocator));
+    }
+
+    TEST_CASE("regression - F376 reduced tiles wait for two free frames before growing in place") {
+        shadow_atlas_allocator allocator(512);
+        const std::vector<atlas_request> spot = {request(1, 256)};
+        const std::vector<atlas_request> crowded = {request(2, 512), spot[0]};
+        const std::vector<atlas_request> alone = {crowded[0]};
+        allocator.allocate(spot);
+        allocator.allocate(crowded);
+        // Even the most important request halves before displacing an existing shadow.
+        REQUIRE(allocator.tiles().size() == 2);
+        CHECK(allocator.reused_count() == 1);
+        const atlas_tile small = allocator.tiles()[allocator.allocations()[0].firstTile];
+        CHECK(small.size == 256);
+        for (u32 frame = 0; frame < 4; ++frame) {
+            allocator.allocate(alone);
+            CHECK(allocator.tiles()[0] == small);
+            allocator.allocate(crowded);
+            CHECK(allocator.dropped_count() == 0);
+            CHECK(allocator.tiles()[0] == small);
+        }
+        CONJURE_CHECK_NO_ALLOCATIONS(allocator.allocate(alone));
+        CHECK(allocator.tiles()[0] == small);
+        CONJURE_CHECK_NO_ALLOCATIONS(allocator.allocate(alone));
+        REQUIRE(allocator.tiles().size() == 1);
+        CHECK(allocator.tiles()[0].size == 512);
+        CHECK(allocator.reused_count() == 0);
+        allocator.allocate(alone);
+        CHECK(allocator.reused_count() == 1);
+        CHECK(allocator.allocations()[0].grantedSize == 512);
+    }
+
+    TEST_CASE("regression - F376 a point shadow recovers all six full faces together") {
+        shadow_atlas_allocator allocator(2048);
+        // Keep one tile from each of eleven 512 blocks. Plenty of free cells but only five
+        // whole blocks: a failed sixth claim must restore every original face.
+        std::vector<atlas_request> filled = {};
+        for (u64 key = 1; key <= 64; ++key) {
+            filled.push_back(request(key, 256));
+        }
+        allocator.allocate(filled);
+        std::vector<atlas_request> lights = {request(65, 512, 6)};
+        for (usize block = 0; block < 11; ++block) {
+            lights.push_back(filled[4 * block]);
+        }
+        allocator.allocate(lights);
+        REQUIRE(allocator.allocations()[0].grantedSize == 256);
+        const std::vector<atlas_tile> small(allocator.tiles().begin(), allocator.tiles().end());
+        allocator.allocate(lights);
+        CHECK(std::vector<atlas_tile>(allocator.tiles().begin(), allocator.tiles().end()) == small);
+        CHECK(tiles_disjoint(allocator));
+        lights.pop_back();
+        allocator.allocate(lights);
+        CHECK(allocator.allocations()[0].grantedSize == 256);
+        CONJURE_CHECK_NO_ALLOCATIONS(allocator.allocate(lights));
+        CHECK(allocator.reused_count() == 10);
+        REQUIRE(allocator.tiles().size() == 16);
+        REQUIRE(allocator.allocations()[0].tileCount == 6);
+        for (u32 face = 0; face < 6; ++face) {
+            CHECK(allocator.tiles()[face].size == 512);
+        }
         CHECK(tiles_disjoint(allocator));
     }
 

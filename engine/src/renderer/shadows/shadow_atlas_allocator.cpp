@@ -1,4 +1,5 @@
 #include "renderer/shadows/shadow_atlas_allocator.h"
+#include "renderer/shadows/local_light_projection.h"
 
 #include "conjure/renderer/light.h"
 
@@ -90,11 +91,14 @@ void shadow_atlas_allocator::reset() {
 }
 
 void shadow_atlas_allocator::split_node(u32 nodeIndex) {
+    mNodes[nodeIndex].split = true;
+    if (mNodes[nodeIndex].firstChild != 0) {
+        return;   // The four empty children of a released tile are still here.
+    }
     const u32 childSize = mNodes[nodeIndex].size / 2;
     const u32 x = mNodes[nodeIndex].x;
     const u32 y = mNodes[nodeIndex].y;
     const u32 firstChild = static_cast<u32>(mNodes.size());
-    mNodes[nodeIndex].split = true;
     mNodes[nodeIndex].firstChild = firstChild;
     for (u32 child = 0; child < 4; ++child) {
         node childNode = {};
@@ -166,10 +170,33 @@ bool shadow_atlas_allocator::claim_exact(u32 nodeIndex, const atlas_tile &tile) 
     return false;
 }
 
-bool shadow_atlas_allocator::allocate_tiles(u32 size, u8 tileCount) {
+void shadow_atlas_allocator::release_tile(u32 nodeIndex, const atlas_tile &tile) {
+    node &current = mNodes[nodeIndex];
+    if (current.size == tile.size) {
+        current.occupied = false;
+        return;
+    }
+    const u32 column = tile.x >= current.x + current.size / 2 ? 1u : 0u;
+    const u32 row = tile.y >= current.y + current.size / 2 ? 1u : 0u;
+    release_tile(current.firstChild + row * 2 + column, tile);
+
+    // The parent can serve a larger request again when its last occupied descendant goes.
+    for (u32 child = 0; child < 4; ++child) {
+        const node &part = mNodes[current.firstChild + child];
+        if (part.occupied || part.split) {
+            return;
+        }
+    }
+    current.split = false;
+}
+
+bool shadow_atlas_allocator::allocate_tiles(u32 size, u8 tileCount, std::span<const atlas_tile> replace) {
     // All or nothing: the tree is restored when one of the tiles does not fit. The backup is a
     // member so the copy reuses its capacity frame after frame (vector assignment never shrinks).
     mNodesBackup = mNodes;
+    for (const atlas_tile &old : replace) {
+        release_tile(0, old);
+    }
     const usize firstTile = mTiles.size();
     for (u8 index = 0; index < tileCount; ++index) {
         atlas_tile tile = {};
@@ -183,7 +210,66 @@ bool shadow_atlas_allocator::allocate_tiles(u32 size, u8 tileCount) {
     return true;
 }
 
+usize shadow_atlas_allocator::cells(u32 size, u8 tileCount) const noexcept {
+    const usize edge = size / mMinTile;
+    return edge * edge * tileCount;
+}
+
+void shadow_atlas_allocator::grow_reduced(usize freeCells) {
+    // Probe only spare room after every request has had its turn. The old faces count towards
+    // the replacement, including the case where they are all that prevents a parent from merging.
+    for (atlas_allocation &allocation : mAllocations) {
+        const u16 pending = allocation.pendingSize;
+        allocation.pendingSize = 0;
+        if (allocation.tileCount == 0) {
+            continue;
+        }
+        const usize available = freeCells + cells(allocation.grantedSize, allocation.tileCount);
+        const u32 wanted = std::min<u32>(clamp_shadow_resolution(allocation.requestedSize), mMaxTile);
+        for (u32 size = wanted; size > allocation.grantedSize; size /= 2) {
+            const usize needed = cells(size, allocation.tileCount);
+            if (needed > available) {
+                continue;
+            }
+            const usize end = mTiles.size();
+            const auto old = std::span<const atlas_tile>(mTiles).subspan(allocation.firstTile, allocation.tileCount);
+            if (!allocate_tiles(size, allocation.tileCount, old)) {
+                continue;
+            }
+            if (pending >= size) {
+                for (u8 face = 0; face < allocation.tileCount; ++face) {
+                    mTiles[allocation.firstTile + face] = mTiles[end + face];
+                }
+                allocation.grantedSize = static_cast<u16>(size);
+                mReused -= allocation.tileCount;
+                freeCells = available - needed;
+            } else {
+                // A single quiet frame between two crowded ones must not change resolution.
+                mNodes = mNodesBackup;
+                allocation.pendingSize = static_cast<u16>(size);
+            }
+            mTiles.resize(end);
+            break;
+        }
+    }
+}
+
 void shadow_atlas_allocator::allocate(std::span<const atlas_request> requests) {
+    if (requests.empty()) {
+        reset();
+        return;
+    }
+    // A rank change can replace spots with point lights. Size both histories for the same
+    // workload, bounded by the atlas, so that neither the change nor its reversal allocates.
+    usize remaining = cells(mAtlasSize, 1);
+    const usize faces = std::min(remaining, requests.size() * POINT_LIGHT_FACE_COUNT);
+    const usize depth = static_cast<usize>(std::bit_width(mAtlasSize / mMinTile) - 1);
+    const usize nodes = std::min((4 * remaining - 1) / 3, 1 + 4 * depth * faces);
+    mNodes.reserve(nodes);
+    mNodesBackup.reserve(nodes);
+    mTiles.reserve(std::min(remaining, faces + POINT_LIGHT_FACE_COUNT));   // one tentative replacement
+    mPreviousTiles.reserve(faces);
+    mPreviousAllocations.reserve(requests.size());
     mPreviousTiles = mTiles;
     mPreviousAllocations = mAllocations;
     rebuild_tree();
@@ -192,9 +278,9 @@ void shadow_atlas_allocator::allocate(std::span<const atlas_request> requests) {
     mDropped = 0;
     mReused = 0;
 
-    // Pass 1: lights whose request is unchanged keep their tiles (stable map coordinates).
-    std::vector<bool> &settled = mSettled;
-    settled.assign(requests.size(), false);
+    // Reserve unchanged requests. Until each request's turn, firstTile still indexes the old
+    // frame, so withdrawing a reservation cannot leave holes in this frame's tile list.
+    usize freeCells = remaining;
     for (usize index = 0; index < requests.size(); ++index) {
         const atlas_request &request = requests[index];
         const auto unchanged = [&request](const atlas_allocation &entry) {
@@ -206,7 +292,6 @@ void shadow_atlas_allocator::allocate(std::span<const atlas_request> requests) {
             continue;
         }
         mNodesBackup = mNodes;
-        const usize firstTile = mTiles.size();
         bool kept = true;
         for (u8 tile = 0; tile < previous->tileCount; ++tile) {
             const atlas_tile &old = mPreviousTiles[previous->firstTile + tile];
@@ -214,36 +299,47 @@ void shadow_atlas_allocator::allocate(std::span<const atlas_request> requests) {
                 kept = false;
                 break;
             }
-            mTiles.push_back(old);
         }
         if (!kept) {
             mNodes = mNodesBackup;
-            mTiles.resize(firstTile);
             continue;
         }
-        atlas_allocation &allocation = mAllocations[index];
-        allocation.lightKey = request.lightKey;
-        allocation.firstTile = static_cast<u32>(firstTile);
-        allocation.tileCount = request.tileCount;
-        allocation.grantedSize = previous->grantedSize;
-        allocation.requestedSize = request.size;
-        settled[index] = true;
-        mReused += request.tileCount;
+        mAllocations[index] = *previous;
+        freeCells -= cells(previous->grantedSize, previous->tileCount);
     }
 
-    // Pass 2: everyone else, in importance order, largest size that fits.
+    // At minimum size every free cell fits one face regardless of fragmentation. 'remaining'
+    // includes lower-ranked reservations. Never evict if even releasing them all would fail.
+    usize last = requests.size();
     for (usize index = 0; index < requests.size(); ++index) {
-        if (settled[index]) {
+        atlas_allocation &allocation = mAllocations[index];
+        if (allocation.tileCount != 0) {
+            const u32 previous = allocation.firstTile;
+            allocation.firstTile = static_cast<u32>(mTiles.size());
+            for (u8 face = 0; face < allocation.tileCount; ++face) {
+                mTiles.push_back(mPreviousTiles[previous + face]);
+            }
+            mReused += allocation.tileCount;
+            remaining -= cells(allocation.grantedSize, allocation.tileCount);
             continue;
         }
         const atlas_request &request = requests[index];
-        atlas_allocation &allocation = mAllocations[index];
         allocation.lightKey = request.lightKey;
-        allocation.tileCount = 0;
-        allocation.grantedSize = 0;
         allocation.requestedSize = request.size;
         if (request.tileCount == 0) {
             continue;
+        }
+        if (remaining < request.tileCount) {
+            ++mDropped;
+            continue;
+        }
+        while (freeCells < request.tileCount) {
+            atlas_allocation &victim = mAllocations[--last];
+            for (u8 face = 0; face < victim.tileCount; ++face) {
+                release_tile(0, mPreviousTiles[victim.firstTile + face]);
+            }
+            freeCells += cells(victim.grantedSize, victim.tileCount);
+            victim = {};
         }
         u32 size = std::clamp<u32>(clamp_shadow_resolution(request.size), mMinTile, mMaxTile);
         bool granted = false;
@@ -253,6 +349,9 @@ void shadow_atlas_allocator::allocate(std::span<const atlas_request> requests) {
                 allocation.firstTile = static_cast<u32>(firstTile);
                 allocation.tileCount = request.tileCount;
                 allocation.grantedSize = static_cast<u16>(size);
+                const usize used = cells(size, request.tileCount);
+                freeCells -= used;
+                remaining -= used;
                 granted = true;
                 break;
             }
@@ -262,4 +361,5 @@ void shadow_atlas_allocator::allocate(std::span<const atlas_request> requests) {
             ++mDropped;
         }
     }
+    grow_reduced(freeCells);
 }

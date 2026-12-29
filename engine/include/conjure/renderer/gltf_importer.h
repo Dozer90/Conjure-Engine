@@ -37,7 +37,7 @@ namespace conjure::renderer {
     /// other primitives of its mesh have none (sweep-2026-11-12 F391). Version 4 reuses matching
     /// materials for later primitives and reports the first substitution on each mesh (F051).
     /// Version 5 adds numbered mesh parts when one renderer cannot draw all the materials (#373).
-    /// Version 6 rebuilds the colour texture mips with alpha weighting for transparent pictures.
+    /// Version 6 alpha-weights colour mips and imports the model even when a picture is missing or damaged.
     /// </summary>
     inline constexpr u32 GLTF_IMPORTER_VERSION = 6;
     inline constexpr std::array<std::string_view, 2> GLTF_EXTENSIONS = {".gltf", ".glb"};
@@ -121,6 +121,8 @@ namespace conjure::renderer {
         std::vector<std::string> warnings = {};
         /// <summary>One stable asset subpath per mesh, including the appended material parts.</summary>
         std::vector<std::string> meshSubPaths = {};
+        /// <summary>One subpath per imported texture, numbered by its original glTF index even after a gap.</summary>
+        std::vector<std::string> textureSubPaths = {};
     };
 
     /// <summary>
@@ -149,13 +151,14 @@ namespace conjure::renderer {
             ) const;
 
             /// <summary>
-            /// Imports from memory; external buffers and images are read through 'reader' (a null
-            /// reader fails them with NOT_FOUND). Fails with PARSE_FAILURE for malformed glTF (also an
+            /// Imports from memory. External buffers and images are read through 'reader' (a null reader
+            /// treats them as missing). A missing, unsupported or damaged picture leaves its slots empty
+            /// with a warning. Other read errors fail the import. Fails with PARSE_FAILURE for malformed glTF (also an
             /// accessor or buffer view reaching past its buffer, a byteStride above 252, a node cycle,
             /// a COLOR_0 that is not VEC3 or VEC4, a mesh past 2^28 vertices or 2^30 indices, a POSITION
             /// without a buffer view whose sparse elements leave more than 2^20 vertices unset, or a
             /// material factor, imported light or camera value or node transform that is not finite, as
-            /// 1e999 or nan in the file reads), NOT_FOUND for a missing buffer or image and UNSUPPORTED for
+            /// 1e999 or nan in the file reads), NOT_FOUND for a missing buffer and UNSUPPORTED for
             /// points / lines topology or an accessor layout the importer cannot read. Node hierarchies of
             /// any depth import without recursion; a root the scene lists more than once is imported once,
             /// with a warning.

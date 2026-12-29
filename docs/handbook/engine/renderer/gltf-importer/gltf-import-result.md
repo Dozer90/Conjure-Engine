@@ -37,6 +37,7 @@ struct gltf_import_result
 <tr><td>public</td><td><code class="signature">meshSubPaths</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td>One stable asset subpath per mesh, including the appended material parts.</td></tr>
 <tr><td>public</td><td><code class="signature">model</code></td><td><code class="signature"><a href="../model-asset/model-asset.html">model_asset</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">textures</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../texture-asset/texture-asset.html">texture_<wbr>asset</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">texture<wbr>Sub<wbr>Paths</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td>One subpath per imported texture, numbered by its original glTF index even after a gap.</td></tr>
 <tr><td>public</td><td><code class="signature">warnings</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>

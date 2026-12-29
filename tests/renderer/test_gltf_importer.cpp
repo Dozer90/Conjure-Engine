@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/approx.h"
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "gltf_test_builder.h"
 #include "renderer_test_support.h"
@@ -11,12 +12,17 @@
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/model_asset.h"
+#include "conjure/renderer/renderer.h"
 #include "conjure/renderer/texture_asset.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_source.h"
+#include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/assets_error.h"
 #include "conjure/core/image.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
@@ -1210,7 +1216,7 @@ TEST_SUITE("renderer/gltf_importer") {
             }
         }
 
-        // A broken JPEG XL image fails the import like a broken PNG.
+        // The picture is optional. Keep the geometry and name JPEG XL in the warning.
         gltf_test_builder broken = {};
         const std::vector<std::byte> truncated(colourFile.value().begin(), colourFile.value().begin() + 12);
         const u32 brokenTexture = broken.add_encoded_texture(truncated, "image/jxl");
@@ -1221,12 +1227,77 @@ TEST_SUITE("renderer/gltf_importer") {
         node.mesh = 0;
         broken.add_node(node);
         const gltf_importer importer = {};
-        const core::result<gltf_import_result> failed =
+        const core::result<gltf_import_result> partial =
           importer.import_bytes(bytes_of(broken.build_embedded()), gltf_import_options(), nullptr);
-        CONJURE_CHECK_ERROR(failed, core::error_code::PARSE_FAILURE);
-        if (!failed.has_value()) {
-            CHECK(failed.get_error().message().find("JPEG XL") != std::string::npos);
+        CONJURE_REQUIRE_OK(partial);
+        CHECK(partial->meshes.size() == 1);
+        CHECK(partial->textures.empty());
+        REQUIRE(partial->materialTextures.size() == 1);
+        CHECK(partial->materialTextures[0][static_cast<usize>(material_texture::BASE_COLOUR)] == INVALID_INDEX);
+        CHECK(partial->warnings.size() == 1);
+        CHECK(import_warning_count(*partial, "JPEG XL") == 1);
+    }
+
+    TEST_CASE("regression - F390 each missing or unreadable texture warns once across all its slots") {
+        const std::string text = triangle_document(
+          R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":0}},)"
+          R"("normalTexture":{"index":0},"occlusionTexture":{"index":1},"emissiveTexture":{"index":2}})",
+          "",
+          R"("textures":[{"source":0},{"name":"cloth","source":1},{"source":2}],)"
+          R"("images":[{"uri":"gone.png"},{"uri":"data:image/test;base64,YWJj"},{"uri":"data:image/png,?"}],)"
+        );
+        gltf_import_options options = {};
+        options.generateTangents = false;
+        const gltf_file_reader missing = [](std::string_view) -> core::result<std::vector<std::byte>> {
+            return core::make_error(core::error_code::NOT_FOUND, "missing");
+        };
+        const auto result = gltf_importer().import_bytes(bytes_of(text), options, missing);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(result->meshes.size() == 1);
+        CHECK(result->textures.empty());
+        REQUIRE(result->materialTextures.size() == 1);
+        for (const u32 index : result->materialTextures[0]) {
+            CHECK(index == INVALID_INDEX);
         }
+        CHECK(result->warnings.size() == 3);
+        CHECK(import_warning_count(*result, "gone.png") == 1);
+        CHECK(import_warning_count(*result, "missing") == 1);
+        CHECK(import_warning_count(*result, "cloth") == 1);
+        CHECK(import_warning_count(*result, "Texture 2") == 1);
+        CHECK(import_warning_count(*result, "data:image") == 0);
+        CHECK(import_warning_count(*result, "reimport") == 3);
+    }
+
+    TEST_CASE("regression - F390 a glTF texture without a source leaves the later picture usable") {
+        core::image image(2, 1);
+        image.fill(core::rgba8{10, 20, 30, 255});
+        const auto png = image.encode_png();
+        CONJURE_REQUIRE_OK(png);
+        const std::string text = triangle_document(
+          R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"normalTexture":{"index":1}})",
+          "",
+          std::string(R"("textures":[{},{"source":0}],"images":[{"uri":"data:image/png;base64,)") +
+            base64_encode(png.value()) + R"("}],)"
+        );
+        const auto result = import_or_fail(gltf_importer(), bytes_of(text));
+        REQUIRE(result.warnings.size() == 1);
+        CHECK(import_warning_count(result, "Texture 0") == 1);
+        REQUIRE(result.textures.size() == 1);
+        CHECK(result.textures[0].colour_space() == texture_colour_space::LINEAR);
+        CHECK(result.textureSubPaths == std::vector<std::string>{"texture/1"});
+        REQUIRE(result.materialTextures.size() == 1);
+        CHECK(result.materialTextures[0][static_cast<usize>(material_texture::BASE_COLOUR)] == INVALID_INDEX);
+        CHECK(result.materialTextures[0][static_cast<usize>(material_texture::NORMAL)] == 0);
+    }
+
+    TEST_CASE("regression - F390 a glTF side image outside the model directory is still refused") {
+        const std::string text = triangle_document(
+          "{}", "", R"("textures":[{"source":0}],"images":[{"uri":"../outside.png"}],)"
+        );
+        temp_directory directory("gltf_image_path");
+        const auto result = gltf_importer().import(directory.write_file("room.gltf", text), {});
+        CONJURE_CHECK_ERROR(result, core::error_code::NOT_FOUND);
+        CHECK(failure_message(result).find("outside") != std::string::npos);
     }
 
     TEST_CASE("gltf_importer - a texture used as colour and as data is decoded once and warned about") {
@@ -1760,6 +1831,125 @@ TEST_SUITE("renderer/gltf_importer") {
         CONJURE_REQUIRE_OK(importer.import(externalContext));
         REQUIRE(externalContext.side_files().size() == 1);
         CHECK(externalContext.side_files()[0] == "assets://models/ext.bin");
+    }
+
+    TEST_CASE("regression - F390 reimport restores a texture under the ID another material uses") {
+        core::vfs::memory_file_system files = {};
+        assets::importer_registry importers = {};
+        assets::asset_type_registry types = {};
+        CONJURE_REQUIRE_OK(conjure::renderer::renderer::register_asset_types(types, importers));
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 0;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        assets::asset_database database(files, importers, types);
+        CONJURE_REQUIRE_OK(files.create_directories("assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.open("cache", "test"));
+        const assets::cache_asset_source source(CONJURE_REQUIRE_NOT_NULL(database.cache()), database);
+
+        const std::string text = triangle_document(
+          R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"normalTexture":{"index":1}})",
+          "",
+          R"("textures":[{"source":0},{"source":1}],"images":[{"uri":"paint.png"},{"uri":"normal.png"}],)"
+        );
+        const auto writePicture = [&files](u32 width, std::string_view path) {
+            core::image image(width, 1);
+            image.fill(core::rgba8{40, 50, 60, 255});
+            const auto png = image.encode_png();
+            CONJURE_REQUIRE_OK(png);
+            CONJURE_REQUIRE_OK(files.write_file(path, png.value()));
+        };
+        writePicture(2, "assets/paint.png");
+        writePicture(1, "assets/normal.png");
+        CONJURE_REQUIRE_OK(files.write_file("assets/cart.gltf", bytes_of(text)));
+        const auto cart = database.add_file("assets://cart.gltf");
+        CONJURE_REQUIRE_OK(cart);
+        const auto cook = [&](const assets::asset_id &id) {
+            const auto imported = database.import(std::array{id}, jobs);
+            CONJURE_REQUIRE_OK(imported);
+            REQUIRE(imported->sourcesImported == 1);
+            return imported->warnings;
+        };
+        CHECK(cook(*cart).empty());
+        const auto paint = source.find_by_path("assets://cart.gltf#texture/0");
+        const auto normal = source.find_by_path("assets://cart.gltf#texture/1");
+        const auto material = source.find_by_path("assets://cart.gltf#material/0");
+        const auto mesh = source.find_by_path("assets://cart.gltf#mesh/0");
+        REQUIRE(paint.has_value());
+        REQUIRE(normal.has_value());
+        REQUIRE(material.has_value());
+        REQUIRE(mesh.has_value());
+        REQUIRE(paint != normal);
+
+        // Another file uses the very same texture. Never rewrite or reimport it during the repair.
+        const std::string signText = R"({"textures":{"baseColour":")" + paint->to_string() + R"("}})";
+        CONJURE_REQUIRE_OK(files.write_file("assets/sign.cmat", bytes_of(signText)));
+        const auto sign = database.add_file("assets://sign.cmat");
+        CONJURE_REQUIRE_OK(sign);
+        CHECK(cook(*sign).empty());
+        const auto readMaterial = [&source](const assets::asset_id &id) {
+            const auto blob = source.read(id);
+            CONJURE_REQUIRE_OK(blob);
+            auto parsed = material_asset::parse_blob(blob->payload);
+            CONJURE_REQUIRE_OK(parsed);
+            return std::move(parsed).value();
+        };
+        constexpr usize COLOUR = static_cast<usize>(material_texture::BASE_COLOUR);
+        constexpr usize NORMAL = static_cast<usize>(material_texture::NORMAL);
+        const auto reference = readMaterial(*sign).desc().textures[COLOUR].id();
+        REQUIRE(reference == *paint);
+        CONJURE_REQUIRE_OK(source.read(reference));
+
+        SUBCASE("an I/O error keeps the last good model and its textures") {
+            // A directory in place of the side file makes the VFS refuse the read with a non-missing error.
+            CONJURE_REQUIRE_OK(files.rename("assets/paint.png", "assets/held.png"));
+            CONJURE_REQUIRE_OK(files.create_directories("assets/paint.png"));
+            log_capture logs = {};
+            logs.allow_errors();
+            const auto failed = database.import(std::array{*cart}, jobs);
+            CONJURE_REQUIRE_OK(failed);
+            CHECK(failed->sourcesFailed == 1);
+            CHECK(failed->warnings.empty());
+            CHECK(logs.contains(core::log_level::ERR, "paint.png"));
+            CONJURE_REQUIRE_OK(source.read(*cart));
+            CONJURE_REQUIRE_OK(source.read(reference));
+            CHECK(readMaterial(*material).desc().textures[COLOUR].id() == *paint);
+        }
+        SUBCASE("a missing or damaged picture clears its slots until repaired") {
+            SUBCASE("damaged") {
+                CONJURE_REQUIRE_OK(files.write_file("assets/paint.png", bytes_of("broken PNG")));
+            }
+            SUBCASE("missing") {
+                CONJURE_REQUIRE_OK(files.rename("assets/paint.png", "assets/held.png"));
+            }
+            const auto warnings = cook(*cart);
+            REQUIRE(warnings.size() == 1);
+            CHECK(warnings[0].find("cart.gltf") != std::string::npos);
+            CHECK(warnings[0].find("paint.png") != std::string::npos);
+            CHECK(warnings[0].find("reimport") != std::string::npos);
+            CHECK_FALSE(source.contains(reference));
+            CHECK(source.find_by_path("assets://cart.gltf#texture/1") == normal);
+            CHECK(source.find_by_path("assets://cart.gltf#mesh/0") == mesh);
+            CHECK(source.find_by_path("assets://cart.gltf#material/0") == material);
+            CHECK(database.dependencies_of(*material) == std::vector<assets::asset_id>{*normal});
+            const auto partial = readMaterial(*material);
+            CHECK(partial.desc().textures[COLOUR].id().is_null());
+            CHECK(partial.desc().textures[NORMAL].id() == *normal);
+
+            writePicture(4, "assets/paint.png");
+            CHECK(cook(*cart).empty());
+            CHECK(source.find_by_path("assets://cart.gltf#texture/0") == paint);
+            CHECK(source.find_by_path("assets://cart.gltf#texture/1") == normal);
+            CHECK(readMaterial(*material).desc().textures[COLOUR].id() == *paint);
+            CHECK(readMaterial(*sign).desc().textures[COLOUR].id() == reference);
+            const auto repaired = source.read(reference);
+            CONJURE_REQUIRE_OK(repaired);
+            const auto picture = texture_asset::parse_blob(repaired->payload);
+            CONJURE_REQUIRE_OK(picture);
+            CHECK(picture->width() == 4);
+        }
+        jobs.stop();
     }
 
     TEST_CASE("gltf_asset_importer - collision requires an explicit mode and a cooker") {

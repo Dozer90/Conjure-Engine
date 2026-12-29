@@ -11,9 +11,8 @@
 // Quadtree tile allocator for the local-light shadow atlas (docs/design/02_renderer.md R9, 3.4):
 // one 4096^2 (configurable) atlas with leaves of 1024, 512 and 256 texels; the edge is rounded down
 // to a power of two so every quadtree level is a valid tile size. Every frame the
-// shadow-casting lights are offered in importance order; a light keeps its tiles across frames while
-// its request (size and tile count) is unchanged, a request that no longer fits is halved down to
-// 256, and a light that still does not fit renders unshadowed. Point lights take six tiles.
+// shadow-casting lights are offered in importance order. A request halves down to 256 before it
+// displaces less important lights. Point lights take six tiles or none.
 
 namespace conjure::renderer {
 
@@ -55,6 +54,7 @@ namespace conjure::renderer {
         u8 tileCount = 0;               // 0 when the light was dropped
         u16 grantedSize = 0;            // tile edge actually granted (halved when the atlas was full)
         u16 requestedSize = 0;          // the size asked for, as the match key of the next frame
+        u16 pendingSize = 0;            // larger size that fit once, awaiting a second frame of space
     };
 
     class shadow_atlas_allocator {
@@ -77,7 +77,6 @@ namespace conjure::renderer {
             std::vector<atlas_tile> mPreviousTiles = {};
             std::vector<atlas_allocation> mPreviousAllocations = {};
             std::vector<node> mNodesBackup = {};        // all-or-nothing scratch; capacity kept across frames
-            std::vector<bool> mSettled = {};            // per request: kept its previous tiles this frame
             u32 mDropped = 0;
             u32 mReused = 0;
 
@@ -90,9 +89,9 @@ namespace conjure::renderer {
 
         public:
             /// <summary>
-            /// Allocates for one frame: requests are taken in order (importance). A light whose request
-            /// equals last frame's keeps its tiles; the others get the largest size that still fits,
-            /// halving down to the minimum; the rest are dropped (tileCount 0).
+            /// Keeps unchanged requests in place unless a higher priority light would go without a
+            /// shadow. Reduced lights grow again after two consecutive frames with space to spare.
+            /// A dropped light has tileCount 0.
             /// </summary>
             void allocate(std::span<const atlas_request> requests);
 
@@ -143,6 +142,9 @@ namespace conjure::renderer {
             void split_node(u32 nodeIndex);
             [[nodiscard]] bool allocate_node(u32 nodeIndex, u32 size, atlas_tile &out);
             [[nodiscard]] bool claim_exact(u32 nodeIndex, const atlas_tile &tile);
-            [[nodiscard]] bool allocate_tiles(u32 size, u8 tileCount);
+            void release_tile(u32 nodeIndex, const atlas_tile &tile);
+            [[nodiscard]] bool allocate_tiles(u32 size, u8 tileCount, std::span<const atlas_tile> replace = {});
+            [[nodiscard]] usize cells(u32 size, u8 tileCount) const noexcept;
+            void grow_reduced(usize freeCells);
     };
 }

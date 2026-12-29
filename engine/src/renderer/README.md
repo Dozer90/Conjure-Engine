@@ -108,6 +108,11 @@ doesn't know physics: the engine hands `register_asset_types` a `gltf_collision_
 without one an import that asks for collision fails. The generated prefab turns the option into colliders
 (`docs/design/02_renderer.md` 4.2, Model collision).
 
+Missing, unsupported, or damaged glTF pictures leave the affected material slots empty. There is one
+warning per failed texture. The packed results keep the source indices in `textureSubPaths`, so a
+surviving texture keeps its ID and reimporting after a repair restores the old reference. Other read
+errors fail the import and leave the last good blobs in place.
+
 The glTF importer refuses non-finite material factors, light and camera values and node transforms
 (`PARSE_FAILURE` naming the field). Before it unpacks an accessor, it caps a mesh at the mesh asset's 2^28
 vertices and 2^30 indices, and caps a view-less sparse POSITION at 2^20 vertices its sparse elements leave unset.
@@ -229,7 +234,10 @@ therefore owned by the renderer and reset in place:
 - `render_graph::reset()` keeps the pass entries (their read / write / target vectors keep capacity)
   and `compile` works in member scratch; `pass_shared::binding_desc()` hands every pass the one
   `nvrhi::BindingSetDesc` (NVRHI's holds a `std::vector`) to fill before it looks the set up in the cache.
-- `shadow_atlas_allocator` keeps its all-or-nothing node backup and the settled flags as members.
+- `shadow_atlas_allocator` keeps its all-or-nothing node backup and tile histories as members.
+  An unchanged request keeps its tiles unless a higher priority light cannot fit even at 256.
+  In that case the allocator withdraws the least important reservations first, only if that can fit
+  every face. A reduced shadow grows after two consecutive frames with enough space left over.
 - `timer_ring` holds `MAX_FRAMES_IN_FLIGHT` (4) slots: the queries of frame N are read when submitted frame
   N + 4 begins, right after that frame waited for frame N, so reading them never waits for the GPU and a query
   is ready when it is read (a shorter ring would read a frame still in flight and lose its views' times). A
