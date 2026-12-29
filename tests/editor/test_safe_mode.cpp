@@ -66,24 +66,6 @@ namespace {
         return core::json::object({{"path", path.generic_string()}, {"discard", true}, {"safeMode", safeMode}});
     }
 
-    /// <summary>
-    /// The script component of the one object in the scene file that has one, as text.
-    /// </summary>
-    [[nodiscard]] std::string scripts_in(const std::filesystem::path &sceneFile) {
-        const core::result<core::json::document> saved = core::json::document::parse_file(sceneFile);
-        CONJURE_REQUIRE_OK(saved);
-        std::string found = "";
-        for (const core::json::value entity : saved.value().root()["archive"]["entities"]) {
-            const core::json::value component = entity["components"]["conjure.scripting.script_component"];
-            if (component.is_object()) {
-                CHECK(found.empty());
-                CHECK(component["scripts"].size() == 2);
-                found = core::json::document::from_value(component).to_string();
-            }
-        }
-        return found;
-    }
-
     constexpr std::string_view MOVE_NOTE = ".conjure/undo/s1-0123abcd/asset-move.json";
 
     /// <summary>
@@ -144,6 +126,24 @@ namespace {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>
+    /// The script component of the one object in the scene file that has one, as text.
+    /// </summary>
+    [[nodiscard]] std::string scripts_in(const std::filesystem::path &sceneFile) {
+        const core::result<core::json::document> saved = core::json::document::parse_file(sceneFile);
+        CONJURE_REQUIRE_OK(saved);
+        std::string found = "";
+        for (const core::json::value entity : saved.value().root()["archive"]["entities"]) {
+            const core::json::value component = entity["components"]["conjure.scripting.script_component"];
+            if (component.is_object()) {
+                CHECK(found.empty());
+                CHECK(component["scripts"].size() == 2);
+                found = core::json::document::from_value(component).to_string();
+            }
+        }
+        return found;
+    }
+
     /// <summary>
     /// Saves the test scene with an object that has two scripts, one of a class nobody has a source of. Returns
     /// scripts_in() of its file.
