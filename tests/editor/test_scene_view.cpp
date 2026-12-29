@@ -32,6 +32,7 @@
     #include "conjure/testing/test_environment.h"
     #include "renderer_test_support.h"
 
+    #include "conjure/assets/asset_manager.h"
     #include "conjure/assets/asset_ref.h"
     #include "conjure/assets/asset_slot.h"
     #include "conjure/core/image.h"
@@ -49,6 +50,10 @@
     #include "conjure/renderer/renderer.h"
     #include "conjure/rhi/texture_format.h"
     #include "conjure/scene/components.h"
+    #include "conjure/ui/context.h"
+    #include "conjure/ui/draw_data.h"
+    #include "conjure/ui/ui_document.h"
+    #include "conjure/ui/ui_runtime.h"
     #include "editor/core/box_select.h"
     #include "editor/core/scene_view_items.h"
     #include "engine/subsystems/renderer_components.h"
@@ -2153,6 +2158,79 @@ TEST_SUITE("editor/scene_view") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("view.screenshot - only the capture frame draws the HUD even when a camera comes back") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        auto &context = editor.context();
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+        context.screenshots().set_backend(make_renderer_screenshot_backend(context, drawing));
+        const auto camera = add_camera(editor, "Main", core::json::object({{"isMain", true}}), math::vec3(0.0f));
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        editor.pump(2);
+        const auto enable = [&](bool enabled) {
+            (void) editor.ok("component.set_enabled", core::json::object({
+              {"entity", camera}, {"type", "camera"}, {"enabled", enabled}
+            }));
+        };
+        // The last request also checks that a missing tick is not carried into the next wait.
+        for (bool interrupted : {false, true, false}) {
+            editor_test::parked_client client(editor);
+            const auto args = core::json::object({
+              {"camera", "game"}, {"path", "wait.png"}, {"width", 64}, {"height", 64}, {"waitFrames", 2}
+            });
+            REQUIRE_FALSE(client.dispatch("view.screenshot", args).has_value());
+            editor.pump();
+            CHECK(drawing.stats().uiListsDrawn == 0);
+            // A named camera can still be inspected while off. Only the game resolver loses this view.
+            if (interrupted) {
+                enable(false);
+                REQUIRE_FALSE(game_camera(context, {}).has_value());
+            }
+            editor.pump();
+            CHECK(drawing.stats().uiListsDrawn == 0);
+            if (interrupted) {
+                enable(true);
+                REQUIRE(game_camera(context, {}).has_value());
+            }
+            editor.pump();
+            CHECK(drawing.stats().uiListsDrawn == 1);
+            CHECK(drawing.stats().uiListsRefused == 0);
+            REQUIRE(client.wait().ok);
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("view.screenshot - ambient occlusion stays free of the HUD on game and entity cameras") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        auto &context = editor.context();
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+        const auto camera = add_camera(editor, "Main", core::json::object({{"isMain", true}}), math::vec3(0.0f));
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        editor.pump(2);
+        auto backend = make_renderer_screenshot_backend(context, drawing);
+        screenshot_request request = {};
+        request.width = 64;
+        request.height = 64;
+        for (const auto &name : {std::string("game"), camera}) {
+            request.camera = name;
+            request.debugView = "lit";
+            CONJURE_REQUIRE_OK(backend->begin(request));
+            editor.pump();
+            CHECK(drawing.stats().uiListsDrawn == 1);
+            CONJURE_REQUIRE_OK(backend->capture(request));
+            request.debugView = "ambient_occlusion";
+            CONJURE_REQUIRE_OK(backend->begin(request));
+            editor.pump();
+            CHECK(drawing.stats().uiListsDrawn == 0);
+            CHECK(drawing.stats().uiListsRefused == 0);
+            CONJURE_REQUIRE_OK(backend->capture(request));
+        }
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("view.screenshot - scene alone needs a camera even with a live menu") {
         editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
         editor_test::add_hud(editor);
@@ -2185,12 +2263,14 @@ TEST_SUITE("editor/scene_view") {
         });
         REQUIRE_FALSE(client.dispatch("view.screenshot", args).has_value());
         editor.pump();
-        REQUIRE(drawing.stats().uiListsDrawn == 1);
+        REQUIRE(drawing.stats().uiListsDrawn == 0);
         (void) editor.ok("play.stop");
         const auto stopped = client.wait();
         CHECK_FALSE(stopped.ok);
         CHECK(stopped.errorCode == protocol_error_code::STALE_STATE);
         CHECK(stopped.errorMessage.find("camera") != std::string::npos);
+        CHECK(stopped.errorMessage.find("removed or switched off") != std::string::npos);
+        CHECK(stopped.errorMessage.find(camera) != std::string::npos);
         CHECK(context.screenshots().pending_count() == 0);
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "gone.png"));
     }
@@ -2268,6 +2348,116 @@ TEST_SUITE("editor/scene_view") {
           core::json::object({{"path", scene.generic_string()}, {"camera", "editor"}})
         );
         CHECK(std::filesystem::is_regular_file(scene));
+    }
+
+    TEST_CASE("view.screenshot - two sizes keep their own text and each player's share of Game [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        constexpr std::string_view SETTINGS = R"("ui":{"registry":"assets://ui/game.uiregistry.json",
+          "default_font":"engine://fonts/inter/inter.font.json"})";
+        // A red square at each player's origin. Only the white letters put any green into the blue picture.
+        constexpr std::string_view HUD = R"({"format":"conjure.ui","version":1,"kind":"SCREEN",
+          "nextNodeId":4,"nextMemberId":1,"contract":{"name":"ScoreHud","properties":[],"events":[]},
+          "root":{"id":1,"type":"panel","colour":[0,0,1,1],"children":[
+            {"id":2,"type":"panel","colour":[1,0,0,1],"layout":{"pivot":[0,0],
+              "x":{"anchor":0,"position":0,"size":{"mode":"FIXED","value":120}},
+              "y":{"anchor":0,"position":0,"size":{"mode":"FIXED","value":120}}}},
+            {"id":3,"type":"label","text":"Score 42","size":120,"colour":[1,1,1,1],"layout":{"pivot":[0,0],
+              "x":{"anchor":0,"position":144,"size":{"mode":"FIT"}},"y":{"anchor":0,"position":0}}}]},
+          "bindings":[],"routes":[]})";
+        auto options = editor_test::offscreen_options(SETTINGS);
+        options.engineArguments = {"--software-adapter", "--gpu-validation", "off"};
+        editor_test::headless_editor editor(options);
+        editor_test::add_hud(editor, HUD);
+        (void) add_camera(editor, "Main", core::json::object({{"isMain", true}}), math::vec3(0.0f));
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        auto &context = editor.context();
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.engine_context().ui);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(context.engine_context().assets);
+        const auto hud = manager.find("assets://ui/hud.ui.json");
+        REQUIRE(hud.has_value());
+        const auto held = manager.load_blocking(*hud, assets::blocking_load_warning::EXPECTED);
+        CONJURE_REQUIRE_OK(held);
+        const auto &document = CONJURE_REQUIRE_NOT_NULL(held->get<ui::ui_document>());
+        const auto player = runtime.create_context(ui::context_desc{.kind = ui::context_kind::GAME});
+        CONJURE_REQUIRE_OK(player);
+        const auto screen = runtime.create_instance(*player, document);
+        CONJURE_REQUIRE_OK(screen);
+        CONJURE_REQUIRE_OK(runtime.show_screen(*screen));
+
+        scene_view panel = {};
+        const auto submit = [&]() {
+            const auto view = resolve_camera_view(context, "game", panel.target());
+            CONJURE_REQUIRE_OK(view);
+            panel.submit(*view);
+        };
+        const auto settle = [&](u32 width, u32 height) {
+            const math::uvec2 size(width, height);
+            CONJURE_REQUIRE_OK(panel.ensure(drawing, size, rhi::texture_format::RGBA8_UNORM));
+            const math::vec2 extent(size);
+            auto surface = engine::make_game_ui_surface(math::rect{math::vec2(0.0f), extent}, extent);
+            surface.pictureTarget = panel.target().to_u64();
+            context.engine().set_game_ui_surface(surface);
+            runtime.set_surface(*player, {.min = {extent.x * 0.5f, 0.0f}, .max = extent});
+            for (u32 frame = 0; frame < 3; ++frame) {
+                submit();
+                editor.pump();
+            }
+            REQUIRE(drawing.stats().uiListsDrawn == 2);
+            for (const auto id : {ui::GAME_CONTEXT, *player}) {
+                const auto &data = CONJURE_REQUIRE_NOT_NULL(runtime.draw_data_of(id));
+                REQUIRE(std::ranges::any_of(data.commands, [](const ui::draw_command &command) {
+                    return command.material == ui::draw_material::COVERAGE_TEXT;
+                }));
+            }
+            return drawing.read_back(panel.target());
+        };
+        const auto before = settle(256, 144);
+        CONJURE_REQUIRE_OK(before);
+        auto first = make_renderer_screenshot_backend(context, drawing);
+        auto second = make_renderer_screenshot_backend(context, drawing);
+        screenshot_request large = {};
+        large.camera = "game";
+        large.width = 1024;
+        large.height = 576;
+        auto half = large;
+        half.width /= 2;
+        half.height /= 2;
+        CONJURE_REQUIRE_OK(first->begin(large));
+        CONJURE_REQUIRE_OK(second->begin(half));
+        submit();
+        editor.pump();
+        CHECK(drawing.stats().uiListsDrawn == 6);
+        CHECK(drawing.stats().uiListsRefused == 0);
+        const auto after = drawing.read_back(panel.target());
+        CONJURE_REQUIRE_OK(after);
+        CHECK(std::ranges::equal(after->pixels(), before->pixels()));
+        const auto big = first->capture(large);
+        const auto small = second->capture(half);
+        CONJURE_REQUIRE_OK(big);
+        CONJURE_REQUIRE_OK(small);
+        const auto gameAt1024 = settle(1024, 576);
+        const auto gameAt512 = settle(512, 288);
+        CONJURE_REQUIRE_OK(gameAt1024);
+        CONJURE_REQUIRE_OK(gameAt512);
+        CHECK(std::ranges::equal(big->pixels(), gameAt1024->pixels()));
+        CHECK(std::ranges::equal(small->pixels(), gameAt512->pixels()));
+        for (const auto *image : {&before.value(), &big.value(), &small.value()}) {
+            const u32 middle = image->width() / 2;
+            for (const u32 start : {0u, middle}) {
+                CHECK(image->pixel(start + 2, 2).r == 255);
+                bool ink = false;
+                for (u32 y = 0; !ink && y < image->height(); ++y) {
+                    for (u32 x = start; !ink && x < start + middle; ++x) {
+                        ink = image->pixel(x, y).g > 128;
+                    }
+                }
+                CHECK(ink);
+            }
+        }
+        context.engine().set_game_ui_surface({});
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("view.screenshot - a game with no camera holds its game UI's pixels [gpu]") {

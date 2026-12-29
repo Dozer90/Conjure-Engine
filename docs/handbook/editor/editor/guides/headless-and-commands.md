@@ -710,12 +710,12 @@ framebuffer height. A headless `selection.box` can supply `aspect` and `viewport
 of a particular Scene view without changing those defaults. Precise Intersect uses the scale for screen-space
 sprites and for sampling textures.
 
-`screenshot_service` parks a `screenshot_request { path, camera, format, width, height, waitFrames }`, captures
-through a `screenshot_backend` on the main thread after the wait and encodes the file on a job. The renderer
-backend draws the scene through the requested camera into a render target of the requested size and reads it
-back; a frame counts as waited only once the engine has rendered one for the request
-(`screenshot_backend::frame_rendered`), so the capture is never an empty target. Pictures are taken one at a
-time, in request order: a request made while another waits is begun when its turn comes. Tests install
+`screenshot_service` parks a `screenshot_request { path, camera, format, debugView, width, height, waitFrames,
+gameUi }`, captures through a `screenshot_backend` on the main thread after the wait, and encodes the file on a job.
+The renderer backend draws the scene through the requested camera into a target of the requested size and reads
+it back. The backend reports drawn frames and ticks with a missing camera through `screenshot_backend::frame_rendered`.
+A camera may return during the wait. If it is still missing at capture, the request answers `STALE_STATE`.
+Pictures are taken one at a time in request order. Tests install
 `memory_screenshot_backend`, and without a real device there is no backend (`available()` false, `NOT_AVAILABLE`).
 `view.screenshot`'s `camera` is `"editor"`, `"game"` or an entity by guid or hierarchy path that must carry a camera
 component (`COMPONENT_NOT_FOUND` otherwise); the service receives its guid. `"game"` is the scene camera the engine
@@ -724,13 +724,17 @@ shows. A scene camera is drawn as the runtime presents it, with its own settings
 Where the scene draws nothing and has no sky, an `"editor"` screenshot shows an opaque grey and a scene camera's
 shows black; the Scene panel's own picture shows the theme's backdrop and the Grid there instead
 ([The workspace UI](workspace-ui.md#the-scene-and-game-panels)).
+
+A lit screenshot through `"game"` or an entity camera includes the visible game UI by default. Only the capture
+frame requests a layout at the camera viewport's size. Set `gameUi` to false for the scene alone. The default
+`"editor"` camera and ambient occlusion leave the game UI out.
+
 A `"game"` screenshot while a game runs in a scene with no camera holds the game UI alone over black, at the size of
 the game UI's surface rather than the requested one. With a Game panel the backend reads the panel's own picture
 target, which the panel hands over every frame; without one it makes an `RGBA8_UNORM` target of the window's size and
 frees it after the capture. The answer's `width` and `height` are always the size of the picture taken. The request
-answers `STALE_STATE` when the game stops, its game UI stops painting or the Game panel is hidden while it waits, so
-it never holds up the screenshots behind it. A screenshot of a game with a camera shows the scene without the game
-UI.
+answers `STALE_STATE` when the game stops, its game UI stops painting, or the Game panel is hidden while it waits.
+Without a camera, `gameUi` false or an absent UI gives `COMPONENT_NOT_FOUND`.
 
 A screenshot is a PNG unless it asks for JPEG XL (`screenshot_format`, wire names `"png"` and `"jxl"`):
 

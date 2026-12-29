@@ -247,6 +247,14 @@ class CONJURE_API ui_runtime
 
 <p>True when <code>contractHash</code> is the live instance&#x27;s contract or one that it extends (18.9): a facade of a base works on every widget derived from it, its member indices with it. Fails with <code>INSTANCE_NOT_ALIVE</code>.</p>
 
+#### `paint_surface` {#function-paint-surface}
+
+<div class="function-declaration" id="function-paint-surface-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="surface-paint.html">surface_paint</a>&gt; paint_surface(
+    <a href="../handles.html#symbol-context-id">context_id</a> context,
+    <a href="../../core/math/rect/rect.html">math::rect</a> surface) <span class="k">const</span>;</code></pre></div>
+
+<p>After update, lay out the presented screens for another display in its own pixels. Keeps the current values and control states without advancing the UI or changing input or the live layout. Call on the owner thread. An empty surface, unknown context, or empty stack returns no picture.</p>
+
 #### `pop_modal` {#function-pop-modal}
 
 <div class="function-declaration" id="function-pop-modal-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">bool</span>&gt; pop_modal(

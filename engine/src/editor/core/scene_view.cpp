@@ -120,6 +120,7 @@ namespace conjure::editor {
                 scene_view mView = {};
                 renderer::render_target_id mPanelPicture = {};  // the Game panel's target a game UI capture reads
                 u64 mFramesSeen = 0;        // frames_rendered() the last frame_rendered() answered for
+                u64 mMissingFrames = 0;    // wait ticks counted by the service without a frame on the target
                 u64 mSubmittedFrame = 0;    // renderer::frame_count() when the view was last queued
                 bool mGameUi = false;       // the request takes the game UI's picture: no view is queued for it
                 bool mSurfaceNamesView = false; // the GAME surface names mView's target
@@ -138,6 +139,7 @@ namespace conjure::editor {
                     // a request that was begun and never captured goes first.
                     release();
                     mFramesSeen = 0;
+                    mMissingFrames = 0;
                     mStale = false;
                     if (const ui::draw_data *paint = game_ui_alone(request); paint != nullptr) {
                         return begin_game_ui(*paint);
@@ -163,7 +165,7 @@ namespace conjure::editor {
                     // Once per rendered frame: a request made over the protocol is ticked in the frame that
                     // begin() already queued the view for, and a second copy would draw the scene twice. The game
                     // UI's picture needs no view: the GAME context's list draws on it every frame.
-                    if (mGameUi || mStale || !mView.is_valid() || mSubmittedFrame == mRenderer->frame_count()) {
+                    if (mGameUi || !mView.is_valid() || mSubmittedFrame == mRenderer->frame_count()) {
                         return;
                     }
                     // A camera created during Play can disappear at Stop. Its last frame is no longer current.
@@ -185,6 +187,9 @@ namespace conjure::editor {
                         mStale = true;
                     }
                     if (mStale) {
+                        if (mView.is_valid()) {
+                            ++mMissingFrames;
+                        }
                         return true;
                     }
                     const u64 rendered = frames_rendered();
@@ -196,14 +201,16 @@ namespace conjure::editor {
                 }
 
                 core::result<core::image> capture(const screenshot_request &request) override {
-                    (void) request;
                     if (mStale) {
                         mStale = false;
                         if (mView.is_valid()) {
                             release();
                             return core::make_error(
                               protocol_error_code::STALE_STATE,
-                              "The requested camera disappeared while the screenshot waited."
+                              std::format(
+                                "camera '{}': the camera was removed or switched off while the screenshot waited",
+                                request.camera
+                              )
                             );
                         }
                         return core::make_error(
@@ -235,9 +242,11 @@ namespace conjure::editor {
 
             private:
                 void submit_camera(const screenshot_request &request, renderer::render_view view) {
-                    // Keep camera resolution independent of display composition. The UI samples its own state
-                    // at SYNC each time this view is queued, including the last frame of a waited request.
-                    if (request.gameUi && request.camera != "editor") {
+                    mStale = false;
+                    // Only the capture frame needs a second UI layout. A missing camera can spend a wait tick
+                    // without advancing this target, so include exactly the ticks reported to the service.
+                    if (request.gameUi && request.camera != "editor" && request.debugView == "lit"
+                        && mView.frames_rendered() + mMissingFrames >= request.waitFrames) {
                         view.flags |= renderer::view_flags::GAME_UI;
                     }
                     mView.submit(view);

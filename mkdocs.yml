@@ -1844,6 +1844,7 @@ nav:
                   - "runtime_counters": handbook/engine/ui/ui-runtime/runtime-counters.md
                   - "runtime_desc": handbook/engine/ui/ui-runtime/runtime-desc.md
                   - "subscription_desc": handbook/engine/ui/ui-runtime/subscription-desc.md
+                  - "surface_paint": handbook/engine/ui/ui-runtime/surface-paint.md
                   - "ui_runtime": handbook/engine/ui/ui-runtime/ui-runtime.md
               - "value.h":
                   - handbook/engine/ui/value.md

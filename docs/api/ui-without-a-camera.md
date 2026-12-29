@@ -48,7 +48,9 @@ no camera plays, that picture is the game UI alone:
 - The command fails with `STALE_STATE` if, while it waits, the game stops, the game UI stops drawing, or the Game
   panel is hidden.
 
-A picture of a game that has a camera shows the scene without the game UI in this version of the editor.
+With an enabled camera, `"camera":"game"` shows the scene with the visible game UI laid out for the requested
+picture size. Add `"gameUi":false` to see the scene alone. Without a camera, that option fails with
+`COMPONENT_NOT_FOUND`.
 
 ## Counting UI-only pictures
 

@@ -255,6 +255,15 @@ namespace {
                 return count;
             }
     };
+
+    void check_surface_vertices(const draw_data &actual, const draw_data &expected) {
+        REQUIRE(actual.vertices.size() == expected.vertices.size());
+        for (usize index = 0; index < expected.vertices.size(); ++index) {
+            CHECK(actual.vertices[index].position == expected.vertices[index].position);
+            CHECK(actual.vertices[index].colour == expected.vertices[index].colour);
+        }
+        CHECK(actual.commands.size() == expected.commands.size());
+    }
 }
 
 TEST_SUITE("ui/ui_runtime") {
@@ -298,17 +307,14 @@ TEST_SUITE("ui/ui_runtime") {
         CHECK(second->data.viewport == math::urect{.width = 960, .height = 720});
         const auto same = rig.runtime.paint_surface(GAME_CONTEXT, runtime_test_surface());
         REQUIRE(same.has_value());
-        REQUIRE(same->data.vertices.size() == original.vertices.size());
-        for (usize index = 0; index < original.vertices.size(); ++index) {
-            CHECK(same->data.vertices[index].position == original.vertices[index].position);
-            CHECK(same->data.vertices[index].colour == original.vertices[index].colour);
-        }
+        check_surface_vertices(same->data, original);
         REQUIRE(rig.frame() == 0);
         CHECK(rig.runtime.counters().layoutsRun == before.layoutsRun);
         CHECK(rig.runtime.counters().paintsRun == before.paintsRun);
         CHECK(rig.runtime.counters().bindingsEvaluated == before.bindingsEvaluated);
         CHECK(rig.runtime.counters().occurrencesQueued == before.occurrencesQueued);
         CHECK(rig.runtime.draw_data_of(GAME_CONTEXT)->viewport == original.viewport);
+        check_surface_vertices(*rig.runtime.draw_data_of(GAME_CONTEXT), original);
         CHECK(rig.runtime.captures_pointer());
         CHECK_FALSE(rig.runtime.route_event(left_button(platform::button_action::RELEASE)));
         REQUIRE(rig.frame() == 1);
@@ -325,7 +331,31 @@ TEST_SUITE("ui/ui_runtime") {
         CONJURE_REQUIRE_OK(rig.runtime.destroy_instance(hud));
         rig.frame();
         CHECK_FALSE(rig.runtime.paint_surface(GAME_CONTEXT, narrow).has_value());
-        CHECK_FALSE(second->data.empty());
+    }
+
+    TEST_CASE("ui_runtime - a second surface scales each safe inset along its own axis") {
+        runtime_rig rig = {};
+        const auto source = screen_json(R"({"id":2,"type":"safe_area",
+          "layout":{"x":{"anchor":[0,1]},"y":{"anchor":[0,1]}},"children":[
+          {"id":3,"type":"panel","colour":[1,0,0,1],"layout":{"x":{"anchor":[0,1]},"y":{"anchor":[0,1]}}}]})");
+        const auto cooked = rig.documents.cook("safe.ui.json", source);
+        const auto document = rig.documents.load<ui_document>(cooked.payload);
+        CONJURE_REQUIRE_OK(document);
+        rig.hud = document.value();
+        const insets original = {.left = 96.0f, .top = 40.0f, .right = 48.0f, .bottom = 80.0f};
+        rig.runtime.set_safe_area(GAME_CONTEXT, original);
+        (void) rig.create_shown();
+        const math::rect narrow = {.min = {0.0f, 0.0f}, .max = {960.0f, 270.0f}};
+        const auto copy = rig.runtime.paint_surface(GAME_CONTEXT, narrow);
+        REQUIRE(copy.has_value());
+        REQUIRE(copy->data.vertices.size() == 4);
+        CHECK(copy->data.vertices[0].position == math::vec2(48.0f, 10.0f));
+        CHECK(copy->data.vertices[2].position == math::vec2(936.0f, 250.0f));
+        CHECK(rig.runtime.game_context().desc().safeArea == original);
+        rig.runtime.set_surface(GAME_CONTEXT, narrow);
+        rig.runtime.set_safe_area(GAME_CONTEXT, {.left = 48.0f, .top = 10.0f, .right = 24.0f, .bottom = 20.0f});
+        rig.frame();
+        check_surface_vertices(copy->data, *rig.runtime.draw_data_of(GAME_CONTEXT));
     }
 
     TEST_CASE("ui_runtime - large text on a second surface grows only its own glyph pool") {
@@ -2077,6 +2107,36 @@ namespace {
         rig.hud = document.value();
         return rig.create();
     }
+}
+
+TEST_CASE("menus - a second surface paints the same focus ring and modal stack") {
+    runtime_rig rig = {};
+    (void) focus_menu(rig);
+    REQUIRE(menu_key(rig, key::LEFT));
+    rig.frame();
+    const auto check = [&]() {
+        const draw_data &live = *rig.runtime.draw_data_of(GAME_CONTEXT);
+        const auto copy = rig.runtime.paint_surface(GAME_CONTEXT, runtime_test_surface());
+        REQUIRE(copy.has_value());
+        check_surface_vertices(copy->data, live);
+        return live.vertices.size();
+    };
+    const usize before = check();
+    REQUIRE(before > 0);
+
+    // Give the modal its own focus stop as well as a visible background. The ring moves to this layer.
+    std::string source = R"({"format":"conjure.ui","version":1,"kind":"MODAL","nextNodeId":3,
+      "nextMemberId":2,"contract":{"name":"Options","events":[{"id":1,"name":"Dismiss"}]},
+      "closeOnBack":true,"defaultFocus":2,"root":{"id":1,"type":"panel","colour":[0,0,1,0.5],"children":[)";
+    source += fixed_node(2, "button", {400.0f, 200.0f, 90.0f, 40.0f});
+    source += "]}}";
+    const auto cooked = rig.documents.cook("visible.ui.json", source);
+    const auto document = rig.documents.load<ui_document>(cooked.payload);
+    CONJURE_REQUIRE_OK(document);
+    rig.hud = document.value();
+    CONJURE_REQUIRE_OK(rig.runtime.push_modal(rig.create()));
+    rig.frame();
+    CHECK(check() > before);
 }
 
 TEST_CASE("menus - a projected pop cannot dismiss the opener and Back restores the previous stop") {

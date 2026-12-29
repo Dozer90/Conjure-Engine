@@ -23,6 +23,7 @@ kind: header
 | [`runtime_counters`](ui-runtime/runtime-counters.md) | Work counters since the runtime was created (&#x27;s push tests and the inspector): an idle frame moves none of them. |
 | [`runtime_desc`](ui-runtime/runtime-desc.md) | What a runtime starts with. |
 | [`subscription_desc`](ui-runtime/subscription-desc.md) | A C# subscription to one event of one instance: native keeps the managed slot and generation, never a delegate. |
+| [`surface_paint`](ui-runtime/surface-paint.md) | A second display&#x27;s geometry and the private pages its dynamic text uses. Upload those pages separately from the runtime&#x27;s live pool. The picture owns its data even after the screen closes. |
 
 ## Classes
 

@@ -997,6 +997,41 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK((rebound.data.flags.x & 1u) == 0);
     }
 
+    TEST_CASE("gpu_resource_cache - only glyph pages pass a full budget and their bytes still count") {
+        cache_fixture fixture(3);
+        const auto large = big_texture(64);
+        const auto first = fixture.cache->enqueue_texture(test_asset_id(1), large);
+        const auto waiting = fixture.cache->enqueue_texture(test_asset_id(2), large);
+        const std::vector<std::byte> pixels(16 * 8, std::byte{128});
+        const auto privatePage = fixture.cache->enqueue_glyph_page({}, 16, 8, pixels);
+        const auto livePage = fixture.cache->enqueue_glyph_page(test_asset_id(3), 16, 8, pixels);
+        const auto last = fixture.cache->enqueue_texture(test_asset_id(4), big_texture(2));
+
+        const auto frame = fixture.flush(large.gpu_byte_size());
+        CHECK(frame.completed == 3);
+        CHECK(frame.pending == 2);
+        CHECK(frame.bytes == large.gpu_byte_size() + 2 * pixels.size());
+        CHECK(fixture.cache->is_texture_ready(first));
+        CHECK_FALSE(fixture.cache->is_texture_ready(waiting));
+        CHECK(fixture.cache->is_texture_ready(privatePage));
+        CHECK(fixture.cache->is_texture_ready(livePage));
+        CHECK_FALSE(fixture.cache->is_texture_ready(last));
+        CHECK(fixture.flush().completed == 2);
+    }
+
+    TEST_CASE("gpu_resource_cache - a glyph page waits for an earlier texture of the same id") {
+        cache_fixture fixture(3);
+        const auto large = big_texture(64);
+        (void) fixture.cache->enqueue_texture(test_asset_id(1), large);
+        const auto id = fixture.cache->enqueue_texture(test_asset_id(2), large);
+        const std::vector<std::byte> pixels(16 * 8, std::byte{128});
+        REQUIRE(fixture.cache->enqueue_glyph_page(test_asset_id(2), 16, 8, pixels) == id);
+        CHECK(fixture.flush(1).pending == 2);
+        CHECK_FALSE(fixture.cache->is_texture_ready(id));
+        CHECK(fixture.flush(1).completed == 2);
+        CHECK(fixture.cache->resolve_texture(id).glyphPage);
+    }
+
     TEST_CASE("gpu_resource_cache - a glyph page is an R8 texture written in place at its size, replaced at another") {
         cache_fixture fixture(3);
         const std::vector<std::byte> pixels(16 * 8, std::byte{128});

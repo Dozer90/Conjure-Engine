@@ -823,18 +823,35 @@ TEST_SUITE("engine/ui_subsystem") {
         ui_subsystem_editor editor = {};
         auto &app = editor.app;
         editor.show_picture();
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(app.context().renderer);
+        renderer::render_view plain = {};
+        plain.target = editor.picture;
+        const auto step = [&]() {
+            drawing.submit_view(plain);
+            CONJURE_REQUIRE_OK(app.step_frame());
+        };
+        // Measure the same submitted view without the HUD. A normal camera must not trigger another layout.
+        step();
+        step();
+        u64 plainFrame = 0;
+        for (u32 frame = 0; frame < 3; ++frame) {
+            allocation_scope scope = {};
+            step();
+            plainFrame = std::max(plainFrame, scope.allocation_count());
+        }
         CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        drawing.submit_view(plain);
         ui_subsystem_show_hud(app);
         for (u32 frame = 0; frame < 6; ++frame) {
-            CONJURE_REQUIRE_OK(app.step_frame());
+            step();
         }
         const auto &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
         const auto before = runtime.counters();
         for (u32 frame = 0; frame < 8; ++frame) {
             allocation_scope scope = {};
-            CONJURE_REQUIRE_OK(app.step_frame());
+            step();
             const u64 allocations = scope.allocation_count();
-            CHECK(allocations == 0);
+            CHECK(allocations <= plainFrame);
             CHECK(editor.stats().uiListsDrawn == 1);
             CHECK(editor.stats().uploadsCompleted == 0);
         }
@@ -880,12 +897,20 @@ TEST_SUITE("engine/ui_subsystem") {
         queue();
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(editor.stats().uiListsDrawn == 1);
-        queue();
-        CONJURE_REQUIRE_OK(app.context().ui->destroy_instance(ui_subsystem_hud(app)));
+        // No request this frame. A surviving list would have no matching view and be refused.
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(editor.stats().uiListsDrawn == 0);
+        CHECK(editor.stats().uiListsRefused == 0);
+
         queue();
         app.stop_game_ui();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(editor.stats().viewsRendered == 2);
+        CHECK(editor.stats().uiListsDrawn == 0);
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        queue();
+        CONJURE_REQUIRE_OK(app.context().ui->destroy_instance(ui_subsystem_hud(app)));
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(editor.stats().uiListsDrawn == 0);
         drawing.destroy_render_target(*second);
@@ -1115,12 +1140,30 @@ TEST_SUITE("engine/ui_subsystem") {
             CONJURE_REQUIRE_OK(app.step_frame());
             return context.value();
         };
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(app.context().renderer);
+        renderer::render_target_desc desc = {};
+        desc.size = {256, 144};
+        desc.colourFormat = rhi::texture_format::RGBA8_UNORM;
+        const auto second = drawing.create_render_target(desc);
+        CONJURE_REQUIRE_OK(second);
+        const auto bothPictures = [&]() {
+            renderer::render_view view = {};
+            view.target = *second;
+            view.flags = renderer::view_flags::GAME_UI;
+            drawing.submit_view(view);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(editor.stats().uiListsDrawn == 4);
+            CHECK(editor.stats().uiListsRefused == 0);
+        };
         const ui::context_id player = add(ui::context_kind::GAME);
         CHECK(editor.stats().uiListsDrawn == 2);
         CHECK(editor.stats().uiListsRefused == 0);
         CHECK(editor.stats().uiOnlyViews == 1);
+        bothPictures();
         static_cast<void>(add(ui::context_kind::PREVIEW));
         CHECK(editor.stats().uiListsDrawn == 2);
+        bothPictures();
+        drawing.destroy_render_target(*second);
 
         // The player's screen alone still is the game's UI, and without it the picture is cleared once.
         CONJURE_REQUIRE_OK(runtime.destroy_instance(ui_subsystem_hud(app)));

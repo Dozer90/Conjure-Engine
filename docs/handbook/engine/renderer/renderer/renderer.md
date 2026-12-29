@@ -327,6 +327,12 @@ class CONJURE_API renderer
 
 <p>Views queued by <code><a href="#function-submit-view-1">submit_view</a>()</code> that no <code><a href="#function-end-extract-1">end_extract</a>()</code> has taken yet.</p>
 
+#### `submitted_views` {#function-submitted-views}
+
+<div class="function-declaration" id="function-submitted-views-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../render-scene/render-view.html">render_view</a>&gt; submitted_views() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Pending views in submission order, for laying out overlays before extraction. Render thread only. Valid until the next <code>submit_view</code> or <code>end_extract</code>.</p>
+
 #### `supported_msaa_sample_counts` {#function-supported-msaa-sample-counts}
 
 <div class="function-declaration" id="function-supported-msaa-sample-counts-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> supported_msaa_sample_counts() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

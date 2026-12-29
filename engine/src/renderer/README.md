@@ -337,10 +337,6 @@ declaration from a context that outlives it.
 
 ### Game UI
 
-A view submitted with `view_flags::GAME_UI` before SYNC asks for another display of the game's HUD.
-The engine reads `submitted_views()` to lay it out for that target. The resulting list draws over the
-camera without requesting a UI-only view or changing the player's picture.
-
 The renderer's side of the game UI (docs/design/19_ui_system.md 13.2-13.4, 13.8). Extraction fills
 `render_scene::uiLists` through `add_ui_list` (the lists are kept from frame to frame, `clear` empties each in place);
 each `ui_draw_list` names a target (invalid: the swapchain), an optional viewport bounding its scissors, pixel-space
@@ -380,7 +376,13 @@ the page's coverage sample; `test_ui_coverage_reference.cpp` compiles the file t
 `tests/support/engine`'s `soft_raster` within one step. Glyph pages are R8 textures `renderer::upload_glyph_page`
 uploads whole (`gpu_resource_cache::enqueue_glyph_page`, a texture entry sampled bilinearly with clamped edges). A
 page's state is tracked rather than permanent, so a page uploaded again at the same size is written into its texture
-(the ImGui atlas precedent: no new texture, no rebinding); a new size replaces the texture.
+(the ImGui atlas precedent: no new texture, no rebinding); a new size replaces the texture. Glyph pages can pass
+the upload budget to draw text in the same frame. Their bytes still count, and they wait for any earlier deferred
+write to the same texture.
+
+A view submitted with `view_flags::GAME_UI` before SYNC asks for another display of the game's HUD.
+The engine reads `submitted_views()` to lay it out for that target. The resulting list draws over the
+camera without requesting a UI-only view or changing the player's picture.
 
 ### The tonemap pass and the view's background
 

@@ -43,8 +43,10 @@ immediately, so successive pops address successive levels. Input works from the 
 `navigation.cpp` ranks clipped stops by forward edge gap plus twice the cross-axis gap. Overlapping cards
 can be neighbours when their cross spans overlap and the target extends farther in the requested direction
 than in reverse. Wrap scores the signed forward gap. Tab follows node order within a trap or the root.
+
 `ui_runtime::paint_surface` lays out the current screens for a second display after update. It copies resolved
 properties, reuses the control highlights, and keeps text layout and dynamic glyphs private to that picture.
+The left and right safe insets scale with the width, and the top and bottom insets with the height.
 It never routes input or changes the live surface.
 
 `ui_runtime.cpp` searches player-specific contexts before shared ones for navigation. Keyboard and pad zero

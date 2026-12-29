@@ -933,7 +933,9 @@ upload_report gpu_resource_cache::flush_uploads(nvrhi::ICommandList &commandList
         // Records of one id flush in queue order: once one of them waits, the later ones wait too,
         // or an older payload would replace a newer one on the next flush.
         const u64 key = upload.key();
-        const bool overBudget = report.completed > 0 && report.bytes + upload.bytes > budgetBytes;
+        // A display can use a glyph page for just this frame. Its bytes still count towards the total.
+        const bool overBudget = report.completed > 0 && report.bytes + upload.bytes > budgetBytes &&
+          !std::holds_alternative<glyph_page>(upload.payload);
         if (overBudget || mDeferredKeys.contains(key)) {
             mDeferredKeys.insert(key);
             mDeferred.push_back(std::move(upload));

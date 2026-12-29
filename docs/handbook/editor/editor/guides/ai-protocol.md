@@ -272,17 +272,21 @@ at the window).
 `script.compiled`, `script.reloaded`, `asset.imported`, `module.state`, `command.executed`, `client.connected`,
 `client.disconnected`, `events.dropped`, `warning`, `persist.changed`, `persist.applied`, `theme.changed`.
 
-`view.screenshot {path, width?, height?, camera?, format?, debugView?, waitFrames?}` answers `{path, width, height,
+`view.screenshot {path, width?, height?, camera?, gameUi?, format?, debugView?, waitFrames?}` answers `{path, width, height,
 frame, format}`. It writes a PNG unless the path ends in `.jxl` or `format` is `"jxl"`: then a lossless JPEG XL with the
 same pixels, usually a third to a half of the PNG's size. A `format` that contradicts a `.png` or `.jxl` path is
 `INVALID_ARGS` (details in
 [Headless mode and the command model](headless-and-commands.md#picking-screenshots-camera-console)). `debugView`
-(`"lit"` by default, or `"ambient_occlusion"`) is the picture's own shading, whatever the Scene panel shows. Camera
-`"game"` while a game runs in a scene with no camera captures the game UI alone over black, at the size of the game
-UI's surface rather than `width` x `height`: the Game panel's picture, or the window's size without the panel. The
-reply's `width` and `height` are always the captured size. Such a request answers `STALE_STATE` when the game stops,
-its game UI stops painting or the Game panel is hidden while it waits. A screenshot of a game that has a camera shows
-the scene without the game UI.
+(`"lit"` by default, or `"ambient_occlusion"`) is the picture's own shading, whatever the Scene panel shows.
+
+A lit picture through `"game"` or an entity camera includes the visible game UI at the requested size.
+Set `gameUi` to false for the scene alone. The default `"editor"` camera and ambient occlusion omit the game UI.
+A camera lost during the wait gives `STALE_STATE` if it is still missing at capture.
+
+With no enabled camera during Play, `"game"` captures the game UI alone over black at the Game panel's picture
+size, or the window's size without a panel. The reply gives the actual `width` and `height`. With `gameUi` false
+or no UI on screen, the request answers `COMPONENT_NOT_FOUND`. If the game stops, its UI stops painting, or the
+Game panel is hidden while this UI-only request waits, it answers `STALE_STATE`.
 
 `view.get_camera` and `view.mode` are `read_only`, so an inspect-only client may run them. Both answer `zoom`: in
 the 2D view its zoom in percent (100 at the orthographic height `view.set_mode {"mode":"2d"}` sets), null in 3D.

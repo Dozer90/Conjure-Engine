@@ -942,7 +942,7 @@ value from before the drag back, and one drag is one undo step.
 
 ### 3.10 Screenshot
 
-`view.screenshot {path, width?, height?, camera?:"editor"|"game"|guid, format?:"png"|"jxl", waitFrames?=0}`
+`view.screenshot {path, width?, height?, camera?:"editor"|"game"|guid, gameUi?=true, format?:"png"|"jxl", debugView?, waitFrames?=0}`
 (async): `screenshot_service` creates (or reuses) a `renderer::render_target` of the requested size and, during
 EXTRACT, appends a `render_view` targeting it with the chosen camera for `waitFrames + 1` frames; it then calls
 `renderer::read_back(target)` (synchronous, waits for idle; the renderer offers no asynchronous capture, R12) on
@@ -2638,7 +2638,7 @@ Required args in **bold**. Every mutating result includes `revision`. `entity` a
 | `editor.preferences.set` | | `{codeLigatures?, boxSelection?:"intersect"\|"origin"\|"encompass", preciseIntersect?, rotationForm?, colourForm?, undoSteps?, undoSizeMib?, warnUnrecorded?, graphicsBackend?, gpuValidation?, matchGameExposure?}` -> the answer of `get` plus `persisted`. Supply at least one preference or receive `INVALID_ARGS`. Works headless, with no Undo step or event. See 3.8 for box selection and D30 for the Undo limits (16 to 10000 steps and 64 to 65536 MiB). Lower limits apply immediately. `update_user_settings` saves the changes. Without a configuration folder or on write failure the choices last for the session and `persisted` is false. A write failure logs one warning. See [preferences and limits](../handbook/editor/editor/guides/ai-protocol.md#themes-preferences-and-the-layout). |
 | `editor.layout.reset` | P | -> `{}` (rebuilds the default layout, 3.14; UI state, not undoable; `PROJECT_NOT_OPEN` on the start screen, which has no layout; `NOT_AVAILABLE` without a UI host, so headless) |
 | `input.inject` / `input.clear` | | `{key?, button?, gamepadButton?, gamepad?, axis?, value?, position?, scroll?, text?, modifiers?, action:"press"\|"release"\|"tap", holdFrames?}` (`position` in the editor's window, not in the Game panel's picture; with an invalid argument nothing is injected) |
-| `view.screenshot` | A | `{path, width?, height?, camera?, format?:"png"\|"jxl", debugView?, waitFrames?}` -> `{path, width, height, frame, format}` (`debugView` as in `view.set_debug_view`, `lit` whatever the Scene panel shows; a relative `path` is relative to the project root, and the answer names the absolute one, D24) |
+| `view.screenshot` | A | `{path, width?, height?, camera?, gameUi?=true, format?:"png"\|"jxl", debugView?, waitFrames?}` -> `{path, width, height, frame, format}` (`debugView` as in `view.set_debug_view`, `lit` whatever the Scene panel shows; a relative `path` is relative to the project root, and the answer names the absolute one, D24) |
 | `view.set_camera` / `view.get_camera` / `view.focus` | / / S | `{position?, target?, fov?, orthographic?, orthographicHeight?, near?, far?}` / -> same, `mode`, `zoom`, and `autoFar` / `{entity? \| entities?}` (a number for `far` holds the limit there, `null` lets it follow the scene again, which `autoFar` tells; `view.focus` without an argument frames the selection, or the whole scene) |
 | `view.pick` | S | `{x?, y?, aspect?}` (normalised viewport) or `{origin, direction}`, `mode?`, `maxDistance?` -> `pick_result` |
 | `view.set_debug_view` / `view.debug_view` | | `{mode:"lit"\|"ambient_occlusion"}` / -> `{mode}` (the Scene panel's shading, its Shaded menu; editor state, not undoable) |

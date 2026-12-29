@@ -246,9 +246,9 @@ namespace conjure::renderer {
 
             /// <summary>
             /// Records 'frameIndex' as the frame later releases bury at, then creates the GPU objects of
-            /// the queued uploads in queue order, up to 'budgetBytes' of
-            /// payload (at least one record always runs); once a record is deferred, every later record
-            /// of the same id is deferred too so a newer payload never flushes before an older one.
+            /// the queued uploads in queue order. At least one runs. Only glyph pages can pass the byte budget
+            /// after that, and their bytes still count. Once an upload waits, all later uploads of the same id
+            /// wait too so a newer payload never flushes before an older one.
             /// A record the device cannot build logs an ERROR, counts in upload_report::failed and
             /// leaves its id on the fallback. Materials whose textures arrived, failed or were released
             /// are rebound, and only the materials whose constants changed are written.

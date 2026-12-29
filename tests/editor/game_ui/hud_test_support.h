@@ -38,7 +38,7 @@ namespace editor_test {
     /// Writes the HUD and its registry under the project's assets/ui and imports them (the document first, which the
     /// registry names).
     /// </summary>
-    inline void add_hud(headless_editor &editor) {
+    inline void add_hud(headless_editor &editor, std::string_view document = HUD_DOCUMENT) {
         const std::filesystem::path folder = editor.project_directory() / "assets" / "ui";
         std::filesystem::create_directories(folder);
         const auto write = [&folder](std::string_view name, std::string_view text) {
@@ -46,7 +46,7 @@ namespace editor_test {
             REQUIRE(output.is_open());
             output << text;
         };
-        write("hud.ui.json", HUD_DOCUMENT);
+        write("hud.ui.json", document);
         write("game.uiregistry.json", HUD_REGISTRY);
         for (const std::string_view source : {"assets://ui/hud.ui.json", "assets://ui/game.uiregistry.json"}) {
             (void) editor.ok("asset.import", conjure::core::json::object({{"source", source}}));

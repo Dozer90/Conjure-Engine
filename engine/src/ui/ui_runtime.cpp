@@ -2239,6 +2239,13 @@ namespace conjure::ui {
         }
 
         context_desc desc = shown->context.desc();
+        if (!desc.surface.is_empty()) {
+            const math::vec2 scale = surface.size() / desc.surface.size();
+            desc.safeArea.left *= scale.x;
+            desc.safeArea.right *= scale.x;
+            desc.safeArea.top *= scale.y;
+            desc.safeArea.bottom *= scale.y;
+        }
         desc.surface = surface;
         const ui_context display(context, desc);
         text::layout_cache layouts(text::DEFAULT_LAYOUT_CACHE_ENTRIES);

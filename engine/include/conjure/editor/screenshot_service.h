@@ -23,8 +23,8 @@
 // runs inline. The renderer backend draws the scene through the requested camera ("editor", "game" or a camera
 // entity), in the requested shading (debugView), into a render target of the requested size and captures it through
 // renderer::read_back once a frame has been rendered into it. A "game" picture while a game runs in a scene with no
-// camera holds the game UI alone over black (docs/design/19_ui_system.md 13.18), at the size of the game UI's
-// surface rather than the requested one: the Game panel's picture, or the window's size without a Game panel. On
+// camera and gameUi enabled holds only the game UI over black (docs/design/19_ui_system.md 13.18). It uses the Game
+// panel's picture size, or the window's size without a Game panel, regardless of the requested dimensions. On
 // the null RHI (every headless run) there is no backend and the request fails with NOT_AVAILABLE. Tests install a
 // memory backend that paints a solid colour.
 
@@ -71,7 +71,7 @@ namespace conjure::editor {
         u32 width = 1280;
         u32 height = 720;
         u32 waitFrames = 0;
-        // Draw the shown game UI at this camera's resolution. The free editor camera always shows the scene alone.
+        // Include visible game UI on a lit game or entity camera. With no game camera, false refuses a UI-only view.
         bool gameUi = true;
     };
 
@@ -223,8 +223,8 @@ namespace conjure::editor {
             /// <summary>
             /// Parses the view.screenshot arguments: INVALID_ARGS for an empty path, a zero or oversized size
             /// (above 16384), a format other than "png" or "jxl", a format the path's ".png" / ".jxl" extension
-            /// contradicts, an empty camera, a debugView other than "lit" or "ambient_occlusion" (default "lit") or a
-            /// waitFrames outside 0..100000. Without "format" the extension
+            /// contradicts, an empty camera, a gameUi that is not true or false, a debugView other than "lit" or
+            /// "ambient_occlusion" (default "lit"), or a waitFrames outside 0..100000. Without "format" the extension
             /// decides (screenshot_format_of) and any other path is a PNG. Any camera other than "editor" /
             /// "game" names an entity, which view.screenshot resolves to its guid.
             /// </summary>

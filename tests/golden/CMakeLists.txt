@@ -4,7 +4,7 @@
 #
 #   golden_test_support.{h,cpp}   the staged project and its .meta list, the SOFTWARE_GPU_ADAPTER probe, check_scene
 #   test_golden_scenes.cpp        golden_project and the eleven engine scenes
-#   test_golden_editor.cpp        imgui_frame (with the editor and Dear ImGui) and ai_screenshot (with the editor core)
+#   test_golden_editor.cpp        imgui_frame (with Dear ImGui), ai_screenshot, and ai_screenshot_hud (editor core)
 #   test_golden_selection.cpp     Scene selection coverage and per-root outlines before and after resizing
 #   test_golden_ui.cpp            the game UI's ui_pass against soft_raster in the same case (no committed reference)
 #
@@ -37,8 +37,8 @@ set(goldenDeps
     conjure::platform
 )
 # The editor goldens: imgui_frame draws through the renderer's imgui_renderer, which the renderer compiles only in
-# editor builds with Dear ImGui (engine/src/renderer/CMakeLists.txt), into an NVRHI texture of its own; ai_screenshot
-# runs an editor_application in process. Without them test_golden_editor.cpp compiles to nothing.
+# editor builds with Dear ImGui (engine/src/renderer/CMakeLists.txt), into an NVRHI texture of its own. The two
+# ai_screenshot cases run an editor_application in process. Without them test_golden_editor.cpp compiles to nothing.
 set(goldenImguiFrame OFF)
 if(CONJURE_BUILD_EDITOR AND TARGET conjure::thirdparty::imgui)
     set(goldenImguiFrame ON)

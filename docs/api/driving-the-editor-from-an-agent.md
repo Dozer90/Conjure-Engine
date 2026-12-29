@@ -108,17 +108,22 @@ went from 1 to 2. A frame can contain many steps. These numbers use the default 
 ## Take a picture of the scene and one of the score
 
 ```text
-{"id":16,"cmd":"view.screenshot","args":{"path":"world.png","camera":"game","width":960,"height":540,"waitFrames":3}}
+{"id":16,"cmd":"view.screenshot","args":{"path":"world.png","camera":"game","gameUi":false,"width":960,"height":540,"waitFrames":3}}
 {"id":17,"cmd":"entity.set_enabled","args":{"entity":"Camera","enabled":false}}
 {"id":18,"cmd":"play.step","args":{"fixedSteps":1}}
 {"id":19,"cmd":"view.screenshot","args":{"path":"hud.png","camera":"game","waitFrames":4}}
 {"id":20,"cmd":"entity.set_enabled","args":{"entity":"Camera","enabled":true}}
 ```
 
-With a camera, `view.screenshot` saves the scene **without** the game's UI. Here `world.png` was
-960 × 540. To see the score separately, the agent switched off the only camera during Play, advanced
-one step, took a second picture, and switched the camera back on. The second picture showed the UI on
-black. Its size came from the editor, 1280 × 720 in this session. Both files went into `Demo`.
+To check the score at 960 × 540, leave out `"gameUi":false` in request 16. The `"game"` camera and a
+camera named by its entity include the visible game UI by default. The editor lays it out for the requested
+picture size without resizing the Game panel. The default `"editor"` camera and the ambient occlusion
+view leave the game UI out.
+
+As written, request 16 saves just the scene in `world.png`. Requests 17 to 20 are only for a separate
+picture of the UI on black. They switch off the only camera during Play, advance one step, take
+`hud.png`, and switch the camera back on. The editor supplies this picture's size, 1280 × 720 in this
+session. Both files go into `Demo`.
 
 Only do this when switching off that entity is safe. It also stops its scripts and disables its children.
 Restore it even if the picture fails. The two pictures are from different moments. See
