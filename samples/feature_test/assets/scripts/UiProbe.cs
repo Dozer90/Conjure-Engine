@@ -117,9 +117,10 @@ public readonly struct UiProbeArgs : IUiEventArgs<UiProbeArgs>
 /// On UiProbe: the game UI's C# surface over the instance the project's UI registry creates as "Probe". Frame 1 finds
 /// it through UI.Instances (ui_find_registered), checks that it is alive and of this contract, reads every member's
 /// default, writes each kind and reads the writes back in the same frame, subscribes to Score's changes and to
-/// Pressed (disposing that one at once: ui_unsubscribe) and shows the instance as the screen. Frames 1 to 4 write a
-/// new Score each, so frames 2 to 5 each deliver one change, written by a script. Frame 6 checks the four deliveries
-/// and disposes the subscription; frame 9 checks that no change reached the handler after it.
+/// Pressed (disposing that one at once: ui_unsubscribe), shows the instance as the screen and finds no menu to close
+/// (ui_present). Frames 1 to 4 write a new Score each, so frames 2 to 5 each deliver one change, written by a script.
+/// Frame 6 checks the four deliveries and disposes the subscription; frame 9 checks that no change reached the
+/// handler after it.
 /// </summary>
 public sealed class UiProbe : FeatureScript
 {
@@ -222,6 +223,8 @@ public sealed class UiProbe : FeatureScript
             UI.ShowScreen(panel);
             return null;
         });
+        FeatureCheck.Run("UiProbe.no_menu", () =>
+            FeatureCheck.Equal("PopModal without an open menu", UI.PopModal(), false));
     }
 
     private void OnScoreChanged(in UiProbeArgs args)

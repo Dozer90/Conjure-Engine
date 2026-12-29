@@ -7,11 +7,12 @@ namespace Game;
 /// <summary>
 /// On SceneLoader: the loaded set and additive loads of sub_scene (the scene_* entries). Frame 1 reads the loaded set
 /// (scene_active_path, scene_loaded_count, scene_loaded_path, scene_entity_count, scene_structure_version,
-/// scene_roots), refuses an unknown path and an index past the set, and requests SubScene additively by reference
-/// (scene_request_load_asset): the request is pending (scene_is_load_pending) and applies at a later frame begin, not
-/// at once. Frame 60 finds it loaded (scene_is_loaded) beside the active scene and unloads it (scene_request_unload);
-/// frame 90 finds it gone and requests it again by path (scene_request_load); frame 150 finds it loaded and unloads it;
-/// frame 180 finds it gone. sub_scene must carry no script that reports checks: it is loaded twice.
+/// scene_roots), marks a root to be kept and takes the mark away (scene_keep), refuses an unknown path and an index
+/// past the set, and requests SubScene additively by reference (scene_request_load_asset): the request is pending
+/// (scene_is_load_pending) and applies at a later frame begin, not at once. Frame 60 finds it loaded
+/// (scene_is_loaded) beside the active scene and unloads it (scene_request_unload); frame 90 finds it gone and
+/// requests it again by path (scene_request_load); frame 150 finds it loaded and unloads it; frame 180 finds it
+/// gone. sub_scene must carry no script that reports checks: it is loaded twice.
 /// </summary>
 public sealed class SceneLoader : FeatureScript
 {
@@ -99,6 +100,18 @@ public sealed class SceneLoader : FeatureScript
                 FeatureCheck.Equal("first root alive", rootCount > 0 && roots[0].IsAlive, true),
                 FeatureCheck.AtLeast("entities", entityCount, rootCount),
                 FeatureCheck.Equal("structure version unchanged without an edit", versionAgain, version));
+        });
+        FeatureCheck.Run("SceneLoader.keep", () =>
+        {
+            Span<Entity> roots = stackalloc Entity[RootCapacity];
+            if (Scene.GetRoots(roots) < 1)
+            {
+                return "the scene has no root";
+            }
+            Entity root = roots[0];
+            Scene.Keep(root);
+            Scene.Keep(root, false);
+            return FeatureCheck.Equal("alive after both", root.IsAlive, true);
         });
         FeatureCheck.Run("SceneLoader.refusals", () => FeatureCheck.All(
             FeatureCheck.Throws<KeyNotFoundException>("Load of an unknown path", () => Scene.Load(MissingPath, true)),
