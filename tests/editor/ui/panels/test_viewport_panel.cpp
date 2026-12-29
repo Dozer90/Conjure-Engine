@@ -6468,6 +6468,9 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         click(editor, panel, scope, "axis.options");
+        // These settings belong to the panel, never to one of the scene's cameras.
+        CHECK(find_text(kit::widget_kind::LABEL, "Scene View") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Camera") == nullptr);
         for (const auto key : {"axis.smooth", "axis.ortho", "##axis.fov"}) {
             CAPTURE(key);
             CHECK(recorded(key).has(kit::item_state_flags::DISABLED));

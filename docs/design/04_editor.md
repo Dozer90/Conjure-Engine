@@ -1781,7 +1781,8 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   **Smooth View Change** eases the turn over 0.3 s. A new click starts at the reached pose. Manual navigation,
   a scene change and `view.set_camera` cancel it. **Ortho on Axis Select** matches the focal height at the end.
   Only a projection changed automatically returns to perspective on manual rotation. Both switches start on.
-  They and **Field of View** (the camera's vertical angle) are dimmed in 2D.
+  They and **Field of View** (the view's vertical angle) stand under the heading **Scene View**, dimmed in 2D.
+  None of them touches a camera of the scene.
 
   F and `view.focus` set a persistent point. An axis click replaces it and changing scenes clears it.
   In 3D Alt with either left or right drag orbits that point if it is in view at the press, otherwise the point

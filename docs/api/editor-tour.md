@@ -1021,13 +1021,13 @@ You can click another ball partway through a turn, or move the camera yourself t
 
 #### View Options
 
-Click the little triangle at the bottom right of the disc. The **Camera** controls are dimmed in 2D.
+Click the little triangle at the bottom right of the disc. The **Scene View** settings are dimmed in 2D.
 
 - **Smooth View Change** eases each turn over about 0.3 seconds. Switch it off to turn instantly.
 - **Ortho on Axis Select** takes perspective out of the view when the turn finishes. Pan, zoom, focus or fly straight
   ahead and the view stays flat. Look around or orbit and perspective returns. If you chose **Orthographic** yourself,
   it stays on when you turn.
-- **Field of View** sets the Scene camera's vertical angle in degrees. Increase it to see more in perspective.
+- **Field of View** sets the vertical angle of the Scene view in degrees. Increase it to see more in perspective.
 
 Under **Icons**, drag the **Icon Size** slider or type a percentage from 25 to 300. With **Same Size at Any Distance**
 on, icons start at 24 pixels at 100% editor scale. Switch it off to size them in the scene instead. At 100% an icon

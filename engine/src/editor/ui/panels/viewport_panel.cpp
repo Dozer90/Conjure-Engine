@@ -2324,7 +2324,7 @@ namespace conjure::editor::ui {
             const f32 y = kit::centre_in(area.min.y, area.height(), height);
             return kit::rect::at(math::vec2(area.max.x - px(width), y), math::vec2(px(width), height));
         };
-        heading("Camera");
+        heading("Scene View");
         {
             const kit::disabled_scope locked(twoD);
             toggle("axis.smooth", "Smooth View Change", &editor_user_settings::smoothViewChange);

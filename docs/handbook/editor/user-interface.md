@@ -397,8 +397,8 @@ colour around the picture, is stroked last in the picture's own clip, so it stay
 marks, the gizmo's handles and every overlay. The outline alone marks play.
 
 **The axis disc.** In 3D a ball turns the camera about the view target and the centre dot reverses the view.
-The triangle opens View Options. The camera switches set whether the turn takes 0.3 s or happens at once
-and whether it ends in orthographic projection. Field of View edits the camera directly. The icon rows
+The triangle opens View Options. The switches under **Scene View** set whether the turn takes 0.3 s or happens at once
+and whether it ends in orthographic projection. Field of View edits the editor's own view directly. The icon rows
 also work in 2D. The panel and `selection.box` use the same projected marks. The selection and box preview
 ring the selected icon's disc. Hiding the icons leaves the ring alone, without outlining the pick bounds.
 See [the Scene panel](editor/guides/workspace-ui.md) for input and selection.

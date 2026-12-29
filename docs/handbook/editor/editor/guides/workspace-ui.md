@@ -528,13 +528,13 @@ camera; a camera drag goes on from its press over the picture until its release,
 panel is hidden in the middle of a gizmo drag, `update()` ends the drag and its undo transaction. The picture, the pick
 ray and the gizmo use the same camera and rectangle, so what is clicked is what is seen.
 
-**View Options.** The triangle beside the axis disc opens the camera and icon controls. A ball starts an
+**View Options.** The triangle beside the axis disc opens the **Scene View** and **Icons** settings. A ball starts an
 `editor_camera::start_axis_turn` around the current target. The centre dot turns through 180 degrees.
 `advance_axis_turn` uses elapsed time from the kit. The last point set by F, `view.focus` or an axis click is
 the orbit pivot for either Alt drag if it projects inside the picture at the press. The eye and direction rotate
 together so a pivot away from the centre stays in place. Switching scenes forgets it.
 
-The camera rows are disabled in 2D. Changing Field of View sends `view.set_camera` immediately.
+The **Scene View** rows are disabled in 2D. Changing Field of View sends `view.set_camera` immediately.
 The two axis switches and two icon settings belong to the user. On commit, `update_user_settings` reads
 the current settings and changes just that field, so another editor's unrelated choices survive.
 
