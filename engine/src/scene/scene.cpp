@@ -539,7 +539,7 @@ core::result<void> scene::set_world_transform(ecs::entity target, const math::tr
 }
 
 std::optional<math::transform> scene::local_transform_of(ecs::entity target) const noexcept {
-    const local_transform *local = mWorld->get<local_transform>(target);
+    const local_transform *local = mWorld->get<const local_transform>(target);
     if (local == nullptr) {
         return std::nullopt;
     }
@@ -554,7 +554,7 @@ std::optional<math::transform> scene::world_transform_of(ecs::entity target) con
 }
 
 std::optional<math::aabb> scene::world_bounds(ecs::entity target) const {
-    const local_bounds *bounds = mWorld->get<local_bounds>(target);
+    const local_bounds *bounds = mWorld->get<const local_bounds>(target);
     if (bounds == nullptr || !bounds->box.is_valid()) {
         return std::nullopt;
     }
@@ -588,13 +588,13 @@ core::result<core::uuid> scene::ensure_guid(ecs::entity target) {
     if (!mWorld->is_alive(target)) {
         return not_alive("ensure_guid", target);
     }
-    guid *identity = mWorld->get<guid>(target);
+    const guid *identity = mWorld->get<const guid>(target);
     if (identity != nullptr && !identity->value.is_null()) {
         return identity->value;
     }
     const core::uuid fresh = core::uuid::generate();
     if (identity != nullptr) {
-        identity->value = fresh;
+        mWorld->get<guid>(target)->value = fresh;
         const bool inserted = mGuids.insert(fresh, target);
         CONJURE_UNUSED(inserted);
         adopt_if_loose(target);
@@ -635,7 +635,7 @@ core::result<void> scene::set_guid(ecs::entity target, const core::uuid &value) 
 }
 
 std::optional<core::uuid> scene::guid_of(ecs::entity target) const noexcept {
-    const guid *identity = mWorld->get<guid>(target);
+    const guid *identity = mWorld->get<const guid>(target);
     if (identity == nullptr || identity->value.is_null()) {
         return std::nullopt;
     }
@@ -655,17 +655,17 @@ core::result<ecs::entity> scene::resolve_guid(const core::uuid &id) const {
 }
 
 core::string_id scene::name_of(ecs::entity target) const noexcept {
-    const name_component *value = mWorld->get<name_component>(target);
+    const name_component *value = mWorld->get<const name_component>(target);
     return value == nullptr ? core::string_id() : value->value;
 }
 
 core::string_id scene::tag_of(ecs::entity target) const noexcept {
-    const tag *value = mWorld->get<tag>(target);
+    const tag *value = mWorld->get<const tag>(target);
     return value == nullptr ? core::string_id() : value->value;
 }
 
 u8 scene::layer_of(ecs::entity target) const noexcept {
-    const layer *value = mWorld->get<layer>(target);
+    const layer *value = mWorld->get<const layer>(target);
     return value == nullptr ? u8{0} : value->index;
 }
 
@@ -856,7 +856,7 @@ core::result<void> scene::validate() const {
         for (u32 chunkIndex = 0; chunkIndex < owner->chunk_count(); ++chunkIndex) {
             for (const ecs::entity entity : owner->chunk_entities(chunkIndex)) {
                 const ecs::component_mask mask = owner->mask();
-                const parent *link = mWorld->get<parent>(entity);
+                const parent *link = mWorld->get<const parent>(entity);
                 u8 expectedDepth = 0;
                 bool ancestorDisabled = false;
                 if (link != nullptr) {
@@ -906,11 +906,11 @@ core::result<void> scene::validate() const {
                     return violation(std::format("entity {} has a local_transform without its companions", entity));
                 }
 
-                const children *list = mWorld->get<children>(entity);
+                const children *list = mWorld->get<const children>(entity);
                 if (list != nullptr) {
                     for (usize position = 0; position < list->entities.size(); ++position) {
                         const ecs::entity child = list->entities[position];
-                        const parent *childLink = mWorld->get<parent>(child);
+                        const parent *childLink = mWorld->get<const parent>(child);
                         const bool agrees = childLink != nullptr && childLink->value == entity
                           && childLink->siblingIndex == position;
                         if (!agrees) {
@@ -920,7 +920,7 @@ core::result<void> scene::validate() const {
                     }
                 }
 
-                const guid *identity = mWorld->get<guid>(entity);
+                const guid *identity = mWorld->get<const guid>(entity);
                 if (identity != nullptr && !identity->value.is_null()) {
                     ++guidCount;
                     if (!(mGuids.find(identity->value) == entity)) {
@@ -1161,7 +1161,7 @@ void scene::unlink_child(ecs::entity child, ecs::entity parentEntity) {
 }
 
 void scene::renumber_children(ecs::entity parentEntity, usize from) {
-    const children *list = mWorld->get<children>(parentEntity);
+    const children *list = mWorld->get<const children>(parentEntity);
     if (list == nullptr) {
         return;
     }

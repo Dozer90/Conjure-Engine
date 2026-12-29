@@ -135,7 +135,7 @@ void scene::on_parent_removed(ecs::entity target) {
     }
     // The link is still readable here (REMOVED fires before the column goes): unlink now and remember
     // the owner of the tree the entity leaves, so a raw detach keeps it in its loaded scene.
-    const parent *link = mWorld->get<parent>(target);
+    const parent *link = mWorld->get<const parent>(target);
     scene_id owner = {};
     if (link != nullptr && mWorld->is_alive(link->value)) {
         owner = owner_of_tree(link->value);
@@ -158,7 +158,7 @@ void scene::on_guid_added(ecs::entity target) {
         return;
     }
     on_attribute_added(target);
-    const guid *identity = mWorld->get<guid>(target);
+    const guid *identity = mWorld->get<const guid>(target);
     if (identity == nullptr || identity->value.is_null()) {
         return;
     }
@@ -190,7 +190,7 @@ void scene::on_attribute_added(ecs::entity target) {
 }
 
 void scene::on_guid_removed(ecs::entity target) {
-    const guid *identity = mWorld->get<guid>(target);
+    const guid *identity = mWorld->get<const guid>(target);
     if (identity == nullptr) {
         return;
     }

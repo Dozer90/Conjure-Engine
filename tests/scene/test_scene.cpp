@@ -7,6 +7,7 @@
 #include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/random.h"
+#include "conjure/ecs/archetype.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/entity_archive.h"
@@ -49,9 +50,199 @@ namespace {
       requires(scene::scene &target, ecs::command_buffer &commands, ecs::entity entity, Mode mode) {
           target.deferred_set_parent(commands, entity, entity, mode);
       };
+
+    // Look up the actual column, also during a removal while the old row is still present.
+    [[nodiscard]] u64 scene_column_version(const ecs::world &world, ecs::entity entity, ecs::component_id id) {
+        for (const auto *group : world.archetypes()) {
+            if (!group->has(id)) {
+                continue;
+            }
+            for (u32 chunk = 0; chunk < group->chunk_count(); ++chunk) {
+                for (const auto row : group->chunk_entities(chunk)) {
+                    if (row == entity) {
+                        return group->chunk_column_version(chunk, id);
+                    }
+                }
+            }
+        }
+        FAIL("No column for the entity");
+        return 0;
+    }
+
+    template <typename Read>
+    void check_scene_read(ecs::world &world, ecs::entity entity, ecs::component_id id, Read read) {
+        const auto before = scene_column_version(world, entity, id);
+        REQUIRE(world.bump_version() > before);
+        read();
+        CHECK(scene_column_version(world, entity, id) == before);
+    }
 }
 
 TEST_SUITE("scene/scene") {
+
+    TEST_CASE("scene - guid_of leaves the identity column unchanged") {
+        scene_fixture fixture = {};
+        const auto entity = fixture.create("Player");
+        auto &scene = fixture.active();
+        check_scene_read(fixture.world, entity, scene.ids().guid, [&] {
+            const auto guid = scene.guid_of(entity);
+            REQUIRE(guid.has_value());
+            CHECK(scene.find_guid(*guid) == entity);
+        });
+    }
+
+    TEST_CASE("scene - ensure_guid only stamps an existing column when filling a blank identity") {
+        scene_fixture fixture = {};
+        auto &scene = fixture.active();
+        const auto raw = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(raw);
+        const auto entity = raw.value();
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::guid>(entity, {}));
+        const auto written = fixture.world.bump_version();
+        const auto first = scene.ensure_guid(entity);
+        CONJURE_REQUIRE_OK(first);
+        CHECK(scene_column_version(fixture.world, entity, scene.ids().guid) == written);
+        check_scene_read(fixture.world, entity, scene.ids().guid, [&] {
+            const auto again = scene.ensure_guid(entity);
+            CONJURE_REQUIRE_OK(again);
+            CHECK(again.value() == first.value());
+        });
+    }
+
+    TEST_CASE("scene - name_of leaves the name column unchanged") {
+        scene_fixture fixture = {};
+        const auto entity = fixture.create("Player");
+        auto &scene = fixture.active();
+        check_scene_read(fixture.world, entity, scene.ids().name, [&] {
+            CHECK(scene.name_of(entity).view() == "Player");
+        });
+    }
+
+    TEST_CASE("scene - tag_of leaves the tag column unchanged") {
+        scene_fixture fixture = {};
+        const auto entity = fixture.create("Guard");
+        auto &scene = fixture.active();
+        CONJURE_REQUIRE_OK(scene.set_tag(entity, core::string_id("Enemy")));
+        check_scene_read(fixture.world, entity, scene.ids().tag, [&] {
+            CHECK(scene.tag_of(entity).view() == "Enemy");
+        });
+    }
+
+    TEST_CASE("scene - layer_of leaves the layer column unchanged") {
+        scene_fixture fixture = {};
+        const auto entity = fixture.create("Guard");
+        auto &scene = fixture.active();
+        CONJURE_REQUIRE_OK(scene.set_layer(entity, 7));
+        check_scene_read(fixture.world, entity, scene.ids().layer, [&] {
+            CHECK(scene.layer_of(entity) == 7);
+        });
+    }
+
+    TEST_CASE("scene - local_transform_of leaves the local column unchanged") {
+        scene_fixture fixture = {};
+        const auto entity = fixture.create("Player");
+        auto &scene = fixture.active();
+        check_scene_read(fixture.world, entity, scene.ids().localTransform, [&] {
+            CHECK(scene.local_transform_of(entity) == math::transform{});
+        });
+    }
+
+    TEST_CASE("scene - world_bounds leaves the local bounds column unchanged") {
+        scene_fixture fixture = {};
+        const auto entity = fixture.create("Player");
+        auto &scene = fixture.active();
+        scene::local_bounds bounds = {};
+        bounds.box = math::aabb::from_center_extents(math::vec3(0.0f), math::vec3(1.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::local_bounds>(entity, bounds));
+        check_scene_read(fixture.world, entity, scene.ids().localBounds, [&] {
+            CHECK(scene.world_bounds(entity) == bounds.box);
+        });
+    }
+
+    TEST_CASE("scene - validate leaves both sides of a link and the guid index unchanged") {
+        scene_fixture fixture = {};
+        const auto root = fixture.create("Root");
+        const auto child = fixture.create("Child", root);
+        auto &scene = fixture.active();
+        const auto &ids = scene.ids();
+        auto &world = fixture.world;
+        const auto list = scene_column_version(world, root, ids.children);
+        const auto link = scene_column_version(world, child, ids.parent);
+        const auto guid = scene_column_version(world, child, ids.guid);
+        world.bump_version();
+        CONJURE_REQUIRE_OK(scene.validate());
+        CHECK(scene_column_version(world, root, ids.children) == list);
+        CHECK(scene_column_version(world, child, ids.parent) == link);
+        CHECK(scene_column_version(world, child, ids.guid) == guid);
+    }
+
+    TEST_CASE("scene - observing a guid or parent does not stamp the component being observed") {
+        ecs::component_registry registry = {};
+        CONJURE_REQUIRE_OK(scene::register_components(registry));
+        ecs::world world(registry);
+        auto id = registry.id_of<scene::guid>();
+        auto event = ecs::component_event::REMOVED;
+        SUBCASE("guid added") {
+            event = ecs::component_event::ADDED;
+        }
+        SUBCASE("guid removed") {}
+        SUBCASE("parent removed") {
+            id = registry.id_of<scene::parent>();
+        }
+
+        // Observers run in registration order. Bracket just the scene observer, excluding the row move.
+        u64 before = 0;
+        u32 seen = 0;
+        const auto first = world.observe(
+          id,
+          event,
+          [&](ecs::world &owner, ecs::entity entity, ecs::component_id column, ecs::command_buffer &) {
+              before = scene_column_version(owner, entity, column);
+              owner.bump_version();
+          }
+        );
+        scene::scene target(world, nullptr);
+        const auto last = world.observe(
+          id,
+          event,
+          [&](ecs::world &owner, ecs::entity entity, ecs::component_id column, ecs::command_buffer &) {
+              CHECK(scene_column_version(owner, entity, column) == before);
+              ++seen;
+          }
+        );
+        const auto root = target.create_entity(core::string_id("Root"));
+        CONJURE_REQUIRE_OK(root);
+        if (id == target.ids().parent) {
+            const auto child = target.create_entity(core::string_id("Child"), root.value());
+            CONJURE_REQUIRE_OK(child);
+            target.expect_reported_parent_edit(child.value());
+            CONJURE_REQUIRE_OK(world.remove<scene::parent>(child.value()));
+            target.apply_hierarchy_changes();
+        } else if (event == ecs::component_event::REMOVED) {
+            CONJURE_REQUIRE_OK(world.remove<scene::guid>(root.value()));
+        }
+        world.unobserve(last);
+        world.unobserve(first);
+        CHECK(seen == 1);
+        CONJURE_CHECK_OK(target.validate());
+    }
+
+    TEST_CASE("scene - repair renumbers a listed child without stamping the list again") {
+        scene_fixture fixture = {};
+        auto &scene = fixture.active();
+        const auto root = fixture.create("Root");
+        const auto child = fixture.create("Child");
+        scene.expect_reported_parent_edit(child);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(child, scene::parent{root, 4}));
+        scene::children list = {};
+        list.entities.push_back(child);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::children>(root, std::move(list)));
+        check_scene_read(fixture.world, root, scene.ids().children, [&] {
+            scene.apply_hierarchy_changes();
+        });
+        CHECK(scene.tree().sibling_index(child) == 0);
+        CONJURE_CHECK_OK(scene.validate());
+    }
 
     TEST_CASE("scene - create_entity has guid name transform companions and dirty") {
         scene_fixture fixture = {};

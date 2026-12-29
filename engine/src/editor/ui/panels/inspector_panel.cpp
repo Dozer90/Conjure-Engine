@@ -1814,7 +1814,7 @@ namespace conjure::editor::ui {
         std::string prefabPath = {};
         bool prefabIncomplete = false;
         if (!entity.is_null() && scene.world().has_raw(entity, scene.ids().prefabInstance)) {
-            if (const scene::prefab_instance *instance = scene.world().get<scene::prefab_instance>(entity);
+            if (const scene::prefab_instance *instance = scene.world().get<const scene::prefab_instance>(entity);
                 instance != nullptr) {
                 prefabPath = prefab_text(context, instance->prefab.id());
                 const assets::asset_slot *slot = instance->prefab.slot();

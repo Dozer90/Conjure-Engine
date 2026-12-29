@@ -1786,6 +1786,25 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
     }
 
+    TEST_CASE("inspector_panel - reading the prefab banner leaves the instance marker unchanged") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        select(editor, root);
+        draw(editor, panel, scope);
+        REQUIRE(record().find("prefab") != nullptr);
+        auto &world = editor.scene().world();
+        const auto before = world.version();
+        world.bump_version();
+        draw(editor, panel, scope);
+        REQUIRE(record().find("prefab") != nullptr);
+        CHECK(world.view<const scene::prefab_instance>().changed<scene::prefab_instance>(before).entity_count() == 0);
+    }
+
     TEST_CASE("inspector_panel - a prefab instance's root shows its banner with Revert and Apply") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Cell");

@@ -461,7 +461,7 @@ namespace conjure::editor {
           entity_ref::resolve(reference.root()["camera"], context.scene())
         );
         const renderer::camera_component *component = camera_of(world, entity, cameraId);
-        const scene::render_world_transform *transform = world.get<scene::render_world_transform>(entity);
+        const scene::render_world_transform *transform = world.get<const scene::render_world_transform>(entity);
         if (component == nullptr || transform == nullptr) {
             return core::make_error(
               protocol_error_code::COMPONENT_NOT_FOUND,

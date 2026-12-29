@@ -593,8 +593,8 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
           }
           for (const auto &[key, issue] : *issues) {
               const auto &[pictureId, selected, usingClip, problem] = key;
-              const auto *name = sync.world().get<scene::name>(issue.example);
-              const auto *sprite = sync.world().get<renderer::sprite_component>(issue.example);
+              const auto *name = sync.world().get<const scene::name>(issue.example);
+              const auto *sprite = sync.world().get<const renderer::sprite_component>(issue.example);
               const auto *texture = sprite != nullptr ? sprite->texture.get() : nullptr;
               const auto path = mServices->assetDatabase != nullptr && !pictureId.is_null() ?
                 mServices->assetDatabase->asset_path_of(pictureId) : std::optional<std::string>{};

@@ -956,6 +956,30 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK_FALSE(clocks[source.value().to_u64()].is_playing(data));
     }
 
+    TEST_CASE("renderer_subsystem - reporting a sprite warning leaves the name and sprite unchanged") {
+        log_capture logs = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scene = app.context().scenes->active();
+        auto &world = scene.world();
+        const auto object = scene.create_entity(core::string_id::intern("Ship"));
+        CONJURE_REQUIRE_OK(object);
+        // Let the initial transform update finish moving the entity before watching its columns.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        renderer::sprite_animation_component data = {};
+        data.clip = core::string_id::intern("Run");
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(object.value()));
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(object.value(), data));
+        const auto before = world.version();
+        world.bump_version();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(count_warnings(logs, "Choose a picture with a sprite sheet.") == 1);
+        CHECK(world.view<const scene::name>().changed<scene::name>(before).entity_count() == 0);
+        using sprite = renderer::sprite_component;
+        CHECK(world.view<const sprite>().changed<sprite>(before).entity_count() == 0);
+    }
+
     TEST_CASE("renderer_subsystem - sprite warnings keep the kind and the cause separate for the same name") {
         log_capture logs = {};
         application app(engine_test::make_desc(engine_test::inline_config()));

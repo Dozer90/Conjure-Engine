@@ -538,6 +538,39 @@ TEST_SUITE("editor/scene_view") {
         CHECK(context.world().version() == before);
     }
 
+    TEST_CASE("scene_view_items - reading a selected object between draws reuses its placement") {
+        reach_fixture view = {};
+        const auto root = view.add(-10.0f);
+        auto &context = view.editor.context();
+        auto &scene = view.editor.scene();
+        CONJURE_REQUIRE_OK(scene.world().add<renderer::light_component>(root));
+        scene::local_bounds bounds = {};
+        bounds.box = math::aabb::from_center_extents(math::vec3(0.0f), math::vec3(1.0f));
+        CONJURE_REQUIRE_OK(scene.world().add<scene::local_bounds>(root, bounds));
+        const auto guid = scene.guid_of(root);
+        REQUIRE(guid.has_value());
+        context.debug_draw().gizmos = true;
+        context.selection().set(std::array{*guid});
+        context.selection().rebuild(scene);
+        view.kept.collect(context, true, false, true, true);
+        REQUIRE(view.kept.target().has_value());
+        CHECK(view.kept.target()->entity == root);
+        REQUIRE(view.kept.shapes().size() == 1);
+        const auto before = context.world().version();
+
+        // The selected object's label, identity, pose and bounds are read between panel draws.
+        const auto selected = scene.find_guid(context.selection().primary());
+        REQUIRE(selected == root);
+        CHECK(scene.name_of(selected).view() == "Marker");
+        CHECK(scene.guid_of(selected) == guid);
+        CHECK(scene.local_transform_of(selected).has_value());
+        CHECK(scene.world_bounds(selected).has_value());
+        view.kept.collect(context, true, false, true, true);
+        CHECK(context.world().version() == before);
+        REQUIRE(view.kept.shapes().size() == 1);
+        CHECK(view.kept.shapes().front().guid == *guid);
+    }
+
     TEST_CASE("scene_view_items - kept overlays follow their owners and the requested collection") {
         reach_fixture view = {};
         const auto root = view.add(-10.0f);
@@ -1223,6 +1256,20 @@ TEST_SUITE("editor/scene_view") {
         const core::result<renderer::render_view> named = resolve_camera_view(context, camera, target);
         CONJURE_REQUIRE_OK(named);
         CHECK(named.value().background == core::rgba8{});
+    }
+
+    TEST_CASE("resolve_camera - looking up a named camera leaves the published pose unchanged") {
+        editor_test::headless_editor editor = {};
+        const auto side = add_camera(editor, "Side", core::json::object({{"isMain", false}}), math::vec3(2.0f));
+        editor.pump(2);
+        auto &world = editor.context().world();
+        const auto before = world.version();
+        world.bump_version();
+        const auto camera = resolve_camera(editor.context(), side, {});
+        CONJURE_REQUIRE_OK(camera);
+        CHECK(camera.value().entity == entity_of(editor, side));
+        using pose = scene::render_world_transform;
+        CHECK(world.view<const pose>().changed<pose>(before).entity_count() == 0);
     }
 
     TEST_CASE("resolve_camera_view - editor, game and an entity name the view the engine would draw") {
