@@ -137,8 +137,12 @@ namespace conjure::ui::detail {
         f32 start = 0.0f;
         f32 travel = 0.0f;
         f32 radius = 0.0f;
+        f32 knobHalfHeight = 0.0f;
+        f32 trackHalfHeight = 0.0f;
+        f32 left = 0.0f;
+        f32 right = 0.0f;
 
-        explicit slider_track(const math::rect &rect) noexcept;
+        slider_track(const math::rect &rect, const slider_spec &spec, f32 scale) noexcept;
         [[nodiscard]] f32 centre(const slider_spec &spec, f32 value) const noexcept;
     };
 

@@ -58,6 +58,12 @@ press and invalidates its position. On return a blocking menu still protects gam
 places the pointer. Back cancels a slider drag without reverting the edit. Player zero can cancel a passive
 HUD drag anywhere. A second player can cancel a drag in a menu that also owns their navigation.
 
+Sliders accept optional positive `knobWidth` and `trackHeight` in reference units. Either reserves five units
+inside the control on each side for the track. Setting the width moves the knob inside that same area and
+uses its full height. Setting only the track height keeps the old square knob and travel. Without sizes or
+without room for the inset, both keep their original geometry. Paint and pointer input use `slider_track`
+with the tree's layout scale. The source stays at version 1. Cooked UI version 4 carries the two optional sizes.
+
 `runtime_parts.h` declares the parts. `interpreter.cpp` runs routes and manages event subscriptions.
 `exposed.cpp` handles element lookup and queued writes outside the store. The control path includes sliders.
 For a converted value, merge player and method independently across changed inputs. A script can write

@@ -23,7 +23,7 @@
 
 namespace conjure::ui::detail {
 
-    inline constexpr u32 UI_DOCUMENT_IMPORTER_VERSION = 2;
+    inline constexpr u32 UI_DOCUMENT_IMPORTER_VERSION = 3;
     inline constexpr u32 UI_REGISTRY_IMPORTER_VERSION = 1;
     inline constexpr u32 UI_CONTRACTS_IMPORTER_VERSION = 1;
     inline constexpr u32 UI_REGISTRY_COOKED_MAGIC = 0x52495543u;     // "CUIR"

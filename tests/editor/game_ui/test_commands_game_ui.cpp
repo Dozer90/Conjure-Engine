@@ -703,6 +703,52 @@ TEST_SUITE("editor/game_ui/commands") {
         }
     }
 
+    TEST_CASE("ui.edit - slider dimensions round trip and a rejected batch leaves the source and Undo alone") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        constexpr std::string_view PATH = "assets://ui/settings.ui.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", PATH}, {"kind", "SCREEN"}}));
+        const auto file = editor.project_directory() / "assets" / "ui" / "settings.ui.json";
+        const auto original = editor_test::read_text_file(file);
+        const auto ops = core::json::document::parse(R"([
+          {"op":"add_node","parent":"Root","node":{"type":"slider","name":"Music"}},
+          {"op":"set","node":"Music","prop":"knobWidth","value":14},
+          {"op":"set","node":2,"prop":"trackHeight","value":28}
+        ])").value();
+        const auto edited = editor.ok("ui.edit", edit_args(PATH, revision_of(editor, PATH), ops));
+        CHECK_FALSE(edited.root()["contractChanged"].as_bool(true));
+        const auto tree = tree_of(editor, PATH);
+        const auto node = tree.root()["root"]["children"][0];
+        CHECK(node["knobWidth"].as_i64() == 14);
+        CHECK(node["trackHeight"].as_i64() == 28);
+        const auto saved = editor_test::read_text_file(file);
+        const auto entries = editor.context().undo().size();
+        const auto invalid = core::json::document::parse(R"([
+          {"op":"set","node":"Music","prop":"knobWidth","value":10},
+          {"op":"set","node":"Music","prop":"trackHeight","value":0}
+        ])").value();
+        const auto refused = editor.send("ui.edit", edit_args(PATH, revision_of(editor, PATH), invalid));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(contains(refused.errorMessage, "Music"));
+        CHECK(contains(refused.errorMessage, "trackHeight"));
+        CHECK(editor_test::read_text_file(file) == saved);
+        CHECK(editor.context().undo().size() == entries);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == saved);
+        const auto clear = core::json::document::parse(
+          R"([{"op":"set","node":2,"prop":"knobWidth","value":null}])"
+        ).value();
+        (void) editor.ok("ui.edit", edit_args(PATH, revision_of(editor, PATH), clear));
+        const auto after = tree_of(editor, PATH);
+        const auto remaining = after.root()["root"]["children"][0];
+        CHECK_FALSE(remaining["knobWidth"].is_valid());
+        CHECK(remaining["trackHeight"].as_i64() == 28);
+    }
+
     TEST_CASE("regression - #342 ui.edit, undo and redo refresh a loaded document without a watcher pass") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;

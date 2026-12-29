@@ -8,11 +8,13 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/ui/handles.h"
+#include "conjure/ui/register.h"
 #include "conjure/ui/ui_registry.h"
 
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -509,6 +511,78 @@ TEST_CASE("importer - slider bounds and two way writes are validated before cook
     damaged = program;
     damaged.nodes[1].slider->maximum = damaged.nodes[1].slider->minimum;
     CONJURE_CHECK_ERROR(decode_program(encode_program(damaged)), ui_error::DOCUMENT_INVALID);
+}
+
+TEST_CASE("importer - slider dimensions survive cooking independently of the contract") {
+    const auto source = importer_document({}, R"(, "children":[
+{"id":2,"type":"slider","knobWidth":14.5,"trackHeight":28},
+{"id":3,"type":"slider","trackHeight":12.25}])");
+    const auto program = importer_program(source);
+    const auto decoded = decode_program(encode_program(program));
+    CONJURE_REQUIRE_OK(decoded);
+    CHECK(decoded.value() == program);
+    REQUIRE(program.nodes.size() == 3);
+    REQUIRE(program.nodes[1].slider.has_value());
+    REQUIRE(program.nodes[2].slider.has_value());
+    CHECK(program.nodes[1].slider->knobWidth == 14.5f);
+    CHECK(program.nodes[1].slider->trackHeight == 28.0f);
+    CHECK_FALSE(program.nodes[2].slider->knobWidth.has_value());
+    CHECK(program.nodes[2].slider->trackHeight == 12.25f);
+    CHECK(program.contract.hash == importer_program(importer_document()).contract.hash);
+}
+
+TEST_CASE("importer - the slider size format invalidates old cooked UI documents") {
+    ui_import_fixture fixture = {};
+    const auto *type = fixture.types.find(UI_DOCUMENT_TYPE_NAME);
+    const auto *importer = fixture.importers.find_for_path("assets://ui/menu.ui.json");
+    REQUIRE(type != nullptr);
+    REQUIRE(importer != nullptr);
+    CHECK(type->version > 3);
+    CHECK(importer->version() > 2);
+    auto old = encode_program(importer_program(importer_document()));
+    old[4] = std::byte{3};
+    CONJURE_CHECK_ERROR(decode_program(old), ui_error::DOCUMENT_INVALID);
+}
+
+TEST_CASE("importer - corrupt cooked slider dimensions are refused") {
+    auto program = importer_program(importer_document({}, R"(, "children":[{"id":2,"type":"slider"}])"));
+    REQUIRE(program.nodes.size() == 2);
+    auto &slider = program.nodes[1].slider;
+    REQUIRE(slider.has_value());
+    for (const f32 bad : {0.0f, -1.0f, std::numeric_limits<f32>::infinity(), std::numeric_limits<f32>::quiet_NaN()}) {
+        slider->knobWidth = bad;
+        CONJURE_CHECK_ERROR(decode_program(encode_program(program)), ui_error::DOCUMENT_INVALID);
+        slider->knobWidth.reset();
+        slider->trackHeight = bad;
+        CONJURE_CHECK_ERROR(decode_program(encode_program(program)), ui_error::DOCUMENT_INVALID);
+        slider->trackHeight.reset();
+    }
+}
+
+TEST_CASE("importer - invalid knob widths name the slider and property") {
+    for (const auto *value : {"0", "-1", "1e100", "1e-100", R"("14")"}) {
+        const auto source = importer_document({}, std::format(
+          R"(, "children":[{{"id":2,"type":"slider","name":"Music","knobWidth":{}}}])", value
+        ));
+        const auto problem = importer_problem(source);
+        CHECK(problem.code == "UI_SCHEMA");
+        CHECK(problem.pointer == "/root/children/0/knobWidth");
+        CHECK(problem.message.find("Music") != std::string::npos);
+        CHECK(problem.message.find("knobWidth") != std::string::npos);
+    }
+}
+
+TEST_CASE("importer - invalid track heights name an unnamed slider by its id") {
+    for (const auto *value : {"0", "-2", "1e100", "false"}) {
+        const auto source = importer_document({}, std::format(
+          R"(, "children":[{{"id":3,"type":"slider","trackHeight":{}}}])", value
+        ));
+        const auto problem = importer_problem(source);
+        CHECK(problem.code == "UI_SCHEMA");
+        CHECK(problem.pointer == "/root/children/0/trackHeight");
+        CHECK(problem.message.find("3") != std::string::npos);
+        CHECK(problem.message.find("trackHeight") != std::string::npos);
+    }
 }
 
 TEST_CASE("importer - authored slider bar colour survives cooking and invalid states and routes do not") {

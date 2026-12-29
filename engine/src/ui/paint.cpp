@@ -145,10 +145,33 @@ namespace conjure::ui::detail {
     /*===========================================================================*/
     // painter
 
-    slider_track::slider_track(const math::rect &rect) noexcept {
+    slider_track::slider_track(const math::rect &rect, const slider_spec &spec, f32 scale) noexcept {
         radius = std::min(rect.height() * 0.5f, rect.width() * 0.1f);
+        knobHalfHeight = radius;
+        trackHalfHeight = radius * 0.25f;
         start = rect.min.x + radius;
         travel = rect.width() - radius * 2.0f;
+        left = start;
+        right = start + travel;
+
+        // Two units for the focus ring and three clear of it, even while unfocused.
+        const f32 inset = 5.0f * scale;
+        const f32 width = rect.width() - inset * 2.0f;
+        const f32 height = rect.height() - inset * 2.0f;
+        if ((!spec.knobWidth && !spec.trackHeight) || width <= 0.0f || height <= 0.0f) {
+            return;
+        }
+        left = rect.min.x + inset;
+        right = rect.max.x - inset;
+        if (spec.trackHeight) {
+            trackHalfHeight = std::min(*spec.trackHeight * scale, height) * 0.5f;
+        }
+        if (spec.knobWidth) {
+            radius = std::min({*spec.knobWidth * scale * 0.5f, rect.width() * 0.1f, width * 0.5f});
+            knobHalfHeight = height * 0.5f;
+            start = left + radius;
+            travel = width - radius * 2.0f;
+        }
     }
 
     f32 slider_track::centre(const slider_spec &spec, f32 value) const noexcept {
@@ -162,19 +185,23 @@ namespace conjure::ui::detail {
           const slider_spec &spec,
           f32 value,
           const math::rect &rect,
+          f32 scale,
           const math::vec4 &fill,
           f32 opacity,
           draw_writer &writer
         ) {
-            const slider_track track(rect);
+            const slider_track track(rect, spec, scale);
             const f32 x = track.centre(spec, value);
             const f32 y = rect.min.y + rect.height() * 0.5f;
-            const f32 radius = track.radius;
-            const f32 half = radius * 0.25f;
-            const u32 thumb = fade_colour(0xffffffffu, opacity);
-            writer.solid({{x, y - half}, {track.start + track.travel, y + half}}, fade_colour(0xff50483fu, opacity));
-            writer.solid({{track.start, y - half}, {x, y + half}}, fade_colour(pack_display_colour(fill), opacity));
-            writer.solid({{x - radius, y - radius}, {x + radius, y + radius}}, thumb);
+            // With just a track height, the old knob travel can reach beyond a short inset bar.
+            const f32 split = std::clamp(x, track.left, track.right);
+            const f32 half = track.trackHalfHeight;
+            writer.solid({{split, y - half}, {track.right, y + half}}, fade_colour(0xff50483fu, opacity));
+            writer.solid({{track.left, y - half}, {split, y + half}}, fade_colour(pack_display_colour(fill), opacity));
+            writer.solid(
+              {{x - track.radius, y - track.knobHalfHeight}, {x + track.radius, y + track.knobHalfHeight}},
+              fade_colour(0xffffffffu, opacity)
+            );
         }
     }
 
@@ -364,7 +391,10 @@ namespace conjure::ui::detail {
                     case node_type::BUTTON:
                         if (!showing.is_empty()) {
                             if (const auto &spec = tree->program()->nodes[index].slider) {
-                                paint_slider(*spec, painted.sliderValue, rect, state.fill, state.opacity, writer);
+                                paint_slider(
+                                  *spec, painted.sliderValue, rect, tree->laid_out_scale(),
+                                  state.fill, state.opacity, writer
+                                );
                             } else {
                                 paint_box(state.fill, rect, state.opacity, writer);
                             }

@@ -29,7 +29,7 @@ namespace conjure::ui::detail {
     /// <summary>
     /// The version of the cooked program (the UI document type's asset_type_desc::version).
     /// </summary>
-    inline constexpr u32 PROGRAM_VERSION = 3;
+    inline constexpr u32 PROGRAM_VERSION = 4;
 
     /// <summary>
     /// The index that names no node, member or binding in a program.
@@ -438,7 +438,7 @@ namespace conjure::ui::detail {
     };
 
     /// <summary>
-    /// Horizontal control. A zero step is continuous. A key step is always positive.
+    /// Horizontal control. A zero step is continuous. A key step is always positive. Sizes are in reference units.
     /// </summary>
     struct slider_spec {
         f32 minimum = 0.0f;
@@ -446,6 +446,8 @@ namespace conjure::ui::detail {
         f32 step = 0.0f;
         f32 keyStep = 0.05f;
         f32 value = 0.0f;
+        std::optional<f32> knobWidth = {};
+        std::optional<f32> trackHeight = {};
 
         [[nodiscard]] f32 clamp(f32 level) const noexcept {
             return std::isnan(level) ? minimum : std::clamp(level, minimum, maximum);

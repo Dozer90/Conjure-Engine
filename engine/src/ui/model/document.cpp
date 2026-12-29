@@ -1499,7 +1499,7 @@ namespace conjure::ui::detail {
                 known.insert(known.end(), STORED_LABEL_MEMBERS.begin(), STORED_LABEL_MEMBERS.end());
             }
             if (typeName == "slider") {
-                known.insert(known.end(), {"min", "max", "step", "keyStep", "value"});
+                known.insert(known.end(), {"min", "max", "step", "keyStep", "value", "knobWidth", "trackHeight"});
                 later.insert(later.end(), {"axis", "wheelStep", "trackPress", "range"});
             }
             if (shape->type == node_type::BUTTON) {
@@ -1582,6 +1582,29 @@ namespace conjure::ui::detail {
                 if (std::optional<std::string> text = read_name(*name, pointer + "/name", false)) {
                     node.name = std::move(*text);
                 }
+            }
+            if (node.slider) {
+                const auto dimension = [&](std::string_view prop) -> std::optional<f32> {
+                    const auto *member = find_member(members, prop);
+                    if (!member) {
+                        return std::nullopt;
+                    }
+                    const f64 value = yyjson_get_num(member->value);
+                    if (yyjson_is_num(member->value) && value > 0.0 &&
+                        value <= static_cast<f64>(std::numeric_limits<f32>::max()) && static_cast<f32>(value) > 0.0f) {
+                        return static_cast<f32>(value);
+                    }
+                    const auto label = node.name.empty() ? std::to_string(node.id) : node.name;
+                    mReader.fail(
+                      "UI_SCHEMA",
+                      pointer + "/" + std::string(prop),
+                      mReader.line_of(member->key, line),
+                      std::format("Slider '{}' needs a finite {} greater than zero", label, prop)
+                    );
+                    return std::nullopt;
+                };
+                node.slider->knobWidth = dimension("knobWidth");
+                node.slider->trackHeight = dimension("trackHeight");
             }
             if (shape->container != nullptr) {
                 node.container.kind = shape->container->kind;

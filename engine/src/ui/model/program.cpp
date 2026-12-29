@@ -397,6 +397,11 @@ namespace conjure::ui::detail {
                     spec.value < spec.minimum || spec.value > spec.maximum) {
                     return false;
                 }
+                for (const auto size : {spec.knobWidth, spec.trackHeight}) {
+                    if (size && !(*size > 0.0f && *size <= MOST)) {
+                        return false;
+                    }
+                }
             }
             u32 seen = 0;
             for (const auto &look : node.looks) {
@@ -724,6 +729,12 @@ namespace conjure::ui::detail {
                 writer.write_f32(node.slider->step);
                 writer.write_f32(node.slider->keyStep);
                 writer.write_f32(node.slider->value);
+                for (const auto size : {node.slider->knobWidth, node.slider->trackHeight}) {
+                    writer.write_u8(size ? 1 : 0);
+                    if (size) {
+                        writer.write_f32(*size);
+                    }
+                }
             }
             writer.write_list(node.looks, [&writer](const program_look &look) {
                 writer.write_u8(static_cast<u8>(look.state));
@@ -915,6 +926,11 @@ namespace conjure::ui::detail {
                 slider.step = reader.read_f32();
                 slider.keyStep = reader.read_f32();
                 slider.value = reader.read_f32();
+                for (auto *size : {&slider.knobWidth, &slider.trackHeight}) {
+                    if (reader.read_bool()) {
+                        *size = reader.read_f32();
+                    }
+                }
             }
             node.looks = reader.read_list<program_look>(4, [&reader] {
                 program_look look = {};

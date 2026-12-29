@@ -2346,7 +2346,8 @@ namespace {
       runtime_rig &rig,
       std::string_view settings = {},
       std::string_view mode = "TWO_WAY",
-      std::string_view direction = "shared"
+      std::string_view direction = "shared",
+      math::vec4 place = {20.0f, 20.0f, 220.0f, 20.0f}
     ) {
         std::string source = R"({"format":"conjure.ui","version":1,"kind":"SCREEN","navigation":"CAPTURE",
 "nextNodeId":3,"nextMemberId":4,"contract":{"name":"Mixer","properties":[
@@ -2354,7 +2355,7 @@ namespace {
         source += direction;
         source += R"("}],"events":[{"id":2,"name":"Edited"},{"id":3,"name":"Settled"}]},
 "root":{"id":1,"type":"panel","children":[)";
-        source += fixed_node(2, "slider", {20.0f, 20.0f, 220.0f, 20.0f}, settings);
+        source += fixed_node(2, "slider", place, settings);
         source += R"(]},"routes":[{"node":2,"on":"user_value_edited","do":[{"do":"emit","event":"Edited"}]},
 {"node":2,"on":"value_changed","do":[{"do":"emit","event":"Settled"}]}],
 "bindings":[{"node":2,"prop":"value","source":"Volume","mode":")";
@@ -2371,6 +2372,114 @@ namespace {
         const auto value = rig.runtime.get_value(instance, rig.hud.contract_hash(), 0);
         CONJURE_REQUIRE_OK(value);
         return value.value().as_float();
+    }
+
+    constexpr math::vec4 MIXER_RECT = {487.0f, 345.0f, 306.0f, 50.0f};
+    constexpr std::string_view MIXER_SIZES = R"("knobWidth":14,"trackHeight":28)";
+
+    // Match a painted rectangle regardless of focus or the order of solid draws.
+    bool slider_quad(runtime_rig &rig, math::vec2 topLeft, math::vec2 bottomRight) {
+        const auto &vertices = CONJURE_REQUIRE_NOT_NULL(rig.runtime.draw_data_of(GAME_CONTEXT)).vertices;
+        for (usize i = 0; i + 3 < vertices.size(); i += 4) {
+            if (vertices[i].position == topLeft && vertices[i + 2].position == bottomRight) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+TEST_CASE("slider - omitted dimensions keep the square knob and original bar and travel") {
+    runtime_rig rig = {};
+    const auto menu = volume_control(rig, {}, "TWO_WAY", "shared", MIXER_RECT);
+    CHECK(slider_quad(rig, {615, 345}, {665, 395}));
+    CHECK(slider_quad(rig, {512, 363.75f}, {640, 376.25f}));
+    CHECK(slider_quad(rig, {640, 363.75f}, {768, 376.25f}));
+    CHECK(rig.click({576, 370}));
+    CHECK(volume_of(rig, menu) == 0.25f);
+}
+
+TEST_CASE("slider - a sized knob stays inside the bar at both ends") {
+    runtime_rig rig = {};
+    const auto menu = volume_control(rig, MIXER_SIZES, "TWO_WAY", "shared", MIXER_RECT);
+    CHECK(slider_quad(rig, {633, 350}, {647, 390}));
+    CHECK(slider_quad(rig, {492, 356}, {640, 384}));
+    CHECK(slider_quad(rig, {640, 356}, {788, 384}));
+    CHECK(rig.click({499, 370}));
+    CHECK(volume_of(rig, menu) == 0.0f);
+    rig.frame();
+    CHECK(slider_quad(rig, {492, 350}, {506, 390}));
+    CHECK(rig.click({781, 370}));
+    CHECK(volume_of(rig, menu) == 1.0f);
+    rig.frame();
+    CHECK(slider_quad(rig, {774, 350}, {788, 390}));
+}
+
+TEST_CASE("slider - track height alone changes the bar but keeps the knob and travel") {
+    runtime_rig rig = {};
+    const auto menu = volume_control(rig, R"("trackHeight":28)", "TWO_WAY", "shared", MIXER_RECT);
+    CHECK(slider_quad(rig, {492, 356}, {640, 384}));
+    CHECK(slider_quad(rig, {615, 345}, {665, 395}));
+    CHECK(rig.click({704, 370}));
+    CHECK(volume_of(rig, menu) == 0.75f);
+}
+
+TEST_CASE("slider - knob width alone leaves the original track thickness") {
+    runtime_rig rig = {};
+    const auto menu = volume_control(rig, R"("knobWidth":14)", "TWO_WAY", "shared", MIXER_RECT);
+    CHECK(slider_quad(rig, {633, 350}, {647, 390}));
+    CHECK(slider_quad(rig, {492, 363.75f}, {640, 376.25f}));
+    CHECK(rig.click({569.5f, 370}));
+    CHECK(volume_of(rig, menu) == 0.25f);
+}
+
+TEST_CASE("slider - a scaled press and drag share the painted endpoints and grab offset") {
+    runtime_rig rig = {};
+    rig.runtime.set_surface(GAME_CONTEXT, {.min = {0, 0}, .max = {3840, 2160}});
+    const auto menu = volume_control(rig, MIXER_SIZES, "TWO_WAY", "shared", MIXER_RECT);
+    CHECK(slider_quad(rig, {1266, 700}, {1294, 780}));
+    CHECK(slider_quad(rig, {984, 712}, {1280, 768}));
+    // Centres run from 998 to 1562. Grab ten pixels right of the middle.
+    (void) rig.runtime.route_event(pointer_at(1290, 740));
+    CHECK(rig.runtime.route_event(left_button(edge::PRESS)));
+    CHECK(volume_of(rig, menu) == 0.5f);
+    (void) rig.runtime.route_event(pointer_at(1149, 740));
+    CHECK(volume_of(rig, menu) == 0.25f);
+    (void) rig.runtime.route_event(pointer_at(1008, 740));
+    CHECK(volume_of(rig, menu) == 0.0f);
+    (void) rig.runtime.route_event(pointer_at(1572, 740));
+    CHECK(volume_of(rig, menu) == 1.0f);
+    CHECK_FALSE(rig.runtime.route_event(left_button(edge::RELEASE)));
+    CHECK(rig.click({998, 740}));
+    CHECK(volume_of(rig, menu) == 0.0f);
+    CHECK(rig.click({1562, 740}));
+    CHECK(volume_of(rig, menu) == 1.0f);
+}
+
+TEST_CASE("slider - oversized dimensions stop at a fifth of the width and the inner height") {
+    runtime_rig rig = {};
+    const auto menu = volume_control(
+      rig, R"("knobWidth":500,"trackHeight":90)", "TWO_WAY", "shared", {20, 20, 200, 50}
+    );
+    CHECK(slider_quad(rig, {100, 25}, {140, 65}));
+    CHECK(slider_quad(rig, {25, 25}, {120, 65}));
+    CHECK(rig.click({82.5f, 45}));
+    CHECK(volume_of(rig, menu) == 0.25f);
+}
+
+TEST_CASE("slider - controls too small for an inset keep the original geometry") {
+    runtime_rig rig = {};
+    SUBCASE("no inner height") {
+        const auto menu = volume_control(rig, MIXER_SIZES, "TWO_WAY", "shared", {20, 20, 100, 10});
+        CHECK(slider_quad(rig, {65, 20}, {75, 30}));
+        CHECK(slider_quad(rig, {25, 23.75f}, {70, 26.25f}));
+        CHECK(rig.click({47.5f, 25}));
+        CHECK(volume_of(rig, menu) == 0.25f);
+    }
+    SUBCASE("no inner width") {
+        (void) volume_control(rig, MIXER_SIZES, "TWO_WAY", "shared", {20, 20, 10, 30});
+        CHECK(slider_quad(rig, {24, 34}, {26, 36}));
+        CHECK(slider_quad(rig, {21, 34.75f}, {25, 35.25f}));
     }
 }
 

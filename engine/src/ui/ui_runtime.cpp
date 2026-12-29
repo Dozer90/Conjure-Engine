@@ -986,7 +986,7 @@ namespace conjure::ui {
                 return;
             }
             const auto &shape = *hit->shape;
-            const detail::slider_track track(shape.rect);
+            const detail::slider_track track(shape.rect, spec, entry.tree->laid_out_scale());
             const f32 x = shape.fromSurface.apply(pointer.position).x;
             if (track.travel <= 0.0f || !std::isfinite(x)) {
                 return;
