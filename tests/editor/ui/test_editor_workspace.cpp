@@ -26,6 +26,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/image.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
@@ -12393,6 +12394,70 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.application().has_pending_project_open());
         CHECK(std::filesystem::is_regular_file(other / "project.json"));
         CHECK_FALSE(std::filesystem::exists(rename->target));
+    }
+
+    TEST_CASE("editor_workspace - a recovery copy that can't be opened says so and why, and stays until Discard") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        editor_context &context = editor.context();
+        const std::string menu = std::string(context.scene_path());
+        (void) editor.ok("scene.save");
+        // What a crash leaves of another scene.
+        (void) editor.ok("scene.new", core::json::object({{"name", "level"}, {"path", "scenes/level"}}));
+        (void) editor.ok("scene.save");
+        scene_autosave::begin(context);
+        (void) editor.create_entity("Recovered");
+        scene_autosave::get(context)->tick(context, true);
+        (void) scene_autosave::detach(context);
+        (void) editor.ok("scene.open", core::json::object({{"path", menu}, {"discard", true}}));
+        std::vector<std::filesystem::path> copies = {};
+        for (const auto &entry :
+             std::filesystem::directory_iterator(editor.project_directory() / ".conjure" / "autosave")) {
+            if (entry.path().extension() == ".snapshot") {
+                copies.push_back(entry.path());
+            }
+        }
+        REQUIRE(copies.size() == 1);
+        // Written so by the editor that crashed: the sum before it is right, and the scene in it is not whole.
+        std::string text = editor_test::read_text_file(copies.front());
+        text.erase(0, text.find('\n') + 1);
+        text.resize(text.find('\n') + 2);
+        const std::string sum = std::format("{}-{:016x}\n", text.size(), core::hash::fnv1a64(text));
+        editor_test::write_file_with_folders(copies.front(), sum + text);
+
+        scene_autosave::begin(context);
+        REQUIRE(scene_autosave::get(context)->offer() != nullptr);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE(popup_open(editor, workspace, scope, "scene-recovery"));
+        CHECK(find_text(kit::widget_kind::DIALOG, "File Recovery") != nullptr);
+        CHECK(editor_test::title_sign("scene-recovery") == kit::colour_token::ERR);
+        std::vector<std::string> lines = {};
+        for (const kit::record_item &item : kit::current()->record().items()) {
+            if (item.kind == kit::widget_kind::LABEL && kit::current()->record().key_of(item) == "text") {
+                lines.emplace_back(kit::current()->record().text_of(item));
+            }
+        }
+        REQUIRE(lines.size() == 2);
+        CHECK(lines[0] == "The unsaved changes to level could not be opened.");
+        CHECK(lines[1] == "Parse error at line 1, column 2: unexpected end of data.");
+        CHECK(find_text(kit::widget_kind::BUTTON, "Discard") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Later") != nullptr);
+        CHECK(context.scene_path() == menu);
+        bool later = false;
+        SUBCASE("Later keeps the copy") {
+            later = true;
+        }
+        SUBCASE("Discard removes it") {}
+        click_dialog_button(editor, workspace, scope, "scene-recovery", later ? "cancel" : "confirm");
+        CHECK_FALSE(popup_open(editor, workspace, scope, "scene-recovery"));
+        CHECK(std::filesystem::exists(copies.front()) == later);
+        CHECK(context.scene_path() == menu);
     }
 
     TEST_CASE("editor_workspace - a large asset deleted in the Assets panel asks, and only the answer deletes it") {

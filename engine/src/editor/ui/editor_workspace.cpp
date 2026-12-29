@@ -853,7 +853,7 @@ namespace conjure::editor::ui {
                 line.append_asset_ref(file.path);
             }
             question.add_text_line(std::move(line.append(" could not be opened.")));
-            question.add_text_line(mRecoveryError);
+            question.add_text_line(support::message_line(mRecoveryError));
             question.add_button("Discard", button_look::DESTRUCTIVE, [&] {
                 const auto discarded = autosave->discard_copy();
                 if (!support::succeeded(discarded, mRecoveryError)) {

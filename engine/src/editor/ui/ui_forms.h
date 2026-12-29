@@ -89,6 +89,12 @@ namespace conjure::editor::ui::support {
     void append_open_scene(string_builder &line, const editor_context &context);
 
     /// <summary>
+    /// What a command or a check says, as a sentence: with a capital and a full stop, and an asset it quotes by its
+    /// path as a reference.
+    /// </summary>
+    [[nodiscard]] string_builder message_line(std::string_view message);
+
+    /// <summary>
     /// A sentence that says what to do or what a field takes, wrapped (BODY in MUTED).
     /// </summary>
     void hint_line(std::string_view text);

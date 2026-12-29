@@ -98,28 +98,6 @@ namespace conjure::editor::ui {
             return inside;
         }
 
-        // What a command or a check says, as a sentence. An asset it quotes by its path is shown as a reference.
-        [[nodiscard]] string_builder message_line(std::string_view message) {
-            std::string text(message);
-            if (!text.empty()) {
-                text.front() = core::str::to_upper(text.front());
-            }
-            constexpr std::string_view QUOTED = "'assets://";
-            string_builder line = {};
-            std::string_view rest = text;
-            for (auto start = rest.find(QUOTED); start != std::string_view::npos; start = rest.find(QUOTED)) {
-                const auto end = rest.find('\'', start + 1);
-                if (end == std::string_view::npos) {
-                    break;
-                }
-                line.append(rest.substr(0, start)).append_asset_ref(rest.substr(start + 1, end - start - 1));
-                rest.remove_prefix(end + 1);
-            }
-            line.append(rest);
-            const bool ended = !rest.empty() && std::string_view(".!?:").find(rest.back()) != std::string_view::npos;
-            return ended ? line : std::move(line.append("."));
-        }
-
         // The kit keys of the dialogs' fields and of Open scene's list; a field's ImGui id is kit::field_id(key).
         constexpr std::string_view FOLDER_FIELD = "folder";
         constexpr std::string_view FILE_FIELD = "file";
@@ -1754,7 +1732,7 @@ namespace conjure::editor::ui {
                 if (mMissingRecent.empty()) {
                     question.set_title("Something Went Wrong");
                     question.set_title_icon(icons::FAILED);
-                    question.add_text_line(message_line(mMessage));
+                    question.add_text_line(support::message_line(mMessage));
                     question.add_button("Close", button_look::PRIMARY);
                     close = question.draw(dialog);
                     break;

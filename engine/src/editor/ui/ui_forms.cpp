@@ -8,8 +8,12 @@
 #include "conjure/editor/kit/widget.h"
 #include "conjure/editor/ui/prompt.h"
 
+#include "conjure/core/string_utils.h"
+
 #include <algorithm>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace conjure::editor::ui::support {
 
@@ -200,6 +204,27 @@ namespace conjure::editor::ui::support {
         }
         const std::string_view name = context.has_scene() ? context.scene().name() : std::string_view();
         line.append_name(name.empty() ? "Untitled" : name, icons::SCENE);
+    }
+
+    string_builder message_line(std::string_view message) {
+        std::string text(message);
+        if (!text.empty()) {
+            text.front() = core::str::to_upper(text.front());
+        }
+        constexpr std::string_view QUOTED = "'assets://";
+        string_builder line = {};
+        std::string_view rest = text;
+        for (auto start = rest.find(QUOTED); start != std::string_view::npos; start = rest.find(QUOTED)) {
+            const auto end = rest.find('\'', start + 1);
+            if (end == std::string_view::npos) {
+                break;
+            }
+            line.append(rest.substr(0, start)).append_asset_ref(rest.substr(start + 1, end - start - 1));
+            rest.remove_prefix(end + 1);
+        }
+        line.append(rest);
+        const bool ended = !rest.empty() && std::string_view(".!?:").find(rest.back()) != std::string_view::npos;
+        return ended ? line : std::move(line.append("."));
     }
 
     void hint_line(std::string_view text) {
