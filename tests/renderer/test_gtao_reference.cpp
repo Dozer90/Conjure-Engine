@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -214,7 +215,8 @@ namespace {
               view.projection_scale_y(),
               RADIUS,
               THICKNESS,
-              noise
+              noise,
+              false
             );
         }
         return values;
@@ -495,6 +497,33 @@ TEST_SUITE("renderer/gtao_reference") {
         CHECK(shader::gtao_radius_pixels(0.0f, scaleY, 360.0f, 0.0001f) == doctest::Approx(scaleY * 360.0f * 0.025f));
     }
 
+    TEST_CASE("gtao_visibility - an orthographic metre covers the same samples at two and fifty metres") {
+        // A 20 m high view occupies 320 pixels. Even at 50 m the search must reach 16 full-resolution
+        // pixels in both directions. The flat surface faces the parallel sight lines off axis too.
+        for (const f32 depth : {2.0f, 50.0f}) {
+            CAPTURE(depth);
+            position_source_scope scope([depth](shader::float2 pixel) {
+                return shader::float3((pixel.x - 160.5f) / 16.0f, (160.5f - pixel.y) / 16.0f, -depth);
+            });
+            const f32 visibility = shader::gtao_visibility(
+              shader::float2(256.5f, 160.5f),
+              shader::float2(320.0f),
+              shader::float2(160.0f),
+              shader::float3(6.0f, 0.0f, -depth),
+              shader::float3(0.0f, 0.0f, 1.0f),
+              0.1f,
+              RADIUS,
+              THICKNESS,
+              0.0f,
+              true
+            );
+            CHECK(visibility == doctest::Approx(1.0f));
+            REQUIRE(scope.requested().size() == 16);
+            CHECK(scope.requested()[3].x == 272.5f);
+            CHECK(scope.requested()[7].x == 240.5f);
+        }
+    }
+
     TEST_CASE("gtao_visibility - a surface whose radius projects under a pixel is unoccluded without a search") {
         analytic_view view = {};
         position_source_scope scope(analytic_source(view));
@@ -507,7 +536,8 @@ TEST_SUITE("renderer/gtao_reference") {
           view.projection_scale_y(),
           RADIUS,
           THICKNESS,
-          0.25f
+          0.25f,
+          false
         );
         CHECK(visibility == 1.0f);
         CHECK(scope.requested().empty());

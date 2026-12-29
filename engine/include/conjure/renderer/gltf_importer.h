@@ -37,8 +37,9 @@ namespace conjure::renderer {
     /// other primitives of its mesh have none (sweep-2026-11-12 F391). Version 4 reuses matching
     /// materials for later primitives and reports the first substitution on each mesh (F051).
     /// Version 5 adds numbered mesh parts when one renderer cannot draw all the materials (#373).
+    /// Version 6 rebuilds the colour texture mips with alpha weighting for transparent pictures.
     /// </summary>
-    inline constexpr u32 GLTF_IMPORTER_VERSION = 5;
+    inline constexpr u32 GLTF_IMPORTER_VERSION = 6;
     inline constexpr std::array<std::string_view, 2> GLTF_EXTENSIONS = {".gltf", ".glb"};
 
     /// <summary>

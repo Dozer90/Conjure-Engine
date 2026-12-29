@@ -772,7 +772,7 @@ TEST_SUITE("renderer/gltf_importer") {
     TEST_CASE("regression - code sweep F391 generateTangents false builds tangents from the normal alone") {
         // The option was read from the settings and written back to them, but the importer generated the
         // tangents from the UVs whatever it said and only appended a warning to every import.
-        CHECK(GLTF_IMPORTER_VERSION == 5);   // imported meshes change, so cached imports are stale
+        CHECK(GLTF_IMPORTER_VERSION == 6);   // embedded colour textures now have alpha-weighted mips
         gltf_test_builder builder = {};
         add_placed_mesh(builder, turned_uv_quad("plate"));
         const std::vector<std::byte> bytes = bytes_of(builder.build_embedded());
@@ -1134,6 +1134,32 @@ TEST_SUITE("renderer/gltf_importer") {
                 CHECK(result.warnings.empty());
             }
         }
+    }
+
+    TEST_CASE("gltf_importer - an embedded base colour keeps a white cut-out white in its last mip") {
+        core::image image(2, 1);
+        image.set_pixel(0, 0, core::rgba8{255, 255, 255, 255});
+        image.set_pixel(1, 0, core::rgba8{0, 0, 0, 0});
+        const auto file = image.encode_png();
+        CONJURE_REQUIRE_OK(file);
+        gltf_test_builder builder = {};
+        material_input material = {};
+        material.baseColourTexture = builder.add_encoded_texture(file.value(), "image/png");
+        builder.add_mesh(gltf_test_builder::quad(1.0f, builder.add_material(material)));
+        node_input node = {};
+        node.mesh = 0;
+        builder.add_node(node);
+
+        const auto result = import_or_fail(gltf_importer(), builder.build_glb());
+        REQUIRE(result.textures.size() == 1);
+        const auto &colour = result.textures.front();
+        REQUIRE(colour.mip_count() == 2);
+        const auto &pixel = colour.mips()[1].pixels;
+        REQUIRE(pixel.size() == 4);
+        CHECK(pixel[0] == std::byte{255});
+        CHECK(pixel[1] == std::byte{255});
+        CHECK(pixel[2] == std::byte{255});
+        CHECK(pixel[3] == std::byte{128});
     }
 
     TEST_CASE("gltf_importer - a JPEG XL image decodes from a buffer view, a data URI and a .glb") {

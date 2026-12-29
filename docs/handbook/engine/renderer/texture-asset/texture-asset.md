@@ -116,7 +116,7 @@ class CONJURE_API texture_asset
     <a href="../texture-asset.html#symbol-texture-colour-space">texture_colour_space</a> colourSpace,
     <span class="k">bool</span> generateMips = true);</code></pre></div>
 
-<p>Builds a texture from RGBA8 pixels (rows top to bottom, no padding). <code>SRGB</code> selects the <code>RGBA8_SRGB</code> format, <code>LINEAR</code> <code>RGBA8_UNORM</code>; with <code>generateMips</code> the full chain is built with a box filter in linear space. Fails with <code>INVALID_ARGUMENT</code> for a zero size, a size above <code>MAX_DIMENSION</code> or a pixel array of the wrong length.</p>
+<p>Builds a texture from RGBA8 pixels (rows top to bottom, no padding). <code>SRGB</code> selects the <code>RGBA8_SRGB</code> format, <code>LINEAR</code> <code>RGBA8_UNORM</code>; with <code>generateMips</code> the full chain is built with a box filter in linear space. For sRGB pictures containing transparency, colour is weighted by alpha and the filter covers the entire picture, including odd edges. Fails with <code>INVALID_ARGUMENT</code> for a zero size, a size above <code>MAX_DIMENSION</code> or a pixel array of the wrong length.</p>
 
 #### `gpu_byte_size` {#function-gpu-byte-size}
 

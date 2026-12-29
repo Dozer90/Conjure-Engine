@@ -33,10 +33,11 @@
 // the render thread. resolve_* lock internally and return references into heap-allocated entries:
 // an entry released from any thread is retired, not destroyed, until the next collect(), so a
 // reference obtained during a frame stays valid for that frame even while jobs release ids. A
-// released mirror's GPU objects stay alive bufferCount + 1 frames so in-flight command lists never
-// lose their resources. No NVRHI object is created outside flush_uploads (R5). The frame a release
-// buries its GPU objects at is the cache's own, the frame of the last flush_uploads, read under the
-// same mutex: no caller passes the renderer's frame counter in from another thread (code sweep F373).
+// released mirror's GPU objects stay referenced through the entire delay. The first collect() after
+// that drops these references (at least bufferCount + 2 frames after the stamp with a swapchain).
+// A release stamps the frame of the last flush_uploads under the same mutex. No caller passes
+// the renderer's frame counter in from another thread (code sweep F373).
+// No NVRHI object is created outside flush_uploads (R5).
 
 namespace conjure::renderer {
 
@@ -185,7 +186,8 @@ namespace conjure::renderer {
         public:
             /// <summary>
             /// Creates the samplers and the fallback resources (uploaded through 'commandList', which
-            /// must be open). 'releaseDelayFrames' is the swapchain's bufferCount + 1. Fails with
+            /// must be open). The renderer passes bufferCount + 1 for 'releaseDelayFrames', or 3
+            /// without a swapchain. Collection keeps the references through that delay. Fails with
             /// renderer_error::RESOURCE_CREATION_FAILED.
             /// </summary>
             [[nodiscard]] static core::result<std::unique_ptr<gpu_resource_cache>> create(
@@ -223,9 +225,9 @@ namespace conjure::renderer {
             );
 
             /// <summary>
-            /// Makes the id stale at once; the GPU objects are buried at the frame of the last
-            /// flush_uploads (0 before the first) and die 'releaseDelayFrames' after it, the entry itself
-            /// at the next collect(). A release after frame N's flush and one before frame N + 1's both
+            /// Makes the id stale at once. The next collect() drops the entry. It drops the deferred GPU
+            /// references only when more than 'releaseDelayFrames' have passed since the last flush_uploads
+            /// at release (0 before the first). A release after frame N's flush and one before frame N + 1's both
             /// bury at N: the last frame that can have recorded the mirror is N, never later. Releasing a
             /// texture only marks the materials using it for a rebind by the next flush (no NVRHI object
             /// is created here).

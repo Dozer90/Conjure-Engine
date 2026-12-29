@@ -68,7 +68,7 @@ enum class texture_wrap : u8 {
 | <a id="variable-TEXTURE_BLOB_VERSION"></a><code>TEXTURE_BLOB_VERSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1</span></code> |  |
 | <a id="variable-TEXTURE_EXTENSIONS"></a><code>TEXTURE_EXTENSIONS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>array&lt;<wbr>std::<wbr>string_<wbr>view,<wbr> <span class="mi">6</span>&gt;</code> | <code class="signature">{ <span class="s">".png"</span>,<wbr> <span class="s">".jpg"</span>,<wbr> <span class="s">".jpeg"</span>,<wbr> <span class="s">".tga"</span>,<wbr> <span class="s">".bmp"</span>,<wbr> <span class="s">".jxl"</span> }</code> |  |
 | <a id="variable-TEXTURE_IMPORTER_ID"></a><code>TEXTURE_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.texture"</span></code> |  |
-| <a id="variable-TEXTURE_IMPORTER_VERSION"></a><code>TEXTURE_IMPORTER_VERSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">2</span></code> |  |
+| <a id="variable-TEXTURE_IMPORTER_VERSION"></a><code>TEXTURE_IMPORTER_VERSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">3</span></code> |  |
 
 ## Macros
 

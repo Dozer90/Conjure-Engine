@@ -192,7 +192,7 @@ namespace conjure::renderer {
     /// </summary>
     struct environment_settings {
         gpu_environment_id environment = {};            // invalid = no sky, grey fallback ambient
-        f32 intensity = 1.0f;
+        f32 intensity = 1.0f;                           // ignored without an environment, grey ambient uses 1
         f32 rotationRadians = 0.0f;                     // rotation of the sky about the Y axis
 
         [[nodiscard]] bool operator==(const environment_settings &other) const noexcept = default;

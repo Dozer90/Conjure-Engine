@@ -19,6 +19,7 @@
 #define CONJURE_LIGHT_CULL_HLSLI
 
 #include "gpu_types.hlsli"
+#include "light_tile.hlsli"
 
 StructuredBuffer<gpu_light> gLights : register(t1, space0);
 RWStructuredBuffer<uint> gTileLists : register(u0, space0);
@@ -30,22 +31,15 @@ groupshared uint sCountB;
 groupshared uint sListA[CONJURE_MAX_LIGHTS_PER_TILE];
 groupshared uint sListB[CONJURE_MAX_LIGHTS_PER_TILE];
 
+float2 tile_ndc(float2 pixel) {
+    return float2(pixel.x * gView.viewportSize.z * 2.0 - 1.0, 1.0 - pixel.y * gView.viewportSize.w * 2.0);
+}
+
 // View-space position of a pixel at a reverse-Z depth.
 float3 view_position(float2 pixel, float depth) {
-    float2 ndc = float2(pixel.x * gView.viewportSize.z * 2.0 - 1.0, 1.0 - pixel.y * gView.viewportSize.w * 2.0);
+    float2 ndc = tile_ndc(pixel);
     float4 view = mul(float4(ndc, depth, 1.0), gView.viewFromClip);
     return view.xyz / max(abs(view.w), 1e-6) * (view.w < 0.0 ? -1.0 : 1.0);
-}
-
-// A plane through the camera origin and two points on the far plane (view space); normal points
-// into the frustum.
-float4 side_plane(float3 a, float3 b) {
-    float3 normal = normalize(cross(a, b));
-    return float4(normal, 0.0);
-}
-
-bool sphere_inside(float4 plane, float3 centre, float radius) {
-    return dot(plane.xyz, centre) + plane.w >= -radius;
 }
 
 [numthreads(CONJURE_LIGHT_TILE_SIZE, CONJURE_LIGHT_TILE_SIZE, 1)]
@@ -78,18 +72,9 @@ void cs_main(uint3 groupId : SV_GroupID, uint3 threadId : SV_DispatchThreadID, u
     float nearZ = hasGeometry ? -view_position(float2(pixel) + 0.5, nearDepth).z : gView.nearFarExposure.x;
     float farZ = hasGeometry ? -view_position(float2(pixel) + 0.5, farDepth).z : gView.nearFarExposure.y;
 
-    // Tile frustum from the four corners on the far plane.
     float2 tileMin = float2(groupId.xy * CONJURE_LIGHT_TILE_SIZE);
     float2 tileMax = tileMin + CONJURE_LIGHT_TILE_SIZE;
-    float3 corner00 = view_position(float2(tileMin.x, tileMin.y), 0.0);
-    float3 corner10 = view_position(float2(tileMax.x, tileMin.y), 0.0);
-    float3 corner01 = view_position(float2(tileMin.x, tileMax.y), 0.0);
-    float3 corner11 = view_position(float2(tileMax.x, tileMax.y), 0.0);
-    float4 planes[4];
-    planes[0] = side_plane(corner01, corner00);   // left
-    planes[1] = side_plane(corner10, corner11);   // right
-    planes[2] = side_plane(corner00, corner10);   // top
-    planes[3] = side_plane(corner11, corner01);   // bottom
+    light_tile tile = light_tile_planes(gView.clipFromView, tile_ndc(tileMin), tile_ndc(tileMax));
 
     uint lightCount = gView.counts.z;
     uint directionalCount = gView.counts.w;
@@ -101,7 +86,7 @@ void cs_main(uint3 groupId : SV_GroupID, uint3 threadId : SV_DispatchThreadID, u
         bool inside = true;
         [unroll]
         for (int plane = 0; plane < 4; ++plane) {
-            inside = inside && sphere_inside(planes[plane], centre, radius);
+            inside = inside && sphere_inside(tile.sides[plane], centre, radius);
         }
         if (!inside) {
             continue;

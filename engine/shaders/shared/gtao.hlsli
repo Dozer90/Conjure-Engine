@@ -127,9 +127,12 @@ float gtao_visibility(
   float projectionScaleY,
   float radius,
   float thickness,
-  float noise
+  float noise,
+  bool orthographic
 ) {
-    float radiusPixels = gtao_radius_pixels(-position.z, projectionScaleY, viewportSize.y, radius);
+    // The projection divides by clip.w, which stays one along parallel sight lines.
+    float clipW = orthographic ? 1.0f : -position.z;
+    float radiusPixels = gtao_radius_pixels(clipW, projectionScaleY, viewportSize.y, radius);
     if (radiusPixels < 1.0) {
         return 1.0;
     }
@@ -137,7 +140,7 @@ float gtao_visibility(
     // the same pixel distance on a target that is not square or not of even size.
     float2 pixelStep = radiusPixels / float(CONJURE_GTAO_STEPS) * viewportSize / halfSize;
     float falloffRadius = max(radius * (1.0 + thickness), 1e-4);
-    float3 view = normalize(-position);
+    float3 view = orthographic ? float3(0, 0, 1) : normalize(-position);
     float visibility = 0.0;
     CONJURE_GTAO_UNROLL
     for (int sliceIndex = 0; sliceIndex < CONJURE_GTAO_SLICES; ++sliceIndex) {

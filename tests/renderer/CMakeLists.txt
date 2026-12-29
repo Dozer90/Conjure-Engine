@@ -10,10 +10,11 @@
 # device and skip (exit 77) when precondition::SOFTWARE_GPU_ADAPTER does not hold, and the [gpu] cases of the
 # Vulkan shaders create the CPU Vulkan device (lavapipe) and skip when precondition::SOFTWARE_VULKAN_ADAPTER does
 # not. The shader index conjure_shaders produces is read through CONJURE_TEST_SHADER_DIR; the HLSL sources
-# (gpu_types.hlsli, imgui.hlsl, ui.hlsl, tonemap.hlsli, colour.hlsli, gtao.hlsli, shadow_lookup.hlsli,
+# (gpu_types.hlsli, imgui.hlsl, ui.hlsl, tonemap.hlsli, colour.hlsli, gtao.hlsli, light_tile.hlsli, shadow_lookup.hlsli,
 # ui_coverage.hlsli) through CONJURE_TEST_SHADER_SOURCE_DIR, CONJURE_TEST_TONEMAP_HLSLI, CONJURE_TEST_COLOUR_HLSLI,
-# CONJURE_TEST_GTAO_HLSLI, CONJURE_TEST_SHADOW_LOOKUP_HLSLI and CONJURE_TEST_UI_COVERAGE_HLSLI. Private renderer
-# headers (engine/src/renderer) are reachable because the topic tests exercise the internals directly.
+# CONJURE_TEST_GTAO_HLSLI, CONJURE_TEST_TILE_HLSLI, CONJURE_TEST_SHADOW_LOOKUP_HLSLI and
+# CONJURE_TEST_UI_COVERAGE_HLSLI. Private renderer headers (engine/src/renderer) are reachable
+# because the topic tests exercise the internals directly.
 
 if(NOT TARGET conjure::renderer)
     return()
@@ -100,6 +101,7 @@ target_compile_definitions(conjure_renderer_tests PRIVATE
     CONJURE_TEST_TONEMAP_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/tonemap.hlsli>"
     CONJURE_TEST_COLOUR_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/colour.hlsli>"
     CONJURE_TEST_GTAO_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/gtao.hlsli>"
+    CONJURE_TEST_TILE_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/light_tile.hlsli>"
     CONJURE_TEST_SHADOW_LOOKUP_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/shadow_lookup.hlsli>"
     CONJURE_TEST_UI_COVERAGE_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/ui_coverage.hlsli>"
 )

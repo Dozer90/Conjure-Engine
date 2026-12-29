@@ -233,7 +233,7 @@ two ranges and the cones have handles in the Scene view (`04_editor.md`).
 
 | Struct | Size | Binding | Contents |
 |---|---|---|---|
-| `gpu_view_constants` | 1024 B | volatile CB `b0, space0` (`maxVersions = MAX_VIEWS * 3`) | viewFromWorld, clipFromView, clipFromWorld, worldFromClip, cameraPosition, viewportSize, invViewportSize, nearFar, exposure, frameIndex, tileCountX/Y, lightCount, ssao params, iblIntensity, skyRotation, directional light, 4 cascade clipFromWorld + split depths, postProcess flags |
+| `gpu_view_constants` | 1024 B | volatile CB `b0, space0` (`maxVersions = MAX_VIEWS * VIEW_CONSTANT_WRITES_PER_VIEW * MAX_FRAMES_IN_FLIGHT`, 8 × 1 × 4) | viewFromWorld, clipFromView, clipFromWorld, worldFromClip, cameraPosition, viewportSize, invViewportSize, nearFar, exposure, frameIndex, tileCountX/Y, lightCount, ssao params, iblIntensity, skyRotation, directional light, 4 cascade clipFromWorld + split depths, postProcess flags |
 | `gpu_instance` | 112 B | structured `t0, space0` | worldFromLocal (3x4), normalFromLocal (3x3), entityId, flags (receivesShadows), the selection group (3.3), and the object's colour, which the forward, depth, and shadow shaders multiply the vertex colour by |
 | `gpu_light` | 64 B | structured `t1, space0` | position, range, direction, spotCosOuter, colour, intensity, spotCosInner, type, shadowTileIndex, filter. A point light has no direction or cone and stores innerRange and the Smooth exponent (0 = Natural) in their place |
 | `gpu_shadow_tile` | 96 B | structured `t2, space0` | one `clipFromWorld` per atlas tile (6 per point light), its atlas uv rect, texel sizes, source radius, filter |
@@ -1430,9 +1430,9 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 - **Any thread**: `renderer::upload_*` / `release_*` push `{assetId, owned payload bytes, generation}` onto
   a mutex-guarded queue and return a pre-allocated id immediately (the slot is created under the
   same mutex). Payload bytes are copied at enqueue time, so no caller lifetime rule exists (R10);
-  `render_stats::uploadsCompleted` is informational. `debug_draw` facade: mutex-guarded. `find_*`: lock-free read of the id map
-  is not guaranteed; they are documented render-thread-only (extraction runs on the main thread or
-  on jobs synchronised by the engine before `render()`).
+  `render_stats::uploadsCompleted` is informational. A mutex guards the `debug_draw` facade.
+  Call `find_*` on the render thread. These lookups take the cache mutex to read the id map.
+  Extraction runs on the main thread or on jobs synchronised by the engine before `render()`.
 - **Jobs inside `render()`**: culling, sort-key generation, `gpu_instance` fill, sprite batching
   write into pre-sized arrays over disjoint ranges via `core::jobs::parallel_for`; the render thread
   joins before recording. Nothing touches NVRHI from a job.
@@ -1440,7 +1440,10 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
   the `renderer` (which owns its `render_scene_pair`, R8), destroyed in reverse order (the renderer asserts its device is
   still alive in its destructor and calls `wait_idle()` first). `renderer::impl` owns every
   `nvrhi::*Handle` (intrusive `RefCountPtr`), the pools and caches. CPU assets are owned by the
-  assets module; GPU mirrors by `gpu_resource_cache`; releases are deferred `bufferCount + 1` frames.
+  assets module and GPU mirrors by `gpu_resource_cache`. **Clarified 2026-12-29.** A release stamps
+  the last upload flush frame N. Collection keeps the deferred references through N + `bufferCount + 1`
+  and drops them at the first collection on or after N + `bufferCount + 2`. Without a swapchain
+  the delay is three and the earliest collection that drops them is N + 4.
   Users receive `asset_ref<T>` and gpu ids, never raw GPU handles.
 
 ---

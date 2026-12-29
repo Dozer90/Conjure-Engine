@@ -270,6 +270,96 @@ TEST_SUITE("renderer/texture_asset") {
         CHECK(linear.value().gpu_byte_size() == 32);
     }
 
+    TEST_CASE("texture_asset - hidden blue stays out of a red and green cut-out at a distance") {
+        auto pixels = solid_pixels(2, 2, core::rgba8{0, 0, 255, 0});
+        pixels[0] = std::byte{255};
+        pixels[2] = std::byte{0};
+        pixels[3] = std::byte{255};
+        pixels[5] = std::byte{255};
+        pixels[6] = std::byte{0};
+        pixels[7] = std::byte{255};
+        const auto colour = texture_asset::from_rgba8(2, 2, pixels, texture_colour_space::SRGB);
+        CONJURE_REQUIRE_OK(colour);
+        REQUIRE(colour.value().mip_count() == 2);
+        CHECK(colour.value().mips()[0].pixels == pixels);
+        CHECK(colour.value().mips()[1].pixels == solid_pixels(1, 1, core::rgba8{188, 188, 0, 128}));
+
+        // The same four bytes per pixel can encode independent data channels.
+        const auto data = texture_asset::from_rgba8(2, 2, pixels, texture_colour_space::LINEAR);
+        CONJURE_REQUIRE_OK(data);
+        REQUIRE(data.value().mip_count() == 2);
+        CHECK(data.value().mips()[0].pixels == pixels);
+        CHECK(data.value().mips()[1].pixels == solid_pixels(1, 1, core::rgba8{64, 64, 128, 128}));
+    }
+
+    TEST_CASE("texture_asset - a partial texel contributes its share and a fully clear pair keeps its colour") {
+        auto pixels = solid_pixels(1, 2, core::rgba8{255, 0, 0, 255});
+        pixels[4] = std::byte{0};
+        pixels[5] = std::byte{255};
+        pixels[7] = std::byte{85};
+        const auto partial = texture_asset::from_rgba8(1, 2, pixels, texture_colour_space::SRGB);
+        CONJURE_REQUIRE_OK(partial);
+        REQUIRE(partial.value().mip_count() == 2);
+        CHECK(partial.value().mips()[1].pixels == solid_pixels(1, 1, core::rgba8{225, 137, 0, 170}));
+
+        pixels[3] = std::byte{0};
+        pixels[7] = std::byte{0};
+        const auto clear = texture_asset::from_rgba8(1, 2, pixels, texture_colour_space::SRGB);
+        CONJURE_REQUIRE_OK(clear);
+        REQUIRE(clear.value().mip_count() == 2);
+        CHECK(clear.value().mips()[1].pixels == solid_pixels(1, 1, core::rgba8{188, 188, 0, 0}));
+    }
+
+    TEST_CASE("texture_asset - odd cut-outs keep the far corner and split the centre column across both halves") {
+        auto pixels = solid_pixels(5, 3, core::rgba8{0, 0, 0, 0});
+        // Only the bottom right pixel is visible. It occupies 2/15 of the right half.
+        pixels[14 * 4] = std::byte{255};
+        pixels[14 * 4 + 3] = std::byte{255};
+        const auto corner = texture_asset::from_rgba8(5, 3, pixels, texture_colour_space::SRGB);
+        CONJURE_REQUIRE_OK(corner);
+        REQUIRE(corner.value().mip_count() == 3);
+        auto halves = solid_pixels(2, 1, core::rgba8{0, 0, 0, 0});
+        halves[4] = std::byte{255};
+        halves[7] = std::byte{34};
+        CHECK(corner.value().mips()[1].pixels == halves);
+        CHECK(corner.value().mips()[2].pixels == solid_pixels(1, 1, core::rgba8{255, 0, 0, 17}));
+
+        auto row = solid_pixels(5, 1, core::rgba8{0, 0, 0, 0});
+        row[2 * 4 + 1] = std::byte{255};
+        row[2 * 4 + 3] = std::byte{255};
+        const auto centre = texture_asset::from_rgba8(5, 1, row, texture_colour_space::SRGB);
+        CONJURE_REQUIRE_OK(centre);
+        REQUIRE(centre.value().mip_count() == 3);
+        CHECK(centre.value().mips()[1].pixels == solid_pixels(2, 1, core::rgba8{0, 255, 0, 51}));
+
+        // One nearly opaque texel rounds to opaque at level one. The last red pair must still
+        // reach the 1x1 image through the odd 3x1 level.
+        auto strip = solid_pixels(6, 1, core::rgba8{0, 0, 0, 255});
+        strip[3] = std::byte{254};
+        strip[4 * 4] = std::byte{255};
+        strip[5 * 4] = std::byte{255};
+        const auto rounded = texture_asset::from_rgba8(6, 1, strip, texture_colour_space::SRGB);
+        CONJURE_REQUIRE_OK(rounded);
+        REQUIRE(rounded.value().mip_count() == 3);
+        CHECK(rounded.value().mips()[2].pixels == solid_pixels(1, 1, core::rgba8{156, 0, 0, 255}));
+    }
+
+    TEST_CASE("texture_asset - opaque odd pictures keep every byte of the original mip chain") {
+        auto pixels = solid_pixels(5, 3, core::rgba8{0, 0, 0, 255});
+        // Two white texels at the left. The final red texel is outside the original two-by-two boxes.
+        std::fill_n(pixels.begin(), 3, std::byte{255});
+        std::fill_n(pixels.begin() + 5 * 4, 3, std::byte{255});
+        pixels[14 * 4] = std::byte{255};
+        const auto opaque = texture_asset::from_rgba8(5, 3, pixels, texture_colour_space::SRGB);
+        CONJURE_REQUIRE_OK(opaque);
+        REQUIRE(opaque.value().mip_count() == 3);
+        auto halves = solid_pixels(2, 1, core::rgba8{0, 0, 0, 255});
+        std::fill_n(halves.begin(), 3, std::byte{188});
+        CHECK(opaque.value().mips()[0].pixels == pixels);
+        CHECK(opaque.value().mips()[1].pixels == halves);
+        CHECK(opaque.value().mips()[2].pixels == solid_pixels(1, 1, core::rgba8{137, 137, 137, 255}));
+    }
+
     TEST_CASE("texture_asset - the box filter averages in linear light for sRGB and in value for linear") {
         // Half black, half white: the sRGB average is brighter than 127 because black and white
         // average in linear space (0.5 linear = 188 sRGB).
@@ -908,10 +998,10 @@ TEST_SUITE("renderer/texture_asset") {
     }
 
     TEST_CASE("texture_importer - version 2 claims .jxl and cooks JPEG XL by signature, inline or on jobs") {
-        // Version 2 is the JPEG XL importer: a cache entry cooked by version 1 is stale and the source re-imports.
+        // JPEG XL arrived in version 2. Version 3 invalidates its old mips along with the other formats.
         const texture_importer importer = {};
-        CHECK(TEXTURE_IMPORTER_VERSION == 2);
-        CHECK(importer.version() == 2);
+        CHECK(TEXTURE_IMPORTER_VERSION == 3);
+        CHECK(importer.version() == 3);
         REQUIRE(importer.extensions().size() == 6);
         CHECK(importer.extensions()[5] == ".jxl");
 

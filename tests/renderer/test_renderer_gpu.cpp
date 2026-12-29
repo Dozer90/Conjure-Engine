@@ -1004,6 +1004,34 @@ namespace {
         return result;
     }
 
+    void check_orthographic_lamp(renderer_type &instance) {
+        const render_target_id target = make_target(instance, TARGET_SIZE);
+        const mesh_asset floorMesh = floor_mesh();
+        const gpu_mesh_id floor = instance.upload_mesh(test_asset_id(1), floorMesh);
+        const gpu_material_id material = instance.upload_material(test_asset_id(2), white_rough());
+        render_scene scene = {};
+        render_view view = look_at_view(math::vec3(0.0f, 3.0f, 1.0f), math::vec3(0.0f), target);
+        view.cameraData.projection = projection_type::ORTHOGRAPHIC;
+        view.cameraData.orthographicHeight = 20.0f;
+        view.cameraData.farPlane = 100.0f;
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.ssao.enabled = false;
+        scene.environment = black_environment(instance, 3);
+        scene.meshes.push_back(instance_at(floor, material, math::vec3(0.0f), floorMesh.bounds()));
+
+        // This tile covers x = 5..7.5 all the way to the camera. Joining its far corners to the eye
+        // would put the entire near part of the tile to the left of the light.
+        light lamp = {};
+        lamp.position = math::vec3(6.0f, 0.5f, 0.0f);
+        lamp.range = 1.0f;
+        scene.lights.push_back(lamp);
+        const core::image image = render_and_read(instance, scene, target);
+        const math::mat4 clip = clip_from_world_of(view);
+        CHECK(linear_luminance(pixel_at(image, clip, math::vec3(6.0f, 0.0f, 0.0f))) > 0.2f);
+        CHECK(linear_luminance(pixel_at(image, clip, math::vec3(0.0f))) < 0.01f);
+    }
+
 #if CONJURE_RHI_VULKAN
     /// <summary>
     /// Says so with MESSAGE when the software Vulkan device of a case runs without the Khronos validation layer, or
@@ -1022,6 +1050,23 @@ namespace {
 }
 
 TEST_SUITE("renderer/gpu") {
+
+    TEST_CASE("gpu - an off-axis point light reaches the floor in an orthographic view [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        headless_renderer fixture = make_headless_renderer(true);
+        check_orthographic_lamp(*fixture);
+    }
+
+#if CONJURE_RHI_VULKAN
+    TEST_CASE("gpu - Vulkan keeps an off-axis point light in its orthographic tile [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        check_orthographic_lamp(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+#endif
 
     TEST_CASE("gpu - a lit sphere shades brightest at the centre, dark at the rim and black outside [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);

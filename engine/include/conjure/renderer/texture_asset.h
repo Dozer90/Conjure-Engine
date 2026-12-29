@@ -36,7 +36,7 @@ namespace conjure::renderer {
 
     inline constexpr std::string_view TEXTURE_ASSET_TYPE_NAME = "conjure.renderer.texture";
     inline constexpr std::string_view TEXTURE_IMPORTER_ID = "conjure.renderer.texture";
-    inline constexpr u32 TEXTURE_IMPORTER_VERSION = 2;         // 2: JPEG XL sources, colour-managed
+    inline constexpr u32 TEXTURE_IMPORTER_VERSION = 3;         // 2: JPEG XL, 3: alpha-weighted sRGB mips
     inline constexpr u32 TEXTURE_BLOB_VERSION = 1;
     inline constexpr std::array<std::string_view, 6> TEXTURE_EXTENSIONS = {
       ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".jxl"
@@ -123,7 +123,9 @@ namespace conjure::renderer {
             /// <summary>
             /// Builds a texture from RGBA8 pixels (rows top to bottom, no padding). SRGB selects the
             /// RGBA8_SRGB format, LINEAR RGBA8_UNORM; with 'generateMips' the full chain is built with a
-            /// box filter in linear space. Fails with INVALID_ARGUMENT for a zero size, a size above
+            /// box filter in linear space. For sRGB pictures containing transparency, colour is weighted
+            /// by alpha and the filter covers the entire picture, including odd edges.
+            /// Fails with INVALID_ARGUMENT for a zero size, a size above
             /// MAX_DIMENSION or a pixel array of the wrong length.
             /// </summary>
             [[nodiscard]] static core::result<texture_asset> from_rgba8(

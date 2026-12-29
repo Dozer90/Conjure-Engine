@@ -264,6 +264,11 @@ for `ui.hlsl`: `gpu::ui_constants`, which shares the `imgui` binding layout; bot
 `test_gpu_types.cpp`), the material set in space 1, matrices uploaded verbatim
 from glm and consumed with `mul(vector, matrix)`.
 
+Both light cullers form their tile sides from the projection's X and Y scales and the expression
+for clip W. This gives parallel planes in an orthographic view and planes through the eye in a
+perspective view, even with no finite far plane. GTAO uses parallel sight lines and a constant
+projected radius for an orthographic camera.
+
 ### Matrix layout and the SPIR-V build
 
 Every shader reads a matrix in a constant or structured buffer row by row, on D3D12 and Vulkan alike: HLSL row i
@@ -517,7 +522,10 @@ decoded to linear sRGB floats and converted to its ICC profile through `JxlCmsIn
 `MAX_ENVIRONMENT_RADIANCE` (the largest float / 2^16) as that bound, so the bake's float sums stay finite while a sun
 brighter than a half holds is integrated unclipped; only `pack_cubemap` clamps to 65504.
 The texture and environment importers pass the job system `register_asset_types` received; glTF images decode
-on the calling thread. `TEXTURE_IMPORTER_VERSION` is 2 since JPEG XL. `ENVIRONMENT_IMPORTER_VERSION` is 4: 3 since the
+on the calling thread. Texture importer 3 and glTF importer 6 rebuild the mips of sRGB pictures with
+transparency. Each level weights linear colour by alpha, covers odd edges by area and stores straight
+colour again. Fully clear regions keep their area average. Opaque colour and linear data keep the
+original two-by-two filter byte for byte. `ENVIRONMENT_IMPORTER_VERSION` is 4: 3 since the
 bake reads samples that way, 4 since the engine reads Radiance files with its own reader instead of stb.
 `environment_asset::read_preview` reads one +Z face of the cooked sky for a thumbnail, without the rest of the file: the
 smallest mip at least as wide as asked, tone-mapped to sRGB; it refuses a face wider than 512 pixels.

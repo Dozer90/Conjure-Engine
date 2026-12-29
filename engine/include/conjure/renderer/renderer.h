@@ -254,8 +254,10 @@ namespace conjure::renderer {
             );
 
             /// <summary>
-            /// Releases a GPU mirror; the id becomes stale at once, the GPU objects die bufferCount + 1
-            /// frames later. Safe from any thread. Unknown or stale ids are ignored.
+            /// Releases a GPU mirror. The id becomes stale at once. If the last upload flush was at
+            /// frame N, the cache drops its deferred references at the first collection on or after
+            /// frame N + bufferCount + 2 (N + 4 without a swapchain).
+            /// Safe from any thread. Unknown or stale ids are ignored.
             /// </summary>
             void release_mesh(gpu_mesh_id id);
             void release_texture(gpu_texture_id id);

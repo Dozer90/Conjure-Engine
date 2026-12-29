@@ -58,6 +58,7 @@ void cs_main(uint3 threadId : SV_DispatchThreadID) {
       gView.clipFromView[1][1],
       gView.ssaoParams.x,
       gView.ssaoParams.z,
-      noise
+      noise,
+      gView.clipFromView[3][3] != 0.0
     );
 }

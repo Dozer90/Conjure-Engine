@@ -246,7 +246,7 @@ class CONJURE_API renderer
 <div class="function-declaration" id="function-release-mesh-1"><pre><code><span class="k">void</span> release_mesh(
     <a href="../gpu-ids.html#symbol-gpu-mesh-id">gpu_mesh_id</a> id);</code></pre></div>
 
-<p>Releases a GPU mirror; the id becomes stale at once, the GPU objects die bufferCount + 1 frames later. Safe from any thread. Unknown or stale ids are ignored.</p>
+<p>Releases a GPU mirror. The id becomes stale at once. If the last upload flush was at frame N, the cache drops its deferred references at the first collection on or after frame N + bufferCount + 2 (N + 4 without a swapchain). Safe from any thread. Unknown or stale ids are ignored.</p>
 
 #### `release_texture` {#function-release-texture}
 
