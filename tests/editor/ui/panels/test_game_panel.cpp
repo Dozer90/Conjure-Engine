@@ -5,13 +5,16 @@
 #include "editor_test_support.h"
 
 #include "game_ui/hud_test_support.h"
+#include "editor/kit/typography.h"
 #include "editor/ui/ui_common.h"
 #include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/picture_test_support.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
+#include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/play_controller.h"
@@ -479,6 +482,32 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         press(true);
         CHECK_FALSE(app.game_cursor_released());
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("game_panel - the Customise window's Add button shows its whole word") {
+        // A fixed width left "A..." of it with the editor's own fonts.
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        editor_test::headless_editor editor = {};
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(uiKit.kit().applied_theme().has_value());
+        CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(*uiKit.kit().applied_theme(), 1.0f, folders));
+        uiKit.kit().set_metrics(nullptr);
+        draw_pinned(editor.context(), panel, scope);
+        panel.request_previews();
+        draw_pinned(editor.context(), panel, scope);
+        draw_pinned(editor.context(), panel, scope);
+        const auto &record = uiKit.kit().record();
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record.find("customise")).id);
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_pinned(editor.context(), panel, scope);
+        }
+        const kit::record_item &add = CONJURE_REQUIRE_NOT_NULL(record.find("add_preview"));
+        const kit::button_props whole = {
+          .label = "Add", .icon = "action.add", .height = kit::control_height::TINY,
+        };
+        CHECK(add.bounds.width() >= kit::measure(whole, uiKit.kit().metrics(), uiKit.kit().tokens()).x);
     }
 
     TEST_CASE("regression - #306 the first press over the Game picture reaches the HUD once at the pointer") {

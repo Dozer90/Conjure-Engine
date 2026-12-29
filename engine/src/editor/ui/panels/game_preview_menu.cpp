@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <optional>
 #include <string_view>
@@ -249,9 +250,13 @@ namespace conjure::editor::ui {
             const kit::layout_guard below;
             kit::label({.text = "Custom", .role = kit::type_role::HEADING}, part(header, 0.0f, 0.0f, 200.0f));
             const kit::disabled_scope full(mRows.size() >= MAX_CUSTOM_PREVIEWS);
-            if (kit::button("add_preview", {
-                  .label = "Add", .icon = "action.add", .height = kit::control_height::TINY
-                }, part(header, 394.0f, 0.0f, 60.0f))) {
+            const kit::button_props add = {
+              .label = "Add", .icon = "action.add", .height = kit::control_height::TINY,
+            };
+            const auto &uiKit = kit::require_kit();
+            const auto width = std::ceil(kit::measure(add, uiKit.metrics(), uiKit.tokens()).x);
+            const auto right = part(header, 0.0f, 0.0f, BODY_WIDTH).max;
+            if (kit::button("add_preview", add, kit::rect{math::vec2(right.x - width, header.min.y), right})) {
                 mRows.push_back({{"", 16, 9}, {}, ++mNextKey, true});
             }
         }
