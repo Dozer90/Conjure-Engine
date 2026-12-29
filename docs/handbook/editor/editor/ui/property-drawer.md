@@ -126,6 +126,18 @@ struct project_description;
 class asset_picker;
 ```
 
+### `ui::inspector_values` {#symbol-ui-inspector-values}
+
+```cpp
+struct inspector_values;
+```
+
+### `ui::property_edit` {#symbol-ui-property-edit}
+
+```cpp
+struct property_edit;
+```
+
 ### `ui::row_clicks` {#symbol-ui-row-clicks}
 
 ```cpp

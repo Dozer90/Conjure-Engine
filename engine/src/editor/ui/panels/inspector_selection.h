@@ -1,0 +1,142 @@
+#pragma once
+
+#include "conjure/editor/protocol/protocol_message.h"
+
+#include "conjure/core/event.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
+#include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
+#include "conjure/ecs/component.h"
+#include "conjure/ecs/entity.h"
+#include "conjure/scene/scene.h"
+
+#include <array>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace conjure::editor {
+    class editor_context;
+}
+
+namespace conjure::editor::ui {
+
+    inline constexpr std::string_view SINGLE_OBJECT_HINT = "Select one object to use this action.";
+    inline constexpr std::string_view SCRIPT_SECTION = "conjure.scripting.script_component";
+
+    [[nodiscard]] bool entity_level_component(const scene::scene &scene, ecs::component_id id) noexcept;
+
+    // A single row may have several representations (for example, angles and the raw quaternion).
+    // The drawer chooses the comparison and the patch together, in the units on screen.
+    struct inspector_difference {
+        bool mixed = false;
+        bool missing = false;
+        std::optional<std::string> form = {};       // the one the axes and the memories were worked out for
+        std::optional<u8> axes = {};
+        std::optional<i64> flags = {};
+        std::optional<bool> visible = {};
+    };
+
+    // What an object's own row knows beyond its value: the angles typed for a rotation, of which many give the same
+    // one, and the hue and saturation a grey or black no longer holds.
+    struct inspector_memory {
+        std::optional<math::quat> rotation = {};    // the one the angles gave: they count while it stands
+        std::array<f32, 3> degrees = {};            // as short as the row shows them
+        std::array<f32, 3> values = {};             // with every digit
+        f32 hue = 0.0f;
+        f32 saturation = 0.0f;
+    };
+
+    struct inspector_write {
+        std::string path = {};
+        std::string pointer = {};
+        core::json::document value = {};
+        std::function<bool(core::json::document &, inspector_memory &)> patch = {};
+    };
+
+    struct inspector_draft {
+        std::string path = {};
+        core::json::document value = {};
+        u64 frame = 0;
+        std::optional<std::array<f32, 4>> pickerStart = {};
+    };
+
+    struct inspector_values {
+        std::vector<core::json::document> samples = {};
+        std::vector<core::uuid> objects = {};       // whose samples they are
+        usize primary = 0;                          // the last selected one's sample
+        std::map<std::string, inspector_difference, std::less<>> fields = {};
+        std::map<std::string, std::vector<inspector_memory>, std::less<>> memories = {};    // in the samples' order,
+                                                                                            // until others are selected
+        std::vector<inspector_write> writes = {};
+        inspector_draft draft = {};
+
+        [[nodiscard]] inspector_difference &difference(std::string_view pointer);
+        // A field without memories gives an empty one, and keeps none.
+        [[nodiscard]] inspector_memory memory(std::string_view pointer, usize object) const;
+        void replace(std::string_view path, std::string_view pointer, const core::json::document &value);
+    };
+
+    // One Inspector's selection. Handles are checked as well as guids, including on a return from Play.
+    class inspector_selection {
+        private:
+            struct target {
+                core::uuid guid = {};
+                ecs::entity entity = {};
+
+                [[nodiscard]] bool operator==(const target &) const noexcept = default;
+            };
+
+            struct section {
+                usize count = 0;
+                usize enabled = 0;
+                bool wasCommon = false;
+                inspector_values values = {};
+            };
+
+            core::event_subscription mSubscription = {};
+            const editor_context *mOwner = nullptr;
+            scene_moment mMoment = {};
+            u64 mRevision = 0;
+            u64 mStructure = 0;
+            u64 mSimulation = 0;
+            bool mStale = true;
+            core::uuid mPrimary = {};
+            ecs::component_mask mShared = {};
+            std::vector<target> mTargets = {};
+            std::vector<target> mResolved = {};
+            std::map<u16, section> mSections = {};
+            usize mEnabled = 0;
+            bool mMixedLayer = false;
+            bool mPrefab = false;
+            std::string mOmitted = {};
+            std::string mNames = {};
+
+        public:
+            // Increment the id scope only when a gesture must end. Simulation changes refresh the
+            // values without taking the active field away from someone editing during Play.
+            [[nodiscard]] bool prepare(editor_context &context, u64 &scope);
+            [[nodiscard]] core::uuid primary() const noexcept { return mPrimary; }
+            [[nodiscard]] usize size() const noexcept { return mTargets.size(); }
+            [[nodiscard]] bool common(ecs::component_id id) const;
+            [[nodiscard]] bool partly_enabled(ecs::component_id id = {}) const;
+            [[nodiscard]] bool mixed_layer() const noexcept { return mMixedLayer; }
+            [[nodiscard]] bool has_prefab() const noexcept { return mPrefab; }
+            [[nodiscard]] std::string_view omitted() const noexcept { return mOmitted; }
+            [[nodiscard]] std::string_view names() const noexcept { return mNames; }
+
+            [[nodiscard]] inspector_values *read(editor_context &context, ecs::component_id id);
+            void apply(editor_context &context, ecs::component_id id);
+            void set_layer(editor_context &context, u8 layer);
+            void set_enabled(editor_context &context, bool enabled, ecs::component_id id = {});
+            void remove(editor_context &context, ecs::component_id id);
+
+        private:
+            [[nodiscard]] bool present(editor_context &context, ecs::component_id id) const;
+            [[nodiscard]] bool ready(editor_context &context, ecs::component_id id = {}) const;
+    };
+}

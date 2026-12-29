@@ -490,6 +490,8 @@ set(CONJURE_EDITOR_KIT_SOURCES
     kit/kit_context.cpp
     kit/layout.cpp
     kit/list_view.cpp
+    kit/number_math.cpp
+    kit/number_math.h
     kit/paint.cpp
     kit/popups.cpp
     kit/prompt_box.cpp
@@ -785,6 +787,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/hierarchy_panel.cpp
     ui/panels/history_panel.cpp
     ui/panels/inspector_panel.cpp
+    ui/panels/inspector_selection.h
+    ui/panels/inspector_selection.cpp
     ui/panels/persist_panel.cpp
     ui/panels/preferences_panel.cpp
     ui/panels/profiler_panel.cpp

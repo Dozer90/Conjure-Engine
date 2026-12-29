@@ -32,6 +32,7 @@ struct angle_field_props
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">decimals</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-i32">i32</a></code></td><td><code class="signature">-<span class="mi">1</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">editedAxes</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u8">u8</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">height</code></td><td><code class="signature"><a href="../fields.html#symbol-kit-field-height">field_height</a></code></td><td><code class="signature">field_<wbr>height::<wbr>SMALL</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">marks</code></td><td><code class="signature"><a href="../widget.html#symbol-kit-field-mark-flags">field_mark_flags</a></code></td><td><code class="signature">field_<wbr>mark_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">maximum</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f64">f64</a></code></td><td><code class="signature">std::<wbr>numeric_<wbr>limits&lt;<wbr><a href="../../../../engine/core/types.html#symbol-f64">f64</a>&gt;::<wbr>infinity()</code></td><td></td></tr>

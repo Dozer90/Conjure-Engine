@@ -35,6 +35,7 @@ struct row_marks
 <tr><td>public</td><td><code class="signature">differs</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">persisted</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pin</code></td><td><code class="signature"><a href="../containers.html#symbol-kit-pin-state">pin_state</a></code></td><td><code class="signature">pin_state::OFF</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">pinDisabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pinnable</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
 </table>

@@ -118,6 +118,7 @@ namespace conjure::editor::ui {
         std::string_view form = {};             // the id of the one it shows
         bool hdr = false;
         bool alpha = true;
+        bool singleOnly = false;                // copying a value requires a single target
     };
 
     /// <summary>
@@ -128,6 +129,7 @@ namespace conjure::editor::ui {
         bool reset = false;
         std::optional<core::json::document> pasted = std::nullopt;     // the clipboard's value, which fits
         std::string_view form = {};             // the id of the form chosen; empty: none
+        usize colourChannels = 0;              // the number specified by a colour paste
     };
 
     /// <summary>

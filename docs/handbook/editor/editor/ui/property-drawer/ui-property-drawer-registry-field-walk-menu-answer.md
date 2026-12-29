@@ -32,6 +32,7 @@ struct menu_answer
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">pinChosen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">rgbOnly</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">value</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../../engine/core/json/document/json-document.html">core::<wbr>json::<wbr>document</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 </tbody>
 </table>

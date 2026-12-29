@@ -19,14 +19,13 @@
 #include <vector>
 
 // The inspector (docs/design/04_editor.md D11, 3.5), drawn with the widget kit alone (04b_editor_widget_kit.md 3.16.3,
-// 3.16.5, 3.16.11): one component.get document per component of the primary selection per frame, drawn through the
-// property drawers in a kit::property_grid; edits go back through component.set with a coalesce key per drag, so a
-// drag is one undo entry, and every other edit is one of its own. It shows the entity block, the Entity section, a
-// section per component and Add component.
+// 3.16.5, 3.16.11). A single object uses component.set with a coalesce key per drag. A selection shares the fields
+// of the built-in components on every object. Its property drawers commit one component.set_many per gesture.
+// Script sections always belong to the last object selected.
 //
 // Top to bottom:
 //
-// - The entity block: a note when several entities are selected (the primary, the one selected last, is shown); row 1,
+// - The entity block shows the object count in place of the name for several objects. Its first row has
 //   the enabled checkbox, the name field (TITLE, 26 px; entity.rename on a commit), while playing or paused the entity
 //   pin (an icon-only button named by its state, with its menu: pin with children, unpin the entity, unpin everything
 //   on it), and always the settings button (an icon button, "Inspector settings") whose menu holds Advanced, a check
@@ -74,6 +73,7 @@ namespace conjure::editor::ui {
 
     class asset_part_cache;
     class clip_kinds;
+    class inspector_selection;
 
     class CONJURE_API inspector_panel final : public editor_panel {
         friend class editor_workspace;
@@ -138,6 +138,8 @@ namespace conjure::editor::ui {
             };
 
             const property_drawer_registry *mDrawers = nullptr;
+            std::unique_ptr<inspector_selection> mSelection{};      // braces for GCC, as for mApply below
+            u64 mSelectionScope = 0;
             kit::property_reveal mReveal = {};
             std::string mAddComponentFilter = "";
             std::vector<std::string> mOpenComponentGroups = {};

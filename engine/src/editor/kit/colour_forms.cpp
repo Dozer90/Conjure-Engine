@@ -4,6 +4,8 @@
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/widget.h"
+#include "editor/kit/edit_session.h"
+#include "editor/kit/number_math.h"
 #include "editor/kit/widget_look.h"
 
 #include "conjure/core/json/document.h"
@@ -22,6 +24,8 @@ namespace conjure::editor::kit::detail {
     namespace {
         constexpr std::array<std::string_view, 4> KEYS = {"x", "y", "z", "w"};
         constexpr std::array<std::string_view, 4> ORIGINAL = {"drag.r", "drag.g", "drag.b", "drag.a"};
+        constexpr std::string_view HUE_KEY = "hue";
+        constexpr std::string_view SATURATION_KEY = "saturation";
         constexpr f64 MAX_CHANNEL = static_cast<f64>(std::numeric_limits<f32>::max());
 
         [[nodiscard]] u32 packed_colour(theme_colour colour, bool alpha) noexcept {
@@ -46,31 +50,58 @@ namespace conjure::editor::kit::detail {
             }
         }
 
-        [[nodiscard]] bool read_hex(std::string_view text, std::span<f32> channels) {
+        [[nodiscard]] usize read_hex(std::string_view text, std::span<f32> channels) {
             const auto parsed = parse_theme_colour(text);
             if (!parsed.has_value()) {
-                return false;
+                return 0;
             }
-            const bool alpha = text.size() == HEX_TEXT_SIZE && channels.size() == 4;
-            unpack_colour(packed_colour(*parsed, alpha), channels.first(alpha ? 4 : 3));
-            return true;
+            const usize count = text.size() == HEX_TEXT_SIZE ? 4 : 3;
+            const auto target = channels.first(std::min(count, channels.size()));
+            unpack_colour(packed_colour(*parsed, target.size() == 4), target);
+            return count;
         }
+    }
 
-        // V carries the intensity of a glow colour. The picker's conversions operate on unit RGB.
-        [[nodiscard]] hsv_colour as_hsv(std::span<const f32> channels) noexcept {
-            const f32 scale = std::max({1.0f, channels[0], channels[1], channels[2]});
-            hsv_colour hsv = to_hsv(channels[0] / scale, channels[1] / scale, channels[2] / scale);
-            hsv.v *= scale;
-            return hsv;
+    // V carries the intensity of a glow colour. The picker's conversions operate on unit RGB.
+    [[nodiscard]] hsv_colour as_hsv(std::span<const f32> channels) noexcept {
+        const f32 scale = std::max({1.0f, channels[0], channels[1], channels[2]});
+        hsv_colour hsv = to_hsv(channels[0] / scale, channels[1] / scale, channels[2] / scale);
+        hsv.v *= scale;
+        return hsv;
+    }
+
+    void set_hsv(std::span<f32> channels, hsv_colour hsv) noexcept {
+        const math::vec3 rgb = to_rgb({hsv.h, hsv.s, 1.0f});
+        channels[0] = rgb.x * hsv.v;
+        channels[1] = rgb.y * hsv.v;
+        channels[2] = rgb.z * hsv.v;
+    }
+
+    hsv_colour as_hsv(std::span<const f32> channels, f32 hue, f32 saturation) noexcept {
+        hsv_colour hsv = as_hsv(channels);
+        if (hsv.s == 0.0f || (hsv.h == 0.0f && hue == 1.0f)) {
+            hsv.h = hue;
         }
-
-        void set_hsv(std::span<f32> channels, hsv_colour hsv) noexcept {
-            const math::vec3 rgb = to_rgb({hsv.h, hsv.s, 1.0f});
-            channels[0] = rgb.x * hsv.v;
-            channels[1] = rgb.y * hsv.v;
-            channels[2] = rgb.z * hsv.v;
+        if (hsv.v == 0.0f) {
+            hsv.s = saturation;
         }
+        return hsv;
+    }
 
+    hsv_colour shown_hsv(std::string_view key) {
+        const id_scope mode("hsva");
+        const id_scope ids(key);
+        return {.h = stored_f32(HUE_KEY), .s = stored_f32(SATURATION_KEY)};
+    }
+
+    void show_hsv(std::string_view key, f32 hue, f32 saturation) {
+        const id_scope mode("hsva");
+        const id_scope ids(key);
+        store_f32(HUE_KEY, hue);
+        store_f32(SATURATION_KEY, saturation);
+    }
+
+    namespace {
         [[nodiscard]] f64 byte_value(f32 value) noexcept {
             // Match the preview's rounding at half a byte. Extend the scale without overflowing a float.
             if (value >= 0.0f && value <= 1.0f) {
@@ -80,7 +111,7 @@ namespace conjure::editor::kit::detail {
         }
 
         // Labelled tuples keep the units unambiguous. Raw JSON arrays are the editor's Shift+copy spelling.
-        [[nodiscard]] bool read_tuple(std::string_view text, std::span<f32> channels, bool hdr) {
+        [[nodiscard]] bool read_tuple(std::string_view text, std::span<f32> channels, bool hdr, usize *supplied) {
             const usize open = text.find('(');
             const bool labelled = open != std::string_view::npos;
             const std::string_view form = labelled ? text.substr(0, open) : "rgba";
@@ -120,6 +151,9 @@ namespace conjure::editor::kit::detail {
                 set_hsv(converted, {converted[0], converted[1], converted[2]});
             }
             std::copy_n(converted.begin(), std::min(channels.size(), values.size()), channels.begin());
+            if (supplied != nullptr) {
+                *supplied = values.size();
+            }
             return true;
         }
 
@@ -154,6 +188,93 @@ namespace conjure::editor::kit::detail {
             }
         }
 
+        /// <summary>
+        /// What a channel's number is multiplied by to be shown: a hue in degrees, shares in percent, or bytes.
+        /// </summary>
+        [[nodiscard]] f64 channel_scale(usize index, bool hsv) noexcept {
+            if (!hsv) {
+                return 255.0;
+            }
+            return index == 0 ? 360.0 : 100.0;
+        }
+
+        /// <summary>
+        /// The number field of a channel, in bytes or as hue, saturation and value.
+        /// </summary>
+        [[nodiscard]] number_field_props channel_field(usize index, bool hsv, bool hdr) noexcept {
+            const bool extended = hdr && (hsv ? index == 2 : index < 3);
+            const f64 scale = channel_scale(index, hsv);
+            number_field_props number = {};
+            number.corners = corner_flags::RIGHT;
+            number.minimum = extended && !hsv ? -MAX_CHANNEL * scale : 0.0;
+            number.maximum = extended ? MAX_CHANNEL * scale : scale;
+            number.speed = hsv && index != 0 ? 0.5 : 1.0;
+            number.decimals = hsv ? -1 : 0;
+            if (hsv) {
+                number.unit = index == 0 ? ANGLE_UNIT : "%";
+            }
+            return number;
+        }
+
+        /// <summary>
+        /// The number a channel shows. 'colour' holds the first three of an "hsva" row.
+        /// </summary>
+        [[nodiscard]] f64 channel_number(
+          std::span<const f32> channels,
+          const hsv_colour &colour,
+          usize index,
+          bool hsv
+        ) noexcept {
+            if (!hsv) {
+                return byte_value(channels[index]);
+            }
+            const f32 share = index == 0 ? colour.h : index == 1 ? colour.s : index == 2 ? colour.v : channels[index];
+            return static_cast<f64>(share) * channel_scale(index, hsv);
+        }
+
+        /// <summary>
+        /// Writes a channel's number back when it changed from 'before'. A number that is not finite changes nothing.
+        /// </summary>
+        void write_channel(
+          std::span<f32> channels,
+          hsv_colour &colour,
+          usize index,
+          bool hsv,
+          f64 before,
+          f64 value
+        ) noexcept {
+            if (!hsv) {
+                value = std::round(value);
+            }
+            if (before == value || !std::isfinite(value)) {
+                return;
+            }
+            const f32 changed = static_cast<f32>(value / channel_scale(index, hsv));
+            if (!hsv || index == 3) {
+                channels[index] = changed;
+                return;
+            }
+            if (index == 0) {
+                colour.h = changed;
+            } else if (index == 1) {
+                colour.s = changed;
+            } else {
+                colour.v = changed;
+            }
+            set_hsv(channels, colour);
+        }
+
+        /// <summary>
+        /// One past the largest packed colour, which the number field's limit lets through so it can be refused.
+        /// </summary>
+        [[nodiscard]] constexpr u64 packed_end(bool alpha) noexcept {
+            return alpha ? u64{1} << 32u : u64{1} << 24u;
+        }
+
+        [[nodiscard]] number_field_props packed_field(bool alpha) noexcept {
+            return {.speed = 1.0, .minimum = 0.0, .maximum = static_cast<f64>(packed_end(alpha))};
+        }
+
         [[nodiscard]] edit_result edit_channels(
           std::string_view key,
           std::span<f32> channels,
@@ -170,14 +291,10 @@ namespace conjure::editor::kit::detail {
             edit_result result = {};
             hsv_colour colour = {};
             if (hsv) {
-                colour = as_hsv(channels);
-                // Grey has no hue, and black has no saturation. Keep both controls usable through either colour.
-                const f32 hue = stored_f32("hue");
-                if (colour.s == 0.0f || (colour.h == 0.0f && hue == 1.0f)) {
-                    colour.h = hue;
-                }
-                if (colour.v == 0.0f) {
-                    colour.s = stored_f32("saturation");
+                // Keep the hue and saturation controls usable through a grey and through black.
+                colour = as_hsv(channels, stored_f32(HUE_KEY), stored_f32(SATURATION_KEY));
+                if (props.editedHsv != nullptr) {
+                    *props.editedHsv = colour;      // as shown, for a row that reads a typed text for several colours
                 }
             }
             for (usize i = 0; i < channels.size(); ++i) {
@@ -188,47 +305,29 @@ namespace conjure::editor::kit::detail {
                     paint_band(scope.paint(), line, i, hsv, scope.disabled());
                 }
                 const rect area{{field.start, bounds.min.y}, {field.end(), bounds.max.y}};
-                number_field_props number = {};
+                number_field_props number = channel_field(i, hsv, props.hdr);
                 number.marks = props.marks;
-                number.corners = corner_flags::RIGHT;
-                const bool extended = props.hdr && (hsv ? i == 2 : i < 3);
-                const f64 scale = hsv ? (i == 0 ? 360.0 : 100.0) : 255.0;
-                number.minimum = extended && !hsv ? -MAX_CHANNEL * scale : 0.0;
-                number.maximum = extended ? MAX_CHANNEL * scale : scale;
-                number.speed = hsv && i != 0 ? 0.5 : 1.0;
-                number.decimals = hsv ? -1 : 0;
-                if (hsv) {
-                    number.unit = i == 0 ? ANGLE_UNIT : "%";
+                if ((props.mixed & (1u << i)) != 0) {
+                    number.marks |= field_mark_flags::MIXED;
                 }
-                const f32 share = i == 0 ? colour.h : i == 1 ? colour.s : i == 2 ? colour.v : channels[i];
-                const f64 before = hsv ? static_cast<f64>(share) * scale : byte_value(channels[i]);
+                const f64 before = channel_number(channels, colour, i, hsv);
                 number.rounded = hsv && before <= MAX_CHANNEL;
                 f64 value = before;
+                require_kit().edits().type_part(static_cast<u8>(i));
                 const edit_result step = number_field(KEYS[i], value, number, area);
+                if (props.editedAxes != nullptr && (step.changed || step.committed)) {
+                    *props.editedAxes |= static_cast<u8>(1u << i);
+                }
                 join_results(result, step);
-                if (!hsv) {
-                    value = std::round(value);
-                }
-                if (before == value || !std::isfinite(value)) {
-                    continue;
-                }
-                const f32 changed = static_cast<f32>(value / scale);
-                if (!hsv || i == 3) {
-                    channels[i] = changed;
-                } else {
-                    if (i == 0) {
-                        colour.h = changed;
-                    } else if (i == 1) {
-                        colour.s = changed;
-                    } else {
-                        colour.v = changed;
-                    }
-                    set_hsv(channels, colour);
-                }
+                write_channel(channels, colour, i, hsv, before, value);
             }
+            require_kit().edits().type_part(0);
             if (hsv) {
-                store_f32("hue", colour.h);
-                store_f32("saturation", colour.s);
+                if (props.editedHsv != nullptr) {
+                    *props.editedHsv = colour;
+                }
+                store_f32(HUE_KEY, colour.h);
+                store_f32(SATURATION_KEY, colour.s);
             }
             return result;
         }
@@ -238,7 +337,8 @@ namespace conjure::editor::kit::detail {
           std::span<f32> channels,
           field_mark_flags marks,
           const rect &bounds,
-          bool hex
+          bool hex,
+          u8 *editedAxes
         ) {
             const bool alpha = channels.size() == 4;
             const theme_colour shown = shown_colour(channels);
@@ -248,22 +348,29 @@ namespace conjure::editor::kit::detail {
                 format_hex(sText, shown, alpha);
                 const text_field_props props = {.role = type_role::MONO, .marks = marks};
                 edit_result result = text_field(key, sText, props, bounds);
-                if (result.committed && !read_hex(sText, channels)) {
-                    return {.cancelled = true, .refused = true};
+                if (result.committed) {
+                    const usize count = read_hex(sText, channels);
+                    if (count == 0) {
+                        return {.cancelled = true, .refused = true};
+                    }
+                    if (count == 3 && editedAxes != nullptr) {
+                        *editedAxes = 7;
+                    }
                 }
                 return result;
             }
             const u64 before = packed_colour(shown, alpha);
             u64 value = before;
             // A value just beyond the range is refused, including input clamped to this sentinel by number_field.
-            const f64 limit = alpha ? 4294967296.0 : 16777216.0;
-            const number_field_props props = {.speed = 1.0, .minimum = 0.0, .maximum = limit, .marks = marks};
+            const u64 end = packed_end(alpha);
+            number_field_props props = packed_field(alpha);
+            props.marks = marks;
             const edit_result result = number_field(key, value, props, bounds);
-            if (value >= static_cast<u64>(limit)) {
+            if (value >= end) {
                 if (result.committed) {
                     return {.cancelled = true, .refused = true};
                 }
-                value = static_cast<u64>(limit) - 1u;
+                value = end - 1u;
             }
             if (value != before) {
                 unpack_colour(static_cast<u32>(value), channels);
@@ -283,7 +390,7 @@ namespace conjure::editor::kit::detail {
         std::array<f32, 4> before = {};
         std::copy(channels.begin(), channels.end(), before.begin());
         edit_result result = form == "hex" || form == "integer" ?
-          edit_packed(key, channels, props.marks, bounds, form == "hex") :
+          edit_packed(key, channels, props.marks, bounds, form == "hex", props.editedAxes) :
           edit_channels(key, channels, props, bounds, form == "hsva");
         // A displayed byte or HSV triple can lose precision. Restore the exact original floats on cancellation.
         const id_scope ids(key);
@@ -303,6 +410,60 @@ namespace conjure::editor::kit::detail {
         }
         result.changed = !std::equal(channels.begin(), channels.end(), before.begin());
         return result;
+    }
+
+    void limit_channel(number_field_props &number, bool hdr) noexcept {
+        if (!hdr) {
+            number.minimum = 0.0;
+            number.maximum = 1.0;
+        }
+    }
+
+    bool type_channel(
+      std::string_view form,
+      std::span<f32> channels,
+      usize index,
+      std::string_view text,
+      bool hdr,
+      hsv_colour *shown
+    ) {
+        if (index >= channels.size()) {
+            return false;
+        }
+        if (form == "integer") {
+            const bool alpha = channels.size() == 4;
+            const u64 before = packed_colour(shown_colour(channels), alpha);
+            const std::optional<u64> typed = typed_number(text, before, packed_field(alpha));
+            if (!typed.has_value() || *typed >= packed_end(alpha)) {
+                return false;
+            }
+            if (*typed != before) {
+                unpack_colour(static_cast<u32>(*typed), channels);
+            }
+            return true;
+        }
+        const bool hsv = form == "hsva";
+        if (!hsv && form != "rgba255") {
+            number_field_props number = {};
+            limit_channel(number, hdr);
+            const std::optional<f32> typed = typed_number(text, channels[index], number);
+            if (!typed.has_value() || !std::isfinite(*typed)) {
+                return false;
+            }
+            channels[index] = *typed;
+            return true;
+        }
+        hsv_colour colour = shown != nullptr ? *shown : as_hsv(channels);
+        const f64 before = channel_number(channels, colour, index, hsv);
+        const std::optional<f64> typed = typed_number(text, before, channel_field(index, hsv, hdr));
+        if (!typed.has_value() || !std::isfinite(*typed)) {
+            return false;
+        }
+        write_channel(channels, colour, index, hsv, before, *typed);
+        if (shown != nullptr) {
+            *shown = colour;
+        }
+        return true;
     }
 
     std::string colour_text(std::span<const f32> channels, bool hdr, std::string_view form) {
@@ -338,16 +499,20 @@ namespace conjure::editor::kit::detail {
         return result;
     }
 
-    bool read_colour(std::string_view text, std::span<f32> channels, bool hdr) {
+    bool read_colour(std::string_view text, std::span<f32> channels, bool hdr, usize *supplied) {
         text = core::str::trim(text);
         if (text.empty() || text.size() > 4096 || (channels.size() != 3 && channels.size() != 4)) {
             return false;
         }
         if (text.front() == '#') {
-            return read_hex(text, channels);
+            const usize count = read_hex(text, channels);
+            if (count != 0 && supplied != nullptr) {
+                *supplied = count;
+            }
+            return count != 0;
         }
         if (text.front() == '[' || text.find('(') != std::string_view::npos) {
-            return read_tuple(text, channels, hdr);
+            return read_tuple(text, channels, hdr, supplied);
         }
         u32 packed = 0;
         const auto end = text.data() + text.size();
@@ -356,6 +521,9 @@ namespace conjure::editor::kit::detail {
             return false;
         }
         unpack_colour(packed, channels);
+        if (supplied != nullptr) {
+            *supplied = channels.size();
+        }
         return true;
     }
 }

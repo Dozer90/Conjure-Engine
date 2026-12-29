@@ -56,6 +56,14 @@ enum class vector_tags : u8 {
 
 What a vector field&#x27;s components are tagged with: <code>AXES</code> &quot;X&quot;, &quot;Y&quot;, &quot;Z&quot;, &quot;W&quot; (a position, a size), on the axis colours with W in muted; <code>CHANNELS</code>, a thin line in red, green, blue and muted before each number and no letter (a colour&#x27;s channels always read in this order, owner 2026-12-27); <code>RECT</code> &quot;X&quot;, &quot;Y&quot;, &quot;W&quot;, &quot;H&quot; (a rectangle as its corner and size, the mockup&#x27;s UV rect:; a value stored as two corners is converted to that first), X and Y on their axis colours, the width and height in muted; <code>NONE</code>, no tags (a matrix row), its components plain fields <code>GAP_ROW</code> apart.
 
+## Forward Declarations
+
+### `kit::hsv_colour` {#symbol-kit-hsv-colour}
+
+```cpp
+struct hsv_colour;
+```
+
 ## Constants
 
 | Name | Type | Value | Description |
@@ -188,7 +196,7 @@ What a vector field&#x27;s components are tagged with: <code>AXES</code> &quot;X
 
 <div class="function-declaration" id="function-kit-number-field-3"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="widget/kit-edit-result.html">edit_result</a> number_field( std::string_view key, <a href="../../../engine/core/types.html#symbol-i64">i64</a> &amp;value, <span class="k">const</span> <a href="fields/kit-number-field-props.html">number_field_props</a> &amp;props = {}, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p>A number field over a 64-bit integer: it drags in whole steps and accepts only integer text, held within the limits&#x27; whole numbers (the least at or above <code>minimum</code>, the greatest at or below <code>maximum</code>; an infinite or NaN limit is no limit). Digits are read exactly, so every value of the type is reached; a number written with a point or an exponent must be whole and below 2^53 in size, where a double still names one integer.</p>
+<p>A number field over a 64-bit integer: it drags in whole steps and accepts only integer text, held within the limits&#x27; whole numbers (the least at or above <code>minimum</code>, the greatest at or below <code>maximum</code>; an infinite or NaN limit is no limit). Digits are read exactly, so every value of the type is reached; a number written with a point or an exponent must be whole and below 2^53 in size, where a double still names one integer. So must every number of a sum be, the field&#x27;s own value and the result included, but for being whole.</p>
 
 <div class="function-declaration" id="function-kit-number-field-4"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="widget/kit-edit-result.html">edit_result</a> number_field( std::string_view key, <a href="../../../engine/core/types.html#symbol-i32">i32</a> &amp;value, <span class="k">const</span> <a href="fields/kit-number-field-props.html">number_field_props</a> &amp;props = {}, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
@@ -196,7 +204,7 @@ What a vector field&#x27;s components are tagged with: <code>AXES</code> &quot;X
 
 <div class="function-declaration" id="function-kit-number-field-5"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="widget/kit-edit-result.html">edit_result</a> number_field( std::string_view key, <a href="../../../engine/core/types.html#symbol-u64">u64</a> &amp;value, <span class="k">const</span> <a href="fields/kit-number-field-props.html">number_field_props</a> &amp;props = {}, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p>A number field over a 64-bit unsigned integer (the <code><a href="../../../engine/core/types.html#symbol-u64">u64</a></code> fields the inspector draws): as the 64-bit signed one, over 0 to 2^64 - 1, kept in unsigned integers throughout. A sign is refused, and so is a value past the type.</p>
+<p>A number field over a 64-bit unsigned integer (the <code><a href="../../../engine/core/types.html#symbol-u64">u64</a></code> fields the inspector draws): as the 64-bit signed one, over 0 to 2^64 - 1, kept in unsigned integers throughout. A number below zero is refused, and so is a value past the type.</p>
 
 #### `kit::paint_mixed_mark` {#function-kit-paint-mixed-mark}
 
@@ -208,7 +216,7 @@ What a vector field&#x27;s components are tagged with: <code>AXES</code> &quot;X
 
 <div class="function-declaration" id="function-kit-parse-number-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../../../engine/core/types.html#symbol-f64">f64</a>&gt; parse_number(std::string_view text) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Parses a number field&#x27;s text: surrounding spaces are ignored and one leading &#x27;+&#x27; accepted (never before a sign or a space); &quot;inf&quot;, &quot;-inf&quot;, &quot;infinity&quot; and &quot;nan&quot; (any case) are the special values. nullopt for anything else.</p>
+<p>Parses a plain number as a number field reads it: surrounding spaces are ignored and one leading &#x27;+&#x27; accepted (never before a sign or a space); &quot;inf&quot;, &quot;-inf&quot;, &quot;infinity&quot; and &quot;nan&quot; (any case) are the special values. nullopt for anything else, a sum included.</p>
 
 #### `kit::path_field` {#function-kit-path-field}
 

@@ -6,9 +6,12 @@
 #include "conjure/ecs/entity.h"
 
 #include <optional>
+#include <span>
+#include <string_view>
 
 namespace conjure::editor {
     class editor_context;
+    struct command_request;
 }
 
 namespace conjure::editor::ui::entity_menu {
@@ -17,6 +20,8 @@ namespace conjure::editor::ui::entity_menu {
     [[nodiscard]] bool create(editor_context &context, core::uuid parent = {}, math::vec3 position = math::vec3(0.0f));
     [[nodiscard]] bool create_and_select(editor_context &context, core::json::document args);
     [[nodiscard]] bool duplicate(editor_context &context);
+    // Apply a selection edit only when all steps succeed and fit together in the history.
+    void edit_selection(editor_context &context, std::string_view label, std::span<const command_request> steps);
     [[nodiscard]] bool select_copy(editor_context &context, const core::json::document &answer);
     void destroy_selection(editor_context &context, core::uuid menuTarget = {});
     void draw_camera_action(editor_context &context, ecs::entity openedFor, ecs::entity current);

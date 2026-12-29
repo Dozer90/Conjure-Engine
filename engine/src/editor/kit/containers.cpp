@@ -2447,8 +2447,9 @@ namespace conjure::editor::kit {
             shown.change = offered && marks.changedByPlay;
             std::array<char, MAX_DEFAULT_PIN_NAME> buffer = {};
             const std::string_view label = pin_name(pinLabel, name, buffer);
-            const bool covered = marks.pin == pin_state::COVERED;
+            const bool covered = marks.pin == pin_state::COVERED || marks.pinDisabled;
             {
+                const disabled_scope disabledPin(marks.pinDisabled);
                 // A covered pin changes only through the wider pin that keeps its target: passive, as it never presses.
                 widget_options options = detail::options_of(widget_kind::PIN_TOGGLE, covered);
                 options.focusable = !covered && !offered;
@@ -2457,7 +2458,7 @@ namespace conjure::editor::kit {
                 shown.pressed = scope.pressed() && !covered;
                 scope.kit().record().append_text(scope.record_index(), label);
                 colour_token ink = scope.disabled() ? colour_token::DISABLED_TEXT : colour_token::PERSIST;
-                if (offered) {
+                if (offered && !marks.pinDisabled) {
                     // A header's pin with nothing pinned: a faint hint, muted where it is pointed at or on a band.
                     const bool pointed = (scope.look() & (item_state_flags::HOVERED | item_state_flags::HELD)) !=
                       item_state_flags::NONE;
@@ -3089,7 +3090,7 @@ namespace conjure::editor::kit {
             const bool disabled = scope.disabled();
             const colour_token fill = disabled ? colour_token::HEAD : header_fill(colour_token::HEAD, scope.look());
             const colour_token ink = disabled ? colour_token::DISABLED_TEXT :
-              props.checked.value_or(true) ? colour_token::STRONG : colour_token::MUTED;
+              (props.partlyChecked || props.checked.value_or(true)) ? colour_token::STRONG : colour_token::MUTED;
             const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : colour_token::MUTED;
             scope.describe(fill, colour_token::CLEAR, ink, type_role::HEADING);
             if (scope.visible()) {
@@ -3148,9 +3149,14 @@ namespace conjure::editor::kit {
                 label({props.tag, type_role::MONO, colour_token::ACCENT}, tag);
             }
             if (props.checked.has_value()) {
+                std::optional<id_scope> targets = {};
+                if (props.checkScope) {
+                    targets.emplace(*props.checkScope);
+                }
                 checkbox_props enabled = {};
                 enabled.name = props.checkLabel;
                 enabled.checked = *props.checked;
+                enabled.partly = props.partlyChecked;
                 mCheckPressed = checkbox("enabled", enabled, centred_square(check, check.width()));
                 if (mCheckPressed) {
                     ImGui::GetStateStorage()->SetInt(grid.mClickedKey, 0);
@@ -3160,6 +3166,7 @@ namespace conjure::editor::kit {
                     (void) tooltip(hint);
                 }
             }
+            const disabled_scope pinGuard(props.marks.pinDisabled);
             mPinPressed = submit_marks(
               marks,
               props.pinLabel,
@@ -3625,7 +3632,7 @@ namespace conjure::editor::kit {
 
         const u32 id = widget_id(key);
         // Alt + left click pins a pinnable row: claimed before anything of the row (status pin, values) sees it.
-        mAltPinAt = claim_alt_click(id, area, first, props.marks.pinnable);
+        mAltPinAt = claim_alt_click(id, area, first, props.marks.pinnable && !props.marks.pinDisabled);
         mPinPressed = mAltPinAt.has_value();
         mValueClicks = props.valueClicks;
         if (mValueClicks) {
@@ -3782,7 +3789,7 @@ namespace conjure::editor::kit {
 
         const u32 id = widget_id(key);
         // Alt + left click pins a pinnable group: claimed before its own row (which would toggle it) sees it.
-        mAltPinAt = claim_alt_click(id, area, area, props.marks.pinnable);
+        mAltPinAt = claim_alt_click(id, area, area, props.marks.pinnable && !props.marks.pinDisabled);
         mPinPressed = mAltPinAt.has_value();
         if (props.valueClicks) {
             mPasteRequested = claim_paste_click(id, rect{math::vec2(slots.status.max.x, area.min.y), area.max});

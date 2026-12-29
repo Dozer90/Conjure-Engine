@@ -1088,6 +1088,17 @@ The shell after editor UX round 2 (2026-12-09):
   type (a script's by its class) for the session whichever entity is selected; double-click puts it back on the
   default. Themes and Profiler resize per section the same way, the Assets and Persist tables by the
   ruled grips in their headers, and the Console and AI Session columns by the rules between them, all in line2.
+  With several objects selected, the Inspector shows their count, their shared built-in components and the last
+  object's scripts. It compares values once per selection or scene change and refreshes them as Play advances.
+  A dash marks a difference, including on individual axes and colour channels. A partly ticked box turns on for
+  everyone when clicked. A drag stays in the field until release. Escape drops the edit. One `component.set_many`
+  applies just the edited value to each object and records each old value for Undo. A number typed is read once per
+  object, as if that object were selected alone (`typed_row` in `property_drawer.cpp`): the dash a differing field
+  starts from is each object's own number, so `— - 5` takes 5 from all, and an object that cannot take the text
+  refuses it for all. What a row knows beyond the value, the angles typed for a rotation and the hue of a grey, is
+  kept for each object too (`inspector_memory`). An object turned exactly as the last selected one counts with the
+  angles on screen, so equal rotations stay equal. Switches, Layer and Remove use the dispatcher's grouped steps. Copy
+  and prefab actions require a single object.
   Consecutive script fields with the same nonempty category share a foldout. Its first field keys the foldout.
   When closed, it shows the Play change dot of any changed field inside. Field paths stay independent of headings.
   Script enums and their list elements use the class's signed values. Flag checkboxes preserve unnamed bits.

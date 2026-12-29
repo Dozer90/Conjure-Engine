@@ -76,9 +76,10 @@ namespace conjure::editor::kit {
     /// What a field shows about its value: PERSISTED (a persist edge plus a 1 px persistSoft ring outside: the value
     /// survives Stop), INVALID (an error edge), READ_ONLY (no fill, muted text; it can be selected and copied, never
     /// changed), MIXED (the values of a multiple selection differ: a faint dash where the value's text starts instead
-    /// of a value; a text edit starts from an empty text, so Enter on it changes nothing, and a drag starts from the
-    /// value the field is given). Fields take them in their props; a property row gives its own (property_row's
-    /// field_marks()). Here rather than in fields.h because dropdowns (controls.h) take them too.
+    /// of a value; a text edit starts from an empty text, a number's from the dash that stands for each one's own value
+    /// (fields.h), so Enter on it changes nothing, and a drag starts from the value the field is given). Fields take
+    /// them in their props; a property row gives its own (property_row's field_marks()). Here rather than in fields.h
+    /// because dropdowns (controls.h) take them too.
     /// </summary>
     enum class field_mark_flags : u8 {
         NONE = 0,
@@ -94,7 +95,7 @@ namespace conjure::editor::kit {
     /// edit began), changed (the edit text changed), committed (the edit ended with a new value) or cancelled (it ended
     /// without one, Escape or the same text). submitted is true when Enter (or the keypad's) ended the edit, committed
     /// or not: a form submits on it, as ImGui's EnterReturnsTrue did. refused, of a number field alone, is a
-    /// cancelled edit whose text was no number the field's type holds.
+    /// cancelled edit whose text was no number, and no sum, that the field's type holds.
     /// </summary>
     struct edit_result {
         bool started = false;

@@ -165,7 +165,7 @@ namespace conjure::editor::kit::detail {
 
     /// <summary>
     /// Joins a part's edit_result into a composite's (a vector field's components, a colour picker's surfaces and
-    /// fields): started, changed, committed, cancelled or submitted when any part was.
+    /// fields): started, changed, committed, cancelled, submitted, or refused when any part was.
     /// </summary>
     constexpr void join_results(edit_result &into, const edit_result &part) noexcept {
         into.started = into.started || part.started;
@@ -173,6 +173,7 @@ namespace conjure::editor::kit::detail {
         into.committed = into.committed || part.committed;
         into.cancelled = into.cancelled || part.cancelled;
         into.submitted = into.submitted || part.submitted;
+        into.refused = into.refused || part.refused;
     }
 
     /// <summary>

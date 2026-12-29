@@ -25,6 +25,16 @@
 namespace editor_ui_test {
 
     /// <summary>
+    /// Ask a panel field to start text input at the next frame, as a keyboard activation does.
+    /// </summary>
+    void activate_text_field(ImGuiID id);
+
+    /// <summary>
+    /// Keep paste and copy inside this test's ImGui context, away from the system clipboard.
+    /// </summary>
+    void use_panel_clipboard(std::string_view initial);
+
+    /// <summary>
     /// One ID scope on the way to a widget: a string (PushID of text, a tree node's label) or an int (PushID(int)).
     /// </summary>
     using id_part = std::variant<std::string_view, int>;

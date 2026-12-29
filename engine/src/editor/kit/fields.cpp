@@ -9,6 +9,7 @@
 #include "conjure/editor/kit/views.h"
 #include "editor/kit/colour_forms.h"
 #include "editor/kit/edit_session.h"
+#include "editor/kit/number_math.h"
 #include "editor/kit/typography.h"
 #include "editor/kit/widget_look.h"
 
@@ -631,17 +632,49 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// Writes a committed text to a number field's value: parsed, held within the limits (a NaN only when there
-        /// are none). False when the text is no number of the field's type. Integers stay 64-bit integers throughout,
-        /// so every value the type holds is reached exactly.
+        /// What a sum comes to in an integer field, rounded to the nearest whole number, halves away from zero.
+        /// nullopt for a text that is no sum, and for one that meets a number from 2^53 on, its own value included: a
+        /// double stands for several integers there, so the sum could end as another integer than the right one.
+        /// </summary>
+        [[nodiscard]] std::optional<f64> whole_sum(std::string_view text, f64 own, std::string_view unit) noexcept {
+            constexpr f64 EXACT_LIMIT = 9007199254740992.0;
+            const std::optional<f64> sum = detail::work_out(text, own, unit, EXACT_LIMIT);
+            return sum.has_value() ? std::optional<f64>(std::round(*sum)) : std::nullopt;
+        }
+
+        /// <summary>
+        /// The number the dash stands for in a float field: the one the field shows. A single is the shortest decimal
+        /// that names it, 1.1 and not the 1.10000002 it is as a double.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] f64 own_number(ValueType value) noexcept {
+            const f64 widened = static_cast<f64>(value);
+            if constexpr (std::is_same_v<ValueType, f32>) {
+                std::array<char, 32> buffer = {};
+                return parse_number(format_number(widened, -1, true, buffer)).value_or(widened);
+            } else {
+                return widened;
+            }
+        }
+
+        /// <summary>
+        /// Writes a committed text to a number field's value: a plain number parsed, any other text worked out as a
+        /// sum over the value (number_math.h), held within the limits (a NaN only when there are none). False when the
+        /// text is neither, or comes to nothing the field's type holds. A plain integer stays a 64-bit integer
+        /// throughout, so every value the type holds is reached exactly.
         /// </summary>
         template <typename ValueType>
         [[nodiscard]] bool apply_number_text(std::string_view text, ValueType &value, const number_field_props &props) {
+            const std::string_view plain = detail::without_unit(text, props.unit);
             if constexpr (std::is_unsigned_v<ValueType>) {
                 // Unsigned values stay unsigned: past i64's range a signed path would refuse or wrap them.
-                const std::optional<u64> parsed = parse_unsigned(text);
+                std::optional<u64> parsed = parse_unsigned(plain);
                 if (!parsed.has_value()) {
-                    return false;
+                    const std::optional<f64> sum = whole_sum(text, static_cast<f64>(value), props.unit);
+                    if (!sum.has_value() || *sum < 0.0) {
+                        return false;
+                    }
+                    parsed = static_cast<u64>(*sum);
                 }
                 u64 number = *parsed;
                 const u64 lower = integer_minimum<u64>(props.minimum);
@@ -658,9 +691,13 @@ namespace conjure::editor::kit {
                 value = static_cast<ValueType>(number);
                 return true;
             } else if constexpr (std::is_integral_v<ValueType>) {
-                const std::optional<i64> parsed = parse_integer(text);
+                std::optional<i64> parsed = parse_integer(plain);
                 if (!parsed.has_value()) {
-                    return false;
+                    const std::optional<f64> sum = whole_sum(text, static_cast<f64>(value), props.unit);
+                    if (!sum.has_value()) {
+                        return false;
+                    }
+                    parsed = static_cast<i64>(*sum);
                 }
                 // Each limit on its own, as for floats, so crossed limits never assert.
                 i64 number = *parsed;
@@ -681,9 +718,20 @@ namespace conjure::editor::kit {
                 value = static_cast<ValueType>(number);
                 return true;
             } else {
-                const std::optional<f64> parsed = parse_number(text);
+                const std::optional<f64> parsed = parse_number(plain);
                 if (!parsed.has_value()) {
-                    return false;
+                    constexpr f64 NO_LIMIT = std::numeric_limits<f64>::infinity();
+                    const std::optional<f64> sum = detail::work_out(text, own_number(value), props.unit, NO_LIMIT);
+                    if (!sum.has_value()) {
+                        return false;
+                    }
+                    // A sum past a single's range is refused. A plain number there is written as an infinity.
+                    const ValueType result = from_f64<ValueType>(within_limits(*sum, props));
+                    if (!std::isfinite(result)) {
+                        return false;
+                    }
+                    value = result;
+                    return true;
                 }
                 f64 number = *parsed;
                 const bool limited = std::isfinite(props.minimum) || std::isfinite(props.maximum);
@@ -724,10 +772,13 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// Ends a number field's text edit when 'ended' says it ended: a committed text that parses is written,
-        /// anything else cancels. An edit that went on from a keyboard tweak (Space, the arrows, then Enter) ends the
-        /// tweak too, as one transaction from the tweak's start value: Escape puts that value back, and otherwise the
-        /// value as it stands commits when it differs from that start.
+        /// Ends a number field's text edit when 'ended' says it ended: a committed text that parses or can be worked
+        /// out is written, anything else cancels, and so does the lone dash that stands for the value it has. A row
+        /// that edits several objects may refuse the text too (typed_text_reader). An edit that went on from a
+        /// keyboard tweak (Space, the arrows, then Enter) ends the tweak too, as one transaction from the tweak's start
+        /// value: Escape puts that value back, and otherwise the value as it stands commits when it differs from that
+        /// start. What a tweak reaches goes to every object, so a text that ends it is worked out once, over that
+        /// value.
         /// </summary>
         template <typename ValueType>
         void end_number_edit(
@@ -742,8 +793,14 @@ namespace conjure::editor::kit {
             if (!ended.committed && !ended.cancelled) {
                 return;
             }
-            const bool written = ended.committed && apply_number_text(text, value, props);
-            result.refused = ended.committed && !written;
+            const bool kept = ended.committed && detail::is_own_value(text);
+            ValueType typed = value;
+            const bool written = ended.committed && !kept && apply_number_text(text, typed, props) &&
+              (session.dragging(id) || session.takes_typed(text));
+            if (written) {
+                value = typed;
+            }
+            result.refused = ended.committed && !written && !kept;
             if (!session.dragging(id)) {
                 if (written) {
                     result.committed = true;
@@ -1351,9 +1408,9 @@ namespace conjure::editor::kit {
                     context.NavActivateFlags = ImGuiActivateFlags_PreferInput;
                     // Enter during a keyboard tweak goes on with the tweak's transaction: one start, one end.
                     result.started = result.started || !session.dragging(id);
-                    // Mixed values have no one text: the edit starts empty, and an empty text parses as nothing.
+                    // Mixed values have no one text: the edit starts from the dash that stands for each one's own.
                     const bool mixed = has(props.marks, field_mark_flags::MIXED) && !session.dragging(id);
-                    session.begin(id, mixed ? std::string_view() : number_text(value, props, buffer));
+                    session.begin(id, mixed ? detail::OWN_VALUE : number_text(value, props, buffer));
                     editing = true;
                 } else if (!textAsked && !readOnly && (clicked || navigated)) {
                     // A field without a text area starts no text edit; a press or Space still drags or tweaks it.
@@ -1837,6 +1894,22 @@ namespace conjure::editor::kit {
         return value;
     }
 
+    std::optional<f64> detail::typed_number(std::string_view text, f64 own, const number_field_props &props) {
+        return apply_number_text(text, own, props) ? std::optional<f64>(own) : std::nullopt;
+    }
+
+    std::optional<f32> detail::typed_number(std::string_view text, f32 own, const number_field_props &props) {
+        return apply_number_text(text, own, props) ? std::optional<f32>(own) : std::nullopt;
+    }
+
+    std::optional<i64> detail::typed_number(std::string_view text, i64 own, const number_field_props &props) {
+        return apply_number_text(text, own, props) ? std::optional<i64>(own) : std::nullopt;
+    }
+
+    std::optional<u64> detail::typed_number(std::string_view text, u64 own, const number_field_props &props) {
+        return apply_number_text(text, own, props) ? std::optional<u64>(own) : std::nullopt;
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // Vector fields
@@ -1940,8 +2013,14 @@ namespace conjure::editor::kit {
                 if ((props.persisted & (1u << index)) != 0) {
                     component.marks |= field_mark_flags::PERSISTED;
                 }
-                detail::join_results(result, number_field(KEYS[index], values[index], component, field));
+                kit.edits().type_part(static_cast<u8>(index));
+                const edit_result edit = number_field(KEYS[index], values[index], component, field);
+                if (props.editedAxes != nullptr && (edit.changed || edit.committed)) {
+                    *props.editedAxes |= static_cast<u8>(1u << index);
+                }
+                detail::join_results(result, edit);
             }
+            kit.edits().type_part(0);
             return result;
         });
     }
@@ -1986,6 +2065,7 @@ namespace conjure::editor::kit {
         vector.marks = props.marks;
         vector.width = props.width;
         vector.mixed = props.mixed;
+        vector.editedAxes = props.editedAxes;
         return vector_field(key, degrees, vector, bounds);
     }
 
@@ -2357,7 +2437,8 @@ namespace conjure::editor::kit {
           field_mark_flags marks,
           std::span<f32> value,
           bool hdr,
-          EditType &&edit
+          EditType &&edit,
+          bool selection = false
         ) {
             edit_result result = {};
             if (opens_popup(scope, marks)) {
@@ -2389,6 +2470,10 @@ namespace conjure::editor::kit {
             store_bool(PICKER_OPEN_STATE, false);
             if (!ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
                 return result;
+            }
+            if (selection) {
+                // Discard the outstanding drag. The before chip belongs to just the primary object.
+                return {.cancelled = true};
             }
             bool restored = false;
             for (usize index = 0; index < value.size(); ++index) {
@@ -2465,7 +2550,8 @@ namespace conjure::editor::kit {
       std::span<f32> channels,
       const colour_swatch_props &props,
       const std::optional<rect> &bounds,
-      bool rowMenu
+      bool rowMenu,
+      bool *picked = nullptr
     ) {
         CONJURE_ASSERT(channels.size() == 3 || channels.size() == 4, "a colour swatch has 3 or 4 float channels");
         edit_result result = {};
@@ -2480,7 +2566,10 @@ namespace conjure::editor::kit {
         }
         const widget_options options = detail::options_of(widget_kind::COLOUR_SWATCH);
         detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
-            detail::pointer_cursor(scope, swatch_clickable(props.marks));
+            // A multi-object row supplies the last selected colour for its picker. Keep the mixed
+            // appearance and leave copying and dragging out of the swatch disabled.
+            const auto marks = picked != nullptr ? (props.marks & ~field_mark_flags::MIXED) : props.marks;
+            detail::pointer_cursor(scope, swatch_clickable(marks));
             paint_swatch(scope, props.hdr ? shown_hdr_colour(channels) : shown_colour(channels), props.marks);
             const id_scope ids(key);
             const edit_result exchanged =
@@ -2491,9 +2580,15 @@ namespace conjure::editor::kit {
                 picker.alpha = props.alpha;
                 picker.hdr = hdr;
                 picker.before = before;
-                return colour_picker(PICKER_KEY, channels, picker);
+                kit.edits().type_in_picker(true);
+                const edit_result edited = colour_picker(PICKER_KEY, channels, picker);
+                kit.edits().type_in_picker(false);
+                return edited;
             };
-            result = picker_popup(scope, props.marks, channels, props.hdr, edit);
+            result = picker_popup(scope, marks, channels, props.hdr, edit, picked != nullptr);
+            if (picked != nullptr) {
+                *picked = result.changed || result.committed;
+            }
             detail::join_results(result, exchanged);
         });
         return result;
@@ -2554,7 +2649,8 @@ namespace conjure::editor::kit {
       std::span<f32> channels,
       const colour_field_props &props,
       const std::optional<rect> &bounds,
-      std::string_view form
+      std::string_view form,
+      bool *picked
     ) {
         CONJURE_ASSERT(channels.size() == 3 || channels.size() == 4, "a colour field has 3 or 4 float channels");
         if (channels.size() != 3 && channels.size() != 4) {
@@ -2574,12 +2670,11 @@ namespace conjure::editor::kit {
             const f32 square = std::min(area.width(), area.height());
             const f32 end = std::max(area.min.x, area.max.x - square - tokens.px(metric::GAP_VECTOR));
             vector_field_props numbers = {.marks = props.marks, .tags = vector_tags::CHANNELS};
+            numbers.mixed = props.mixed;
+            numbers.editedAxes = props.editedAxes;
             numbers.number.speed = COLOUR_CHANNEL_SPEED;
             numbers.number.rounded = true;
-            if (!props.hdr) {
-                numbers.number.minimum = 0.0;
-                numbers.number.maximum = 1.0;
-            }
+            detail::limit_channel(numbers.number, props.hdr);
             const usize count = props.alpha ? channels.size() : 3;
             const rect values{area.min, math::vec2(end, area.max.y)};
             const bool hosted = !form.empty();
@@ -2596,10 +2691,13 @@ namespace conjure::editor::kit {
                     result = {.cancelled = true, .refused = true};
                 }
             }
-            const colour_swatch_props swatch = {.marks = props.marks, .alpha = props.alpha, .hdr = props.hdr};
+            colour_swatch_props swatch = {.marks = props.marks, .alpha = props.alpha, .hdr = props.hdr};
+            if (props.mixed != 0) {
+                swatch.marks |= field_mark_flags::MIXED;
+            }
             const rect last{math::vec2(area.max.x - square, area.min.y), area.max};
             const auto shown = hosted ? channels.first(count) : channels;
-            detail::join_results(result, float_swatch(COLOUR_FIELD_SWATCH_KEY, shown, swatch, last, hosted));
+            detail::join_results(result, float_swatch(COLOUR_FIELD_SWATCH_KEY, shown, swatch, last, hosted, picked));
             return result;
         });
     }

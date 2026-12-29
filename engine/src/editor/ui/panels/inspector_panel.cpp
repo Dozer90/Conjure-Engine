@@ -11,6 +11,7 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_parts.h"
 #include "editor/ui/panels/asset_tile.h"
+#include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -1038,19 +1039,6 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// True for the entity's own components: its name, guid, parent link, disabled tag and layer, and the prefab
-        /// markers. The entity block shows the name and the enabled state; the Entity section shows the layer and, in
-        /// Advanced, the guid, the parent link and the prefab markers; the prefab banner and the Hierarchy show the
-        /// rest.
-        /// </summary>
-        [[nodiscard]] bool entity_level_component(const scene::scene &scene, ecs::component_id id) noexcept {
-            // Editor UX round 2, item 13a: the entity block and the Entity section draw them, never a section below.
-            const scene::scene_component_ids &ids = scene.ids();
-            return id == ids.name || id == ids.guid || id == ids.parent || id == ids.disabled || id == ids.layer ||
-              id == ids.prefabInstance || id == ids.prefabLink;
-        }
-
-        /// <summary>
         /// True for the components the scene keeps, which Add component never offers (code sweep F087): the guid,
         /// the parent link, the children cache and the prefab markers. entity.set_parent and the prefab commands
         /// change them: component.add refuses the parent link, a guid it adds can never be removed, and a prefab
@@ -1638,6 +1626,9 @@ namespace conjure::editor::ui {
         if (!shell.begin_content()) {
             return;
         }
+        if (context.selection().size() <= 1) {
+            mSelection.reset();
+        }
         const auto show_nothing = [&](std::string_view hint) {
             forget_markers();
             forget_apply();     // the same entity selected later starts afresh
@@ -1654,12 +1645,24 @@ namespace conjure::editor::ui {
             show_nothing("No scene open.");
             return;
         }
-        const core::uuid primary = context.selection().primary();
+        core::uuid primary = context.selection().primary();
         if (primary.is_null()) {
             show_nothing("Nothing selected.");
             return;
         }
         scene::scene &scene = context.scene();
+        if (context.selection().size() > 1) {
+            if (!mSelection) {
+                mSelection = std::make_unique<inspector_selection>();
+                mNameEditEntity = {};
+                forget_apply();
+            }
+            if (!mSelection->prepare(context, mSelectionScope)) {
+                show_nothing("The selected objects no longer exist.");
+                return;
+            }
+            primary = mSelection->primary();
+        }
         const ecs::entity entity = scene.find_guid(primary);
         if (entity.is_null()) {
             show_nothing("The selected entity no longer exists.");
@@ -1693,8 +1696,15 @@ namespace conjure::editor::ui {
                 continue;
             }
             const std::string registered = access::component_name(context.components(), id);
+            if (mSelection && registered != SCRIPT_SECTION && !mSelection->common(id)) {
+                continue;
+            }
             draw_component(context, grid, primary, registered);
             ++mComponentsDrawn;
+        }
+        if (mSelection && !mSelection->omitted().empty()) {
+            kit::label({mSelection->omitted(), kit::type_role::CAPTION, kit::colour_token::FAINT});
+            (void) kit::tooltip(mSelection->names());
         }
         draw_add_component(context, grid, primary);
         mObjects.resolve = {};
@@ -1804,16 +1814,13 @@ namespace conjure::editor::ui {
 
         // What the block shows, so its height is known before it is drawn (its highlight goes behind it). Editor UX
         // round 2, item 13: no guid line (the Entity section shows the guid in Advanced).
-        const usize selected = context.selection().size();
-        const std::string selectionNote = selected > 1 ?
-          std::format("{} entities selected; showing the one selected last.", selected) :
-          std::string();
+        const usize selected = mSelection ? mSelection->size() : context.selection().size();
         const scene::scene_snapshot *snapshot = context.play().snapshot();
         // persist_list promotes any pin on an entity created in play to the whole entity: say so before the click.
-        const bool createdInPlay = playing && snapshot != nullptr && !snapshot->contains(guid);
+        const bool createdInPlay = !mSelection && playing && snapshot != nullptr && !snapshot->contains(guid);
         std::string prefabPath = {};
         bool prefabIncomplete = false;
-        if (!entity.is_null() && scene.world().has_raw(entity, scene.ids().prefabInstance)) {
+        if (!mSelection && !entity.is_null() && scene.world().has_raw(entity, scene.ids().prefabInstance)) {
             if (const scene::prefab_instance *instance = scene.world().get<const scene::prefab_instance>(entity);
                 instance != nullptr) {
                 prefabPath = prefab_text(context, instance->prefab.id());
@@ -1830,6 +1837,7 @@ namespace conjure::editor::ui {
         }
         // The banner: "Prefab", its path in the prefab's own colour (3.16.12: the accent mixed two hues in one banner
         // in four themes), and the overrides Revert would drop, at its end, while there are any.
+        const bool showPrefab = mSelection ? mSelection->has_prefab() : !prefabPath.empty();
         const std::optional<u32> overrides = prefabPath.empty() || prefabIncomplete ?
           std::nullopt : override_count(context, guid);
         const std::string overridesText = overrides.has_value() && *overrides > 0 ?
@@ -1850,7 +1858,7 @@ namespace conjure::editor::ui {
               .trailing = true,
             },
         };
-        const usize prefabSpanCount = overridesText.empty() ? 2 : 3;
+        const usize prefabSpanCount = mSelection ? 1 : overridesText.empty() ? 2 : 3;
         const std::span<const kit::overlay_span> shownSpans(prefabSpans.data(), prefabSpanCount);
 
         const f32 gap = tokens.px(kit::metric::GAP_ROW);
@@ -1861,7 +1869,9 @@ namespace conjure::editor::ui {
         const f32 nameHeight = kit::height_of(kit::field_height::REGULAR, tokens);
         const f32 bannerHeight = kit::banner_height(kit::tone::PREFAB, shownSpans, metrics, tokens);
         const f32 applyHeight = kit::height_of(kit::control_height::SMALL, tokens);
-        take_apply_answer(context, guid);
+        if (!mSelection) {
+            take_apply_answer(context, guid);
+        }
         // A copy: a press of Apply below changes it, and the block is measured for this one.
         const std::string problem = prefabPath.empty() ? std::string() : mApplyProblem;
         const f32 problemWidth = std::max(1.0f, grid.width() - 2.0f * side);
@@ -1872,10 +1882,7 @@ namespace conjure::editor::ui {
         };
         kit::detail::for_each_wrapped_line(problem, problemWidth, metrics, kit::type_role::BODY, count_line);
         f32 content = nameHeight;
-        if (!selectionNote.empty()) {
-            content += caption + gap;
-        }
-        if (!prefabPath.empty()) {
+        if (showPrefab) {
             content += gap + bannerHeight + gap + applyHeight;
         }
         if (!problem.empty()) {
@@ -1896,10 +1903,6 @@ namespace conjure::editor::ui {
         const kit::layout_guard below;
         block_lines lines(block.min.x + side, block.max.x - side, block.min.y + top, gap);
 
-        if (!selectionNote.empty()) {
-            kit::label({selectionNote, kit::type_role::CAPTION, kit::colour_token::FAINT}, lines.take(caption));
-        }
-
         // Row 1 (editor UX round 2, item 12): the enabled checkbox, the name field, while pins can exist the entity
         // pin, and the settings button at the row's end.
         const kit::rect row = lines.take(nameHeight);
@@ -1908,15 +1911,30 @@ namespace conjure::editor::ui {
           math::vec2(row.min.x, kit::centre_in(row.min.y, row.height(), box)),
           math::vec2(box, box)
         );
-        const bool enabled = scene.is_enabled(entity);
-        if (kit::checkbox(ENABLED_KEY, {.checked = enabled, .name = "Enabled"}, check)) {
-            support::fire_command(
-              context,
-              "entity.set_enabled",
-              core::json::object({{"entity", guidText}, {"enabled", !enabled}})
-            );
+        std::optional<kit::id_scope> targets = {};
+        if (mSelection) {
+            targets.emplace(mSelectionScope);
         }
-        (void) kit::tooltip(enabled ? "Enabled: click to switch the entity off" : "Off: click to switch the entity on");
+        const bool enabled = scene.is_enabled(entity);
+        const bool partly = mSelection && mSelection->partly_enabled();
+        if (kit::checkbox(ENABLED_KEY, {.checked = enabled, .name = "Enabled", .partly = partly}, check)) {
+            if (mSelection) {
+                mSelection->set_enabled(context, partly || !enabled);
+            } else {
+                support::fire_command(
+                  context,
+                  "entity.set_enabled",
+                  core::json::object({{"entity", guidText}, {"enabled", !enabled}})
+                );
+            }
+        }
+        if (mSelection) {
+            (void) kit::tooltip(partly || !enabled ? "Enable all selected objects" : "Disable all selected objects");
+        } else {
+            const auto hint = enabled ? "Enabled: click to switch the entity off" :
+              "Off: click to switch the entity on";
+            (void) kit::tooltip(hint);
+        }
         // The settings button's and the pin's places are known first (the pin's left of the settings button's), so the
         // name ends before them; the name is submitted first, so Tab goes checkbox, name, pin, settings, as they read
         // from left to right.
@@ -1942,14 +1960,20 @@ namespace conjure::editor::ui {
             nameRight = pinButton.min.x - gap;
         }
         nameRight = std::max(check.max.x + gap, nameRight);
-        std::string name = std::string(scene.name_of(entity).view());
+        std::string name = mSelection ? std::format("{} object{}", selected, selected == 1 ? "" : "s") :
+          std::string(scene.name_of(entity).view());
         const kit::rect nameArea{math::vec2(check.max.x + gap, row.min.y), math::vec2(nameRight, row.max.y)};
-        const kit::text_field_props nameProps = {.role = kit::type_role::TITLE, .height = kit::field_height::REGULAR};
+        kit::text_field_props nameProps = {.role = kit::type_role::TITLE, .height = kit::field_height::REGULAR};
+        if (mSelection) {
+            nameProps.marks = kit::field_mark_flags::READ_ONLY;
+        }
         const kit::edit_result edited = kit::text_field(NAME_KEY, name, nameProps, nameArea);
-        if (edited.started) {
+        if (mSelection) {
+            (void) kit::tooltip(SINGLE_OBJECT_HINT);
+        } else if (edited.started) {
             mNameEditEntity = guid;
         }
-        if (edited.committed || edited.cancelled) {
+        if (!mSelection && (edited.committed || edited.cancelled)) {
             // The name goes to the entity the edit began on (code sweep F525): another selected meanwhile (an agent,
             // the Hierarchy) shows this one field too, and its name must not take the text typed for the first.
             const core::uuid target = mNameEditEntity.is_null() ? guid : mNameEditEntity;
@@ -1963,12 +1987,13 @@ namespace conjure::editor::ui {
                 );
             }
         }
+        targets.reset();
         if (playing) {
             draw_entity_pin(context, guid, pinButton);
         }
         draw_settings(settingsButton);
 
-        if (!prefabPath.empty()) {
+        if (showPrefab) {
             // The prefab banner, then Revert and Apply side by side. The mockup's Open is left out: the editor cannot
             // open a prefab for editing.
             {
@@ -1986,7 +2011,7 @@ namespace conjure::editor::ui {
             const f32 half = std::max(0.0f, (actions.width() - gap) * 0.5f);
             const kit::rect revertSlot{actions.min, math::vec2(actions.min.x + half, actions.max.y)};
             const kit::rect applySlot{math::vec2(actions.max.x - half, actions.min.y), actions.max};
-            const kit::disabled_scope incomplete(prefabIncomplete);
+            const kit::disabled_scope incomplete(prefabIncomplete || mSelection != nullptr);
             {
                 // An unloaded prefab can still be loaded by prefab.revert. An incomplete copy cannot be used.
                 const bool nothing = overrides.has_value() && *overrides == 0;
@@ -2000,6 +2025,7 @@ namespace conjure::editor::ui {
                     support::fire_command(context, "prefab.revert", core::json::object({{"entity", guidText}}));
                 }
                 (void) kit::tooltip(
+                  mSelection ? SINGLE_OBJECT_HINT :
                   prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
                   nothing ? "Nothing to revert: the instance is as its prefab has it" :
                             "Put the instance back as its prefab has it, dropping its overrides"
@@ -2009,8 +2035,8 @@ namespace conjure::editor::ui {
             if (kit::button(APPLY_PREFAB_KEY, apply, applySlot)) {
                 apply_prefab(context, guid);
             }
-            (void) kit::tooltip(prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
-                                                   "Write this instance's changes back into its prefab");
+            (void) kit::tooltip(mSelection ? SINGLE_OBJECT_HINT : prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
+              "Write this instance's changes back into its prefab");
         }
         if (problemHeight > 0.0f) {
             const kit::rect area = lines.take(problemHeight);
@@ -2034,6 +2060,12 @@ namespace conjure::editor::ui {
         // it never presses, keeps its rest fill under the pointer and held, and shows the arrow, not the hand, as a
         // covered pin_toggle does (#331). It stays a button as kit::button draws it (the compact value button of
         // editor UX round 2, item 12), focusable and hovered, so its menu below still opens.
+        if (mSelection) {
+            const kit::disabled_scope disabled;
+            (void) kit::button(ENTITY_PIN_KEY, entity_pin_props(pin_state::OFF, SINGLE_OBJECT_HINT), bounds);
+            (void) kit::tooltip(SINGLE_OBJECT_HINT);
+            return;
+        }
         const bool covered = state == pin_state::COVERED;
         const kit::button_props props = entity_pin_props(state, pin_text(ENTITY_PIN_TEXTS, state));
         bool pressed = false;
@@ -2107,7 +2139,7 @@ namespace conjure::editor::ui {
             return;
         }
         const scene::scene_component_ids &ids = scene.ids();
-        const bool playing = !context.play().is_editing();
+        const bool playing = !mSelection && !context.play().is_editing();
 
         // What the section's pin acts on: each of the entity's name, layer, prefab instance and prefab link it has
         // that a component pin can keep (the guid, the parent link and the disabled tag are the entity's own pin's).
@@ -2142,10 +2174,15 @@ namespace conjure::editor::ui {
         props.marks.pinnable = playing && !settings.empty();
         props.marks.pin = state;
         props.pinLabel = pinLabel;
+        if (mSelection && !context.play().is_editing()) {
+            props.marks.pinnable = true;
+            props.marks.pinDisabled = true;
+            props.pinLabel = SINGLE_OBJECT_HINT;
+        }
         props.changeLabel = CHANGED_TEXT;
         props.defaultOpen = true;
         kit::property_section section(grid, ENTITY_SECTION_KEY, props);
-        if (section.pin_pressed()) {
+        if (!mSelection && section.pin_pressed()) {
             toggle_settings_pin(context, guid, state, settings);
         }
         if (!section.open()) {
@@ -2165,8 +2202,11 @@ namespace conjure::editor::ui {
               {.label = GUID_LABEL, .hint = hint, .readOnly = true, .valueClicks = true}
             );
             const kit::id_scope values(guid.to_string());
-            std::string text = guid.to_string();
-            const kit::text_field_props field = {.role = kit::type_role::MONO, .marks = row.field_marks()};
+            std::string text = mSelection ? std::string() : guid.to_string();
+            kit::text_field_props field = {.role = kit::type_role::MONO, .marks = row.field_marks()};
+            if (mSelection) {
+                field.marks |= kit::field_mark_flags::MIXED;
+            }
             (void) kit::text_field(INSPECTOR_PANEL_VALUE_KEY, text, field, row.line(0));
             const core::json::document shown = core::json::object({{"value", std::string_view(text)}});
             const property_field_marks marks = {};
@@ -2176,11 +2216,12 @@ namespace conjure::editor::ui {
                 .marks = marks,
                 .value = shown.root()["value"],
                 .fits = takesNone,
+                .singleOnly = mSelection != nullptr,
             };
             (void) draw_field_menu(clicks_of(row), menu);
         }
         for (const ecs::component_id id : {ids.parent, ids.prefabInstance, ids.prefabLink}) {
-            if (scene.world().has_raw(entity, id)) {
+            if (scene.world().has_raw(entity, id) && (!mSelection || mSelection->common(id))) {
                 draw_own_component(context, section, guid, access::component_name(context.components(), id));
             }
         }
@@ -2200,7 +2241,7 @@ namespace conjure::editor::ui {
         const std::string layerName = access::component_name(context.components(), scene.ids().layer);
         const std::string pointer = "/index";
         const std::string path = std::format("{}.index", layerName);
-        const bool playing = !context.play().is_editing();
+        const bool playing = !mSelection && !context.play().is_editing();
 
         // Its marks in play: the change dot against the snapshot of play.start, and its pin while the entity has a
         // layer component (one play added makes it pinnable).
@@ -2208,7 +2249,8 @@ namespace conjure::editor::ui {
         props.label = LAYER_LABEL;
         props.hint = "Object Layer for finding objects in scripts. Set Collision Layer on the physics component.";
         props.changeLabel = CHANGED_TEXT;
-        props.marks.differs = current != 0;
+        const bool mixed = mSelection && mSelection->mixed_layer();
+        props.marks.differs = mixed || current != 0;
         pin_state state = pin_state::OFF;
         std::string_view pinItem = {};
         if (playing && live != nullptr) {
@@ -2226,6 +2268,11 @@ namespace conjure::editor::ui {
                 pinItem = added ? PIN_COMPONENT_ITEM : PIN_VALUE_ITEM;
             }
         }
+        if (mSelection && !context.play().is_editing()) {
+            props.marks.pinnable = true;
+            props.marks.pinDisabled = true;
+            props.pinLabel = SINGLE_OBJECT_HINT;
+        }
         props.valueClicks = true;
         const kit::property_row row(section, LAYER_KEY, props);
 
@@ -2237,8 +2284,15 @@ namespace conjure::editor::ui {
             shown[index] = names[index];
         }
         usize selected = current;
+        std::optional<kit::id_scope> targets = {};
+        if (mSelection) {
+            targets.emplace(mSelectionScope);
+        }
         const kit::id_scope values(guid.to_string());
-        const kit::enum_field_props field = {.names = shown, .marks = row.field_marks()};
+        kit::enum_field_props field = {.names = shown, .marks = row.field_marks()};
+        if (mixed) {
+            field.marks |= kit::field_mark_flags::MIXED;
+        }
         const kit::edit_result chosen = kit::enum_field(INSPECTOR_PANEL_VALUE_KEY, selected, field, row.line(0));
         const property_field_marks menuMarks = {.marks = props.marks, .pinLabel = props.pinLabel, .pinItem = pinItem};
         const std::function<bool(const core::json::value &)> fits = [&shown](const core::json::value &pasted) {
@@ -2253,15 +2307,20 @@ namespace conjure::editor::ui {
             .value = held.root()["index"],
             .resets = props.marks.differs,
             .fits = fits,
+            .singleOnly = mSelection != nullptr,
         };
         const field_menu_reply reply = draw_field_menu(clicks_of(row), menu);
-        if (row.pin_pressed() || reply.pin) {
+        if (!mSelection && (row.pin_pressed() || reply.pin)) {
             toggle_pin(context, guid, state, layerName, path);
         }
         bool written = chosen.committed;
         if (reply.reset || reply.pasted.has_value()) {
             selected = reply.reset ? 0 : static_cast<usize>(reply.pasted->root().as_f64());
             written = true;
+        }
+        if (written && mSelection && selected < shown.size()) {
+            mSelection->set_layer(context, static_cast<u8>(selected));
+            return;
         }
         if (!written || selected == current || entity.is_null() || selected >= shown.size()) {
             return;
@@ -2320,7 +2379,8 @@ namespace conjure::editor::ui {
         }
         const entity_name_fn entityName = entity_names(scene);
         const asset_kind_fn assetKind = asset_kinds(context, *mClipKinds);
-        const std::string valueScope = guid.to_string();
+        const std::string valueScope = mSelection ? std::format("{}/{}", guid.to_string(), mSelectionScope) :
+          guid.to_string();
         property_walk walk = {};
         walk.basePath = typeName;
         walk.assetKind = &assetKind;
@@ -2331,6 +2391,14 @@ namespace conjure::editor::ui {
         walk.objects = &mObjects;
         walk.missingObjects = missingObjects;
         walk.valueScope = valueScope;
+        property_values values = {};
+        if (mSelection) {
+            values.selection = mSelection->read(context, id.value());
+            if (values.selection == nullptr) {
+                return;
+            }
+            walk.values = &values;
+        }
         core::json::document shown = value.value();
         const ecs::component_info &info = context.components().info(id.value());
         if (info.reflection != nullptr) {
@@ -2440,7 +2508,8 @@ namespace conjure::editor::ui {
         }
 #endif
         const std::string key = std::string(typeName);
-        const bool playing = !context.play().is_editing();
+        const bool multi = mSelection && typeName != SCRIPT_SECTION;
+        const bool playing = !multi && !context.play().is_editing();
         // Only an open section reads its component (a collapsed one is read for its change marker alone).
         const bool predictedOpen = grid.section_open(key, true);
         std::vector<std::string> missingObjects = {};
@@ -2472,6 +2541,12 @@ namespace conjure::editor::ui {
             const bool enabled = scene.world().is_component_enabled(entity, id.value());
             hint = switch_hint(title, enabled);
             props.checked = enabled;
+            props.partlyChecked = multi && mSelection->partly_enabled(id.value());
+            if (multi) {
+                props.checkScope = mSelectionScope;
+                hint = props.partlyChecked || !enabled ? "Enable on all selected objects" :
+                  "Disable on all selected objects";
+            }
             props.checkLabel = "Enabled";
             props.checkHint = hint;
             if (playing && context.play().snapshot_component_enabled(guid, typeName) != enabled) {
@@ -2481,13 +2556,22 @@ namespace conjure::editor::ui {
         props.marks.pinnable = pinnable;
         props.marks.pin = componentState;
         props.pinLabel = pin_text(COMPONENT_PIN_TEXTS, componentState);
+        if (multi && !context.play().is_editing() && pinnable_component(scene, id.value())) {
+            props.marks.pinnable = true;
+            props.marks.pinDisabled = true;
+            props.pinLabel = SINGLE_OBJECT_HINT;
+        }
         props.changeLabel = CHANGED_TEXT;
         props.defaultOpen = true;
         kit::property_section section(grid, key, props);
         if (section.check_pressed() && props.checked.has_value()) {
+            if (multi) {
+                mSelection->set_enabled(context, props.partlyChecked || !*props.checked, id.value());
+                return;
+            }
             toggle_switch(context, guid, typeName, *props.checked);
         }
-        if (section.pin_pressed()) {
+        if (!multi && section.pin_pressed()) {
             toggle_pin(context, guid, componentState, typeName, {});
         }
         const bool removed = draw_component_menu(
@@ -2564,16 +2648,25 @@ namespace conjure::editor::ui {
             marks.pinPressed = [&](const property_field &field) {
                 toggle_field_pin(context, guid, componentState, typeName, field);
             };
+        } else if (props.marks.pinDisabled) {
+            marks.marks = [typeName](const property_field &field) {
+                property_field_marks out = {};
+                out.marks.pinnable = pinnable_field(typeName, field.pointer);
+                out.marks.pinDisabled = true;
+                out.pinLabel = SINGLE_OBJECT_HINT;
+                return out;
+            };
         }
         const entity_name_fn entityName = entity_names(scene);
         const asset_name_fn assetName = asset_names(context);
         const asset_kind_fn assetKind = asset_kinds(context, *mClipKinds);
         // The values' ids are the entity's own: an edit left open as another entity is selected (a click in the
         // Hierarchy ends it) never writes into the next entity's component (code sweep F525's kind).
-        const std::string valueScope = guid.to_string();
+        const std::string valueScope = multi ? std::format("{}/{}", guid.to_string(), mSelectionScope) :
+          guid.to_string();
         property_walk walk = {};
         walk.basePath = typeName;
-        walk.marks = playing ? &marks : nullptr;
+        walk.marks = playing || props.marks.pinDisabled ? &marks : nullptr;
         walk.entityName = &entityName;
         walk.objects = &mObjects;
         walk.missingObjects = missingObjects;
@@ -2588,6 +2681,13 @@ namespace conjure::editor::ui {
         // What a new component starts with, for Reset to default; nothing is reset while its module is not loaded.
         const core::result<core::json::document> defaults = access::default_component(scene, id.value());
         property_values values = {};
+        if (multi) {
+            values.selection = mSelection->read(context, id.value());
+            if (values.selection == nullptr) {
+                section.note("Cannot read this component on every selected object.");
+                return;
+            }
+        }
         values.defaults = defaults.has_value() ? &defaults.value() : nullptr;
         values.fits = [&](const property_field &field, const core::json::value &pasted) {
             if (info.reflection == nullptr) {
@@ -2623,7 +2723,9 @@ namespace conjure::editor::ui {
         } else {
             section.note("No editable data.");
         }
-        if (changed) {
+        if (multi) {
+            mSelection->apply(context, id.value());
+        } else if (changed) {
             (void) support::run_command(
               context,
               "component.set",
@@ -2993,7 +3095,12 @@ namespace conjure::editor::ui {
       std::optional<usize> scriptEntry,
       bool missingScript
     ) {
-        // A right click released over the header opens the menu there, at the section's id level, where it is drawn.
+        // The header's open state stays with the component. A pending Remove belongs to these targets only.
+        const bool multi = mSelection && typeName != SCRIPT_SECTION;
+        std::optional<kit::id_scope> targets = {};
+        if (multi) {
+            targets.emplace(mSelectionScope);
+        }
         if (section.menu_requested()) {
             mMenuAnchor = kit::rect{section.menu_at(), section.menu_at()};
             kit::open_popup(COMPONENT_MENU_KEY);
@@ -3016,7 +3123,7 @@ namespace conjure::editor::ui {
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
         const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
-        if (kit::menu_item(COPY_JSON_ITEM, {.label = COPY_JSON_ITEM})) {
+        if (kit::menu_item(COPY_JSON_ITEM, {.label = COPY_JSON_ITEM, .enabled = !multi})) {
             if (value != nullptr && scriptEntry.has_value()) {
                 // One script's section copies that script alone, as the component holding it only: still a value
                 // component.set takes, like the section's Remove, which removes that script alone.
@@ -3036,12 +3143,19 @@ namespace conjure::editor::ui {
                 }
             }
         }
+        if (multi) {
+            (void) kit::tooltip(SINGLE_OBJECT_HINT);
+        }
         kit::menu_separator();
         const bool removable = id.has_value() && id.value() != scene.ids().localTransform &&
           (!missingScript || context.play().is_editing());
         const kit::menu_item_props remove = {.label = REMOVE_ITEM, .emphasis = kit::tone::ERR, .enabled = removable};
         if (kit::menu_item(REMOVE_ITEM, remove)) {
-            remove_inspected_entry(context, guid, typeName, value, scriptEntry);
+            if (multi) {
+                mSelection->remove(context, id.value());
+            } else {
+                remove_inspected_entry(context, guid, typeName, value, scriptEntry);
+            }
             return true;
         }
         return false;
@@ -3081,6 +3195,12 @@ namespace conjure::editor::ui {
           .iconSize = kit::metric::ICON_SMALL,
           .fill = true,
         };
+        if (mSelection) {
+            const kit::disabled_scope disabled;
+            (void) kit::button(ADD_COMPONENT_KEY, props, button);
+            (void) kit::tooltip(SINGLE_OBJECT_HINT);
+            return;
+        }
         if (kit::button(ADD_COMPONENT_KEY, props, button)) {
             mAddComponentFilter.clear();
             mOpenComponentGroups.clear();

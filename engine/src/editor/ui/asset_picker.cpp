@@ -263,7 +263,8 @@ namespace conjure::editor::ui {
         kit::asset_slot_actions actions = {
           .preview = pictures,
           .revealName = pictures && !props.missing && !props.display.empty() && !held.is_null(),
-          .assigned = props.missing || (id ? !id->is_null() : !value.empty()),
+          .assigned = props.missing || (id ? !id->is_null() : !value.empty()) ||
+            (props.marks & kit::field_mark_flags::MIXED) != kit::field_mark_flags::NONE,
         };
         if (pictures && !held.is_null()) {
             actions.picture = [this, &held] { return picture(held); };

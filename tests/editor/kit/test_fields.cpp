@@ -10,6 +10,7 @@
 
 #include "editor/kit/colour_forms.h"
 #include "editor/kit/edit_session.h"
+#include "editor/kit/number_math.h"
 #include "editor/kit/typography.h"
 
 #include "conjure/core/image.h"
@@ -74,6 +75,38 @@ namespace {
         }
 
         [[nodiscard]] bool operator==(const edit_log &) const = default;
+    };
+
+    /// <summary>
+    /// An edit_log that counts the refused texts too.
+    /// </summary>
+    struct typed_log : edit_log {
+        u32 refused = 0;
+
+        void add(const edit_result &result) noexcept {
+            edit_log::add(result);
+            refused += result.refused ? 1 : 0;
+        }
+    };
+
+    /// <summary>
+    /// Where the field of a sum's test lies.
+    /// </summary>
+    const rect SUM_BOUNDS = rect::at(math::vec2(20.0f, 100.0f), math::vec2(100.0f, 22.0f));
+
+    /// <summary>
+    /// A row that edits several objects, which notes each text it is asked about ("1: 5" for a 5 in the second
+    /// component) and takes them or not.
+    /// </summary>
+    class noted_texts final : public typed_text_reader {
+        public:
+            std::vector<std::string> asked = {};
+            bool takes = true;
+
+            [[nodiscard]] bool read(const typed_text &typed) override {
+                asked.push_back(std::format("{}: {}{}", typed.part, typed.text, typed.picker ? " in a picker" : ""));
+                return takes;
+            }
     };
 
     /// <summary>
@@ -3280,11 +3313,11 @@ TEST_SUITE("editor/kit/fields") {
         frame.set_mouse(math::vec2(600.0f, 500.0f), false);
         draw();
         CHECK(frame.kit().record().text_of(recorded(frame, "##adjacent")) == "2");
-        // A text edit starts empty and an empty text is no number: nothing changes.
+        // A text edit starts from the dash, all selected. It stands for each one's own value: nothing changes.
         enter_on(recorded(frame, "##adjacent").id);
         draw();
         draw();
-        CHECK(frame.kit().edits().buffer().empty());
+        CHECK(frame.kit().edits().buffer() == "—");
         tap(ImGuiKey_Enter, draw);
         CHECK(value == 2.0);
         CHECK(log.cancelled == 1);
@@ -3307,6 +3340,400 @@ TEST_SUITE("editor/kit/fields") {
         release(frame, bounds.centre() + math::vec2(30.0f, 0.0f), draw);
         CHECK(log.committed == 2);
         frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("number_field - a sum is worked out, * and / before + and -, brackets first, spaces anywhere") {
+        kit_test::kit_test_frame frame;
+        f64 value = 0.0;
+        typed_log log = {};
+        u32 id = 0;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                id = field_id("value");
+                log.add(number_field("value", value, {}, SUM_BOUNDS));
+            });
+        };
+        draw();
+        constexpr std::array<std::pair<const char *, f64>, 21> SUMS = {{
+            {"350+200", 550.0}, {"-5+10", 5.0}, {"2 + 3 * 4", 14.0}, {"(2 + 3) * 4", 20.0}, {"20 - 5 - 3", 12.0},
+            {"20 / 2 / 5", 2.0}, {"5 - -3", 8.0}, {"5--3", 8.0}, {"2 * -3", -6.0}, {"- 5 + 1", -4.0},
+            {"-(2 + 3)", -5.0}, {"+(2)", 2.0}, {"1e+5 + 1", 100001.0}, {"2e3-1", 1999.0}, {".5 + 5.", 5.5},
+            {"  ( 1+1 )  ", 2.0}, {"((2))*(3)", 6.0}, {"7 / 2", 3.5}, {"1 - (2 - (3 - 4))", -2.0},
+            {"10/ 4", 2.5}, {"2*3+4*5", 26.0},
+        }};
+        for (const auto &[text, result] : SUMS) {
+            CAPTURE(text);
+            value = 350.0;
+            log = {};
+            enter_text(id, text, draw);
+            CHECK(value == result);
+            CHECK(log.committed == 1);
+            CHECK(log.refused == 0);
+        }
+        // Zero has no minus sign, whatever it was multiplied by.
+        enter_text(id, "0 * -2", draw);
+        CHECK(value == 0.0);
+        CHECK_FALSE(std::signbit(value));
+    }
+
+    TEST_CASE("number_field - a text alone never acts on the value, and one that cannot be read keeps it") {
+        kit_test::kit_test_frame frame;
+        f64 value = 350.0;
+        typed_log log = {};
+        u32 id = 0;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                id = field_id("value");
+                log.add(number_field("value", value, {}, SUM_BOUNDS));
+            });
+        };
+        draw();
+        enter_text(id, "+200", draw);
+        CHECK(value == 200.0);
+        enter_text(id, "-5", draw);
+        CHECK(value == -5.0);
+        CHECK(log.refused == 0);
+        value = 350.0;
+        constexpr std::array REFUSED = {
+            "*2", "/2", "+=200", "5-4sdf", "5 5", "2 +", "(2", "2)", "()", "2(3)", "(2)(3)", "5 + ++3", "5 - - - 3",
+            "+ 5", "1,5 + 1", "0x10 + 1", "1 / 0", "1 / (2 - 2)", "0 / -0", "inf + 1", "nan * 0", "-inf - 1",
+            "1e308 * 10", "1e999 + 1", "2 ^ 3", "50% + 1", "5 —", "— 5",
+        };
+        for (const char *text : REFUSED) {
+            CAPTURE(text);
+            log = {};
+            enter_text(id, text, draw);
+            CHECK(value == 350.0);
+            CHECK(log.refused == 1);
+            CHECK(log.cancelled == 1);
+            CHECK(log.committed == 0);
+        }
+    }
+
+    TEST_CASE("number_field - the dash stands for the field's own value, and alone leaves it as it is") {
+        kit_test::kit_test_frame frame;
+        f64 value = 0.0;
+        typed_log log = {};
+        u32 id = 0;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                id = field_id("value");
+                log.add(number_field("value", value, {}, SUM_BOUNDS));
+            });
+        };
+        draw();
+        constexpr std::array<std::pair<const char *, f64>, 9> SUMS = {{
+            {"— +200", 208.0}, {"— -5", 3.0}, {"— * 2", 16.0}, {"(— + 1) * 2", 18.0}, {"100 - —", 92.0},
+            {"—*—", 64.0}, {"-—", -8.0}, {"—/— + 1", 2.0}, {"(—)", 8.0},
+        }};
+        for (const auto &[text, result] : SUMS) {
+            CAPTURE(text);
+            value = 8.0;
+            enter_text(id, text, draw);
+            CHECK(value == result);
+        }
+        CHECK(log.refused == 0);
+        CHECK(log.cancelled == 0);
+        value = 8.0;
+        log = {};
+        for (const char *text : {"—", "  — "}) {
+            CAPTURE(text);
+            enter_text(id, text, draw);
+            CHECK(value == 8.0);
+        }
+        CHECK(log.cancelled == 2);
+        CHECK(log.committed == 0);
+        CHECK(log.refused == 0);
+        // A value that is not finite has no sum, and is replaced by a plain number.
+        value = std::numeric_limits<f64>::infinity();
+        enter_text(id, "— - 5", draw);
+        CHECK(std::isinf(value));
+        CHECK(log.refused == 1);
+        enter_text(id, "5", draw);
+        CHECK(value == 5.0);
+    }
+
+    TEST_CASE("number_field - the field's own unit may follow a number, and no other") {
+        kit_test::kit_test_frame frame;
+        f64 value = 10.0;
+        i32 pixels = 3;
+        typed_log log = {};
+        u32 angleId = 0;
+        u32 pixelId = 0;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                angleId = field_id("angle");
+                pixelId = field_id("pixels");
+                log.add(number_field("angle", value, {.unit = ANGLE_UNIT}, SUM_BOUNDS));
+                const rect below = rect::at(math::vec2(20.0f, 140.0f), math::vec2(100.0f, 22.0f));
+                log.add(number_field("pixels", pixels, {.unit = "px"}, below));
+            });
+        };
+        draw();
+        enter_text(angleId, "45° + 90", draw);
+        CHECK(value == 135.0);
+        enter_text(angleId, "45 °", draw);
+        CHECK(value == 45.0);
+        enter_text(angleId, "—° / 2 °", draw);
+        CHECK(value == 22.5);
+        enter_text(pixelId, "3.5px * 2", draw);
+        CHECK(pixels == 7);
+        CHECK(log.refused == 0);
+        for (const char *refused : {"30° 5", "°", "30°°", "5px", "45px + 90", "inf°"}) {
+            CAPTURE(refused);
+            log = {};
+            enter_text(angleId, refused, draw);
+            CHECK(value == 22.5);
+            CHECK(log.refused == 1);
+        }
+        // Without a sum, a fraction with a unit is as little an integer as one without.
+        enter_text(pixelId, "3.5 px", draw);
+        CHECK(pixels == 7);
+        CHECK(log.refused == 2);
+    }
+
+    TEST_CASE("number_field - the limits hold what a sum comes to, and a single refuses one past its range") {
+        kit_test::kit_test_frame frame;
+        f32 value = 4.0f;
+        number_field_props props = {.minimum = 0.0, .maximum = 10.0};
+        typed_log log = {};
+        u32 id = 0;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                id = field_id("value");
+                log.add(number_field("value", value, props, SUM_BOUNDS));
+            });
+        };
+        draw();
+        enter_text(id, "— * 5", draw);
+        CHECK(value == 10.0f);
+        enter_text(id, "— - 20", draw);
+        CHECK(value == 0.0f);
+        // Only the result: a step past the limit counts in full.
+        enter_text(id, "100 / 20", draw);
+        CHECK(value == 5.0f);
+        props = {};
+        enter_text(id, "3e38 * 2", draw);
+        CHECK(value == 5.0f);
+        CHECK(log.refused == 1);
+        enter_text(id, "3e38 * 2 / 2", draw);
+        CHECK(value == 3e38f);
+        CHECK(log.refused == 1);
+    }
+
+    TEST_CASE("number_field - an integer field rounds a sum, halves away from zero, and refuses what it cannot hold") {
+        kit_test::kit_test_frame frame;
+        i32 count = 7;
+        u64 serial = 4;
+        i64 large = 0;
+        typed_log log = {};
+        std::array<u32, 3> ids = {};
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                const auto row = [](f32 top) {
+                    return rect::at(math::vec2(20.0f, top), math::vec2(200.0f, 22.0f));
+                };
+                ids = {field_id("count"), field_id("serial"), field_id("large")};
+                log.add(number_field("count", count, {}, row(100.0f)));
+                log.add(number_field("serial", serial, {}, row(130.0f)));
+                log.add(number_field("large", large, {}, row(160.0f)));
+            });
+        };
+        draw();
+        constexpr std::array<std::pair<const char *, i32>, 7> SUMS = {{
+            {"— / 2", 4}, {"5 / 2", 3}, {"-5 / 2", -3}, {"(2.4)", 2}, {"0.5 * 3 + 0.5", 2}, {"-7 / 4", -2},
+            {"350+200", 550},
+        }};
+        for (const auto &[text, result] : SUMS) {
+            CAPTURE(text);
+            count = 7;
+            enter_text(ids[0], text, draw);
+            CHECK(count == result);
+        }
+        enter_text(ids[1], "0 - 0.4", draw);
+        CHECK(serial == 0u);
+        CHECK(log.refused == 0);
+        // A plain fraction stays refused, and so does a sum outside the type.
+        count = 7;
+        for (const char *refused : {"3.5", "2147483647 + 1", "-2147483648 - 1", "7 / 0"}) {
+            CAPTURE(refused);
+            enter_text(ids[0], refused, draw);
+            CHECK(count == 7);
+        }
+        serial = 4;
+        enter_text(ids[1], "— - 5", draw);
+        CHECK(serial == 4u);
+        CHECK(log.refused == 5);
+        // From 2^53 on a double stands for several integers: no sum goes there or starts there. A plain one does.
+        enter_text(ids[2], "9007199254740990 + 1", draw);
+        CHECK(large == 9007199254740991);
+        log = {};
+        enter_text(ids[2], "— + 1", draw);
+        CHECK(large == 9007199254740991);
+        enter_text(ids[2], "9007199254740993", draw);
+        CHECK(large == 9007199254740993);
+        for (const char *refused : {"— - 1", "0 * —", "9007199254740995 - 9007199254740994"}) {
+            CAPTURE(refused);
+            enter_text(ids[2], refused, draw);
+            CHECK(large == 9007199254740993);
+        }
+        CHECK(log.refused == 4);
+        CHECK(log.committed == 1);
+    }
+
+    TEST_CASE("number_field - the dash of a single is the decimal it shows, not the double behind it") {
+        kit_test::kit_test_frame frame;
+        f32 value = 0.0f;
+        u32 id = 0;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                id = field_id("value");
+                (void) number_field("value", value, {}, SUM_BOUNDS);
+            });
+        };
+        draw();
+        constexpr std::array<std::tuple<f32, const char *, f32>, 4> SUMS = {{
+            {1.1f, "— - 1", 0.1f}, {0.1f, "— - 0.1", 0.0f}, {-2.7f, "— + 2.7", 0.0f}, {0.3f, "— * 10 - 3", 0.0f},
+        }};
+        for (const auto &[start, text, result] : SUMS) {
+            CAPTURE(start);
+            CAPTURE(text);
+            value = start;
+            enter_text(id, text, draw);
+            CHECK(value == result);
+            CHECK(detail::typed_number(text, start, {}) == std::optional<f32>(result));
+        }
+    }
+
+    TEST_CASE("work_out - brackets within brackets end at a depth, whatever is pasted") {
+        const auto within = [](usize depth) {
+            return std::string(depth, '(') + "2" + std::string(depth, ')');
+        };
+        const f64 noLimit = std::numeric_limits<f64>::infinity();
+        CHECK(detail::work_out(within(64), 0.0, {}, noLimit) == std::optional<f64>(2.0));
+        CHECK_FALSE(detail::work_out(within(65), 0.0, {}, noLimit).has_value());
+        CHECK_FALSE(detail::work_out(std::string(200000, '('), 0.0, {}, noLimit).has_value());
+        // A plain number is no sum: the field reads it, or refuses it, itself.
+        CHECK_FALSE(detail::work_out("200", 0.0, {}, noLimit).has_value());
+        CHECK_FALSE(detail::work_out("-5", 0.0, {}, noLimit).has_value());
+    }
+
+    TEST_CASE("number_field - the frames of a sum being typed allocate nothing") {
+        kit_test::kit_test_frame frame;
+        f64 value = 8.0;
+        u32 id = 0;
+        const std::function<void()> body = [&] {
+            if (id == 0) {
+                id = field_id("value");
+            }
+            (void) number_field("value", value, {.marks = field_mark_flags::MIXED}, SUM_BOUNDS);
+        };
+        const std::function<void()> draw = [&] {
+            (void) frame.frame(body);
+        };
+        draw();
+        enter_on(id);
+        draw();
+        draw();
+        kit_test::type_text("(— + 1) * 2");
+        for (i32 warm = 0; warm < 4; ++warm) {
+            draw();
+        }
+        REQUIRE(frame.kit().edits().buffer() == "(— + 1) * 2");
+        CONJURE_CHECK_NO_ALLOCATIONS(draw());
+        CHECK(value == 8.0);
+        tap(ImGuiKey_Enter, draw);
+        CHECK(value == 18.0);
+    }
+
+    TEST_CASE("typed_text_reader - it is asked about each number a field reads, by its component, and can refuse it") {
+        kit_test::kit_test_frame frame;
+        noted_texts reader = {};
+        std::array<f32, 3> values = {1.0f, 2.0f, 3.0f};
+        typed_log log = {};
+        u32 id = 0;
+        const rect bounds = rect::at(math::vec2(20.0f, 100.0f), math::vec2(240.0f, 22.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                frame.kit().edits().read_typed(&reader);
+                log.add(vector_field("position", values, {}, bounds));
+                frame.kit().edits().read_typed(nullptr);
+            });
+        };
+        draw();
+        id = recorded(frame, "##y").id;
+        enter_text(id, "— + 2", draw);
+        CHECK(values == std::array<f32, 3>{1.0f, 4.0f, 3.0f});
+        REQUIRE(reader.asked.size() == 1);
+        CHECK(reader.asked[0] == "1: — + 2");
+        // Refused: the field keeps its value, as after a text it cannot read itself.
+        reader.takes = false;
+        log = {};
+        enter_text(id, "7", draw);
+        CHECK(values[1] == 4.0f);
+        CHECK(reader.asked.size() == 2);
+        CHECK(log.refused == 1);
+        CHECK(log.cancelled == 1);
+        CHECK(log.committed == 0);
+        // Nobody is asked about a text that is no number, or about the dash alone.
+        enter_text(id, "5-4sdf", draw);
+        enter_text(id, "—", draw);
+        CHECK(reader.asked.size() == 2);
+        // Nor about one that ends a keyboard tweak: its dash is the value the tweak reached, for every object.
+        ImGui::ActivateItemByID(id);
+        draw();
+        tap(ImGuiKey_RightArrow, draw);
+        const f32 tweaked = values[1];
+        REQUIRE(tweaked != 4.0f);
+        enter_on(id);
+        draw();
+        draw();
+        kit_test::type_text("— + 1");
+        draw();
+        tap(ImGuiKey_Enter, draw);
+        CHECK(values[1] == doctest::Approx(tweaked + 1.0f));
+        CHECK(reader.asked.size() == 2);
+    }
+
+    TEST_CASE("colour_forms - type_channel types into a channel as its form shows it, within its limits") {
+        const auto typed = [](std::string_view form, std::array<f32, 3> colour, usize index, std::string_view text,
+                              bool hdr) {
+            REQUIRE(detail::type_channel(form, colour, index, text, hdr));
+            return colour;
+        };
+        using rgb = std::array<f32, 3>;
+        const rgb colour = {0.25f, 0.5f, 0.75f};
+        CHECK(typed("rgba", colour, 1, "— / 2", false) == rgb{0.25f, 0.25f, 0.75f});
+        CHECK(typed("", colour, 1, "— * 3", false) == rgb{0.25f, 1.0f, 0.75f});
+        CHECK(typed("rgba", colour, 1, "— * 3", true) == rgb{0.25f, 1.5f, 0.75f});
+        // 0.25 is byte 64, and the channels left alone keep what they hold.
+        CHECK(typed("rgba255", colour, 0, "— + 10", false) == rgb{74.0f / 255.0f, 0.5f, 0.75f});
+        CHECK(typed("rgba255", colour, 0, "—", false) == colour);
+        const rgb green = typed("hsva", {1.0f, 0.0f, 0.0f}, 0, "— + 120°", false);
+        CHECK(green[0] == doctest::Approx(0.0f));
+        CHECK(green[1] == doctest::Approx(1.0f));
+        CHECK(green[2] == doctest::Approx(0.0f));
+        // A grey has no hue of its own. The one its row shows is taken where the caller knows it.
+        rgb grey = {0.5f, 0.5f, 0.5f};
+        hsv_colour shown = {.h = 120.0f / 360.0f, .s = 0.0f, .v = 0.5f};
+        REQUIRE(detail::type_channel("hsva", grey, 1, "100", false, &shown));
+        CHECK(grey[0] == doctest::Approx(0.0f));
+        CHECK(grey[1] == doctest::Approx(0.5f));
+        CHECK(shown == hsv_colour{.h = 120.0f / 360.0f, .s = 1.0f, .v = 0.5f});
+        // The caller hears what a colour can't hold: the hue of a grey here.
+        rgb unchanged = {0.5f, 0.5f, 0.5f};
+        shown = {.h = 0.0f, .s = 0.0f, .v = 0.5f};
+        REQUIRE(detail::type_channel("hsva", unchanged, 0, "180", false, &shown));
+        CHECK(unchanged == rgb{0.5f, 0.5f, 0.5f});
+        CHECK(shown.h == 0.5f);
+        CHECK(typed("integer", {0.0f, 0.0f, 1.0f}, 0, "— + 256", false) == rgb{0.0f, 1.0f / 255.0f, 1.0f});
+        rgb kept = colour;
+        CHECK_FALSE(detail::type_channel("integer", kept, 0, "16777215 + 1", false));
+        CHECK_FALSE(detail::type_channel("rgba", kept, 0, "— / 0", false));
+        CHECK_FALSE(detail::type_channel("rgba", kept, 0, "inf", true));
+        CHECK_FALSE(detail::type_channel("hsva", kept, 0, "5-4sdf", false));
+        CHECK_FALSE(detail::type_channel("rgba", kept, 3, "1", false));
+        CHECK(kept == colour);
     }
 
     TEST_CASE("number_field - a unit after the value where both fit, never cutting the value, never in the edit") {

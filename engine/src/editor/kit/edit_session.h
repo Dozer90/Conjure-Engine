@@ -71,6 +71,32 @@ namespace conjure::editor::kit {
         ARROWS
     };
 
+    /// <summary>
+    /// A text committed in a number field, and where: the component of a vector or the channel of a colour ('part'),
+    /// and whether the field is a colour picker's, whose channels are red, green, blue and alpha whatever form its row
+    /// shows.
+    /// </summary>
+    struct typed_text {
+        std::string_view text = {};
+        u8 part = 0;
+        bool picker = false;
+    };
+
+    /// <summary>
+    /// A row that edits several objects at once. The field works a text out over the one value it was given; the row
+    /// does the same for each object's own value.
+    /// </summary>
+    class typed_text_reader {
+        public:
+            virtual ~typed_text_reader() = default;
+
+            /// <summary>
+            /// Called before the field writes the number it read. False when one of the objects cannot take the text:
+            /// the field then keeps its value and reports the edit cancelled and refused.
+            /// </summary>
+            [[nodiscard]] virtual bool read(const typed_text &typed) = 0;
+    };
+
     class edit_session {
         private:
             // At least EDIT_BUFFER_SIZE; an unbounded edit grows it, and the memory is kept for the next edits.
@@ -100,6 +126,9 @@ namespace conjure::editor::kit {
             bool mCut = false;                  // the owner's text did not fit the buffer: its edit is read-only
             bool mPendingCut = false;
             bool mUnbounded = false;            // the owner's edit grows the buffer as its text does
+            typed_text_reader *mReader = nullptr;   // the row being drawn, where it edits several objects
+            u8 mTypedPart = 0;                  // the component being drawn, of a vector or a colour
+            bool mTypedInPicker = false;        // a colour picker's fields are being drawn
 
         public:
             edit_session();
@@ -259,6 +288,36 @@ namespace conjure::editor::kit {
             /// Whether the pointer still holds a value, including a number before the first change.
             /// </summary>
             [[nodiscard]] bool holds_value() const noexcept;
+
+            /// <summary>
+            /// Asks 'reader' about each text committed in a number field from here on; nullptr for nobody. Set while a
+            /// row's fields are drawn, so it is never kept past them.
+            /// </summary>
+            void read_typed(typed_text_reader *reader) noexcept {
+                mReader = reader;
+            }
+
+            /// <summary>
+            /// Notes which component the next number field is (typed_text::part).
+            /// </summary>
+            void type_part(u8 part) noexcept {
+                mTypedPart = part;
+            }
+
+            /// <summary>
+            /// Notes that the next number fields are a colour picker's (typed_text::picker).
+            /// </summary>
+            void type_in_picker(bool picker) noexcept {
+                mTypedInPicker = picker;
+            }
+
+            /// <summary>
+            /// True when the text of the number field being drawn may be written: nobody reads it, or its reader takes
+            /// it.
+            /// </summary>
+            [[nodiscard]] bool takes_typed(std::string_view text) const {
+                return mReader == nullptr || mReader->read({text, mTypedPart, mTypedInPicker});
+            }
 
             /// <summary>
             /// Starts the drag of the float field 'id' from 'start' (a drag of another field is forgotten).

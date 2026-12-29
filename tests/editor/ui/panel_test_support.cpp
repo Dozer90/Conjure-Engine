@@ -12,6 +12,20 @@
 
 namespace editor_ui_test {
 
+    void activate_text_field(ImGuiID id) {
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+    }
+
+    void use_panel_clipboard(std::string_view initial) {
+        static std::string sClipboard = {};
+        sClipboard = initial;
+        ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext *) { return sClipboard.c_str(); };
+        ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext *, const char *text) {
+            sClipboard = text != nullptr ? text : "";
+        };
+    }
+
     conjure::math::vec2 display_size() noexcept {
         return conjure::math::vec2(PANEL_SIZE.x + 200.0f, PANEL_SIZE.y + 200.0f);
     }

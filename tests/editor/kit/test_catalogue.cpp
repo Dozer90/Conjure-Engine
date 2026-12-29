@@ -1655,8 +1655,9 @@ TEST_SUITE("editor/kit/catalogue") {
         CHECK(member_count<button_props>() == 15);
         CHECK(member_count<progress_props>() == 3);
         CHECK(member_count<banner_props>() == 2);
-        // editor UX round 2, item 14f: vector_field_props gains the per-component persisted bits.
-        CHECK(member_count<vector_field_props>() == 6);
+        // editor UX round 2, item 14f: vector_field_props gains the per-component persisted bits. Editing several
+        // objects: and the components an edit changed.
+        CHECK(member_count<vector_field_props>() == 7);
         CHECK(member_count<colour_picker_props>() == 3);
         // editor UX round 2, item 15: tree_row gains pinned and markers. #489: and the dot after the name.
         // #458: and what a drag of the row carries.

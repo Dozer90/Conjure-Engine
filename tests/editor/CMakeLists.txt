@@ -167,6 +167,7 @@ if(TARGET conjure::editor_ui)
         ui/test_project_flow.cpp
         ui/test_project_icon.cpp
         ui/test_prompt.cpp
+        ui/test_inspector_selection.cpp
         ui/test_property_drawer.cpp
         ui/test_scene_overlays.cpp
         ui/test_scene_picture.cpp

@@ -1194,6 +1194,7 @@ namespace conjure::editor::kit {
         bool pinnable = false;
         pin_state pin = pin_state::OFF;
         bool differs = false;                   // the value is not its default: the label takes the text colour
+        bool pinDisabled = false;               // leave the pin visible with its explanation
 
         [[nodiscard]] bool operator==(const row_marks &) const = default;
     };
@@ -1554,6 +1555,8 @@ namespace conjure::editor::kit {
         std::string_view hint = {};             // the header's tooltip, including over the tag
         bool keepTitle = false;                 // cut the tag first so the title can use at least half of their space
         bool problem = false;                   // tint the header and put an error sign beside the title
+        bool partlyChecked = false;             // show a tick for a partially enabled group
+        std::optional<u64> checkScope = {};     // end a press when its targets change, keeping the section open state
     };
 
     /// <summary>

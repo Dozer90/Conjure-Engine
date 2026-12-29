@@ -78,6 +78,9 @@ namespace conjure::editor {
 }
 
 namespace conjure::editor::ui {
+
+    struct inspector_values;
+    struct property_edit;
     struct row_clicks;
 
     /// <summary>
@@ -203,6 +206,7 @@ namespace conjure::editor::ui {
                                                             // empty: its type's first one
         const core::reflect::enum_info *choices = nullptr;  // script enums store a signed number, including flags
         std::optional<property_number_range> range = std::nullopt;
+        property_edit *edit = nullptr;                      // optional gesture details for a group of targets
     };
 
     /// <summary>
@@ -308,6 +312,7 @@ namespace conjure::editor::ui {
         std::string_view colourDefault = "rgba";
         // Before fits, constrain the clipboard copy as for a typed edit. False refuses it. Reset bypasses this.
         std::function<bool(const property_field &, core::json::document &)> preparePaste = {};
+        inspector_values *selection = nullptr;  // only while editing several built-in components
     };
 
     /// <summary>
@@ -422,6 +427,7 @@ namespace conjure::editor::ui {
                 struct menu_answer {
                     bool pinChosen = false;
                     std::optional<core::json::document> value = std::nullopt;
+                    bool rgbOnly = false;
                 };
 
                 /// <summary>

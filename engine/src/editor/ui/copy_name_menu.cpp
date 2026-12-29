@@ -2,6 +2,7 @@
 
 #include "editor/kit/colour_forms.h"
 #include "editor/ui/ui_common.h"
+#include "editor/ui/panels/inspector_selection.h"
 
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/kit.h"
@@ -40,14 +41,17 @@ namespace conjure::editor::ui {
         /// The clipboard's text as a value the field takes. Colours also accept all five clipboard forms. A field
         /// that takes none does not read the clipboard.
         /// </summary>
-        [[nodiscard]] std::optional<core::json::document> clipboard_value(const field_menu &menu) {
+        [[nodiscard]] std::optional<core::json::document> clipboard_value(
+          const field_menu &menu,
+          usize *colourChannels = nullptr
+        ) {
             if (!menu.fits) {
                 return std::nullopt;
             }
             if (colour_menu(menu)) {
                 std::array<f32, 4> channels = {};
                 const auto shown = visible_colour(menu, channels);
-                if (!kit::detail::read_colour(kit::clipboard_text(), shown, menu.hdr)) {
+                if (!kit::detail::read_colour(kit::clipboard_text(), shown, menu.hdr, colourChannels)) {
                     return std::nullopt;
                 }
                 auto next = core::json::document::array();
@@ -81,8 +85,9 @@ namespace conjure::editor::ui {
             const bool pinned = covered || marks.marks.pin == kit::pin_state::PINNED;
             const std::string_view pins = marks.pinItem.empty() ? PIN_VALUE_ITEM : marks.pinItem;
             const std::string_view item = pinned ? UNPIN_VALUE_ITEM : pins;
-            const bool chosen = kit::menu_item(item, {.label = item, .shortcut = "Alt+click", .enabled = !covered});
-            if (covered) {
+            const bool available = !covered && !marks.marks.pinDisabled;
+            const bool chosen = kit::menu_item(item, {.label = item, .shortcut = "Alt+click", .enabled = available});
+            if (!available) {
                 (void) kit::tooltip(marks.pinLabel);
             }
             return chosen;
@@ -173,11 +178,11 @@ namespace conjure::editor::ui {
 
     field_menu_reply draw_field_menu(const row_clicks &clicks, const field_menu &menu) {
         field_menu_reply reply = {};
-        if (clicks.copy) {
+        if (clicks.copy && !menu.singleOnly) {
             copy_value(menu);
         }
         if (clicks.paste) {
-            reply.pasted = clipboard_value(menu);
+            reply.pasted = clipboard_value(menu, &reply.colourChannels);
         }
         if (clicks.menu) {
             kit::store_bool(PASTE_FITS_KEY, clipboard_value(menu).has_value());
@@ -193,7 +198,11 @@ namespace conjure::editor::ui {
         if (!menu.forms.empty()) {
             reply.form = form_menu("Show As", menu.forms, menu.form, menu.hdr);
         }
-        if (colour_menu(menu)) {
+        if (menu.singleOnly) {
+            const auto label = colour_menu(menu) ? "Copy As" : COPY_VALUE_ITEM;
+            (void) kit::menu_item(label, {.label = label, .enabled = false});
+            (void) kit::tooltip(SINGLE_OBJECT_HINT);
+        } else if (colour_menu(menu)) {
             std::array<f32, 4> channels = {};
             copy_colour_as(visible_colour(menu, channels), menu.hdr);
         } else if (kit::menu_item(COPY_VALUE_ITEM, {.label = COPY_VALUE_ITEM, .shortcut = "Shift+right click"})) {
@@ -201,10 +210,15 @@ namespace conjure::editor::ui {
         }
         const std::string_view paste = colour_menu(menu) ? "Paste" : PASTE_VALUE_ITEM;
         if (kit::menu_item(paste, {.label = paste, .shortcut = "Shift+click", .enabled = fits})) {
-            reply.pasted = clipboard_value(menu);
+            reply.pasted = clipboard_value(menu, &reply.colourChannels);
         }
         kit::menu_separator();
-        copy_name_item(COPY_FIELD_NAME_ITEM, menu.name);
+        if (menu.singleOnly) {
+            (void) kit::menu_item(COPY_FIELD_NAME_ITEM, {.label = COPY_FIELD_NAME_ITEM, .enabled = false});
+            (void) kit::tooltip(SINGLE_OBJECT_HINT);
+        } else {
+            copy_name_item(COPY_FIELD_NAME_ITEM, menu.name);
+        }
         reply.pin = menu.marks.marks.pinnable && pin_item(menu.marks);
         return reply;
     }

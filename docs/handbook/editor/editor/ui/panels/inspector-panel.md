@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/inspector_panel.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The inspector, drawn with the widget kit alone: one <code>component.get</code> document per component of the primary selection per frame, drawn through the property drawers in a <code><a href="../../kit/containers/kit-property-grid.html">kit::property_grid</a></code>; edits go back through <code>component.set</code> with a coalesce key per drag, so a drag is one undo entry, and every other edit is one of its own. It shows the entity block, the Entity section, a section per component and Add component.</p>
+<p>The inspector, drawn with the widget kit alone. A single object uses <code>component.set</code> with a coalesce key per drag. A selection shares the fields of the built-in components on every object. Its property drawers commit one <code>component.set_many</code> per gesture. Script sections always belong to the last object selected.</p>
 
 ## Structs
 
@@ -38,6 +38,12 @@ class asset_part_cache;
 
 ```cpp
 class clip_kinds;
+```
+
+### `ui::inspector_selection` {#symbol-ui-inspector-selection}
+
+```cpp
+class inspector_selection;
 ```
 
 ### `ui::support::tracked_command` {#symbol-ui-support-tracked-command}

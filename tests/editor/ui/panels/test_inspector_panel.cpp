@@ -26,6 +26,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/json.h"
+#include "conjure/core/math.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
@@ -113,6 +114,31 @@ namespace inspector_test {
         conjure::math::vec3 colour = conjure::math::vec3(0.25f, 0.5f, 0.75f);
         spline_settings path = {};
     };
+
+    /// <summary>
+    /// The values an Inspector row remembers more of than the component holds.
+    /// </summary>
+    struct gauge_part {
+        conjure::math::quat facing = conjure::math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        conjure::math::vec3 colour = conjure::math::vec3(0.5f);
+        conjure::math::transform pose = {};
+    };
+
+    /// <summary>
+    /// A component with a number of each kind a text can be typed in.
+    /// </summary>
+    struct gauge {
+        conjure::f32 level = 0.0f;
+        conjure::f32 turn = 0.0f;
+        conjure::i32 steps = 0;
+        conjure::u64 serial = 0;
+        conjure::math::quat facing = conjure::math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        conjure::math::vec4 uvRect = conjure::math::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+        conjure::math::vec4 colour = conjure::math::vec4(1.0f);
+        conjure::math::transform pose = {};
+        gauge_part part = {};
+        std::array<gauge_part, 2> parts = {};
+    };
 }
 
 CONJURE_REFLECT_STRUCT(inspector_test::band, "test.inspector_band", CONJURE_FIELD(low), CONJURE_FIELD(high));
@@ -125,6 +151,22 @@ CONJURE_COMPONENT(inspector_test::mixer, "test.inspector_mixer");
 CONJURE_REFLECT_STRUCT(inspector_test::spline_settings, "test::spline_settings", CONJURE_FIELD(tension));
 CONJURE_REFLECT_STRUCT(inspector_test::lamp, "test.inspector_lamp", CONJURE_FIELD(colour), CONJURE_FIELD(path));
 CONJURE_COMPONENT(inspector_test::lamp, "test.inspector_lamp");
+CONJURE_REFLECT_STRUCT(inspector_test::gauge_part, "test.inspector_gauge_part",
+    CONJURE_FIELD(facing),
+    CONJURE_FIELD(colour),
+    CONJURE_FIELD(pose));
+CONJURE_REFLECT_STRUCT(inspector_test::gauge, "test.inspector_gauge",
+    CONJURE_FIELD(level),
+    CONJURE_FIELD(turn, .unit = conjure::core::reflect::field_unit::RADIANS),
+    CONJURE_FIELD(steps, .min = 0.0, .max = 10.0),
+    CONJURE_FIELD(serial),
+    CONJURE_FIELD(facing),
+    CONJURE_FIELD(uvRect),
+    CONJURE_FIELD(colour),
+    CONJURE_FIELD(pose),
+    CONJURE_FIELD(part),
+    CONJURE_FIELD(parts));
+CONJURE_COMPONENT(inspector_test::gauge, "test.inspector_gauge");
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -138,6 +180,7 @@ namespace {
     constexpr std::string_view ENTITY_SECTION = inspector_panel::ENTITY_SECTION_KEY;
     constexpr std::string_view MIXER = "test.inspector_mixer";
     constexpr std::string_view LAMP = "test.inspector_lamp";
+    constexpr std::string_view GAUGE = "test.inspector_gauge";
     // intern() keeps the field name visible; a constant-initialised id is never interned.
     const std::array<ecs::dynamic_field_desc, 1> HEALTH_FIELDS = {
         ecs::dynamic_field_desc{core::string_id::intern("points"), core::reflect::type_id_of<f32>(), 0},
@@ -808,6 +851,201 @@ namespace {
         REQUIRE(found != nullptr);
         return found;
     }
+
+    /// <summary>
+    /// A text typed into the number 'number' of a row (a vector's component).
+    /// </summary>
+    struct typed_step {
+        usize number = 0;
+        const char *text = "";
+    };
+
+    [[nodiscard]] std::string gauge_path(std::string_view field) {
+        return std::format("{}.{}", GAUGE, field);
+    }
+
+    /// <summary>
+    /// An entity per value (JSON), each with a gauge whose 'field' holds it.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> make_gauges(
+      editor_test::headless_editor &editor,
+      std::string_view field,
+      std::span<const std::string> values
+    ) {
+        std::vector<std::string> made = {};
+        for (const std::string &value : values) {
+            const std::string guid = editor.create_entity("Gauge");
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", GAUGE}}));
+            const core::result<core::json::document> parsed = core::json::document::parse(value);
+            CONJURE_REQUIRE_OK(parsed);
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", guid}, {"path", gauge_path(field)}, {"value", parsed.value()},
+            }));
+            made.push_back(guid);
+        }
+        return made;
+    }
+
+    void register_gauge(editor_test::headless_editor &editor) {
+        ecs::component_registry *components = editor.context().engine_context().components;
+        REQUIRE(components != nullptr);
+        CONJURE_REQUIRE_OK(components->register_component<inspector_test::gauge>());
+    }
+
+    /// <summary>
+    /// Selects these entities together, the last of them the primary.
+    /// </summary>
+    void select_all(editor_test::headless_editor &editor, std::span<const std::string> guids) {
+        core::json::document entities = core::json::document::array();
+        for (const std::string &guid : guids) {
+            entities.push_back(std::string_view(guid));
+        }
+        (void) editor.ok("selection.set", core::json::object({{"entities", entities}}));
+    }
+
+    /// <summary>
+    /// The rule a typed number follows: the same texts typed once for gauges selected together, and once for each of
+    /// their like selected alone, leave the same values.
+    /// </summary>
+    void check_typed_alike(
+      editor_test::headless_editor &editor,
+      std::string_view field,
+      const std::vector<std::string> &values,
+      std::initializer_list<typed_step> steps
+    ) {
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const std::string row = std::format("/{}", field);
+        const std::vector<std::string> together = make_gauges(editor, field, values);
+        const std::vector<std::string> alone = make_gauges(editor, field, values);
+        const auto type = [&] {
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            for (const typed_step &step : steps) {
+                type_into(editor, panel, scope, number_in(GAUGE, row, step.number).id, step.text);
+            }
+        };
+        select_all(editor, together);
+        type();
+        for (usize index = 0; index < alone.size(); ++index) {
+            select(editor, alone[index]);
+            type();
+            CAPTURE(values[index]);
+            const core::json::document expected = value_of(editor, alone[index], gauge_path(field));
+            const core::json::document got = value_of(editor, together[index], gauge_path(field));
+            CAPTURE(core::json::to_string(expected.root()));
+            CAPTURE(core::json::to_string(got.root()));
+            CHECK(same_json_value(got.root(), expected.root()));
+            CHECK_FALSE(same_json_value(got.root(), core::json::document::parse(values[index]).value().root()));
+        }
+    }
+
+    /// <summary>
+    /// A rotation of these angles in degrees, as a component holds it.
+    /// </summary>
+    [[nodiscard]] std::string rotation_text(f32 x, f32 y, f32 z) {
+        const math::quat rotation = glm::normalize(math::quat(glm::radians(math::vec3(x, y, z))));
+        return std::format("[{},{},{},{}]", rotation.x, rotation.y, rotation.z, rotation.w);
+    }
+
+    /// <summary>
+    /// A transform inside a component, with this position (JSON) and rotation (rotation_text).
+    /// </summary>
+    [[nodiscard]] std::string pose_text(std::string_view position, std::string_view rotation) {
+        return std::format(R"({{"position":{},"rotation":{},"scale":[1,2,3]}})", position, rotation);
+    }
+
+    /// <summary>
+    /// Sets a value of one gauge from outside the Inspector.
+    /// </summary>
+    void set_gauge(
+      editor_test::headless_editor &editor,
+      const std::string &guid,
+      std::string_view field,
+      const core::json::document &value
+    ) {
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", gauge_path(field)}, {"value", value},
+        }));
+    }
+
+    /// <summary>
+    /// The rotation a gauge's 'field' holds.
+    /// </summary>
+    [[nodiscard]] math::quat rotation_of(
+      editor_test::headless_editor &editor,
+      const std::string &guid,
+      std::string_view field
+    ) {
+        const core::json::document stored = value_of(editor, guid, gauge_path(field));
+        std::array<f32, 4> parts = {};
+        for (usize index = 0; index < parts.size(); ++index) {
+            parts[index] = stored.root()[index].as_f32();
+        }
+        return math::quat(parts[3], parts[0], parts[1], parts[2]);
+    }
+
+    /// <summary>
+    /// Whether a rotation is the one of these angles in degrees, with none about Z.
+    /// </summary>
+    [[nodiscard]] bool turned_to(const math::quat &rotation, f32 x, f32 y) {
+        return math::same_rotation(rotation, math::quat(glm::radians(math::vec3(x, y, 0.0f))), 1.0e-5f);
+    }
+
+    /// <summary>
+    /// Checks the red, green and blue of a gauge's 'field'.
+    /// </summary>
+    void check_colour(
+      editor_test::headless_editor &editor,
+      const std::string &guid,
+      std::string_view field,
+      const math::vec3 &expected
+    ) {
+        const core::json::document colour = value_of(editor, guid, gauge_path(field));
+        CAPTURE(core::json::to_string(colour.root()));
+        CHECK(colour.root()[0].as_f32() == doctest::Approx(expected.x));
+        CHECK(colour.root()[1].as_f32() == doctest::Approx(expected.y));
+        CHECK(colour.root()[2].as_f32() == doctest::Approx(expected.z));
+    }
+
+    /// <summary>
+    /// Chooses the form a gauge's row shows its value in, from the row's menu.
+    /// </summary>
+    void show_as(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view row,
+      std::string_view form
+    ) {
+        open_field_menu(editor, panel, scope, GAUGE, kit::widget_kind::PROPERTY_ROW, row);
+        open_form_menu(editor, panel, scope, "Show As");
+        click_menu_item(editor, panel, scope, form);
+        draw(editor, panel, scope);
+    }
+
+    /// <summary>
+    /// The text the edit of a number starts from: the dash where the selected objects differ in it.
+    /// </summary>
+    [[nodiscard]] std::string edit_start(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      u32 id
+    ) {
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        std::string text(kit::current()->edits().buffer());
+        kit_test::key(ImGuiKey_Enter, true);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Enter, false);
+        draw(editor, panel, scope);
+        return text;
+    }
 }
 
 TEST_SUITE("editor/ui/panels/inspector_panel") {
@@ -1159,12 +1397,15 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         activate(editor, panel, scope, start.id);
         CHECK(editor.context().undo().cursor() == depth + 1);
         CHECK_FALSE(read(guid).root()["enabled"].as_bool(true));
-        CHECK(read(other).root()["enabled"].as_bool());
+        CHECK_FALSE(read(other).root()["enabled"].as_bool(true));
         CHECK(section_of(light)->text == kit::colour_token::MUTED);
         CHECK(record().count(kit::widget_kind::PROPERTY_ROW) == rows);
         (void) editor.ok("history.undo");
         CHECK(read(guid).root()["enabled"].as_bool());
+        CHECK(read(other).root()["enabled"].as_bool());
         (void) editor.ok("history.redo");
+        CHECK_FALSE(read(guid).root()["enabled"].as_bool(true));
+        CHECK_FALSE(read(other).root()["enabled"].as_bool(true));
         (void) editor.ok("component.set", core::json::object({
           {"entity", guid}, {"path", "light.lightData.intensity"}, {"value", 3.0f},
         }));
@@ -1759,7 +2000,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(name_of(first) == "Typed");
     }
 
-    TEST_CASE("inspector_panel - several selected show the one selected last and say so") {
+    TEST_CASE("inspector_panel - several selected show their count and keep the last as primary") {
         editor_test::headless_editor editor = {};
         const std::string first = editor.create_entity("First");
         const std::string second = editor.create_entity("Second");
@@ -1773,14 +2014,16 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         for (const kit::record_item &item : record().items()) {
             noted = noted || text_of(item) == "2 entities selected; showing the one selected last.";
         }
-        CHECK(noted);
+        CHECK_FALSE(noted);
         // The primary: the last of the selection's order.
         REQUIRE(record().find("##name") != nullptr);
-        CHECK(text_of(*record().find("##name")) == "Second");
+        CHECK(text_of(*record().find("##name")) == "2 objects");
         CHECK(editor.context().selection().primary() == uuid_of(second));
         // One selected: no note.
         select(editor, first);
         draw(editor, panel, scope);
+        REQUIRE(record().find("##name") != nullptr);
+        CHECK(text_of(*record().find("##name")) == "First");
         for (const kit::record_item &item : record().items()) {
             CHECK(text_of(item).find("entities selected") == std::string_view::npos);
         }
@@ -6635,6 +6878,653 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(position_of(editor, guid).root()[0].as_f32() == doctest::Approx(0.0f));
     }
 
+    TEST_CASE("inspector_panel - a sum typed for several objects counts with each one's own number, as one undo step") {
+        editor_test::headless_editor editor = {};
+        const std::vector<std::string> cells = {
+          editor.create_entity("First"), editor.create_entity("Second"), editor.create_entity("Third"),
+        };
+        move_to(editor, cells[0], 1.0f, 7.0f, 0.0f);
+        move_to(editor, cells[1], 10.0f, 8.0f, 0.0f);
+        move_to(editor, cells[2], 100.0f, 9.0f, 0.0f);
+        select_all(editor, cells);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto xs = [&] {
+            return std::array<f32, 3>{
+              position_of(editor, cells[0]).root()[0].as_f32(),
+              position_of(editor, cells[1]).root()[0].as_f32(),
+              position_of(editor, cells[2]).root()[0].as_f32(),
+            };
+        };
+        const auto type = [&](const char *text) {
+            type_into(editor, panel, scope, number_in(TRANSFORM, "/position", 0).id, text);
+        };
+        const undo_stack &undo = editor.context().undo();
+        const usize entries = undo.size();
+        type("— -5");
+        CHECK(xs() == std::array<f32, 3>{-4.0f, 5.0f, 95.0f});
+        CHECK(undo.size() == entries + 1);
+        // The other axes stay each object's own.
+        CHECK(position_of(editor, cells[0]).root()[1].as_f32() == 7.0f);
+        CHECK(position_of(editor, cells[1]).root()[1].as_f32() == 8.0f);
+        (void) editor.ok("history.undo");
+        CHECK(xs() == std::array<f32, 3>{1.0f, 10.0f, 100.0f});
+        // The dash alone, and a text that cannot be read, leave each its own and no undo step.
+        const usize undone = undo.size();
+        const u64 revision = editor.context().revision();
+        draw(editor, panel, scope);
+        for (const char *text : {"—", "5-4sdf", "*2", "— / 0", "inf"}) {
+            CAPTURE(text);
+            type(text);
+            CHECK(xs() == std::array<f32, 3>{1.0f, 10.0f, 100.0f});
+        }
+        CHECK(undo.size() == undone);
+        CHECK(editor.context().revision() == revision);
+        // A text without the dash replaces every value.
+        type("+200");
+        CHECK(xs() == std::array<f32, 3>{200.0f, 200.0f, 200.0f});
+        type("350+200");
+        CHECK(xs() == std::array<f32, 3>{550.0f, 550.0f, 550.0f});
+    }
+
+    TEST_CASE("inspector_panel - an object that cannot take a sum leaves every selected object as it was") {
+        editor_test::headless_editor editor = {};
+        register_gauge(editor);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        std::string field = {};
+        std::vector<std::string> values = {};
+        const char *text = "";
+        SUBCASE("a division by the zero one of them holds") {
+            field = "level";
+            values = {"0", "4", "2"};
+            text = "100 / —";
+        }
+        SUBCASE("an unsigned number below zero") {
+            field = "serial";
+            values = {"3", "9", "8"};
+            text = "— - 5";
+        }
+        SUBCASE("a whole number a double cannot tell from its neighbour") {
+            field = "serial";
+            values = {"9007199254740993", "9", "8"};
+            text = "— + 1";
+        }
+        SUBCASE("one axis of a vector") {
+            field = "uvRect";
+            values = {"[0,0,1,1]", "[0.5,0,1,1]", "[0.25,0,1,1]"};
+            text = "0.5 / —";
+        }
+        SUBCASE("one channel of a colour") {
+            field = "colour";
+            values = {"[0,0,1,1]", "[0.5,0,1,1]", "[0.25,0,1,1]"};
+            text = "0.5 / —";
+        }
+        const std::vector<std::string> gauges = make_gauges(editor, field, values);
+        select_all(editor, gauges);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const u64 revision = editor.context().revision();
+        type_into(editor, panel, scope, number_in(GAUGE, std::format("/{}", field), 0).id, text);
+        CHECK(editor.context().revision() == revision);
+        for (usize index = 0; index < gauges.size(); ++index) {
+            CAPTURE(index);
+            const core::json::document kept = value_of(editor, gauges[index], gauge_path(field));
+            CHECK(same_json_value(kept.root(), core::json::document::parse(values[index]).value().root()));
+        }
+    }
+
+    TEST_CASE("inspector_panel - a text typed for several objects gives each what it gives that object alone") {
+        editor_test::headless_editor editor = {};
+        register_gauge(editor);
+        const auto prefer = [&](std::string_view name, std::string_view form) {
+            (void) editor.ok("editor.preferences.set", core::json::object({{name, form}}));
+        };
+        const std::vector<std::string> colours = {"[0.25,0.5,0.75,1]", "[0.9,0.1,0.3,0.5]", "[0.5,0.25,0.125,1]"};
+        SUBCASE("a number") {
+            check_typed_alike(editor, "level", {"1", "10.1", "-2.5"}, {{0, "(— + 1) * 2"}});
+        }
+        SUBCASE("a plain number") {
+            check_typed_alike(editor, "level", {"1", "10.1", "-2.5"}, {{0, "7.3"}});
+        }
+        SUBCASE("an angle stored in radians") {
+            check_typed_alike(editor, "turn", {"0.5", "1", "2"}, {{0, "— / 2 + 45°"}});
+        }
+        SUBCASE("whole numbers, rounded and held within the limits") {
+            check_typed_alike(editor, "steps", {"1", "5", "8"}, {{0, "— * 1.5"}});
+        }
+        SUBCASE("an angle of a rotation") {
+            const std::vector<std::string> values = {
+              rotation_text(0.0f, 10.0f, 0.0f), rotation_text(20.0f, 30.0f, 5.0f), rotation_text(0.0f, -45.0f, 90.0f),
+            };
+            typed_step step = {1, "— + 90°"};
+            SUBCASE("the second") {}
+            SUBCASE("the first") {
+                step = {0, "— - 12.5"};
+            }
+            check_typed_alike(editor, "facing", values, {step});
+        }
+        SUBCASE("an angle as short as its row shows it") {
+            // 9.000005 and 20.000006 degrees, shown as 9 and 20.
+            const std::vector<std::string> values = {
+              "[0.173648228,0,0,0.98480775]", rotation_text(30.0f, 0.0f, 0.0f), "[0.078459126,0,0,0.99691733]",
+            };
+            check_typed_alike(editor, "facing", values, {{0, "— * 10000"}});
+        }
+        SUBCASE("an angle turned twice, past a quarter turn") {
+            const std::vector<std::string> values = {
+              rotation_text(0.0f, 85.0f, 0.0f), rotation_text(0.0f, 40.0f, 0.0f),
+            };
+            check_typed_alike(editor, "facing", values, {{1, "— + 10"}, {1, "— + 10"}});
+        }
+        SUBCASE("an angle past a quarter turn, then less of it") {
+            const std::vector<std::string> values = {
+              rotation_text(0.0f, 0.0f, 0.0f), rotation_text(20.0f, 0.0f, 0.0f),
+            };
+            check_typed_alike(editor, "facing", values, {{1, "120"}, {1, "— - 5"}});
+        }
+        SUBCASE("a number of a quaternion") {
+            prefer("rotationForm", "quaternion");
+            check_typed_alike(editor, "facing", {"[0,0,0,1]", "[0.6,0,0,0.8]", "[0,1,0,0]"}, {{2, "— + 0.5"}});
+        }
+        SUBCASE("a rectangle's corner, which takes its size along") {
+            check_typed_alike(editor, "uvRect", {"[0,0,1,1]", "[0.25,0,0.5,1]", "[0.5,0.5,1,1]"}, {{0, "— + 0.5"}});
+        }
+        SUBCASE("a rectangle's size") {
+            check_typed_alike(editor, "uvRect", {"[0,0,1,1]", "[0.25,0,0.5,1]", "[0.5,0.5,1,1]"}, {{2, "— / 2"}});
+        }
+        SUBCASE("a colour, held to 1") {
+            check_typed_alike(editor, "colour", colours, {{0, "— + 0.4"}});
+        }
+        SUBCASE("a colour brighter than white has no limit, the others keep theirs") {
+            const std::vector<std::string> values = {"[2,0.5,0.75,1]", "[0.9,0.1,0.3,0.5]", "[0.5,0.25,0.125,1]"};
+            check_typed_alike(editor, "colour", values, {{0, "— * 1.5"}});
+        }
+        SUBCASE("a colour in bytes") {
+            prefer("colourForm", "rgba255");
+            check_typed_alike(editor, "colour", colours, {{1, "— / 2 + 3"}});
+        }
+        SUBCASE("a colour as hue, saturation and value") {
+            prefer("colourForm", "hsva");
+            check_typed_alike(editor, "colour", colours, {{0, "— + 30°"}, {2, "— / 2"}});
+        }
+        SUBCASE("a grey keeps the hue typed for it") {
+            prefer("colourForm", "hsva");
+            std::vector<std::string> values = {"[0.25,0.5,0.75,1]", "[0.5,0.5,0.5,1]"};
+            SUBCASE("as the last selected") {}
+            SUBCASE("beside the last selected") {
+                std::swap(values[0], values[1]);
+            }
+            SUBCASE("beside another grey") {
+                values[0] = "[0.7,0.7,0.7,1]";
+            }
+            SUBCASE("beside the same grey, where no value changes with the hue") {
+                values[0] = values[1];
+            }
+            check_typed_alike(editor, "colour", values, {{0, "120"}, {1, "— / 2 + 50"}});
+        }
+        SUBCASE("black keeps the hue and the saturation it had") {
+            prefer("colourForm", "hsva");
+            check_typed_alike(editor, "colour", {"[1,0,0,1]", "[0,0,1,1]", "[0.25,0.5,0.75,1]"}, {{2, "0"}, {2, "50"}});
+        }
+        SUBCASE("black takes a hue and a saturation before it is any lighter") {
+            prefer("colourForm", "hsva");
+            const std::vector<std::string> values = {"[0,0,0,1]", "[0,0,1,1]", "[0,0,0,1]"};
+            check_typed_alike(editor, "colour", values, {{0, "120"}, {1, "50"}, {2, "50"}});
+        }
+        SUBCASE("a colour as one number") {
+            prefer("colourForm", "integer");
+            check_typed_alike(editor, "colour", colours, {{0, "— + 65536"}});
+        }
+        SUBCASE("the numbers of a transform inside a component") {
+            const std::vector<std::string> values = {
+              pose_text("[1,2,3]", rotation_text(0.0f, 60.0f, 0.0f)),
+              pose_text("[10,2,3]", rotation_text(5.0f, 0.0f, 0.0f)),
+            };
+            check_typed_alike(editor, "pose", values, {{0, "— - 5"}, {4, "— + 20°"}, {4, "— + 20°"}, {8, "— / 2"}});
+        }
+        SUBCASE("a number of a transform the last selected object has already") {
+            const std::vector<std::string> values = {
+              pose_text("[1,2,3]", rotation_text(0.0f, 60.0f, 0.0f)),
+              pose_text("[10,2,3]", rotation_text(0.0f, 40.0f, 0.0f)),
+            };
+            typed_step step = {0, "10"};
+            SUBCASE("a position") {}
+            SUBCASE("an angle") {
+                step = {4, "40"};
+            }
+            // The scale gives the last selected one a change too.
+            check_typed_alike(editor, "pose", values, {step, {8, "— / 2"}});
+        }
+    }
+
+    TEST_CASE("inspector_panel - each selected object keeps the angles typed for its rotation") {
+        editor_test::headless_editor editor = {};
+        register_gauge(editor);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        std::string field = "facing";
+        usize first = 0;                // the number of the rotation's X in the row
+        const auto make = [&](f32 one, f32 other) {
+            std::vector<std::string> values = {rotation_text(0.0f, one, 0.0f), rotation_text(0.0f, other, 0.0f)};
+            if (field == "pose") {
+                for (std::string &value : values) {
+                    value = pose_text("[1,2,3]", value);
+                }
+            }
+            return make_gauges(editor, field, values);
+        };
+        const auto number = [&](usize axis) {
+            return number_in(GAUGE, std::format("/{}", field), first + axis).id;
+        };
+        const auto type = [&](usize axis, const char *text) {
+            type_into(editor, panel, scope, number(axis), text);
+        };
+        const auto show = [&](std::span<const std::string> guids) {
+            select_all(editor, guids);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+        };
+        const auto rotation = [&](const std::string &guid) {
+            return rotation_of(editor, guid, field == "pose" ? "pose.rotation" : field);
+        };
+        const auto turned = [&](const std::string &guid, f32 x, f32 y) {
+            return turned_to(rotation(guid), x, y);
+        };
+        SUBCASE("typed while it was the only one") {
+            bool last = false;
+            // Each kind in both orders, one inside the other: groups that follow each other do not multiply.
+            SUBCASE("a rotation") {
+                SUBCASE("beside the last selected") {}
+                SUBCASE("as the last selected") {
+                    last = true;
+                }
+            }
+            SUBCASE("the rotation of a transform inside a component") {
+                field = "pose";
+                first = 3;
+                SUBCASE("beside the last selected") {}
+                SUBCASE("as the last selected") {
+                    last = true;
+                }
+            }
+            std::vector<std::string> gauges = make(0.0f, 40.0f);
+            const std::string alone = gauges[0];
+            const std::string other = gauges[1];
+            if (last) {
+                std::swap(gauges[0], gauges[1]);
+            }
+            show(std::span(&alone, 1));
+            type(1, "120");
+            show(gauges);
+            type(1, "— - 5");
+            CHECK(turned(alone, 0.0f, 115.0f));
+            CHECK(turned(other, 0.0f, 35.0f));
+        }
+        SUBCASE("a drag of another axis") {
+            const std::vector<std::string> gauges = make(0.0f, 0.0f);
+            show(std::span(gauges).first(1));
+            type(1, "120");
+            show(gauges);
+            drag_number(editor, panel, scope, number_in(GAUGE, "/facing", 0));
+            const math::quat last = rotation(gauges[1]);
+            const f32 x = glm::degrees(2.0f * std::atan2(last.x, last.w));
+            REQUIRE(x > 1.0f);
+            CHECK(turned(gauges[1], x, 0.0f));
+            CHECK(turned(gauges[0], x, 120.0f));
+        }
+        SUBCASE("unless it is turned exactly as the last selected one, which then stays its equal") {
+            const std::vector<std::string> gauges = make(0.0f, 0.0f);
+            show(std::span(gauges).first(1));
+            type(1, "120");
+            // As a duplicate of the first: the same rotation, whose own row would read 180, 60, 180.
+            set_gauge(editor, gauges[1], field, value_of(editor, gauges[0], gauge_path(field)));
+            show(gauges);
+            CHECK(edit_start(editor, panel, scope, number(1)) == "60");
+            SUBCASE("a drag") {
+                drag_number(editor, panel, scope, number_in(GAUGE, "/facing", 0));
+                CHECK_FALSE(turned(gauges[1], 0.0f, 120.0f));
+            }
+            SUBCASE("a number typed") {
+                type(1, "70");
+                CHECK(turned(gauges[1], 0.0f, 110.0f));
+            }
+            CHECK(math::same_rotation(rotation(gauges[0]), rotation(gauges[1]), 1.0e-5f));
+        }
+        SUBCASE("and its equal's angles count for the dash of a third") {
+            const std::vector<std::string> gauges = make_gauges(editor, field, std::vector<std::string>{
+              rotation_text(0.0f, 0.0f, 0.0f), rotation_text(0.0f, 150.0f, 0.0f), rotation_text(0.0f, 0.0f, 0.0f),
+            });
+            show(std::span(gauges).first(1));
+            type(1, "120");
+            set_gauge(editor, gauges[2], field, value_of(editor, gauges[0], gauge_path(field)));
+            show(gauges);
+            // On screen the first and the last are 180, 60, 180, and the one between them is 180, 30, 180.
+            CHECK(edit_start(editor, panel, scope, number(0)) == "180");
+            CHECK(edit_start(editor, panel, scope, number(1)) == "—");
+            CHECK(edit_start(editor, panel, scope, number(2)) == "180");
+        }
+        SUBCASE("while the row shows a quaternion, as a row of its own does") {
+            const std::vector<std::string> gauges = make_gauges(editor, field, std::vector<std::string>{
+              rotation_text(0.0f, 0.0f, 0.0f), rotation_text(20.0f, 0.0f, 0.0f),
+            });
+            show(gauges);
+            type(1, "120");
+            show_as(editor, panel, scope, "/facing", "quaternion");
+            type(2, "0.5");
+            REQUIRE_FALSE(turned(gauges[0], 0.0f, 120.0f));
+            (void) editor.ok("history.undo");
+            draw(editor, panel, scope);
+            REQUIRE(turned(gauges[0], 0.0f, 120.0f));
+            show_as(editor, panel, scope, "/facing", "angles");
+            type(1, "— - 5");
+            CHECK(turned(gauges[0], 0.0f, 115.0f));
+            CHECK(turned(gauges[1], 20.0f, 115.0f));
+        }
+        SUBCASE("only the angles that differ start from the dash") {
+            const std::vector<std::string> gauges = make(30.0f, 60.0f);
+            show(gauges);
+            type(1, "— * 2");
+            CHECK(turned(gauges[0], 0.0f, 60.0f));
+            CHECK(turned(gauges[1], 0.0f, 120.0f));
+            CHECK(edit_start(editor, panel, scope, number(0)) == "0");
+            CHECK(edit_start(editor, panel, scope, number(1)) == "—");
+            CHECK(edit_start(editor, panel, scope, number(2)) == "0");
+        }
+        SUBCASE("until its rotation changes elsewhere, as a row of its own forgets them") {
+            f32 x = 0.0f;
+            SUBCASE("beside its equal") {}
+            SUBCASE("beside another rotation") {
+                x = 20.0f;
+            }
+            const std::vector<std::string> gauges = make_gauges(editor, field, std::vector<std::string>{
+              rotation_text(0.0f, 0.0f, 0.0f), rotation_text(x, 40.0f, 0.0f),
+            });
+            show(gauges);
+            type(1, "120");
+            (void) editor.ok("history.undo");
+            draw(editor, panel, scope);
+            (void) editor.ok("history.redo");
+            draw(editor, panel, scope);
+            // Read from the rotation, 120 is 180, 60, 180: the row shows 60.
+            CHECK(edit_start(editor, panel, scope, number(1)) == "60");
+            type(1, "— - 5");
+            CHECK(turned(gauges[0], 0.0f, 125.0f));
+            CHECK(turned(gauges[1], x, 125.0f));
+        }
+        SUBCASE("as the row shows them for the last selected, whatever Play does in between") {
+            const std::vector<std::string> gauges = make(0.0f, 40.0f);
+            (void) editor.ok("play.start");
+            show(gauges);
+            type(1, "120");
+            const ecs::entity last = editor.scene().find_guid(uuid_of(gauges[1]));
+            auto *played = editor.scene().world().get<inspector_test::gauge>(last);
+            REQUIRE(played != nullptr);
+            const math::quat typed = played->facing;
+            // Away and back, without a command: the row reads the angles anew.
+            for (const math::quat &facing : {math::quat(1.0f, 0.0f, 0.0f, 0.0f), typed}) {
+                played->facing = facing;
+                draw(editor, panel, scope);
+            }
+            CHECK(edit_start(editor, panel, scope, number(1)) == "60");
+            // The other one is turned exactly as the last selected one, so it counts with the 60 on screen too.
+            type(1, "— - 5");
+            CHECK(turned(gauges[0], 0.0f, 125.0f));
+            CHECK(turned(gauges[1], 0.0f, 125.0f));
+        }
+    }
+
+    TEST_CASE("inspector_panel - each selected object keeps the hue its row showed for a grey") {
+        editor_test::headless_editor editor = {};
+        register_gauge(editor);
+        (void) editor.ok("editor.preferences.set", core::json::object({{"colourForm", "hsva"}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const std::vector<std::string> greys = {"[0.5,0.5,0.5,1]", "[0.75,0.75,0.75,1]"};
+        std::vector<std::string> gauges = make_gauges(editor, "colour", greys);
+        const std::string green = gauges[0];
+        const std::string other = gauges[1];
+        const auto number = [&](usize channel) {
+            return number_in(GAUGE, "/colour", channel).id;
+        };
+        const auto type = [&](usize channel, const char *text) {
+            type_into(editor, panel, scope, number(channel), text);
+        };
+        const auto show = [&](std::span<const std::string> guids) {
+            select_all(editor, guids);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+        };
+        const auto check = [&](const std::string &guid, const math::vec3 &expected) {
+            check_colour(editor, guid, "colour", expected);
+        };
+        SUBCASE("typed while it was the only one") {
+            SUBCASE("beside the last selected") {}
+            SUBCASE("as the last selected") {
+                std::swap(gauges[0], gauges[1]);
+            }
+            show(std::span(&green, 1));
+            type(0, "120");
+            show(gauges);
+            CHECK(edit_start(editor, panel, scope, number(0)) == "—");
+            type(1, "50");
+            check(green, math::vec3(0.25f, 0.5f, 0.25f));
+            check(other, math::vec3(0.75f, 0.375f, 0.375f));
+        }
+        SUBCASE("one hue typed for all is no difference any more") {
+            show(std::span(&green, 1));
+            type(0, "120");
+            show(gauges);
+            CHECK(edit_start(editor, panel, scope, number(0)) == "—");
+            type(0, "180");
+            CHECK(edit_start(editor, panel, scope, number(0)) != "—");
+        }
+        SUBCASE("until it has another colour") {
+            show(gauges);
+            type(0, "120");
+            const auto paint = [&](const char *colour) {
+                set_gauge(editor, green, "colour", core::json::document::parse(colour).value());
+                draw(editor, panel, scope);
+            };
+            paint("[0,0,1,1]");
+            paint("[0.5,0.5,0.5,1]");
+            type(1, "50");
+            check(green, math::vec3(0.25f, 0.25f, 0.5f));
+            check(other, math::vec3(0.375f, 0.75f, 0.375f));
+        }
+        SUBCASE("and goes on alone with the one typed for all of them") {
+            // The first one's own row shows green, and the other one was never shown alone.
+            show(std::span(&green, 1));
+            type(0, "120");
+            show(gauges);
+            type(0, "240");
+            usize channel = 1;
+            SUBCASE("a grey, whose value no hue changes") {}
+            SUBCASE("a black") {
+                type(1, "100");
+                type(2, "0");
+                channel = 2;
+            }
+            show(std::span(&green, 1));
+            type(channel, "50");
+            show(std::span(&other, 1));
+            type(channel, "50");
+            const bool black = channel == 2;
+            check(green, black ? math::vec3(0.0f, 0.0f, 0.5f) : math::vec3(0.25f, 0.25f, 0.5f));
+            check(other, black ? math::vec3(0.0f, 0.0f, 0.5f) : math::vec3(0.375f, 0.375f, 0.75f));
+        }
+        SUBCASE("also where hues are shown only once the objects are selected") {
+            (void) editor.ok("editor.preferences.set", core::json::object({{"colourForm", "rgba"}}));
+            const std::vector<std::string> blues = make_gauges(editor, "colour", std::vector<std::string>{
+              "[0,0,1,1]", "[0,0,1,1]",
+            });
+            show(blues);
+            show_as(editor, panel, scope, "/colour", "hsva");
+            open_field_menu(editor, panel, scope, GAUGE, kit::widget_kind::PROPERTY_ROW, "/colour");
+            click_menu_item(editor, panel, scope, RESET_VALUE_ITEM);
+            draw(editor, panel, scope);
+            for (const std::string &guid : blues) {
+                check(guid, math::vec3(1.0f, 1.0f, 1.0f));
+            }
+            type(1, "100");
+            for (const std::string &guid : blues) {
+                check(guid, math::vec3(0.0f, 0.0f, 1.0f));
+            }
+        }
+        SUBCASE("as the row shows it for the last selected, whatever Play does in between") {
+            (void) editor.ok("play.start");
+            show(gauges);
+            type(0, "120");
+            const ecs::entity last = editor.scene().find_guid(uuid_of(other));
+            auto *played = editor.scene().world().get<inspector_test::gauge>(last);
+            REQUIRE(played != nullptr);
+            // Blue and back, without a command: the row keeps the blue's hue.
+            const math::vec4 grey = played->colour;
+            for (const math::vec4 &colour : {math::vec4(0.0f, 0.0f, 1.0f, 1.0f), grey}) {
+                played->colour = colour;
+                draw(editor, panel, scope);
+            }
+            type(1, "50");
+            check(green, math::vec3(0.25f, 0.5f, 0.25f));
+            check(other, math::vec3(0.375f, 0.375f, 0.75f));
+        }
+    }
+
+    TEST_CASE("inspector_panel - typed angles and a grey's hue are kept in nested structs and list elements too") {
+        editor_test::headless_editor editor = {};
+        register_gauge(editor);
+        (void) editor.ok("editor.preferences.set", core::json::object({{"colourForm", "hsva"}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        std::string path = "part";
+        std::string pointer = "/part";
+        SUBCASE("a nested struct") {}
+        SUBCASE("a list element") {
+            path = "parts[1]";
+            pointer = "/parts/1";
+        }
+        const auto field = [&](std::string_view name) {
+            return std::format("{}.{}", path, name);
+        };
+        const auto type = [&](std::string_view name, usize number, const char *text) {
+            const std::string row = std::format("{}/{}", pointer, name);
+            type_into(editor, panel, scope, number_in(GAUGE, row, number).id, text);
+        };
+        const std::vector<std::string> gauges = make_gauges(editor, field("colour"), std::vector<std::string>{
+          "[0.5,0.5,0.5]", "[0.5,0.5,0.5]",
+        });
+        const std::string &other = gauges[0];
+        const std::string &last = gauges[1];
+        select(editor, last);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // A list starts closed, and stays open for the next selection.
+        const kit::record_item *list = in_section(GAUGE, kit::widget_kind::PROPERTY_GROUP, "/parts");
+        REQUIRE(list != nullptr);
+        activate(editor, panel, scope, list->id);
+        type("facing", 1, "120");
+        type("pose", 4, "120");
+        type("colour", 0, "120");
+        // Lists that differ show no elements, so the other one takes the same values.
+        for (const std::string &turned : {field("facing"), field("pose.rotation")}) {
+            set_gauge(editor, other, turned, value_of(editor, last, gauge_path(turned)));
+        }
+        select_all(editor, gauges);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        type("facing", 1, "— - 5");
+        type("pose", 4, "— - 5");
+        for (const std::string &guid : gauges) {
+            CHECK(turned_to(rotation_of(editor, guid, field("facing")), 0.0f, 115.0f));
+            CHECK(turned_to(rotation_of(editor, guid, field("pose.rotation")), 0.0f, 115.0f));
+        }
+        type("colour", 1, "50");
+        check_colour(editor, last, field("colour"), math::vec3(0.25f, 0.5f, 0.25f));
+        check_colour(editor, other, field("colour"), math::vec3(0.5f, 0.25f, 0.25f));
+    }
+
+    TEST_CASE("inspector_panel - a drag inside a transform of several objects moves that number alone, in one step") {
+        editor_test::headless_editor editor = {};
+        register_gauge(editor);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const std::vector<std::string> gauges = make_gauges(editor, "pose", std::vector<std::string>{
+          pose_text("[1,2,3]", rotation_text(0.0f, 30.0f, 0.0f)),
+          pose_text("[10,20,30]", rotation_text(0.0f, 50.0f, 0.0f)),
+        });
+        select_all(editor, gauges);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto pose = [&](usize gauge) {
+            return value_of(editor, gauges[gauge], gauge_path("pose"));
+        };
+        const std::array<core::json::document, 2> before = {pose(0), pose(1)};
+        const usize entries = editor.context().undo().size();
+        drag_number(editor, panel, scope, number_in(GAUGE, "/pose", 0));
+        CHECK(editor.context().undo().size() == entries + 1);
+        const core::json::document dragged = pose(1);
+        const core::json::value moved = dragged.root()["position"][0];
+        CHECK(moved.as_f32() > 10.0f);
+        for (usize index = 0; index < gauges.size(); ++index) {
+            CAPTURE(index);
+            core::json::document expected = core::json::document::from_value(before[index].root());
+            REQUIRE(expected.set_pointer("/position/0", moved));
+            CHECK(same_json_value(pose(index).root(), expected.root()));
+        }
+    }
+
+    TEST_CASE("inspector_panel - a sum typed in the picker of several colours counts with each one's own channel") {
+        editor_test::headless_editor editor = {};
+        register_gauge(editor);
+        const std::vector<std::string> values = {"[0.5,0.25,0.75,1]", "[0.25,0.5,0.125,1]"};
+        const std::vector<std::string> gauges = make_gauges(editor, "colour", values);
+        select_all(editor, gauges);
+        // The picker's channels are red, green and blue, whatever the row shows.
+        (void) editor.ok("editor.preferences.set", core::json::object({{"colourForm", "rgba255"}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(GAUGE, "/colour"));
+        const auto &swatch = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::COLOUR_SWATCH, row.bounds));
+        activate(editor, panel, scope, swatch.id);
+        draw(editor, panel, scope);
+        // Rows may lie under the picker: its red is the first number drawn after its channels began.
+        const std::span<const kit::record_item> items = record().items();
+        const auto channels = std::ranges::find_if(items, [](const kit::record_item &item) {
+            return record().key_of(item) == "channels";
+        });
+        const auto red = std::ranges::find_if(channels, items.end(), [](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::NUMBER_FIELD;
+        });
+        REQUIRE(red != items.end());
+        const usize entries = editor.context().undo().size();
+        type_into(editor, panel, scope, red->id, "— / 2");
+        const auto holds = [&](const std::string &guid, std::string_view colour) {
+            const core::json::document expected = core::json::document::parse(colour).value();
+            return same_json_value(value_of(editor, guid, gauge_path("colour")).root(), expected.root());
+        };
+        CHECK(holds(gauges[0], "[0.25,0.25,0.75,1]"));
+        CHECK(holds(gauges[1], "[0.125,0.5,0.125,1]"));
+        CHECK(editor.context().undo().size() == entries + 1);
+    }
+
     TEST_CASE("inspector_panel - #423 a module's drawer that reports its drag leaves one undo step") {
         editor_test::headless_editor editor = {};
         CONJURE_REQUIRE_OK(editor.context().modules()->load(editor_test::add_ui_plugin(editor)));
@@ -8819,12 +9709,17 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(after.root()[0].as_f32() > before.root()[0].as_f32());
         CHECK(after.root()[1].as_f32() == 0.5f);
         CHECK(after.root()[2].as_f32() == 0.75f);
-        CHECK(same_json_value(value_of(editor, other, PATH).root(), secondary.root()));
+        const auto otherAfter = value_of(editor, other, PATH);
+        CHECK(otherAfter.root()[0].as_f32() == after.root()[0].as_f32());
+        CHECK(otherAfter.root()[1].as_f32() == secondary.root()[1].as_f32());
+        CHECK(otherAfter.root()[2].as_f32() == secondary.root()[2].as_f32());
         CHECK(editor.context().undo().size() == entries + 1);
         (void) editor.ok("history.undo");
         CHECK(same_json_value(value_of(editor, guid, PATH).root(), before.root()));
+        CHECK(same_json_value(value_of(editor, other, PATH).root(), secondary.root()));
         (void) editor.ok("history.redo");
         CHECK(same_json_value(value_of(editor, guid, PATH).root(), after.root()));
+        CHECK(same_json_value(value_of(editor, other, PATH).root(), otherAfter.root()));
     }
 
     TEST_CASE("inspector_panel - #430 a rotation shows as a quaternion once chosen, for every entity, and the scene is "

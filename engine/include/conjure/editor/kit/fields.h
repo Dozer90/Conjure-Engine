@@ -27,7 +27,7 @@
 // text where the kit draws it, so ImGui takes every click the field does (one on the padding or the icon puts the caret
 // at the nearer end of the text). The field reports what happened in an edit_result (widget.h): 'started' in the frame
 // the edit begins, 'changed' in each frame its text changes, then 'committed' (the value was written) or 'cancelled'
-// (Escape, the same text, or a number that does not parse) in the frame it ends. Enter commits, Escape cancels, a click
+// (Escape, the same text, or a number that cannot be read) in the frame it ends. Enter commits, Escape cancels, a click
 // elsewhere commits, and so does the field losing its text area. A field that another one drawn earlier in the frame
 // takes the edit from collects its final text the next time it is drawn (the one-slot pending commit, phase 0 memo),
 // compared with the text its edit started from. An undo step is one edit, from 'started' to 'committed': only a drag
@@ -45,8 +45,17 @@
 // ImGui's TempInputScalar, which applies every keystroke and loses precision on Escape (phase 0 memo, correction 1).
 // Integer fields keep their values in 64-bit integers throughout, never in a double. Infinities and NaN are spelt
 // "inf", "-inf" and "nan" (10_core.md C15). Main thread, inside an ImGui frame and window, with a current kit context.
+//
+// A number field takes a sum as well: numbers with + - * / between them, brackets, spaces and signs ("350 + 200",
+// "-(2 + 3) * 4"), * and / before + and -. Only what the text says counts, so "+200" is the number 200. The dash U+2014
+// stands for the value the field holds, "— - 5" for 5 less than that; alone it changes nothing. The edit of a field
+// marked MIXED starts from it, all selected. The limits hold the result, and an integer field rounds it to the nearest
+// whole number, halves away from zero. A sum that cannot be read, divides by zero or ends outside the field's type is
+// refused as any text that is no number.
 
 namespace conjure::editor::kit {
+
+    struct hsv_colour;
 
     /*-----------------------------------------------------------------------*/
     // Marks and sizes
@@ -200,7 +209,7 @@ namespace conjure::editor::kit {
         std::string_view unit = {};             // after the value at rest, in MONO muted, a space apart ("13 px"; the
                                                 // degree sign joins it: "90°"), only where the value, the space and
                                                 // the unit fit (the value is never cut for it); never part of the
-                                                // text an edit starts from or parses
+                                                // text an edit starts from, and may be typed after a number
         bool rounded = false;                   // a float at rest shows to at most three decimals, and fewer where it
                                                 // is narrow (rounded_number); an edit starts from its whole text
         i32 dragDecimals = -1;                  // optional minimum drag precision, independent of the text edit
@@ -242,7 +251,8 @@ namespace conjure::editor::kit {
     /// A number field over a 64-bit integer: it drags in whole steps and accepts only integer text, held within the
     /// limits' whole numbers (the least at or above 'minimum', the greatest at or below 'maximum'; an infinite or NaN
     /// limit is no limit). Digits are read exactly, so every value of the type is reached; a number written with a
-    /// point or an exponent must be whole and below 2^53 in size, where a double still names one integer.
+    /// point or an exponent must be whole and below 2^53 in size, where a double still names one integer. So must
+    /// every number of a sum be, the field's own value and the result included, but for being whole.
     /// </summary>
     [[nodiscard]] CONJURE_API edit_result number_field(
       std::string_view key,
@@ -263,7 +273,8 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// A number field over a 64-bit unsigned integer (the u64 fields the inspector draws): as the 64-bit signed one,
-    /// over 0 to 2^64 - 1, kept in unsigned integers throughout. A sign is refused, and so is a value past the type.
+    /// over 0 to 2^64 - 1, kept in unsigned integers throughout. A number below zero is refused, and so is a value past
+    /// the type.
     /// </summary>
     [[nodiscard]] CONJURE_API edit_result number_field(
       std::string_view key,
@@ -288,8 +299,9 @@ namespace conjure::editor::kit {
     ) noexcept;
 
     /// <summary>
-    /// Parses a number field's text: surrounding spaces are ignored and one leading '+' accepted (never before a sign
-    /// or a space); "inf", "-inf", "infinity" and "nan" (any case) are the special values. nullopt for anything else.
+    /// Parses a plain number as a number field reads it: surrounding spaces are ignored and one leading '+' accepted
+    /// (never before a sign or a space); "inf", "-inf", "infinity" and "nan" (any case) are the special values. nullopt
+    /// for anything else, a sum included.
     /// </summary>
     [[nodiscard]] CONJURE_API std::optional<f64> parse_number(std::string_view text) noexcept;
 
@@ -357,6 +369,7 @@ namespace conjure::editor::kit {
         u8 mixed = 0;                           // component k shows MIXED when bit k is set (marks' MIXED: every one)
         u8 persisted = 0;                       // component k shows PERSISTED when bit k is set (marks' PERSISTED:
                                                 // every one): a pinned component of a value pinned in part
+        u8 *editedAxes = nullptr;               // optional output mask of changed or committed components
     };
 
     /// <summary>
@@ -418,6 +431,7 @@ namespace conjure::editor::kit {
         u8 mixed = 0;                           // as vector_field_props::mixed
         f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
         bool rounded = false;                   // show up to three decimals at rest, as in number_field_props
+        u8 *editedAxes = nullptr;               // as vector_field_props::editedAxes
     };
 
     /// <summary>
@@ -661,6 +675,9 @@ namespace conjure::editor::kit {
         f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
         bool alpha = true;                      // false: four channels show three and keep their alpha
         bool hdr = false;                       // the channels may lie past 1 and below 0
+        u8 mixed = 0;                           // as vector_field_props::mixed, in the displayed form
+        u8 *editedAxes = nullptr;               // as vector_field_props::editedAxes
+        hsv_colour *editedHsv = nullptr;        // preserve hue when editing a grey or black primary colour
     };
 
     /// <summary>

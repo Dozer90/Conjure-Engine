@@ -4,10 +4,12 @@
 #include "editor/core/property_help.h"
 #include "editor/kit/colour_forms.h"
 #include "editor/kit/edit_session.h"
+#include "editor/kit/number_math.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
+#include "editor/ui/panels/inspector_selection.h"
 
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit/controls.h"
@@ -56,12 +58,53 @@
 // shown as stored. Both show the degree sign after the value (kit::ANGLE_UNIT, "90°"). What is written back is in the
 // stored unit, and only when the user changed the value, so a field that is merely shown keeps its exact value.
 //
+// A number typed for several objects is read for each of them as if it were the only one selected, so "— - 5" takes 5
+// from every object's own number (typed_row). An object that cannot take the text refuses it for all of them. What a
+// row knows beyond the value, the angles typed for a rotation and the hue of a grey, is kept for each object as well
+// (inspector_memory).
+//
 // An Alt + left click on a row pins it (04b 3.16.5); on one component of a plain vector (editor UX round 2, item 14e)
 // the row reports that component, found from the click's point with the vector field's own arrangement
 // (kit::arrange_vector), so the caller pins it alone. Rotations, colour swatches, UV rects, matrices and transforms pin
 // whole; a colour with an infinite or NaN channel, drawn as numbers with channel tags, pins by channel.
 
 namespace conjure::editor::ui {
+
+    // Per-row details needed to replay a gesture on other objects. A committed number can
+    // equal the primary value and still change another selected object.
+    struct property_edit {
+        enum class representation : u8 { DIRECT, ANGLES, QUATERNION, CORNERS, HSV };
+
+        representation form = representation::DIRECT;
+        std::optional<kit::edit_result> gesture = {};
+        std::array<f32, 4> entered = {};
+        inspector_memory primary = {};                  // the last selected object's angles, as the row shows them
+        std::optional<std::array<f32, 4>> pickerStart = {};
+        kit::hsv_colour hsv = {};
+        u8 axes = 0;
+        u8 mixed = 0;
+        bool differs = false;
+        const core::reflect::enum_info *flags = nullptr;
+        i64 mixedFlags = 0;
+        i64 toggle = 0;
+        bool enable = false;
+        inspector_values *selection = nullptr;
+        std::string_view pointer = {};
+        std::string_view member = {};                   // the part of a transform it edits; empty: the whole value
+        // A committed text, read for one object.
+        std::function<bool(core::json::document &, inspector_memory &)> typed = {};
+
+        template <typename Props>
+        void describe(Props &props) {
+            props.mixed = mixed;
+            props.editedAxes = &axes;
+        }
+
+        void record(const kit::edit_result &step, std::span<const f32> numbers = {}) {
+            gesture = step;
+            std::copy_n(numbers.begin(), std::min(numbers.size(), entered.size()), entered.begin());
+        }
+    };
 
     namespace {
         using core::reflect::field_kind;
@@ -232,24 +275,121 @@ namespace conjure::editor::ui {
         /// True when an edit moved a float: NaN-aware, so a NaN left as it was is no edit and a number typed over one
         /// is.
         /// </summary>
-        [[nodiscard]] bool float_moved(f64 before, f64 after) noexcept {
+        template <typename Float>
+        [[nodiscard]] bool float_moved(Float before, Float after) noexcept {
             if (std::isnan(before) && std::isnan(after)) {
                 return false;
             }
             return before != after;
         }
 
+        /// <summary>
+        /// Notes the hue and saturation the row shows of the last selected object now, before an edit is worked out
+        /// over it. During Play the row follows that object every frame, and the memories only when the values are
+        /// compared again. Its angles need no such note: the edit has them (property_edit::primary).
+        /// </summary>
+        void remember_shown(const property_edit &edit) {
+            inspector_values &selection = *edit.selection;
+            const auto found = selection.memories.find(edit.pointer);
+            if (edit.form == property_edit::representation::HSV && found != selection.memories.end()) {
+                inspector_memory &memory = found->second[selection.primary];
+                memory.hue = edit.hsv.h;
+                memory.saturation = edit.hsv.s;
+            }
+        }
+
+        /// <summary>
+        /// Edits an object's value, or the member of its transform the edit is in, which leaves the others alone.
+        /// </summary>
+        template <typename Edit>
+        [[nodiscard]] bool edit_part(core::json::document &target, std::string_view member, const Edit &edit) {
+            if (member.empty()) {
+                return edit(target);
+            }
+            core::json::document part = core::json::document::from_value(target.root()[member]);
+            if (!edit(part)) {
+                return false;
+            }
+            target.set(member, part);
+            return true;
+        }
+
+        /// <summary>
+        /// Reads what is typed in a row for each selected object while the row's fields are drawn. 'Read' takes the
+        /// edit as the row showed it, the text, one object's value and what its row remembers: it writes the value the
+        /// text gives that object, or returns false when the object cannot take it. Without an edit (one object
+        /// selected) it does nothing: the field's own result stands. Nothing is allocated until a text is committed.
+        /// </summary>
+        template <typename Read>
+        class typed_row final : public kit::typed_text_reader {
+            private:
+                property_edit *mEdit = nullptr;
+                Read mRead;
+
+            public:
+                typed_row(property_edit *edit, Read read) : mEdit(edit), mRead(std::move(read)) {
+                    if (mEdit != nullptr) {
+                        kit::require_kit().edits().read_typed(this);
+                    }
+                }
+
+                ~typed_row() override {
+                    if (mEdit != nullptr) {
+                        kit::require_kit().edits().read_typed(nullptr);
+                    }
+                }
+
+                typed_row(const typed_row &) = delete;
+                typed_row &operator=(const typed_row &) = delete;
+                typed_row(typed_row &&) = delete;
+                typed_row &operator=(typed_row &&) = delete;
+
+            public:
+                /// <summary>
+                /// Tries the text on every object first, so that one of them can refuse it before anything is written.
+                /// The reading is kept for the write, which works on the objects' values at that moment.
+                /// </summary>
+                [[nodiscard]] bool read(const kit::typed_text &typed) override {
+                    std::function<bool(core::json::document &, inspector_memory &)> reading =
+                      [reader = mRead, state = *mEdit, text = std::string(typed.text), part = typed.part,
+                        picker = typed.picker](core::json::document &target, inspector_memory &memory) {
+                        return edit_part(target, state.member, [&](core::json::document &value) {
+                            return reader(state, kit::typed_text{text, part, picker}, value, memory);
+                        });
+                    };
+                    const inspector_values *selection = mEdit->selection;
+                    if (selection == nullptr) {
+                        return false;
+                    }
+                    remember_shown(*mEdit);
+                    for (usize index = 0; index < selection->samples.size(); ++index) {
+                        const core::json::value stored = selection->samples[index].at_pointer(mEdit->pointer);
+                        if (!stored.is_valid()) {
+                            return false;
+                        }
+                        core::json::document target = core::json::document::from_value(stored);
+                        inspector_memory memory = selection->memory(mEdit->pointer, index);
+                        if (!reading(target, memory)) {
+                            return false;
+                        }
+                    }
+                    mEdit->typed = std::move(reading);
+                    return true;
+                }
+        };
+
         bool draw_bool(const property_draw_context &context, core::json::document &value) {
             const bool current = value.root().as_bool(false);
             kit::checkbox_props props = {};
             props.checked = current;
+            props.partly = context.edit != nullptr && context.edit->differs;
             props.name = context.label;
             props.marks = context.marks;
             // A read-only checkbox (its row's READ_ONLY mark) never presses.
             if (!kit::checkbox(VALUE_KEY, props, line_of(context, 0))) {
                 return false;
             }
-            value = scalar(!current);
+            value = scalar(props.partly || !current);
             return true;
         }
 
@@ -288,16 +428,20 @@ namespace conjure::editor::ui {
           Integer typeMin,
           Integer typeMax
         ) {
-            const auto [lower, upper] = integer_limits<Integer>(context, typeMin, typeMax);
-            Integer current = Integer{0};
-            if constexpr (std::is_signed_v<Integer>) {
-                current = value.root().as_i64(0);
-            } else {
-                current = value.root().as_u64(0);
-            }
-            if (!context.range.has_value()) {
-                current = std::clamp(current, lower, upper);
-            }
+            const std::pair<Integer, Integer> limits = integer_limits<Integer>(context, typeMin, typeMax);
+            const Integer lower = limits.first;
+            const Integer upper = limits.second;
+            const bool exact = context.range.has_value();
+            const auto shown = [lower, upper, exact](const core::json::value &stored) {
+                Integer number = Integer{0};
+                if constexpr (std::is_signed_v<Integer>) {
+                    number = stored.as_i64(0);
+                } else {
+                    number = stored.as_u64(0);
+                }
+                return exact ? number : std::clamp(number, lower, upper);
+            };
+            Integer current = shown(value.root());
             const Integer before = current;
             kit::number_field_props props = {};
             props.takeFocus = context.takeFocus;
@@ -306,7 +450,28 @@ namespace conjure::editor::ui {
             props.maximum = static_cast<f64>(upper);
             props.marks = context.marks;
             props.track = context.range.has_value();
+            typed_row typing(
+              context.edit,
+              [shown, props, lower, upper](
+                const property_edit &,
+                const kit::typed_text &typed,
+                core::json::document &target,
+                inspector_memory &
+              ) {
+                const Integer own = shown(target.root());
+                const std::optional<Integer> number = kit::detail::typed_number(typed.text, own, props);
+                if (!number.has_value()) {
+                    return false;
+                }
+                if (*number != own) {
+                    target = scalar(std::clamp(*number, lower, upper));
+                }
+                return true;
+            });
             const auto edit = kit::number_field(VALUE_KEY, current, props, line_of(context, 0));
+            if (context.edit != nullptr) {
+                context.edit->record(edit);
+            }
             if (current != before && !(edit.cancelled && context.range.has_value())) {
                 current = std::clamp(current, lower, upper);
             }
@@ -373,27 +538,58 @@ namespace conjure::editor::ui {
             props.marks = context.marks;
             props.unit = display.unit;
             props.track = context.range.has_value();
-            // The short decimal and the old widened spelling must give the same angle before scaling.
-            const f64 number = read_float(value.root(), 0.0);
-            const f64 stored = singlePrecision ? static_cast<f64>(single_for_field(number)) : number;
-            const f64 shown = stored * display.scale;
+            const f64 scale = display.scale;
+            const auto shown_number = [scale, singlePrecision](const core::json::value &source) {
+                // The short decimal and the old widened spelling must give the same angle before scaling.
+                const f64 number = read_float(source, 0.0);
+                const f64 stored = singlePrecision ? static_cast<f64>(single_for_field(number)) : number;
+                return stored * scale;
+            };
+            typed_row typing(
+              context.edit,
+              [shown_number, props, scale, lower, upper, singlePrecision](
+                const property_edit &,
+                const kit::typed_text &typed,
+                core::json::document &target,
+                inspector_memory &
+              ) {
+                f64 own = shown_number(target.root());
+                std::optional<f64> number = {};
+                if (singlePrecision) {
+                    const f32 single = single_for_field(own);
+                    own = static_cast<f64>(single);
+                    number = kit::detail::typed_number(typed.text, single, props);
+                } else {
+                    number = kit::detail::typed_number(typed.text, own, props);
+                }
+                if (!number.has_value() || !std::isfinite(*number)) {
+                    return false;
+                }
+                if (float_moved(own, *number)) {
+                    target = scalar(std::clamp(*number / scale, lower, upper));
+                }
+                return true;
+            });
+            const f64 shown = shown_number(value.root());
+            f64 before = shown;
             f64 edited = shown;
             kit::edit_result edit = {};
             if (singlePrecision) {
                 f32 single = single_for_field(shown);
-                const f32 before = single;
+                before = static_cast<f64>(single);
                 edit = kit::number_field(VALUE_KEY, single, props, line_of(context, 0));
-                if (!float_moved(static_cast<f64>(before), static_cast<f64>(single))) {
-                    return false;
-                }
                 edited = static_cast<f64>(single);
             } else {
                 edit = kit::number_field(VALUE_KEY, edited, props, line_of(context, 0));
-                if (!float_moved(shown, edited)) {
-                    return false;
-                }
             }
-            if (!std::isfinite(edited)) {
+            if (context.edit != nullptr) {
+                // Refused input must leave every object's own number intact.
+                if (!std::isfinite(edited)) {
+                    edit = {.cancelled = true, .refused = true};
+                }
+                context.edit->record(edit);
+            }
+            if (!std::isfinite(edited) || !float_moved(before, edited)) {
                 return false;
             }
             // Escape restores even an out-of-range value supplied by script. Otherwise clamp again in the stored
@@ -584,13 +780,14 @@ namespace conjure::editor::ui {
         /// </summary>
         bool draw_asset(const property_draw_context &context, core::json::document &value) {
             const std::string stored = std::string(value.root().as_string(""));
-            std::string current = stored;
+            const bool mixed = context.edit != nullptr && context.edit->differs;
+            std::string current = mixed ? std::string() : stored;
             asset_picker *picker = context.assetParts != nullptr ? context.assetParts->picker : nullptr;
             auto bounds = line_of(context, 0);
             if (picker && context.assetType == asset_picker::TEXTURE && bounds) {
                 bounds->max = context.row->line(1).max;
             }
-            const bool named = !stored.empty() && context.assetName != nullptr && *context.assetName &&
+            const bool named = !mixed && !stored.empty() && context.assetName != nullptr && *context.assetName &&
               core::uuid::parse(stored).has_value();
             std::optional<std::string> name = std::nullopt;
             if (named) {
@@ -599,12 +796,12 @@ namespace conjure::editor::ui {
             kit::asset_slot_props props = {};
             props.display = name.has_value() ? std::string_view(*name) : std::string_view();
             props.placeholder = NO_REFERENCE;
-            props.marks = context.marks | guid_marks(stored);
+            props.marks = context.marks | guid_marks(current);
             const bool kinds = context.assetKind != nullptr && *context.assetKind;
             if (!context.assetType.empty()) {
                 props.icon = look_of_asset(context.assetType).icon;
             }
-            if (const std::optional<asset_kind> held = kind_of_value(context, value); held.has_value()) {
+            if (const auto held = kind_of_value(context, value); !mixed && held.has_value()) {
                 props.icon = held->icon;
                 props.missing = held->missing;
             }
@@ -650,7 +847,7 @@ namespace conjure::editor::ui {
                 } else if (!committed) {
                     return false;
                 }
-                if (current == stored) {
+                if (!mixed && current == stored) {
                     return false;
                 }
             } else if (!committed) {
@@ -819,11 +1016,12 @@ namespace conjure::editor::ui {
             const auto label = describe_object(context, value.root());
             const auto &target = label.target;
             const auto area = line_of(context, 0);
+            const bool mixed = context.edit != nullptr && context.edit->differs;
             kit::asset_slot_actions actions = {
-              .object = true, .revealName = target.has_value(), .assigned = !label.empty,
+              .object = true, .revealName = !mixed && target.has_value(), .assigned = mixed || !label.empty,
             };
             kit::asset_slot_props props = {.placeholder = NO_REFERENCE, .marks = context.marks, .actions = &actions};
-            if (!label.empty) {
+            if (!mixed && !label.empty) {
                 props.display = label.title();
                 props.icon = label.icon();
                 if (!target) {
@@ -939,6 +1137,58 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// Types a text into one channel of an object's colour, in the form its row shows (a picker's fields show red,
+        /// green and blue in every form). 'hdr' is the field's own; a colour outside 0 to 1, or with a channel that is
+        /// not finite, has no limits either, as in a row of its own. A grey counts with the hue its row remembers.
+        /// </summary>
+        [[nodiscard]] bool type_colour(
+          const kit::typed_text &typed,
+          std::string_view form,
+          bool hdr,
+          core::json::document &target,
+          inspector_memory &memory
+        ) {
+            constexpr std::array<std::string_view, 4> PATHS = {"/0", "/1", "/2", "/3"};
+            std::array<f32, 4> stored = {};
+            const usize count = target.root().size();
+            if (count < 3 || count > 4 || !read_floats(target.root(), std::span(stored).first(count))) {
+                return false;
+            }
+            const std::array<f32, 4> before = stored;
+            const std::span<f32> channels = std::span(stored).first(count);
+            const bool outside = std::ranges::any_of(channels, [](f32 channel) {
+                return !(channel >= 0.0f && channel <= 1.0f);
+            });
+            const std::string_view typedForm = typed.picker ? std::string_view() : form;
+            kit::hsv_colour shown = kit::detail::as_hsv(channels, memory.hue, memory.saturation);
+            if (!kit::detail::type_channel(typedForm, channels, typed.part, typed.text, hdr || outside, &shown)) {
+                return false;
+            }
+            if (typedForm == "hsva") {
+                memory.hue = shown.h;
+                memory.saturation = shown.s;
+            }
+            for (usize index = 0; index < count; ++index) {
+                if (!float_moved(before[index], stored[index])) {
+                    continue;
+                }
+                if (!std::isfinite(stored[index]) || !target.set_pointer(PATHS[index], stored[index])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool type_axis(
+          const property_edit &state,
+          const kit::typed_text &typed,
+          property_edit::representation form,
+          std::string_view unit,
+          core::json::document &target,
+          inspector_memory &memory
+        );
+
+        /// <summary>
         /// A vector of floats in one field: a colour swatch for a colour of three or four finite channels (a VEC3 or
         /// VEC4 field whose name says colour; HDR only where allows_hdr), a vector field otherwise, with channel tags
         /// for a colour (one with an infinite or NaN channel has no swatch colour, so it is edited as numbers) and axis
@@ -953,11 +1203,36 @@ namespace conjure::editor::ui {
         ) {
             std::array<f32, 16> before = {};
             std::copy(components.begin(), components.end(), before.begin());
-            if (asColour && components.size() >= 3 && all_finite(components)) {
+            kit::edit_result step = {};
+            const bool colour = asColour && components.size() >= 3;
+            const bool numbers = !colour || !all_finite(components);
+            typed_row typing(
+              context.edit,
+              [colour, hdr = allows_hdr(context, {}), form = numbers ? std::string_view() : context.form](
+                const property_edit &state,
+                const kit::typed_text &typed,
+                core::json::document &target,
+                inspector_memory &memory
+              ) {
+                return colour ? type_colour(typed, form, hdr, target, memory) :
+                  type_axis(state, typed, property_edit::representation::DIRECT, {}, target, memory);
+            });
+            if (!numbers) {
                 kit::colour_field_props props = {};
                 props.marks = context.marks;
                 props.hdr = allows_hdr(context, components);
-                (void) kit::detail::colour_row(key, components, props, bounds, context.form);
+                if (context.edit != nullptr) {
+                    context.edit->describe(props);
+                    props.editedHsv = &context.edit->hsv;
+                }
+                bool picked = false;
+                step = kit::detail::colour_row(
+                  key, components, props, bounds, context.form, context.edit != nullptr ? &picked : nullptr
+                );
+                if (picked && context.edit != nullptr) {
+                    auto &start = context.edit->pickerStart.emplace();
+                    std::copy_n(before.begin(), components.size(), start.begin());
+                }
             } else {
                 kit::vector_field_props props = {};
                 props.number.speed = drag_speed(context, FLOAT_SPEED);
@@ -967,7 +1242,13 @@ namespace conjure::editor::ui {
                 // A component a pin keeps alone shows the persisted mark on its own field (item 14f); a colour edited
                 // as numbers is pinned by channel as any plain vector is (item 14e).
                 props.persisted = context.persistedComponents;
-                (void) kit::vector_field(key, components, props, bounds);
+                if (context.edit != nullptr) {
+                    context.edit->describe(props);
+                }
+                step = kit::vector_field(key, components, props, bounds);
+            }
+            if (context.edit != nullptr) {
+                context.edit->record(step, components);
             }
             return accept_float_edit(std::span<const f32>(before.data(), components.size()), components);
         }
@@ -1019,7 +1300,23 @@ namespace conjure::editor::ui {
             props.number.speed = drag_speed(context, FLOAT_SPEED);
             props.marks = context.marks;
             props.tags = kit::vector_tags::RECT;
-            (void) kit::vector_field(VALUE_KEY, shown, props, line_of(context, 0));
+            if (context.edit != nullptr) {
+                context.edit->describe(props);
+            }
+            typed_row typing(
+              context.edit,
+              [](
+                const property_edit &state,
+                const kit::typed_text &typed,
+                core::json::document &target,
+                inspector_memory &memory
+              ) {
+                return type_axis(state, typed, property_edit::representation::CORNERS, {}, target, memory);
+            });
+            const auto step = kit::vector_field(VALUE_KEY, shown, props, line_of(context, 0));
+            if (context.edit != nullptr) {
+                context.edit->record(step, shown);
+            }
             if (!accept_float_edit(before, shown)) {
                 return false;
             }
@@ -1057,6 +1354,24 @@ namespace conjure::editor::ui {
             kit::store_f32(EULER_QUATERNION_KEYS[3], rotation.w);
             kit::store_bool(EULER_VALID_KEY, true);
             kit::store_bool(EULER_EDITED_KEY, edited);
+        }
+
+        /// <summary>
+        /// The angles and the rotation store_euler kept last in the current id scope.
+        /// </summary>
+        [[nodiscard]] inspector_memory stored_euler() {
+            inspector_memory memory = {};
+            memory.rotation = math::quat(
+              kit::stored_f32(EULER_QUATERNION_KEYS[3], 1.0f),
+              kit::stored_f32(EULER_QUATERNION_KEYS[0]),
+              kit::stored_f32(EULER_QUATERNION_KEYS[1]),
+              kit::stored_f32(EULER_QUATERNION_KEYS[2])
+            );
+            for (usize axis = 0; axis < memory.degrees.size(); ++axis) {
+                memory.degrees[axis] = kit::stored_f32(EULER_DEGREE_KEYS[axis]);
+                memory.values[axis] = kit::stored_f32(EULER_VALUE_KEYS[axis]);
+            }
+            return memory;
         }
 
         /// <summary>
@@ -1166,12 +1481,7 @@ namespace conjure::editor::ui {
               components[1],
               components[2]
             ));
-            const math::quat cached = math::quat(
-              kit::stored_f32(EULER_QUATERNION_KEYS[3], 1.0f),
-              kit::stored_f32(EULER_QUATERNION_KEYS[0]),
-              kit::stored_f32(EULER_QUATERNION_KEYS[1]),
-              kit::stored_f32(EULER_QUATERNION_KEYS[2])
-            );
+            const inspector_memory kept = stored_euler();
             std::array<f32, 3> degrees = {};   // short text for editing, or the angles as typed
             std::array<f32, 3> values = {};    // retain the full angles on axes the user leaves alone
             const f32 tolerance = kit::stored_bool(EULER_EDITED_KEY) ? EULER_CACHE_TOLERANCE : 0.0f;
@@ -1181,11 +1491,9 @@ namespace conjure::editor::ui {
                 // through inf * 0) may carry a sign. Typing an angle repairs the rotation, with the angles that are
                 // still not numbers taken as zero.
                 degrees.fill(std::numeric_limits<f32>::quiet_NaN());
-            } else if (kit::stored_bool(EULER_VALID_KEY) && math::same_rotation(cached, rotation, tolerance)) {
-                for (usize axis = 0; axis < degrees.size(); ++axis) {
-                    degrees[axis] = kit::stored_f32(EULER_DEGREE_KEYS[axis]);
-                    values[axis] = kit::stored_f32(EULER_VALUE_KEYS[axis]);
-                }
+            } else if (kit::stored_bool(EULER_VALID_KEY) && math::same_rotation(*kept.rotation, rotation, tolerance)) {
+                degrees = kept.degrees;
+                values = kept.values;
             } else {
                 values = rotation_angles(rotation);
                 degrees = short_angles(values, rotation);
@@ -1196,7 +1504,25 @@ namespace conjure::editor::ui {
             props.speed = ANGLE_SPEED;
             props.rounded = true;
             props.marks = context.marks;
-            (void) kit::angle_field(VALUE_KEY, degrees, props, bounds);
+            if (context.edit != nullptr) {
+                context.edit->describe(props);
+                context.edit->primary.degrees = degrees;
+                context.edit->primary.values = values;
+            }
+            typed_row typing(
+              context.edit,
+              [](
+                const property_edit &state,
+                const kit::typed_text &typed,
+                core::json::document &target,
+                inspector_memory &memory
+              ) {
+                return type_axis(state, typed, property_edit::representation::ANGLES, kit::ANGLE_UNIT, target, memory);
+            });
+            const auto step = kit::angle_field(VALUE_KEY, degrees, props, bounds);
+            if (context.edit != nullptr) {
+                context.edit->record(step, degrees);
+            }
             if (!accept_float_edit(before, degrees)) {
                 return false;
             }
@@ -1265,7 +1591,23 @@ namespace conjure::editor::ui {
             kit::vector_field_props props = {};
             props.number.speed = drag_speed(context, QUATERNION_SPEED);
             props.marks = context.marks;
+            if (context.edit != nullptr) {
+                context.edit->describe(props);
+            }
+            typed_row typing(
+              context.edit,
+              [](
+                const property_edit &state,
+                const kit::typed_text &typed,
+                core::json::document &target,
+                inspector_memory &memory
+              ) {
+                return type_axis(state, typed, property_edit::representation::QUATERNION, {}, target, memory);
+            });
             const kit::edit_result result = kit::vector_field(VALUE_KEY, numbers, props, bounds);
+            if (context.edit != nullptr) {
+                context.edit->record(result, numbers);
+            }
             const bool ended = result.committed || result.cancelled;
             if (ended) {
                 kit::store_bool(QUATERNION_DRAGGED_KEY, false);
@@ -1293,6 +1635,404 @@ namespace conjure::editor::ui {
                 return draw_quaternion(context, value, line_of(context, 0));
             }
             return draw_rotation(context, value, line_of(context, 0));
+        }
+
+        using representation = property_edit::representation;
+
+        [[nodiscard]] std::optional<i64> flag_bits(const core::reflect::enum_info &info, core::json::value value) {
+            return value.is_integer() ? std::optional<i64>(value.as_i64()) : info.parse_value(value.as_string());
+        }
+
+        [[nodiscard]] representation display_of(field_kind kind, const property_draw_context &context) {
+            if (kind == field_kind::TRANSFORM) {
+                return representation::ANGLES;      // of the rotation in it
+            }
+            if (kind == field_kind::QUAT) {
+                return context.form == VALUE_FORM_QUATERNION ? representation::QUATERNION : representation::ANGLES;
+            }
+            if (kind == field_kind::VEC4 && looks_like_corner_rect(context)) {
+                return representation::CORNERS;
+            }
+            return context.form == "hsva" ? representation::HSV : representation::DIRECT;
+        }
+
+        using selection_channels = std::array<f32, 4>;
+
+        // Interpret an object's stored numbers in the same coordinates as the active control, as its own row would
+        // with what it remembers.
+        [[nodiscard]] selection_channels shown_as(
+          const core::json::value &value,
+          representation form,
+          bool shortened,
+          const inspector_memory &memory = {},
+          const inspector_memory &primary = {}
+        ) {
+            selection_channels part = {};
+            (void) read_floats(value, std::span(part).first(std::min(value.size(), part.size())));
+            if (form == representation::ANGLES) {
+                const auto q = glm::normalize(math::quat(part[3], part[0], part[1], part[2]));
+                // Y = 120 and 180/60/180 describe the same orientation. An object turned exactly as the last selected
+                // one takes the angles on screen, whatever was typed for it before: equal rotations stay equal. Any
+                // other one takes the angles typed for it.
+                const inspector_memory *known = nullptr;
+                if (primary.rotation && math::same_rotation(q, *primary.rotation, 0.0f)) {
+                    known = &primary;
+                } else if (memory.rotation && math::same_rotation(q, *memory.rotation, EULER_CACHE_TOLERANCE)) {
+                    known = &memory;
+                }
+                if (known != nullptr) {
+                    const auto &angles = shortened ? known->degrees : known->values;
+                    std::copy(angles.begin(), angles.end(), part.begin());
+                    return part;
+                }
+                const auto full = rotation_angles(q);
+                const auto shown = shortened ? short_angles(full, q) : full;
+                return {shown[0], shown[1], shown[2], 0.0f};
+            }
+            if (form == representation::CORNERS) {
+                return {part[0], part[1], part[2] - part[0], part[3] - part[1]};
+            }
+            if (form == representation::HSV) {
+                const auto colour = kit::detail::as_hsv(part, memory.hue, memory.saturation);
+                return {colour.h, colour.s, colour.v, part[3]};
+            }
+            return part;
+        }
+
+        // The rotation a row edits: its value, or the one inside a transform.
+        [[nodiscard]] math::quat rotation_in(field_kind kind, const core::json::value &value) {
+            const auto stored = kind == field_kind::TRANSFORM ? value["rotation"] : value;
+            const auto part = shown_as(stored, representation::DIRECT, false);
+            return glm::normalize(math::quat(part[3], part[0], part[1], part[2]));
+        }
+
+        [[nodiscard]] math::quat rotation_of(const selection_channels &degrees) {
+            return glm::normalize(math::quat(glm::radians(math::vec3(degrees[0], degrees[1], degrees[2]))));
+        }
+
+        /// <summary>
+        /// Brings what is remembered of the selected objects up to date with their values, for a row that shows angles
+        /// or hues ('form'). The first time it is read where each object's own row keeps it, under the object's id, and
+        /// the last selected one's goes on in the row drawn for all of them ('scope'). From then on it follows the
+        /// values as a row does: angles are dropped once their rotation changed elsewhere, and the hue and saturation
+        /// are those of the colour. These go back to the object's own row, where the next colour made of a grey or
+        /// black takes them from; angles can be read from the rotation again.
+        /// </summary>
+        void recall_rows(
+          inspector_values &selection,
+          std::string_view pointer,
+          field_kind kind,
+          representation form,
+          std::string_view scope
+        ) {
+            // The ids draw_row_with and draw_transform push around these fields.
+            const auto in_row = [kind](std::string_view object, const auto &visit) {
+                const kit::id_scope row(object);
+                std::optional<kit::id_scope> part = {};
+                if (kind == field_kind::TRANSFORM) {
+                    part.emplace("rotation");
+                }
+                visit();
+            };
+            const bool hues = form == representation::HSV;
+            auto found = selection.memories.find(pointer);
+            if (found == selection.memories.end()) {
+                std::vector<inspector_memory> memories(selection.objects.size());
+                for (usize index = 0; index < memories.size(); ++index) {
+                    in_row(selection.objects[index].to_string(), [hues, &memory = memories[index]] {
+                        if (hues) {
+                            const kit::hsv_colour shown = kit::detail::shown_hsv(VALUE_KEY);
+                            memory.hue = shown.h;
+                            memory.saturation = shown.s;
+                        } else if (kit::stored_bool(EULER_EDITED_KEY)) {
+                            memory = stored_euler();
+                        }
+                    });
+                }
+                in_row(scope, [hues, &last = memories[selection.primary]] {
+                    if (hues) {
+                        kit::detail::show_hsv(VALUE_KEY, last.hue, last.saturation);
+                    } else if (last.rotation) {
+                        store_euler(last.degrees, last.values, *last.rotation, true);
+                    }
+                });
+                found = selection.memories.emplace(std::string(pointer), std::move(memories)).first;
+            }
+            for (usize index = 0; index < found->second.size(); ++index) {
+                inspector_memory &memory = found->second[index];
+                const auto stored = selection.samples[index].at_pointer(pointer);
+                if (!hues) {
+                    if (memory.rotation &&
+                      !math::same_rotation(rotation_in(kind, stored), *memory.rotation, EULER_CACHE_TOLERANCE)) {
+                        memory.rotation.reset();
+                    }
+                    continue;
+                }
+                const auto shown = shown_as(stored, form, true, memory);
+                if (all_finite(shown)) {
+                    memory.hue = shown[0];
+                    memory.saturation = shown[1];
+                    in_row(selection.objects[index].to_string(), [&memory] {
+                        kit::detail::show_hsv(VALUE_KEY, memory.hue, memory.saturation);
+                    });
+                }
+            }
+        }
+
+        // What the object's own row would remember of the numbers written: as short as it shows them, and in full.
+        void remember_axes(
+          inspector_memory &memory,
+          representation form,
+          const selection_channels &shown,
+          const selection_channels &part
+        ) {
+            if (form == representation::ANGLES) {
+                memory.rotation = rotation_of(part);
+                std::copy_n(shown.begin(), memory.degrees.size(), memory.degrees.begin());
+                std::copy_n(part.begin(), memory.values.size(), memory.values.begin());
+            } else if (form == representation::HSV) {
+                memory.hue = part[0];
+                memory.saturation = part[1];
+            }
+        }
+
+        [[nodiscard]] bool holds_axes(const core::json::value &value) {
+            return value.is_array() && value.size() >= 2 && value.size() <= 4;
+        }
+
+        // Store the numbers of the axes that changed, given in the coordinates of the active control.
+        [[nodiscard]] bool store_axes(
+          core::json::document &value,
+          selection_channels part,
+          representation form,
+          u32 axes
+        ) {
+            const usize count = value.root().size();
+            u32 affected = axes;
+            if (form == representation::ANGLES || form == representation::QUATERNION) {
+                std::optional<math::quat> rotation = {};
+                if (form == representation::ANGLES) {
+                    rotation = rotation_of(part);
+                } else {
+                    rotation = stored_rotation(part);
+                }
+                if (!rotation.has_value()) {
+                    return false;
+                }
+                part = {rotation->x, rotation->y, rotation->z, rotation->w};
+                affected = 15u;
+            } else if (form == representation::CORNERS) {
+                part[2] += part[0];
+                part[3] += part[1];
+                affected |= (affected & 3u) << 2u;
+            } else if (form == representation::HSV && (axes & 7u) != 0) {
+                kit::detail::set_hsv(part, {part[0], part[1], part[2]});
+                affected |= 7u;
+            }
+            // Do not round-trip an untouched channel through a different coordinate system.
+            constexpr std::array<std::string_view, 4> paths = {"/0", "/1", "/2", "/3"};
+            for (usize i = 0; i < count; ++i) {
+                if ((affected & (1u << i)) != 0 && (!std::isfinite(part[i]) || !value.set_pointer(paths[i], part[i]))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool patch_axes(
+          core::json::document &value,
+          const property_edit &edit,
+          inspector_memory &memory
+        ) {
+            if (!holds_axes(value.root())) {
+                return false;
+            }
+            auto shown = shown_as(value.root(), edit.form, true, memory, edit.primary);
+            auto part = shown_as(value.root(), edit.form, false, memory, edit.primary);
+            const selection_channels input = edit.form == representation::HSV ?
+              selection_channels{edit.hsv.h, edit.hsv.s, edit.hsv.v, edit.entered[3]} : edit.entered;
+            for (usize i = 0; i < value.root().size(); ++i) {
+                if ((edit.axes & (1u << i)) != 0) {
+                    shown[i] = input[i];
+                    part[i] = input[i];
+                }
+            }
+            remember_axes(memory, edit.form, shown, part);
+            return store_axes(value, part, edit.form, edit.axes);
+        }
+
+        // Type a text into one axis of another object. Its own number is the one its row alone would show, and the
+        // other axes keep every digit they have.
+        [[nodiscard]] bool type_axis(
+          const property_edit &state,
+          const kit::typed_text &typed,
+          property_edit::representation form,
+          std::string_view unit,
+          core::json::document &target,
+          inspector_memory &memory
+        ) {
+            if (!holds_axes(target.root()) || typed.part >= target.root().size()) {
+                return false;
+            }
+            selection_channels shown = shown_as(target.root(), form, true, memory, state.primary);
+            if (form == representation::CORNERS && !all_finite(shown)) {
+                // Without a corner and a size, a rectangle's row shows its four numbers.
+                form = representation::DIRECT;
+                shown = shown_as(target.root(), form, true);
+            }
+            kit::number_field_props number = {};
+            number.unit = unit;
+            const std::optional<f32> next = kit::detail::typed_number(typed.text, shown[typed.part], number);
+            if (!next.has_value() || !std::isfinite(*next)) {
+                return false;
+            }
+            if (!float_moved(shown[typed.part], *next)) {
+                return true;
+            }
+            selection_channels part = shown_as(target.root(), form, false, memory, state.primary);
+            shown[typed.part] = *next;
+            part[typed.part] = *next;
+            if (form == representation::ANGLES) {
+                // A typed angle repairs a rotation that is none, as in a row of its own.
+                const auto none = [](f32 angle) { return !std::isfinite(angle); };
+                std::ranges::replace_if(shown, none, 0.0f);
+                std::ranges::replace_if(part, none, 0.0f);
+            }
+            remember_axes(memory, form, shown, part);
+            return store_axes(target, part, form, 1u << typed.part);
+        }
+
+        void compare_axes(
+          inspector_values &selection,
+          std::string_view pointer,
+          field_kind kind,
+          property_draw_context &context,
+          property_edit &edit
+        ) {
+            auto &difference = selection.difference(pointer);
+            edit.differs = difference.mixed;
+            if (kind == field_kind::ENUM && context.field != nullptr && context.field->enumType != nullptr &&
+              context.field->enumType->isFlags) {
+                edit.flags = context.field->enumType;
+                if (difference.mixed && !difference.flags) {
+                    const auto first = flag_bits(*edit.flags, selection.samples.front().at_pointer(pointer));
+                    i64 mask = 0;
+                    for (const auto &sample : selection.samples) {
+                        const auto bits = flag_bits(*edit.flags, sample.at_pointer(pointer));
+                        mask |= first.value_or(0) ^ bits.value_or(0);
+                    }
+                    difference.flags = mask;
+                }
+                edit.mixedFlags = difference.flags.value_or(0);
+                return;
+            }
+            if (kind == field_kind::BOOL || !difference.mixed) {
+                return;
+            }
+            const bool vector = kind == field_kind::VEC2 || kind == field_kind::VEC3 ||
+              kind == field_kind::VEC4 || kind == field_kind::QUAT;
+            if (!vector || context.form == "hex" || context.form == "integer") {
+                context.marks |= kit::field_mark_flags::MIXED;
+                return;
+            }
+            if (!difference.axes) {
+                inspector_memory primary = {};
+                const auto shown_of = [&](usize index) {
+                    const auto stored = selection.samples[index].at_pointer(pointer);
+                    return shown_as(stored, edit.form, true, selection.memory(pointer, index), primary);
+                };
+                const auto last = shown_of(selection.primary);
+                if (edit.form == representation::ANGLES) {
+                    // The angles on screen, which count for every object turned the same, as in an edit.
+                    primary.rotation = rotation_in(kind, selection.samples[selection.primary].at_pointer(pointer));
+                    std::copy_n(last.begin(), primary.degrees.size(), primary.degrees.begin());
+                }
+                u8 mask = 0;
+                for (usize index = 0; index < selection.samples.size(); ++index) {
+                    const auto shown = shown_of(index);
+                    for (usize i = 0; i < shown.size(); ++i) {
+                        if (shown[i] != last[i]) {
+                            mask |= static_cast<u8>(1u << i);
+                        }
+                    }
+                }
+                difference.axes = mask;
+            }
+            edit.mixed = *difference.axes;
+        }
+
+        void collect_edit(
+          inspector_values &selection,
+          std::string_view path,
+          std::string_view pointer,
+          const core::json::document &value,
+          property_edit &edit,
+          bool changed,
+          bool fromMenu
+        ) {
+            auto &draft = selection.draft;
+            const bool holding = draft.path == path;
+            if (!fromMenu && edit.gesture) {
+                const auto &gesture = *edit.gesture;
+                if (holding && draft.pickerStart) {
+                    edit.pickerStart = draft.pickerStart;
+                }
+                if (!gesture.cancelled && !gesture.committed) {
+                    if (changed || holding) {
+                        draft = {std::string(path), value, kit::require_kit().frame(), edit.pickerStart};
+                    }
+                    return;
+                }
+                if (holding) {
+                    draft = {};
+                }
+                // A grey takes a hue, and black a saturation, without a new value.
+                const bool remembered = edit.form == representation::HSV && edit.axes != 0;
+                if (gesture.cancelled || (!changed && !holding && !edit.differs && !remembered)) {
+                    return;
+                }
+                if (edit.pickerStart && !edit.typed) {
+                    // The picker returns RGB even in an HSV row. Compare with the start of this drag,
+                    // not just the preceding frame, which can already show the released colour.
+                    edit.form = representation::DIRECT;
+                    edit.axes = 0;
+                    for (usize i = 0; i < edit.entered.size(); ++i) {
+                        if (edit.entered[i] != (*edit.pickerStart)[i]) {
+                            edit.axes |= static_cast<u8>(1u << i);
+                        }
+                    }
+                    if (edit.axes == 0) {
+                        return;
+                    }
+                }
+            } else if (!changed) {
+                return;
+            }
+            draft = {};
+            selection.replace(path, pointer, value);
+            if (!fromMenu && edit.typed) {
+                selection.writes.back().patch = std::move(edit.typed);
+            } else if (!fromMenu && edit.flags != nullptr && edit.toggle != 0) {
+                selection.writes.back().patch = [edit](core::json::document &target, inspector_memory &) {
+                    const auto before = flag_bits(*edit.flags, target.root());
+                    if (!before) {
+                        return false;
+                    }
+                    const i64 next = edit.enable ? (*before | edit.toggle) : (*before & ~edit.toggle);
+                    const auto text = edit.flags->format_value(next);
+                    target = text ? scalar(std::string_view(*text)) : scalar(next);
+                    return true;
+                };
+            } else if (edit.axes != 0) {
+                if (!fromMenu) {
+                    remember_shown(edit);
+                }
+                selection.writes.back().patch = [edit](core::json::document &target, inspector_memory &memory) {
+                    return edit_part(target, edit.member, [&](core::json::document &part) {
+                        return patch_axes(part, edit, memory);
+                    });
+                };
+            }
         }
 
         // A colour with non-finite channels falls back to a plain numeric vector, including its menu.
@@ -1353,28 +2093,57 @@ namespace conjure::editor::ui {
                   {"scale", core::json::array({1.0f, 1.0f, 1.0f})},
                 });
             }
-            bool changed = false;
-            // Its position, rotation (Euler degrees) and scale on three lines, each part keyed by its name.
-            std::array<f32, 3> position = {};
-            (void) read_floats(value.root()["position"], position);
-            if (draw_floats(context, position, false, "position", line_of(context, 0))) {
-                value.set("position", floats_to_json(position));
-                changed = true;
+            if (whole.edit != nullptr) {
+                whole.edit->gesture.emplace();
             }
-            {
+            bool changed = false;
+            // For several objects each part has an edit of its own. The row's becomes the one something happened in.
+            const auto draw_part = [&](std::string_view name, representation form, const auto &draw) {
+                property_edit part = {};
+                if (whole.edit != nullptr) {
+                    part.form = form;
+                    part.differs = whole.edit->differs;
+                    part.primary = whole.edit->primary;
+                    part.selection = whole.edit->selection;
+                    part.pointer = whole.edit->pointer;
+                    part.member = name;
+                    context.edit = &part;
+                }
+                const bool moved = draw();
+                context.edit = whole.edit;
+                changed = changed || moved;
+                if (whole.edit != nullptr && (moved || part.gesture->committed || part.gesture->cancelled)) {
+                    *whole.edit = std::move(part);
+                }
+            };
+            // Its position, rotation (Euler degrees) and scale on three lines, each part keyed by its name.
+            draw_part("position", representation::DIRECT, [&] {
+                std::array<f32, 3> position = {};
+                (void) read_floats(value.root()["position"], position);
+                if (!draw_floats(context, position, false, "position", line_of(context, 0))) {
+                    return false;
+                }
+                value.set("position", floats_to_json(position));
+                return true;
+            });
+            draw_part("rotation", representation::ANGLES, [&] {
                 const kit::id_scope rotationIds("rotation");
                 core::json::document rotation = core::json::document::from_value(value.root()["rotation"]);
-                if (draw_rotation(context, rotation, line_of(context, 1))) {
-                    value.set("rotation", rotation);
-                    changed = true;
+                if (!draw_rotation(context, rotation, line_of(context, 1))) {
+                    return false;
                 }
-            }
-            std::array<f32, 3> scale = {1.0f, 1.0f, 1.0f};
-            (void) read_floats(value.root()["scale"], scale);
-            if (draw_floats(context, scale, false, "scale", line_of(context, 2))) {
+                value.set("rotation", rotation);
+                return true;
+            });
+            draw_part("scale", representation::DIRECT, [&] {
+                std::array<f32, 3> scale = {1.0f, 1.0f, 1.0f};
+                (void) read_floats(value.root()["scale"], scale);
+                if (!draw_floats(context, scale, false, "scale", line_of(context, 2))) {
+                    return false;
+                }
                 value.set("scale", floats_to_json(scale));
-                changed = true;
-            }
+                return true;
+            });
             return changed;
         }
 
@@ -1409,8 +2178,14 @@ namespace conjure::editor::ui {
                 props.label = shown;
                 props.checked = (bits & bit) == bit;
                 props.marks = context.marks;
+                props.partly = context.edit != nullptr && (context.edit->mixedFlags & bit) != 0;
                 if (kit::checkbox(name, props, line_of(context, line))) {
-                    updated = props.checked ? (updated & ~bit) : (updated | bit);
+                    const bool enable = props.partly || !props.checked;
+                    updated = enable ? (updated | bit) : (updated & ~bit);
+                    if (context.edit != nullptr) {
+                        context.edit->toggle = bit;
+                        context.edit->enable = enable;
+                    }
                     changed = true;
                 }
                 ++line;
@@ -1785,7 +2560,8 @@ namespace conjure::editor::ui {
             return false;
         }
         const core::json::value start = values->defaults->at_pointer(std::string_view(pointer).substr(basePointer));
-        return start.is_valid() && !same_json_value(value, start);
+        return start.is_valid() && (!same_json_value(value, start) ||
+          (values->selection != nullptr && values->selection->difference(pointer).mixed));
     }
 
     std::string property_drawer_registry::field_walk::form_key() const {
@@ -1832,7 +2608,13 @@ namespace conjure::editor::ui {
             .forms = forms,
             .form = form,
             .hdr = hdr,
+            .singleOnly = values != nullptr && values->selection != nullptr,
         };
+        // Container menus have no enclosing value field to keep a pending Paste on its original selection.
+        std::optional<kit::id_scope> targets = {};
+        if (field.container && menu.singleOnly) {
+            targets.emplace(valueScope);
+        }
         field_menu_reply reply = draw_field_menu(clicks, menu);
         menu_answer answer = {};
         answer.pinChosen = reply.pin;
@@ -1849,6 +2631,7 @@ namespace conjure::editor::ui {
             }
         } else if (reply.pasted.has_value()) {
             answer.value = prepared.has_value() ? std::move(prepared) : std::move(reply.pasted);
+            answer.rgbOnly = reply.colourChannels == 3;
         }
         return answer;
     }
@@ -1937,6 +2720,8 @@ namespace conjure::editor::ui {
       const field_walk *walk
     ) const {
         const bool hasMenu = walk != nullptr && !context.name.empty();
+        auto *selection = walk != nullptr && walk->values != nullptr ? walk->values->selection : nullptr;
+        const bool absent = selection != nullptr && selection->difference(walk->pointer).missing;
         kit::property_row_props props = {};
         props.label = context.label;
         props.hint = context.help;
@@ -1956,14 +2741,10 @@ namespace conjure::editor::ui {
           context.assetParts->picker != nullptr && context.assetType == asset_picker::TEXTURE) {
             props.lines = 2;
         }
-        props.readOnly = context.readOnly;
+        props.readOnly = context.readOnly || absent;
         props.valueClicks = hasMenu;
         props.item = walk != nullptr ? walk->item : nullptr;
         kit::property_row row(section, key, props);
-        std::optional<kit::id_scope> values = std::nullopt;
-        if (!valueScope.empty()) {
-            values.emplace(valueScope);
-        }
         property_draw_context inner = context;
         // The row is the layout host while it lives: the drawer's fields land in its values slot.
         inner.row = &row;
@@ -1983,17 +2764,46 @@ namespace conjure::editor::ui {
             const std::string_view chosen = walk->values->form(walk->form_key());
             inner.form = displayed_form(forms, chosen, default_form(*walk->values, forms), hdr);
         }
+        property_edit edit = {};
+        if (selection != nullptr) {
+            inner.readOnly = props.readOnly;
+            inner.edit = &edit;
+            edit.selection = selection;
+            edit.pointer = walk->pointer;
+            edit.form = display_of(kind, inner);
+            const bool angles = edit.form == representation::ANGLES;
+            if (auto &difference = selection->difference(walk->pointer); difference.form != inner.form) {
+                // The values were read anew, or a person chose another form. A form without angles or hues leaves what
+                // is remembered of them alone, as an object's own row does.
+                difference.form.emplace(inner.form);
+                difference.axes.reset();
+                if (angles || edit.form == representation::HSV) {
+                    recall_rows(*selection, walk->pointer, kind, edit.form, valueScope);
+                }
+            }
+            if (angles) {
+                // Compare with the primary's live rotation, before substituting any drag preview.
+                edit.primary.rotation = rotation_in(kind, value.root());
+            }
+            compare_axes(*selection, walk->pointer, kind, inner, edit);
+            auto &draft = selection->draft;
+            if (draft.path == walk->path) {
+                if (draft.frame + 1 == kit::require_kit().frame()) {
+                    value = draft.value;
+                } else {
+                    draft = {};
+                }
+            }
+        }
+        std::optional<kit::id_scope> values = std::nullopt;
+        if (!valueScope.empty()) {
+            values.emplace(valueScope);
+        }
+        bool fromMenu = false;
         property_row_reply reply = {};
         if (module == nullptr) {
-            // Stop can restore a scene with the very same guid. Keep active fields local to each session.
-            std::optional<kit::id_scope> sceneScope = {};
-            std::optional<kit::id_scope> playScope = {};
-            if (!forms.empty() && inner.objects != nullptr) {
-                sceneScope.emplace(inner.objects->scene);
-                playScope.emplace(inner.objects->play);
-            }
             const bool disabled = walk != nullptr && walk->values != nullptr && walk->values->disableFields;
-            const kit::disabled_scope controls(disabled);
+            const kit::disabled_scope controls(disabled || absent);
             const bool layer = walk != nullptr && (walk->path == "conjure.physics.rigid_body.layer" ||
               walk->path == "conjure.physics.character_controller.layer");
             const bool group = walk != nullptr && walk->path == "conjure.audio.audio_source.group";
@@ -2015,10 +2825,17 @@ namespace conjure::editor::ui {
         if (hasMenu) {
             const property_field field = walk->here(context.field, false);
             field_walk::menu_answer answer =
-              walk->answer_menu(clicks_of(row), field, marks, value.root(), context.readOnly, forms, inner.form, hdr);
+              walk->answer_menu(clicks_of(row), field, marks, value.root(), props.readOnly, forms, inner.form, hdr);
             reply.pinPressed = reply.pinPressed || answer.pinChosen;
             if (answer.value.has_value()) {
                 value = std::move(*answer.value);
+                // The clipboard is already in RGB space, including when the row displays HSV.
+                edit = {};
+                if (selection != nullptr && answer.rgbOnly) {
+                    edit.axes = 7;
+                    (void) read_floats(value.root(), std::span(edit.entered).first(3));
+                }
+                fromMenu = true;
                 reply.changed = true;
             }
         }
@@ -2030,6 +2847,13 @@ namespace conjure::editor::ui {
               *at,
               kit::require_kit().tokens()
             );
+        }
+        if (selection != nullptr) {
+            if (!props.readOnly) {
+                collect_edit(*selection, walk->path, walk->pointer, value, edit, reply.changed, fromMenu);
+            }
+            // The component stays intact. Only the selected member goes to component.set_many.
+            reply.changed = false;
         }
         return reply;
     }
@@ -2195,6 +3019,22 @@ namespace conjure::editor::ui {
                 value = scalar(0.0);
             }
             const std::pair<usize, usize> mark = walk.enter_member(field.name);
+            if ((joint || light) && walk.values != nullptr && walk.values->selection != nullptr) {
+                // A setting such as a spot cone must apply to all the objects this edit would affect.
+                auto &selection = *walk.values->selection;
+                auto &visible = selection.difference(walk.pointer).visible;
+                if (!visible.has_value()) {
+                    const auto parent = std::string_view(walk.pointer).substr(0, mark.second);
+                    visible = std::ranges::all_of(selection.samples, [&](const auto &sample) {
+                        return joint ? joint_row(field.name, sample.root()) :
+                          light_row(field.name, sample.at_pointer(parent));
+                    });
+                }
+                if (!*visible) {
+                    walk.leave(mark);
+                    continue;
+                }
+            }
             bool fieldChanged = false;
             const module_drawer_entry *module =
               field.kind == field_kind::STRUCT ? module_drawer_of(field.structType) : nullptr;
@@ -2611,6 +3451,22 @@ namespace conjure::editor::ui {
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
         props.valueClicks = true;
+        auto *selection = walk.values != nullptr ? walk.values->selection : nullptr;
+        if (selection != nullptr && value.root().is_array() && selection->difference(walk.pointer).mixed) {
+            // A list with different contents has no common order to edit by index. Its menu
+            // still replaces the whole list with the default or a compatible clipboard value.
+            const kit::property_row row(*walk.section, walk.pointer, {
+              .label = props.label, .hint = props.hint, .marks = props.marks, .valueClicks = true,
+            });
+            std::string empty = {};
+            const auto flags = kit::field_mark_flags::MIXED | kit::field_mark_flags::READ_ONLY;
+            (void) kit::text_field(VALUE_KEY, empty, {.marks = flags}, row.line(0));
+            const auto answer = walk.answer_menu(clicks_of(row), walk.here(field, true), marks, value.root(), readOnly);
+            if (answer.value) {
+                selection->replace(walk.path, walk.pointer, *answer.value);
+            }
+            return false;
+        }
         const bool editableList = list != nullptr && !readOnly &&
           (walk.values == nullptr || !walk.values->disableFields);
         props.canAdd = editableList && list->newItem.has_value() && walk.listEdit != nullptr;
@@ -2638,6 +3494,10 @@ namespace conjure::editor::ui {
         if (answer.value.has_value()) {
             value = std::move(*answer.value);
             changed = true;
+        }
+        if (selection != nullptr && changed) {
+            selection->replace(walk.path, walk.pointer, value);
+            return false;
         }
         return changed;
     }

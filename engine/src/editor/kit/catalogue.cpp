@@ -262,17 +262,18 @@ namespace conjure::editor::kit {
             {"value", NUMBER, "", {}, EDITED, "The number (f64, f32, i64, i32 or u64)."},
         }};
 
-        constexpr std::array<prop_desc, 7> VECTOR_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 8> VECTOR_FIELD_PROPS = {{
             {"number", RECORD, "{}", {}, FIXED, "Every component's number field props."},
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "Every component's marks."},
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
             {"tags", ENUM, "axes", VECTOR_TAGS, FIXED, "The components' tags: X Y Z W, R G B A, none, or X Y W H."},
             {"mixed", INTEGER, "0", {}, BOUND, "Bit k set: component k shows a mixed value."},
             {"persisted", INTEGER, "0", {}, BOUND, "Bit k set: component k shows the persisted mark."},
+            {"editedAxes", RECORD, "none", {}, FIXED_NULLABLE, "Out: bit k set as component k changes or commits."},
             {"values", LIST, "", {}, EDITED, "The components (two to four)."},
         }};
 
-        constexpr std::array<prop_desc, 10> ANGLE_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 11> ANGLE_FIELD_PROPS = {{
             {"speed", NUMBER, "0.5", {}, FIXED, "Degrees per pixel dragged."},
             {"minimum", NUMBER, "-inf", {}, BOUND, "The smallest angle."},
             {"maximum", NUMBER, "inf", {}, BOUND, "The largest angle."},
@@ -282,6 +283,7 @@ namespace conjure::editor::kit {
             {"mixed", INTEGER, "0", {}, BOUND, "Bit k set: component k shows a mixed value."},
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
             {"rounded", BOOL, "false", {}, FIXED, "At rest an angle shows to three decimals, or as many as fit."},
+            {"editedAxes", RECORD, "none", {}, FIXED_NULLABLE, "Out: bit k set as component k changes or commits."},
             {"degrees", LIST, "", {}, EDITED, "The angles in degrees (a rotation's Euler angles)."},
         }};
 
@@ -314,11 +316,14 @@ namespace conjure::editor::kit {
             {"value", COLOUR, "", {}, EDITED, "The colour (a theme colour or channels)."},
         }};
 
-        constexpr std::array<prop_desc, 5> COLOUR_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 8> COLOUR_FIELD_PROPS = {{
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The numbers' and the swatch's marks."},
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
             {"alpha", BOOL, "true", {}, FIXED, "Shows and edits the alpha of four channels."},
             {"hdr", BOOL, "false", {}, FIXED, "The channels may lie past 1 and below 0."},
+            {"mixed", INTEGER, "0", {}, BOUND, "Bit k set: number k of the form shown shows a mixed value."},
+            {"editedAxes", RECORD, "none", {}, FIXED_NULLABLE, "Out: bit k set as component k changes or commits."},
+            {"editedHsv", RECORD, "none", {}, FIXED_NULLABLE, "Out: the hue and saturation an edit of a grey keeps."},
             {"channels", LIST, "", {}, EDITED, "The channels (three or four)."},
         }};
 
@@ -700,7 +705,7 @@ namespace conjure::editor::kit {
             {"page", BOOL, "false", {}, FIXED, "A settings window's page: plain titles, taller rows, always open."},
         }};
 
-        constexpr std::array<prop_desc, 14> PROPERTY_SECTION_PROPS = {{
+        constexpr std::array<prop_desc, 16> PROPERTY_SECTION_PROPS = {{
             {"title", STRING, "", {}, BOUND, "The header's title."},
             {"icon", ICON, "", {}, FIXED, "An icon before the title."},
             {"tag", STRING, "", {}, BOUND, "A mono tag at the header's end."},
@@ -716,6 +721,8 @@ namespace conjure::editor::kit {
             {"hint", STRING, "", {}, BOUND, "The header's tooltip, including over the tag."},
             {"keepTitle", BOOL, "false", {}, FIXED, "Cut the tag first to leave the title at least half the space."},
             {"problem", BOOL, "false", {}, BOUND, "A tinted header with an error sign beside the title."},
+            {"partlyChecked", BOOL, "false", {}, BOUND, "Only a part of what the checkbox switches is on."},
+            {"checkScope", INTEGER, "none", {}, FIXED_NULLABLE, "What the checkbox acts on; a change ends its press."},
         }};
 
         constexpr std::array<event_desc, 3> SECTION_EVENTS = {{

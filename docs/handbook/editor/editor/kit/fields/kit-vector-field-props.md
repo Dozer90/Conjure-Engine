@@ -31,6 +31,7 @@ struct vector_field_props
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">editedAxes</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u8">u8</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">marks</code></td><td><code class="signature"><a href="../widget.html#symbol-kit-field-mark-flags">field_mark_flags</a></code></td><td><code class="signature">field_<wbr>mark_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">mixed</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u8">u8</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">number</code></td><td><code class="signature"><a href="kit-number-field-props.html">number_field_props</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
