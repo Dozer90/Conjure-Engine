@@ -435,13 +435,14 @@ namespace conjure::editor::duplicating {
         );
     }
 
-    core::result<void> check_available(editor_context &context) {
+    core::result<void> check_available(editor_context &context, bool undoCopies) {
         auto *database = context.asset_database();
         if (!context.play().is_editing() || !database || !context.project() || database->vfs().is_read_only() ||
             !dynamic_cast<vfs::native_file_system *>(&database->vfs())) {
             return invalid_args("Stop Play and open a writable project before duplicating assets.");
         }
-        if (context.imports().running() || database->has_open_batch() || database->deferred_imports().remaining != 0) {
+        const bool pending = context.imports().running() || database->deferred_imports().remaining != 0;
+        if (database->has_open_batch() || (pending && !(undoCopies && database->importing_copies()))) {
             return core::make_error(protocol_error_code::BUSY, "Wait for asset imports to finish.");
         }
         return core::status::success();

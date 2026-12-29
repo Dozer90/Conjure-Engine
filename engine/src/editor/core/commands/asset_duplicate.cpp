@@ -193,7 +193,6 @@ namespace conjure::editor::duplicating {
     core::result<command_outcome> duplicate(command_invocation &invocation, const history *previous) {
         auto &context = invocation.context;
         support::tell_history(invocation, true);
-        CONJURE_TRY(check_available(context));
         auto &store = context.undo_payloads();
         if (store.duplicate_progress()) {
             return core::make_error(protocol_error_code::BUSY, "Wait for Duplicate to finish.");
@@ -206,6 +205,7 @@ namespace conjure::editor::duplicating {
             invocation.reply.succeed_mutation(std::move(result));
             return command_outcome{};
         }
+        CONJURE_TRY(check_available(context));
         if (context.dispatcher().requires_synchronous_completion() ||
             context.dispatcher().exceeds_pending_limit(invocation.clientId)) {
             return core::make_error(protocol_error_code::BUSY, "Duplicate needs an available asynchronous request.");

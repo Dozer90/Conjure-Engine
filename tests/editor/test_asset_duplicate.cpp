@@ -554,6 +554,165 @@ TEST_SUITE("editor/asset_duplicate") {
         CHECK(read_text_file(root / "Map 2.txt") == "loose");
     }
 
+    static void make_pack(headless_editor &editor, usize count) {
+        for (usize index = 0; index < count; ++index) {
+            const auto path = std::format("Pack/{}.dat", index);
+            write_file_with_folders(editor.project_directory() / "assets" / path, "one");
+            (void) editor.ok("asset.import", core::json::object({{"source", path}}));
+        }
+    }
+
+    TEST_CASE("asset.duplicate - only more than five sources start background imports") {
+        headless_editor editor(editor_test::one_worker_options());
+        make_pack(editor, 5);
+        const auto root = editor.project_directory() / "assets";
+        write_file_with_folders(root / "Pack/extra.txt", "loose");
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
+        CHECK_FALSE(editor.context().imports().running());
+        CHECK(read_text_file(root / "Pack 2/extra.txt") == "loose");
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto copy = database.find_by_path("assets://Pack 2/4.dat");
+        REQUIRE(copy.has_value());
+        CHECK_FALSE(database.is_stale(*copy));
+    }
+
+    TEST_CASE("asset.duplicate - six copies import across frames and Undo takes the whole set back") {
+        const editor_test::busy_clock busy = {};
+        headless_editor editor(editor_test::one_worker_options());
+        make_pack(editor, 6);
+        auto &context = editor.context();
+        auto &imports = context.imports();
+        imports.set_clock(&busy);
+        const auto cursor = context.undo().cursor();
+        const auto root = editor.project_directory() / "assets";
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
+        REQUIRE(imports.running());
+        CHECK(imports.progress().total == 6);
+        CHECK(imports.progress().remaining == 6);
+        CHECK(context.undo().cursor() == cursor + 1);
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto copy = database.find_by_path("assets://Pack 2/0.dat");
+        REQUIRE(copy.has_value());
+        CHECK(database.is_import_deferred(*copy));
+        CHECK(editor.fail("asset.duplicate", duplicate_args("assets://Pack")) == protocol_error_code::BUSY);
+        CHECK_FALSE(std::filesystem::exists(root / "Pack 3"));
+
+        SUBCASE("before the first import") {}
+        SUBCASE("after one frame") {
+            editor.pump(1);
+            CHECK(imports.progress().remaining == 4);
+        }
+        SUBCASE("a refused Undo leaves every pending source alone") {
+            const auto extra = root / "Pack 2/later.txt";
+            write_file_with_folders(extra, "outside");
+            CHECK_FALSE(editor.send("history.undo").ok);
+            CHECK(read_text_file(extra) == "outside");
+            CHECK(imports.progress().remaining == 6);
+            REQUIRE(std::filesystem::remove(extra));
+        }
+        (void) editor.ok("history.undo");
+        CHECK(context.undo().cursor() == cursor);
+        CHECK_FALSE(imports.running());
+        CHECK_FALSE(database.contains(*copy));
+        CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
+        CHECK(read_text_file(root / "Pack/0.dat") == "one");
+
+        (void) editor.ok("history.redo");
+        CHECK(database.find_by_path("assets://Pack 2/0.dat") == copy);
+        CHECK(imports.progress().remaining == 6);
+        editor.pump(3);
+        CHECK_FALSE(imports.running());
+        CHECK_FALSE(database.is_stale(*copy));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(database.contains(*copy));
+        imports.set_clock(nullptr);
+    }
+
+    TEST_CASE("asset.duplicate - a client gets Busy and can undo without waiting for all the copies") {
+        const editor_test::busy_clock busy = {};
+        headless_editor editor(editor_test::one_worker_options());
+        editor_test::loopback_session client(editor);
+        (void) client.ok("session.hello", core::json::object({{"clientName", "copy"}}));
+        make_pack(editor, 12);
+        editor.context().imports().set_clock(&busy);
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
+        const auto again = client.request("asset.duplicate", duplicate_args("assets://Pack"));
+        REQUIRE_FALSE(again.ok);
+        CHECK(again.errorCode == protocol_error_code::BUSY);
+        REQUIRE(editor.context().imports().running());
+        (void) client.ok("history.undo");
+        CHECK_FALSE(editor.context().imports().running());
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets/Pack 2"));
+        const auto log = read_text_file(editor.project_directory() / ".conjure/cache/import_log.txt");
+        CHECK_FALSE(log.starts_with("imported 12 source(s)"));
+        editor.context().imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("asset.duplicate - a part listed in metadata alone still belongs to its copied source") {
+        headless_editor editor(editor_test::one_worker_options());
+        make_pack(editor, 6);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto original = database.find_by_path("assets://Pack/0.dat");
+        REQUIRE(original.has_value());
+        auto meta = database.read_meta(*original);
+        CONJURE_REQUIRE_OK(meta);
+        meta->subAssets.push_back({.subPath = "retired", .id = assets::asset_id::generate()});
+        CONJURE_REQUIRE_OK(database.write_meta(*original, *meta));
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
+        const auto copy = database.find_by_path("assets://Pack 2/0.dat");
+        REQUIRE(copy.has_value());
+        const auto copied = database.read_meta(*copy);
+        CONJURE_REQUIRE_OK(copied);
+        REQUIRE(copied->subAssets.size() == 1);
+        const auto part = copied->subAssets.front().id;
+        CHECK(part != meta->subAssets.front().id);
+        REQUIRE(editor_test::pump_until(editor, [&]() { return !editor.context().imports().running(); }));
+        CHECK_FALSE(database.contains(part));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(database.contains(*copy));
+        (void) editor.ok("history.redo");
+        CHECK(database.find_by_path("assets://Pack 2/0.dat") == copy);
+        CHECK(database.contains(part));
+    }
+
+    TEST_CASE("asset.duplicate - a late failure keeps the copy its message and Undo") {
+        headless_editor editor(editor_test::one_worker_options());
+        editor.log().allow_errors();
+        make_pack(editor, 5);
+        const auto root = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(root / "Pack/Stone.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "Pack/Stone.png"}}));
+        write_file_with_folders(root / "Pack/Stone.png", "broken");
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
+        REQUIRE(editor.context().imports().running());
+        REQUIRE(editor_test::pump_until(editor, [&]() { return !editor.context().imports().running(); }));
+        CHECK(read_text_file(root / "Pack 2/Stone.png") == "broken");
+        const auto log = read_text_file(editor.project_directory() / ".conjure/cache/import_log.txt");
+        CHECK(log.find("Pack 2/Stone.png") != std::string::npos);
+        CHECK(log.find("1 failed") != std::string::npos);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
+    }
+
+    TEST_CASE("asset.duplicate - closing the project leaves the copies and detaches the old imports") {
+        const editor_test::busy_clock busy = {};
+        headless_editor editor(editor_test::one_worker_options());
+        make_pack(editor, 12);
+        const auto root = editor.project_directory();
+        const auto other = root / "second";
+        editor_test::write_project(other, "second");
+        editor.trust_project(other);
+        editor.context().imports().set_clock(&busy);
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
+        REQUIRE(editor.context().imports().running());
+        (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}}));
+        editor.pump(1);
+        REQUIRE(editor.context().project()->description().name == "second");
+        CHECK_FALSE(editor.context().imports().running());
+        CHECK(read_text_file(root / "assets/Pack 2/11.dat") == "one");
+        editor.context().imports().set_clock(nullptr);
+    }
+
     TEST_CASE("asset.duplicate - the files of a folder are imported together") {
         headless_editor editor = {};
         const auto root = editor.project_directory();

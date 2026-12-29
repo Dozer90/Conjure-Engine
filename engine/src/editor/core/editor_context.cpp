@@ -1139,6 +1139,19 @@ namespace conjure::editor {
             if (!mImports.running() || runs_during_imports(request.command)) {
                 return false;
             }
+            // A published Duplicate is already one history step. Keep its Undo and the busy answer for a
+            // second Duplicate available to clients too. Never bypass this client's earlier held request.
+            if (asset_database()->importing_copies()) {
+                if (request.command == "asset.duplicate") {
+                    return false;
+                }
+                if (request.command == "history.undo" && mUndo.can_undo()) {
+                    const auto &step = *mUndo.entries()[mUndo.cursor() - 1];
+                    if (step.undo.size() == 1 && step.undo.front().name == "asset.duplicate") {
+                        return false;
+                    }
+                }
+            }
             reason = hold_reason::IMPORTS;
             CONJURE_LOG_INFO(
               LOG_EDITOR,

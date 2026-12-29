@@ -1972,6 +1972,47 @@ TEST_SUITE("assets/asset_database") {
         CHECK_FALSE(database.contains(*part));
     }
 
+    TEST_CASE("asset_database - copied sources wait in order and only a successful grouped removal drops them") {
+        const conjure::testing::temp_directory project("waiting_copies");
+        core::vfs::native_file_system files(project.path());
+        pipeline_fixture fixture(files);
+        auto &database = *fixture.database;
+        CONJURE_REQUIRE_OK(project.write_text("assets/copies/a.ta", "first"));
+        CONJURE_REQUIRE_OK(project.write_text("assets/copies/b.ta", "second"));
+        CONJURE_REQUIRE_OK(project.write_text("assets/other.ta", "not a copy"));
+        const auto a = database.add_file("assets://copies/a.ta");
+        const auto b = database.add_file("assets://copies/b.ta");
+        const auto other = database.add_file("assets://other.ta");
+        CONJURE_REQUIRE_OK(a);
+        CONJURE_REQUIRE_OK(b);
+        CONJURE_REQUIRE_OK(other);
+        const auto copies = database.capture_folder("assets://copies");
+        const auto outside = database.capture_folder("assets://other.ta");
+        CONJURE_REQUIRE_OK(copies);
+        CONJURE_REQUIRE_OK(outside);
+        const assets::asset_id order[] = {*b, *a};
+        database.defer_copies(order, *a);
+        CHECK_FALSE(database.is_import_deferred(*other));
+        const auto batch = database.next_deferred({.sources = 10});
+        REQUIRE(batch.size() == 1);
+        CHECK(batch.front() == *b);
+        const assets::asset_database::folder_records *const target[] = {&copies.value()};
+        const assets::asset_database::folder_records *const wrong[] = {&outside.value()};
+        const auto move = []() { return core::status::success(); };
+        const auto blocked = []() -> core::result<void> {
+            return core::error(core::error_code::IO_FAILURE, "held");
+        };
+        CONJURE_CHECK_ERROR(database.move_folders(wrong, false, move, true), core::error_code::INVALID_STATE);
+        CONJURE_CHECK_ERROR(database.move_folders(target, false, move), core::error_code::INVALID_STATE);
+        CONJURE_CHECK_ERROR(database.move_folders(target, false, blocked, true), core::error_code::IO_FAILURE);
+        CHECK(database.deferred_imports().remaining == 2);
+        CHECK(database.contains(*other));
+        CONJURE_REQUIRE_OK(database.move_folders(target, false, move, true));
+        CHECK(database.deferred_imports().remaining == 0);
+        CHECK_FALSE(database.contains(*a));
+        CHECK_FALSE(database.contains(*b));
+    }
+
     TEST_CASE("asset_database - several trees leave and come back in one step, or none of them does") {
         const conjure::testing::temp_directory project("several_trees");
         core::vfs::native_file_system files(project.path());

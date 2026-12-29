@@ -270,15 +270,11 @@ namespace conjure::editor::support {
                 std::filesystem::path mRoot = {};
                 std::vector<std::filesystem::path> mMade = {};      // below mRoot, parents first
                 core::file_lock mLock = {};
-                bool mFreshRoot = false;
                 bool mFreshState = false;                           // .conjure came with the lock
                 bool mKept = false;
 
             public:
-                /// <summary>
-                /// 'fresh' when the call that creates the project made the folder 'root' as well.
-                /// </summary>
-                new_project_folders(std::filesystem::path root, bool fresh);
+                explicit new_project_folders(std::filesystem::path root);
                 ~new_project_folders();
 
                 new_project_folders(const new_project_folders &) = delete;
@@ -302,9 +298,7 @@ namespace conjure::editor::support {
                 void keep() noexcept;
         };
 
-        new_project_folders::new_project_folders(std::filesystem::path root, bool fresh) :
-            mRoot(std::move(root)),
-            mFreshRoot(fresh) {}
+        new_project_folders::new_project_folders(std::filesystem::path root) : mRoot(std::move(root)) {}
 
         new_project_folders::~new_project_folders() {
             if (mKept) {
@@ -320,9 +314,6 @@ namespace conjure::editor::support {
                     (void) mLock.release_and_remove();
                 }
                 (void) core::vfs::remove_native_entry_below(mRoot, ".conjure", ENTRY);
-            }
-            if (mFreshRoot) {
-                (void) core::vfs::remove_native_entry_below(mRoot.parent_path(), mRoot.filename(), ENTRY);
             }
         }
 
@@ -404,6 +395,50 @@ namespace conjure::editor::support {
                 return io_error("The new file changed outside Conjure and was kept.");
             }
             return core::vfs::remove_native_entry_below(root, relative, core::vfs::native_cleanup::ENTRY);
+        }
+    }
+
+    core::result<bool> new_project_path::create(const std::filesystem::path &root) {
+        // Look for the nearest existing parent. A name is ours only if create_directory itself says so,
+        // even when another editor made the same path after this walk.
+        std::vector<std::filesystem::path> pending = {root};
+        for (auto next = root.parent_path(); !next.empty() && next != next.root_path(); next = next.parent_path()) {
+            const auto present = core::vfs::native_kind_of(next);
+            if (present.has_value() || present.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                break;
+            }
+            pending.push_back(next);
+        }
+        bool fresh = false;
+        for (auto path = pending.rbegin(); path != pending.rend(); ++path) {
+            std::error_code error = {};
+            fresh = std::filesystem::create_directory(core::native_path(*path), error);
+            if (error) {
+                return io_error(std::format(
+                  "cannot create '{}': {}", shown_path(*path), core::system_error_message(error)
+                ));
+            }
+            if (fresh) {
+                CONJURE_TRY_ASSIGN(const auto id, core::vfs::identify_native_directory(*path));
+                mMade.push_back({*path, id});
+            }
+        }
+        return fresh;
+    }
+
+    new_project_path::~new_project_path() {
+        namespace vfs = core::vfs;
+        for (auto made = mMade.rbegin(); made != mMade.rend(); ++made) {
+            const auto &path = made->path;
+            const auto kind = vfs::native_kind_of(path);
+            if (!kind.has_value() || kind.value() != vfs::native_entry_kind::DIRECTORY) {
+                continue;
+            }
+            const auto id = vfs::identify_native_directory(path);
+            if (id.has_value() && id->volume == made->identity.volume && id->file == made->identity.file) {
+                // ENTRY refuses a directory that has gained any files. Never descend into it.
+                (void) vfs::remove_native_entry_below(path.parent_path(), path.filename(), vfs::native_cleanup::ENTRY);
+            }
         }
     }
 
@@ -565,16 +600,10 @@ namespace conjure::editor::support {
             }
             // Fresh only when this call made the folder, under the account that runs the editor. An empty folder
             // that was already there is not: its owner, or anyone it lets write, can add a module.json later.
-            // Asking create_directories, not looking first, leaves no moment for someone to make it in between.
             const std::filesystem::path folder = root.has_filename() ? root : root.parent_path();
-            std::error_code createFailure = {};
-            const bool freshFolder =
-              std::filesystem::create_directories(core::native_path(folder), createFailure) && !createFailure;
-            if (createFailure) {
-                return io_error(std::format("cannot create '{}': {}", shown_path(root),
-                  core::system_error_message(createFailure)));
-            }
-            new_project_folders folders(folder, freshFolder);
+            new_project_path created;
+            CONJURE_TRY_ASSIGN(const bool freshFolder, created.create(folder));
+            new_project_folders folders(folder);
             CONJURE_TRY(folders.lock());
             if (copy) {
                 CONJURE_TRY(check_creation_folder(root));
@@ -610,6 +639,7 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY(publish_created_project(root, files, fileName, project.value().to_json().to_string(true)));
             folders.keep();
+            created.keep();
             // A project the editor wrote into a folder it made holds nothing but what the editor put there, so it
             // is trusted without a question (decision D27). One created in a folder that was already there, empty
             // or not, is not: what is or will be in it is somebody else's.
@@ -2311,8 +2341,9 @@ namespace conjure::editor::support {
             }
             request.reply = invocation.reply;
             request.clientId = invocation.clientId;
-            request.note =
-              std::make_unique<export_note>(context.project()->root_directory(), settings.outputDirectory);
+            request.note = std::make_unique<export_note>(
+              context.project()->root_directory(), settings.outputDirectory, settings.review.lock().get()
+            );
             auto steps = engine::export_pipeline::steps_with_work(game, context.modules(), settings.buildNativeModule);
             const bool buildsAddons = steps.front() == engine::export_pipeline::STEP_NAMES[0];
             if (!settings.publishManaged) {

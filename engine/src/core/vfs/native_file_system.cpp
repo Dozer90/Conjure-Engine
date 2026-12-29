@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <format>
 #include <fstream>
+#include <ostream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -595,6 +596,22 @@ result<void> native_file_system::write_bytes(
 /*===========================================================================*/
 // On-disk files
 
+status internal::write_copy_piece(
+  std::ostream &output, std::span<const std::byte> data, std::string_view destination
+) {
+    // The stream writes through the C runtime on both platforms. An errno is in the generic category
+    // even on Windows. A short write need not set it, so don't report one from a previous operation.
+    errno = 0;
+    output.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    const int reason = errno;
+    if (!output) {
+        const auto code = reason ? std::error_code(reason, std::generic_category()) :
+          std::make_error_code(std::errc::io_error);
+        return io_error("cannot write", destination, code);
+    }
+    return status::success();
+}
+
 result<void> conjure::core::vfs::copy_native_file_in_pieces(
   const std::filesystem::path &source,
   const std::filesystem::path &destination,
@@ -648,10 +665,7 @@ result<void> conjure::core::vfs::copy_native_file_in_pieces(
         if (read != count) {
             return make_error(error_code::IO_FAILURE, std::format("short read from '{}'", name));
         }
-        stream.write(reinterpret_cast<const char *>(buffer.data()), static_cast<std::streamsize>(count));
-        if (!stream) {
-            return make_error(error_code::IO_FAILURE, std::format("cannot write '{}'", target));
-        }
+        CONJURE_TRY(internal::write_copy_piece(stream, std::span(buffer).first(count), target));
         done += count;
         CONJURE_TRY(tell(done));
     }

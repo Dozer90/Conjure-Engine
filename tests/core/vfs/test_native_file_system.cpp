@@ -34,7 +34,9 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <ostream>
 #include <span>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -142,6 +144,37 @@ namespace {
 }
 
 TEST_SUITE("core/native_file_system") {
+
+    TEST_CASE("native_file_system - a short staged write names its destination and the system reason") {
+        class short_output final : public std::streambuf {
+            public:
+                bool reportFull = false;
+
+            protected:
+                std::streamsize xsputn(const char *, std::streamsize count) override {
+                    if (reportFull) {
+                        errno = ENOSPC;
+                    }
+                    return count - 1;
+                }
+        };
+        short_output output = {};
+        std::ostream stream(&output);
+        const auto bytes = to_bytes("more");
+        std::error_code expected = {};
+        SUBCASE("the device is full") {
+            output.reportFull = true;
+            expected = std::error_code(ENOSPC, std::generic_category());
+        }
+        SUBCASE("a stream that reports no number must not inherit a previous error") {
+            expected = std::make_error_code(std::errc::io_error);
+            errno = EACCES;
+        }
+        const auto written = internal::write_copy_piece(stream, bytes, "game.bin");
+        CONJURE_CHECK_ERROR(written, error_code::IO_FAILURE);
+        REQUIRE_FALSE(written.has_value());
+        CHECK(written.get_error().message() == "cannot write 'game.bin': " + system_error_message(expected));
+    }
 
     TEST_CASE("native_file_system - a staged copy can stop at a MiB and resume from a clean start") {
         testing::temp_directory folder("native_copy");

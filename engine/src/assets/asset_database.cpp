@@ -2259,15 +2259,29 @@ void asset_database::defer_stale_imports() {
     });
 
     mDeferredQueue.clear();
+    for (const waiting_source &source : waiting) {
+        mDeferredQueue.push_back(source.id);
+    }
+    begin_deferred(std::nullopt);
+}
+
+void asset_database::defer_copies(std::span<const asset_id> sources, asset_id boundary) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::defer_copies is main-thread only");
+    CONJURE_ASSERT(mDeferred.empty(), "another import list is active");
+    mDeferredQueue.assign(sources.begin(), sources.end());
+    begin_deferred(boundary);
+}
+
+void asset_database::begin_deferred(std::optional<asset_id> boundary) {
     mDeferred.clear();
     mDeferredReport = import_report();
     mDeferredSinceSave = 0;
-    for (const waiting_source &source : waiting) {
-        mDeferredQueue.push_back(source.id);
-        mDeferred.insert(source.id);
+    for (const auto &id : mDeferredQueue) {
+        mDeferred.insert(id);
     }
-    mDeferredTotal = static_cast<u32>(waiting.size());
-    mDeferring = !waiting.empty();
+    mDeferredTotal = static_cast<u32>(mDeferred.size());
+    mDeferring = !mDeferred.empty();
+    mCopyBoundary = mDeferring ? boundary : std::nullopt;
     judge_cycles();   // the scan judged them by dependency lists that the listed sources may replace
 }
 
@@ -2288,7 +2302,7 @@ std::vector<asset_id> asset_database::next_deferred(const deferred_import_limits
         const entry *found = find_entry_locked(id);
         const u64 size = found != nullptr ? found->record.sourceSize : 0;
         const bool full = batch.size() >= limits.sources || size > limits.sourceBytes - bytes;
-        if (!batch.empty() && full) {
+        if (!batch.empty() && (full || mCopyBoundary == id)) {
             break;
         }
         batch.push_back(id);
@@ -2363,6 +2377,7 @@ void asset_database::stop_deferring_imports() {
     const usize left = mDeferred.size();
     const bool owesRefusal = listed_source_owes_refusal();
     mDeferring = false;
+    mCopyBoundary.reset();
     mDeferredQueue.clear();
     mDeferred.clear();
     judge_cycles();
@@ -3982,10 +3997,12 @@ core::result<void> asset_database::move_folder(
 core::result<void> asset_database::move_folders(
   std::span<const folder_records *const> folders,
   bool restore,
-  const std::function<core::result<void>()> &move
+  const std::function<core::result<void>()> &move,
+  bool undoCopies
 ) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::move_folders is main-thread only");
-    if (!move || mImporting || has_open_batch() || !mDeferred.empty()) {
+    const bool takingCopies = undoCopies && !restore;
+    if (!move || mImporting || has_open_batch() || (!mDeferred.empty() && !(takingCopies && importing_copies()))) {
         return core::error(core::error_code::INVALID_STATE, "Folder is unavailable or an import is in progress");
     }
     if (folders.empty()) {
@@ -3997,6 +4014,11 @@ core::result<void> asset_database::move_folders(
         CONJURE_TRY(ensure_writable(folder->mMount, folder->mFolder));
         for (const entry &item : folder->mSaved) {
             ids.insert(item.record.id);
+        }
+    }
+    for (const auto &waiting : mDeferred) {
+        if (!ids.contains(waiting)) {
+            return core::error(core::error_code::INVALID_STATE, "Another copy still waits for its import");
         }
     }
     const auto conflict = [](const folder_records &folder) {
@@ -4025,6 +4047,14 @@ core::result<void> asset_database::move_folders(
             for (const entry &item : folder->mSaved) {
                 const auto &record = item.record;
                 const auto *live = find_entry_locked(record.id);
+                // add_file listed all the parts in the copied meta. The first import can turn an obsolete
+                // part into a claim, still owned by that same source and still to be taken back with it.
+                if (takingCopies && live == nullptr && record.is_sub_asset()) {
+                    const auto claim = mSubAssetClaims.find(record.id);
+                    if (claim != mSubAssetClaims.end() && claim->second.source == record.parentId) {
+                        continue;
+                    }
+                }
                 if (live == nullptr || lookup.holder_of(live->record) != folder ||
                     live->record.relativePath != record.relativePath || live->record.parentId != record.parentId ||
                     live->record.subPath != record.subPath) {
@@ -4077,6 +4107,14 @@ core::result<void> asset_database::move_folders(
             }
         } else {
             std::erase_if(mEntries, [&](const entry &item) { return ids.contains(item.record.id); });
+            if (takingCopies) {
+                for (const auto &id : ids) {
+                    const auto claim = mSubAssetClaims.find(id);
+                    if (claim != mSubAssetClaims.end() && ids.contains(claim->second.source)) {
+                        mSubAssetClaims.erase(id);
+                    }
+                }
+            }
             for (const auto *folder : folders) {
                 for (const auto &claim : folder->mClaims) {
                     mSubAssetClaims.erase(claim.first);
@@ -4090,6 +4128,12 @@ core::result<void> asset_database::move_folders(
         rebuild_indexes_locked();
         rebuild_graphs_locked();
         detect_cycles_locked();
+    }
+    if (!mDeferred.empty()) {
+        // Ownership, the move and the index change have all succeeded. This writes the snapshot too.
+        mDeferred.clear();
+        stop_deferring_imports();
+        return core::status::success();
     }
     const auto saved = persist_snapshot();
     if (!saved.has_value()) {

@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/undo_payload_store.h"
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/undo_stack.h"
@@ -120,8 +121,12 @@ namespace conjure::editor::duplicating {
                     return changed(file.target);
                 }
             }
+            std::vector<assets::asset_id> ids = {};
+            usize beforePrefabs = 0;
             for (const bool prefabs : {false, true}) {
-                std::vector<assets::asset_id> ids = {};
+                if (prefabs) {
+                    beforePrefabs = ids.size();
+                }
                 for (const auto &file : work.sources) {
                     if (file.id.is_null() || core::str::iends_with(file.path, ".prefab.json") != prefabs) {
                         continue;
@@ -134,9 +139,22 @@ namespace conjure::editor::duplicating {
                         ids.push_back(file.id);
                     }
                 }
-                CONJURE_TRY(import_copies(context, database, ids));
             }
-            return core::status::success();
+            if (ids.size() > background_imports::A_HANDFUL) {
+                if (context.engine_context().jobs == nullptr) {
+                    return support::not_available("no job system to import with");
+                }
+                // Start only once the move has committed and the full Undo step fits. Redo restores the
+                // same, still stale records, even for sources that had already finished before Undo.
+                if (beforePrefabs < ids.size()) {
+                    work.saved->firstPrefab = ids[beforePrefabs];
+                }
+                work.saved->deferred = std::move(ids);
+                return core::status::success();
+            }
+            const std::span<const assets::asset_id> sources(ids);
+            CONJURE_TRY(import_copies(context, database, sources.first(beforePrefabs)));
+            return import_copies(context, database, sources.subspan(beforePrefabs));
         }
 
         [[nodiscard]] core::result<void> record_copies(
@@ -172,7 +190,9 @@ namespace conjure::editor::duplicating {
             for (const auto &root : saved.roots) {
                 copies.push_back(&root.records);
             }
-            return database.move_folders(copies, restore, []() { return core::status::success(); });
+            return database.move_folders(
+              copies, restore, []() { return core::status::success(); }, !saved.deferred.empty()
+            );
         }
 
         // First publication can fail part way through adding the records. Capture what was
@@ -184,7 +204,11 @@ namespace conjure::editor::duplicating {
                 return core::status::success();
             }
             if (!first) {
-                return index_step(database, saved, undo);
+                CONJURE_TRY(index_step(database, saved, undo));
+                if (undo && !saved.deferred.empty()) {
+                    database.defer_copies(saved.deferred, saved.firstPrefab);
+                }
+                return core::status::success();
             }
             for (const auto &root : saved.roots) {
                 CONJURE_TRY_ASSIGN(const auto records, database.capture_folder("assets://" + root.to));
@@ -260,6 +284,9 @@ namespace conjure::editor::duplicating {
                 return support::io_error(std::string(applied.get_error().message()));
             }
             store.set_copy_parked(*saved.slot, saved.bytes, undo);
+            if (!undo && !saved.deferred.empty()) {
+                database.defer_copies(saved.deferred, saved.firstPrefab);
+            }
             context.note_asset_folders_changed();
             return core::status::success();
         }
@@ -281,6 +308,7 @@ namespace conjure::editor::duplicating {
 
     usize history::memory() const noexcept {
         usize total = sizeof(history) + roots.capacity() * sizeof(copy_root);
+        total += deferred.capacity() * sizeof(assets::asset_id);
         for (const auto &root : roots) {
             total += root.from.capacity() + root.to.capacity() + root.records.memory();
         }
@@ -341,7 +369,7 @@ namespace conjure::editor::duplicating {
     }
 
     core::result<command_outcome> replay(editor_context &context, const history &saved, bool undo) {
-        CONJURE_TRY(check_available(context));
+        CONJURE_TRY(check_available(context, undo && !saved.deferred.empty()));
         const auto pending = ", " + context.pending_import_files() + ", ";
         auto &database = *context.asset_database();
         for (const auto &root : saved.roots) {

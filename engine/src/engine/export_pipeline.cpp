@@ -2493,6 +2493,9 @@ namespace {
         bool hasSources = false;                // false: a finished binary, unless the preset builds it
         bool hasNoBuildType = false;            // distribution_build::UNKNOWN: only a new binary may ship
         bool isAside = false;                   // 'binary' lies at last_build_of() while step 1 builds
+        bool marked = false;                    // this step must settle a preset build
+        bool interrupted = false;               // the preset must replace an untrusted binary
+        std::optional<core::vfs::native_file_identity> before = {};
     };
 
     /// <summary>
@@ -2803,6 +2806,55 @@ namespace {
         std::filesystem::path name = "last_";
         name += binary.filename();
         return binary.parent_path().parent_path() / name;
+    }
+
+    // Outside the directory copied into the game. An empty file also covers a preset's first build,
+    // when there is no last_ binary to tell the next editor that the build never finished.
+    [[nodiscard]] std::filesystem::path preset_marker(const cpp_addon &addon) {
+        std::filesystem::path name = ".conjure-building-";
+        name += addon.binary.filename();
+        return addon.binary.parent_path().parent_path() / name;
+    }
+
+    [[nodiscard]] core::error interrupted_build(const cpp_addon &addon) {
+        return export_error(export_pipeline::STEP_NAMES[0], std::format(
+          "The last build of the C++ add-on '{}' was interrupted. Export again with building on and a preset that "
+          "builds it, or build it yourself, put the finished file at '{}' and remove '{}'.",
+          addon.name,
+          display_utf8(addon.binary),
+          display_utf8(preset_marker(addon))
+        ));
+    }
+
+    [[nodiscard]] core::result<bool> preset_interrupted(const cpp_addon &addon) {
+        const auto path = preset_marker(addon);
+        CONJURE_TRY_ASSIGN(const auto kind, entry_at(path));
+        if (!kind.has_value()) {
+            return false;
+        }
+        if (*kind == entry_kind::REGULAR_FILE) {
+            CONJURE_TRY_ASSIGN(const auto file, core::vfs::identify_native_file(path));
+            if (file.size == 0) {
+                return true;
+            }
+        }
+        return export_error(export_pipeline::STEP_NAMES[0], std::format(
+          "The C++ add-on '{}' needs '{}' for its build. Move that entry and try again.", addon.name, display_utf8(path)
+        ));
+    }
+
+    // Before creating even the lock or the output directory. Check again under the lock in recover_last_builds.
+    [[nodiscard]] core::result<void> check_interrupted_builds(std::span<const cpp_addon> addons) {
+        for (const cpp_addon &addon : addons) {
+            CONJURE_TRY_ASSIGN(const bool marked, preset_interrupted(addon));
+            if (marked) {
+                CONJURE_TRY_ASSIGN(const auto backup, entry_at(last_build_of(addon.binary)));
+                if (backup != entry_kind::REGULAR_FILE) {
+                    return interrupted_build(addon);
+                }
+            }
+        }
+        return core::result<void>::success();
     }
 }
 
@@ -3411,6 +3463,9 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     if (settings.buildNativeModule) {
         CONJURE_TRY_ASSIGN(builds, addon_builds(*loaded, addons));
     }
+    if (builds.empty() || build_preset_of(*loaded).empty()) {
+        CONJURE_TRY(check_interrupted_builds(addons));
+    }
     CONJURE_TRY(check_build_folder(settings, config.scripting, *loaded, !builds.empty()));
     // The rules of the move, asked here so that a folder it would refuse is refused before any work.
     const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
@@ -3535,11 +3590,23 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
         if (!repaired.has_value()) {
             return export_error("prepare", repaired.get_error());
         }
-        if (repaired.value()) {
+        const auto warn = [&](const std::filesystem::path &restored) {
             warnings.push_back(std::format(
               "an export into '{}' was interrupted while it was moved into place; the earlier export was put back",
-              display_utf8(output)
+              display_utf8(restored)
             ));
+        };
+        if (review) {
+            // The first attempt can end here asking to replace the game we just restored.
+            auto &folders = review->restoredFolders;
+            if (repaired.value() && std::ranges::find(folders, output) == folders.end()) {
+                folders.push_back(output);
+            }
+            for (const auto &restored : folders) {
+                warn(restored);
+            }
+        } else if (repaired.value()) {
+            warn(output);
         }
         if (review && !review->mDestination) {
             auto held = std::make_shared<export_review::destination>();
@@ -3790,13 +3857,24 @@ core::result<void> export_run::state::build_module() {
 
 core::result<void> export_run::state::recover_last_builds() {
     // One that is still aside was left by an editor that died in the middle of this step. It is the good one, as what
-    // lies in its place may be unfinished. Without sources, a person has put a finished binary there since.
-    for (const cpp_addon &addon : addons) {
+    // lies in its place may be unfinished. Keep the older rule for unmarked pairs without sources.
+    for (cpp_addon &addon : addons) {
         const std::filesystem::path last = last_build_of(addon.binary);
-        if (!core::vfs::native_kind_of(last).has_value()) {
+        CONJURE_TRY_ASSIGN(const bool marked, preset_interrupted(addon));
+        CONJURE_TRY_ASSIGN(const auto backup, entry_at(last));
+        if (!backup.has_value()) {
+            if (marked) {
+                if (commands.empty() || build_preset_of(loaded).empty()) {
+                    return interrupted_build(addon);
+                }
+                addon.interrupted = true;
+            }
             continue;
         }
-        if (!addon.hasSources && core::vfs::native_kind_of(addon.binary).has_value()) {
+        if (marked && *backup != entry_kind::REGULAR_FILE) {
+            return interrupted_build(addon);
+        }
+        if (!marked && !addon.hasSources && core::vfs::native_kind_of(addon.binary).has_value()) {
             (void) remove_binary(last);
             continue;
         }
@@ -3815,13 +3893,28 @@ core::result<void> export_run::state::recover_last_builds() {
               )
             );
         }
+        if (marked) {
+            CONJURE_TRY(remove_binary(preset_marker(addon)));
+        }
     }
     return core::result<void>::success();
 }
 
 core::result<void> export_run::state::set_last_builds_aside(bool usesPreset) {
     for (cpp_addon &addon : addons) {
-        if ((!usesPreset && !addon.hasNoBuildType) || !core::vfs::native_kind_of(addon.binary).has_value()) {
+        if (!usesPreset && !addon.hasNoBuildType) {
+            continue;
+        }
+        CONJURE_TRY_ASSIGN(const auto kind, entry_at(addon.binary));
+        if (addon.interrupted) {
+            // Never turn an unfinished file into a backup, even if this attempt fails too.
+            if (kind.has_value()) {
+                CONJURE_TRY_ASSIGN(addon.before, core::vfs::identify_native_file(addon.binary));
+            }
+            addon.marked = true;
+            continue;
+        }
+        if (!kind.has_value()) {
             continue;
         }
         const auto moved = core::vfs::move_native_entry(addon.binary, last_build_of(addon.binary));
@@ -3837,6 +3930,12 @@ core::result<void> export_run::state::set_last_builds_aside(bool usesPreset) {
         }
         addon.isAside = true;
     }
+    for (cpp_addon &addon : addons) {
+        if (usesPreset && !addon.hasSources && !addon.interrupted) {
+            CONJURE_TRY(core::vfs::write_native_file_atomic(preset_marker(addon), {}));
+            addon.marked = true;
+        }
+    }
     return core::result<void>::success();
 }
 
@@ -3848,6 +3947,13 @@ core::result<void> export_run::state::check_addon_builds(std::string_view preset
     for (cpp_addon &addon : addons) {
         std::error_code ignored = {};
         const bool exists = std::filesystem::exists(core::native_path(addon.binary), ignored);
+        if (addon.interrupted) {
+            const auto now = core::vfs::identify_native_file(addon.binary);
+            if (!now.has_value() || (addon.before.has_value() && addon.before->size == now->size &&
+                                       addon.before->writeTime == now->writeTime)) {
+                return interrupted_build(addon);
+            }
+        }
         if (addon.hasSources) {
             if (!exists && !commands.empty()) {
                 return missing_addon_build(preset, addon);
@@ -3870,6 +3976,9 @@ core::result<void> export_run::state::check_addon_builds(std::string_view preset
                 return export_error(export_pipeline::STEP_NAMES[0], back.get_error());
             }
             addon.isAside = false;
+            if (std::exchange(addon.marked, false)) {
+                CONJURE_TRY(remove_binary(preset_marker(addon)));
+            }
             log_line(
               settings,
               core::log_level::INFO,
@@ -3885,11 +3994,10 @@ core::result<void> export_run::state::check_addon_builds(std::string_view preset
 
 void export_run::state::settle_last_builds(bool built) {
     for (cpp_addon &addon : addons) {
-        if (!std::exchange(addon.isAside, false)) {
-            continue;
-        }
+        const bool marked = std::exchange(addon.marked, false);
+        const bool aside = std::exchange(addon.isAside, false);
         const std::filesystem::path last = last_build_of(addon.binary);
-        if (built) {
+        if (aside && built) {
             // The next export would take one that stays for the good build of an editor that died.
             if (const core::result<void> removed = remove_binary(last); !removed.has_value()) {
                 report.warnings.push_back(std::format(
@@ -3899,20 +4007,32 @@ void export_run::state::settle_last_builds(bool built) {
                   display_utf8(last),
                   removed.get_error().message()
                 ));
+                continue;
             }
-            continue;
+        } else if (aside) {
+            core::result<void> back = remove_binary(addon.binary);
+            if (back.has_value()) {
+                back = core::vfs::move_native_entry(last, addon.binary);
+            }
+            if (!back.has_value()) {
+                report.warnings.push_back(std::format(
+                  "The last Distribution build of the C++ add-on '{}' could not be put back. It is '{}': {}",
+                  addon.name,
+                  display_utf8(last),
+                  back.get_error().message()
+                ));
+                continue;
+            }
+        } else if (marked && !built) {
+            // A first build may leave a partial file. A retry with no backup stays marked until it succeeds.
+            if (addon.interrupted || !remove_binary(addon.binary).has_value()) {
+                continue;
+            }
         }
-        core::result<void> back = remove_binary(addon.binary);
-        if (back.has_value()) {
-            back = core::vfs::move_native_entry(last, addon.binary);
-        }
-        if (!back.has_value()) {
-            report.warnings.push_back(std::format(
-              "The last Distribution build of the C++ add-on '{}' could not be put back. It is '{}': {}",
-              addon.name,
-              display_utf8(last),
-              back.get_error().message()
-            ));
+        if (marked) {
+            if (const auto cleared = remove_binary(preset_marker(addon)); !cleared.has_value()) {
+                report.warnings.push_back(cleared.get_error().message());
+            }
         }
     }
 }

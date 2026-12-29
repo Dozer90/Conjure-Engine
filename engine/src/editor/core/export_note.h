@@ -25,7 +25,11 @@ namespace conjure::editor {
             /// <summary>
             /// 'projectRoot' is the open project's folder, 'folder' the absolute one the export writes to.
             /// </summary>
-            export_note(const std::filesystem::path &projectRoot, const std::filesystem::path &folder);
+            export_note(
+              const std::filesystem::path &projectRoot,
+              const std::filesystem::path &folder,
+              engine::export_review *review
+            );
             ~export_note();
 
             export_note(const export_note &) = delete;
@@ -39,5 +43,7 @@ namespace conjure::editor {
     /// earlier game was put back, and what is in the way when it could not be; the note stays then, as it does without
     /// a word while the folder is missing (a drive that is not connected).
     /// </summary>
-    void repair_noted_export(const std::filesystem::path &projectRoot);
+    void repair_noted_export(
+      const std::filesystem::path &projectRoot, engine::export_review *review = nullptr
+    );
 }

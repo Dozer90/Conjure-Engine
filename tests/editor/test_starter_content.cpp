@@ -56,6 +56,77 @@ TEST_SUITE("editor/starter_content") {
         CHECK_FALSE(rest.canRemove);
     }
 
+    TEST_CASE("project.create - a late refusal removes only its own empty path back to the first existing folder") {
+        testing::temp_directory temporary = {};
+        const auto existing = temporary.path() / "Existing";
+        REQUIRE(std::filesystem::create_directory(existing));
+        const auto first = existing / "New";
+        const auto root = first / "Games" / "Woods";
+        {
+            support::new_project_path folders;
+            const auto fresh = folders.create(root);
+            CONJURE_REQUIRE_OK(fresh);
+            REQUIRE(fresh.value());
+            REQUIRE(std::filesystem::is_directory(root));
+            // Another process takes a name before publication. This attempt cannot commit.
+            editor_test::write_file_with_folders(root / "Woods.cnjr", "mine");
+            CHECK_FALSE(support::publish_created_project(root, {}, "Woods.cnjr", "{}").has_value());
+            REQUIRE(std::filesystem::remove(root / "Woods.cnjr"));
+        }
+        CHECK_FALSE(std::filesystem::exists(first));
+        CHECK(std::filesystem::is_directory(existing));
+    }
+
+    TEST_CASE("project.create - a failed attempt leaves a new neighbour or a replacement directory alone") {
+        testing::temp_directory temporary = {};
+        const auto first = temporary.path() / "New";
+        const auto root = first / "Game";
+        const auto moved = temporary.path() / "Moved";
+        {
+            support::new_project_path folders;
+            CONJURE_REQUIRE_OK(folders.create(root));
+            SUBCASE("a file arrived in the parent") {
+                editor_test::write_file_with_folders(first / "Mine", "keep");
+            }
+            SUBCASE("an empty folder took its place") {
+                std::error_code error = {};
+                std::filesystem::rename(first, moved, error);
+                REQUIRE_FALSE(error);
+                REQUIRE(std::filesystem::create_directory(first));
+            }
+        }
+        CHECK(std::filesystem::is_directory(first));
+        CHECK_FALSE(std::filesystem::exists(root));
+        if (std::filesystem::exists(moved)) {
+            CHECK(std::filesystem::is_directory(moved / "Game"));
+        } else {
+            CHECK(editor_test::read_text_file(first / "Mine") == "keep");
+        }
+    }
+
+    TEST_CASE("project.create - an empty parent kept after publication belongs to the user") {
+        testing::temp_directory temporary = {};
+        const auto root = temporary.path() / "New/Game";
+        {
+            support::new_project_path created;
+            CONJURE_REQUIRE_OK(created.create(root));
+            created.keep();
+        }
+        CHECK(std::filesystem::is_directory(root));
+    }
+
+    TEST_CASE("project.create - a successful creation keeps new parents and the project") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto root = temporary.path() / "New/Games/Woods";
+        (void) editor.ok("project.create", create_args(root));
+        CHECK(std::filesystem::is_regular_file(root / "Adventure.cnjr"));
+        support::new_project_path existing;
+        const auto fresh = existing.create(root);
+        CONJURE_REQUIRE_OK(fresh);
+        CHECK_FALSE(fresh.value());
+    }
+
     TEST_CASE("project.create - no selected items leaves a bare project bare") {
         testing::temp_directory temporary = {};
         editor_test::headless_editor editor = {};

@@ -694,6 +694,68 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         editor.context().imports().set_clock(nullptr);
     }
 
+    TEST_CASE("export_dialog - the game put back before Replace is named once in this export's warnings") {
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        const auto output = editor.project_directory() / "interrupted_game";
+        const auto work = output / ".conjure_export";
+        editor_test::write_file_with_folders(work / "previous/project.json", R"({"cooked":true,"name":"First"})");
+        editor_test::write_file_with_folders(work / "previous/cooked/content.cpak", "earlier");
+        editor_test::write_file_with_folders(work / "new/project.json", R"({"cooked": true})");
+        editor_test::write_file_with_folders(work / "new/cooked/content.cpak", "new");
+        editor_test::write_file_with_folders(
+          work / "state.json",
+          R"({"schema":1,"phase":"moving","aside":["cooked","project.json"],"emptied":[],"folders":["cooked"],
+          "files":[{"path":"cooked/content.cpak","size":3,"write_time":1},{"path":"project.json","size":16,
+          "write_time":1}]})"
+        );
+        SUBCASE("the project note finds it first") {
+            editor_test::write_file_with_folders(
+              editor.project_directory() / ".conjure/export.json",
+              core::json::object({{"directory", output.generic_string()}}).to_string()
+            );
+        }
+        SUBCASE("only the destination records the interrupted move") {}
+
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        dialog.set_directory(output.generic_string());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto replace = [&](bool recovered) {
+            dialog.start_export(editor.context());
+            finish_export(editor, dialog);
+            for (int i = 0; i < 3; ++i) {
+                draw_dialog(editor, dialog, scope);
+            }
+            REQUIRE(dialog.asks_to_replace());
+            if (recovered) {
+                CHECK(editor_test::read_text_file(output / "cooked/content.cpak") == "earlier");
+            }
+            ImGui::ActivateItemByID(recorded("confirm").id);
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+            finish_export(editor, dialog);
+            REQUIRE_FALSE(dialog.asks_to_replace());
+            REQUIRE_FALSE(dialog.failed());
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+            usize count = 0;
+            for (const auto &step : drawn_steps()) {
+                for (const auto &line : step.log) {
+                    if (line.text.find("the earlier export was put back") != std::string::npos) {
+                        CHECK(line.colour == kit::colour_token::WARNING);
+                        CHECK(line.text.find("interrupted_game") != std::string::npos);
+                        ++count;
+                    }
+                }
+            }
+            CHECK(count == (recovered ? 1 : 0));
+        };
+        replace(true);
+        replace(false);
+    }
+
     TEST_CASE("regression - #101 the export dialog shows the export's warnings in the output of their step") {
         // An export that copied no runtime showed only "exported N assets", so nothing said why the game folder
         // could not start. A build tree has no player/ beside the editor: the export copies no runtime and warns.

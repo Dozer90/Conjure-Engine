@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/core/result.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <filesystem>
 #include <map>
@@ -64,6 +65,34 @@ namespace conjure::editor::starter {
 }
 
 namespace conjure::editor::support {
+
+    /// <summary>
+    /// The directories a project creation attempt added, up to and including the project root.
+    /// If publication fails, undo just those creations while the same directories are still empty.
+    /// </summary>
+    class new_project_path {
+        private:
+            struct directory {
+                std::filesystem::path path = {};
+                core::vfs::native_file_identity identity = {};
+            };
+
+            std::vector<directory> mMade = {};
+
+        public:
+            new_project_path() = default;
+            ~new_project_path();
+
+            new_project_path(const new_project_path &) = delete;
+            new_project_path &operator=(const new_project_path &) = delete;
+
+            /// <summary>True only if this attempt created the project root itself.</summary>
+            [[nodiscard]] core::result<bool> create(const std::filesystem::path &root);
+
+            void keep() noexcept {
+                mMade.clear();
+            }
+    };
 
     /// <summary>
     /// Publish ready sources under the creation lock, with the project last. Reverse only owned writes on failure.

@@ -28,6 +28,8 @@ namespace conjure::editor::duplicating {
         std::vector<copy_root> roots = {};
         std::shared_ptr<undo_payload> slot = {};
         inventory contents = {};
+        std::vector<assets::asset_id> deferred = {};
+        assets::asset_id firstPrefab = {};
         u64 bytes = 0;
         u64 files = 0;
 
@@ -65,7 +67,7 @@ namespace conjure::editor::duplicating {
     [[nodiscard]] core::error changed(std::string_view path);
     [[nodiscard]] core::result<void> prepare(plan &work, editor_context &context, const core::json::value &paths);
     [[nodiscard]] core::result<void> check_inputs(const plan &work, editor_context &context);
-    [[nodiscard]] core::result<void> check_available(editor_context &context);
+    [[nodiscard]] core::result<void> check_available(editor_context &context, bool undoCopies = false);
     [[nodiscard]] core::result<command_outcome> publish(editor_context &context, plan &work);
     [[nodiscard]] core::result<command_outcome> replay(editor_context &context, const history &saved, bool undo);
 

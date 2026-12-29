@@ -88,6 +88,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
@@ -11485,6 +11486,138 @@ TEST_SUITE("engine/export") {
                 CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
             }
         }
+    }
+
+    [[nodiscard]] std::filesystem::path preset_marker(const addon_fixture &fixture) {
+        return fixture.folder("alpha") / "bin" / (".conjure-building-" + core::dynamic_library::decorate_name("alpha"));
+    }
+
+    TEST_CASE("export_run - a marked preset puts the saved binary back even on a copy-only export") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.place("alpha", "half");
+        write_file(fixture.last("alpha"), "complete");
+        write_file(preset_marker(fixture), "");
+        export_settings wanted = fixture.settings();
+        wanted.buildNativeModule = false;
+
+        CONJURE_REQUIRE_OK(fixture.run(wanted));
+
+        CHECK(fixture.calls().empty());
+        CHECK(file_text(fixture.binary("alpha")) == "complete");
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        CHECK_FALSE(std::filesystem::exists(preset_marker(fixture)));
+    }
+
+    TEST_CASE("export_run - a marked preset without a backup needs a rebuild before any writes") {
+        bool builds = false;
+        SUBCASE("copy only") {
+        }
+        SUBCASE("the preset is gone") {
+            builds = true;
+        }
+        const addon_fixture fixture({"alpha"}, builds ? "" : "dist");
+        fixture.place("alpha", "half");
+        write_file(preset_marker(fixture), "");
+        export_settings wanted = fixture.settings();
+        wanted.buildNativeModule = builds;
+        wanted.outputDirectory = fixture.directory.path() / "new" / "game";
+
+        fixture.check_step_1_failed(fixture.begin(wanted), {"'alpha'", "interrupted", "build", "finished"});
+
+        CHECK_FALSE(std::filesystem::exists(wanted.outputDirectory.parent_path()));
+        CHECK(fixture.calls().empty());
+        CHECK(file_text(fixture.binary("alpha")) == "half");
+        CHECK(std::filesystem::exists(preset_marker(fixture)));
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_run - a preset must replace an interrupted first build") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.place("alpha", "half");
+        write_file(preset_marker(fixture), "");
+        SUBCASE("a successful tool that did not write the file") {
+            fixture.check_step_1_failed(fixture.run(fixture.settings()), {"'alpha'", "interrupted", "finished"});
+            CHECK(file_text(fixture.binary("alpha")) == "half");
+        }
+        SUBCASE("a tool failure after writing") {
+            fixture.script(fixture.build_line("alpha", "still unfinished") + "exit 3\n");
+            CHECK_FALSE(fixture.run(fixture.settings()).has_value());
+        }
+        SUBCASE("a successful rebuild of the same size with a new time") {
+            std::error_code error = {};
+            const auto stamp = std::filesystem::last_write_time(fixture.binary("alpha"), error);
+            REQUIRE_FALSE(error);
+            std::filesystem::last_write_time(fixture.binary("alpha"), stamp - std::chrono::hours(2), error);
+            REQUIRE_FALSE(error);
+            fixture.script(fixture.build_line("alpha", "done"));
+            CONJURE_REQUIRE_OK(fixture.run(fixture.settings()));
+            CHECK(file_text(fixture.binary("alpha")) == "done");
+            CHECK_FALSE(std::filesystem::exists(preset_marker(fixture)));
+            return;
+        }
+        CHECK(fixture.calls() == PRESET_CALL);
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        CHECK(std::filesystem::exists(preset_marker(fixture)));
+        export_settings copy = fixture.settings();
+        copy.buildNativeModule = false;
+        fixture.check_step_1_failed(fixture.begin(copy), {"'alpha'", "interrupted"});
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_run - a changed size proves a preset wrote even at the same timestamp") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.place("alpha", "half");
+        write_file(preset_marker(fixture), "");
+        std::error_code error = {};
+        const auto stamp = std::filesystem::last_write_time(fixture.binary("alpha"), error);
+        REQUIRE_FALSE(error);
+        export_settings wanted = fixture.settings();
+        wanted.cmakeExecutable = stepwise_waiting_cmake(fixture.directory);
+        const auto begun = fixture.begin(wanted);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        run.advance(export_wait::POLL);
+        REQUIRE_FALSE(run.finished());
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        fixture.place("alpha", "complete");
+        std::filesystem::last_write_time(fixture.binary("alpha"), stamp, error);
+        REQUIRE_FALSE(error);
+        write_file(fixture.root / "release.txt", "go");
+        while (!run.finished()) {
+            run.advance(export_wait::BLOCK);
+        }
+        CONJURE_REQUIRE_OK(run.take_result());
+        CHECK_FALSE(std::filesystem::exists(preset_marker(fixture)));
+        CHECK(file_text(fixture.binary("alpha")) == "complete");
+    }
+
+    TEST_CASE("export_run - a preset marks the build before launch and settles cancellation") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        bool hadBinary = false;
+        SUBCASE("a first build") {
+        }
+        SUBCASE("a build with a backup") {
+            fixture.place("alpha", "complete");
+            hadBinary = true;
+        }
+        export_settings wanted = fixture.settings();
+        wanted.cmakeExecutable = stepwise_waiting_cmake(fixture.directory);
+        const auto begun = fixture.begin(wanted);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        run.advance(export_wait::POLL);
+        REQUIRE_FALSE(run.finished());
+        CHECK(std::filesystem::is_regular_file(preset_marker(fixture)));
+        fixture.place("alpha", "half");
+        run.cancel();
+        CONJURE_CHECK_ERROR(run.take_result(), core::error_code::CANCELLED);
+        CHECK_FALSE(std::filesystem::exists(preset_marker(fixture)));
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        CHECK(std::filesystem::exists(fixture.binary("alpha")) == hadBinary);
+        if (hadBinary) {
+            CHECK(file_text(fixture.binary("alpha")) == "complete");
+        }
+        fixture.check_earlier_export();
     }
 
     TEST_CASE("export_run - a preset that follows a killed editor starts with the good binary") {

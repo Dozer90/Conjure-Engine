@@ -362,6 +362,9 @@ namespace conjure::engine {
         struct destination;
         std::optional<export_startup_check> failure = {};
         std::optional<bool> keep = {};
+        // A Replace question starts a second request for this same export. Keep the folders repaired
+        // by the host's export note or the first request until the report can name them.
+        std::vector<std::filesystem::path> restoredFolders = {};
 
         private:
             friend class export_pipeline;

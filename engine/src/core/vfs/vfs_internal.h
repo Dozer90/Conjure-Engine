@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <iosfwd>
 #include <span>
 #include <string>
 #include <string_view>
@@ -70,6 +71,13 @@ namespace conjure::core::vfs::internal {
     /// Builds an IO_FAILURE error carrying the operating system's description of 'code'.
     /// </summary>
     [[nodiscard]] error io_error(std::string_view operation, std::string_view path, const std::error_code &code);
+
+    /// <summary>
+    /// Write a piece of a staged native copy. Report a short write before closing loses its cause.
+    /// </summary>
+    [[nodiscard]] status write_copy_piece(
+      std::ostream &output, std::span<const std::byte> data, std::string_view destination
+    );
 
     /// <summary>
     /// Converts a UTF-8 path to the native std::filesystem::path.

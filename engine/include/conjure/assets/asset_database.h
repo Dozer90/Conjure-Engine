@@ -363,6 +363,8 @@ namespace conjure::assets {
             std::vector<asset_id> mDeferredQueue = {};
             core::flat_hash_set<asset_id> mDeferred = {};
             u32 mDeferredTotal = 0;
+            // Present during a copy import. Null id for one group, otherwise the first source of the second group.
+            std::optional<asset_id> mCopyBoundary = {};
             bool mDeferring = false;            // the log and the snapshot of the deferred imports are still owed
             u32 mDeferredSinceSave = 0;         // sources imported since the snapshot was last saved
             import_report mDeferredReport = {};     // of every import since the deferral began, without 'changed'
@@ -540,6 +542,17 @@ namespace conjure::assets {
             /// and so is the snapshot, which is also saved now and then on the way.
             /// </summary>
             void defer_stale_imports();
+
+            /// <summary>
+            /// Starts deferred imports of just these newly registered primary ids in order. No other list may
+            /// be active. Unless null, 'boundary' starts a separate batch after the sources it needs. Main thread.
+            /// </summary>
+            void defer_copies(std::span<const asset_id> sources, asset_id boundary);
+
+            /// <summary>Whether the active list belongs to a newly published copy. Main thread only.</summary>
+            [[nodiscard]] bool importing_copies() const noexcept {
+                return mCopyBoundary.has_value();
+            }
 
             [[nodiscard]] deferred_import_progress deferred_imports() const noexcept {
                 return {mDeferredTotal, static_cast<u32>(mDeferred.size())};
@@ -761,12 +774,14 @@ namespace conjure::assets {
             /// <summary>
             /// The same for several captured trees at once: either all of their records change or none do,
             /// and the index file is written once. A single file counts as a tree. The trees must
-            /// belong to one mount, and none may lie inside another.
+            /// belong to one mount, and none may lie inside another. With 'undoCopies', a successful removal
+            /// can also take back a deferred copy list, but only if these trees own every waiting source.
             /// </summary>
             [[nodiscard]] core::result<void> move_folders(
               std::span<const folder_records *const> folders,
               bool restore,
-              const std::function<core::result<void>()> &move
+              const std::function<core::result<void>()> &move,
+              bool undoCopies = false
             );
 
             /// <summary>
@@ -1074,6 +1089,7 @@ namespace conjure::assets {
             [[nodiscard]] std::vector<asset_id> deferred_among(std::span<const asset_id> ids) const;
             // Takes the ids off the list without an import. The list ends when nothing is left of it.
             void take_off_deferred(std::span<const asset_id> ids);
+            void begin_deferred(std::optional<asset_id> boundary);
             // Whether a source has yet to be told, by its import, that it lost a sub-asset. An intervening
             // snapshot saves the need for that import in the same way as a change of importer.
             [[nodiscard]] bool owes_refusal() const;
