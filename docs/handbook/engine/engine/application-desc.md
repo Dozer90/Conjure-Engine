@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`application_desc`](application-desc/application-desc.md) |  |
+| [`startup_activity`](application-desc/startup-activity.md) | A host covering a hidden main window while it starts. Workers can independently report a build or a failed cover. Only the main thread decides when a frame contains the host&#x27;s interface. |
 
 ## Enumerations
 
@@ -32,6 +33,18 @@ enum class application_progress : u8 {
 ```
 
 Milestones a host can report to a supervisor. <code>FRAME</code> follows a completed update, never an attempt.
+
+### `startup_stage` {#symbol-startup-stage}
+
+```cpp
+enum class startup_stage : u8 {
+    STARTING,
+    SCANNING,
+    COMPILING
+};
+```
+
+What is happening now, without any estimate of the work left.
 
 ## Forward Declarations
 

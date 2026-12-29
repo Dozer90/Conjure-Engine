@@ -99,6 +99,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>List<wbr>Query</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../../editor-context.html#symbol-editor-context-pending-list-query">editor_<wbr>context::<wbr>pending_<wbr>list_<wbr>query</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPinsAdopted</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPinsSeen</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPlayReturn</code></td><td><code class="signature"><a href="ui-editor-workspace-play-return.html">play_return</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPrompts</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../prompt/ui-prompt.html">prompt</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -574,6 +575,11 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-capture-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-workspace.html">layout_snapshot</a> capture_layout();</code></pre></div>
 
+#### `check_play_tabs` {#function-check-play-tabs}
+
+<div class="function-declaration" id="function-check-play-tabs-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> check_play_tabs(
+    <span class="k">bool</span> stopping);</code></pre></div>
+
 #### `close_others` {#function-close-others}
 
 <div class="function-declaration" id="function-close-others-1"><pre><code><span class="k">void</span> close_others(
@@ -852,6 +858,10 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-release-settings-handler-1"><pre><code><span class="k">void</span> release_settings_handler() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `remember_game_tab` {#function-remember-game-tab}
+
+<div class="function-declaration" id="function-remember-game-tab-1"><pre><code><span class="k">void</span> remember_game_tab();</code></pre></div>
+
 #### `remember_open_state` {#function-remember-open-state}
 
 <div class="function-declaration" id="function-remember-open-state-1"><pre><code><span class="k">void</span> remember_open_state(
@@ -961,6 +971,13 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-undo-from-workspace-1"><pre><code><span class="k">void</span> undo_from_workspace(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `update_play_tabs` {#function-update-play-tabs}
+
+<div class="function-declaration" id="function-update-play-tabs-1"><pre><code><span class="k">void</span> update_play_tabs(
+    <span class="k">bool</span> playing,
+    <span class="k">bool</span> showOnPlay,
+    <span class="k">bool</span> layoutChanged);</code></pre></div>
 
 #### `use_layout` {#function-use-layout}
 

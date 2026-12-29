@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/game_panel.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The Game panel (registry name &quot;game&quot;), drawn with the widget kit: what the player would see. Every frame the panel is visible it draws the camera the engine shows first (the camera <code>engine::find_main_camera</code> names: an enabled camera, a main one before any other, then the highest priority, then world order; <code>view.screenshot</code>&#x27;s camera &quot;game&quot;) into a render target of its own at the picture&#x27;s size (the panel&#x27;s without an aspect ratio), with that camera&#x27;s post-processing and the debug lines the game draws, as the runtime presents it, and shows it as a <code>kit::picture</code> over black, the colour of game pixels nothing was drawn into, from edge to edge of the panel, which never scrolls. With an aspect ratio in the project (<code>project.json</code> &quot;<code>window.<a href="../../../../engine/engine/aspect-ratio/aspect-ratio.html">aspect_ratio</a></code>&quot;, read every frame, so a change shows at once) the picture is the largest of that shape in the panel, centred between black bars, exactly as the exported game&#x27;s window shows it (<code>engine::framed_picture</code>). No gizmo, no picking, no editor overlays. Playing or paused, the panel has the play border at its edge. While neither a camera nor a running game&#x27;s UI draws, the panel shows an empty state that says why, on its own background.</p>
+<p>The Game panel (registry name &quot;game&quot;), drawn with the widget kit: what the player would see. Every frame the panel is visible it draws the camera the engine shows first (the camera <code>engine::find_main_camera</code> names: an enabled camera, a main one before any other, then the highest priority, then world order; <code>view.screenshot</code>&#x27;s camera &quot;game&quot;) into a render target of its own at the picture&#x27;s pixel size, with that camera&#x27;s post-processing and the debug lines the game draws. Free Aspect uses the whole panel as the player&#x27;s screen. A ratio fits a screen of that shape in the panel. A pixel preview shows the chosen screen scaled to fit. The project&#x27;s <code>window.<a href="../../../../engine/engine/aspect-ratio/aspect-ratio.html">aspect_ratio</a></code> frames the picture within that screen, centred between black bars as in the exported game (<code>engine::framed_picture</code>). The panel shows it as a <code>kit::picture</code> over black, with no scrolling, gizmo, picking, or editor overlays. Playing or paused, the panel has the play border at its edge. While neither a camera nor a running game&#x27;s UI draws, the panel shows an empty state that says why, on its own background.</p>
 
 
 
@@ -36,6 +36,12 @@ enum class game_view_status : u8 {
 What the Game panel found to show in its last frame.
 
 ## Forward Declarations
+
+### `ui::game_preview_menu` {#symbol-ui-game-preview-menu}
+
+```cpp
+class game_preview_menu;
+```
 
 ### `ui::scene_picture` {#symbol-ui-scene-picture}
 

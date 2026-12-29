@@ -30,13 +30,13 @@ public struct BoxColliderData : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-halfextents"><td><code class="signature"><a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> HalfExtents</code></td><td></td></tr>
-<tr id="field-istrigger"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> IsTrigger</code></td><td></td></tr>
-<tr id="field-offset"><td><code class="signature"><a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Offset</code></td><td></td></tr>
+<tr id="field-halfextents"><td><code class="signature"><a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> HalfExtents</code></td><td><p>Half the size of the box along each axis, in metres before the object's scale applies.</p></td></tr>
+<tr id="field-istrigger"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> IsTrigger</code></td><td><p>Let other bodies pass through the box and report overlaps to scripts. For a separate trigger on a solid object, put this box on a child.</p></td></tr>
+<tr id="field-offset"><td><code class="signature"><a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Offset</code></td><td><p>Where the centre of the box sits relative to the object, in metres before scaling.</p></td></tr>
 <tr id="field-oneway"><td><code class="signature"><a href="OneWayFace.html">OneWayFace</a> OneWay</code></td><td><p>The side that stops bodies. Triggers detect both ways regardless of this choice.</p></td></tr>
-<tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td></td></tr>
-<tr id="field-pad2"><td><code class="signature"><span class="k">byte</span> Pad2</code></td><td></td></tr>
-<tr id="field-rotation"><td><code class="signature"><a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a> Rotation</code></td><td></td></tr>
+<tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
+<tr id="field-pad2"><td><code class="signature"><span class="k">byte</span> Pad2</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
+<tr id="field-rotation"><td><code class="signature"><a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a> Rotation</code></td><td><p>How the box is turned relative to the object.</p></td></tr>
 </tbody>
 </table>
 

@@ -157,6 +157,16 @@ class CONJURE_API panel_shell final
 
 <p>A dock bar checkbox. True on a press. Hidden without a bar.</p>
 
+#### `header_dropdown` {#function-header-dropdown}
+
+<div class="function-declaration" id="function-header-dropdown-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> header_dropdown(
+    std::string_view key,
+    std::string_view value,
+    <span class="k">bool</span> open,
+    <a href="../layout/kit-rect.html">rect</a> &amp;anchor);</code></pre></div>
+
+<p>A field dropdown to the left of earlier header actions. Returns a press and gives the popup its anchor in window coordinates. An empty anchor means the tabs left no room for the dropdown.</p>
+
 #### `prompt_room` {#function-prompt-room}
 
 <div class="function-declaration" id="function-prompt-room-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../../engine/core/types.html#symbol-f32">f32</a> prompt_room();</code></pre></div>
@@ -261,7 +271,9 @@ class CONJURE_API panel_shell final
     std::string_view key,
     std::string_view icon,
     std::string_view label,
-    std::optional&lt;<span class="k">bool</span>&gt; checked);</code></pre></div>
+    std::optional&lt;<span class="k">bool</span>&gt; checked,
+    <a href="../layout/kit-rect.html">rect</a> *anchor = nullptr,
+    <span class="k">bool</span> open = false);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

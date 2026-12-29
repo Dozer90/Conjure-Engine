@@ -184,6 +184,12 @@ class layout_host;
 
 <p>The menu bar&#x27;s height: <code>MENU_BAR</code> plus its <code>LINE_WIDTH</code> edge below (27 at 100 %).</p>
 
+#### `kit::menu_choice` {#function-kit-menu-choice}
+
+<div class="function-declaration" id="function-kit-menu-choice-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> menu_choice(std::string_view key, std::string_view label, <span class="k">bool</span> selected);</code></pre></div>
+
+<p>A dropdown choice in a grouped menu. Highlights the current value as in a popup list.</p>
+
 #### `kit::menu_item` {#function-kit-menu-item}
 
 <div class="function-declaration" id="function-kit-menu-item-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> menu_item(std::string_view key, <span class="k">const</span> <a href="popups/kit-menu-item-props.html">menu_item_props</a> &amp;props);</code></pre></div>

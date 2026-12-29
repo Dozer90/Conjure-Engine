@@ -21,6 +21,14 @@ kind: header
 |---|---|
 | [`ui::editor_layer`](editor-layer/ui-editor-layer.md) |  |
 
+## Forward Declarations
+
+### `startup_window` {#symbol-startup-window}
+
+```cpp
+class startup_window;
+```
+
 ## Functions
 
 ### Public
@@ -30,6 +38,12 @@ kind: header
 <div class="function-declaration" id="function-ui-create-editor-layer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::unique_ptr&lt;<a href="../../../engine/engine/layer/layer.html">engine::layer</a>&gt; create_editor_layer(<a href="../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>The layer factory <code>editor_application::initialise</code> takes.</p>
+
+#### `ui::create_startup_window` {#function-ui-create-startup-window}
+
+<div class="function-declaration" id="function-ui-create-startup-window-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::shared_ptr&lt;<a href="editor-layer.html">startup_window</a>&gt; create_startup_window();</code></pre></div>
+
+<p>The desktop startup display for <code>editor_application::show_startup</code>. Empty on unsupported hosts.</p>
 
 #### `ui::user_width_store` {#function-ui-user-width-store}
 

@@ -47,6 +47,7 @@ class CONJURE_API importer_registry
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Readers</code></td><td><code class="signature">std::atomic&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mImporters</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../../ui/context/ui-context-registration.html">registration</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Imports<wbr>In<wbr>Flight</code></td><td><code class="signature">std::atomic&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mView</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><span class="k">const</span> <a href="asset-importer.html">asset_<wbr>importer</a> *&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -66,6 +67,12 @@ class CONJURE_API importer_registry
 #### `end_imports` {#function-end-imports}
 
 <div class="function-declaration" id="function-end-imports-1"><pre><code><span class="k">void</span> end_imports() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `export_reading` {#function-export-reading}
+
+<div class="function-declaration" id="function-export-reading-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> export_reading() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>An isolated cook still borrows the registered code. Keep that code loaded, without treating the live database as busy or blocking edits to the sources.</p>
 
 #### `fact_reader` {#function-fact-reader}
 
@@ -115,7 +122,7 @@ class CONJURE_API importer_registry
 <div class="function-declaration" id="function-unregister-importer-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; unregister_importer(
     std::string_view id);</code></pre></div>
 
-<p><code>NOT_FOUND</code> (core) for an unknown id; <code>INVALID_STATE</code> while imports are in flight.</p>
+<p><code>NOT_FOUND</code> (core) for an unknown id; <code>INVALID_STATE</code> during an import or a captured cook.</p>
 
 <!-- doc-content:notes:start -->
 

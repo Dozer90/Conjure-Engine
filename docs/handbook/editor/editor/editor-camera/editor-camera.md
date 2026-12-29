@@ -51,6 +51,7 @@ class CONJURE_API editor_camera
 <tr><td>public</td><td><code class="signature">DEFAULT_<wbr>SPEED</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">5.0</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MAX_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>e7f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MAX_SPEED</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">5000.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Axis<wbr>Projection</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mExplicitFar</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFarPlane</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1000.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFittedFar</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1000.0</span>f</code></td><td></td></tr>
@@ -59,11 +60,13 @@ class CONJURE_API editor_camera
 <tr><td>public</td><td><code class="signature">MIN_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.01</span>f</code></td><td>The range an orthographic height is held to, by every way it is set (zoom, frame, <code>view.set_camera</code>): a zoom of 1000 times at most and a millionth of it at least, so <code>orthographic_zoom()</code> stays a finite number (a height near 0 made it infinite, which a JSON document cannot hold).</td></tr>
 <tr><td>public</td><td><code class="signature">MIN_SPEED</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.05</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNearPlane</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.1</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOrbitPoint</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Orthographic</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Orthographic<wbr>Height</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature">DEFAULT_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPlaneDepth</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPosition</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>(<span class="mi">10.0</span>f,<wbr> <span class="mi">10.0</span>f,<wbr> <span class="mi">10.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTarget</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTurn</code></td><td><code class="signature">std::optional&lt;<a href="editor-camera-axis-turn.html">axis_turn</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUp</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>(<span class="mi">0.0</span>f,<wbr> <span class="mi">1.0</span>f,<wbr> <span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Vertical<wbr>Fov<wbr>Radians</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0472</span>f</code></td><td></td></tr>
 </tbody>
@@ -72,6 +75,13 @@ class CONJURE_API editor_camera
 ## Functions
 
 ### Public
+
+#### `advance_axis_turn` {#function-advance-axis-turn}
+
+<div class="function-declaration" id="function-advance-axis-turn-1"><pre><code><span class="k">void</span> advance_axis_turn(
+    <a href="../../../engine/core/types.html#symbol-f32">f32</a> seconds);</code></pre></div>
+
+<p>Advance a pending Scene view turn by this frame&#x27;s elapsed seconds.</p>
 
 #### `apply_json` {#function-apply-json}
 
@@ -85,6 +95,12 @@ class CONJURE_API editor_camera
 <div class="function-declaration" id="function-automatic-far-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> automatic_far() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Whether the Scene view fits its far plane to current content.</p>
+
+#### `cancel_axis_turn` {#function-cancel-axis-turn}
+
+<div class="function-declaration" id="function-cancel-axis-turn-1"><pre><code><span class="k">void</span> cancel_axis_turn() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Give control back to the user at the pose reached so far.</p>
 
 #### `far_plane` {#function-far-plane}
 
@@ -111,6 +127,12 @@ class CONJURE_API editor_camera
 
 <p>Frames a box: the target becomes its centre and the distance fits the box in the vertical field of view (orthographic: the height covers the box). An invalid box is ignored.</p>
 
+#### `forget_scene` {#function-forget-scene}
+
+<div class="function-declaration" id="function-forget-scene-1"><pre><code><span class="k">void</span> forget_scene() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Release the old scene&#x27;s focus and any unfinished turn without moving the view.</p>
+
 #### `forward` {#function-forward}
 
 <div class="function-declaration" id="function-forward-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a> forward() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -130,6 +152,22 @@ class CONJURE_API editor_camera
     <a href="../../../engine/core/types.html#symbol-f32">f32</a> pitchRadians);</code></pre></div>
 
 <p>Rotates around the target by yaw and pitch (radians); pitch is clamped short of the poles.</p>
+
+#### `orbit_around` {#function-orbit-around}
+
+<div class="function-declaration" id="function-orbit-around-1"><pre><code><span class="k">void</span> orbit_around(
+    <a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a> pivot,
+    <a href="../../../engine/core/types.html#symbol-f32">f32</a> yawRadians,
+    <a href="../../../engine/core/types.html#symbol-f32">f32</a> pitchRadians);</code></pre></div>
+
+<p>Rotate both eye and direction around a fixed point, keeping it in place on screen.</p>
+
+#### `orbit_pivot` {#function-orbit-pivot}
+
+<div class="function-declaration" id="function-orbit-pivot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a> orbit_pivot(
+    <a href="../../../engine/core/types.html#symbol-f32">f32</a> aspect) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Latch the last focus point for a drag if it is in the picture, else the view centre.</p>
 
 #### `orthographic_height` {#function-orthographic-height}
 
@@ -198,6 +236,16 @@ class CONJURE_API editor_camera
 <div class="function-declaration" id="function-set-vertical-fov-1"><pre><code><span class="k">void</span> set_vertical_fov(
     <a href="../../../engine/core/types.html#symbol-f32">f32</a> radians) <span class="k">noexcept</span>;</code></pre></div>
 
+#### `start_axis_turn` {#function-start-axis-turn}
+
+<div class="function-declaration" id="function-start-axis-turn-1"><pre><code><span class="k">void</span> start_axis_turn(
+    <span class="k">const</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;axis,
+    <span class="k">bool</span> flip,
+    <span class="k">bool</span> smooth,
+    <span class="k">bool</span> orthographic);</code></pre></div>
+
+<p>Turn to a positive unit axis, or flip the current end-on view to its opposite.</p>
+
 #### `target` {#function-target}
 
 <div class="function-declaration" id="function-target-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;target() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -257,6 +305,11 @@ class CONJURE_API editor_camera
 #### `reset_flight` {#function-reset-flight}
 
 <div class="function-declaration" id="function-reset-flight-1"><pre><code><span class="k">void</span> reset_flight() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `resume_perspective` {#function-resume-perspective}
+
+<div class="function-declaration" id="function-resume-perspective-1"><pre><code><span class="k">void</span> resume_perspective(
+    <a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a> pivot) <span class="k">noexcept</span>;</code></pre></div>
 
 #### `update_flight_target` {#function-update-flight-target}
 

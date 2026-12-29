@@ -45,9 +45,9 @@ the script is never created.
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-id"><td><code class="signature"><span class="k">readonly</span> <span class="k">ulong</span> Id</code></td><td></td></tr>
+<tr id="field-id"><td><code class="signature"><span class="k">readonly</span> <span class="k">ulong</span> Id</code></td><td><p>The number that identifies this entity. A new entity never gets the number of a destroyed one. Zero means no entity.</p></td></tr>
 <tr id="field-maxspawncount"><td><code class="signature"><span class="k">const</span> <span class="k">int</span> MaxSpawnCount = <span class="mi">65536</span></code></td><td><p>The most entities one <code><a href="Entity.html#function-spawn">Spawn</a></code> call creates.</p></td></tr>
-<tr id="field-null"><td><code class="signature"><span class="k">static</span> <span class="k">readonly</span> <a href="Entity.html">Entity</a> Null</code></td><td></td></tr>
+<tr id="field-null"><td><code class="signature"><span class="k">static</span> <span class="k">readonly</span> <a href="Entity.html">Entity</a> Null</code></td><td><p>A reference to no entity. An <code><a href="Entity.html">Entity</a></code> field holds this until you set it.</p></td></tr>
 </tbody>
 </table>
 

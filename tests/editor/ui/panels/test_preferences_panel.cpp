@@ -247,8 +247,10 @@ TEST_SUITE("editor/ui/panels/preferences_panel") {
             (void) value;
             missing.emplace_back(key);
         }
-        // The size of the UI has no control in the editor.
-        std::erase(missing, "uiScale");
+        // The size of the UI has no control in the editor. The previews of the Game tab are in the menu there.
+        for (const std::string_view elsewhere : {"uiScale", "gameShape", "gameShapes"}) {
+            CHECK(std::erase(missing, elsewhere) == 1);
+        }
         REQUIRE(missing.size() > 8);
         const std::vector<std::string> expected(PAGES.begin(), PAGES.end());
         CHECK(view.pages() == expected);

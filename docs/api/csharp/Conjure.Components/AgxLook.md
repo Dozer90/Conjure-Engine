@@ -29,8 +29,8 @@ public enum AgxLook : byte
 <table class="member-table">
 <thead><tr><th>Name</th><th>Value</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="member-default"><td><code>Default</code></td><td><code>0</code></td><td></td></tr>
-<tr id="member-golden"><td><code>Golden</code></td><td><code>1</code></td><td></td></tr>
-<tr id="member-punchy"><td><code>Punchy</code></td><td><code>2</code></td><td></td></tr>
+<tr id="member-default"><td><code>Default</code></td><td><code>0</code></td><td><p>Keep the neutral AgX colours.</p></td></tr>
+<tr id="member-golden"><td><code>Golden</code></td><td><code>1</code></td><td><p>Give the picture a warmer tint.</p></td></tr>
+<tr id="member-punchy"><td><code>Punchy</code></td><td><code>2</code></td><td><p>Increase colour saturation and contrast.</p></td></tr>
 </tbody>
 </table>

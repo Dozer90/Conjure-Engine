@@ -168,6 +168,13 @@ class CONJURE_API property_section final : public layout_host
 
 <p>The next line of the body for a widget of <code>size</code>: at the body&#x27;s left (past the indent of the groups around it), <code>size.x</code> wide (0 or more than the body: the body&#x27;s width), <code>size.y</code> tall; the body advances past it and <code>GAP_SECTION_ROW</code>. A line across the divider&#x27;s x covers the divider: its line stops at the line&#x27;s top and goes on below it, so it never crosses what is drawn there.</p>
 
+#### `revealing` {#function-revealing}
+
+<div class="function-declaration" id="function-revealing-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> revealing(
+    std::string_view key) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True if a pending reveal in this section targets the row or one of its values.</p>
+
 #### `subheading` {#function-subheading}
 
 <div class="function-declaration" id="function-subheading-1"><pre><code><span class="k">void</span> subheading(

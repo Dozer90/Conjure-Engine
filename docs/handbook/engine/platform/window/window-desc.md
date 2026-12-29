@@ -31,6 +31,7 @@ struct window_desc
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">application<wbr>Id</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">backend</code></td><td><code class="signature"><a href="../backend.html#symbol-backend-kind">backend_kind</a></code></td><td><code class="signature">backend_<wbr>kind::<wbr>GLFW</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">display<wbr>Server</code></td><td><code class="signature"><a href="../window.html#symbol-display-server-hint">display_server_hint</a></code></td><td><code class="signature">display_<wbr>server_<wbr>hint::<wbr>ANY</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">flags</code></td><td><code class="signature"><a href="../window.html#symbol-window-flags">window_flags</a></code></td><td><code class="signature">window_<wbr>flags::<wbr>DEFAULT</code></td><td></td></tr>

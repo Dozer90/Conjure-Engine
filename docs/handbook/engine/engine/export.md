@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`export_piece`](export/export-piece.md) | Detail within the current step for a window. Zero total means the amount of work is not known yet. |
 | [`export_report`](export/export-report.md) |  |
 | [`export_review`](export/export-review.md) | One interactive export. After a failed player check a polling host can keep the staged export (still subject to verification), discard it, or leave keep empty until the person decides. Releasing the review while waiting discards the stage. Blocking exports never ask. |
 | [`export_settings`](export/export-settings.md) |  |
@@ -94,6 +95,13 @@ struct state;
     std::string_view configuration);</code></pre></div>
 
 <p>What cmake is told, in the project&#x27;s folder, to build the C++ add-on <code>name</code> in <code>folder</code>: the preset that &quot;extensions&quot;: {&quot;build&quot;: ...} of the project names, else the build folder CMake has configured in <code>folder</code>/build. <code>INVALID_STATE</code> (core), saying what the person has to set up, when there is neither or the preset&#x27;s name is not safe. Step 1 of an export and <code>module.build</code> share it.</p>
+
+#### `addon_toolchain_advice` {#function-addon-toolchain-advice}
+
+<div class="function-declaration" id="function-addon-toolchain-advice-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view addon_toolchain_advice(
+    std::string_view output);</code></pre></div>
+
+<p>Advice when a failed add-on build needs a Visual Studio build environment. Empty when the tool output and the inherited environment do not identify that problem.</p>
 
 #### `deep_build_folder_message` {#function-deep-build-folder-message}
 

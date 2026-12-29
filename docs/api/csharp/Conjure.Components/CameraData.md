@@ -29,11 +29,11 @@ public struct CameraData
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-farplane"><td><code class="signature"><span class="k">float</span> FarPlane</code></td><td></td></tr>
-<tr id="field-nearplane"><td><code class="signature"><span class="k">float</span> NearPlane</code></td><td></td></tr>
-<tr id="field-orthographicheight"><td><code class="signature"><span class="k">float</span> OrthographicHeight</code></td><td></td></tr>
-<tr id="field-projection"><td><code class="signature"><a href="ProjectionType.html">ProjectionType</a> Projection</code></td><td></td></tr>
-<tr id="field-verticalfovradians"><td><code class="signature"><span class="k">float</span> VerticalFovRadians</code></td><td></td></tr>
+<tr id="field-farplane"><td><code class="signature"><span class="k">float</span> FarPlane</code></td><td><p>The far limit in metres. A perspective camera can show a whole object across that limit. An orthographic camera cuts it there.</p></td></tr>
+<tr id="field-nearplane"><td><code class="signature"><span class="k">float</span> NearPlane</code></td><td><p>The nearest distance the camera shows, measured straight ahead in metres.</p></td></tr>
+<tr id="field-orthographicheight"><td><code class="signature"><span class="k">float</span> OrthographicHeight</code></td><td><p>The height of the world visible to an orthographic camera, in metres. Lower it to zoom in.</p></td></tr>
+<tr id="field-projection"><td><code class="signature"><a href="ProjectionType.html">ProjectionType</a> Projection</code></td><td><p>Choose perspective for a sense of depth or orthographic for a flat view.</p></td></tr>
+<tr id="field-verticalfovradians"><td><code class="signature"><span class="k">float</span> VerticalFovRadians</code></td><td><p>The angle from the bottom of the picture to the top, in radians. Applies to perspective cameras.</p></td></tr>
 </tbody>
 </table>
 

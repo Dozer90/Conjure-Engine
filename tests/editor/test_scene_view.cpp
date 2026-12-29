@@ -128,6 +128,17 @@ namespace {
         );
     }
 
+    /// <summary>
+    /// True when no channel differs by more than one of its 256 steps. A glyph is filtered from another place in its
+    /// page when more text was drawn before it, which may round the last step the other way.
+    /// </summary>
+    [[nodiscard]] bool same_picture(const core::image &first, const core::image &second) {
+        return first.width() == second.width() && first.height() == second.height() &&
+          std::ranges::equal(first.pixels(), second.pixels(), [](std::byte one, std::byte two) {
+              return std::abs(std::to_integer<i32>(one) - std::to_integer<i32>(two)) <= 1;
+          });
+    }
+
     [[nodiscard]] std::string add_camera(
       editor_test::headless_editor &editor,
       std::string_view name,
@@ -2550,8 +2561,8 @@ TEST_SUITE("editor/scene_view") {
         CONJURE_REQUIRE_OK(gameAt512);
         INFO("1024: ", differing_pixels(*big, *gameAt1024));
         INFO("512: ", differing_pixels(*small, *gameAt512));
-        CHECK(std::ranges::equal(big->pixels(), gameAt1024->pixels()));
-        CHECK(std::ranges::equal(small->pixels(), gameAt512->pixels()));
+        CHECK(same_picture(*big, *gameAt1024));
+        CHECK(same_picture(*small, *gameAt512));
         for (const auto *image : {&before.value(), &big.value(), &small.value()}) {
             const u32 middle = image->width() / 2;
             for (const u32 start : {0u, middle}) {

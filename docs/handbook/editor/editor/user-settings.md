@@ -18,6 +18,8 @@ kind: header
 | File | Description |
 |---|---|
 | [`editor_user_settings`](user-settings/editor-user-settings.md) | The per-user preferences of the editor. |
+| [`game_previews`](user-settings/game-previews.md) | The local Game menu. Each name identifies one entry, including devices that share dimensions. |
+| [`game_shape`](user-settings/game-shape.md) | A Game preview named in the user&#x27;s settings. With pixels off, width and height are the two parts of a ratio. |
 | [`recent_project`](user-settings/recent-project.md) | A project the editor opened. |
 | [`user_settings_load`](user-settings/user-settings-load.md) | The result of <code>load_user_settings</code>: the settings to use and where they came from. |
 

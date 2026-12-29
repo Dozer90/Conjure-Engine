@@ -58,6 +58,7 @@ class CONJURE_API game_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mPictureHeld</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pictures<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pressed<wbr>Released</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPreviews</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../game-panel.html">game_<wbr>preview_<wbr>menu</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRectMin</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRectSize</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">1.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Show<wbr>Save<wbr>Warned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -98,6 +99,12 @@ class CONJURE_API game_panel final : public editor_panel
 #### `rect_size` {#function-rect-size}
 
 <div class="function-declaration" id="function-rect-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rect_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `request_previews` {#function-request-previews}
+
+<div class="function-declaration" id="function-request-previews-1"><pre><code><span class="k">void</span> request_previews();</code></pre></div>
+
+<p>Opens the shape menu even on a Game tab too narrow for its dropdown.</p>
 
 #### `routes_keyboard_to_game` {#function-routes-keyboard-to-game}
 

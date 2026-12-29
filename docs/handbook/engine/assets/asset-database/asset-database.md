@@ -55,6 +55,8 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">mCacheRoot</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Check<wbr>Folder<wbr>Removals</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChildren</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>vector&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCook</code></td><td><code class="signature"><span class="k">const</span> <a href="../asset-cooker/cook-control.html">cook_control</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Copy<wbr>Boundary</code></td><td><code class="signature">std::optional&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Cycle<wbr>Check<wbr>Due</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCycleHolds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDeferred</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-set.html">core::<wbr>flat_<wbr>hash_<wbr>set</a>&lt;<wbr><a href="../asset-types.html#symbol-asset-id">asset_<wbr>id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -100,6 +102,15 @@ class CONJURE_API asset_database
     <a href="../asset-database.html#symbol-meta-policy">meta_policy</a> policy = meta_policy::CREATE_IF_MISSING);</code></pre></div>
 
 <p>Registers a source that exists on disk but was not scanned yet, or retries a source that a scan excluded as <code>META_INVALID</code> or <code>DUPLICATE_UUID</code>. A repair keeps the family whose uuid the sidecar names. The transient record goes only on success. <code>REQUIRE_EXISTING</code> gives <code>NOT_FOUND</code> for a missing sidecar. <code>MATCH_REFUSED_UUID</code> gives <code>ALREADY_EXISTS</code> if a scan set the file aside and its sidecar is unreadable or no longer declares the same uuid. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path), is inside the cache, or has no .meta and a name that is not portable (the answer <code>create_asset</code> and <code>move_asset</code> give). A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>). A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the new path and its uuid is returned. Sub-assets the records know and the moved meta lacks are written into it. A move repairs nothing: a source whose import had failed, or whose meta lists a sub-asset uuid that another asset has now, is stale and is imported once more. <code>DUPLICATE_UUID</code> when the uuid&#x27;s source is still there (a copy), when the uuid is a sub-asset&#x27;s, or when either mount is read-only; the message names the asset that has the uuid and what to do. Either of the two files can be the one to keep, and the message says how to keep each, except that the file of a read-only mount or of a sub-asset is not for removing: this file&#x27;s .meta is. When another file has taken the asset&#x27;s path, this file may be the asset: the message says to keep both and restart, since the next <code><a href="#function-scan-1">scan</a>()</code> tells them apart. A source whose .meta a scan could not read still keeps its uuid against copies, also once the .meta is repaired.</p>
+
+#### `add_import_warning` {#function-add-import-warning}
+
+<div class="function-declaration" id="function-add-import-warning-1"><pre><code><span class="k">void</span> add_import_warning(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
+    <a href="../../core/types.html#symbol-u64">u64</a> attempt,
+    std::string warning);</code></pre></div>
+
+<p>Appends a warning from a follow-up such as prefab generation to a primary source&#x27;s in-memory diagnostics. A later import supersedes that attempt and its warnings.</p>
 
 #### `add_mount` {#function-add-mount}
 
@@ -182,6 +193,14 @@ class CONJURE_API asset_database
     std::span&lt;<span class="k">const</span> std::byte&gt; initialBytes);</code></pre></div>
 
 <p>Writes a new source and its .meta with the given importer, then registers it. The source is removed again when its .meta cannot be written; <code>INVALID_ARGUMENT</code> when the path leaves its mount or one of its names is not portable (<code>core::vfs::path_utils::is_portable_name</code>), before anything is written.</p>
+
+#### `defer_copies` {#function-defer-copies}
+
+<div class="function-declaration" id="function-defer-copies-1"><pre><code><span class="k">void</span> defer_copies(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; sources,
+    <a href="../asset-types.html#symbol-asset-id">asset_id</a> boundary);</code></pre></div>
+
+<p>Starts deferred imports of just these newly registered primary ids in order. No other list may be active. Unless <code>null</code>, <code>boundary</code> starts a separate batch after the sources it needs. Main thread.</p>
 
 #### `defer_stale_imports` {#function-defer-stale-imports}
 
@@ -334,6 +353,12 @@ class CONJURE_API asset_database
 
 <p>The importers the database imports with, as they are registered now.</p>
 
+#### `importing_copies` {#function-importing-copies}
+
+<div class="function-declaration" id="function-importing-copies-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> importing_copies() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the active list belongs to a newly published copy. Main thread only.</p>
+
 #### `is_cache_path` {#function-is-cache-path}
 
 <div class="function-declaration" id="function-is-cache-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_cache_path(
@@ -420,9 +445,10 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-move-folders-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; move_folders(
     std::span&lt;<span class="k">const</span> <a href="asset-database-folder-records.html">folder_records</a> *<span class="k">const</span>&gt; folders,
     <span class="k">bool</span> restore,
-    <span class="k">const</span> std::function&lt;<a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;()&gt; &amp;move);</code></pre></div>
+    <span class="k">const</span> std::function&lt;<a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;()&gt; &amp;move,
+    <span class="k">bool</span> undoCopies = false);</code></pre></div>
 
-<p>The same for several captured trees at once: either all of their records change or none do, and the index file is written once. A single file counts as a tree. The trees must belong to one mount, and none may lie inside another.</p>
+<p>The same for several captured trees at once: either all of their records change or none do, and the index file is written once. A single file counts as a tree. The trees must belong to one mount, and none may lie inside another. With <code>undoCopies</code>, a successful removal can also take back a deferred copy list, but only if these trees own every waiting source.</p>
 
 #### `next_deferred` {#function-next-deferred}
 
@@ -603,6 +629,11 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-apply-import-results-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; apply_import_results(
     std::vector&lt;<a href="../asset-database.html">source_job</a>&gt; &amp;jobs,
     <a href="import-report.html">import_report</a> &amp;report);</code></pre></div>
+
+#### `begin_deferred` {#function-begin-deferred}
+
+<div class="function-declaration" id="function-begin-deferred-1"><pre><code><span class="k">void</span> begin_deferred(
+    std::optional&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; boundary);</code></pre></div>
 
 #### `check_folders_restore` {#function-check-folders-restore}
 
@@ -807,6 +838,10 @@ class CONJURE_API asset_database
     std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids,
     <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs,
     <span class="k">bool</span> deferred);</code></pre></div>
+
+#### `scan_sources` {#function-scan-sources}
+
+<div class="function-declaration" id="function-scan-sources-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="scan-report.html">scan_report</a>&gt; scan_sources();</code></pre></div>
 
 #### `set_source_status` {#function-set-source-status}
 

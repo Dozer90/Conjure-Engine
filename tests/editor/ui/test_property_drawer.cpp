@@ -950,7 +950,9 @@ TEST_SUITE("editor/ui/property_drawer") {
             icon = {};
         }
         const json_member_fn member = [&](std::string_view) { return list; };
-        const property_walk walk = {.objects = &objects, .listEdit = &edit, .member = &member};
+        const property_walk walk = {
+          .objects = &objects, .listEdit = &edit, .listScope = "Script", .member = &member,
+        };
         auto fields = core::json::object({{"Items", core::json::array({item})}});
         const section_body body = [&](kit::property_section &section) {
             CHECK_FALSE(registry.draw_json("Script", fields, false, section, walk));

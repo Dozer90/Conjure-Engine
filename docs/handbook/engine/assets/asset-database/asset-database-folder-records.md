@@ -46,6 +46,13 @@ class folder_records
 
 ### Public
 
+#### `contains` {#function-contains}
+
+<div class="function-declaration" id="function-contains-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> contains(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the captured folder held this id as a record or a claim in a sidecar.</p>
+
 #### `memory` {#function-memory}
 
 <div class="function-declaration" id="function-memory-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-usize">usize</a> memory() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

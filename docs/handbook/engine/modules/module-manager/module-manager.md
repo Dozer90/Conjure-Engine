@@ -116,6 +116,12 @@ class CONJURE_API module_manager
 
 <p>True when <code>address</code> lies inside the shared library the module <code>id</code> is loaded from. False for a stale id and for a module without a loaded library (one built into the program included). For a listener of <code><a href="../module-events/module-binary-closing-event.html">module_binary_closing_event</a></code>.</p>
 
+#### `capture_export_layout` {#function-capture-export-layout}
+
+<div class="function-declaration" id="function-capture-export-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="module-export-layout.html">module_export_layout</a>&gt; capture_export_layout() <span class="k">const</span>;</code></pre></div>
+
+<p>Checks the current module set and copies the export inputs while the registry is stable.</p>
+
 #### `check_export` {#function-check-export}
 
 <div class="function-declaration" id="function-check-export-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; check_export() <span class="k">const</span>;</code></pre></div>

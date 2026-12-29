@@ -29,16 +29,16 @@ public struct ShadowSettings
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-cascadecount"><td><code class="signature"><span class="k">uint</span> CascadeCount</code></td><td></td></tr>
-<tr id="field-casterpadding"><td><code class="signature"><span class="k">float</span> CasterPadding</code></td><td></td></tr>
-<tr id="field-defaultfilter"><td><code class="signature"><a href="ShadowFilter.html">ShadowFilter</a> DefaultFilter</code></td><td></td></tr>
-<tr id="field-distance"><td><code class="signature"><span class="k">float</span> Distance</code></td><td></td></tr>
-<tr id="field-enabled"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> Enabled</code></td><td></td></tr>
-<tr id="field-normaloffsettexels"><td><code class="signature"><span class="k">float</span> NormalOffsetTexels</code></td><td></td></tr>
-<tr id="field-pad0"><td><code class="signature"><span class="k">byte</span> Pad0</code></td><td></td></tr>
-<tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td></td></tr>
-<tr id="field-pcfradiustexels"><td><code class="signature"><span class="k">float</span> PcfRadiusTexels</code></td><td></td></tr>
-<tr id="field-splitlambda"><td><code class="signature"><span class="k">float</span> SplitLambda</code></td><td></td></tr>
+<tr id="field-cascadecount"><td><code class="signature"><span class="k">uint</span> CascadeCount</code></td><td><p>How many regions share the directional shadow distance, from 1 to 4. More regions keep distant shadows sharper and cost more.</p></td></tr>
+<tr id="field-casterpadding"><td><code class="signature"><span class="k">float</span> CasterPadding</code></td><td><p>Extra distance towards a directional light, in metres. Raise it if tall objects lose their shadows.</p></td></tr>
+<tr id="field-defaultfilter"><td><code class="signature"><a href="ShadowFilter.html">ShadowFilter</a> DefaultFilter</code></td><td><p>How to soften shadow edges on lights that use the default filter.</p></td></tr>
+<tr id="field-distance"><td><code class="signature"><span class="k">float</span> Distance</code></td><td><p>How far directional shadows reach from the camera, in metres.</p></td></tr>
+<tr id="field-enabled"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> Enabled</code></td><td><p>Allow lights with shadows switched on to cast shadows.</p></td></tr>
+<tr id="field-normaloffsettexels"><td><code class="signature"><span class="k">float</span> NormalOffsetTexels</code></td><td><p>Raise it to remove dark stripes on lit surfaces, or lower it if shadows come loose from their objects. From 0 to 8 pixels of the shadow map.</p></td></tr>
+<tr id="field-pad0"><td><code class="signature"><span class="k">byte</span> Pad0</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
+<tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
+<tr id="field-pcfradiustexels"><td><code class="signature"><span class="k">float</span> PcfRadiusTexels</code></td><td><p>How far Pcf shadows blur at their edges, from 0 to 8 pixels of the shadow map.</p></td></tr>
+<tr id="field-splitlambda"><td><code class="signature"><span class="k">float</span> SplitLambda</code></td><td><p>Use 0 for even spacing between shadow regions or 1 to concentrate detail near the camera.</p></td></tr>
 </tbody>
 </table>
 

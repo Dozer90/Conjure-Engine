@@ -1340,7 +1340,7 @@
         {
             "name": "editor.preferences.get",
             "title": "Get Preferences",
-            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch, default rotation and colour forms, what a box in the Scene view selects and whether the view matches the game's exposure, the limits of the undo history, the question before a change that cannot be undone, and the graphics backend and GPU validation of the editor window.",
+            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch, default rotation and colour forms, what a box in the Scene view selects and whether the view matches the game's exposure, Game preview and choices, the limits of the undo history, the question before a change that cannot be undone, and the graphics backend and GPU validation of the editor window.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -1350,6 +1350,17 @@
             "result": {
                 "type": "object",
                 "properties": {
+                    "gameShape": {
+                        "type": "string",
+                        "description": "selected name or free"
+                    },
+                    "gameShapes": {
+                        "type": "array",
+                        "description": "available Game previews. Zero dimensions mean Free Aspect. Other dimensions are pixels when pixels is true, otherwise a ratio.",
+                        "items": {
+                            "type": "object"
+                        }
+                    },
                     "activeTheme": {
                         "type": "string",
                         "description": "the theme the user chose with editor.theme.set"
@@ -1432,7 +1443,7 @@
         {
             "name": "editor.preferences.set",
             "title": "Change Preferences",
-            "summary": "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code font's ligatures, boxSelection chooses what a box in the Scene view selects, and preciseIntersect tests triangles and visible pixels for Intersect. matchGameExposure makes the lit Scene view as bright as the game camera's picture, undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once. graphicsBackend and gpuValidation choose what the editor window draws with from its next start, or the next project it opens, on: a backend this PC lacks falls back to another, --rhi and --gpu-validation win, and exported games keep their project's own. rotationForm and colourForm set the default Inspector modes for rows without their own choice. warnUnrecorded switches the question the editor window asks before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
+            "summary": "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code font's ligatures, boxSelection chooses what a box in the Scene view selects, and preciseIntersect tests triangles and visible pixels for Intersect. gameShape selects a Game preview by name from editor.preferences.get gameShapes. Use free to fit the panel. matchGameExposure makes the lit Scene view as bright as the game camera's picture, undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once. graphicsBackend and gpuValidation choose what the editor window draws with from its next start, or the next project it opens, on: a backend this PC lacks falls back to another, --rhi and --gpu-validation win, and exported games keep their project's own. rotationForm and colourForm set the default Inspector modes for rows without their own choice. warnUnrecorded switches the question the editor window asks before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -1451,6 +1462,9 @@
                     },
                     "preciseIntersect": {
                         "type": "boolean"
+                    },
+                    "gameShape": {
+                        "type": "string"
                     },
                     "rotationForm": {
                         "type": "string",
@@ -1507,6 +1521,17 @@
             "result": {
                 "type": "object",
                 "properties": {
+                    "gameShape": {
+                        "type": "string",
+                        "description": "selected name or free"
+                    },
+                    "gameShapes": {
+                        "type": "array",
+                        "description": "available Game previews. Zero dimensions mean Free Aspect. Other dimensions are pixels when pixels is true, otherwise a ratio.",
+                        "items": {
+                            "type": "object"
+                        }
+                    },
                     "activeTheme": {
                         "type": "string",
                         "description": "the theme the user chose with editor.theme.set"
@@ -6472,5 +6497,5 @@
         "SAFE_MODE",
         "INTERNAL"
     ],
-    "schemaHash": "78877ffd0a44655d"
+    "schemaHash": "955f832835447278"
 }

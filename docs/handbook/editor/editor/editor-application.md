@@ -36,10 +36,22 @@ using layer_factory = std::function<std::unique_ptr<engine::layer>(editor_contex
 
 ## Forward Declarations
 
+### `opening` {#symbol-opening}
+
+```cpp
+class opening;
+```
+
 ### `script_build` {#symbol-script-build}
 
 ```cpp
 class script_build;
+```
+
+### `startup_window` {#symbol-startup-window}
+
+```cpp
+class startup_window;
 ```
 
 <!-- doc-content:notes:start -->

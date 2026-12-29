@@ -71,6 +71,12 @@ class state;
 
 <p>Whether a <code><a href="process/process.html">process</a></code> with the identifier <code>processId</code> runs on this computer now, whoever started it. The system gives the identifier of one that ended to a later one, so <code>true</code> does not say that it is the same. False for 0 and for a number no <code><a href="process/process.html">process</a></code> can have.</p>
 
+#### `open_file_limit` {#function-open-file-limit}
+
+<div class="function-declaration" id="function-open-file-limit-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="types.html#symbol-u64">u64</a> open_file_limit() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Soft limit on open files for this <code><a href="process/process.html">process</a></code>, or zero if unknown. Linux first tries once to raise the limit to the hard one. Windows has no such descriptor limit on native handles and returns the maximum <code><a href="types.html#symbol-u64">u64</a></code>. Leave room for other users, including saves and the editor&#x27;s tools.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

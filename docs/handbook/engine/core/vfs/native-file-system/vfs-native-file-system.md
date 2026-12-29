@@ -131,6 +131,16 @@ class CONJURE_API native_file_system final : public file_system
     std::string_view path,
     std::span&lt;<span class="k">const</span> std::byte&gt; data) <span class="k">override</span>;</code></pre></div>
 
+#### `write_file_in_pieces` {#function-write-file-in-pieces}
+
+<div class="function-declaration" id="function-write-file-in-pieces-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../result/result.html">result</a>&lt;<span class="k">void</span>&gt; write_file_in_pieces(
+    std::string_view path,
+    std::span&lt;<span class="k">const</span> std::byte&gt; data,
+    <a href="../../types.html#symbol-usize">usize</a> limit,
+    <span class="k">const</span> std::function&lt;<span class="k">bool</span>(usize)&gt; &amp;progress);</code></pre></div>
+
+<p>Writes in pieces of at most <code>limit</code> bytes. The callback gets the cumulative <code><a href="../../types.html#symbol-byte">byte</a></code> count after each piece. Returning <code>false</code> stops with <code>CANCELLED</code>. Use a temporary path as a prefix may remain.</p>
+
 ### Private
 
 #### `native_path_of` {#function-native-path-of}
@@ -155,7 +165,9 @@ class CONJURE_API native_file_system final : public file_system
 <div class="function-declaration" id="function-write-bytes-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../result/result.html">result</a>&lt;<span class="k">void</span>&gt; write_bytes(
     <span class="k">const</span> std::filesystem::path &amp;nativePath,
     std::string_view displayPath,
-    std::span&lt;<span class="k">const</span> std::byte&gt; data) <span class="k">const</span>;</code></pre></div>
+    std::span&lt;<span class="k">const</span> std::byte&gt; data,
+    <a href="../../types.html#symbol-usize">usize</a> limit,
+    <span class="k">const</span> std::function&lt;<span class="k">bool</span>(usize)&gt; &amp;progress) <span class="k">const</span>;</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

@@ -67,7 +67,7 @@ class physics_world;
 <div class="function-declaration" id="function-gather-pick-candidates-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::vector&lt;<a href="picker/pick-candidate.html">pick_candidate</a>&gt; gather_pick_candidates(
     <span class="k">const</span> scene::scene &amp;scene);</code></pre></div>
 
-<p>Every active entity (<code>scene::is_active</code>: it and every ancestor enabled) with renderable or framing bounds: mesh renderers and sprites use <code>scene::world_bounds</code> (their <code><a href="../../engine/scene/components/local-bounds.html">local_bounds</a></code>), lights and cameras a fixed 0.5 m box around their position. Entities without a transform are skipped.</p>
+<p>Every active entity (<code>scene::is_active</code>: it and every ancestor enabled) with renderable or framing bounds: mesh renderers and world sprites use their world bounds, lights and cameras a fixed 0.5 m box around their position. Screen sprites are picked in pixels separately. Entities without a transform are skipped.</p>
 
 #### `parse_pick_mode` {#function-parse-pick-mode}
 
@@ -92,7 +92,7 @@ class physics_world;
     <span class="k">const</span> scene::scene &amp;scene,
     <a href="../../engine/ecs/entity/entity.html">ecs::entity</a> entity);</code></pre></div>
 
-<p>One entity&#x27;s part of <code>gather_pick_candidates</code>: the world bounds a click picks it by (its candidate&#x27;s <code>worldBounds</code>), without walking the scene; nullopt for an entity the gather skips (inactive, without a world transform, or with nothing drawn or framed). The Scene view outlines its selection with these.</p>
+<p>The box for an entity&#x27;s outline and framing. Includes sprite bounds irrespective of space. nullopt for an inactive entity, one without a world transform, or one with nothing drawn or framed.</p>
 
 <div class="function-declaration" id="function-pick-bounds-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../../engine/core/math/aabb/aabb.html">math::aabb</a>&gt; pick_bounds(
     <span class="k">const</span> scene::scene &amp;scene,

@@ -5,8 +5,11 @@
 #include "editor_test_support.h"
 
 #include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
+#include "ui/draw_test_support.h"
 
 #include "editor/core/commands/starting_objects.h"
+#include "editor/kit/typography.h"
 #include "editor/ui/new_project_form.h"
 #include "editor/ui/project_flow.h"
 #include "editor/ui/ui_common.h"
@@ -22,6 +25,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <array>
 #include <filesystem>
 #include <format>
 #include <string>
@@ -199,16 +203,23 @@ TEST_SUITE("editor/ui/new_project_form") {
     }
 
     TEST_CASE("new_project_form - #470 the location ends in the project's own folder, and no line repeats the path") {
+        // The bundled fonts: fixed metrics give a text its size but draw no letters. Found with an editor of its own,
+        // so before the form's.
+        const std::array<std::filesystem::path, 1> fonts = {editor_test::bundled_font_folder()};
         shown_form shown;
+        CONJURE_REQUIRE_OK(shown.frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), 1.0f, fonts));
         const auto faint_ink = [&shown] {
             const kit::rect area = shown.field(new_project_form::LOCATION_KEY).bounds;
             const ImGuiWindow *window = shown.frame.frame([&shown] {
                 (void) shown.form.draw(kit::layout_cursor(), 510.0f, false);
             });
             const theme_colour faint = shown.frame.kit().tokens().colour(kit::colour_token::FAINT);
-            const kit::rect ink = kit_test::vertex_bounds(kit_test::window_draw_list(window), faint);
-            return ink.empty() || !area.contains(ink.centre()) ? 0.0f : ink.width();
+            // Other parts of the page use the faint colour too, so only what lies in the field counts.
+            return editor_test::drawn_in(window, faint, area).width();
         };
+        // Short enough to leave the folder room in the field, which the path of a temporary folder may not be.
+        shown.type(new_project_form::LOCATION_KEY, (shown.games.path().root_path() / "Games").string());
+        (void) shown.enter();
         CHECK(faint_ink() > 0.0f);
         std::vector<std::string> labels = {};
         for (const kit::record_item &item : shown.frame.kit().record().items()) {

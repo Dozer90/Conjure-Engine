@@ -29,8 +29,8 @@ public enum MotionType : byte
 <table class="member-table">
 <thead><tr><th>Name</th><th>Value</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="member-static"><td><code>Static</code></td><td><code>0</code></td><td></td></tr>
-<tr id="member-kinematic"><td><code>Kinematic</code></td><td><code>1</code></td><td></td></tr>
-<tr id="member-dynamic"><td><code>Dynamic</code></td><td><code>2</code></td><td></td></tr>
+<tr id="member-static"><td><code>Static</code></td><td><code>0</code></td><td><p>A fixed object, such as a wall or the floor.</p></td></tr>
+<tr id="member-kinematic"><td><code>Kinematic</code></td><td><code>1</code></td><td><p>A body you move by script, such as a lift that carries other objects.</p></td></tr>
+<tr id="member-dynamic"><td><code>Dynamic</code></td><td><code>2</code></td><td><p>A body that responds to gravity, forces, and collisions.</p></td></tr>
 </tbody>
 </table>

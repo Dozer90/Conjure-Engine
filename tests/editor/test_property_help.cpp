@@ -343,8 +343,8 @@ TEST_SUITE("editor/property_help") {
         std::vector<named_text> texts = {};
         for (const auto [key, value] : stored.root().members()) {
             (void) value;
-            // The size of the UI has no control in the editor.
-            if (key != "uiScale") {
+            // The size of the UI has no control in the editor, and the Game tab's menu shows the previews by name.
+            if (key != "uiScale" && key != "gameShape" && key != "gameShapes") {
                 texts.emplace_back(std::string(key), std::string(help::preference_text(key)));
             }
         }

@@ -1478,7 +1478,8 @@ TEST_SUITE("ui/exposed") {
         CONJURE_REQUIRE_OK(rig.set("Start", element_property::COLOUR, value_view::of_colour(math::vec4(0.5f))));
         CONJURE_REQUIRE_OK(rig.set("Start", element_property::VISIBLE, value_view::of_bool(true)));
         rig.base.frame();
-        CHECK(rig.quads(draw_material::SOLID) == boxes);
+        // The pointer still rests on the button, and a light one shows that with a border of four quads.
+        CHECK(rig.quads(draw_material::SOLID) == boxes + 4);
         CHECK(rig.get("Start", element_property::COLOUR).as_colour() == math::vec4(0.5f));
         CONJURE_CHECK_ERROR(
           rig.set("Start", element_property::COLOUR, value_view::of_bool(true)),

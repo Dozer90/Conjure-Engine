@@ -22,6 +22,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Application`](Application.md) | Control the running game from the main thread. |
 | [`AssetTypeId<T>`](AssetTypeId-1.md) | The native asset type id of a tag, resolved once per class load (and per native handshake) through <code>asset_type_id</code>; 0 for an untyped T or before the handshake. |
 | [`Audio`](Audio.md) | Mixer-level audio through the <code>audio_*</code> entries: one-shots, the master and group gains and clip durations. |
+| [`CategoryAttribute`](CategoryAttribute.md) | Groups consecutive script fields under a folding heading in the Inspector. |
 | [`Diagnostics`](Diagnostics.md) | Scripted diagnostics through the <code>diagnostics_*</code> entries: checks that land in the engine's check registry (the feature tests read them), debug drawing (a silent no-op without a drawer), frame statistics and the native call counters. |
 | [`Diagnostics.Draw`](Diagnostics.Draw.md) | Draws in world space for this frame when <code>seconds</code> is zero or for the given number of seconds when positive. |
 | [`Ease`](Ease.md) | Shape progress from 0 to 1, or take one step toward a goal. |

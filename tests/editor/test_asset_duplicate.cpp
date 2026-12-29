@@ -718,7 +718,7 @@ TEST_SUITE("editor/asset_duplicate") {
         (void) editor.ok("history.undo");
         CHECK_FALSE(database.contains(*copy));
         (void) editor.ok("history.redo");
-        CHECK(database.find_by_path("assets://Pack 2/5.dat") == copy);
+        CHECK(database.find_by_path("assets://Pack 2/0.dat") == copy);
         CHECK(database.contains(part));
     }
 

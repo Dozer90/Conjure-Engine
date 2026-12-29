@@ -158,7 +158,7 @@ class CONJURE_API property_drawer_registry
     <span class="k">bool</span> readOnly,
     <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk,
     <span class="k">const</span> std::function&lt;<span class="k">bool</span>()&gt; &amp;body,
-    <span class="k">bool</span> appendObjects = false) <span class="k">const</span>;</code></pre></div>
+    <span class="k">const</span> <a href="ui-json-member-info.html">json_member_info</a> *list = nullptr) <span class="k">const</span>;</code></pre></div>
 
 <p>The group of rows of the container the walk is at, with its marks, its pin and its menu: <code>body</code> draws the rows while it is open and answers whether they changed <code>value</code>. True when <code>value</code> changed.</p>
 
@@ -189,6 +189,15 @@ class CONJURE_API property_drawer_registry
     <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk,
     <span class="k">const</span> <a href="../../../../engine/core/reflect/field-info/reflect-field-info.html">core::reflect::field_info</a> *field,
     <span class="k">const</span> <a href="../../editor-module-consumer/module-drawer-entry.html">module_drawer_entry</a> *module = nullptr) <span class="k">const</span>;</code></pre></div>
+
+#### `draw_list` {#function-draw-list}
+
+<div class="function-declaration" id="function-draw-list-1"><pre><code><span class="k">bool</span> draw_list(
+    <a href="../../kit/containers/kit-property-group.html">kit::property_group</a> &amp;group,
+    <span class="k">const</span> <a href="ui-json-member-info.html">json_member_info</a> &amp;known,
+    std::string_view label,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
+    <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk) <span class="k">const</span>;</code></pre></div>
 
 #### `draw_row_with` {#function-draw-row-with}
 

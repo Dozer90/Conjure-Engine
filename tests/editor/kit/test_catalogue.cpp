@@ -982,7 +982,7 @@ namespace {
     /// stack, colour conversions, and the frame machinery a panel and the dock space run on (panel_chrome, dock_chrome,
     /// dockspace_scope, property_reveal).
     /// </summary>
-    constexpr std::array<std::string_view, 80> HELPER_ENTRY_POINTS = {
+    constexpr std::array<std::string_view, 81> HELPER_ENTRY_POINTS = {
         "any_modal_open", "any_popup_open", "arrange", "arrange_colour_picker", "arrange_columns",
         "arrange_empty_state", "arrange_gradient_stops",
         "arrange_grid_tile", "arrange_list_row", "arrange_log_line", "arrange_menu_row", "arrange_number_track",
@@ -994,7 +994,7 @@ namespace {
         "empty_state_text_size", "first_floating_place", "format_number", "gradient_colour", "gradient_handle",
         "grid_columns", "grid_tile_rect", "grid_tile_size",
         "hdr_intensity", "height_of", "intensity_text", "is_popup_open", "log_line_width", "log_time_width", "measure",
-        "menu_bar_height", "menu_row_width", "menu_search_index", "open_popup",
+        "menu_bar_height", "menu_choice", "menu_row_width", "menu_search_index", "open_popup",
         "paint_checkerboard", "paint_mixed_mark", "panel_chrome", "parse_number", "place_overlay", "popup_id",
         "popup_list_size", "popup_px", "prompt_form_row", "prompt_heading", "prompt_size",
         "property_label_room", "property_label_width",

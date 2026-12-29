@@ -91,6 +91,15 @@ class CONJURE_API pack_writer
 
 <p>Writes the pack through tmp + rename.</p>
 
+#### `write_in_pieces` {#function-write-in-pieces}
+
+<div class="function-declaration" id="function-write-in-pieces-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="pack-stats.html">pack_stats</a>&gt; write_in_pieces(
+    <a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;fileSystem,
+    std::string_view packPath,
+    <span class="k">const</span> <a href="../asset-pack.html#symbol-pack-writer-progress-fn">progress_fn</a> &amp;progress) <span class="k">const</span>;</code></pre></div>
+
+<p>Reports completed and total bytes over assembly and output. Return <code>false</code> to stop before replacing the old pack. Native output checks after every MiB, other backends write once.</p>
+
 #### `write_manifest` {#function-write-manifest}
 
 <div class="function-declaration" id="function-write-manifest-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; write_manifest(
@@ -98,6 +107,14 @@ class CONJURE_API pack_writer
     std::string_view manifestPath) <span class="k">const</span>;</code></pre></div>
 
 <p>Writes <code><a href="#function-build-manifest-1">build_manifest</a>()</code> through tmp + rename.</p>
+
+### Private
+
+#### `assemble` {#function-assemble}
+
+<div class="function-declaration" id="function-assemble-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;std::byte&gt; assemble(
+    <a href="pack-stats.html">pack_stats</a> &amp;stats,
+    <span class="k">const</span> <a href="../asset-pack.html#symbol-pack-writer-progress-fn">progress_fn</a> &amp;progress) <span class="k">const</span>;</code></pre></div>
 
 ## Operator Overloads
 

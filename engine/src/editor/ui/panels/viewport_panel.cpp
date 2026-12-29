@@ -2334,7 +2334,7 @@ namespace conjure::editor::ui {
             const auto edit = kit::number_field("axis.fov", angle, {
                 .speed = 0.25, .minimum = 1.0, .maximum = 179.0, .unit = "°", .rounded = true,
               }, field(area, 62.0f));
-            if (!twoD && (edit.changed || edit.cancelled)) {
+            if (!twoD && (edit.changed || edit.cancelled || edit.committed)) {
                 support::fire_command(context, "view.set_camera", core::json::object({{"fov", angle}}));
             }
         }

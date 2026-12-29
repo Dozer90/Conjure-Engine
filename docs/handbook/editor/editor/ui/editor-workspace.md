@@ -19,6 +19,8 @@ kind: header
 |---|---|
 | [`ui::editor_workspace::panel_instance`](editor-workspace/ui-editor-workspace-panel-instance.md) |  |
 | [`ui::editor_workspace::pending_action`](editor-workspace/ui-editor-workspace-pending-action.md) |  |
+| [`ui::editor_workspace::play_front`](editor-workspace/ui-editor-workspace-play-front.md) |  |
+| [`ui::editor_workspace::play_return`](editor-workspace/ui-editor-workspace-play-return.md) |  |
 | [`ui::editor_workspace::script_diagnostic`](editor-workspace/ui-editor-workspace-script-diagnostic.md) | One diagnostic of the build Compile scripts ran and that failed (<code>script.compile</code>&#x27;s <code>COMPILE_FAILED</code>), as the Script errors dialog lists it. |
 | [`ui::editor_workspace::script_location`](editor-workspace/ui-editor-workspace-script-location.md) |  |
 | [`ui::menu_request`](editor-workspace/ui-menu-request.md) | A command the menu bar fires with a fixed argument set. |

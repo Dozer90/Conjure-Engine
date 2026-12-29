@@ -89,6 +89,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Navigation<wbr>Keys</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Object<wbr>Shapes<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Object<wbr>Shapes<wbr>Partial</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Options<wbr>Save<wbr>Warned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOutlines</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Outline<wbr>Visits</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mParticles</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">viewport_<wbr>particles</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -100,6 +101,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Request<wbr>Rename</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Request<wbr>Reveal</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRightPress</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="ui-viewport-panel-right-press.html">right_<wbr>press</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRinged</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneKeys</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selected<wbr>Marks</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">viewport_<wbr>outlines</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -269,6 +271,12 @@ class CONJURE_API viewport_panel final : public editor_panel
 
 ### Private
 
+#### `begin_orbit` {#function-begin-orbit}
+
+<div class="function-declaration" id="function-begin-orbit-1"><pre><code><span class="k">void</span> begin_orbit(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">bool</span> right);</code></pre></div>
+
 #### `context_click` {#function-context-click}
 
 <div class="function-declaration" id="function-context-click-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>&gt; context_click(
@@ -342,7 +350,8 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-draw-scene-icon-1"><pre><code><span class="k">void</span> draw_scene_icon(
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture,
     <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> mark,
-    <span class="k">bool</span> selected) <span class="k">const</span>;</code></pre></div>
+    <span class="k">bool</span> selected,
+    <span class="k">bool</span> show) <span class="k">const</span>;</code></pre></div>
 
 #### `draw_scene_marks` {#function-draw-scene-marks}
 
@@ -366,6 +375,13 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-draw-view-axes-1"><pre><code><span class="k">void</span> draw_view_axes(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
+
+#### `draw_view_options` {#function-draw-view-options}
+
+<div class="function-declaration" id="function-draw-view-options-1"><pre><code><span class="k">void</span> draw_view_options(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;disc,
+    <span class="k">bool</span> twoD);</code></pre></div>
 
 #### `finish_box` {#function-finish-box}
 
@@ -401,6 +417,14 @@ class CONJURE_API viewport_panel final : public editor_panel
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid) <span class="k">const</span>;</code></pre></div>
 
 <p>True for a selected entity, or one the box being drawn would select.</p>
+
+#### `slide_icon_size` {#function-slide-icon-size}
+
+<div class="function-declaration" id="function-slide-icon-size-1"><pre><code><span class="k">bool</span> slide_icon_size(
+    <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> &amp;size,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;track,
+    <a href="../../../../../engine/core/types.html#symbol-f32">f32</a> start,
+    <a href="../../../../../engine/core/types.html#symbol-f32">f32</a> end);</code></pre></div>
 
 #### `update_box` {#function-update-box}
 

@@ -85,6 +85,12 @@ What <code>remove_native_entry</code> does about a read-only file, and on POSIX 
 
 ### Public
 
+#### `vfs::copy_native_file_in_pieces` {#function-vfs-copy-native-file-in-pieces}
+
+<div class="function-declaration" id="function-vfs-copy-native-file-in-pieces-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; copy_native_file_in_pieces( <span class="k">const</span> std::filesystem::path &amp;source, <span class="k">const</span> std::filesystem::path &amp;destination, <span class="k">const</span> std::function&lt;<span class="k">bool</span>(u64, u64)&gt; &amp;progress );</code></pre></div>
+
+<p>Copies a regular file to an owned staging path in an existing directory. Reports bytes done and total before copying and after each MiB or final fraction. Returning <code>false</code> stops with <code>CANCELLED</code>. A failure may leave a partial copy. A successful copy preserves execution permissions.</p>
+
 #### `vfs::create_native_directory` {#function-vfs-create-native-directory}
 
 <div class="function-declaration" id="function-vfs-create-native-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; create_native_directory(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>

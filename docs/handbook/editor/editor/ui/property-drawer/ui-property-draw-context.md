@@ -50,6 +50,7 @@ struct property_draw_context
 <tr><td>public</td><td><code class="signature">range</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="ui-property-number-range.html">property_<wbr>number_<wbr>range</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">readOnly</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">row</code></td><td><code class="signature"><a href="../../kit/containers/kit-property-row.html">kit::property_row</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">takeFocus</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
 </table>
 

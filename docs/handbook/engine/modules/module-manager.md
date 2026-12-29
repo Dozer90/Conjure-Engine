@@ -19,6 +19,7 @@ kind: header
 |---|---|
 | [`discover_rejection`](module-manager/discover-rejection.md) | A manifest that <code>module_manager::add_manifest()</code> did not add, with the error it gave. |
 | [`discover_report`](module-manager/discover-report.md) | What <code>module_manager::discover()</code> did with the manifests it found. |
+| [`module_export_layout::layout_entry`](module-manager/module-export-layout-layout-entry.md) |  |
 | [`module_manager::pending_operation`](module-manager/module-manager-pending-operation.md) |  |
 | [`module_manager_desc`](module-manager/module-manager-desc.md) |  |
 
@@ -26,6 +27,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`module_export_layout`](module-manager/module-export-layout.md) | A snapshot of the manifests, registered assemblies, and source folders to ship. The export can write it on a worker while the host continues to use the registry on its own thread. |
 | [`module_manager`](module-manager/module-manager.md) |  |
 
 ## Enumerations

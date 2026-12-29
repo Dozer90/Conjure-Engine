@@ -30,15 +30,15 @@ public struct RenderSettingsData : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-antialiasing"><td><code class="signature"><a href="../Conjure/AntiAliasingSettings.html">AntiAliasingSettings</a> AntiAliasing</code></td><td></td></tr>
-<tr id="field-overrideantialiasing"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverrideAntiAliasing</code></td><td></td></tr>
-<tr id="field-overridepostprocess"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverridePostProcess</code></td><td></td></tr>
-<tr id="field-overrideshadows"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverrideShadows</code></td><td></td></tr>
-<tr id="field-overridessao"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverrideSsao</code></td><td></td></tr>
-<tr id="field-postprocess"><td><code class="signature"><a href="PostProcessSettings.html">PostProcessSettings</a> PostProcess</code></td><td></td></tr>
-<tr id="field-priority"><td><code class="signature"><span class="k">int</span> Priority</code></td><td></td></tr>
-<tr id="field-shadows"><td><code class="signature"><a href="ShadowSettings.html">ShadowSettings</a> Shadows</code></td><td></td></tr>
-<tr id="field-ssao"><td><code class="signature"><a href="SsaoSettings.html">SsaoSettings</a> Ssao</code></td><td></td></tr>
+<tr id="field-antialiasing"><td><code class="signature"><a href="../Conjure/AntiAliasingSettings.html">AntiAliasingSettings</a> AntiAliasing</code></td><td><p>How to smooth edges when <code><a href="RenderSettingsData.html#field-overrideantialiasing">OverrideAntiAliasing</a></code> is on.</p></td></tr>
+<tr id="field-overrideantialiasing"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverrideAntiAliasing</code></td><td><p>Use this scene's anti-aliasing settings for every view unless a script sets <code><a href="../Conjure/Rendering.html#property-antialiasing">Rendering.AntiAliasing</a></code>.</p></td></tr>
+<tr id="field-overridepostprocess"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverridePostProcess</code></td><td><p>Use this scene's exposure, bloom, and tone mapping wherever a camera leaves them to the scene.</p></td></tr>
+<tr id="field-overrideshadows"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverrideShadows</code></td><td><p>Use this component's shadow settings for all views of the scene.</p></td></tr>
+<tr id="field-overridessao"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverrideSsao</code></td><td><p>Use this scene's ambient occlusion wherever a camera leaves it to the scene.</p></td></tr>
+<tr id="field-postprocess"><td><code class="signature"><a href="PostProcessSettings.html">PostProcessSettings</a> PostProcess</code></td><td><p>Exposure, bloom, and tone mapping to use when <code><a href="RenderSettingsData.html#field-overridepostprocess">OverridePostProcess</a></code> is on.</p></td></tr>
+<tr id="field-priority"><td><code class="signature"><span class="k">int</span> Priority</code></td><td><p>For each group this component overrides, the highest priority wins. Use different values to avoid ties.</p></td></tr>
+<tr id="field-shadows"><td><code class="signature"><a href="ShadowSettings.html">ShadowSettings</a> Shadows</code></td><td><p>How far shadows reach and how soft they look when <code><a href="RenderSettingsData.html#field-overrideshadows">OverrideShadows</a></code> is on.</p></td></tr>
+<tr id="field-ssao"><td><code class="signature"><a href="SsaoSettings.html">SsaoSettings</a> Ssao</code></td><td><p>How much to darken corners and where objects meet when <code><a href="RenderSettingsData.html#field-overridessao">OverrideSsao</a></code> is on.</p></td></tr>
 </tbody>
 </table>
 

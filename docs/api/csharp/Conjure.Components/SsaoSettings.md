@@ -29,13 +29,13 @@ public struct SsaoSettings
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-enabled"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> Enabled</code></td><td></td></tr>
-<tr id="field-intensity"><td><code class="signature"><span class="k">float</span> Intensity</code></td><td></td></tr>
-<tr id="field-pad0"><td><code class="signature"><span class="k">byte</span> Pad0</code></td><td></td></tr>
-<tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td></td></tr>
-<tr id="field-pad2"><td><code class="signature"><span class="k">byte</span> Pad2</code></td><td></td></tr>
-<tr id="field-radius"><td><code class="signature"><span class="k">float</span> Radius</code></td><td></td></tr>
-<tr id="field-thickness"><td><code class="signature"><span class="k">float</span> Thickness</code></td><td></td></tr>
+<tr id="field-enabled"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> Enabled</code></td><td><p>Dim ambient light where surfaces meet.</p></td></tr>
+<tr id="field-intensity"><td><code class="signature"><span class="k">float</span> Intensity</code></td><td><p>How much to darken corners and contact points. Start at 1 or use 0 for no darkening.</p></td></tr>
+<tr id="field-pad0"><td><code class="signature"><span class="k">byte</span> Pad0</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
+<tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
+<tr id="field-pad2"><td><code class="signature"><span class="k">byte</span> Pad2</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
+<tr id="field-radius"><td><code class="signature"><span class="k">float</span> Radius</code></td><td><p>How far to look for objects that block ambient light, in metres.</p></td></tr>
+<tr id="field-thickness"><td><code class="signature"><span class="k">float</span> Thickness</code></td><td><p>How much objects near the edge of the radius still darken a corner. Raise it for darker corners.</p></td></tr>
 </tbody>
 </table>
 

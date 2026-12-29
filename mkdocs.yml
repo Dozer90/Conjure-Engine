@@ -116,6 +116,7 @@ nav:
               - "AudioSource": api/csharp/Conjure/AudioSource.md
               - "ButtonAction": api/csharp/Conjure/ButtonAction.md
               - "Camera": api/csharp/Conjure/Camera.md
+              - "CategoryAttribute": api/csharp/Conjure/CategoryAttribute.md
               - "CharacterController": api/csharp/Conjure/CharacterController.md
               - "Collision": api/csharp/Conjure/Collision.md
               - "CollisionMeshAsset": api/csharp/Conjure/CollisionMeshAsset.md
@@ -330,10 +331,12 @@ nav:
               - "asset_cooker.h":
                   - handbook/engine/assets/asset-cooker.md
                   - "asset_cooker": handbook/engine/assets/asset-cooker/asset-cooker.md
+                  - "cook_control": handbook/engine/assets/asset-cooker/cook-control.md
                   - "cook_failure": handbook/engine/assets/asset-cooker/cook-failure.md
                   - "cook_report": handbook/engine/assets/asset-cooker/cook-report.md
                   - "cook_runtime_component": handbook/engine/assets/asset-cooker/cook-runtime-component.md
                   - "cook_settings": handbook/engine/assets/asset-cooker/cook-settings.md
+                  - "cook_snapshot": handbook/engine/assets/asset-cooker/cook-snapshot.md
               - "asset_database.h":
                   - handbook/engine/assets/asset-database.md
                   - "asset_database": handbook/engine/assets/asset-database/asset-database.md
@@ -983,6 +986,7 @@ nav:
               - "application_desc.h":
                   - handbook/engine/engine/application-desc.md
                   - "application_desc": handbook/engine/engine/application-desc/application-desc.md
+                  - "startup_activity": handbook/engine/engine/application-desc/startup-activity.md
               - "aspect_ratio.h":
                   - handbook/engine/engine/aspect-ratio.md
                   - "aspect_ratio": handbook/engine/engine/aspect-ratio/aspect-ratio.md
@@ -1026,6 +1030,7 @@ nav:
               - "exit_code.h": handbook/engine/engine/exit-code.md
               - "export.h":
                   - handbook/engine/engine/export.md
+                  - "export_piece": handbook/engine/engine/export/export-piece.md
                   - "export_pipeline": handbook/engine/engine/export/export-pipeline.md
                   - "export_report": handbook/engine/engine/export/export-report.md
                   - "export_review": handbook/engine/engine/export/export-review.md
@@ -1127,6 +1132,8 @@ nav:
                   - handbook/engine/modules/module-manager.md
                   - "discover_rejection": handbook/engine/modules/module-manager/discover-rejection.md
                   - "discover_report": handbook/engine/modules/module-manager/discover-report.md
+                  - "module_export_layout": handbook/engine/modules/module-manager/module-export-layout.md
+                  - "module_export_layout::layout_entry": handbook/engine/modules/module-manager/module-export-layout-layout-entry.md
                   - "module_manager": handbook/engine/modules/module-manager/module-manager.md
                   - "module_manager::pending_operation": handbook/engine/modules/module-manager/module-manager-pending-operation.md
                   - "module_manager_desc": handbook/engine/modules/module-manager/module-manager-desc.md
@@ -1883,6 +1890,7 @@ nav:
                   - "editor_context::held_request": handbook/editor/editor/editor-context/editor-context-held-request.md
                   - "editor_context::sink_entry": handbook/editor/editor/editor-context/editor-context-sink-entry.md
                   - "editor_host": handbook/editor/editor/editor-context/editor-host.md
+                  - "export_frame_budget": handbook/editor/editor/editor-context/export-frame-budget.md
                   - "export_status": handbook/editor/editor/editor-context/export-status.md
                   - "export_warning": handbook/editor/editor/editor-context/export-warning.md
                   - "frame_task": handbook/editor/editor/editor-context/frame-task.md
@@ -1936,6 +1944,8 @@ nav:
               - "user_settings.h":
                   - handbook/editor/editor/user-settings.md
                   - "editor_user_settings": handbook/editor/editor/user-settings/editor-user-settings.md
+                  - "game_previews": handbook/editor/editor/user-settings/game-previews.md
+                  - "game_shape": handbook/editor/editor/user-settings/game-shape.md
                   - "recent_project": handbook/editor/editor/user-settings/recent-project.md
                   - "user_settings_load": handbook/editor/editor/user-settings/user-settings-load.md
           - Architecture: handbook/editor/editor.md
@@ -2055,6 +2065,7 @@ nav:
               - "editor_camera.h":
                   - handbook/editor/editor/editor-camera.md
                   - "editor_camera": handbook/editor/editor/editor-camera/editor-camera.md
+                  - "editor_camera::axis_turn": handbook/editor/editor/editor-camera/editor-camera-axis-turn.md
                   - "editor_camera::flight": handbook/editor/editor/editor-camera/editor-camera-flight.md
               - "editor_icon.h": handbook/editor/editor/ui/editor-icon.md
               - "editor_layer.h":
@@ -2073,6 +2084,8 @@ nav:
                   - "ui::editor_workspace": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace.md
                   - "ui::editor_workspace::panel_instance": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-panel-instance.md
                   - "ui::editor_workspace::pending_action": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-pending-action.md
+                  - "ui::editor_workspace::play_front": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-play-front.md
+                  - "ui::editor_workspace::play_return": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-play-return.md
                   - "ui::editor_workspace::script_diagnostic": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-script-diagnostic.md
                   - "ui::editor_workspace::script_location": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-script-location.md
                   - "ui::menu_request": handbook/editor/editor/ui/editor-workspace/ui-menu-request.md
@@ -2165,6 +2178,7 @@ nav:
                   - "ui::property_drawer_registry::field_walk::menu_answer": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry-field-walk-menu-answer.md
                   - "ui::property_field": handbook/editor/editor/ui/property-drawer/ui-property-field.md
                   - "ui::property_field_marks": handbook/editor/editor/ui/property-drawer/ui-property-field-marks.md
+                  - "ui::property_list_edit": handbook/editor/editor/ui/property-drawer/ui-property-list-edit.md
                   - "ui::property_marks": handbook/editor/editor/ui/property-drawer/ui-property-marks.md
                   - "ui::property_number_range": handbook/editor/editor/ui/property-drawer/ui-property-number-range.md
                   - "ui::property_row_reply": handbook/editor/editor/ui/property-drawer/ui-property-row-reply.md
@@ -2261,6 +2275,8 @@ nav:
                   - "kit::property_grid_props": handbook/editor/editor/kit/containers/kit-property-grid-props.md
                   - "kit::property_group": handbook/editor/editor/kit/containers/kit-property-group.md
                   - "kit::property_group_props": handbook/editor/editor/kit/containers/kit-property-group-props.md
+                  - "kit::property_list_item": handbook/editor/editor/kit/containers/kit-property-list-item.md
+                  - "kit::property_list_range": handbook/editor/editor/kit/containers/kit-property-list-range.md
                   - "kit::property_reveal": handbook/editor/editor/kit/containers/kit-property-reveal.md
                   - "kit::property_row": handbook/editor/editor/kit/containers/kit-property-row.md
                   - "kit::property_row_props": handbook/editor/editor/kit/containers/kit-property-row-props.md

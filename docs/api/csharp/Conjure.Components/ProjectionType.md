@@ -29,7 +29,7 @@ public enum ProjectionType : byte
 <table class="member-table">
 <thead><tr><th>Name</th><th>Value</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="member-perspective"><td><code>Perspective</code></td><td><code>0</code></td><td></td></tr>
-<tr id="member-orthographic"><td><code>Orthographic</code></td><td><code>1</code></td><td></td></tr>
+<tr id="member-perspective"><td><code>Perspective</code></td><td><code>0</code></td><td><p>Distant objects look smaller.</p></td></tr>
+<tr id="member-orthographic"><td><code>Orthographic</code></td><td><code>1</code></td><td><p>Objects stay the same size as they move away from the camera.</p></td></tr>
 </tbody>
 </table>

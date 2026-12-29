@@ -1545,6 +1545,10 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         frame();
         frame();
         for (const auto bar : {inner, outer}) {
+            // As a person's pointer does, it is over the bar for a frame before the press.
+            scope.set_mouse(bar, false);
+            events.push_event(platform::mouse_move_event{.position = bar});
+            frame();
             click(bar, true);
             CHECK_FALSE(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
             click(bar, false);

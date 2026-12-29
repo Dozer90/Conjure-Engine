@@ -198,5 +198,4 @@ alone does not rewrite its numbers.
 - On **Windows**, Conjure looks for a tool named without a path beside the running program and in
   folders with absolute paths on `PATH`. For a tool in the working folder, give its path, for example
   `./tool.exe`.
-
 <!-- doc-content:body:end -->

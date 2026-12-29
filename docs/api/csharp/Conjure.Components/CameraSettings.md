@@ -30,11 +30,11 @@ public struct CameraSettings : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-cameradata"><td><code class="signature"><a href="CameraData.html">CameraData</a> CameraData</code></td><td></td></tr>
-<tr id="field-ismain"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> IsMain</code></td><td></td></tr>
-<tr id="field-layermask"><td><code class="signature"><span class="k">uint</span> LayerMask</code></td><td></td></tr>
-<tr id="field-postprocess"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> PostProcess</code></td><td></td></tr>
-<tr id="field-priority"><td><code class="signature"><span class="k">int</span> Priority</code></td><td></td></tr>
+<tr id="field-cameradata"><td><code class="signature"><a href="CameraData.html">CameraData</a> CameraData</code></td><td><p>The camera's projection, viewing angle or height, and near and far limits.</p></td></tr>
+<tr id="field-ismain"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> IsMain</code></td><td><p>Prefer this camera over cameras with <code><a href="CameraSettings.html#field-ismain">IsMain</a></code> switched off when choosing the game's view.</p></td></tr>
+<tr id="field-layermask"><td><code class="signature"><span class="k">uint</span> LayerMask</code></td><td><p>Which model layers this camera can see. Each bit selects one layer. Sprites ignore this mask.</p></td></tr>
+<tr id="field-postprocess"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> PostProcess</code></td><td><p>Turn off to skip exposure, bloom, tone mapping, ambient occlusion, and FXAA in this view.</p></td></tr>
+<tr id="field-priority"><td><code class="signature"><span class="k">int</span> Priority</code></td><td><p>Among cameras with the same <code><a href="CameraSettings.html#field-ismain">IsMain</a></code> setting, the highest number wins.</p></td></tr>
 </tbody>
 </table>
 

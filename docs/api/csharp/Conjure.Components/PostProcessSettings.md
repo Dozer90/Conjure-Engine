@@ -29,18 +29,18 @@ public struct PostProcessSettings
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-adaptationspeeddown"><td><code class="signature"><span class="k">float</span> AdaptationSpeedDown</code></td><td></td></tr>
-<tr id="field-adaptationspeedup"><td><code class="signature"><span class="k">float</span> AdaptationSpeedUp</code></td><td></td></tr>
-<tr id="field-agxlook"><td><code class="signature"><a href="AgxLook.html">AgxLook</a> AgxLook</code></td><td></td></tr>
-<tr id="field-bloomenabled"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> BloomEnabled</code></td><td></td></tr>
-<tr id="field-bloomintensity"><td><code class="signature"><span class="k">float</span> BloomIntensity</code></td><td></td></tr>
-<tr id="field-exposure"><td><code class="signature"><a href="ExposureMode.html">ExposureMode</a> Exposure</code></td><td></td></tr>
-<tr id="field-exposurecompensation"><td><code class="signature"><span class="k">float</span> ExposureCompensation</code></td><td></td></tr>
-<tr id="field-manualev100"><td><code class="signature"><span class="k">float</span> ManualEv100</code></td><td></td></tr>
-<tr id="field-maxev100"><td><code class="signature"><span class="k">float</span> MaxEv100</code></td><td></td></tr>
-<tr id="field-minev100"><td><code class="signature"><span class="k">float</span> MinEv100</code></td><td></td></tr>
-<tr id="field-reinhardwhitepoint"><td><code class="signature"><span class="k">float</span> ReinhardWhitePoint</code></td><td></td></tr>
-<tr id="field-tonemap"><td><code class="signature"><a href="TonemapOperator.html">TonemapOperator</a> Tonemap</code></td><td></td></tr>
+<tr id="field-adaptationspeeddown"><td><code class="signature"><span class="k">float</span> AdaptationSpeedDown</code></td><td><p>How quickly automatic exposure adjusts when the scene gets darker. Zero stops that adjustment.</p></td></tr>
+<tr id="field-adaptationspeedup"><td><code class="signature"><span class="k">float</span> AdaptationSpeedUp</code></td><td><p>How quickly automatic exposure adjusts when the scene gets brighter. Zero stops that adjustment.</p></td></tr>
+<tr id="field-agxlook"><td><code class="signature"><a href="AgxLook.html">AgxLook</a> AgxLook</code></td><td><p>The colour and contrast style to use when <code><a href="PostProcessSettings.html#field-tonemap">Tonemap</a></code> is set to AgX.</p></td></tr>
+<tr id="field-bloomenabled"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> BloomEnabled</code></td><td><p>Add a glow around bright areas. The view needs a model or an environment for bloom.</p></td></tr>
+<tr id="field-bloomintensity"><td><code class="signature"><span class="k">float</span> BloomIntensity</code></td><td><p>How much glow to add around bright areas. Start at 0.04 and adjust in small steps.</p></td></tr>
+<tr id="field-exposure"><td><code class="signature"><a href="ExposureMode.html">ExposureMode</a> Exposure</code></td><td><p>Let the camera adapt to the light or keep a fixed exposure using <code><a href="PostProcessSettings.html#field-manualev100">ManualEv100</a></code>.</p></td></tr>
+<tr id="field-exposurecompensation"><td><code class="signature"><span class="k">float</span> ExposureCompensation</code></td><td><p>Brighten or darken the picture in either mode. Use 1 to double the brightness or -1 to halve it. Automatic exposure still stays between <code><a href="PostProcessSettings.html#field-minev100">MinEv100</a></code> and <code><a href="PostProcessSettings.html#field-maxev100">MaxEv100</a></code>.</p></td></tr>
+<tr id="field-manualev100"><td><code class="signature"><span class="k">float</span> ManualEv100</code></td><td><p>The exposure value for manual mode. Raising it by 1 halves the brightness.</p></td></tr>
+<tr id="field-maxev100"><td><code class="signature"><span class="k">float</span> MaxEv100</code></td><td><p>The highest automatic exposure value. Raise it to let the camera darken bright scenes more.</p></td></tr>
+<tr id="field-minev100"><td><code class="signature"><span class="k">float</span> MinEv100</code></td><td><p>The lowest automatic exposure value. Lower it to let the camera brighten dark scenes more.</p></td></tr>
+<tr id="field-reinhardwhitepoint"><td><code class="signature"><span class="k">float</span> ReinhardWhitePoint</code></td><td><p>The brightness that reaches white with ReinhardExtended. Raise it to keep more highlight detail.</p></td></tr>
+<tr id="field-tonemap"><td><code class="signature"><a href="TonemapOperator.html">TonemapOperator</a> Tonemap</code></td><td><p>Choose how to fit the scene's range of brightness to the screen.</p></td></tr>
 </tbody>
 </table>
 

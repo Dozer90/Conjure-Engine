@@ -30,12 +30,12 @@ public struct PostProcessData : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-overridepostprocess"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverridePostProcess</code></td><td></td></tr>
-<tr id="field-overridessao"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverrideSsao</code></td><td></td></tr>
-<tr id="field-pad0"><td><code class="signature"><span class="k">byte</span> Pad0</code></td><td></td></tr>
-<tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td></td></tr>
-<tr id="field-postprocess"><td><code class="signature"><a href="PostProcessSettings.html">PostProcessSettings</a> PostProcess</code></td><td></td></tr>
-<tr id="field-ssao"><td><code class="signature"><a href="SsaoSettings.html">SsaoSettings</a> Ssao</code></td><td></td></tr>
+<tr id="field-overridepostprocess"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverridePostProcess</code></td><td><p>Replace the scene's exposure, bloom, and tone mapping together for this camera. <code><a href="PostProcessData.html#field-postprocess">PostProcess</a></code> must be on in its <code><a href="CameraSettings.html">CameraSettings</a></code>.</p></td></tr>
+<tr id="field-overridessao"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> OverrideSsao</code></td><td><p>Replace the scene's ambient occlusion settings for this camera. <code><a href="PostProcessData.html#field-postprocess">PostProcess</a></code> must be on in its <code><a href="CameraSettings.html">CameraSettings</a></code>.</p></td></tr>
+<tr id="field-pad0"><td><code class="signature"><span class="k">byte</span> Pad0</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
+<tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
+<tr id="field-postprocess"><td><code class="signature"><a href="PostProcessSettings.html">PostProcessSettings</a> PostProcess</code></td><td><p>This camera's exposure, bloom, and tone mapping when <code><a href="PostProcessData.html#field-overridepostprocess">OverridePostProcess</a></code> is on.</p></td></tr>
+<tr id="field-ssao"><td><code class="signature"><a href="SsaoSettings.html">SsaoSettings</a> Ssao</code></td><td><p>This camera's ambient occlusion settings when <code><a href="PostProcessData.html#field-overridessao">OverrideSsao</a></code> is on.</p></td></tr>
 </tbody>
 </table>
 

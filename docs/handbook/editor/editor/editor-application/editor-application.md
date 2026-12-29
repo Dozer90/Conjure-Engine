@@ -54,6 +54,7 @@ class CONJURE_API editor_application final : public editor_host
 <tr><td>private</td><td><code class="signature">mExitCode</code></td><td><code class="signature"><span class="k">int</span></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInitialised</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Move<wbr>Warnings</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOpening</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../editor-application.html">opening</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOptions</code></td><td><code class="signature"><a href="../editor-options/editor-options.html">editor_options</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPendingMode</code></td><td><code class="signature"><a href="../project-trust.html#symbol-project-open-mode">project_open_mode</a></code></td><td><code class="signature">project_<wbr>open_<wbr>mode::<wbr>TRUSTED</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Project</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
@@ -233,6 +234,14 @@ class CONJURE_API editor_application final : public editor_host
 #### `server` {#function-server}
 
 <div class="function-declaration" id="function-server-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../protocol/protocol-server/protocol-server.html">protocol_server</a> &amp;server() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `show_startup` {#function-show-startup}
+
+<div class="function-declaration" id="function-show-startup-1"><pre><code><span class="k">void</span> show_startup(
+    <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options,
+    std::shared_ptr&lt;<a href="../editor-application.html">startup_window</a>&gt; window);</code></pre></div>
+
+<p>Installs the windowed host&#x27;s startup display before <code><a href="#function-initialise-1">initialise</a>()</code>. Command and protocol launches ignore it. The same display covers subsequent project switches.</p>
 
 #### `shutdown` {#function-shutdown}
 

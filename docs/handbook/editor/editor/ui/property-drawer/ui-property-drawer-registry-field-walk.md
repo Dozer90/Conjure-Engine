@@ -46,6 +46,9 @@ struct CONJURE_API field_walk
 <tr><td>public</td><td><code class="signature">basePath</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">basePointer</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">entityName</code></td><td><code class="signature"><span class="k">const</span> <a href="../property-drawer.html#symbol-ui-entity-name-fn">entity_name_fn</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">item</code></td><td><code class="signature"><a href="../../kit/containers/kit-property-list-item.html">kit::<wbr>property_<wbr>list_<wbr>item</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">listEdit</code></td><td><code class="signature"><a href="ui-property-list-edit.html">property_list_edit</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">listScope</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">marks</code></td><td><code class="signature"><span class="k">const</span> <a href="ui-property-marks.html">property_marks</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">missing<wbr>Objects</code></td><td><code class="signature">std::<wbr>span&lt;<wbr><span class="k">const</span> std::<wbr>string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">nameStart</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -76,6 +79,14 @@ struct CONJURE_API field_walk
     <span class="k">bool</span> hdr = false) <span class="k">const</span>;</code></pre></div>
 
 <p>Draws the menu of the row the walk is at, does what is chosen there or by a Shift + click, and answers what is left to the row: its pin and its new value. <code>forms</code> are the ones its type has and <code>form</code> the one it shows.</p>
+
+#### `describe_drag` {#function-describe-drag}
+
+<div class="function-declaration" id="function-describe-drag-1"><pre><code><span class="k">void</span> describe_drag(
+    <span class="k">const</span> <a href="ui-json-member-info.html">json_member_info</a> &amp;known,
+    <span class="k">const</span> <a href="../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;entry) <span class="k">const</span>;</code></pre></div>
+
+<p>Names the held item at the pointer as its field does.</p>
 
 #### `enter_element` {#function-enter-element}
 

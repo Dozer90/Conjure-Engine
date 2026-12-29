@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`cook_control`](asset-cooker/cook-control.md) | A host can drain the cook inline, or run a captured cook on a worker. progress returns <code>false</code> to stop. On a worker, main runs the indexed operations on the host thread before returning. It may spread them over frames. False means the host has stopped and no operation is still running. |
 | [`cook_failure`](asset-cooker/cook-failure.md) |  |
 | [`cook_report`](asset-cooker/cook-report.md) |  |
 | [`cook_runtime_component`](asset-cooker/cook-runtime-component.md) | A runtime-loaded component a cooked member needs (its type&#x27;s export inspector named it), with the first member, in uuid order, that needed it. |
@@ -27,6 +28,26 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_cooker`](asset-cooker/asset-cooker.md) | Produces the export pack from the database and the cache. Main thread. |
+| [`cook_snapshot`](asset-cooker/cook-snapshot.md) | A private database for a windowed export. Construct on main and keep the project open until destruction. A single worker can scan and cook it while the editor keeps using the live database. Only the scan&#x27;s still-current metadata additions reach the source tree, on main. |
+
+## Enumerations
+
+### `cook_part` {#symbol-cook-part}
+
+```cpp
+enum class cook_part : u8 {
+    SCANNING,
+    IMPORTING,
+    FINDING,
+    READING,
+    INSPECTING,
+    PACKING,
+    WRITING,
+    METADATA
+};
+```
+
+The unit of a cook progress count. <code>WRITING</code> counts bytes, the others count files or members.
 
 ## Type Aliases
 
@@ -37,6 +58,14 @@ using cook_extend_roots = std::function<core::result<std::vector<asset_id>>(std:
 ```
 
 Called with a stable closure (nothing left to import, in uuid order); returns more roots, or none. The cook adds the new ones and computes the closure again until the callback returns nothing new. An error fails the cook with that error and writes nothing (an export refusing content it cannot ship). Main thread.
+
+## Forward Declarations
+
+### `cook_snapshot::state` {#symbol-cook-snapshot-state}
+
+```cpp
+struct state;
+```
 
 <!-- doc-content:notes:start -->
 

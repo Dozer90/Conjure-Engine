@@ -92,6 +92,12 @@ What a source registration may assume about its sidecar. A source event alone sa
 struct source_job;
 ```
 
+### `cook_control` {#symbol-cook-control}
+
+```cpp
+struct cook_control;
+```
+
 ## Functions
 
 ### Public

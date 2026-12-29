@@ -102,6 +102,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Requests<wbr>Per<wbr>Frame</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">protocol_<wbr>server::<wbr>DEFAULT_<wbr>REQUESTS_<wbr>PER_<wbr>FRAME</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mResponses</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-response.html">protocol_<wbr>response</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Response<wbr>Sinks</code></td><td><code class="signature">std::vector&lt;<a href="editor-context-sink-entry.html">sink_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Restored<wbr>Exports</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr>std::<wbr>vector&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;&gt;</code></td><td><code class="signature">std::<wbr>make_<wbr>shared&lt;<wbr>std::<wbr>vector&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;&gt;()</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneAssets</code></td><td><code class="signature"><a href="../scene-assets/scene-assets.html">scene_assets</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Assets<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -642,6 +643,12 @@ class CONJURE_API editor_context
 
 <p>The folder watch <code><a href="#function-tick-1">tick</a>()</code> runs every <code>THEME_WATCH_INTERVAL_TICKS</code> ticks, callable at any time: reads the themes folder again when a theme file appeared, vanished or changed (<code>theme_library::rescan</code>), then <code><a href="#function-sync-themes-1">sync_themes</a>()</code>. True when the folder had changed.</p>
 
+#### `restored_exports` {#function-restored-exports}
+
+<div class="function-declaration" id="function-restored-exports-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;std::vector&lt;std::filesystem::path&gt;&gt; restored_exports() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Folders repaired in this project, kept until a successful export reports them.</p>
+
 #### `revision` {#function-revision}
 
 <div class="function-declaration" id="function-revision-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> revision() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -770,6 +777,12 @@ class CONJURE_API editor_context
     <a href="../editor-context.html#symbol-export-line-fn">export_line_fn</a> sink);</code></pre></div>
 
 <p>Who shows the lines of a running export that the Console doesn&#x27;t get. Nobody for an empty function.</p>
+
+#### `set_export_piece` {#function-set-export-piece}
+
+<div class="function-declaration" id="function-set-export-piece-1"><pre><code><span class="k">void</span> set_export_piece(
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> number,
+    <a href="../../../engine/engine/export/export-piece.html">engine::export_piece</a> piece);</code></pre></div>
 
 #### `set_export_review` {#function-set-export-review}
 

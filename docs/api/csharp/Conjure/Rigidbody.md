@@ -70,7 +70,7 @@ The creation flag is `RigidBodyFlags.StartAsleep` in `Conjure.Components`.
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-entity"><td><code class="signature"><span class="k">readonly</span> <a href="Entity.html">Entity</a> Entity</code></td><td></td></tr>
+<tr id="field-entity"><td><code class="signature"><span class="k">readonly</span> <a href="Entity.html">Entity</a> Entity</code></td><td><p>The entity whose rigid body you move or read through this <code><a href="Rigidbody.html">Rigidbody</a></code>.</p></td></tr>
 </tbody>
 </table>
 

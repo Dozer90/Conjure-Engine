@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`editor_camera::axis_turn`](editor-camera/editor-camera-axis-turn.md) |  |
 | [`editor_camera::flight`](editor-camera/editor-camera-flight.md) | One frame of Scene navigation. Look is in radians (right and up positive), axes are right, world up and forward. Speed is in metres per second before the temporary boost. |
 
 ## Classes

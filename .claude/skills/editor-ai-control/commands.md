@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `78877ffd0a44655d`
+- schemaHash: `955f832835447278`
 - commands: 139
 
 ## `asset.create_folder`
@@ -693,8 +693,8 @@ Flags: (none)
 
 The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch,
 default rotation and colour forms, what a box in the Scene view selects and whether the view matches the game's
-exposure, the limits of the undo history, the question before a change that cannot be undone, and the graphics
-backend and GPU validation of the editor window.
+exposure, Game preview and choices, the limits of the undo history, the question before a change that cannot be
+undone, and the graphics backend and GPU validation of the editor window.
 
 Arguments:
 
@@ -702,6 +702,9 @@ Arguments:
 
 Result:
 
+- `gameShape`: `string`; selected name or free
+- `gameShapes`: `array<object>`; available Game previews. Zero dimensions mean Free Aspect. Other dimensions are
+  pixels when pixels is true, otherwise a ratio.
 - `activeTheme`: `string`; the theme the user chose with editor.theme.set
 - `uiScale`: `integer`; the UI scale in percent, 50 to 300
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn
@@ -727,7 +730,8 @@ Flags: (none)
 
 Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code
 font's ligatures, boxSelection chooses what a box in the Scene view selects, and preciseIntersect tests triangles
-and visible pixels for Intersect. matchGameExposure makes the lit Scene view as bright as the game camera's picture,
+and visible pixels for Intersect. gameShape selects a Game preview by name from editor.preferences.get gameShapes.
+Use free to fit the panel. matchGameExposure makes the lit Scene view as bright as the game camera's picture,
 undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once.
 graphicsBackend and gpuValidation choose what the editor window draws with from its next start, or the next project
 it opens, on: a backend this PC lacks falls back to another, --rhi and --gpu-validation win, and exported games keep
@@ -744,6 +748,7 @@ Arguments:
 | `codeLigatures` | `boolean` | no | |
 | `boxSelection` | `"intersect" \| "origin" \| "encompass"` | no | |
 | `preciseIntersect` | `boolean` | no | |
+| `gameShape` | `string` | no | |
 | `rotationForm` | `"angles" \| "quaternion"` | no | |
 | `colourForm` | `"rgba" \| "rgba255" \| "hsva" \| "hex" \| "integer"` | no | |
 | `undoSteps` | `integer` | no | minimum 16; maximum 10000 |
@@ -755,6 +760,9 @@ Arguments:
 
 Result:
 
+- `gameShape`: `string`; selected name or free
+- `gameShapes`: `array<object>`; available Game previews. Zero dimensions mean Free Aspect. Other dimensions are
+  pixels when pixels is true, otherwise a ratio.
 - `activeTheme`: `string`; the theme the user chose with editor.theme.set
 - `uiScale`: `integer`; the UI scale in percent, 50 to 300
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn

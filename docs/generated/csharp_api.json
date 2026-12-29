@@ -55,7 +55,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad0"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.AntiAliasingSettings.Pad1",
@@ -64,7 +67,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad1"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.AntiAliasingSettings.Pad2",
@@ -73,7 +79,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad2"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.AntiAliasingSettings.FxaaSubpixel",
@@ -1562,6 +1571,54 @@
       ]
     },
     {
+      "id": "T:Conjure.CategoryAttribute",
+      "namespace": "Conjure",
+      "name": "CategoryAttribute",
+      "kind": "class",
+      "declaration": [
+        "[",
+        {
+          "ref": "T:System.AttributeUsageAttribute",
+          "text": "AttributeUsage"
+        },
+        "(AttributeTargets.Field, AllowMultiple = false)]\npublic sealed class CategoryAttribute : ",
+        {
+          "ref": "T:System.Attribute",
+          "text": "Attribute"
+        }
+      ],
+      "base": "T:System.Attribute",
+      "doc": {
+        "summary": "Groups consecutive script fields under a folding heading in the Inspector.\nPut <c>[Category(\"Movement\")]</c> on each field in the group. The fields stay in the order\nyou wrote them. If one changes during Play, its dot appears on the closed heading."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.CategoryAttribute.#ctor(System.String)",
+          "kind": "constructor",
+          "name": "CategoryAttribute",
+          "access": "public",
+          "declaration": [
+            "public CategoryAttribute(\n    string name)"
+          ],
+          "doc": {
+            "summary": "Use the same name on each field in the group. An empty name leaves the field ungrouped."
+          }
+        },
+        {
+          "id": "P:Conjure.CategoryAttribute.Name",
+          "kind": "property",
+          "name": "Name",
+          "access": "public",
+          "declaration": [
+            "public string Name { get; }"
+          ],
+          "doc": {
+            "summary": "The heading above the fields. A blank name leaves the field outside any group."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.CharacterController",
       "namespace": "Conjure",
       "name": "CharacterController",
@@ -2046,7 +2103,10 @@
           "declaration": [
             "Default = 0"
           ],
-          "value": "0"
+          "value": "0",
+          "doc": {
+            "summary": "Keep the neutral AgX colours."
+          }
         },
         {
           "id": "F:Conjure.Components.AgxLook.Golden",
@@ -2056,7 +2116,10 @@
           "declaration": [
             "Golden = 1"
           ],
-          "value": "1"
+          "value": "1",
+          "doc": {
+            "summary": "Give the picture a warmer tint."
+          }
         },
         {
           "id": "F:Conjure.Components.AgxLook.Punchy",
@@ -2066,7 +2129,10 @@
           "declaration": [
             "Punchy = 2"
           ],
-          "value": "2"
+          "value": "2",
+          "doc": {
+            "summary": "Increase colour saturation and contrast."
+          }
         }
       ]
     },
@@ -2556,7 +2622,10 @@
               "text": "Vector3"
             },
             " HalfExtents"
-          ]
+          ],
+          "doc": {
+            "summary": "Half the size of the box along each axis, in metres before the object's scale applies."
+          }
         },
         {
           "id": "F:Conjure.Components.BoxColliderData.Offset",
@@ -2570,7 +2639,10 @@
               "text": "Vector3"
             },
             " Offset"
-          ]
+          ],
+          "doc": {
+            "summary": "Where the centre of the box sits relative to the object, in metres before scaling."
+          }
         },
         {
           "id": "F:Conjure.Components.BoxColliderData.Rotation",
@@ -2584,7 +2656,10 @@
               "text": "Quaternion"
             },
             " Rotation"
-          ]
+          ],
+          "doc": {
+            "summary": "How the box is turned relative to the object."
+          }
         },
         {
           "id": "F:Conjure.Components.BoxColliderData.IsTrigger",
@@ -2598,7 +2673,10 @@
               "text": "NativeBool"
             },
             " IsTrigger"
-          ]
+          ],
+          "doc": {
+            "summary": "Let other bodies pass through the box and report overlaps to scripts. For a separate trigger\non a solid object, put this box on a child."
+          }
         },
         {
           "id": "F:Conjure.Components.BoxColliderData.OneWay",
@@ -2624,7 +2702,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad1"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.Components.BoxColliderData.Pad2",
@@ -2633,7 +2714,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad2"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "P:Conjure.Components.BoxColliderData.Default",
@@ -2676,7 +2760,10 @@
               "text": "ProjectionType"
             },
             " Projection"
-          ]
+          ],
+          "doc": {
+            "summary": "Choose perspective for a sense of depth or orthographic for a flat view."
+          }
         },
         {
           "id": "F:Conjure.Components.CameraData.VerticalFovRadians",
@@ -2685,7 +2772,10 @@
           "access": "public",
           "declaration": [
             "public float VerticalFovRadians"
-          ]
+          ],
+          "doc": {
+            "summary": "The angle from the bottom of the picture to the top, in radians. Applies to perspective cameras."
+          }
         },
         {
           "id": "F:Conjure.Components.CameraData.OrthographicHeight",
@@ -2694,7 +2784,10 @@
           "access": "public",
           "declaration": [
             "public float OrthographicHeight"
-          ]
+          ],
+          "doc": {
+            "summary": "The height of the world visible to an orthographic camera, in metres. Lower it to zoom in."
+          }
         },
         {
           "id": "F:Conjure.Components.CameraData.NearPlane",
@@ -2703,7 +2796,10 @@
           "access": "public",
           "declaration": [
             "public float NearPlane"
-          ]
+          ],
+          "doc": {
+            "summary": "The nearest distance the camera shows, measured straight ahead in metres."
+          }
         },
         {
           "id": "F:Conjure.Components.CameraData.FarPlane",
@@ -2712,7 +2808,10 @@
           "access": "public",
           "declaration": [
             "public float FarPlane"
-          ]
+          ],
+          "doc": {
+            "summary": "The far limit in metres. A perspective camera can show a whole object across that limit. An orthographic\ncamera cuts it there."
+          }
         },
         {
           "id": "P:Conjure.Components.CameraData.Default",
@@ -2765,7 +2864,10 @@
               "text": "CameraData"
             },
             " CameraData"
-          ]
+          ],
+          "doc": {
+            "summary": "The camera's projection, viewing angle or height, and near and far limits."
+          }
         },
         {
           "id": "F:Conjure.Components.CameraSettings.LayerMask",
@@ -2774,7 +2876,10 @@
           "access": "public",
           "declaration": [
             "public uint LayerMask"
-          ]
+          ],
+          "doc": {
+            "summary": "Which model layers this camera can see. Each bit selects one layer. Sprites ignore this mask."
+          }
         },
         {
           "id": "F:Conjure.Components.CameraSettings.Priority",
@@ -2783,7 +2888,10 @@
           "access": "public",
           "declaration": [
             "public int Priority"
-          ]
+          ],
+          "doc": {
+            "summary": "Among cameras with the same IsMain setting, the highest number wins."
+          }
         },
         {
           "id": "F:Conjure.Components.CameraSettings.IsMain",
@@ -2797,7 +2905,10 @@
               "text": "NativeBool"
             },
             " IsMain"
-          ]
+          ],
+          "doc": {
+            "summary": "Prefer this camera over cameras with IsMain switched off when choosing the game's view."
+          }
         },
         {
           "id": "F:Conjure.Components.CameraSettings.PostProcess",
@@ -2811,7 +2922,10 @@
               "text": "NativeBool"
             },
             " PostProcess"
-          ]
+          ],
+          "doc": {
+            "summary": "Turn off to skip exposure, bloom, tone mapping, ambient occlusion, and FXAA in this view."
+          }
         },
         {
           "id": "P:Conjure.Components.CameraSettings.Default",
@@ -5011,7 +5125,10 @@
           "declaration": [
             "Static = 0"
           ],
-          "value": "0"
+          "value": "0",
+          "doc": {
+            "summary": "A fixed object, such as a wall or the floor."
+          }
         },
         {
           "id": "F:Conjure.Components.MotionType.Kinematic",
@@ -5021,7 +5138,10 @@
           "declaration": [
             "Kinematic = 1"
           ],
-          "value": "1"
+          "value": "1",
+          "doc": {
+            "summary": "A body you move by script, such as a lift that carries other objects."
+          }
         },
         {
           "id": "F:Conjure.Components.MotionType.Dynamic",
@@ -5031,7 +5151,10 @@
           "declaration": [
             "Dynamic = 2"
           ],
-          "value": "2"
+          "value": "2",
+          "doc": {
+            "summary": "A body that responds to gravity, forces, and collisions."
+          }
         }
       ]
     },
@@ -5877,7 +6000,10 @@
               "text": "NativeBool"
             },
             " OverridePostProcess"
-          ]
+          ],
+          "doc": {
+            "summary": "Replace the scene's exposure, bloom, and tone mapping together for this camera. PostProcess must be on in its\nCameraSettings."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessData.OverrideSsao",
@@ -5891,7 +6017,10 @@
               "text": "NativeBool"
             },
             " OverrideSsao"
-          ]
+          ],
+          "doc": {
+            "summary": "Replace the scene's ambient occlusion settings for this camera. PostProcess must be on in its CameraSettings."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessData.Pad0",
@@ -5900,7 +6029,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad0"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessData.Pad1",
@@ -5909,7 +6041,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad1"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessData.PostProcess",
@@ -5923,7 +6058,10 @@
               "text": "PostProcessSettings"
             },
             " PostProcess"
-          ]
+          ],
+          "doc": {
+            "summary": "This camera's exposure, bloom, and tone mapping when OverridePostProcess is on."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessData.Ssao",
@@ -5937,7 +6075,10 @@
               "text": "SsaoSettings"
             },
             " Ssao"
-          ]
+          ],
+          "doc": {
+            "summary": "This camera's ambient occlusion settings when OverrideSsao is on."
+          }
         },
         {
           "id": "P:Conjure.Components.PostProcessData.Default",
@@ -5978,7 +6119,10 @@
           "access": "public",
           "declaration": [
             "public float ManualEv100"
-          ]
+          ],
+          "doc": {
+            "summary": "The exposure value for manual mode. Raising it by 1 halves the brightness."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.ExposureCompensation",
@@ -5987,7 +6131,10 @@
           "access": "public",
           "declaration": [
             "public float ExposureCompensation"
-          ]
+          ],
+          "doc": {
+            "summary": "Brighten or darken the picture in either mode. Use 1 to double the brightness or -1 to halve it. Automatic\nexposure still stays between MinEv100 and MaxEv100."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.AdaptationSpeedUp",
@@ -5996,7 +6143,10 @@
           "access": "public",
           "declaration": [
             "public float AdaptationSpeedUp"
-          ]
+          ],
+          "doc": {
+            "summary": "How quickly automatic exposure adjusts when the scene gets brighter. Zero stops that adjustment."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.AdaptationSpeedDown",
@@ -6005,7 +6155,10 @@
           "access": "public",
           "declaration": [
             "public float AdaptationSpeedDown"
-          ]
+          ],
+          "doc": {
+            "summary": "How quickly automatic exposure adjusts when the scene gets darker. Zero stops that adjustment."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.MinEv100",
@@ -6014,7 +6167,10 @@
           "access": "public",
           "declaration": [
             "public float MinEv100"
-          ]
+          ],
+          "doc": {
+            "summary": "The lowest automatic exposure value. Lower it to let the camera brighten dark scenes more."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.MaxEv100",
@@ -6023,7 +6179,10 @@
           "access": "public",
           "declaration": [
             "public float MaxEv100"
-          ]
+          ],
+          "doc": {
+            "summary": "The highest automatic exposure value. Raise it to let the camera darken bright scenes more."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.BloomIntensity",
@@ -6032,7 +6191,10 @@
           "access": "public",
           "declaration": [
             "public float BloomIntensity"
-          ]
+          ],
+          "doc": {
+            "summary": "How much glow to add around bright areas. Start at 0.04 and adjust in small steps."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.ReinhardWhitePoint",
@@ -6041,7 +6203,10 @@
           "access": "public",
           "declaration": [
             "public float ReinhardWhitePoint"
-          ]
+          ],
+          "doc": {
+            "summary": "The brightness that reaches white with ReinhardExtended. Raise it to keep more highlight detail."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.Exposure",
@@ -6055,7 +6220,10 @@
               "text": "ExposureMode"
             },
             " Exposure"
-          ]
+          ],
+          "doc": {
+            "summary": "Let the camera adapt to the light or keep a fixed exposure using ManualEv100."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.Tonemap",
@@ -6069,7 +6237,10 @@
               "text": "TonemapOperator"
             },
             " Tonemap"
-          ]
+          ],
+          "doc": {
+            "summary": "Choose how to fit the scene's range of brightness to the screen."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.AgxLook",
@@ -6083,7 +6254,10 @@
               "text": "AgxLook"
             },
             " AgxLook"
-          ]
+          ],
+          "doc": {
+            "summary": "The colour and contrast style to use when Tonemap is set to AgX."
+          }
         },
         {
           "id": "F:Conjure.Components.PostProcessSettings.BloomEnabled",
@@ -6097,7 +6271,10 @@
               "text": "NativeBool"
             },
             " BloomEnabled"
-          ]
+          ],
+          "doc": {
+            "summary": "Add a glow around bright areas. The view needs a model or an environment for bloom."
+          }
         },
         {
           "id": "P:Conjure.Components.PostProcessSettings.Default",
@@ -6179,7 +6356,10 @@
           "declaration": [
             "Perspective = 0"
           ],
-          "value": "0"
+          "value": "0",
+          "doc": {
+            "summary": "Distant objects look smaller."
+          }
         },
         {
           "id": "F:Conjure.Components.ProjectionType.Orthographic",
@@ -6189,7 +6369,10 @@
           "declaration": [
             "Orthographic = 1"
           ],
-          "value": "1"
+          "value": "1",
+          "doc": {
+            "summary": "Objects stay the same size as they move away from the camera."
+          }
         }
       ]
     },
@@ -6219,7 +6402,10 @@
           "access": "public",
           "declaration": [
             "public int Priority"
-          ]
+          ],
+          "doc": {
+            "summary": "For each group this component overrides, the highest priority wins. Use different values to avoid ties."
+          }
         },
         {
           "id": "F:Conjure.Components.RenderSettingsData.OverridePostProcess",
@@ -6233,7 +6419,10 @@
               "text": "NativeBool"
             },
             " OverridePostProcess"
-          ]
+          ],
+          "doc": {
+            "summary": "Use this scene's exposure, bloom, and tone mapping wherever a camera leaves them to the scene."
+          }
         },
         {
           "id": "F:Conjure.Components.RenderSettingsData.OverrideShadows",
@@ -6247,7 +6436,10 @@
               "text": "NativeBool"
             },
             " OverrideShadows"
-          ]
+          ],
+          "doc": {
+            "summary": "Use this component's shadow settings for all views of the scene."
+          }
         },
         {
           "id": "F:Conjure.Components.RenderSettingsData.OverrideSsao",
@@ -6261,7 +6453,10 @@
               "text": "NativeBool"
             },
             " OverrideSsao"
-          ]
+          ],
+          "doc": {
+            "summary": "Use this scene's ambient occlusion wherever a camera leaves it to the scene."
+          }
         },
         {
           "id": "F:Conjure.Components.RenderSettingsData.OverrideAntiAliasing",
@@ -6275,7 +6470,10 @@
               "text": "NativeBool"
             },
             " OverrideAntiAliasing"
-          ]
+          ],
+          "doc": {
+            "summary": "Use this scene's anti-aliasing settings for every view unless a script sets Rendering.AntiAliasing."
+          }
         },
         {
           "id": "F:Conjure.Components.RenderSettingsData.PostProcess",
@@ -6289,7 +6487,10 @@
               "text": "PostProcessSettings"
             },
             " PostProcess"
-          ]
+          ],
+          "doc": {
+            "summary": "Exposure, bloom, and tone mapping to use when OverridePostProcess is on."
+          }
         },
         {
           "id": "F:Conjure.Components.RenderSettingsData.Shadows",
@@ -6303,7 +6504,10 @@
               "text": "ShadowSettings"
             },
             " Shadows"
-          ]
+          ],
+          "doc": {
+            "summary": "How far shadows reach and how soft they look when OverrideShadows is on."
+          }
         },
         {
           "id": "F:Conjure.Components.RenderSettingsData.Ssao",
@@ -6317,7 +6521,10 @@
               "text": "SsaoSettings"
             },
             " Ssao"
-          ]
+          ],
+          "doc": {
+            "summary": "How much to darken corners and where objects meet when OverrideSsao is on."
+          }
         },
         {
           "id": "F:Conjure.Components.RenderSettingsData.AntiAliasing",
@@ -6331,7 +6538,10 @@
               "text": "AntiAliasingSettings"
             },
             " AntiAliasing"
-          ]
+          ],
+          "doc": {
+            "summary": "How to smooth edges when OverrideAntiAliasing is on."
+          }
         },
         {
           "id": "P:Conjure.Components.RenderSettingsData.Default",
@@ -6384,7 +6594,10 @@
               "text": "MotionType"
             },
             " MotionType"
-          ]
+          ],
+          "doc": {
+            "summary": "Choose whether the body stays fixed, follows your script, or moves under forces."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.Layer",
@@ -6393,7 +6606,10 @@
           "access": "public",
           "declaration": [
             "public byte Layer"
-          ]
+          ],
+          "doc": {
+            "summary": "The collision layer number. Set which layers meet under Layers in Project Settings."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.Flags",
@@ -6407,7 +6623,10 @@
               "text": "RigidBodyFlags"
             },
             " Flags"
-          ]
+          ],
+          "doc": {
+            "summary": "Combine RigidBodyFlags to control sleeping, fast collisions, and which axes can move or turn.\nLeave at least one direction of movement or rotation free or all the locks are ignored."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.Mass",
@@ -6416,7 +6635,10 @@
           "access": "public",
           "declaration": [
             "public float Mass"
-          ]
+          ],
+          "doc": {
+            "summary": "Mass in kilograms. Set it to zero to calculate the mass from the colliders."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.LinearDamping",
@@ -6425,7 +6647,10 @@
           "access": "public",
           "declaration": [
             "public float LinearDamping"
-          ]
+          ],
+          "doc": {
+            "summary": "How quickly the body loses speed on its own, per second. Zero turns off this drag."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.AngularDamping",
@@ -6434,7 +6659,10 @@
           "access": "public",
           "declaration": [
             "public float AngularDamping"
-          ]
+          ],
+          "doc": {
+            "summary": "How quickly the body loses spin on its own, per second. Zero turns off this drag."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.GravityFactor",
@@ -6443,7 +6671,10 @@
           "access": "public",
           "declaration": [
             "public float GravityFactor"
-          ]
+          ],
+          "doc": {
+            "summary": "Multiply gravity for this body. Use 1 for normal gravity or 0 for weightlessness."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.MaxLinearVelocity",
@@ -6452,7 +6683,10 @@
           "access": "public",
           "declaration": [
             "public float MaxLinearVelocity"
-          ]
+          ],
+          "doc": {
+            "summary": "The speed limit in metres per second, 500 by default. Zero holds the body in place instead of removing the\nlimit."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.LinearVelocity",
@@ -6466,7 +6700,10 @@
               "text": "Vector3"
             },
             " LinearVelocity"
-          ]
+          ],
+          "doc": {
+            "summary": "Velocity along the three axes in metres per second. Use Rigidbody to change it during play."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.AngularVelocity",
@@ -6480,7 +6717,10 @@
               "text": "Vector3"
             },
             " AngularVelocity"
-          ]
+          ],
+          "doc": {
+            "summary": "Spin around the three axes in radians per second. Use Rigidbody to change it during play."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.IsSleeping",
@@ -6494,7 +6734,10 @@
               "text": "NativeBool"
             },
             " IsSleeping"
-          ]
+          ],
+          "doc": {
+            "summary": "True while a moving body rests. The running game fills it in, so writing it changes nothing. Use Rigidbody.Sleep\nor Rigidbody.WakeUp instead."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.Pad0",
@@ -6503,7 +6746,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad0"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.Pad1",
@@ -6512,7 +6758,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad1"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyData.Pad2",
@@ -6521,7 +6770,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad2"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "P:Conjure.Components.RigidBodyData.Default",
@@ -6568,7 +6820,10 @@
           "declaration": [
             "None = 0"
           ],
-          "value": "0"
+          "value": "0",
+          "doc": {
+            "summary": "Leave all the optional body switches off."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.ContinuousCollision",
@@ -6578,7 +6833,10 @@
           "declaration": [
             "ContinuousCollision = 1"
           ],
-          "value": "1"
+          "value": "1",
+          "doc": {
+            "summary": "Check the path between positions to help fast bodies hit thin obstacles."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.KinematicMovesWithTransform",
@@ -6588,7 +6846,10 @@
           "declaration": [
             "KinematicMovesWithTransform = 2"
           ],
-          "value": "2"
+          "value": "2",
+          "doc": {
+            "summary": "Move a kinematic body to its new transform over the physics step so it can push other objects."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.AllowSleeping",
@@ -6598,7 +6859,10 @@
           "declaration": [
             "AllowSleeping = 4"
           ],
-          "value": "4"
+          "value": "4",
+          "doc": {
+            "summary": "Let the body sleep when it comes to rest."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.StartAsleep",
@@ -6608,7 +6872,10 @@
           "declaration": [
             "StartAsleep = 8"
           ],
-          "value": "8"
+          "value": "8",
+          "doc": {
+            "summary": "Start the body asleep until something wakes it."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.LockRotation",
@@ -6618,7 +6885,10 @@
           "declaration": [
             "LockRotation = 16"
           ],
-          "value": "16"
+          "value": "16",
+          "doc": {
+            "summary": "Stop the body turning around any axis."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.LockRotationX",
@@ -6628,7 +6898,10 @@
           "declaration": [
             "LockRotationX = 32"
           ],
-          "value": "32"
+          "value": "32",
+          "doc": {
+            "summary": "Stop the body turning around the world's X axis."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.LockRotationY",
@@ -6638,7 +6911,10 @@
           "declaration": [
             "LockRotationY = 64"
           ],
-          "value": "64"
+          "value": "64",
+          "doc": {
+            "summary": "Stop the body turning around the world's Y axis."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.LockRotationZ",
@@ -6648,7 +6924,10 @@
           "declaration": [
             "LockRotationZ = 128"
           ],
-          "value": "128"
+          "value": "128",
+          "doc": {
+            "summary": "Stop the body turning around the world's Z axis."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.LockTranslationX",
@@ -6658,7 +6937,10 @@
           "declaration": [
             "LockTranslationX = 256"
           ],
-          "value": "256"
+          "value": "256",
+          "doc": {
+            "summary": "Prevent movement along the world's X axis."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.LockTranslationY",
@@ -6668,7 +6950,10 @@
           "declaration": [
             "LockTranslationY = 512"
           ],
-          "value": "512"
+          "value": "512",
+          "doc": {
+            "summary": "Prevent movement along the world's Y axis."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.LockTranslationZ",
@@ -6678,7 +6963,10 @@
           "declaration": [
             "LockTranslationZ = 1024"
           ],
-          "value": "1024"
+          "value": "1024",
+          "doc": {
+            "summary": "Prevent movement along the world's Z axis."
+          }
         },
         {
           "id": "F:Conjure.Components.RigidBodyFlags.UseGyroscopicForce",
@@ -6688,7 +6976,10 @@
           "declaration": [
             "UseGyroscopicForce = 2048"
           ],
-          "value": "2048"
+          "value": "2048",
+          "doc": {
+            "summary": "Include the gyroscopic effect when the body spins."
+          }
         }
       ]
     },
@@ -6712,7 +7003,10 @@
           "declaration": [
             "Default = 0"
           ],
-          "value": "0"
+          "value": "0",
+          "doc": {
+            "summary": "Use the filter set in ShadowSettings.DefaultFilter. Choosing Default for that setting itself gives Pcf."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowFilter.Hard",
@@ -6722,7 +7016,10 @@
           "declaration": [
             "Hard = 1"
           ],
-          "value": "1"
+          "value": "1",
+          "doc": {
+            "summary": "Keep shadow edges sharp."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowFilter.Pcf",
@@ -6732,7 +7029,10 @@
           "declaration": [
             "Pcf = 2"
           ],
-          "value": "2"
+          "value": "2",
+          "doc": {
+            "summary": "Soften shadow edges evenly."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowFilter.Pcss",
@@ -6742,7 +7042,10 @@
           "declaration": [
             "Pcss = 3"
           ],
-          "value": "3"
+          "value": "3",
+          "doc": {
+            "summary": "Make a shadow softer as it gets farther from the object casting it."
+          }
         }
       ]
     },
@@ -6765,7 +7068,10 @@
           "access": "public",
           "declaration": [
             "public float Distance"
-          ]
+          ],
+          "doc": {
+            "summary": "How far directional shadows reach from the camera, in metres."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowSettings.SplitLambda",
@@ -6774,7 +7080,10 @@
           "access": "public",
           "declaration": [
             "public float SplitLambda"
-          ]
+          ],
+          "doc": {
+            "summary": "Use 0 for even spacing between shadow regions or 1 to concentrate detail near the camera."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowSettings.CasterPadding",
@@ -6783,7 +7092,10 @@
           "access": "public",
           "declaration": [
             "public float CasterPadding"
-          ]
+          ],
+          "doc": {
+            "summary": "Extra distance towards a directional light, in metres. Raise it if tall objects lose their shadows."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowSettings.PcfRadiusTexels",
@@ -6792,7 +7104,10 @@
           "access": "public",
           "declaration": [
             "public float PcfRadiusTexels"
-          ]
+          ],
+          "doc": {
+            "summary": "How far Pcf shadows blur at their edges, from 0 to 8 pixels of the shadow map."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowSettings.NormalOffsetTexels",
@@ -6801,7 +7116,10 @@
           "access": "public",
           "declaration": [
             "public float NormalOffsetTexels"
-          ]
+          ],
+          "doc": {
+            "summary": "Raise it to remove dark stripes on lit surfaces, or lower it if shadows come loose from their objects. From 0\nto 8 pixels of the shadow map."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowSettings.CascadeCount",
@@ -6810,7 +7128,10 @@
           "access": "public",
           "declaration": [
             "public uint CascadeCount"
-          ]
+          ],
+          "doc": {
+            "summary": "How many regions share the directional shadow distance, from 1 to 4. More regions keep distant shadows sharper\nand cost more."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowSettings.DefaultFilter",
@@ -6824,7 +7145,10 @@
               "text": "ShadowFilter"
             },
             " DefaultFilter"
-          ]
+          ],
+          "doc": {
+            "summary": "How to soften shadow edges on lights that use the default filter."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowSettings.Enabled",
@@ -6838,7 +7162,10 @@
               "text": "NativeBool"
             },
             " Enabled"
-          ]
+          ],
+          "doc": {
+            "summary": "Allow lights with shadows switched on to cast shadows."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowSettings.Pad0",
@@ -6847,7 +7174,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad0"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.Components.ShadowSettings.Pad1",
@@ -6856,7 +7186,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad1"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "P:Conjure.Components.ShadowSettings.Default",
@@ -7384,7 +7717,10 @@
           "access": "public",
           "declaration": [
             "public float Radius"
-          ]
+          ],
+          "doc": {
+            "summary": "How far to look for objects that block ambient light, in metres."
+          }
         },
         {
           "id": "F:Conjure.Components.SsaoSettings.Intensity",
@@ -7393,7 +7729,10 @@
           "access": "public",
           "declaration": [
             "public float Intensity"
-          ]
+          ],
+          "doc": {
+            "summary": "How much to darken corners and contact points. Start at 1 or use 0 for no darkening."
+          }
         },
         {
           "id": "F:Conjure.Components.SsaoSettings.Thickness",
@@ -7402,7 +7741,10 @@
           "access": "public",
           "declaration": [
             "public float Thickness"
-          ]
+          ],
+          "doc": {
+            "summary": "How much objects near the edge of the radius still darken a corner. Raise it for darker corners."
+          }
         },
         {
           "id": "F:Conjure.Components.SsaoSettings.Enabled",
@@ -7416,7 +7758,10 @@
               "text": "NativeBool"
             },
             " Enabled"
-          ]
+          ],
+          "doc": {
+            "summary": "Dim ambient light where surfaces meet."
+          }
         },
         {
           "id": "F:Conjure.Components.SsaoSettings.Pad0",
@@ -7425,7 +7770,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad0"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.Components.SsaoSettings.Pad1",
@@ -7434,7 +7782,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad1"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "F:Conjure.Components.SsaoSettings.Pad2",
@@ -7443,7 +7794,10 @@
           "access": "public",
           "declaration": [
             "public byte Pad2"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved. Leave at zero."
+          }
         },
         {
           "id": "P:Conjure.Components.SsaoSettings.Default",
@@ -7694,7 +8048,10 @@
           "declaration": [
             "AcesFitted = 0"
           ],
-          "value": "0"
+          "value": "0",
+          "doc": {
+            "summary": "Fit bright colours to the screen with a film-like contrast curve."
+          }
         },
         {
           "id": "F:Conjure.Components.TonemapOperator.ReinhardExtended",
@@ -7704,7 +8061,10 @@
           "declaration": [
             "ReinhardExtended = 1"
           ],
-          "value": "1"
+          "value": "1",
+          "doc": {
+            "summary": "Use ReinhardWhitePoint to choose which brightness reaches white."
+          }
         },
         {
           "id": "F:Conjure.Components.TonemapOperator.AgX",
@@ -7714,7 +8074,10 @@
           "declaration": [
             "AgX = 2"
           ],
-          "value": "2"
+          "value": "2",
+          "doc": {
+            "summary": "Use the AgX contrast curve. Choose a colour style with AgxLook."
+          }
         },
         {
           "id": "F:Conjure.Components.TonemapOperator.None",
@@ -9382,7 +9745,10 @@
               "text": "Entity"
             },
             " Null"
-          ]
+          ],
+          "doc": {
+            "summary": "A reference to no entity. An Entity field holds this until you set it."
+          }
         },
         {
           "id": "F:Conjure.Entity.Id",
@@ -9391,7 +9757,10 @@
           "access": "public",
           "declaration": [
             "public readonly ulong Id"
-          ]
+          ],
+          "doc": {
+            "summary": "The number that identifies this entity. A new entity never gets the number of a destroyed one. Zero means no\nentity."
+          }
         },
         {
           "id": "F:Conjure.Entity.MaxSpawnCount",
@@ -19259,7 +19628,10 @@
               "text": "Entity"
             },
             " Entity"
-          ]
+          ],
+          "doc": {
+            "summary": "The entity whose rigid body you move or read through this Rigidbody."
+          }
         },
         {
           "id": "M:Conjure.Rigidbody.#ctor(Conjure.Entity)",
