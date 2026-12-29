@@ -119,6 +119,12 @@ before decoding any of it. Only JPEG XL is colour-managed (converted to sRGB for
 linear one); [JPEG XL images](jpeg-xl.md) lists what its decoder does. `parse_blob` accepts only a mip chain the base
 size allows and an RGBA8 format that matches the colour space (`RGBA8_SRGB` for sRGB, `RGBA8_UNORM` for linear).
 
+With mipmaps enabled, the importer keeps the base pixels. For an sRGB image with any transparency, each
+smaller texel averages linear colour by visible area and alpha by area. A white pixel beside three transparent
+black pixels therefore stays white at one-quarter opacity. Fully transparent footprints keep their area-averaged
+colour. Odd widths and heights include the last column and row. Opaque sRGB and linear data maps keep the
+original box filter. `TEXTURE_IMPORTER_VERSION` is 3.
+
 A game UI `IMAGE` command samples its texture with the texture's `sampler_filter` and `texture_wrap`. The UI's text
 does not: the `SDF_TEXT` and `COVERAGE_TEXT` materials sample their glyph page bilinearly with clamped edges, or
 nearest where a `COVERAGE_TEXT` command asks for it, whatever the page's entry says ([The game UI's draw path](rendering-a-frame.md#the-game-uis-draw-path)).
@@ -227,6 +233,16 @@ unknown extensions are warnings; malformed files are `PARSE_FAILURE` (the docume
 buffer view that reaches past its buffer, a `byteStride` above 252, a node cycle or a `COLOR_0` that is not `VEC3` or
 `VEC4` is malformed), missing buffers `NOT_FOUND`, points and lines `UNSUPPORTED`. Node trees of any depth import.
 
+A missing, unsupported, or damaged picture leaves every affected slot at `INVALID_INDEX` and adds one
+warning per glTF texture. The model still imports. Other read errors, such as a locked file, fail the import.
+A custom reader should distinguish a missing file from an I/O failure.
+
+Use `materialTextures` to index the packed `textures` array and `textureSubPaths` for stable asset names.
+For example, if the first picture fails, `textures[0]` can have the path `texture/1`. No placeholder takes
+`texture/0`. Repair the picture and reimport the model to restore that slot and its reserved asset id.
+The watcher logs each warning with the source path. A direct editor import groups the model's warnings
+on one line.
+
 If you construct a `gltf_asset_importer` yourself, supply a collision cooker as well as a collision
 mode. The cooker can also rebuild an existing `collision/<index>` part after collision is turned off
 so references to its UUID keep working. With `EXACT`, a warning counts lost triangles against
@@ -292,11 +308,12 @@ Saved scenes that reference it keep their appearance. If one mesh would need mor
 model uses the whole mesh too. The first substitution on that mesh adds one warning giving the primitive,
 both materials, and the Inspector slot (`Materials [7]`). Split the mesh in the source file to avoid it.
 
-`GLTF_IMPORTER_VERSION` is 5. Older cached models are imported once more. The importer appends parts
-after all whole meshes and children after all authored nodes. `gltf_import_result::meshSubPaths` follows
-the mesh table. Part ids follow the compact mesh index and one-based part number across exports. The
-sidecar reserves ids for removed parts. Reordering the source meshes can change which mesh occupies an
-index. Update older sidecars on a writable copy before shipping content on a read-only mount.
+`GLTF_IMPORTER_VERSION` is 6. Older models are reimported with the [updated mip filter](#textures).
+The importer appends parts after all whole meshes and children after all authored nodes.
+`gltf_import_result::meshSubPaths` follows the mesh table. Part ids follow the compact mesh index and
+one-based part number across exports. The sidecar reserves ids for removed parts.
+Reordering the source meshes can change which mesh occupies an index. Update older sidecars on a
+writable copy before shipping content on a read-only mount.
 
 ### Tangents and `generateTangents`
 

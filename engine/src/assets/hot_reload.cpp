@@ -33,6 +33,59 @@ namespace {
         return database.status_of(id) == std::optional<asset_record_status>(asset_record_status::OK);
     }
 
+    struct prior_warnings {
+        asset_record source = {};
+        std::vector<std::string> messages = {};
+    };
+
+    // A side file can be reported just after a direct or background import already read it.
+    // Compare the inputs, including side files, since different edits can produce identical blobs.
+    std::vector<prior_warnings> warnings_before(const asset_database &database, std::span<const asset_id> ids) {
+        std::vector<prior_warnings> previous = {};
+        for (const asset_id &id : ids) {
+            auto messages = database.last_import(id).warnings;
+            if (messages.empty() || database.is_stale(id)) {
+                continue;
+            }
+            auto source = database.find(id);
+            if (source.has_value() && !source->is_sub_asset() && source->status == asset_record_status::OK) {
+                previous.push_back({std::move(*source), std::move(messages)});
+            }
+        }
+        return previous;
+    }
+
+    void log_watcher_warnings(
+      const asset_database &database,
+      std::span<const prior_warnings> previous,
+      const import_report &report
+    ) {
+        if (report.warnings.empty()) {
+            return;
+        }
+        core::flat_hash_set<std::string> repeated = {};
+        for (const auto &prior : previous) {
+            const asset_record &old = prior.source;
+            const auto current = database.find(old.id);
+            if (!current.has_value() || current->status != asset_record_status::OK ||
+              current->sourceHash != old.sourceHash || current->settingsHash != old.settingsHash ||
+              current->importerId != old.importerId || current->importerVersion != old.importerVersion) {
+                continue;
+            }
+            const auto path = database.asset_path_of(old.id);
+            if (path.has_value()) {
+                for (const std::string &message : prior.messages) {
+                    repeated.insert(*path + ": " + message);
+                }
+            }
+        }
+        for (const std::string &warning : report.warnings) {
+            if (!repeated.contains(warning)) {
+                CONJURE_LOG_WARN(LOG_ASSETS, "{}", warning);
+            }
+        }
+    }
+
     /// <summary>
     /// The asset at a watched file's path. A copy that a scan left out is none: its record only says that the
     /// file was refused, and the file that is there now is asked again.
@@ -489,12 +542,14 @@ void hot_reload_controller::update_sources(std::string_view extension) {
     });
     import_report imported = {};
     if (!stale.empty()) {
+        const auto previous = warnings_before(*mDatabase, stale);
         core::result<import_report> result = mDatabase->import(stale, *mJobs);
         if (!result.has_value()) {
             CONJURE_LOG_WARN(LOG_ASSETS, "hot reload import failed: {}", result.get_error().to_string());
             return;
         }
         imported = std::move(result).value();
+        log_watcher_warnings(*mDatabase, previous, imported);
     }
     mLastReport.sourcesReimported = imported.sourcesImported;
     if (!all) {

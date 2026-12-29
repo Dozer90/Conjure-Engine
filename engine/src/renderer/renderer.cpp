@@ -2435,8 +2435,33 @@ core::result<void> renderer::render(const render_scene &scene) {
     //    count is the override's when set_anti_aliasing gave one, else this scene's group's, and holds for every
     //    view of the frame: a scene that changes the group renders the new count from its own frame on.
     state.frameMsaaSampleCount = settle_msaa_sample_count(state, needsMirrors);
+    bool usingMirrors = needsMirrors;
     if (needsMirrors && state.frameMsaaSampleCount == 1) {
-        CONJURE_TRY(state.pipelines->ensure_mirrored(1));
+        // A failed attempt can cost seven driver calls. Space retries one second apart at 60 fps.
+        constexpr u64 RETRY_FRAMES = 60;
+        if (state.frameIndex >= state.retryMirroredAt) {
+            const core::result<void> ready = state.pipelines->ensure_mirrored(1);
+            if (!ready.has_value()) {
+                if (state.desc.device->is_lost()) {
+                    state.lost = true;
+                    return device_lost_error();
+                }
+                state.retryMirroredAt = state.frameIndex + RETRY_FRAMES;
+                if (state.mirroredWarning.update(true)) {
+                    CONJURE_LOG_WARN(
+                      LOG_RENDERER,
+                      "{}. Using ordinary winding for reflected meshes. Retrying in {} frames.",
+                      ready.get_error().message(),
+                      RETRY_FRAMES
+                    );
+                }
+            }
+        }
+        if (state.frameIndex < state.retryMirroredAt) {
+            // The same signs feed every draw list and instance flag, including both shadow paths.
+            std::fill(state.meshMirrored.begin(), state.meshMirrored.end(), u8{0});
+            usingMirrors = false;
+        }
     }
 
     // As for MSAA, create every needed pipeline before opening the command list. On a device refusal
@@ -2599,6 +2624,9 @@ core::result<void> renderer::render(const render_scene &scene) {
     if (state.desc.device->is_lost()) {
         state.lost = true;
         return device_lost_error();
+    }
+    if (usingMirrors && state.stats.viewsRendered > 0 && (swapchain == nullptr || state.stats.presented)) {
+        state.mirroredWarning = {};
     }
     state.pool->end_frame(state.frameIndex);
     state.bindingSets->end_frame(state.frameIndex);

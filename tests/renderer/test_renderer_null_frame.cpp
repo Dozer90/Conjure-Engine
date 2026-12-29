@@ -29,6 +29,7 @@
 #include "conjure/core/types.h"
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/null_device_stats.h"
+#include "conjure/rhi/rhi_error.h"
 
 #include <algorithm>
 #include <array>
@@ -577,7 +578,96 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(fixture->stats().msaaSampleCount == 2);
         CHECK(fixture->stats().instancesDrawn > 0);
         CHECK(logs.contains(core::log_level::ERR, "mirrored pipeline"));
+        CHECK(warning_count(logs, "ordinary winding") == 0);
         CHECK((fixture->supported_msaa_sample_counts() & 4u) == 0);
+    }
+
+    TEST_CASE("null_frame - a refused single-sample reflection keeps ordinary winding in every view and shadow") {
+        log_capture logs = {};
+        logs.allow_errors();
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        render_scene scene = {};
+        for (u32 index = 0; index < 2; ++index) {
+            const render_target_id target = make_target(*fixture, math::uvec2(128, 96));
+            scene.views.push_back(look_at_view(math::vec3(0, 0, 5), math::vec3(0), target));
+        }
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(-1, 0, 0), assets.cubeBounds));
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(1, 0, 0), assets.cubeBounds));
+        scene.lights.push_back(sun_light(true));
+        light point = {};
+        point.type = light_type::POINT;
+        point.position = math::vec3(0, 0, 3);
+        point.range = 10.0f;
+        point.castsShadows = true;
+        scene.lights.push_back(point);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const u32 draws = fixture->stats().drawCalls;
+        const u32 instances = fixture->stats().instancesDrawn;
+        REQUIRE(instances > 0);
+        REQUIRE(fixture->stats().count("shadow_atlas") == 1);
+        scene.meshes[1].worldFromLocal[0] *= -1.0f;
+        fixture.device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE, 6);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(error_count(logs, "null_fault::GRAPHICS_PIPELINE") == 1);
+        CHECK(warning_count(logs, "ordinary winding") == 1);
+        CHECK(fixture->stats().viewsRendered == 2);
+        CHECK(fixture->stats().msaaSampleCount == 1);
+        CHECK(fixture->stats().drawCalls == draws);
+        CHECK(fixture->stats().instancesDrawn == instances);
+        CHECK(fixture->stats().count("shadow_atlas") == 1);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+
+        fixture.device->simulate_device_loss();
+        CONJURE_CHECK_ERROR(fixture->render(scene), rhi::rhi_error::DEVICE_LOST);
+        CHECK(logs.contains(core::log_level::ERR, "device lost"));
+    }
+
+    TEST_CASE("null_frame - mirrored winding retries after sixty frames and warns again only after recovery") {
+        log_capture logs = {};
+        logs.allow_errors();
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(128, 96));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0, 0, 5), math::vec3(0), target));
+        scene.shadows.enabled = false;
+        scene.ssao.enabled = false;
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(-1, 0, 0), assets.cubeBounds));
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(1, 0, 0), assets.cubeBounds));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const u32 draws = fixture->stats().drawCalls;
+        scene.meshes[1].worldFromLocal[0] *= -1.0f;
+        const auto refuse = [&](u32 errors, u32 warnings) {
+            fixture.device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE);
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().drawCalls == draws);
+            CHECK(error_count(logs, "null_fault::GRAPHICS_PIPELINE") == errors);
+            CHECK(warning_count(logs, "ordinary winding") == warnings);
+        };
+        const auto cooldown = [&](u32 elapsed) {
+            for (u32 frame = elapsed + 1; frame < 60; ++frame) {
+                CONJURE_REQUIRE_OK(fixture->render(scene));
+                CHECK(fixture->stats().drawCalls == draws);
+            }
+        };
+        refuse(1, 1);
+        cooldown(0);
+        refuse(2, 1);
+        SUBCASE("the next single-sample retry restores the depth and colour split") {
+            cooldown(0);
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().drawCalls == draws + 2);
+            CHECK(warning_count(logs, "ordinary winding") == 1);
+        }
+        SUBCASE("a successful mirrored MSAA frame rearms the single-sample warning") {
+            scene.antiAliasing.msaaSampleCount = 2;
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            REQUIRE(fixture->stats().msaaSampleCount == 2);
+            scene.antiAliasing.msaaSampleCount = 1;
+            cooldown(1);
+            refuse(3, 2);
+        }
     }
 
     TEST_CASE("null_frame - only a view with matching selection members draws a single outline mask") {

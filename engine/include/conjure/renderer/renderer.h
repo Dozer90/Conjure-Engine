@@ -206,8 +206,9 @@ namespace conjure::renderer {
 
         public:
             /// <summary>
-            /// Creates every pipeline, binding layout, fallback resource and the BRDF LUT up front, the
-            /// multisampled pipelines of the MSAA sample count desc.antiAliasing comes to on this device included
+            /// The first frame with a mirrored mesh requests the reversed winding pipelines for its sample count.
+            /// This factory creates the initial pipelines, binding layouts, fallback resources, and BRDF LUT,
+            /// including the multisampled pipelines for the count selected from desc.antiAliasing on this device
             /// (a count the device lacks is lowered, never a failure). A missing shader permutation fails creation
             /// with renderer_error::SHADER_NOT_FOUND naming the key; a device refusal with PIPELINE_CREATION_FAILED
             /// (naming the variant and, for a multisampled pipeline, the sample count) or RESOURCE_CREATION_FAILED;

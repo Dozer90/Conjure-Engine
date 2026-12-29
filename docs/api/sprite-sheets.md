@@ -53,6 +53,11 @@ and press **Apply** after your edit. Changing the import settings leaves existin
 To use a sheet on an existing Sprite, assign its texture and use **Add Component** to add
 **Sprite animation**.
 
+For artwork with transparent edges, choose **sRGB** and turn on **Mipmaps** in the texture's
+[import settings](editor-tour.md#import-settings). When the sprite looks small on screen, the smaller
+copies give more weight to visible colours. For example, a white star on a transparent black background
+keeps its white tips as they fade.
+
 ## Choose The Frames
 
 Frames start at 1 in the top left. Count across each row before moving down to the next.

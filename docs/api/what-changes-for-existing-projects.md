@@ -39,8 +39,8 @@ yourself first. Update tools that refer to `project.json` by name. An exported g
 - **C# files in `assets`.** Every C# file in the `assets` folder is now part of your game. Move out any that
   you only stored there. `Game.csproj` can no longer refer to another C# project. Put that project's scripts
   into `assets`, or refer to its DLL.
-- **A longer first start.** Conjure imports your `.gltf` and `.glb` models and your fonts again, because the way it
-  imports them has changed. With [**Hot reload**](#scripts-and-input) on, it also rebuilds your C# scripts.
+- **A longer first start.** Conjure imports your `.gltf` and `.glb` models, textures, and fonts again.
+  With [**Hot reload**](#scripts-and-input) on, it also rebuilds your C# scripts.
 - **UI names.** If you get `UI_CONTRACT_NAME_TAKEN`, check the document's `contract.name`. A contract
   can no longer take `Conjure`, `System`, or the name of a public, non-generic Conjure type such as
   `Log`, `Time`, `Camera`, or `Timer`. Change it to a name such as `GameTimer`, run `ui.generate` again,
@@ -86,6 +86,19 @@ an object or using Undo in the same scene still keeps its links to other objects
 The first time you save an old file, you may see many changes in version control. For example, a number
 written as `0.10000000149011612` can now read `0.1`. The value in the game is the same. Opening the file
 alone does not rewrite its numbers.
+
+### Models and Pictures
+
+- **Missing pictures.** A missing, unsupported, or damaged picture now leaves a slot empty while the
+  rest of the model imports. Check the Console to see which texture needs attention. Replace a
+  separate picture at the same path, or export the model again with a repaired picture inside it.
+  Then right-click the model in **Assets** and choose **Reimport**. Materials that used the original
+  texture can find it again.
+- **Transparent edges.** Distant sprites and cutouts can lose a dark fringe. If you brightened the
+  edges to compensate, check the picture again at a distance. See [Sprite sheets](sprite-sheets.md).
+- **Reflections.** A negative scale on one axis now keeps the front of a mesh lit and casting shadows,
+  even when the scale comes from a parent. If you reversed the faces in your modelling tool to work
+  around disappearing surfaces, check them again.
 
 ### Models With More Than Eight Materials
 
@@ -137,6 +150,13 @@ alone does not rewrite its numbers.
   To keep the old sound, set it to zero in **Project Settings** and reopen the project.
 
 ### The Camera Picture
+
+- **Orthographic cameras.** Point lights and spotlights now reach the correct parts of the picture.
+  Ambient occlusion keeps the same reach on screen at every depth. Check the lighting near the edges
+  of the picture and behind distant objects.
+- **Crowded shadows.** When shadow space runs out, a nearby, bright light with a long range can now
+  take the place of a less important light. To keep a particular shadow visible, turn off shadows on
+  lights that need them less.
 
 - **Scene brightness.** With **Match game exposure** on, the lit 3D Scene view now skips exposure and
   tone mapping when the game camera skips post-processing. Try turning the option off before changing

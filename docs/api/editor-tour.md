@@ -603,6 +603,9 @@ also when you have changed it. Which of these the prefab gets is set in the mode
 [import settings](#import-settings). A model you copy in with your file manager starts without colliders, and one that
 was in your project before keeps its own settings, so it may have none either.
 
+If the Console names a missing, unsupported, or damaged picture, fix or replace the picture, then right-click
+the model in **Assets** and choose **Reimport** to fill the empty slot.
+
 Each mesh can show eight materials on one entity. If a mesh needs more, look under that entity in the
 Hierarchy. For example, a `Rig` with 20 different materials keeps the first eight on `Rig`, the next eight
 on `Rig part 2`, and the last four on `Rig part 3`. Select the child to change its materials in the Inspector.

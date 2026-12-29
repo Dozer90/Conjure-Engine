@@ -548,8 +548,9 @@ smallest mip at least as wide as asked, tone-mapped to sRGB; it refuses a face w
 `renderer::create` fails at start-up with `renderer_error::SHADER_NOT_FOUND` (naming the shader
 key; a stage missing from the index is found before any shader of its program is created, a blob file
 missing from the directory when that stage is loaded, see "Which shaders are loaded"),
-`PIPELINE_CREATION_FAILED` or `RESOURCE_CREATION_FAILED`; nothing is created mid-frame except
-a blit pipeline the first time a new target format appears (outside frames). `render` fails only with
+`PIPELINE_CREATION_FAILED` or `RESOURCE_CREATION_FAILED`. A new target format gets its blit pipeline
+outside frames. The first frame with a mirrored mesh requests the reversed winding pipelines for
+its sample count before recording draws. `render` fails only with
 `rhi::rhi_error::DEVICE_LOST`; every other problem of a scene is clamped and counted (views beyond
 `MAX_VIEWS`, lights beyond `MAX_LIGHTS_PER_VIEW`, sprite and debug caps, atlas overflow). The frame
 path logs a WARN when a problem starts and not again while it lasts, whatever its size does; a frame

@@ -142,6 +142,9 @@ An in-memory attempt counter lets the editor retire a failed Apply message after
 even when the payload is identical. A clean result needs no allocation for messages.
 The next import of that source replaces them, including clearing them on a clean import. They live only in
 memory and stay out of `db.bin`. The import report and log retain their path and error prefixes.
+The watcher forwards each import warning to the Console with its asset path. A late notification for the
+same input, including a side file already read by a direct or background import, does not repeat that warning.
+The comparison uses the source, settings, and importer, so a real edit can warn even if the payload is unchanged.
 For importers that describe settings, the database checks the keys in each sidecar against that description
 once it resolves the importer. It names unknown keys in warnings and passes the settings on unchanged.
 Importers without descriptions keep accepting their own keys without this check.

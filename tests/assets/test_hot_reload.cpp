@@ -193,6 +193,88 @@ namespace {
 
 TEST_SUITE("assets/hot_reload") {
 
+    TEST_CASE("regression - #113 the watcher logs each import warning with its source even for unchanged output") {
+        reload_fixture fixture = {};
+        fixture.pipeline.write_source("texture.ta", "warn first\nwarn second\npixels v1");
+        const conjure::testing::log_capture logs = {};
+        SUBCASE("normal update") {
+            CHECK(fixture.tick() == 0);
+        }
+        SUBCASE("watch one kind of source") {
+            CONJURE_REQUIRE_OK(fixture.watcher.scan_now());
+            CONJURE_REQUIRE_OK(fixture.watcher.scan_now());
+            fixture.controller.update_sources(".ta");
+        }
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        const std::vector<std::string> lines = {"assets://texture.ta: first", "assets://texture.ta: second"};
+        CHECK(logs.messages(core::log_level::WARN) == lines);
+        CHECK(fixture.textureHandle.version() == 1);
+    }
+
+    TEST_CASE("regression - #113 a late side file notice does not repeat a direct or background warning") {
+        reload_fixture fixture = {};
+        auto &pipeline = fixture.pipeline;
+        auto &database = *pipeline.database;
+        pipeline.write_source("paint.bin", "red");
+        pipeline.write_source("cart.ta", "side paint.bin\nwarn check paint\ncart");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const std::array ids = {pipeline.id_of("cart.ta")};
+        const std::vector<std::string> lines = {"assets://cart.ta: check paint"};
+        pipeline.write_source("paint.bin", "blue");
+        conjure::testing::log_capture logs = {};
+        SUBCASE("direct import leaves the grouped message to the editor") {
+            const auto report = database.import(ids, pipeline.jobs);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report->warnings == lines);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        SUBCASE("the background list already logged it") {
+            CONJURE_REQUIRE_OK(database.scan());
+            database.defer_stale_imports();
+            const auto report = database.import_deferred_for(ids, pipeline.jobs);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report->warnings == lines);
+            CHECK(logs.messages(core::log_level::WARN) == lines);
+        }
+        logs.clear();
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(database.last_import(ids.front()).warnings == std::vector<std::string>{"check paint"});
+
+        // A fresh edit of that side file can give exactly the same advice.
+        pipeline.write_source("paint.bin", "green");
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        CHECK(logs.messages(core::log_level::WARN) == lines);
+    }
+
+    TEST_CASE("regression - #113 an unchanged save stays quiet but new import settings can warn again") {
+        reload_fixture fixture = {};
+        constexpr std::string_view SOURCE = "warn check paint\n123";
+        fixture.pipeline.write_source("texture.ta", SOURCE);
+        conjure::testing::log_capture logs = {};
+        fixture.tick();
+        const std::vector<std::string> lines = {"assets://texture.ta: check paint"};
+        CHECK(logs.messages(core::log_level::WARN) == lines);
+        logs.clear();
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        fixture.pipeline.write_source("texture.ta", SOURCE);
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        auto meta = fixture.pipeline.database->read_meta(fixture.texture);
+        CONJURE_REQUIRE_OK(meta);
+        meta->settings = core::json::object({{"upper", true}});
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.pipeline.fileSystem, "assets/texture.ta.meta", *meta));
+        fixture.tick();
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        CHECK(logs.messages(core::log_level::WARN) == lines);
+    }
+
     TEST_CASE("hot_reload - watching sources of one kind leaves other files and loaded assets alone") {
         reload_fixture fixture = {};
         const auto changed = fixture.pipeline.database->find(fixture.texture);

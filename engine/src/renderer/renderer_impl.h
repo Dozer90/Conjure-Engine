@@ -142,6 +142,8 @@ namespace conjure::renderer {
         warn_latch uiDeviceRefusalWarning = {};
         warn_latch uiCommandWarning = {};
         warn_latch selectionWarning = {};
+        warn_latch mirroredWarning = {};
+        u64 retryMirroredAt = 0;                                 // next frame allowed to retry the 1x set
         // Filled by renderer::render before the views are prepared; the frame path reads the scene's
         // settings groups only from here, never from the render_scene. Holds the clamp warnings of R19.
         frame_settings frameSettings = {};

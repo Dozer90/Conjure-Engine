@@ -461,8 +461,9 @@ against the renderer's own face matrices; a step PCSS still shows past a cube-fa
 or `RESOURCE_CREATION_FAILED` (also when the device refuses one of the event queries that bound the frames in
 flight), and with `DEVICE_LOST` on a lost device. `create` builds the blit pipeline of the swapchain's format, and
 its UI pipeline when that format is display-referred; `create_render_target` does the same for a new target format
-(outside frames). `ui_pass` grows its vertex and
-index buffers inside a frame to hold a view's UI; a buffer the device refuses refuses that view's UI lists, which
+(outside frames). The first frame with a mirrored mesh requests the reversed winding pipelines for its
+sample count before recording draws. `ui_pass` grows its vertex and index buffers inside a frame to
+hold a view's UI; a buffer the device refuses refuses that view's UI lists, which
 the warnings below count and log. A program is validated whole before any of its shaders is created, so a
 stage missing from `index.json` stops creation at the program that needs it; a blob file the index lists but the
 directory lacks is found when that stage is loaded, with the same code. `render` fails only with

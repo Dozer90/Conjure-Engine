@@ -99,10 +99,10 @@ optional `rhi::swapchain` (null = headless, every view must name a target), an o
 (culling and draw-list building run on it), the cascade and atlas resolutions, and `enableImGui`. The atlas
 resolution is clamped to [256, 16384] and rounded down to a power of two, with a WARN when that changes it (3000
 becomes 2048); `desc()` still reports the value you passed.
-`renderer::create` builds every pipeline, binding layout, fallback resource and the BRDF lookup table up front;
-it fails with `SHADER_NOT_FOUND` (naming the shader key), `PIPELINE_CREATION_FAILED`, `RESOURCE_CREATION_FAILED`
-or `INVALID_ARGUMENT`. Nothing is created mid-frame afterwards, except the game UI's vertex and index buffers as
-they grow ([The game UI's draw path](#the-game-uis-draw-path)).
+`renderer::create` builds the initial pipelines, binding layouts, fallback resources, and BRDF lookup table.
+It can return `SHADER_NOT_FOUND` (naming the shader key), `PIPELINE_CREATION_FAILED`,
+`RESOURCE_CREATION_FAILED`, or `INVALID_ARGUMENT`. Some pipelines are built on first use, including those
+for [mirrored meshes](#mirrored-meshes).
 
 ## Uploads and GPU ids
 
@@ -110,7 +110,9 @@ they grow ([The game UI's draw path](#the-game-uis-draw-path)).
 `gpu_mesh_id` (`gpu_texture_id`, `gpu_material_id`, `gpu_environment_id`) that is valid at once; until the upload
 runs at the start of a later frame a mesh, texture or environment id draws the fallback, and a material id draws
 the default material ([Material slots](#material-slots)). Uploading under an asset id already known replaces
-the GPU mirror and keeps the id. `release_*` makes the id stale now and frees the GPU objects a few frames later.
+the GPU mirror and keeps the id. `release_*` makes the id stale immediately. If the last upload flush was
+at frame N, the cache drops its deferred references at the first collection on or after N + `bufferCount` + 2,
+or N + 4 without a swapchain. Call `find_*` on the render thread. These lookups take the cache mutex.
 A stale id draws the fallback and WARNs once. Uploads are budgeted (`UPLOAD_BUDGET_BYTES_PER_FRAME`, 64 MB per
 frame); `render_stats::uploadsPending` says how many wait.
 
@@ -197,17 +199,46 @@ last uploaded factors, including changes from a reload during the preview.
 > render target; and for a swapchain that refuses to acquire a back buffer (the frame is skipped, `viewsSkipped`
 > is the scene's view count) or to present.
 >
-> Not every frame checks everything. A frame skipped at the acquire checks nothing else. The light budget and a
+> Not every frame checks everything. A frame skipped at the acquire never checks its views. The light budget and a
 > view's camera are checked only when a view is drawn, and the per-view state belongs to the position in
 > `scene.views`, not to the view: a frame with fewer views leaves the higher positions as they were. A view
 > targeting the swapchain of a renderer created without one is logged once for the life of the renderer.
 
+### Mirrored meshes
+
+Pass the complete `worldFromLocal` matrix, including any reflection inherited from a parent. A negative
+determinant of its upper 3 × 3 reverses the front face for a one-sided mesh in depth, colour, and shadow
+passes. Two reflections cancel. Leave the triangle order and tangent signs in the mesh alone.
+
+Opaque and masked one-sided instances with opposite winding form separate batches. Blended parts keep
+their depth order. Two-sided instances can still share a draw. An instance flag corrects their front and
+back normals and the handedness of the tangent frame used by normal maps.
+
+The first frame containing a reflection builds the extra pipelines it needs before recording draws.
+The two shadow pipelines work at every sample count. Five depth and colour pipelines are built per count.
+A refusal above one sample falls back to fewer samples. If the device refuses even the single-sample
+set, the entire frame uses ordinary winding. Reflected faces may disappear or look inside out.
+
+This fallback warns once until a frame renders successfully with mirrored winding. Creation can take
+seven calls to the device, so the next attempt waits at least 60 frames and runs only when needed.
+
+### Local lights and shadows
+
 A view draws an instance when the two layer masks share a bit (`instance.layerMask & view.layerMask`). The sun's
 shadow cascades are culled with each view's own mask. The shadows of spot and point lights live in one atlas
-shared by every view of the frame, so its casters are culled with the union of the masks of every view that
-draws with shadows (every view without `SKIP_SHADOWS`). A view with `view_flags::ISOLATED_SHADOWS` uses only the
+shared by the views of the frame. By default its casters use the union of the masks of views drawing
+shadows, excluding debug views and those with `SKIP_SHADOWS`. A view with `view_flags::ISOLATED_SHADOWS` uses only the
 casters on its own mask for those shadows too, as its cascades do, and its mask stays out of the union; the atlas
 is drawn again once at each change of caster set along the view order. The editor's camera views are isolated.
+
+Local lights are ranked by intensity, range, and distance from the first view's camera. A spot needs one
+tile and a point light needs six together. Unchanged requests keep their tiles unless a higher-ranked
+light would get no shadow even at 256 pixels per tile. The lowest-ranked reservations give way first.
+A reduced shadow grows only after the larger size fits for two consecutive frames. Check
+`render_stats::shadowTilesDropped` for the number of lights left without a shadow.
+
+An orthographic view uses parallel tile sides for local lights. Its ambient occlusion radius covers the
+same number of pixels at every depth. A perspective view projects that radius using the surface depth.
 
 > [!NOTE]
 > Every view sees the local-light shadows of its own casters, whatever the view order. A view may also see the
@@ -225,7 +256,8 @@ default mode) or a manual EV100 of about 12.
 The lights are not the whole scale. An environment's `intensity` is part of it, and so is any sun disc in its HDR,
 which lights the scene without a shadow through the environment's ambient (SH9 diffuse and prefiltered specular). A
 bright sky therefore needs a higher EV100: the feature-test sample's sky puts more light on its ground than its Sun
-does, and its camera sets a manual EV100 of 0.75.
+does, and its camera sets a manual EV100 of 0.75. With an invalid environment id the renderer draws no
+sky and uses grey ambient at intensity 1. Changing `environment_settings::intensity` then has no effect.
 
 `exposure_mode::AUTOMATIC` agrees with `MANUAL` at EV100 0 only when the metered average luminance `L` is 0.125. A
 frame with a brighter average shows darker than `MANUAL` at EV100 0 by `log2(L / 0.125)` EV, and a frame with a

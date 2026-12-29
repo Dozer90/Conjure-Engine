@@ -31,7 +31,7 @@ rhi (wave 2): device / swapchain / shader_library over nvrhi backends null | d3d
 | R4 | **Double-buffered `render_scene` (AoS vectors) is the only ECS -> renderer bridge.** The renderer never touches the ECS. The engine module writes it; disjoint-range writes from jobs are supported through `allocate_meshes()`. | Clear ownership, trivially testable (tests build a `render_scene` by hand), and a render thread (area F) becomes a flip, not a redesign. |
 | R5 | **Render-thread ownership**: all NVRHI object creation, command recording and `render()` run on one thread (main thread in v1). Asset uploads are queued from any thread and flushed at the start of `render()`. Culling, sorting and instance-buffer filling are job-parallel over disjoint ranges. One command list per frame. | NVRHI permits concurrent recording of different command lists, but a single list in v1 removes ordering bugs; recording a few hundred draws is < 1 ms. Parallel recording is a v2 item. |
 | R6 | **All per-frame GPU data goes through `ICommandList::writeBuffer`** into persistent buffers (instances, lights, tile lists, sprites, debug lines) and volatile constant buffers for view/pass constants. No application-level ring buffers. | NVRHI's command-list upload manager recycles staging memory on fence completion and the copy executes in queue order before the frame's draws, so frame N's write cannot race frame N-1's reads. Removes an entire category of frames-in-flight bugs. |
-| R7 | **One PBR material model (glTF metallic-roughness).** Texture presence, double-sided, unlit, UV transform are **uniform-driven**. The static shader permutation axes are `ALPHA_MASK` (forward PS, prepass PS, shadow VS/PS) and `ENCODE_SRGB` on the blit PS, which encodes the linear LDR sample for an `RGBA8_UNORM` target such as every swapchain, the editor's and (since U0) the runtime's (as built 2026-11-17, code sweep F400 option B). Blend mode is pipeline state, not a shader permutation. Every permutation is enumerated in CMake and created at `renderer::create` ("fail at init, never mid-frame"); the C++ list of what is loaded is `shader_asset`'s table (R18). | Branches on constant-buffer values are coherent and free; permutation explosion is the classic source of untested shader paths. |
+| R7 | **One PBR material model (glTF metallic-roughness).** Texture presence, double-sided, unlit, UV transform are **uniform-driven**. The static shader permutation axes are `ALPHA_MASK` (forward PS, prepass PS, shadow VS/PS) and `ENCODE_SRGB` on the blit PS, which encodes the linear LDR sample for an `RGBA8_UNORM` target such as every swapchain, the editor's and (since U0) the runtime's (as built 2026-11-17, code sweep F400 option B). Blend mode and front winding are pipeline state. CMake enumerates the shader permutations and `shader_asset` lists them (R18). Reversing the winding reuses the same shaders. The first frame with a reflected mesh requests the reversed pipelines (3.1). | Branches on constant-buffer values are coherent and free; permutation explosion is the classic source of untested shader paths. |
 | R8 | **Vertex layout: two streams.** Stream 0 = position `RGB32_FLOAT` (12 B). Stream 1 = normal `RGBA16_SNORM` (w = tangent sign), tangent `RGBA16_SNORM`, uv0 `RG32_FLOAT`, uv1 `RG16_FLOAT`, colour `RGBA8_UNORM` (32 B). Indices `R32_UINT`. | Shadow and depth-only passes bind stream 0 only (one third of the bandwidth of an interleaved layout) while keeping full-precision positions and UV0. Meshes without colours get white, without uv1 get zero, so no permutations. |
 | R9 | **Shadows**: directional = 4 stabilised cascades in a `D32_FLOAT` `Texture2DArray` (2048^2 per slice, tunable), practical split lambda 0.7, texel snapping; spot/point = one 4096^2 `D32_FLOAT` atlas with a quadtree tile allocator (1024 / 512 / 256 tiles), point lights take 6 tiles. Filter is **per light**: `HARD`, `PCF` (16-tap rotated Poisson), `PCSS`; `DEFAULT` resolves to `shadow_settings::defaultFilter` so the editor can flip all lights at once. | Two shadow SRVs for the whole scene; fixed budgets mean no in-frame allocation; per-light filter lets the sun use PCSS while cheap point lights stay hard. |
 | R10 | **SSAO = GTAO-style horizon search at half resolution** (2 slices x 4 steps), a fixed 4x4 interleaved rotation pattern that is the same in every frame (amended 2026-12-15), separable depth-aware 4-tap blur, bilateral upsample in the forward shader. The GTAO pass and the horizontal blur hold the unclamped visibility in `R16_FLOAT`; the vertical blur clamps the mean, applies the intensity and writes the `R8_UNORM` term the forward pass reads (as built 2026-12-09, 3.7). No temporal filter in v1. | Matches the brief; temporal filtering needs motion vectors and history, deferred to the TAA work item. Without a temporal filter nothing averages a pattern that turns from frame to frame, so such a cycle only makes an unchanged scene shimmer; the blur averages the fixed pattern over space instead, and no effect may require TAA (R23). A tilted unoccluded surface exceeds 1 in some rotations of the pattern and falls below it in others; only the mean over the 16 rotations is 1, so clamping each rotation before the blur would grey open surfaces. |
@@ -44,7 +44,7 @@ rhi (wave 2): device / swapchain / shader_library over nvrhi backends null | d3d
 | R17 | **Null backend** = full `nvrhi::IDevice` implementation (`engine/src/rhi/backends/null/`) that stores descriptors and returns valid handles; command lists record only counters and debug-marker names into `null_device_stats`. The whole renderer (graph, culling, sorting, stats, readback) runs on it in CTest. Command-list misuse checks are NVRHI's validation layer's (`enableDebugLayer`), not the null list's: the renderer tests run the null device under it, except the allocation gates (10; sweep-2026-11-12 F171). | Requirement 4 of the brief (everything testable headless). Re-implementing NVRHI's validation in the null list would duplicate it for about 40 recording methods. |
 | R18 | **The renderer loads its shaders through `shader_asset`'s built-in table** (sweep-2026-11-12 F395). `pipeline_cache` maps every graphics and compute variant, and the blit, to one program of `shader_asset::built_in_programs()`; `imgui_renderer` takes the `imgui` program. Each is found with `find_built_in`, checked whole with `validate` (every stage in the shader library's index, before a device shader of the program exists) and only then created stage by stage (`engine/src/renderer/shader_program_loader.h`). No other renderer source names a shader blob. Two lists remain: `engine/shaders/CMakeLists.txt` (what the build compiles) and the C++ table (what the renderer loads). | Before, the table was a third copy nothing read, so it could drift from what `pipeline_cache` loaded without a test noticing. With one C++ list a missing program or stage fails `renderer::create` with `SHADER_NOT_FOUND`, and the tests hold the two remaining lists against each other in both directions (`test_shader_asset`) and every variant against the table (`test_pipeline_cache`). The table is also where custom programs will enter (11). `validate` reads the index only: a blob the index lists but the directory lacks is still found at load, with the same error code. |
 | R19 | **A render-path warning is logged when its condition starts** (sweep-2026-11-12 F612), not again while the condition lasts, and it is armed again once a frame has seen the condition end; the end itself is not logged. The condition is "over the budget", never the count: views beyond `MAX_VIEWS`, lights beyond `MAX_LIGHTS_PER_VIEW` and sprites beyond `MAX_SPRITES_PER_FRAME` warn when the overflow goes from none to some and stay silent while it grows or shrinks. A camera that had to be clamped and a render target the renderer does not know are kept per view index (one bit each). A swapchain that refuses the acquire or the present without the device being lost warns once and is armed again by the next acquire or present that succeeds. The counts stay readable every frame in `render_stats`: `viewsSkipped`, `lightsDropped` and `spritesDropped` (new with this decision; before, only the renderer's own `sprite_batcher::dropped_count()` knew). Renderer only: `warn_latch` / `view_warn_latch` in `engine/src/renderer/warn_latch.h`, and a flag of the same rule inside the public `sprite_batcher`. A latch learns only from a frame that looks at its condition; section 6 lists what each frame looks at. | Before, the overflow warnings followed the *count* ("once per change"), so a count that moves every frame, the normal case for sprites, logged every frame; the unknown-target, acquire and present warnings were logged every frame for as long as their cause lasted (a minimised window is seconds of `OUT_OF_DATE`). A log that repeats one line sixty times a second hides every other line and costs the frame. A shared rate limiter in `core` (the physics module has a private one) was considered and left for the day more modules need one. |
-| R20 | **`gltf_import_options::generateTangents` decides how a primitive without a usable `TANGENT` gets its tangents** (sweep-2026-11-12 F391; the owner chose to implement the option rather than remove it). `true`, the default: from the `TEXCOORD_0` derivatives, as before. `false`: from the normal alone, a unit vector perpendicular to it with handedness +1. The choice is the third parameter of `mesh_asset::from_geometry`, `tangent_generation::FROM_UVS` (its default, what every other caller gets) or `FROM_NORMAL`; the importer passes one or the other. The packed vertex holds a tangent either way (R8): no vertex flag or material flag marks a normal-only tangent and no shader changed, so a normal map on such a mesh is applied in a direction that has nothing to do with the texture. The importer says so instead: a mesh gets **one import warning** when a lit material with a normal texture is drawn by a primitive whose tangents were built that way, naming the mesh and each such material once. `GLTF_IMPORTER_VERSION` is 3. Limits, all stated where the option is documented: with `false` tangents are decided per primitive, as the decision words it ("primitives without TANGENT"): a primitive with a `TANGENT` (one per vertex) keeps it and the others of its mesh are built, by `mesh_asset::from_geometry` when no primitive has one and by the importer (`detail::missing_tangents`) when only some have; with `true` the whole-mesh rule stays, so a mesh keeps the file's tangents only when every primitive has them and otherwise has all of them generated from the UVs; one exception holds under either value: a mesh with `TANGENT` on some primitives only in which a primitive lacks `NORMAL` has its normals generated per face inside `from_geometry`, so none of the file's tangents is kept and with `false` the warning says so; the warning looks at the materials the file gives the mesh (a primitive after the first `MAX_MATERIAL_SLOTS` draws with the material of the last slot; an unlit material never samples its normal texture and is skipped), not at a material assigned later; and it follows the option, so with `true` a primitive without `TEXCOORD_0`, which ends up with the same normal-only tangents, is not reported. Until this decision a mesh kept the file's tangents only when every primitive had them; under the default value it still does, because F391 decided the `false` case only. | Before, the option was parsed, written to every `.meta` and documented as a setting, but tangents were generated from the UVs whatever it said, and its only effect was a warning on every import saying so. The warning was chosen over a material flag that switches normal mapping off: the flag needs a shader branch, a material field and a `.cmat` key for a case the author fixes by turning the option on or exporting tangents. The version is bumped although no project assets exist yet, because the bump invalidates the cached imports of developer build trees and test caches. |
+| R20 | **`gltf_import_options::generateTangents` decides how a primitive without a usable `TANGENT` gets its tangents** (sweep-2026-11-12 F391; the owner chose to implement the option rather than remove it). `true`, the default: from the `TEXCOORD_0` derivatives, as before. `false`: from the normal alone, a unit vector perpendicular to it with handedness +1. The choice is the third parameter of `mesh_asset::from_geometry`, `tangent_generation::FROM_UVS` (its default, what every other caller gets) or `FROM_NORMAL`; the importer passes one or the other. The packed vertex holds a tangent either way (R8): no vertex flag or material flag marks a normal-only tangent and no shader changed, so a normal map on such a mesh is applied in a direction that has nothing to do with the texture. The importer says so instead: a mesh gets **one import warning** when a lit material with a normal texture is drawn by a primitive whose tangents were built that way, naming the mesh and each such material once. Version 3 of the glTF importer introduced this choice (4.2). Limits, all stated where the option is documented: with `false` tangents are decided per primitive, as the decision words it ("primitives without TANGENT"): a primitive with a `TANGENT` (one per vertex) keeps it and the others of its mesh are built, by `mesh_asset::from_geometry` when no primitive has one and by the importer (`detail::missing_tangents`) when only some have; with `true` the whole-mesh rule stays, so a mesh keeps the file's tangents only when every primitive has them and otherwise has all of them generated from the UVs; one exception holds under either value: a mesh with `TANGENT` on some primitives only in which a primitive lacks `NORMAL` has its normals generated per face inside `from_geometry`, so none of the file's tangents is kept and with `false` the warning says so; the warning looks at the materials the file gives the mesh (a primitive after the first `MAX_MATERIAL_SLOTS` draws with the material of the last slot; an unlit material never samples its normal texture and is skipped), not at a material assigned later; and it follows the option, so with `true` a primitive without `TEXCOORD_0`, which ends up with the same normal-only tangents, is not reported. Until this decision a mesh kept the file's tangents only when every primitive had them; under the default value it still does, because F391 decided the `false` case only. | Before, the option was parsed, written to every `.meta` and documented as a setting, but tangents were generated from the UVs whatever it said, and its only effect was a warning on every import saying so. The warning was chosen over a material flag that switches normal mapping off: the flag needs a shader branch, a material field and a `.cmat` key for a case the author fixes by turning the option on or exporting tangents. The version is bumped although no project assets exist yet, because the bump invalidates the cached imports of developer build trees and test caches. |
 | R27 | **Vulkan 1.3 is the floor** (as built 2026-12-09). The instance asks for 1.3 (`REQUIRED_API_VERSION` in `backends/vulkan/device_vulkan.cpp`, which also drives the loader check and the physical-device filter). Only devices of API 1.3 or later that offer `timelineSemaphore`, `dynamicRendering` and `synchronization2` are candidates, and both 1.3 features are enabled. After the device is created the backend checks that the dispatcher holds `vkCmdPipelineBarrier2`, `vkCmdBeginRendering` and `vkCmdEndRendering`, and fails `device::create` with `DEVICE_CREATION_FAILED` naming the first one that is null. `VK_KHR_swapchain` is enabled only for a device created with a window: the instance enables `VK_KHR_surface`, which the swapchain extension requires, for a window only. `swapchain::create` on a Vulkan device created headless is `SWAPCHAIN_CREATION_FAILED`. The extension choice and the entry-point check are header-only rules (`backends/vulkan/vulkan_device_rules.h`) that `tests/rhi/test_device.cpp` runs on every platform. The SPIR-V target stays `vulkan1.2` (R14, 3.12). | NVRHI records every command list with the 1.3 core commands `vkCmdPipelineBarrier2` and `vkCmdBeginRendering` / `vkCmdEndRendering`, and builds its graphics pipelines with no render pass. A driver returns 1.3 commands only to an instance that asked for 1.3. Under the 1.2 instance a spec-conforming driver (Mesa's lavapipe) returned none, and the first barrier called a null dispatcher slot. No test recorded a Vulkan command list until the golden tests ran on lavapipe. Checking at creation turns that crash into an error the engine, and a test's precondition probe, can handle. |
 
 ### 1.2 Explicit non-goals for v1
@@ -234,7 +234,7 @@ two ranges and the cones have handles in the Scene view (`04_editor.md`).
 | Struct | Size | Binding | Contents |
 |---|---|---|---|
 | `gpu_view_constants` | 1024 B | volatile CB `b0, space0` (`maxVersions = MAX_VIEWS * VIEW_CONSTANT_WRITES_PER_VIEW * MAX_FRAMES_IN_FLIGHT`, 8 × 1 × 4) | viewFromWorld, clipFromView, clipFromWorld, worldFromClip, cameraPosition, viewportSize, invViewportSize, nearFar, exposure, frameIndex, tileCountX/Y, lightCount, ssao params, iblIntensity, skyRotation, directional light, 4 cascade clipFromWorld + split depths, postProcess flags |
-| `gpu_instance` | 112 B | structured `t0, space0` | worldFromLocal (3x4), normalFromLocal (3x3), entityId, flags (receivesShadows), the selection group (3.3), and the object's colour, which the forward, depth, and shadow shaders multiply the vertex colour by |
+| `gpu_instance` | 112 B | structured `t0, space0` | worldFromLocal (3x4), normalFromLocal (3x3), entityId, flags (receivesShadows, mirrored), the selection group (3.3), and the object's colour, which the forward, depth, and shadow shaders multiply the vertex colour by |
 | `gpu_light` | 64 B | structured `t1, space0` | position, range, direction, spotCosOuter, colour, intensity, spotCosInner, type, shadowTileIndex, filter. A point light has no direction or cone and stores innerRange and the Smooth exponent (0 = Natural) in their place |
 | `gpu_shadow_tile` | 96 B | structured `t2, space0` | one `clipFromWorld` per atlas tile (6 per point light), its atlas uv rect, texel sizes, source radius, filter |
 | `gpu_material_constants` | 64 B | static CB `b0, space1` | baseColourFactor, emissiveFactor + strength, metallic, roughness, normalScale, occlusionStrength, alphaCutoff, textureFlags, flags (DOUBLE_SIDED, UNLIT, and the renderer-internal DIFFUSE_ONLY of the default material, 2.2), pad |
@@ -256,8 +256,14 @@ on Vulkan, so every draw uses `startInstanceLocation = 0` and reads
 | `material_asset` | `gpu_material` | `gpu_material_constants` CB (static, 64 B), `nvrhi::BindingSetHandle` (set 1: CB + 5 textures + 1 sampler), `alpha_mode`, double-sided flag, generation |
 | `environment_asset` | `gpu_environment` | sky cubemap 512^2 RGBA16F 6 mips, prefiltered cubemap 128^2 RGBA16F 6 mips, SH9 (27 floats, CB 128 B) |
 
-Texture mips are generated on the CPU at import (box filter, sRGB-aware) and stored in `.ctex`, so
-the GPU path is upload-only. Fallback textures: slot 0 white, 1 flat normal (0.5, 0.5, 1), 2 black,
+The CPU generates texture mips at import and stores them in `.ctex`. The GPU only uploads them.
+For an sRGB image with any transparency, weight linear RGB by the source area covered times alpha, then
+divide by the sum of the weights. At zero total weight use the area average. Average alpha by area alone
+and store straight colour. A footprint can span three source texels per axis, so odd dimensions keep
+both edges. Opaque sRGB images and linear data keep their previous box filters. The base pixels stay
+unchanged. This is texture importer version 3 and glTF importer version 6 (4.2).
+
+Fallback textures: slot 0 white, 1 flat normal (0.5, 0.5, 1), 2 black,
 3 magenta checker. A material whose texture id is invalid binds the matching fallback and clears its
 `textureFlags` bit. Beside them `renderer::create` builds two materials that no asset owns: the magenta fallback
 (`material_asset::fallback()`: base colour (1, 0, 1), unlit, the material loader's fallback too), which stale ids
@@ -301,12 +307,18 @@ to another colour is another texture. A texture is never handed out twice in one
 unused for more than 120 frames, and multisampled or short-lived ones (the selection masks) after 3.
 
 ### 2.8 Draw lists (private, `draw_list_builder`)
-`draw_item { std::uint64_t sortKey; std::uint32_t instanceIndex; }`. Opaque/masked key =
-`[pipelineVariant:8][materialIndex:22][meshIndex:22][submesh:4][depthBucket:8]` (as implemented: the submesh
-needs its own field so an overflow can never merge different meshes into one batch), ascending; runs with equal
-(pipeline, material, mesh, submesh) collapse into one `drawIndexed` with `instanceCount > 1` and
-`firstInstance` in push constants. Blended key = `[variant:8][layer:8][inverseDepth:24][entity:24]`, no
-instancing across different depths. Its depth is a small float, 5 bits of exponent from 2^-10 to 2^21 metres and 19 of
+Compute the sign of the determinant of the upper 3 × 3 of `worldFromLocal` once per submitted mesh.
+A negative sign reverses the winding of a one-sided draw in the depth prepass, forward passes, cascades,
+and shadow atlas. A singular matrix keeps the ordinary winding. Two reflections cancel. The instance
+flag also corrects tangent handedness and which side of a two-sided surface faces the viewer.
+Two-sided opaque and masked draws can batch across signs.
+
+Opaque and masked draws sort by
+`[pipelineVariant:7][winding:1][materialIndex:22][meshIndex:22][submesh:4][depthBucket:8]`, ascending.
+Runs with equal pipeline, sidedness, winding, material, mesh, and submesh collapse into one `drawIndexed` with
+`instanceCount > 1` and `firstInstance` in push constants. Each blended item gets its own draw.
+Its key `[variant:7][zero:1][layer:8][inverseDepth:24][entity:24]` keeps depth order across both windings.
+Its depth is a small float, 5 bits of exponent from 2^-10 to 2^21 metres and 19 of
 mantissa, inverted so that the furthest sorts first (amended 2026-12-29: it was a fraction of the camera's Far, which a
 perspective view draws beyond, R22). Shadow lists reuse the builder with a `castsShadows` filter and the cascade or tile
 frustum. Sorting uses `core::radix_sort_u64`.
@@ -316,7 +328,7 @@ parts, the limit `mesh_asset` enforces, and `add()` asserts a part index below i
 of the part index. When an opaque or masked item has a part index of 16 or more, `build()` runs a second stable
 `radix_sort_u64` over the same scratch arrays, with the key's low twelve bits (those four and the depth bucket) replaced
 by the high twelve bits of the part index, so the order of the first sort stays within each group; a list without such a
-part keeps the one sort. Runs compare the variant, sidedness, material, mesh and whole part index, not the key. A
+part keeps the one sort. Runs compare the variant, sidedness, winding, material, mesh, and whole part index. A
 blended item ties on the low 24 bits of `mesh_instance::entityId` at equal layer and depth bucket, and equal keys keep
 input order, so the parts of one entity keep their mesh order. They tied on the material's slot index before, which
 follows upload order and slot reuse.
@@ -340,6 +352,11 @@ fallback (2.2; amended 2026-12-15). A mesh keys the same way in its own field: i
    is settled: the MSAA sample count is lowered to the largest the device supports and the renderer has not refused,
    and the pipelines of a count not built yet are created. Nothing of the frame is recorded yet, so a refused count
    never leaves a half-recorded frame, and a scene that changes the group renders the new count from its own frame on.
+   The first reflected mesh requests two reversed shadow pipelines shared by all sample counts and five
+   depth and colour pipelines for the chosen count. Publish a complete set together. A refusal above one
+   sample takes the same path to a lower count. At one sample, clear the signs for the whole frame (2.8)
+   and warn once. Retry on demand after 60 render calls to avoid up to seven driver calls per frame.
+   A completed frame with a rendered view using mirrored winding rearms the warning.
 1. `begin_frame`: `swapchain::acquire()` (if present; a refused acquire skips the frame, 6, and an `OUT_OF_DATE`
    refusal sets `render_stats::swapchainOutOfDate`), the frames-in-flight wait (below), reset the slot's event
    query, `timer_ring::begin_frame()`, `device.run_garbage_collection()`, open the frame command list, the
@@ -438,6 +455,11 @@ shows exactly what it shows alone in a target of that size, and its light tiles,
 read beyond it (amended 2026-12-24, code sweep F047). Every such view renders with a depth of its own, and the
 target's depth is cleared to the far plane. With FXAA it also goes through `ldr` and `blit` on an `RGBA8_SRGB` target.
 
+`shared/light_tile.hlsli` builds the four sides of each light tile from the complete row-vector projection.
+For example, the left edge requires `clip.x >= edge * clip.w`. Divide the plane's normal and offset by
+the length of the normal so the signed distance and the light's radius are both in metres. This retains
+lens shifts and jitter. The sides converge in perspective and stay parallel in an orthographic view.
+
 A pure-2D scene (no meshes, no lights, no environment) allocates only `hdr`, `ldr` and the sprite
 buffer; everything else is culled. With `NO_POST_PROCESS`, `hdr` is still used (sprites may exceed
 1.0) but exposure is forced to 1 and the operator to `NONE`. Post-processing stays on by default for world
@@ -452,16 +474,22 @@ radius rounded up to 1 cm; orthographic light projection sized to the sphere; tr
 `2r / resolution`; depth range padded by `shadows.casterPadding` (default 50 m) toward the light so
 off-screen casters stay inside. Selection in the shader by view depth with a 10% blend band. Bias =
 raster `depthBias = 2`, `slopeScaledDepthBias = 2.0f` plus normal offset `1.5 texels` in the shader.
-Atlas (`shadow_atlas_allocator`): quadtree over 4096^2 with leaf sizes 1024, 512, 256. Each frame,
-shadow-casting local lights are sorted by importance; the requested `shadowResolution` is granted
-while space remains, otherwise halved down to 256, otherwise the light renders unshadowed
-(`render_stats::shadowTilesDropped`). A light that keeps its size keeps its tile across frames
-(stable map coordinates). The atlas is scene-wide and rendered once, by the first view that draws with
-shadows; its casters are culled with the union of the layer masks of every view without `SKIP_SHADOWS`,
-computed before the per-view loop, so the result does not depend on the view order: every view sees at least
-its own casters' local-light shadows and may also see those of casters on layers only another view renders.
-Cascades use each view's own mask (sweep-2026-11-12 F377). Planned: a per-camera opt-in to isolated atlas
-culling for split-screen scenes whose halves are different worlds; the union stays the default.
+The shadow atlas uses a quadtree, 4096 × 4096 by default, with 1024, 512, and 256 pixel tiles.
+Rank local shadow casters by descending `intensity * range² / max(distance², 0.01)` from the first
+view's camera, breaking ties in scene order. A spot needs one tile. A point light needs all six
+faces at one size or gets none.
+
+Reserve unchanged requests at their previous coordinates. If a higher priority light would otherwise
+go without a shadow, release lower priority reservations from the bottom until its minimum fits.
+Try the requested size and halve down to 256. Count lights left without a shadow in
+`render_stats::shadowTilesDropped`. Once all requests have had a turn, a reduced light can grow
+if the larger size fits for two consecutive frames, including the space its own tiles occupy.
+
+Shadowing views (no `SKIP_SHADOWS` or debug mode) share the union of their layer masks by default.
+A view with `ISOLATED_SHADOWS` uses its own mask and stays out of that union. Draw the atlas for the
+first shadowing view and redraw when the effective set of caster layers changes. Directional cascades
+always use the view's own mask (F377).
+
 Filtering (`shadows.hlsli`): `HARD` 1 comparison tap; `PCF` 16-tap
 Poisson disk rotated by a per-pixel interleaved-gradient-noise angle, radius `shadows.pcfRadiusTexels`
 (default 1.5); `PCSS` 16-tap blocker search -> penumbra `(dReceiver - dBlocker) * sourceRadius /
@@ -530,6 +558,10 @@ directions rotated by the fixed 4x4 interleaved pattern (the same in every frame
 world radius `ssao.radius` (default 1.0 m) projected and clamped to 128 px, thickness heuristic
 `ssao.thickness` (default 0.5), cosine-weighted visibility integral, `pow(ao, ssao.intensity)`. Blur: 4-tap
 depth-aware per axis. Forward shader upsamples with 4 bilinear taps weighted by depth proximity.
+
+`shared/gtao.hlsli` projects the radius with clip W and takes the view direction towards the eye.
+For perspective these are `-position.z` and `normalize(-position)`. For orthographic projection use
+1 and `(0, 0, 1)`, so the same radius in metres covers the same number of pixels at every depth.
 
 As built (2026-12-09). The estimator is `shared/gtao.hlsli`, kept in the subset `tests/renderer/hlsl_shim.h`
 maps, so `tests/renderer/test_gtao_reference.cpp` compiles the code the GPU runs and checks it on analytic depth.
@@ -603,7 +635,8 @@ sun of about 100000 lux, uses AUTOMATIC exposure or a manual EV100 of about 12; 
 
 The lights are not the whole content scale. An environment's `intensity` is part of it, and so is any sun disc in its
 HDR, which lights the scene without a shadow through the environment's ambient (SH9 diffuse and prefiltered
-specular). feature_test's sky
+specular). With an invalid environment id the renderer draws no sky and uses grey ambient at intensity 1,
+regardless of the scene's environment intensity. The feature_test sky
 (`kloofendal_48d_partly_cloudy_puresky_1k.hdr` at intensity 1) puts an irradiance of about 4.7 on the ground, two
 thirds of it from the HDR's sun, against its Sun light's 1.9, and its ground is 0.35 albedo. Its MainCamera therefore
 sets a manual EV100 of 0.75 (#270), at which a 0.18 grey reads about sRGB 112 and the ground about 162.
@@ -774,7 +807,8 @@ The shifts equal NVRHI's default `VulkanBindingOffsets` (t=0, s=128, b=256, u=38
 `StructuredBuffer` (SSBO class in glslang) shares the texture offset 0, which is where NVRHI binds
 `StructuredBuffer_SRV`. Register `spaceN` is descriptor set N (`registerSpaceIsDescriptorSet =
 true` everywhere). NVRHI's Vulkan backend flips Y via a negative viewport height, so shaders never
-invert Y. Shaders are written to the HLSL 2018 subset both compilers accept: no templates, no wave
+invert Y. Mesh pipelines use counterclockwise fronts (`frontCounterClockwise = true`) except for
+reflected one-sided draws (2.8), which set it to false. Shaders are written to the HLSL 2018 subset both compilers accept: no templates, no wave
 intrinsics, no 16-bit types, no `enum class`. Three more rules hold for every shader (as built 2026-12-09,
 all in `shared/common.hlsli` or forced by the glslang build):
 
@@ -1189,8 +1223,9 @@ namespace conjure::renderer {
 
         public:
             /// <summary>
-            /// Creates every pipeline, binding layout, fallback resource and the BRDF LUT up front. A missing
-            /// shader permutation fails creation with error::SHADER_NOT_FOUND naming the key.
+            /// Creates the initial pipelines, binding layouts, fallback resources, and BRDF LUT. A missing
+            /// shader permutation fails creation with error::SHADER_NOT_FOUND naming the key. A reflected
+            /// mesh requests the reversed winding pipelines on first use.
             /// </summary>
             [[nodiscard]] static core::result<std::unique_ptr<renderer>> create(const renderer_desc &desc);
 
@@ -1284,8 +1319,8 @@ namespace conjure::renderer {
 
         public:
             /// <summary>
-            /// Imports .gltf/.glb into CPU assets. Unsupported extensions are warned and skipped. Fails only on
-            /// parse errors, missing buffers, non-triangle topology or unsupported accessor layouts.
+            /// Imports .gltf/.glb into CPU assets. Missing, damaged, or unsupported images leave slots empty
+            /// and warn. Other input errors, including missing geometry buffers, still fail the import.
             /// </summary>
             [[nodiscard]] core::result<gltf_import_result> import(
               const std::filesystem::path &sourcePath,
@@ -1301,9 +1336,13 @@ namespace conjure::renderer {
 `assets::asset_ref<texture_asset>` slots (base colour, metallic-roughness, normal, occlusion,
 emissive). `gltf_import_options { bool generateTangents = true; float scale = 1.0f; bool importCameras
 = false; bool importLights = true; model_collision collision = NONE; }` (`generateTangents`: R20; `collision`: below).
-`gltf_import_result` holds
-`std::vector` of `mesh_asset`, `material_asset`, `texture_asset`, a `model_asset` (node tree
-referencing them by index) and `warnings`.
+`gltf_import_result` holds the meshes, materials, decoded textures, node tree, sub-asset paths, and
+warnings. Each missing, unsupported, or damaged picture produces one warning per glTF texture and
+leaves its material slots at `INVALID_INDEX`. `materialTextures` indexes the packed `textures` vector.
+The parallel `textureSubPaths` keeps each original `texture/<index>` key even if an earlier texture
+failed. Reimport after repair reuses the reserved id, so existing references resolve again.
+An I/O failure such as a locked file still fails the import and keeps the last good model. The watcher
+logs each warning with the source path, suppressing repeats already reported for the same inputs.
 
 glTF mapping: node -> `model_node` (TRS or matrix decomposed); primitive -> one `submesh`
 (triangles, strips and fans triangulated, points/lines rejected with `error::UNSUPPORTED`);
@@ -1324,7 +1363,8 @@ F392); base colour and emissive textures import as `SRGB`, all others `LINEAR`; 
 `.ctex` holds one wrap mode); skins, animations, `KHR_texture_transform` warn and skip. Any change to the
 importer's output bumps `GLTF_IMPORTER_VERSION`. Version 2 introduced the derived light range. Since version 3,
 `generateTangents = false` builds tangents from the normal alone and lets a primitive keep its TANGENT when
-others of its mesh have none (R20). Version 4 added material slot matching and version 5 adds numbered parts.
+others of its mesh have none (R20). Version 4 added material slot matching and version 5 added numbered parts.
+Version 6 changes picture handling and the mip filter (2.6).
 
 **Whole meshes and material slots.** The importer keeps the version 4 whole mesh at `mesh/<i>` for saved
 references. Primitive `p` below `MAX_MATERIAL_SLOTS` takes slot `p`, even for a repeated material, so each slot
@@ -1345,7 +1385,7 @@ The editor checks the same ordered paths when creating a prefab (13_scene.md 3.1
 
 The limit is 32 parts per mesh, including part 1. If the mesh needs more, emit only the whole mesh and warn
 once about the first substitution, naming both materials and the slot (`Materials [7]`). The tangent warning
-(R20) follows the material the model actually draws. Version 5 invalidates older cached imports.
+(R20) follows the material the model actually draws.
 
 **Model collision.** The `collision` option (`none`, `exact`, `simplified`) also cooks each whole mesh, never a part,
 into a `conjure.physics.collision_mesh` asset at `collision/<i>`. The renderer doesn't know physics: the engine passes
@@ -1626,7 +1666,7 @@ the receiver's face, an atlas tap at a tile's edge stays half a texel inside it)
 `test_shader_asset` (the table's programs, lookup by name and permutation, every program validates against the compiled index and the index holds nothing else but the rhi fullscreen-triangle pair, `validate` names the missing key,
 every built SPIR-V blob reads its matrices row by row, binds no push-constant block and stores no texture or sampler,
 3.12),
-`test_gpu_resource_cache` (upload from a worker thread resolves after one frame, stale generation -> fallback and one WARN, deferred release after `bufferCount + 1` frames; 2.2: the null material id -> the default material with no WARN and no count, a material whose upload is pending or deferred by the byte budget -> the default until it is built, a stale material id and `failed_material_id()` -> the magenta fallback, counted, the latter with one WARN for all),
+`test_gpu_resource_cache` (upload from a worker thread resolves after one frame, stale generation -> fallback and one WARN, deferred references from frame N released at the first collection on or after N + `bufferCount` + 2 (N + 4 without a swapchain); 2.2: the null material id -> the default material with no WARN and no count, a material whose upload is pending or deferred by the byte budget -> the default until it is built, a stale material id and `failed_material_id()` -> the magenta fallback, counted, the latter with one WARN for all),
 `test_renderer_null_frame` (10,000 instances, 64 lights, 4 shadowed: expected `passNames` in order, draw/instance counts, zero views is a no-op, `NO_POST_PROCESS` culls exposure/bloom, headless view targeting the swapchain is skipped, an empty material slot draws in a batch of its own apart from live material 0 and from the fallback, 2.8),
 `test_renderer_failures` (missing shader -> `SHADER_NOT_FOUND` naming the key, `MAX_LIGHTS_PER_VIEW` clamp, device lost -> `DEVICE_LOST` and no further recording; R19: view and light overflows warn when they start and not when their count changes, an unknown render target warns once per view index, `spritesDropped` counts every frame),
 `test_render_target` (create/resize/destroy, the colour id kept across a resize, `read_back` size and zero fill),
