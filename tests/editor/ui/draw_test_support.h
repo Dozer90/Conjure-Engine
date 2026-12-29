@@ -69,6 +69,12 @@ namespace editor_test {
     );
 
     /// <summary>
+    /// The colour of the sign before the title of the prompt that is up, by the key of its dialog: WARNING, ERR, or
+    /// CLEAR without one.
+    /// </summary>
+    [[nodiscard]] conjure::editor::kit::colour_token title_sign(std::string_view dialog);
+
+    /// <summary>
     /// Where a draw list drew this colour down a column 'left' to 'right' across: the triangles all of whose vertices
     /// are in exactly this colour and whose bounding box lies inside the column, each cut to its command's clip
     /// rectangle, merged where their spans down touch or overlap. One rectangle per unbroken run, top to bottom (its

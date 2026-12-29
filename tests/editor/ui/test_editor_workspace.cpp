@@ -6,6 +6,7 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/project_rename.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
 #include "editor/kit/edit_session.h"
@@ -4590,6 +4591,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, "message"));
         CHECK(find_text(kit::widget_kind::DIALOG, "Project Not Found") != nullptr);
+        CHECK(editor_test::title_sign("message") == kit::colour_token::ERR);
         constexpr std::string_view MISSING = "There is no project called Other in this folder anymore:";
         CHECK(find_text(kit::widget_kind::LABEL, MISSING) != nullptr);
         CHECK(content_texts() == std::vector<std::string>{support::native_path_text(other.path())});
@@ -6656,6 +6658,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, "message"));
         CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
         CHECK(find_text(kit::widget_kind::DIALOG, "Something Went Wrong") != nullptr);
+        CHECK(editor_test::title_sign("message") == kit::colour_token::ERR);
         // The same text as without a wait, as a sentence that names the scene and not its path.
         const core::result<void> direct = workspace.request_open_scene(editor.context(), "scenes/broken.scene.json");
         REQUIRE_FALSE(direct.has_value());
@@ -7465,6 +7468,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(popup_open(editor, workspace, scope, "trust_project"));
         draw_frame(editor, workspace, scope);
         CHECK(find_text(kit::widget_kind::DIALOG, "Trust This Project") != nullptr);
+        CHECK(editor_test::title_sign("trust_project") == kit::colour_token::WARNING);
         CHECK(find_text(kit::widget_kind::LABEL, std::format(
           "The project in {} can run any code on your computer.",
           support::native_path_text(other)
@@ -9381,6 +9385,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
         REQUIRE(ImGui::GetCurrentContext()->NavId == dialog_item(SCRIPT_MOVE_DIALOG, "confirm"));
         CHECK(find_text(kit::widget_kind::DIALOG, "Move Scripts") != nullptr);
+        CHECK(editor_test::title_sign(SCRIPT_MOVE_DIALOG) == kit::colour_token::CLEAR);
         CHECK(find_text(kit::widget_kind::BUTTON, "Move") != nullptr);
         CHECK(content_texts() == std::vector<std::string>{"One.cs", "Two.cs"});
         SUBCASE("Escape from the initial offer") {}
@@ -9390,6 +9395,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
                 REQUIRE(ImGui::GetCurrentContext()->NavId == dialog_item(SCRIPT_MOVE_DIALOG, "confirm"));
                 CHECK(find_text(kit::widget_kind::BUTTON, "Try Again") != nullptr);
+                CHECK(editor_test::title_sign(SCRIPT_MOVE_DIALOG) == kit::colour_token::ERR);
                 CHECK(label_contains("These two are in each other's way. Rename or delete one, then try again:"));
                 const std::vector<std::string> both = {"Two.cs   scripts", "Two.cs   assets/scripts"};
                 CHECK(content_texts() == both);
@@ -9822,6 +9828,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.script_error_count() == 1);
         CHECK(find_text(kit::widget_kind::DIALOG, "Script Errors") != nullptr);
         CHECK(find_text(kit::widget_kind::LABEL, "Your scripts have 1 error:") != nullptr);
+        CHECK(editor_test::title_sign("script_errors") == kit::colour_token::ERR);
         // One LOG row: the file relative to the project with its line and column, then the compiler's message, in the
         // error colour.
         const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
@@ -10751,6 +10758,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
             editor_test::write_file_with_folders(picked, SOURCE);
             press();
             REQUIRE(popup_open(editor, workspace, scope, "copy_script"));
+            CHECK(find_text(kit::widget_kind::DIALOG, "Copy Script") != nullptr);
+            CHECK(label_contains(
+              "Swing.cs is outside assets. Conjure only uses scripts in there, so a copy goes to enemies."
+            ));
             CHECK_FALSE(std::filesystem::exists(target));
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             picture(dialog_window("copy_script"), "copy.png");
@@ -11997,6 +12008,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const std::string label = editor.context().unrecorded_prompt()->label;
         const auto &offer = *editor.context().unrecorded_prompt();
         CHECK(find_text(kit::widget_kind::DIALOG, "Continue Without Undo") != nullptr);
+        CHECK(editor_test::title_sign(UNRECORDED_DIALOG) == kit::colour_token::WARNING);
         CHECK(find_text(kit::widget_kind::LABEL, std::format(
           "The change {} can't be undone. It also clears your undo history.", label
         )) != nullptr);
@@ -12314,6 +12326,75 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, "scene-recovery"));
     }
 
+    TEST_CASE("editor_workspace - Change Limit says in Preferences which size the change needs") {
+        constexpr u32 NEEDED_MIB = 5366;
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor_context &context = editor.context();
+        context.set_unrecorded_prompt_enabled(true);
+        // As the question of a change of more than five gigabytes, which nobody makes for a test.
+        REQUIRE(context.raise_unrecorded_prompt({
+          .label = "Change 'assets://film.cmat'",
+          .neededBytes = u64{NEEDED_MIB} * MIB,
+          .limitBytes = u64{DEFAULT_UNDO_SIZE_MIB} * MIB,
+          .neededSizeMib = NEEDED_MIB,
+        }));
+        show_unrecorded_question(editor, workspace, scope);
+        click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "alternative");
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(kit::current()->record().find("undoSizeMib") != nullptr);
+        CHECK(label_contains("To undo your change, Size must be at least 5.241 GB."));
+        CHECK(context.user_settings().undoSizeMib == DEFAULT_UNDO_SIZE_MIB);
+    }
+
+    TEST_CASE("editor_workspace - an older project asks about its new file name before it asks for trust") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "Older";
+        editor_test::write_file_with_folders(other / "project.json", R"({"name":"Older Game"})");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor.context().set_trust_prompt_enabled(true);
+        CONJURE_REQUIRE_OK(workspace.request_open_project(editor.context(), other.generic_string()));
+        const std::shared_ptr<const project_rename> rename = editor.context().rename_prompt();
+        REQUIRE(rename != nullptr);
+        REQUIRE(popup_open(editor, workspace, scope, "trust_project"));
+        REQUIRE(popup_open(editor, workspace, scope, "trust_project"));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Project Update") != nullptr);
+        CHECK(editor_test::title_sign("trust_project") == kit::colour_token::CLEAR);
+        const std::string name = support::utf8_from_path(rename->target.filename());
+        CHECK(name.ends_with(".cnjr"));
+        CHECK(find_text(kit::widget_kind::LABEL, std::format(
+          "The project file will be renamed to {}. Older editors can't open it.", name
+        )) != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Open") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Cancel") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Trust and Open") == nullptr);
+        SUBCASE("Cancel opens nothing") {
+            click_dialog_button(editor, workspace, scope, "trust_project", "cancel");
+            CHECK_FALSE(editor.context().trust_prompt().has_value());
+            CHECK_FALSE(popup_open(editor, workspace, scope, "trust_project"));
+        }
+        SUBCASE("Open goes on to the question about trust") {
+            click_dialog_button(editor, workspace, scope, "trust_project", "confirm");
+            REQUIRE(popup_open(editor, workspace, scope, "trust_project"));
+            REQUIRE(popup_open(editor, workspace, scope, "trust_project"));
+            CHECK(find_text(kit::widget_kind::DIALOG, "Trust This Project") != nullptr);
+            CHECK(find_text(kit::widget_kind::BUTTON, "Trust and Open") != nullptr);
+        }
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        CHECK(std::filesystem::is_regular_file(other / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(rename->target));
+    }
+
     TEST_CASE("editor_workspace - a large asset deleted in the Assets panel asks, and only the answer deletes it") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
@@ -12332,6 +12413,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::filesystem::exists(file));
         show_unrecorded_question(editor, workspace, scope);
         CHECK(find_text(kit::widget_kind::DIALOG, "Permanently Delete") != nullptr);
+        CHECK(editor_test::title_sign(UNRECORDED_DIALOG) == kit::colour_token::WARNING);
         CHECK(find_text(
           kit::widget_kind::LABEL, "Deleting large.cmat can't be undone. It also clears your undo history."
         ) != nullptr);
@@ -12370,6 +12452,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
         type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "Crate", true);
         pump_answer(editor, workspace, scope);
         show_unrecorded_question(editor, workspace, scope);
+        // No size of the history would fit it, so the question says why and offers no other limit.
+        const std::string reason = editor.context().unrecorded_prompt()->reason;
+        CHECK(reason.starts_with("It needs "));
+        CHECK(find_text(kit::widget_kind::LABEL, reason) != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Change Limit...") == nullptr);
         CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
         CHECK(workspace.dialog_problem().empty());
         CHECK_FALSE(std::filesystem::exists(file));

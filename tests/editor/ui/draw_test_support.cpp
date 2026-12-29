@@ -124,6 +124,18 @@ namespace editor_test {
         return found;
     }
 
+    editor::kit::colour_token title_sign(std::string_view dialog) {
+        const editor::kit::kit_context &kit = CONJURE_REQUIRE_NOT_NULL(editor::kit::current());
+        const editor::kit::rect title = CONJURE_REQUIRE_NOT_NULL(kit.record().find(dialog)).bounds;
+        const ImGuiWindow &window = CONJURE_REQUIRE_NOT_NULL(ImGui::GetTopMostPopupModal());
+        for (const auto colour : {editor::kit::colour_token::WARNING, editor::kit::colour_token::ERR}) {
+            if (!drawn_in(&window, kit.tokens().colour(colour), title).empty()) {
+                return colour;
+            }
+        }
+        return editor::kit::colour_token::CLEAR;
+    }
+
     std::vector<editor::kit::rect> drawn_runs(
       const ImDrawList &drawList,
       const editor::theme_colour &colour,

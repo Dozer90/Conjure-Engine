@@ -2522,6 +2522,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(says(std::format("The following files ({}) will be copied to assets:", size)));
         CHECK(says("Will Not Be Imported"));
         CHECK(says("absent.png   Not a file or folder"));
+        CHECK(editor_test::title_sign(asset_browser_panel::IMPORT_DIALOG_KEY) == kit::colour_token::CLEAR);
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("confirm"))) == "Import");
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("cancel"))) == "Cancel");
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
@@ -2916,6 +2917,89 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
     }
 
+    TEST_CASE("asset_browser_panel - moving what a script loads by its path asks first, and can update the path") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const auto assets = editor.project_directory() / "assets";
+        for (const std::string_view name : {"one.png", "two.png", "art/inner.png"}) {
+            (void) editor_test::write_tiny_png(assets / name);
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        const auto script_with = [](std::string_view folder, usize moved) {
+            std::string text = "class Loader { void Load() {\n";
+            usize line = 2;
+            for (const std::string_view name : {"one.png", "two.png", "art/inner.png"}) {
+                const bool follows = (moved & (usize{1} << line++)) != 0;
+                text += std::format("AssetRef<Texture>.Find(\"{}{}\");\n", follows ? folder : "", name);
+            }
+            return text + "} }\n";
+        };
+        // The lines of the script whose files move, as bits.
+        usize lines = 0;
+        std::vector<std::string_view> picked = {};
+        std::string_view asks = {};
+        std::string_view says_what = {};
+        std::string_view where = {};
+        SUBCASE("a file") {
+            lines = 1 << 2;
+            picked = {"one.png"};
+            asks = "Move File";
+            says_what = "The following scripts load one.png by its path:";
+            where = "Loader.cs   Line 2";
+        }
+        SUBCASE("two files") {
+            lines = (1 << 2) | (1 << 3);
+            picked = {"one.png", "two.png"};
+            asks = "Move Files";
+            says_what = "The following scripts use the old paths:";
+            where = "Loader.cs   Lines 2 and 3";
+        }
+        SUBCASE("a folder") {
+            lines = 1 << 4;
+            picked = {"art"};
+            asks = "Move Folder";
+            says_what = "The following scripts load art by its path:";
+            where = "Loader.cs   Line 4";
+        }
+        std::ofstream(assets / "Loader.cs", std::ios::binary) << script_with("", 0);
+        (void) editor.ok("asset.import", core::json::object({{"source", "Loader.cs"}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        auto &io = ImGui::GetIO();
+        const auto control = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        for (usize index = 0; index < picked.size(); ++index) {
+            io.AddKeyEvent(control, index != 0);
+            click(editor, panel, scope, row_of(editor, panel, scope, picked[index]));
+        }
+        io.AddKeyEvent(control, true);
+        move_key(editor, panel, scope, ImGuiKey_X);
+        io.AddKeyEvent(control, false);
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "scenes");
+        io.AddKeyEvent(control, true);
+        move_key(editor, panel, scope, ImGuiKey_V);
+        io.AddKeyEvent(control, false);
+        frames(scope, panel, editor, 8);
+
+        CHECK(asked() == asks);
+        CHECK(says(says_what));
+        CHECK(says(where));
+        CHECK(button_text("confirm") == "Move and Update Paths");
+        CHECK(button_text("alternative") == "Move Anyway");
+        CHECK(button_text("cancel") == "Cancel");
+        CHECK(std::filesystem::exists(assets / picked.front()));
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        frames(scope, panel, editor, 5);
+        CHECK(asked().empty());
+        for (const std::string_view name : picked) {
+            CHECK_FALSE(std::filesystem::exists(assets / name));
+            CHECK(std::filesystem::exists(assets / "scenes" / name));
+        }
+        CHECK(editor_test::read_text_file(assets / "Loader.cs") == script_with("scenes/", lines));
+    }
+
     TEST_CASE("regression - #424 a script dropped alone is imported, and Undo takes it away") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -3216,6 +3300,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         panel.import_files(editor.context(), drop);
         REQUIRE(panel.has_pending_import());
         frames(scope, panel, editor, 2);
+        CHECK(asked() == "Import Files");
+        CHECK(editor_test::title_sign(asset_browser_panel::IMPORT_DIALOG_KEY) == kit::colour_token::ERR);
         CHECK(label_holds("This drop holds more than 10,000 files or folders. Drop smaller folders, a few at a time."));
         CHECK_FALSE(label_holds("One undo removes"));
         CHECK(record().find("confirm") == nullptr);
@@ -4541,6 +4627,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             editor.context().undo().set_size_limit(8);
             ask();
             CHECK(asked() == "Permanently Delete Folder");
+            CHECK(editor_test::title_sign(asset_browser_panel::FOLDER_DIALOG_KEY) == kit::colour_token::WARNING);
             CHECK(says("Delete box and 1 file in it?"));
             const auto &why = CONJURE_REQUIRE_NOT_NULL(line_of("This folder exceeds the Undo size limit."));
             CHECK(why.text == kit::colour_token::ERR);
@@ -6713,6 +6800,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(panel.pending_delete_path() == TEST_SCENE);
         REQUIRE(record().find(asset_browser_panel::DELETE_DIALOG_KEY) != nullptr);
         CHECK(asked() == "Delete Open Scene");
+        CHECK(editor_test::title_sign(asset_browser_panel::DELETE_DIALOG_KEY) == kit::colour_token::WARNING);
         CHECK(says("Deleting test closes it. Its unsaved changes are lost, even if you undo."));
         CHECK(button_text("confirm") == "Delete");
         CHECK(button_text("cancel") == "Cancel");
@@ -6769,6 +6857,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             CHECK(panel.has_pending_delete());
             CHECK(editor.context().has_scene());
             CHECK(asked() == "Remove Open Scene");
+            CHECK(editor_test::title_sign(asset_browser_panel::DELETE_DIALOG_KEY) == kit::colour_token::WARNING);
             CHECK(says(ONLY_COPY));
             CHECK(says("After Remove, Undo can't bring the scene back."));
             test.press("confirm");
@@ -6783,6 +6872,22 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             CHECK(asked().empty());
             CHECK(std::filesystem::is_regular_file(file));
         }
+    }
+
+    TEST_CASE("asset_browser_panel - Delete on a saved open scene says that it closes, and warns of nothing") {
+        used_files test;
+        auto &editor = test.editor;
+        (void) editor.create_entity("Kept");
+        (void) editor.ok("scene.save");
+        // The first scene that is saved becomes the one the project starts in.
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"startup_scene", ""}})}
+        }));
+        test.delete_file(uuid_of(editor, TEST_SCENE), TEST_SCENE);
+        CHECK(asked() == "Delete Open Scene");
+        CHECK(editor_test::title_sign(asset_browser_panel::DELETE_DIALOG_KEY) == kit::colour_token::CLEAR);
+        CHECK(says("Deleting test closes it."));
+        CHECK(editor.context().has_scene());
     }
 
     TEST_CASE("regression - code sweep F656 asset_browser_panel keeps the question up while playing instead of "
