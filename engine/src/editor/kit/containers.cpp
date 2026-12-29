@@ -3876,6 +3876,18 @@ namespace conjure::editor::kit {
           ImGui::IsMouseHoveringRect(ImVec2(mAddArea.min.x, mAddArea.min.y), ImVec2(mAddArea.max.x, mAddArea.max.y));
     }
 
+    bool property_group::take_add_drop() const {
+        if (mouse_released(mouse_button::LEFT)) {
+            focus_window();
+            return true;
+        }
+        const auto &tokens = mSection->mKit->tokens();
+        painter::window().stroke(
+          mAddArea, colour_token::DROP_LINE, tokens.px(metric::RADIUS_FIELD), tokens.px(metric::OVERLINE)
+        );
+        return false;
+    }
+
     property_list_range property_group::list_rows(std::string_view key, usize count, u32 lines, bool focusLast) {
         if (!mOpen || count == 0) {
             return {};
@@ -3887,7 +3899,7 @@ namespace conjure::editor::kit {
         const auto index = [&](f32 row) {
             return std::min(count, static_cast<usize>(std::max(0.0f, row)));
         };
-        const property_list_range visible = {
+        property_list_range visible = {
           index(std::floor((clip.Min.y - mListTop) / mStride)),
           index(std::ceil((clip.Max.y - mListTop) / mStride)),
         };
@@ -3908,8 +3920,28 @@ namespace conjure::editor::kit {
               math::vec2(mHeader.min.x, top), math::vec2(mHeader.max.x, top + mStride - mSection->row_gap()),
             });
         }
-        mSection->mCursor += static_cast<f32>(visible.first) * mStride;
+        // The field can lose focus before its row is drawn. Submit it on that frame too, so its final text
+        // lands before a click on another row can change the indices. Storage is local to this group's id.
+        const auto &session = mSection->mKit->edits();
+        const auto &storage = *ImGui::GetStateStorage();
+        const u32 field = std::bit_cast<u32>(storage.GetInt(ImGui::GetID("##list_edit_field")));
+        if (field != 0 && (session.owns(field) || session.pending_owner() == field)) {
+            const auto row = static_cast<usize>(storage.GetInt(ImGui::GetID("##list_edit_row")));
+            if (row < count && (row < visible.first || row >= visible.end)) {
+                visible.editing = row;
+            }
+        }
         return visible;
+    }
+
+    void property_group::place_list_row(usize index) {
+        mSection->mCursor = mListTop + static_cast<f32>(index) * mStride;
+    }
+
+    void property_group::keep_list_edit(usize index) {
+        auto &storage = *ImGui::GetStateStorage();
+        storage.SetInt(ImGui::GetID("##list_edit_field"), std::bit_cast<int>(mSection->mKit->edits().owner()));
+        storage.SetInt(ImGui::GetID("##list_edit_row"), static_cast<int>(index));
     }
 
     std::optional<usize> property_group::carry(u32 &grip, std::string_view title, std::string_view icon) const {

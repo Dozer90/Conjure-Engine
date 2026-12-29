@@ -11804,6 +11804,64 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().selection().primary() == guid);
     }
 
+    TEST_CASE("editor_workspace - dropping a Hierarchy entity on Add appends one script reference") {
+        editor_test::headless_editor editor = {};
+        register_route_class(editor);
+        const auto owner = editor.create_entity("Bus");
+        const auto station = editor.create_entity("Station");
+        const auto handle = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value()).to_u64();
+        };
+        (void) editor.ok("script.attach", core::json::object({{"entity", owner}, {"className", "Game.Route"}}));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", owner}, {"path", "script.scripts[0].fields"},
+          {"value", core::json::object({{"Stops", core::json::array({handle(owner)})}})},
+        }));
+        select_only(editor, owner);
+        imgui_frame_scope scope(math::vec2(1600.0f, 1200.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto row = [&]() -> const kit::record_item * {
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::TREE_ROW &&
+                  record.text_of(item).find("Station") != std::string_view::npos) {
+                    return &item;
+                }
+            }
+            return nullptr;
+        };
+        REQUIRE(editor_test::step_until(frame, [&] { return row() != nullptr && record.find("add_item") != nullptr; }));
+        frame();
+        const auto from = CONJURE_REQUIRE_NOT_NULL(row()).bounds.centre();
+        const auto to = CONJURE_REQUIRE_NOT_NULL(record.find("add_item")).bounds.centre();
+        const auto move = [&](math::vec2 point, bool down) {
+            scope.set_mouse(point, down);
+            frame();
+        };
+        const auto stops = [&]() {
+            const auto got = editor.ok("component.get", core::json::object({{"entity", owner}, {"path", "script"}}));
+            return core::json::document::from_value(got.root()["value"]["scripts"][0]["fields"]["Stops"]);
+        };
+        const auto before = editor.context().undo().size();
+        move(from, false);
+        move(from, true);
+        move(from + math::vec2(12.0f, 0.0f), true);
+        move(to, true);
+        move(to, true);
+        CHECK(editor.context().undo().size() == before);
+        move(to, false);
+        move(to, false);
+        CHECK(stops() == core::json::array({handle(owner), handle(station)}));
+        CHECK(editor.context().undo().size() == before + 1);
+        (void) editor.ok("history.undo");
+        CHECK(stops() == core::json::array({handle(owner)}));
+        (void) editor.ok("history.redo");
+        CHECK(stops() == core::json::array({handle(owner), handle(station)}));
+    }
+
     TEST_CASE("editor_workspace - Hierarchy drag appends once to an empty script list and its name reveals the row") {
         editor_test::headless_editor editor = {};
         register_route_class(editor);
@@ -11847,23 +11905,40 @@ TEST_SUITE("editor/ui/editor_workspace") {
             move(to, false);
             move(to, false);
         };
-        const usize before = editor.context().undo().size();
+        const auto self = editor.scene().find_guid(core::uuid::parse(owner).value()).to_u64();
         bool collapsed = false;
         SUBCASE("dropping on a collapsed heading still appends") {
+            // An empty list has no disclosure arrow. Give the heading an actual row to fold.
             collapsed = true;
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", owner}, {"path", "script.scripts[0].fields"},
+              {"value", core::json::object({{"Stops", core::json::array({self})}})},
+            }));
+            frame();
+            frame();
+            REQUIRE(record.find("/scripts/0/fields/Stops/0") != nullptr);
             ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record.find(LIST)).id);
             frame();
             frame();
+            REQUIRE(record.find("/scripts/0/fields/Stops/0") == nullptr);
         }
+        const usize before = editor.context().undo().size();
         drag(source, heading);
         const auto script = editor.ok("component.get", core::json::object({{"entity", owner}, {"path", "script"}}));
         const auto list = script.root()["value"]["scripts"][0]["fields"]["Stops"];
-        REQUIRE(list.size() == 1);
         const auto guid = core::uuid::parse(stop).value();
-        CHECK(list[0].as_u64() == editor.scene().find_guid(guid).to_u64());
+        if (collapsed) {
+            REQUIRE(list.size() == 2);
+            CHECK(list[0].as_u64() == self);
+            CHECK(list[1].as_u64() == editor.scene().find_guid(guid).to_u64());
+        } else {
+            REQUIRE(list.size() == 1);
+            CHECK(list[0].as_u64() == editor.scene().find_guid(guid).to_u64());
+        }
         CHECK(editor.context().undo().size() == before + 1);
         if (collapsed) {
             CHECK(record.find("/scripts/0/fields/Stops/0") == nullptr);
+            CHECK(record.find("/scripts/0/fields/Stops/1") == nullptr);
             ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record.find(LIST)).id);
             frame();
             frame();

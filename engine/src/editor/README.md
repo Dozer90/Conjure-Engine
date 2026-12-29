@@ -1056,11 +1056,14 @@ The shell after editor UX round 2 (2026-12-09):
   Each choice gets a separate Undo step. Missing enum metadata leaves the field read-only.
   Entity rows show the object's icon and name, None, or Missing Object. A click on the name reveals it in the
   Hierarchy. The chevron opens a searchable scene list. Drop a Hierarchy row on an editable link to replace
-  it or on a script list heading to append. A script array or list takes Add, typed drops, removal, and grip
-  reordering. Only visible rows have controls. A grip holds the original list for comparison until release,
-  when a valid move goes through component.set in one step. The bin changes length and the slot's cross
-  only clears the reference. Fixed reflection arrays keep their length. Only the Inspector requests the
-  missing field paths alongside the normal GUID or null representation of reflected components.
+  it. Drop it on Add or the list heading to append it. A folded heading stays folded on a drop. Add shows
+  an outline for compatible asset drops. Script arrays and lists submit visible rows plus the active text
+  edit until its final frame. A grip reads the list and revision one frame after the press finishes typing.
+  The drag shows object names and icons or enum names. A valid release writes once through component.set.
+  In Play, moving or removing an item that changes a pinned index widens the pin to the whole list.
+  The bin changes length and the slot's cross only clears the reference. Fixed reflection arrays keep
+  their length. Only the Inspector requests the missing field paths alongside the normal GUID or null
+  representation of reflected components.
   Each opening builds one snapshot. Duplicate names show their parent paths, with numbers in tree order
   when those paths also match. An explicit reveal scrolls even when the object is already selected.
 - Export (`export_dialog`): the form's choices are arguments of `project.export`, and the running export's steps come

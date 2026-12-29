@@ -3,6 +3,7 @@
 #include "editor/core/project_lists.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/colour_forms.h"
+#include "editor/kit/edit_session.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
@@ -17,6 +18,7 @@
 #include "conjure/editor/kit/views.h"
 #include "conjure/editor/play_edit_log.h"
 
+#include "conjure/core/json/json.h"
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/string_utils.h"
@@ -694,10 +696,9 @@ namespace conjure::editor::ui {
                 kit::require_kit().refuse_drag(NO_MESH_FOUND);
                 return std::nullopt;
             }
-            if (!kit::mouse_released(kit::mouse_button::LEFT)) {
+            if (!group.take_add_drop()) {
                 return std::nullopt;
             }
-            kit::focus_window();
             if (parts.size() > 1) {
                 context.assetParts->listed.assign(*dragged);
                 context.assetParts->at = kit::mouse_position().value_or(math::vec2(0.0f));
@@ -778,31 +779,58 @@ namespace conjure::editor::ui {
             return true;
         }
 
+        struct object_label {
+            bool empty = false;
+            std::optional<object_choice> target = {};
+
+            [[nodiscard]] std::string_view title() const {
+                if (!target) {
+                    return empty ? NO_REFERENCE : "Missing Object";
+                }
+                return target->name.empty() ? "Unnamed" : std::string_view(target->name);
+            }
+
+            [[nodiscard]] std::string_view icon() const {
+                if (!target) {
+                    return {};
+                }
+                return target->icon.empty() ? "component.transform" : target->icon;
+            }
+        };
+
+        [[nodiscard]] object_label describe_object(
+          const property_draw_context &context, const core::json::value &item
+        ) {
+            const u64 handle = item.as_u64();
+            const auto guid = item.as_string();
+            object_label label = {};
+            label.empty = !context.missingObject && (item.is_number() ? handle == 0 : guid.empty());
+            if (!label.empty && context.objects != nullptr && context.objects->resolve) {
+                label.target = context.objects->resolve(handle, guid);
+            } else if (!label.empty && context.entityName != nullptr && *context.entityName) {
+                if (const auto name = (*context.entityName)(guid)) {
+                    label.target = object_choice{.name = *name};
+                }
+            }
+            return label;
+        }
+
         bool draw_entity(const property_draw_context &context, core::json::document &value) {
             object_source *source = context.objects;
             const bool packed = value.root().is_number();
-            const u64 handle = value.root().as_u64();
-            const auto guid = value.root().as_string();
-            const bool empty = !context.missingObject && (packed ? handle == 0 : guid.empty());
-            std::optional<object_choice> target = {};
-            if (!empty && source != nullptr && source->resolve) {
-                target = source->resolve(handle, guid);
-            } else if (!empty && context.entityName != nullptr && *context.entityName) {
-                if (const auto name = (*context.entityName)(guid)) {
-                    target = object_choice{.name = *name};
-                }
-            }
+            const auto label = describe_object(context, value.root());
+            const auto &target = label.target;
             const auto area = line_of(context, 0);
             kit::asset_slot_actions actions = {
-              .object = true, .revealName = target.has_value(), .assigned = !empty,
+              .object = true, .revealName = target.has_value(), .assigned = !label.empty,
             };
             kit::asset_slot_props props = {.placeholder = NO_REFERENCE, .marks = context.marks, .actions = &actions};
-            if (target) {
-                props.display = target->name.empty() ? "Unnamed" : std::string_view(target->name);
-                props.icon = target->icon.empty() ? "component.transform" : target->icon;
-            } else if (!empty) {
-                props.display = "Missing Object";
-                props.marks |= kit::field_mark_flags::INVALID;
+            if (!label.empty) {
+                props.display = label.title();
+                props.icon = label.icon();
+                if (!target) {
+                    props.marks |= kit::field_mark_flags::INVALID;
+                }
             }
             if (context.readOnly) {
                 props.marks |= kit::field_mark_flags::READ_ONLY;
@@ -2294,6 +2322,42 @@ namespace conjure::editor::ui {
         }, known.list && value.root().is_array() ? &known : nullptr);
     }
 
+    void property_drawer_registry::field_walk::describe_drag(
+      const json_member_info &known, const core::json::value &entry
+    ) const {
+        auto &edit = *listEdit;
+        if (known.kind == field_kind::ENTITY) {
+            const auto key = std::format("{}/{}", pointer, edit.from);
+            property_draw_context context = {};
+            context.entityName = entityName;
+            context.objects = objects;
+            context.missingObject = std::ranges::find(missingObjects, key) != missingObjects.end();
+            const auto label = describe_object(context, entry);
+            edit.title = label.title();
+            edit.icon = label.icon();
+            return;
+        }
+        if (known.choices) {
+            edit.title = known.choices->format_value(entry.as_i64()).value_or("Unknown");
+            if (edit.title.empty()) {
+                edit.title = NO_REFERENCE;
+            }
+            return;
+        }
+        edit.title = entry.is_string() ? std::string(entry.as_string()) : core::json::to_string(entry);
+        if (known.kind == field_kind::ASSET_REF) {
+            if (assetKind && *assetKind) {
+                edit.icon = (*assetKind)(edit.title).icon;
+            }
+            if (assetName && *assetName) {
+                edit.title = (*assetName)(edit.title).value_or(edit.title);
+            }
+        }
+        if (edit.title.empty()) {
+            edit.title = element_label(edit.from);
+        }
+    }
+
     bool property_drawer_registry::draw_list(
       kit::property_group &group,
       const json_member_info &known,
@@ -2307,10 +2371,20 @@ namespace conjure::editor::ui {
         const u64 frame = kit::require_kit().frame();
         const u64 revision = walk.objects != nullptr ? walk.objects->revision : 0;
         const usize count = value.root().size();
-        // The snapshot never goes back into the scene. A write during the drag takes precedence.
-        if (edit.owner == owner && (edit.frame + 1 != frame || edit.original != value ||
-          (!edit.focusLast && edit.revision != revision) || !group.open())) {
-            edit = {};
+        if (edit.owner == owner) {
+            // Pressing the grip can commit text here or in another field. Wait one frame to read
+            // back that edit, including any rounding, but never follow an index into a resized list.
+            const bool starting = edit.startCount != 0;
+            const bool stale = starting ? count != edit.startCount :
+              edit.original != value || (!edit.focusLast && edit.revision != revision);
+            if (edit.frame + 1 != frame || !group.open() || stale) {
+                edit = {};
+            } else if (starting) {
+                edit.startCount = 0;
+                edit.original = value;
+                edit.revision = revision;
+                walk.describe_drag(known, value.root()[edit.from]);
+            }
         }
         if (edit.owner == owner) {
             edit.frame = frame;
@@ -2345,7 +2419,10 @@ namespace conjure::editor::ui {
         json_member_info element = known;
         element.list = false;
         element.newItem.reset();
-        for (usize index = range.first; index < range.end; ++index) {
+        const auto &session = kit::require_kit().edits();
+        const auto drawItem = [&](usize index) {
+            group.place_list_row(index);
+            const u32 before = session.owner();
             kit::property_list_item controls = {};
             controls.owner = owner;
             controls.moving = edit.owner == owner && edit.grip != 0 && edit.from == index;
@@ -2356,6 +2433,9 @@ namespace conjure::editor::ui {
             const bool written = draw_json_value(element_label(index), item, element, walk, label);
             walk.item = nullptr;
             walk.leave(mark);
+            if (session.owner() != 0 && session.owner() != before) {
+                group.keep_list_edit(index);
+            }
             if (written) {
                 changed = value.set_pointer(std::format("/{}", index), item) || changed;
             }
@@ -2369,27 +2449,27 @@ namespace conjure::editor::ui {
                 edit = {};
                 edit.owner = owner;
                 edit.frame = frame;
-                edit.revision = revision;
                 edit.grip = controls.grip;
                 edit.from = index;
-                edit.original = value;
-                edit.title = item.root().is_string() ? std::string(item.root().as_string()) : item.to_string();
-                if (known.kind == field_kind::ASSET_REF) {
-                    if (walk.assetKind && *walk.assetKind) {
-                        edit.icon = (*walk.assetKind)(edit.title).icon;
-                    }
-                    if (walk.assetName && *walk.assetName) {
-                        edit.title = (*walk.assetName)(edit.title).value_or(edit.title);
-                    }
-                }
-                if (edit.title.empty()) {
-                    edit.title = element_label(index);
-                }
+                edit.startCount = count;
             }
+        };
+        if (range.editing && *range.editing < range.first) {
+            drawItem(*range.editing);
+        }
+        for (usize index = range.first; index < range.end; ++index) {
+            drawItem(index);
+        }
+        if (range.editing && *range.editing >= range.end) {
+            drawItem(*range.editing);
         }
         if (append) {
             value.push_back(next.root().is_null() ? *known.newItem : next);
             edit = {};
+            // A Hierarchy drop on a folded heading appends quietly. Add still reveals the new item.
+            if (!group.open() && known.kind == field_kind::ENTITY && !group.added() && !group.over_add()) {
+                return true;
+            }
             edit.owner = owner;
             edit.frame = frame;
             edit.focusLast = true;
@@ -2398,7 +2478,7 @@ namespace conjure::editor::ui {
         }
         // A boundary is an index in the original list. Inserting before or after the source is a no-op.
         std::optional<usize> boundary = {};
-        if (edit.owner == owner && edit.grip != 0) {
+        if (edit.owner == owner && edit.grip != 0 && edit.startCount == 0) {
             boundary = group.carry(edit.grip, edit.title, edit.icon);
             if (boundary && !changed && *boundary != edit.from && *boundary != edit.from + 1) {
                 remove = edit.from;
@@ -2426,6 +2506,13 @@ namespace conjure::editor::ui {
         }
         if (boundary == count) {
             reordered.push_back(moved);
+        }
+        // An append above leaves existing indices intact. A bin shifts the tail, a move just the
+        // intervening items. Include the source itself, even when it was the last item removed.
+        if (walk.marks != nullptr && walk.marks->itemsShifted && reordered != value) {
+            const usize first = boundary ? std::min(*remove, *boundary) : *remove;
+            const usize end = boundary ? std::max(*remove + 1, *boundary) : count;
+            walk.marks->itemsShifted(walk.here(nullptr, true), first, end);
         }
         value = std::move(reordered);
         return true;

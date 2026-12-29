@@ -283,6 +283,8 @@ namespace conjure::editor::ui {
     struct property_marks {
         field_marks_fn marks = {};
         field_pin_fn pinPressed = {};
+        // The half-open span of original list indices moved or removed by one structural edit.
+        std::function<void(const property_field &, usize, usize)> itemsShifted = {};
     };
 
     /// <summary>
@@ -343,6 +345,7 @@ namespace conjure::editor::ui {
         u64 revision = 0;
         u32 grip = 0;
         usize from = 0;
+        usize startCount = 0;                   // nonzero only between the press and the next frame
         bool focusLast = false;
         core::json::document original = {};
         std::string title = {};
@@ -443,6 +446,9 @@ namespace conjure::editor::ui {
                 [[nodiscard]] std::pair<usize, usize> enter_element(usize index);
 
                 void leave(std::pair<usize, usize> mark) noexcept;
+
+                /// <summary>Names the held item at the pointer as its field does.</summary>
+                void describe_drag(const json_member_info &known, const core::json::value &entry) const;
 
                 /// <summary>
                 /// The field the walk is at, as its caller sees it.

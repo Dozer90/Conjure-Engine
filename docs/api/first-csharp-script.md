@@ -513,7 +513,7 @@ too narrow for the slider.
 
 A value outside the range stays as it is until you edit it. Your script can still assign one.
 
-### Group fields and edit lists
+### Group Fields and Edit Lists
 
 Put `[Category("Movement")]` on each field you want under **Movement**. Try these two fields together
 inside a new script with `using Conjure;` and `using System.Collections.Generic;` at the top.
@@ -542,12 +542,19 @@ from 0 to 10 seconds. Lists and arrays use the same controls.
   or bottom to scroll, or press Escape to cancel.
 - Click the bin (**Remove Item**) to delete a row. In an asset list, **×** clears the slot and keeps
   the row. Drag a matching asset from **Assets** onto a slot to replace it or onto **Add** to append it.
+  **Add** lights up when it can take the asset.
+- For a list of entities, drag an object from the **Hierarchy** onto **Add** or the list heading to
+  append it. Dropping on a folded heading keeps it folded.
 - Right-click the list name for **Copy value**, **Paste value**, and **Reset to default**.
   These act on the whole list.
 
 With several entities selected, you see and edit only the last one's list, even if the others have
-different lengths. Outside Play, one Undo reverses one addition, removal, or move. During Play,
-[pin a value](#tune-values-and-keep-them) if you want to keep it after Stop.
+different lengths. Outside Play, one Undo reverses one addition, removal, or move.
+
+During Play, [pin a value](#tune-values-and-keep-them) to keep it after Stop. Pin the list's own row
+to keep an addition, a removal, or a move. If you move or remove a pinned item, or shift its position
+by moving or removing another item, the Inspector pins the whole list. Adding an item leaves existing
+pins alone.
 
 ### When An Asset Loads
 

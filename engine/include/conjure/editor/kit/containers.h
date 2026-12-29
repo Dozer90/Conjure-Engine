@@ -1964,6 +1964,7 @@ namespace conjure::editor::kit {
     struct property_list_range {
         usize first = 0;
         usize end = 0;
+        std::optional<usize> editing = {};   // one additional row outside the range, until its text is collected
     };
 
     /// <summary>
@@ -2022,10 +2023,22 @@ namespace conjure::editor::kit {
             [[nodiscard]] bool over_add() const;
 
             /// <summary>
-            /// Reserve the space for the whole list and submit only this visible range. Each item takes 'lines'
+            /// For an accepted drag over Add, show its outline while held and take the drop on release.
+            /// Call after over_add() and the caller's type and availability checks.
+            /// </summary>
+            [[nodiscard]] bool take_add_drop() const;
+
+            /// <summary>
+            /// Reserve the space for the whole list and return the visible and editing rows. Each item takes 'lines'
             /// value lines. A new last item or a pending reveal scrolls into view before its editor takes focus.
             /// </summary>
             [[nodiscard]] property_list_range list_rows(std::string_view key, usize count, u32 lines, bool focusLast);
+
+            /// <summary>Position a list row in its own slot, even when it is outside the visible range.</summary>
+            void place_list_row(usize index);
+
+            /// <summary>Keep this row submitted while editing and through collection of its final text.</summary>
+            void keep_list_edit(usize index);
 
             /// <summary>
             /// Carry the grabbed row, scrolling at the edges. On release return the insertion boundary in the

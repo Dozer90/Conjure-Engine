@@ -244,7 +244,7 @@ namespace conjure::editor::kit {
             {"value", STRING, "", {}, EDITED, "The search text."},
         }};
 
-        constexpr std::array<prop_desc, 14> NUMBER_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 15> NUMBER_FIELD_PROPS = {{
             {"speed", NUMBER, "0.01", {}, FIXED, "The value's change per pixel dragged."},
             {"minimum", NUMBER, "-inf", {}, BOUND, "The smallest value a drag or an edit leaves."},
             {"maximum", NUMBER, "inf", {}, BOUND, "The largest value a drag or an edit leaves."},
@@ -258,6 +258,7 @@ namespace conjure::editor::kit {
             {"rounded", BOOL, "false", {}, FIXED, "At rest a float shows to three decimals, or as many as fit."},
             {"dragDecimals", INTEGER, "-1", {}, FIXED, "The fewest decimals a drag keeps; -1: those shown."},
             {"track", BOOL, "false", {}, FIXED, "A slider beside the value, where both limits are finite."},
+            {"takeFocus", BOOL, "false", {}, FIXED, "Starts the number's text edit in this frame."},
             {"value", NUMBER, "", {}, EDITED, "The number (f64, f32, i64, i32 or u64)."},
         }};
 
@@ -723,7 +724,7 @@ namespace conjure::editor::kit {
             {"pinned", "The header's pin pressed."},
         }};
 
-        constexpr std::array<prop_desc, 11> PROPERTY_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 12> PROPERTY_ROW_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label slot's text."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
             {"valuesHint", STRING, "", {}, BOUND, "The tooltip over the values, where it is another."},
@@ -735,6 +736,7 @@ namespace conjure::editor::kit {
             {"lines", INTEGER, "1", {}, FIXED, "Value lines (a matrix's four)."},
             {"height", NUMBER, "0", {}, FIXED, "The values' height in pixels instead of lines (cards); 0: by lines."},
             {"readOnly", BOOL, "false", {}, BOUND, "The values take the read-only mark."},
+            {"item", RECORD, "none", {}, FIXED_NULLABLE, "The list item's grip, focus request, and bin."},
             {"mixed", BOOL, "false", {}, BOUND, "The values take the mixed mark."},
             {"valueClicks", BOOL, "false", {}, FIXED, "Shift+right click copies the value, Shift+click pastes."},
         }};
@@ -745,7 +747,7 @@ namespace conjure::editor::kit {
             {"pasted", "Shift+click on the row: paste over its value."},
         }};
 
-        constexpr std::array<prop_desc, 8> PROPERTY_GROUP_PROPS = {{
+        constexpr std::array<prop_desc, 13> PROPERTY_GROUP_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The group row's label."},
             {"detail", STRING, "", {}, BOUND, "A muted summary in the values (\"3 items\")."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
@@ -754,6 +756,11 @@ namespace conjure::editor::kit {
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"defaultOpen", BOOL, "false", {}, FIXED, "The open state of a group never toggled."},
             {"valueClicks", BOOL, "false", {}, FIXED, "Shift+right click copies the value, Shift+click pastes."},
+            {"canAdd", BOOL, "false", {}, BOUND, "Offers Add at the end of the heading."},
+            {"emptyList", BOOL, "false", {}, BOUND, "An empty list has no rows to fold."},
+            {"actionScope", STRING, "", {}, FIXED, "The owner on which an Add press must finish."},
+            {"category", BOOL, "false", {}, FIXED, "An open category shows change dots on its rows."},
+            {"revealChild", BOOL, "false", {}, BOUND, "Opens the group to reveal a row with a separate path."},
         }};
 
         constexpr std::array<event_desc, 4> GROUP_EVENTS = {{

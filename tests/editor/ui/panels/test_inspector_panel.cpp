@@ -4412,6 +4412,168 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(values.root()[400].as_string() == "last");
     }
 
+    TEST_CASE("inspector_panel - a scrolled text edit commits to its item before an earlier removal") {
+        using kind = scripting::script_field_kind;
+        auto type = declared_class("Game.Squad", {{"Items", kind::LIST, "[]", false, kind::STRING}});
+        for (usize index = 0; index < 400; ++index) {
+            type.fields[0].defaultValue.push_back(index == 398 ? "" : "neighbour");
+        }
+        script_list_rig rig = {};
+        rig.start(type);
+        const auto scroll = [&](f32 y) {
+            ImGui::SetScrollY(const_cast<ImGuiWindow *>(content_window()), y);
+            rig.refresh();
+            rig.refresh();
+        };
+        scroll(100000.0f);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/398"));
+        const auto id = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::TEXT_FIELD, row.bounds)).id;
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        rig.refresh();
+        rig.refresh();
+        kit_test::type_text("typed");
+        rig.refresh();
+        scroll(0.0f);
+        CHECK(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/200") == nullptr);
+        const auto bin = rig.control(0, "remove_item").bounds.centre();
+        rig.mouse(bin, false);
+        rig.mouse(bin, true);
+        rig.mouse(bin, false);
+        scroll(100000.0f);
+        const auto values = rig.items();
+        REQUIRE(values.root().size() == 399);
+        CHECK(values.root()[396].as_string() == "neighbour");
+        CHECK(values.root()[397].as_string() == "typed");
+        CHECK(values.root()[398].as_string() == "neighbour");
+    }
+
+    TEST_CASE("inspector_panel - Stop keeps a pinned list item with the move or bin that shifted it") {
+        script_list_rig rig = {};
+        rig.numbers();
+        auto &editor = rig.editor;
+        const auto set = [&](i32 first) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", rig.guid}, {"path", "script.scripts[0].fields"},
+              {"value", core::json::object({{"Items", core::json::array({first, 20, 30})}})},
+            }));
+        };
+        set(10);
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        set(5);
+        rig.refresh();
+        rig.refresh();
+        const auto pin = [&](std::string_view path) {
+            alt_click_row(editor, rig.panel, rig.scope, SCRIPT_SECTION, path);
+            REQUIRE(pins(editor).size() == 1);
+            REQUIRE(pins(editor)[0].pointer == path);
+        };
+        SUBCASE("move the pinned first item to the end") {
+            pin("/scripts/0/fields/Items/0");
+            const auto from = rig.control(0, "move_item").bounds.centre();
+            const math::vec2 to(from.x, rig.control(2, "move_item").bounds.max.y - 1.0f);
+            rig.mouse(from, false);
+            rig.mouse(from, true);
+            rig.mouse(to, true);
+            rig.mouse(to, false);
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].pointer == "/scripts/0/fields/Items");
+            (void) editor.ok("play.stop");
+            CHECK(rig.items() == core::json::array({20, 30, 5}));
+        }
+        SUBCASE("bin before a pin") {
+            pin("/scripts/0/fields/Items/1");
+            activate(editor, rig.panel, rig.scope, rig.control(0, "remove_item").id);
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].pointer == "/scripts/0/fields/Items");
+            (void) editor.ok("play.stop");
+            CHECK(rig.items() == core::json::array({20, 30}));
+        }
+        SUBCASE("Add and a later bin leave the pin narrow") {
+            pin("/scripts/0/fields/Items/0");
+            activate(editor, rig.panel, rig.scope, rig.control(1, "remove_item").id);
+            rig.refresh();
+            rig.add();
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].pointer == "/scripts/0/fields/Items/0");
+            (void) editor.ok("play.stop");
+            CHECK(rig.items() == core::json::array({5, 20, 30}));
+        }
+    }
+
+    TEST_CASE("inspector_panel - the first grip drag commits typed text and moves the updated item") {
+        using kind = scripting::script_field_kind;
+        script_list_rig rig = {};
+        rig.start(declared_class("Game.Squad", {
+          {"Items", kind::LIST, "[1,2,3]", false, kind::FLOAT}, {"Speed", kind::INT32, "1"},
+        }));
+        bool inList = true;
+        SUBCASE("a fractional number in the dragged row") {
+            inList = true;
+        }
+        SUBCASE("a number in another field") {
+            inList = false;
+        }
+        const auto row = inList ? "/scripts/0/fields/Items/2" : "/scripts/0/fields/Speed";
+        ImGui::ActivateItemByID(number_in(SCRIPT_SECTION, row, 0).id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        rig.refresh();
+        rig.refresh();
+        kit_test::type_text(inList ? "3.1" : "12");
+        rig.refresh();
+        REQUIRE(own_fields(rig.editor, rig.guid).root().size() == 0);
+        const auto to = rig.move_last_to_front();
+        const auto typed = own_fields(rig.editor, rig.guid);
+        if (inList) {
+            REQUIRE(typed.root()["Items"][2].as_f32() == 3.1f);
+        } else {
+            REQUIRE(typed.root()["Speed"].as_i64() == 12);
+        }
+        const auto before = rig.editor.context().undo().size();
+        rig.mouse(to, false);
+        const auto moved = rig.items();
+        REQUIRE(moved.root().size() == 3);
+        CHECK(moved.root()[0].as_f32() == (inList ? 3.1f : 3.0f));
+        CHECK(moved.root()[1].as_f32() == 1.0f);
+        CHECK(moved.root()[2].as_f32() == 2.0f);
+        CHECK(rig.editor.context().undo().size() == before + 1);
+        (void) rig.editor.ok("history.undo");
+        CHECK(own_fields(rig.editor, rig.guid) == typed);
+    }
+
+    TEST_CASE("inspector_panel - a running script can change the list without an editor revision during a drag") {
+        script_list_rig rig = {};
+        rig.numbers();
+        auto &editor = rig.editor;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        rig.refresh();
+        rig.refresh();
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto scripts = runtime.scripts_of(editor.scene().find_guid(uuid_of(rig.guid)));
+        REQUIRE(scripts.size() == 1);
+        const auto from = rig.control(2, "move_item").bounds.centre();
+        const math::vec2 to(from.x, rig.control(0, "move_item").bounds.min.y + 1.0f);
+        rig.mouse(from, false);
+        rig.mouse(from, true);
+        auto next = core::json::array({2, 5, 9});
+        SUBCASE("resized between press and snapshot") {
+            next = core::json::array({2, 5, 8, 9});
+        }
+        SUBCASE("same length after the snapshot") {
+            rig.mouse(to, true);
+        }
+        const auto revision = editor.context().revision();
+        CONJURE_REQUIRE_OK(runtime.set_field(scripts[0], scripting::script_name_hash("Items"), next.root()));
+        REQUIRE(editor.context().revision() == revision);
+        REQUIRE(rig.items() == next);
+        rig.mouse(to, true);
+        rig.mouse(to, false);
+        CHECK(rig.items() == next);
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("inspector_panel - moving a script item commits only on release and undoes in one step") {
         script_list_rig rig = {};
         rig.numbers();
@@ -4461,8 +4623,10 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
         SUBCASE("the list changed") {
             (void) rig.editor.ok("component.set", core::json::object({
-              {"entity", rig.guid}, {"path", "script.scripts[0].fields.Items"}, {"value", core::json::array({9})},
+              {"entity", rig.guid}, {"path", "script.scripts[0].fields"},
+              {"value", core::json::object({{"Items", core::json::array({9})}})},
             }));
+            REQUIRE(rig.items() == core::json::array({9}));
         }
         SUBCASE("another owner") {
             const auto other = rig.editor.create_entity("Other");
@@ -4484,17 +4648,26 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
         script_list_rig rig = {};
         rig.start(type);
+        // Start with the first grip near the top. Forty frames scroll about nine rows, which can
+        // otherwise leave the headings above this list still in view.
+        const auto *content = content_window();
+        const auto top = rig.control(0, "move_item").bounds.min.y;
+        ImGui::SetScrollY(const_cast<ImGuiWindow *>(content), top - content->InnerClipRect.Min.y - 2.0f);
+        rig.refresh();
+        rig.refresh();
         const auto visible = script_row_names(SCRIPT_SECTION).size();
         REQUIRE(visible > 2);
         REQUIRE(visible < 400);
         const auto first = rig.control(0, "move_item").bounds.centre();
-        const auto last = rig.control(visible - 1, "move_item").bounds;
+        const auto scroll = content->Scroll.y;
         rig.mouse(first, false);
         rig.mouse(first, true);
-        const math::vec2 edge(first.x, last.min.y);
+        // carry uses a strict inequality. The last row can start exactly one stride from the edge.
+        const math::vec2 edge(first.x, content->InnerClipRect.Max.y - 2.0f);
         for (i32 frame = 0; frame < 40; ++frame) {
             rig.mouse(edge, true);
         }
+        REQUIRE(content->Scroll.y > scroll);
         REQUIRE(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/0") == nullptr);
         CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
         rig.mouse(edge, false);

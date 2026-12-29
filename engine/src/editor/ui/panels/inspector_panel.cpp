@@ -57,6 +57,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -2671,6 +2672,7 @@ namespace conjure::editor::ui {
 
         bool changed = false;
         bool discrete = false;
+        std::string listToPin = {};
         std::optional<usize> toggle = std::nullopt;
         const usize count = live.root()["scripts"].size();
         for (usize index = 0; index < count; ++index) {
@@ -2842,6 +2844,23 @@ namespace conjure::editor::ui {
                 marks.pinPressed = [&](const property_field &field) {
                     toggle_field_pin(context, guid, componentState, typeName, field);
                 };
+                // A pin follows a path. If that path will no longer name the same item, keep the new
+                // order and its values together. A vector component pin also lies below the item.
+                marks.itemsShifted = [&](const property_field &field, usize first, usize end) {
+                    for (const auto &pin : context.play().persisted().entries()) {
+                        if (pin.entity != guid || pin.component != typeName || pin.scope != persist_scope::FIELD ||
+                          !pointer_within(pin.pointer, field.pointer) || pin.pointer.size() == field.pointer.size()) {
+                            continue;
+                        }
+                        const auto rest = std::string_view(pin.pointer).substr(field.pointer.size() + 1);
+                        usize item = 0;
+                        const auto parsed = std::from_chars(rest.data(), rest.data() + rest.size(), item);
+                        if (parsed.ec == std::errc() && item >= first && item < end) {
+                            listToPin = field.path;
+                            break;
+                        }
+                    }
+                };
             }
             property_walk walk = {};
             const std::string listScope =
@@ -2938,12 +2957,18 @@ namespace conjure::editor::ui {
             }
         }
         if (changed) {
-            (void) support::run_command(
+            const auto written = support::run_command(
               context,
               "component.set",
               core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", value}}),
               discrete ? 0 : support::coalesce_key(guid.to_string(), typeName)
             );
+            if (written.has_value() && !listToPin.empty()) {
+                persist_request request = {};
+                request.entity = entity;
+                request.path = std::move(listToPin);
+                pin_or_warn(context, std::move(request));
+            }
         }
         // A field losing focus may also have committed its whole set this frame. Switch after that write.
         if (toggle) {

@@ -912,6 +912,65 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(record(frame).text_of(*field()).find("None") != std::string_view::npos);
     }
 
+    TEST_CASE("property_drawer_registry - a held grip names the object or enum in the script list") {
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        property_list_edit edit = {};
+        object_source objects = {};
+        objects.resolve = [](u64 handle, std::string_view) -> std::optional<object_choice> {
+            if (handle == 42) {
+                return object_choice{.handle = handle, .name = "Beacon", .icon = "component.light"};
+            }
+            return std::nullopt;
+        };
+        json_member_info list = {};
+        list.kind = field_kind::ENTITY;
+        list.list = true;
+        list.newItem = core::json::document::parse("0").value();
+        i32 item = 42;
+        std::string_view title = "Beacon";
+        std::string_view icon = "component.light";
+        SUBCASE("a named object with its icon") {
+            item = 42;
+        }
+        SUBCASE("unassigned") {
+            item = 0;
+            title = "None";
+            icon = {};
+        }
+        SUBCASE("the target disappeared") {
+            item = 7;
+            title = "Missing Object";
+            icon = {};
+        }
+        SUBCASE("a declared enum value") {
+            list.kind = field_kind::ENUM;
+            list.choices.emplace().values = {{"Go", 42}, {"Wait", 71}};
+            title = "Go";
+            icon = {};
+        }
+        const json_member_fn member = [&](std::string_view) { return list; };
+        const property_walk walk = {.objects = &objects, .listEdit = &edit, .member = &member};
+        auto fields = core::json::object({{"Items", core::json::array({item})}});
+        const section_body body = [&](kit::property_section &section) {
+            CHECK_FALSE(registry.draw_json("Script", fields, false, section, walk));
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const auto from = CONJURE_REQUIRE_NOT_NULL(record(frame).find("move_item")).bounds.centre();
+        frame.set_mouse(from, false);
+        (void) frame_of(frame, body);
+        frame.set_mouse(from, true);
+        (void) frame_of(frame, body);
+        frame.set_mouse(from + math::vec2(10.0f, 0.0f), true);
+        (void) frame_of(frame, body);
+        REQUIRE(edit.grip != 0);
+        CHECK(edit.title == title);
+        CHECK(edit.icon == icon);
+        frame.set_mouse(from, false);
+        (void) frame_of(frame, body);
+    }
+
     TEST_CASE("property_drawer_registry - an open object field reuses the rows built on its first frame") {
         property_drawer_registry registry = {};
         kit_test::kit_test_frame frame;
