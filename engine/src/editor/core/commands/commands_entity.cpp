@@ -1,6 +1,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
+#include "editor/core/scene_view_items.h"
 
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/entity_ref.h"
@@ -1105,16 +1106,16 @@ namespace conjure::editor::support {
                     );
                 }
                 const auto *mesh = found == holds.end() ? nullptr : found->second.get<renderer::mesh_asset>();
-                const auto transform = scene.world_transform_of(entity);
+                const auto transform = picture_matrix(scene, entity);
                 if (mesh == nullptr || !mesh->bounds().is_valid() || !transform.has_value()) {
                     return not_available(std::format("entity.bounds: mesh {} has no usable bounds", id.to_string()));
                 }
-                total.expand(mesh->bounds().transformed(transform->to_matrix()));
+                total.expand(mesh->bounds().transformed(*transform));
             }
             const auto meshType = scene.world().registry().find(BOUNDS_MESH_TYPE);
             scene.tree().for_each_in_subtree(root, [&](ecs::entity entity) {
                 if (!scene.world().has_raw(entity, meshType)) {
-                    if (const auto bounds = scene.world_bounds(entity); bounds.has_value()) {
+                    if (const auto bounds = picture_bounds(scene, entity); bounds.has_value()) {
                         total.expand(*bounds);
                     }
                 }

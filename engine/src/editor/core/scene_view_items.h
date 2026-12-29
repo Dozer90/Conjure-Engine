@@ -27,6 +27,13 @@ namespace conjure::editor {
 
     class editor_context;
 
+    // Compose from the same axes as scene propagation, including local edits since the last sync.
+    // Missing on an object without a local transform. A transformless ancestor contributes identity.
+    [[nodiscard]] std::optional<math::mat4> picture_matrix(const scene::scene &scene, ecs::entity entity);
+
+    // The object's local_bounds placed by picture_matrix, if both exist.
+    [[nodiscard]] std::optional<math::aabb> picture_bounds(const scene::scene &scene, ecs::entity entity);
+
     // A screen picture has no surface in world space. Other components keep their own framing.
     [[nodiscard]] bool screen_sprite(const ecs::world &world, const pick_components &ids, ecs::entity entity);
 

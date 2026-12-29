@@ -110,11 +110,11 @@ namespace conjure::editor {
             const scene::scene &scene = *context.scene;
             const ecs::world &world = scene.world();
             const ecs::component_registry &registry = world.registry();
-            const std::optional<math::transform> worldTransform = scene.world_transform_of(candidate.entity);
-            if (!worldTransform.has_value()) {
+            const auto pose = picture_matrix(scene, candidate.entity);
+            if (!pose.has_value()) {
                 return narrow_result::NO_GEOMETRY;
             }
-            const math::mat4 worldMatrix = worldTransform->to_matrix();
+            const math::mat4 &worldMatrix = *pose;
 
             const ecs::component_id meshId = registry.find(core::string_id(MESH_RENDERER_NAME));
             if (meshId.is_valid() && world.is_component_enabled(candidate.entity, meshId)) {
@@ -201,7 +201,7 @@ namespace conjure::editor {
             if (prepared == nullptr && !scene.is_active(entity)) {
                 return std::nullopt;
             }
-            const auto computed = prepared == nullptr ? scene.world_transform_of(entity) : std::nullopt;
+            const auto computed = prepared == nullptr ? picture_matrix(scene, entity) : std::nullopt;
             if (prepared == nullptr && !computed) {
                 return std::nullopt;
             }
@@ -218,11 +218,11 @@ namespace conjure::editor {
                 return std::nullopt;
             }
             const math::aabb local = renderable ? drawn_box(world, ids, mask, entity) : math::aabb{};
-            const auto origin = prepared != nullptr ? math::vec3((*prepared)[3]) : computed->position;
+            const auto &matrix = prepared != nullptr ? *prepared : *computed;
+            const auto origin = math::vec3(matrix[3]);
             if (!local.is_valid()) {
                 return pick_box{.local = fixed_box(origin), .origin = origin, .drawn = renderable};
             }
-            const auto matrix = prepared != nullptr ? *prepared : computed->to_matrix();
             return pick_box{
               .local = local,
               .worldFromLocal = matrix,

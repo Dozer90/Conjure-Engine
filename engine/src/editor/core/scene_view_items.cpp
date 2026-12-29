@@ -32,6 +32,20 @@ namespace conjure::editor {
             std::span<const ecs::entity> remaining = {};
         };
 
+        // An interpolated body publishes an absolute render pose. Its component can remain attached
+        // while interpolation is disabled, when the editor must use the current local transform again.
+        [[nodiscard]] const scene::render_world_transform *published_pose(
+          const scene::scene &scene, ecs::entity entity
+        ) {
+            const auto &world = scene.world();
+            const auto &ids = scene.ids();
+            const auto *state = static_cast<const scene::transform_state *>(world.get_raw(entity, ids.transformState));
+            if (state == nullptr || !has_flag(state->flags, scene::transform_state_flags::INTERPOLATED_SUBTREE)) {
+                return nullptr;
+            }
+            return static_cast<const scene::render_world_transform *>(world.get_raw(entity, ids.renderWorldTransform));
+        }
+
         /// <summary>
         /// The Far the camera needs to show 'point', at most 0 for a point behind it. The far limit of a perspective
         /// view is a distance, so a point off to the side needs more than its depth (02_renderer.md R22).
@@ -115,6 +129,58 @@ namespace conjure::editor {
         }
     }
 
+    std::optional<math::mat4> picture_matrix(const scene::scene &scene, ecs::entity entity) {
+        const auto &world = scene.world();
+        const auto &ids = scene.ids();
+        // Only a single branch, even during a drag. Keep the multiplication order of the full
+        // placement walk below, including the rounding of translations at large coordinates.
+        std::array<const scene::local_transform *, scene::MAX_HIERARCHY_DEPTH> path = {};
+        usize count = 0;
+        math::mat4 result(1.0f);
+        for (u32 level = 0; ; ++level) {
+            if (level == scene::MAX_HIERARCHY_DEPTH || entity.is_null()) {
+                return std::nullopt;
+            }
+            const auto *local = static_cast<const scene::local_transform *>(world.get_raw(entity, ids.localTransform));
+            if (level == 0 && local == nullptr) {
+                return std::nullopt;
+            }
+            if (world.has_raw(entity, ids.interpolatedTransform)) {
+                if (const auto *drawn = published_pose(scene, entity)) {
+                    result = drawn->matrix;
+                    break;
+                }
+            }
+            const auto parent = scene.tree().parent_of(entity);
+            if (parent.is_null()) {
+                if (local != nullptr) {
+                    result = local->to_transform().to_matrix();
+                }
+                break;
+            }
+            if (local != nullptr) {
+                path[count++] = local;
+            }
+            entity = parent;
+        }
+        while (count != 0) {
+            result = result * path[--count]->to_transform().to_matrix();
+        }
+        return result;
+    }
+
+    std::optional<math::aabb> picture_bounds(const scene::scene &scene, ecs::entity entity) {
+        const auto *local = static_cast<const scene::local_bounds *>(
+          scene.world().get_raw(entity, scene.ids().localBounds)
+        );
+        if (local != nullptr && local->box.is_valid()) {
+            if (const auto matrix = picture_matrix(scene, entity)) {
+                return local->box.transformed(*matrix);
+            }
+        }
+        return std::nullopt;
+    }
+
     bool scene_view_items::current(const scene::scene &scene) const {
         const auto &world = scene.world();
         // A removal can empty the last chunk, leaving no newer stamp to see. Population and
@@ -123,6 +189,15 @@ namespace conjure::editor {
             return false;
         }
         for (const auto *group : world.archetypes()) {
+            // The picture can change between fixed steps without any local transform being written.
+            const auto &ids = scene.ids();
+            if (group->has(ids.interpolatedTransform) && group->has(ids.renderWorldTransform)) {
+                for (u32 chunk = 0; chunk < group->chunk_count(); ++chunk) {
+                    if (group->chunk_column_version(chunk, ids.renderWorldTransform) >= mSince) {
+                        return false;
+                    }
+                }
+            }
             for (const auto id : mColumns) {
                 if (!id.is_valid() || !group->has(id)) {
                     continue;
@@ -299,9 +374,15 @@ namespace conjure::editor {
                   static_cast<const scene::local_transform *>(world.get_raw(entity, scene.ids().localTransform));
                 auto &node = path[level];
                 // Multiplying TRS components would lose the scaled axes of a rotated child.
-                node.pose = local == nullptr ? math::mat4(1.0f) : local->to_transform().to_matrix();
-                if (level != 0) {
-                    node.pose = path[level - 1].pose * node.pose;
+                const auto *drawnPose = mask.test(scene.ids().interpolatedTransform) ?
+                  published_pose(scene, entity) : nullptr;
+                if (drawnPose != nullptr) {
+                    node.pose = drawnPose->matrix;
+                } else {
+                    node.pose = local == nullptr ? math::mat4(1.0f) : local->to_transform().to_matrix();
+                    if (level != 0) {
+                        node.pose = path[level - 1].pose * node.pose;
+                    }
                 }
                 ++visited;
                 if (local != nullptr) {

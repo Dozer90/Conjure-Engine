@@ -20,6 +20,25 @@
 
 namespace conjure::testing {
 
+    // The strip runs from lower right to upper left through (-0.5, 1.5). Combining scales and rotations
+    // separately turns it the other way and leaves even the top of its world box below y = 1.
+    [[nodiscard]] inline std::string mirrored_strip(editor_test::headless_editor &editor, f32 depth = 0.0f) {
+        const auto parent = editor.create_entity("Mirror");
+        const auto strip = editor.create_entity("Strip", parent);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", parent}, {"scale", core::json::array({-1, 3, 1})},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", strip}, {"rotation", core::json::array({0, 0, 45})},
+          {"position", core::json::array({0.0f, 0.0f, depth})},
+        }));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", strip}, {"type", "sprite"},
+          {"value", core::json::object({{"size", core::json::array({2.0f, 0.2f})}})},
+        }));
+        return strip;
+    }
+
     // Keep the publications alive for both the command and the panel paths.
     struct box_card {
         std::string guid = {};

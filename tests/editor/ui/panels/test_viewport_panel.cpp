@@ -1641,6 +1641,28 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(panel.pick_count() == 4);
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - dropping on the reflected end places the prefab on that surface") {
+        editor_test::headless_editor editor = {};
+        const auto prefab = placement_prefab(editor);
+        (void) testing::mirrored_strip(editor, 3.25f);
+        editor.pump(2);
+        place_level_camera(editor);
+        auto &camera = editor.context().camera();
+        const math::vec3 eye(-0.5f, 1.5f, 10.0f);
+        camera.set_look_at(eye, math::vec3(-0.5f, 1.5f, 0.0f));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const auto centre = picture_of(panel).centre();
+        const auto point = glm::floor(centre);
+        const math::vec2 offset = (point - centre) * camera.world_units_per_pixel(panel.rect_size().y);
+        const auto surface = eye + math::vec3(offset.x, -offset.y, -10.0f) * (6.75f / 10.0f);
+        check_scene_drop(editor, panel, scope, prefab, point, surface);
+    }
+#endif
+
     TEST_CASE("viewport_panel - asset placement in 3D picks a surface, the ground or the orbit plane") {
         editor_test::headless_editor editor = {};
         const std::string prefab = placement_prefab(editor);

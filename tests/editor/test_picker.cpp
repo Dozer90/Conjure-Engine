@@ -4,6 +4,12 @@
 
 #include "editor_test_support.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "box_test_support.h"
+    #include "editor/core/scene_view_items.h"
+    #include "conjure/scene/components.h"
+#endif
+
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/core/math/ray.h"
@@ -13,6 +19,7 @@
     #include "conjure/physics/physics_world.h"
 #endif
 
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -100,6 +107,104 @@ TEST_SUITE("editor/picker") {
         context.maxDistance = 100.0f;
         CHECK(pick(forward_ray(), candidates, pick_mode::BOUNDS, context).hit);
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("pick - the reflected strip hits only on the drawn diagonal") {
+        editor_test::headless_editor editor = {};
+        const auto strip = testing::mirrored_strip(editor);
+        const auto &scene = editor.scene();
+        const auto candidates = gather_pick_candidates(scene);
+        pick_context context = {};
+        context.scene = &scene;
+        const auto ray = forward_ray(math::vec3(-0.5f, 1.5f, 10.0f));
+        const auto hit = pick(ray, candidates, pick_mode::MESH, context);
+        REQUIRE(hit.hit);
+        CHECK(hit.guid.to_string() == strip);
+        CONJURE_CHECK_APPROX(hit.distance, 10.0f);
+        const auto beside = forward_ray(math::vec3(0.5f, 0.5f, 10.0f));
+        CHECK(pick(beside, candidates, pick_mode::BOUNDS, context).hit);
+        CHECK_FALSE(pick(beside, candidates, pick_mode::MESH, context).hit);
+    }
+
+    TEST_CASE("pick - a tilted reflected mesh gives the drawn depth and inverse transpose normal") {
+        editor_test::headless_editor editor = {};
+        const auto card = testing::import_box_card(editor);
+        const auto parent = editor.create_entity("Mirror");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", parent}, {"scale", core::json::array({-1, 1, 3})},
+        }));
+        (void) editor.ok("entity.set_parent", core::json::object({
+          {"entity", card.guid}, {"parent", parent}, {"keepWorld", false},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", card.guid}, {"rotation", core::json::array({0, 45, 0})},
+        }));
+        editor.pump(2);
+        pick_context context = {};
+        context.scene = &editor.scene();
+        const auto candidates = gather_pick_candidates(editor.scene());
+        const auto ray = forward_ray(math::vec3(-0.5f, 0.0f, 10.0f));
+        const auto hit = pick(ray, candidates, pick_mode::MESH, context);
+        REQUIRE(hit.hit);
+        CHECK(hit.guid.to_string() == card.guid);
+        // Local +Z faces the eye and the drawn surface is z = 3x.
+        CONJURE_CHECK_APPROX(hit.point, math::vec3(-0.5f, 0.0f, -1.5f));
+        CONJURE_CHECK_APPROX(hit.normal, glm::normalize(math::vec3(-3.0f, 0.0f, 1.0f)));
+    }
+
+    TEST_CASE("pick - a published interpolated parent moves both the ray target and the precise drag") {
+        editor_test::headless_editor editor = {};
+        const auto strip = testing::mirrored_strip(editor);
+        editor.pump(2);
+        auto &scene = editor.scene();
+        auto &world = scene.world();
+        const auto entity = scene.find_guid(*core::uuid::parse(strip));
+        const auto parent = scene.tree().parent_of(entity);
+        CONJURE_REQUIRE_OK(world.add<scene::interpolated_transform>(parent, scene::interpolated_transform{}));
+        auto &state = CONJURE_REQUIRE_NOT_NULL(world.get<scene::transform_state>(parent));
+        state.flags = scene::transform_state_flags::INTERPOLATED_SUBTREE;
+        scene_view_items items = {};
+        pick_context context = {};
+        context.scene = &scene;
+        // Two publications with unchanged locals, then the first pose after interpolation stops.
+        const auto check = [&](f32 x) {
+            items.collect(editor.context(), false, true);
+            REQUIRE(items.targets().size() == 1);
+            CONJURE_CHECK_APPROX(items.targets().front().pose[3].x, x);
+            const auto ray = forward_ray(math::vec3(x - 0.5f, 1.5f, 10.0f));
+            CHECK(pick(ray, gather_pick_candidates(scene), pick_mode::MESH, context).hit);
+        };
+        for (const auto x : {4.0f, 8.0f}) {
+            auto &pose = CONJURE_REQUIRE_NOT_NULL(world.get<scene::render_world_transform>(parent));
+            pose.matrix = scene.local_transform_of(parent)->to_matrix();
+            pose.matrix[3].x = x;
+            check(x);
+        }
+        state.flags = scene::transform_state_flags::NONE;
+        // Like propagation on leaving the interpolated subtree, publish the final world matrix.
+        CONJURE_REQUIRE_NOT_NULL(world.get<scene::render_world_transform>(parent)).matrix =
+          scene.local_transform_of(parent)->to_matrix();
+        auto edited = scene.local_transform_of(parent).value();
+        edited.position.x = 12.0f;
+        CONJURE_REQUIRE_OK(scene.set_local_transform(parent, edited));
+        check(12.0f);
+    }
+
+    TEST_CASE("find_pick_box - the selection outline encloses the reflected strip before the next sync") {
+        editor_test::headless_editor editor = {};
+        const auto strip = testing::mirrored_strip(editor);
+        const auto &scene = editor.scene();
+        const auto entity = scene.find_guid(*core::uuid::parse(strip));
+        const auto box = find_pick_box(scene, pick_component_ids(scene), entity);
+        REQUIRE(box.has_value());
+        REQUIRE(box->drawn);
+        const auto bounds = world_box(*box);
+        CHECK(bounds.min.x < -0.5f);
+        CHECK(bounds.max.y > 1.5f);
+        CONJURE_CHECK_APPROX(bounds.max.y, 3.3f / std::sqrt(2.0f));
+        CONJURE_CHECK_APPROX(bounds.min.x, -1.1f / std::sqrt(2.0f));
+    }
+#endif
 
     TEST_CASE("pick - the narrow phase lets a ray pass through a sprite's empty bounds corner") {
         editor_test::headless_editor editor = {};

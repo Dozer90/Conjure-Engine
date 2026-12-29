@@ -1,6 +1,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/path_text.h"
 #include "editor/core/component_access.h"
+#include "editor/core/scene_view_items.h"
 
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/entity_ref.h"
@@ -490,14 +491,18 @@ namespace conjure::editor::support {
 
     subtree_box subtree_bounds_or_boxes(const scene::scene &scene, ecs::entity root) {
         subtree_box result = {};
-        const std::optional<math::aabb> rendered = scene.subtree_bounds(root);
-        if (rendered.has_value() && rendered->is_valid()) {
-            result.bounds = *rendered;
+        scene.tree().for_each_in_subtree(root, [&scene, &result](ecs::entity member) {
+            if (const auto bounds = picture_bounds(scene, member)) {
+                result.bounds.expand(*bounds);
+            }
+        });
+        if (result.bounds.is_valid()) {
             result.fromRenderBounds = true;
             return result;
         }
         scene.tree().for_each_in_subtree(root, [&scene, &result](ecs::entity member) {
-            const math::vec3 position = scene.world_transform_of(member).value_or(math::transform()).position;
+            const auto pose = picture_matrix(scene, member);
+            const auto position = pose ? math::vec3((*pose)[3]) : math::vec3(0.0f);
             result.bounds.expand(math::aabb::from_center_extents(position, math::vec3(0.5f)));
         });
         return result;

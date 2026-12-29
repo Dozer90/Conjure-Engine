@@ -1127,7 +1127,10 @@ The shell after editor UX round 2 (2026-12-09):
   Ordinary boxes use the same pixel projection as Precise Intersect. An object with a mesh can also
   be selected by the mesh. Explicit world rays, physics queries and drops ignore the screen picture.
   Handles still use the world transform. The silhouette follows the rendered pixels and the fallback
-  wire box uses the object's world bounds.
+  wire box uses the object's world bounds. Clicks, both box modes, surface drops, selection bounds and
+  F compose matrices from the root down. This keeps reflected axes and the shear of a rotated child
+  under uneven scale. During Play an interpolated body supplies its drawn pose to its children.
+  The triangle test inverts the matrix once for the ray and transposes that inverse for the surface normal.
   Dragging keeps look or 2D pan, even on returning to
   the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.
 - Hierarchy Add selects the child it creates under the live primary selection, or a new root if there is

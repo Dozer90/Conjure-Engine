@@ -4,17 +4,23 @@
 
 #include "editor_test_support.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "box_test_support.h"
+#endif
+
 #include "editor/core/commands/command_support.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
+#include "conjure/editor/editor_camera.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <system_error>
 #include <optional>
@@ -1022,6 +1028,65 @@ TEST_SUITE("editor/commands_entity") {
             CHECK(bounds.root()["max"][axis].as_f32() == doctest::Approx(expectedMax[axis]));
         }
     }
+
+    TEST_CASE("view.focus - F frames the drawn tip of the selected mirrored subtree") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Mirror");
+        const auto turn = editor.create_entity("Turn", root);
+        const auto tip = editor.create_entity("Tip", turn);
+        (void) editor.ok("entity.set_transform", core::json::object({{"entity", root}, {"scale", vec3(-1, 3, 1)}}));
+        (void) editor.ok("entity.set_transform", core::json::object({{"entity", turn}, {"rotation", vec3(0, 0, 45)}}));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({root})}}));
+        // The local point on +X lands at (-0.5, 1.5), well outside the old frame.
+        const f32 offset = std::sqrt(0.5f);
+        SUBCASE("a local box off the origin") {
+            const auto entity = editor.scene().find_guid(*core::uuid::parse(tip));
+            scene::local_bounds local = {};
+            local.box = math::aabb::from_center_extents(math::vec3(offset, 0, 0), math::vec3(0.1f));
+            CONJURE_REQUIRE_OK(editor.scene().world().add<scene::local_bounds>(entity, local));
+            const auto focus = editor.ok("view.focus");
+            CONJURE_CHECK_APPROX(editor.context().camera().target(), math::vec3(-0.5f, 1.5f, 0));
+            CHECK(focus.root()["bounds"]["min"][1].as_f32() > 1.0f);
+            const auto bounds = editor.ok("entity.bounds", core::json::object({{"entity", root}}));
+            CHECK(bounds.root()["fromRenderBounds"].as_bool());
+            CHECK(bounds.root()["max"][1].as_f32() == doctest::Approx(1.5f + 0.6f * offset));
+        }
+        SUBCASE("a bare tip gets a metre around its actual position") {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", tip}, {"position", vec3(offset, 0, 0)},
+            }));
+            const auto focus = editor.ok("view.focus");
+            CHECK(focus.root()["bounds"]["max"][1].as_f32() == doctest::Approx(2.0f));
+            CONJURE_CHECK_APPROX(editor.context().camera().target(), math::vec3(-0.25f, 0.75f, 0));
+        }
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("entity.bounds - waiting for a mesh places both it and a sibling in the mirrored frame") {
+        editor_test::headless_editor editor = {};
+        const auto card = testing::import_box_card(editor);
+        const auto root = editor.create_entity("Mirror");
+        const auto other = editor.create_entity("Other", root);
+        (void) editor.ok("entity.set_transform", core::json::object({{"entity", root}, {"scale", vec3(-1, 3, 1)}}));
+        (void) editor.ok("entity.set_parent", core::json::object({
+          {"entity", card.guid}, {"parent", root}, {"keepWorld", false},
+        }));
+        for (const auto &guid : {card.guid, other}) {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"rotation", vec3(0, 0, 45)},
+            }));
+        }
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(other));
+        scene::local_bounds local = {};
+        local.box = math::aabb::from_center_extents(math::vec3(-6, 0, 0), math::vec3(0.5f));
+        CONJURE_REQUIRE_OK(editor.scene().world().add<scene::local_bounds>(entity, local));
+        const auto answer = editor.ok("entity.bounds", core::json::object({{"entity", root}, {"waitForMesh", true}}));
+        CHECK(answer.root()["fromRenderBounds"].as_bool());
+        // The quad reaches (2, 2) in its own space. The other box reaches (-6.5, -0.5).
+        CHECK(answer.root()["max"][1].as_f32() == doctest::Approx(12.0f / std::sqrt(2.0f)));
+        CHECK(answer.root()["min"][1].as_f32() == doctest::Approx(-21.0f / std::sqrt(2.0f)));
+    }
+#endif
 
     TEST_CASE("view.focus - an entity without render bounds frames its whole subtree") {
         editor_test::headless_editor editor = {};

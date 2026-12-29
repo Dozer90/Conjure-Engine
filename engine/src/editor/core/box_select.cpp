@@ -251,29 +251,13 @@ namespace conjure::editor {
             return animation.authored_uv(picture);
         }
 
-        // Match the parent-first matrix walk in scene_view_items. A world TRS would lose a
-        // rotated child's shear below an uneven scale. Only pixel pictures need this extra walk.
         [[nodiscard]] std::optional<screen_picture> screen_pose(
           const scene::scene &scene, ecs::entity entity, const renderer::sprite_component &sprite
         ) {
-            std::array<ecs::entity, scene::MAX_HIERARCHY_DEPTH> path = {};
-            usize depth = 0;
-            while (!entity.is_null()) {
-                if (depth == path.size()) {
-                    return std::nullopt;
-                }
-                path[depth++] = entity;
-                entity = scene.tree().parent_of(entity);
+            if (const auto pose = picture_matrix(scene, entity)) {
+                return screen_picture{.pose = *pose, .size = sprite.size};
             }
-            screen_picture result = {.size = sprite.size};
-            while (depth != 0) {
-                const auto local = scene.local_transform_of(path[--depth]);
-                if (!local) {
-                    return std::nullopt;
-                }
-                result.pose = result.pose * local->to_matrix();
-            }
-            return result;
+            return std::nullopt;
         }
 
         [[nodiscard]] box_relation screen_relation(const screen_picture &picture, const box_precision &query) {

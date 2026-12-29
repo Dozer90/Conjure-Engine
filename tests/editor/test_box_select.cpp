@@ -494,6 +494,30 @@ TEST_SUITE("editor/box_select") {
         CHECK(picked(editor.ok("selection.box", args)) == sorted({id}));
     }
 
+    TEST_CASE("selection.box - the reflected strip crosses the high left edge in both modes") {
+        editor_test::headless_editor editor = {};
+        const auto strip = testing::mirrored_strip(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(2);
+        // In a ten metre square view the first box crosses (-0.5, 1.5), the second crosses only the
+        // diagonal that multiplying the rotation and scale separately would have produced.
+        for (bool precise : {false, true}) {
+            CAPTURE(precise);
+            auto area = corners(0.43f, 0.33f, 0.47f, 0.37f);
+            area.set("aspect", 1.0f);
+            area.set("style", "intersect");
+            area.set("precise", precise);
+            const auto answer = editor.ok("selection.box", area);
+            CHECK(answer.root()["precise"].as_bool(!precise) == precise);
+            CHECK(picked(answer) == sorted({strip}));
+            auto beside = corners(0.53f, 0.43f, 0.57f, 0.47f);
+            beside.set("aspect", 1.0f);
+            beside.set("style", "intersect");
+            beside.set("precise", precise);
+            CHECK(picked(editor.ok("selection.box", beside)).empty());
+        }
+    }
+
     TEST_CASE("selection.box - a mixed child uses its own sprite under rotated nonuniform ancestry") {
         editor_test::headless_editor editor = {};
         const auto root = editor.create_entity("Wide");
