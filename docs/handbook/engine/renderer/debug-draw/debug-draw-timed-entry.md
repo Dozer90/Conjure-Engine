@@ -31,7 +31,7 @@ struct timed_entry
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">remaining<wbr>Seconds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">remaining<wbr>Seconds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">shape</code></td><td><code class="signature"><a href="debug-draw-buffer.html">debug_draw_buffer</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>

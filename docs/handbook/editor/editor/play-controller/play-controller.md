@@ -270,6 +270,13 @@ class CONJURE_API play_controller
 
 <p>Like <code><a href="#function-start-1">start</a>()</code>, with a final read-only check after refreshing the script assembly. An error refuses Play before the snapshot or any game callback. The check runs inline and must not change the session.</p>
 
+#### `start_from_here` {#function-start-from-here}
+
+<div class="function-declaration" id="function-start-from-here-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/core/json/document/json-document.html">core::json::document</a>&gt; start_from_here(
+    <span class="k">const</span> std::function&lt;<a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;()&gt; &amp;check);</code></pre></div>
+
+<p>Like <code><a href="#function-start-checked-1">start_checked</a>()</code>, placing a character or the game camera once, between the scene snapshot and the first script callback. Returns the object&#x27;s guid, name and kind. No automatic persist pin.</p>
+
 #### `state` {#function-state}
 
 <div class="function-declaration" id="function-state-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../play-controller.html#symbol-play-state">play_state</a> state() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -370,6 +377,12 @@ class CONJURE_API play_controller
 
 <div class="function-declaration" id="function-set-script-mode-1"><pre><code><span class="k">void</span> set_script_mode(
     <span class="k">bool</span> playing);</code></pre></div>
+
+#### `start_session` {#function-start-session}
+
+<div class="function-declaration" id="function-start-session-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; start_session(
+    <span class="k">const</span> std::function&lt;<a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;()&gt; &amp;check,
+    <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> *placed);</code></pre></div>
 
 #### `update_audio_starts` {#function-update-audio-starts}
 

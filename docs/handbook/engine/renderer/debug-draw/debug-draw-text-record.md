@@ -36,7 +36,7 @@ struct text_record
 <tr><td>public</td><td><code class="signature">depth</code></td><td><code class="signature"><a href="../debug-draw.html#symbol-debug-depth">debug_depth</a></code></td><td><code class="signature">debug_<wbr>depth::<wbr>OVERLAY</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">length</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">offset</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">remaining<wbr>Seconds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">remaining<wbr>Seconds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 </tbody>
 </table>
 

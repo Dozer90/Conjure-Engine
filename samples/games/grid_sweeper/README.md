@@ -14,6 +14,7 @@ above the board. The line below it explains the current reading or why a move is
 | Adjust volume in Settings | Left or Right in steps of 5%, or drag |
 
 **Settings** starts at 60%. Your choice applies to the five sound effects for this session.
+The sounds load in the background. If you make a move before its sound is ready, that move stays silent.
 **Back** returns to the title or to the paused flight. From **Paused**, choose **Resume** to keep
 flying, **Restart** for a fresh battery and board, or **Title** to abandon the flight.
 After docking, **Next Flight** takes you to the next board. **Retry** flies the same board again.
@@ -82,7 +83,7 @@ The checks work on temporary copies.
 
 After a change to component registration, review the recorded hash. Set `CONJURE_RECORD_HASHES=1`
 for just `samples.games.grid_sweeper`. Two runs with inline jobs and a third with two workers must
-agree before the check writes the active registration's hash to `tests/recorded_hashes.json`.
+agree before the check writes one world hash to `tests/recorded_hashes.json`.
 That run fails deliberately. Inspect the change, unset the variable, and repeat the check.
 
 ## Art and sound

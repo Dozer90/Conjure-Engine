@@ -84,6 +84,12 @@ nav:
       - api/triggers.md
       - api/post-processing.md
       - api/sprite-sheets.md
+      - Grid Sweeper:
+          - api/grid-sweeper-first-flight-project.md
+          - api/grid-sweeper-one-tile-many-positions.md
+          - api/grid-sweeper-read-the-relay.md
+          - api/grid-sweeper-give-the-flight-a-voice.md
+          - api/grid-sweeper-prove-the-game-travels.md
       - api/make-it-yours.md
       - api/particle-emitter.md
       - Game UI:

@@ -27,7 +27,7 @@ internal sealed class FlightSounds
         {
             if (clip.IsValid)
             {
-                clip.LoadBlocking();
+                clip.Load();
             }
             else
             {

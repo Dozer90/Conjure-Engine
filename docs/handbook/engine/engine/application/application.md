@@ -59,9 +59,12 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">mFrameLoop</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">frame_<wbr>loop</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Aspect<wbr>Ratio</code></td><td><code class="signature"><a href="../aspect-ratio/aspect-ratio.html">aspect_ratio</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Disabled<wbr>Cursor</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGameInput</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../platform/event.html#symbol-input-event">platform::<wbr>input_<wbr>event</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Input<wbr>Generation</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGamePicture</code></td><td><code class="signature"><a href="../game-screen/game-picture.html">game_picture</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Ui<wbr>Surface</code></td><td><code class="signature"><a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFrame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>In<wbr>Ui<wbr>Callback</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayers</code></td><td><code class="signature"><a href="../layer-stack/layer-stack.html">layer_stack</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Main<wbr>Thread<wbr>Queue</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">main_<wbr>thread_<wbr>queue</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOwnedClock</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../core/clock/clock.html">core::<wbr>clock</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -72,6 +75,8 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">m<wbr>Refused<wbr>Subsystems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="application-refused-subsystem.html">refused_<wbr>subsystem</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Released<wbr>Cursor</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../platform/window.html#symbol-cursor-mode">platform::<wbr>cursor_<wbr>mode</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Runtime<wbr>Components</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../core/runtime-loading.html#symbol-runtime-component">core::<wbr>runtime_<wbr>component</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Sent<wbr>Input<wbr>Active</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSentPointer</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServices</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">engine_<wbr>services</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Simulation<wbr>Mode</code></td><td><code class="signature"><a href="../application.html#symbol-simulation-mode">simulation_mode</a></code></td><td><code class="signature">simulation_<wbr>mode::<wbr>RUNNING</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Started<wbr>Subsystem<wbr>Count</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -86,6 +91,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Subsystem<wbr>Begin</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Subsystem<wbr>Count</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Subsystems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../engine-subsystem/engine-subsystem.html">engine_<wbr>subsystem</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Using<wbr>Sent<wbr>Pointer</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -105,6 +111,12 @@ class CONJURE_API application
 <div class="function-declaration" id="function-cancel-fixed-steps-1"><pre><code><span class="k">void</span> cancel_fixed_steps() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Drops a <code>step_fixed</code> request the next frame has not consumed yet, so that frame runs as the simulation mode says, and the fraction of a step scaled forced steps carried. Editor <code>play.stop</code> calls it: a forced step overrides <code>PAUSED</code>, and a step left behind would run the simulation over the restored editing scene. Without a request it only drops the carried fraction.</p>
+
+#### `clear_game_input` {#function-clear-game-input}
+
+<div class="function-declaration" id="function-clear-game-input-1"><pre><code><span class="k">void</span> clear_game_input() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Drops waiting events and releases controls in both the game UI and gameplay. Main thread only.</p>
 
 #### `clock` {#function-clock}
 
@@ -191,6 +203,12 @@ class CONJURE_API application
 
 <p>True from <code><a href="#function-release-game-cursor-1">release_game_cursor</a>()</code> to <code><a href="#function-return-game-cursor-1">return_game_cursor</a>()</code>, <code><a href="#function-end-game-cursor-1">end_game_cursor</a>()</code> or <code><a href="#function-shutdown-1">shutdown</a>()</code>.</p>
 
+#### `game_input_generation` {#function-game-input-generation}
+
+<div class="function-declaration" id="function-game-input-generation-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> game_input_generation() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A delayed release belongs only to the generation in which its press was sent.</p>
+
 #### `game_ui_has_list` {#function-game-ui-has-list}
 
 <div class="function-declaration" id="function-game-ui-has-list-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> game_ui_has_list() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -243,6 +261,13 @@ class CONJURE_API application
     std::function&lt;<span class="k">void</span>()&gt; task);</code></pre></div>
 
 <p>Thread-safe. The task runs on the main thread before the next <code>FRAME_BEGIN</code> (frame step 4); a task posted during the drain runs in the next frame. Pending tasks are dropped at shutdown.</p>
+
+#### `queue_game_input` {#function-queue-game-input}
+
+<div class="function-declaration" id="function-queue-game-input-1"><pre><code><span class="k">void</span> queue_game_input(
+    <span class="k">const</span> <a href="../../platform/event.html#symbol-input-event">platform::input_event</a> &amp;event);</code></pre></div>
+
+<p>Sends one event to the game at frame step 3, after window events. It goes through the game&#x27;s bars and UI, bypassing the editor&#x27;s layers. Positions use logical window coordinates. Main thread only.</p>
 
 #### `read_back_offscreen` {#function-read-back-offscreen}
 
@@ -409,6 +434,10 @@ class CONJURE_API application
 <div class="function-declaration" id="function-apply-game-cursor-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; apply_game_cursor(
     <a href="../../platform/window.html#symbol-cursor-mode">platform::cursor_mode</a> mode);</code></pre></div>
 
+#### `cancel_ui_input` {#function-cancel-ui-input}
+
+<div class="function-declaration" id="function-cancel-ui-input-1"><pre><code><span class="k">void</span> cancel_ui_input() <span class="k">noexcept</span>;</code></pre></div>
+
 #### `drop_refused_subsystems` {#function-drop-refused-subsystems}
 
 <div class="function-declaration" id="function-drop-refused-subsystems-1"><pre><code><span class="k">void</span> drop_refused_subsystems(
@@ -422,6 +451,11 @@ class CONJURE_API application
 
 <div class="function-declaration" id="function-raise-exit-code-1"><pre><code><span class="k">void</span> raise_exit_code(
     <a href="../exit-code.html#symbol-exit-code">exit_code</a> code) <span class="k">noexcept</span>;</code></pre></div>
+
+#### `route_ui_event` {#function-route-ui-event}
+
+<div class="function-declaration" id="function-route-ui-event-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> route_ui_event(
+    <span class="k">const</span> <a href="../../platform/event.html#symbol-event">platform::event</a> &amp;event);</code></pre></div>
 
 #### `run_frame` {#function-run-frame}
 

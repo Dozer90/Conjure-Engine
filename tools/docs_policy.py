@@ -124,12 +124,24 @@ def _mask_subtractions(span: str) -> str:
     return _SUBTRACTION.sub(lambda match: " ".join(["expression", *DECISION_ID.findall(match[0])]), span)
 
 
-def findings(text: str) -> list[tuple[int, str]]:
+def _mask_grid_square(span: re.Match) -> str:
+    """Only a whole Markdown code span can be a tile name. Leave escaped backticks and longer spans alone."""
+    if span.start() and span.string[span.start() - 1] in "\\`":
+        return span[0]
+    return "`square`" if re.fullmatch(r"(`+)[A-F][1-6]\1", span[0]) else span[0]
+
+
+def findings(text: str, *, page: str = "") -> list[tuple[int, str]]:
     """Return source lines containing forbidden provenance, including code-span citations.
 
     Planning files, decision ids and the other labels are searched everywhere, code included; bare section numbers
     only in prose, where a version or a value is not written in code.
     """
+    # Grid Sweeper names its tiles like decision ids. Match literal Markdown before decoding HTML, and use the
+    # masked copy only for decision ids outside fences. Keep the original lines for all other checks and messages.
+    squares = None
+    if re.fullmatch(r"docs/api/grid-sweeper-[^/\\]+\.md", page):
+        squares = html.unescape(INLINE_CODE.sub(_mask_grid_square, text)).splitlines()
     text = html.unescape(text)
     # A locator can wrap across lines. Report it against the line where it starts. Search again from just after each
     # match's start, not its end: a wrapped worded locator ("06 section\n12") can hold the start of another ("12 4.5").
@@ -152,8 +164,9 @@ def findings(text: str) -> list[tuple[int, str]]:
         else:
             in_code = bool(fence)
         checked = INLINE_CODE.sub(lambda span: _mask_subtractions(span[0]), line) if "W" in line else line
-        if index in shorthand_lines or any(pattern.search(checked) for pattern in (
-            PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, AUTHORING, ROLLOUT, APPROVAL,
+        ids = squares[index - 1] if squares is not None and not in_code else checked
+        if index in shorthand_lines or DECISION_ID.search(ids) or any(pattern.search(checked) for pattern in (
+            PLANNING_FILE, WAVE, PROVENANCE, BARE_AUTHORITY, AUTHORING, ROLLOUT, APPROVAL,
             DESIGN_SECTION
         )) or (not in_code and _cites_sections(line)):
             result.append((index, line.strip()))

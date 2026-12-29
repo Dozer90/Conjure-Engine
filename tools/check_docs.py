@@ -356,7 +356,7 @@ def check_page(page: pathlib.Path, problems: list[str]) -> None:
         for line, what in create_findings(text):
             problems.append(f"{relative}:{line}: {what} on a Create with Conjure page; C++ and engine internals "
                             "belong in Learn the Source")
-    for line, _ in docs_policy.findings(text):
+    for line, _ in docs_policy.findings(text, page=relative):
         problems.append(f"{relative}:{line}: internal planning metadata is not allowed in published documentation")
     for line, _ in docs_policy.broken_prose(text):
         problems.append(f"{relative}:{line}: broken sentence, as a removed citation leaves it (\"()\", \"( and\", "

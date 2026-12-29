@@ -16,6 +16,12 @@ the engine itself.
 - **The editor tour**: the panels, the viewport and the toolbar, and what each is for.
 - **Your first C# script**: from an empty project to something moving on screen.
 - [Sprite Sheets And Clips](sprite-sheets.md) shows how to name poses and play a clip from C#.
+- **Grid Sweeper** is a 2D game you can build in the editor or with an agent.
+    1. [First Flight Project](grid-sweeper-first-flight-project.md) puts one tile in front of a camera.
+    2. [One Tile, Many Positions](grid-sweeper-one-tile-many-positions.md) builds a board from a prefab.
+    3. [Read the Relay](grid-sweeper-read-the-relay.md) lets you fly the drone and solve three routes.
+    4. [Give the Flight a Voice](grid-sweeper-give-the-flight-a-voice.md) adds menus, clues, and sound.
+    5. [Prove the Game Travels](grid-sweeper-prove-the-game-travels.md) checks a full flight and exports a copy to share.
 - [Characters, Moving Platforms, and Crates](characters-moving-platforms-and-crates.md) takes a rider across
   a gap to push a crate onto a pressure plate.
 - [Triggers](triggers.md) shows how to collect a gem when the player touches it.

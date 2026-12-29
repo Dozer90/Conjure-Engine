@@ -14,8 +14,6 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/project.h"
-#include "conjure/modules/module_manager.h"
-#include "conjure/modules/module_registry.h"
 #include "conjure/platform/button_action.h"
 #include "conjure/platform/gamepad.h"
 #include "conjure/platform/key.h"
@@ -158,12 +156,7 @@ namespace {
         REQUIRE(game.checks().all_passed());
     }
 
-    struct run_result {
-        u64 hash = 0;
-        bool plugins = false;
-    };
-
-    [[nodiscard]] run_result replay(u32 workers) {
+    [[nodiscard]] u64 replay(u32 workers) {
         const temp_directory scratch("grid_sweeper");
         const auto project = stage(scratch);
         headless_engine game(flight_options(project, workers));
@@ -202,15 +195,10 @@ namespace {
         expect_drone(game, 2.55f, 2.425f);
         check_flight_records(game);
 
-        const auto &registry = CONJURE_REQUIRE_NOT_NULL(game.context().modules).registry();
-        bool plugins = false;
-        for (const auto id : registry.load_order()) {
-            plugins = plugins || !registry.binary_path(id).empty();
-        }
-        return {game.world_hash(), plugins};
+        return game.world_hash();
     }
 
-    void compare_record(run_result result) {
+    void compare_record(u64 hash) {
         const auto path = std::filesystem::path(CONJURE_GRID_SWEEPER_DIR) / "tests/recorded_hashes.json";
         auto records = core::json::document::object();
         std::error_code error = {};
@@ -221,29 +209,27 @@ namespace {
             REQUIRE(records.root().is_object());
         }
         REQUIRE_FALSE(error);
-        const std::string_view mode = result.plugins ? "plugin" : "static";
-        const auto actual = std::format("{:016x}", result.hash);
+        const auto actual = std::format("{:016x}", hash);
         const char *record = std::getenv("CONJURE_RECORD_HASHES");
         if (record != nullptr && std::string_view(record) == "1") {
-            records.set(mode, std::string_view(actual));
+            records.set("worldHash", std::string_view(actual));
             CONJURE_REQUIRE_OK(records.write_file(path, true));
-            FAIL("Review the new " << mode << " Grid Sweeper hash " << actual << " before committing it.");
+            FAIL("Review the new Grid Sweeper hash " << actual << " before committing it.");
         }
-        CAPTURE(mode);
-        REQUIRE_MESSAGE(records.root()[mode].is_string(), "Missing Grid Sweeper hash. Review " << actual << ".");
-        REQUIRE(records.root()[mode].as_string("") == actual);
+        const auto expected = records.root()["worldHash"];
+        REQUIRE_MESSAGE(expected.is_string(), "Missing Grid Sweeper hash. Review " << actual << ".");
+        REQUIRE(expected.as_string("") == actual);
     }
 }
 
 TEST_SUITE("samples/grid_sweeper") {
     TEST_CASE("grid_sweeper - lose, retry and dock on the last charge in 600 fixed steps [dotnet]") {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
-        const auto first = replay(0);
+        const u64 first = replay(0);
         for (const u32 workers : {0u, 2u}) {
             CAPTURE(workers);
-            const auto again = replay(workers);
-            REQUIRE(again.plugins == first.plugins);
-            REQUIRE(again.hash == first.hash);
+            const u64 again = replay(workers);
+            REQUIRE(again == first);
         }
         compare_record(first);
     }

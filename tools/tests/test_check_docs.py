@@ -52,6 +52,11 @@ class CheckerTests(unittest.TestCase):
         problems = "\n".join(self.checker.collect_problems())
         self.assertIn("docs/index.md:3: internal planning metadata", problems)
 
+    def test_grid_sweeper_page_passes_its_path_to_the_policy(self):
+        text = "# Flight\n\nStart at `A1`.\n"
+        self.assertEqual(self.page_problems(text, "docs/api/grid-sweeper-flight.md"), "")
+        self.assertIn("internal planning metadata", self.page_problems(text, "docs/api/flight.md"))
+
     def test_generated_reference_pages_reject_surviving_unit_and_item_citations(self):
         header = "docs/handbook/engine/widgets/widget.md"
         reference = "docs/api/csharp/widget.md"

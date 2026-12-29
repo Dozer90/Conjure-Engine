@@ -12,6 +12,32 @@ import docs_policy
 
 
 class PublicationPolicyTests(unittest.TestCase):
+    def test_grid_sweeper_accepts_each_square_in_its_own_span(self):
+        squares = ", ".join(f"`{column}{row}`" for column in "ABCDEF" for row in range(1, 7))
+        self.assertEqual(docs_policy.findings(squares, page="docs/api/grid-sweeper-flight.md"), [])
+
+    def test_grid_sweeper_keeps_checking_other_spans_and_citations(self):
+        for other in ("`A7`", "`D12`", "`R1`", "`A1.2`", "`A1 B1`", "`at C5`", "` A1 `", "`AGENTS.md`",
+                      "``use `A1` here``", "wave 4", "3.16.12"):
+            with self.subTest(other=other):
+                line = f"Read `A1` and {other}."
+                self.assertEqual(docs_policy.findings(line, page="docs/api/grid-sweeper-flight.md"), [(1, line)])
+
+    def test_grid_sweeper_still_reports_plain_square_ids(self):
+        for line in ("A1", "From `C5` to B1.", r"\`A1\`", "&#96;A1&#96;"):
+            with self.subTest(line=line):
+                self.assertTrue(docs_policy.findings(line, page="docs/api/grid-sweeper-flight.md"))
+
+    def test_grid_sweeper_fences_are_not_inline_spans(self):
+        text = "`A1`\n```text\n`A1`\n```\n`B1`"
+        self.assertEqual(docs_policy.findings(text, page="docs/api/grid-sweeper-flight.md"), [(3, "`A1`")])
+
+    def test_grid_sweeper_square_names_stay_strict_on_other_pages(self):
+        for page in ("", "docs/api/flight.md", "docs/api/grid-sweeper.md", "docs/handbook/grid-sweeper-flight.md",
+                     "docs/api/grid-sweeper-flight/one.md", "docs/api/grid-sweeper-flight.mdown"):
+            with self.subTest(page=page):
+                self.assertEqual(docs_policy.findings("`A1`", page=page), [(1, "`A1`")])
+
     def test_fenced_examples_inside_callouts_remain_literal(self):
         for prefix in ("> ", "> > "):
             for fence in ("```", "~~~~"):
