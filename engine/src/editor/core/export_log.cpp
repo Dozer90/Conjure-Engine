@@ -56,15 +56,15 @@ namespace conjure::editor {
             std::string_view step = {};
             std::string_view title = {};
         };
-        constexpr auto &NAMES = engine::export_pipeline::STEP_NAMES;
+        constexpr auto &STEPS = engine::export_pipeline::STEP_NAMES;
         constexpr std::array TITLES = {
             titled_step{IMPORT_EXPORT_STEP, "Prepare Assets"},
-            titled_step{NAMES[0], "Build C++ Add-On"},
-            titled_step{NAMES[1], "Prepare Assets"},
-            titled_step{NAMES[2], "Build Scripts"},
-            titled_step{NAMES[3], "Copy the Player"},
-            titled_step{NAMES[4], "Copy the Player"},
-            titled_step{NAMES[5], "Export Files"},
+            titled_step{STEPS[0], "Build C++ Add-On"},
+            titled_step{STEPS[1], "Prepare Assets"},
+            titled_step{STEPS[2], "Build Scripts"},
+            titled_step{STEPS[3], "Copy the Player"},
+            titled_step{STEPS[4], "Copy the Player"},
+            titled_step{STEPS[5], "Export Files"},
             titled_step{"check_startup", "Final Checks"},
         };
         const auto found = std::ranges::find(TITLES, step, &titled_step::step);
