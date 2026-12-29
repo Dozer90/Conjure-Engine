@@ -914,6 +914,12 @@ namespace conjure::assets {
             [[nodiscard]] import_diagnostics last_import(const asset_id &id) const;
 
             /// <summary>
+            /// Appends a warning from a follow-up such as prefab generation to a primary source's
+            /// in-memory diagnostics. A later import supersedes that attempt and its warnings.
+            /// </summary>
+            void add_import_warning(const asset_id &id, u64 attempt, std::string warning);
+
+            /// <summary>
             /// Allocation-free lookups for the load path (cache_asset_source asks on every job):
             /// whether a record exists, its cooked type (nullopt when unknown or never imported)
             /// and its status.

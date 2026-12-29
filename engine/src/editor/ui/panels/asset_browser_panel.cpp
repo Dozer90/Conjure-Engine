@@ -732,14 +732,16 @@ namespace conjure::editor::ui {
                     list->add_cell(std::move(name), [this, shown, item](const kit::rect &area) {
                         action_cell(item, area);
                     });
-                    const auto users = item["users"];
+                    const auto confirmed = item["confirmedUsers"];
+                    const bool check = item.contains("skipped") && confirmed.size() == 0;
+                    const auto users = confirmed.size() != 0 ? confirmed : item["users"];
                     string_builder used = {};
                     // Files of one name are told apart by their folders.
                     if (const auto where = parent_folder(path.substr(path.starts_with(ASSET_PATH_SCHEME) ?
                           ASSET_PATH_SCHEME.size() : 0)); counts[name_of(item)] > 1 && !where.empty()) {
                         used.append_note(std::format("In {}. ", where));
                     }
-                    used.append_note("Used by ");
+                    used.append_note(check ? "Check " : "Used by ");
                     const usize named = std::min<usize>(users.size(), 2);
                     for (usize i = 0; i < named; ++i) {
                         used.append_note(i == 0 ? "" : users.size() > named ? ", " : " and ");
@@ -749,7 +751,12 @@ namespace conjure::editor::ui {
                         used.append_note(std::format(", and {} more", users.size() - named));
                     }
                     list->add_text_line(std::move(used));
-                    if (const auto why = item["reason"].as_string(); !why.empty()) {
+                    // One damaged document can name several files in a folder. Give its warning once.
+                    for (const auto skipped : item["skipped"]) {
+                        warnings.emplace(skipped.as_string());
+                    }
+                    const auto why = item[item.contains("skipped") ? "confirmedReason" : "reason"].as_string();
+                    if (!why.empty()) {
                         warnings.insert(std::format("{}: {}", path.substr(path.find_last_of('/') + 1), why));
                     }
                 }
@@ -816,6 +823,14 @@ namespace conjure::editor::ui {
                   "The following {} will keep a dead link:", dead.size() == 1 ? "file" : "files"
                 ));
                 add_box(dead, {});
+            }
+            std::set<std::string_view> skipped = {};
+            for (const auto row : rows) {
+                for (const auto problem : row["skipped"]) {
+                    if (skipped.insert(problem.as_string()).second) {
+                        list->add_problem(problem.as_string());
+                    }
+                }
             }
             return list;
         }

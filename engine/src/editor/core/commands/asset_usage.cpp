@@ -43,12 +43,39 @@ namespace conjure::editor::resolving {
             return core::str::replace_all(core::str::replace_all(name, "~", "~0"), "/", "~1");
         }
 
+        // Read ahead on the job system. A path in the text can warrant inspecting a broken document,
+        // but a path alone is never a reason to trust the last import's IDs in a freshly saved one.
+        struct source_text {
+            std::string text = "";
+            std::string folded = "";
+            std::string problem = "";
+            u64 stamp = 0;
+            bool used = false;
+            bool namesNone = false;
+
+            [[nodiscard]] std::string_view search_text() {
+                if (folded.empty() && !text.empty()) {
+                    folded = core::str::fold_case_unicode(text);
+                    if (folded.find("\\/") != std::string::npos) {
+                        folded = core::str::replace_all(folded, "\\/", "/");
+                    }
+                }
+                return folded;
+            }
+        };
+
+        struct search_path {
+            item &asset;
+            std::string folded = "";
+        };
+
         struct reader {
             editor_context &context;
             inventory items = {};
             std::map<std::string, std::string, std::less<>> keys = {};
             std::multimap<u64, std::string> classes = {};
             other_spellings spellings = {};
+            std::vector<search_path> paths = {};
             std::unordered_map<const item *, std::unordered_set<std::string>> owners = {};    // the files in its sites
             site here = {};
 
@@ -184,7 +211,46 @@ namespace conjure::editor::resolving {
                 return false;
             }
 
-            void document(const std::string &name, const std::string &source) {
+            [[nodiscard]] bool mentions_path(std::string_view folded) const {
+                return std::ranges::any_of(paths, [&](const auto &path) {
+                    return folded.find(path.folded) != std::string_view::npos;
+                });
+            }
+
+            void skipped(std::string_view reason, source_text *source = nullptr) {
+                const auto text = source ? source->search_text() : std::string_view{};
+                const bool relative = source && here.owner.starts_with("assets://") &&
+                  core::str::iends_with(here.owner, ".gltf");
+                const auto mentions = [&](const search_path &path) {
+                    if (text.find(path.asset.key) != std::string_view::npos ||
+                        text.find(path.folded) != std::string_view::npos) {
+                        return true;
+                    }
+                    if (!relative) {
+                        return false;
+                    }
+                    const auto folder = moving::native(std::string_view(here.owner).substr(9)).parent_path();
+                    const auto name = std::string_view(path.asset.path).substr(9);
+                    const auto uri = moving::text(moving::native(name).lexically_relative(folder));
+                    return !uri.empty() && text.find(core::str::fold_case_unicode(uri)) != std::string_view::npos;
+                };
+                for (const auto &path : paths) {
+                    auto &asset = path.asset;
+                    // Neither a partial parse nor yesterday's dependency list justifies editing this file.
+                    if (owners[&asset].erase(here.owner) != 0) {
+                        std::erase_if(asset.sites, [&](const site &use) { return use.owner == here.owner; });
+                    }
+                    if (source && !mentions(path)) {
+                        continue;
+                    }
+                    add(asset, "", storage::UNCHECKED, std::format(
+                      "Skipped '{}'{}. Conjure could not check the file. {}",
+                      here.owner, source ? ", which may use it" : "", reason
+                    ));
+                }
+            }
+
+            [[nodiscard]] bool document(const std::string &name, source_text &source) {
                 if (name.empty() || moving::editable(name) || core::str::iends_with(name, ".cs")) {
                     const bool model = core::str::iends_with(name, ".gltf");
                     moving::changes probe = {};
@@ -225,23 +291,27 @@ namespace conjure::editor::resolving {
                             add(items.at(found->second), std::string(base), storage::INHERITED);
                         }
                     };
-                    moving::visit_paths(probe, name, source, context.asset_database());
-                    return;
+                    const auto result = moving::visit_paths(probe, name, source.text, context.asset_database());
+                    if (!result.has_value()) {
+                        skipped(result.get_error().message(), &source);
+                    }
+                    return result.has_value();
                 }
-                std::string_view json = source;
+                std::string_view json = source.text;
                 if (json.starts_with("\xEF\xBB\xBF")) {
                     json.remove_prefix(3);
                 }
                 const auto parsed = core::json::document::parse(json);
                 if (!parsed.has_value()) {
-                    return;
+                    skipped(parsed.get_error().message(), &source);
+                    return false;
                 }
                 const auto root = parsed.value().root();
                 if (core::str::iends_with(name, ".cmat")) {
                     for (const auto *slot : {"baseColour", "metallicRoughness", "normal", "occlusion", "emissive"}) {
                         scalar(root["textures"][slot], std::string("/textures/") + slot, storage::ASSET);
                     }
-                    return;
+                    return true;
                 }
                 usize index = 0;
                 for (const auto entity : root["archive"]["entities"]) {
@@ -250,6 +320,7 @@ namespace conjure::editor::resolving {
                         component(member.key, member.item, prefix + token(member.key));
                     }
                 }
+                return true;
             }
 
             void live() {
@@ -295,23 +366,12 @@ namespace conjure::editor::resolving {
             }
         };
 
-    }   // namespace
-
-    namespace {
-
         [[nodiscard]] bool holds_ids(std::string_view name) {
             return core::str::iends_with(name, ".scene.json") || core::str::iends_with(name, ".prefab.json") ||
               core::str::iends_with(name, ".cmat");
         }
 
-        // A file that may use one of the assets, read ahead on the job system.
-        struct source_text {
-            std::string text = "";
-            u64 stamp = 0;
-            bool used = false;
-            bool namesNone = false;     // its own text says so, whatever its last import noted
-        };
-    }
+    }   // namespace
 
     void other_spellings::add(const std::string &path) {
         const auto [entry, added] = files.try_emplace(core::str::fold_case_unicode(path), path);
@@ -375,7 +435,9 @@ namespace conjure::editor::resolving {
         for (const auto &[path, key] : scan.keys) {
             scan.spellings.add(path);
         }
+        scan.paths.reserve(scan.items.size());
         for (auto &[key, entry] : scan.items) {
+            scan.paths.push_back({entry, core::str::fold_case_unicode(std::string_view(entry.path).substr(9))});
             if (!entry.part.empty()) {
                 continue;
             }
@@ -412,10 +474,14 @@ namespace conjure::editor::resolving {
                 }
             }
         }
-        const auto projectText = moving::read_document(root, "");
+        auto projectText = moving::read_document(root, "");
         if (projectText.has_value()) {
             scan.here = {.owner = project.file_name(), .stamp = core::hash::fnv1a64(projectText.value())};
-            scan.document("", projectText.value());
+            source_text projectSource = {.text = std::move(projectText).value()};
+            (void) scan.document("", projectSource);
+        } else if (projectText.get_error().generic_code() != core::error_code::NOT_FOUND) {
+            scan.here = {.owner = project.file_name()};
+            scan.skipped(projectText.get_error().message());
         }
         std::vector<source_text> sources(records.size());
         const auto read = [&](usize begin, usize end) {
@@ -427,16 +493,21 @@ namespace conjure::editor::resolving {
                     (!holdsIds && !core::str::iends_with(name, ".cs") && !moving::editable(name))) {
                     continue;
                 }
+                auto &source = sources[index];
                 auto text = moving::read_document(root, name);
                 if (!text.has_value()) {
+                    if (text.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                        source.problem = text.get_error().message();
+                    }
                     continue;
                 }
-                auto &source = sources[index];
-                source.stamp = core::hash::fnv1a64(text.value());
-                source.namesNone = holdsIds && !scan.may_use(text.value());
-                source.used = !source.namesNone || moving::editable(name);
+                source_text file = {.text = std::move(text).value()};
+                source.stamp = core::hash::fnv1a64(file.text);
+                source.namesNone = holdsIds && !scan.may_use(file.text);
+                source.used = !source.namesNone || moving::editable(name) || scan.mentions_path(file.search_text());
                 if (source.used) {
-                    source.text = std::move(text).value();
+                    source.text = std::move(file.text);
+                    source.folded = std::move(file.folded);
                 }
             }
         };
@@ -454,8 +525,12 @@ namespace conjure::editor::resolving {
                 continue;
             }
             scan.here = {.owner = "assets://" + name, .stamp = sources[index].stamp};
-            if (sources[index].used) {
-                scan.document(name, sources[index].text);
+            if (!sources[index].problem.empty()) {
+                scan.skipped(sources[index].problem);
+                continue;
+            }
+            if (sources[index].used && !scan.document(name, sources[index])) {
+                continue;
             }
             // A scene that was just saved is imported again a moment later.
             if (sources[index].namesNone) {

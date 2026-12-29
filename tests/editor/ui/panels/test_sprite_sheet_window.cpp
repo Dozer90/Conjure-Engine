@@ -638,6 +638,33 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
         CHECK(view.find("##clip_name") == nullptr);
     }
 
+    TEST_CASE("sprite_sheet_window - a refused save explains the read-only settings file and keeps the cut") {
+        cutting_view view = {};
+        view.open();
+        view.grid("4", "2");
+        const auto before = view.meta();
+        const auto file = view.file("fox.png.meta");
+        std::error_code error = {};
+        const auto saved = std::filesystem::status(file, error).permissions();
+        REQUIRE_FALSE(error);
+        std::filesystem::permissions(file, std::filesystem::perms::owner_read, error);
+        REQUIRE_FALSE(error);
+        view.editor.log().allow_errors();
+        view.press("confirm");
+        view.frame(4);
+        std::filesystem::permissions(file, saved, error);
+        REQUIRE_FALSE(error);
+        REQUIRE(view.shown());
+        CHECK(view.says_problem("assets://fox.png.meta"));
+        CHECK(view.says_problem("The file is read-only."));
+        CHECK(view.says_problem("try again."));
+        CHECK_FALSE(view.says_problem("IO_ERROR"));
+        CHECK_FALSE(view.says_problem("replace '"));
+        CHECK(view.text("##columns") == "4");
+        CHECK(view.meta() == before);
+        CHECK(view.editor.context().undo().size() == 0);
+    }
+
     TEST_CASE("sprite_sheet_window - Apply without a change closes it and imports nothing") {
         cutting_view view = {};
         view.open();

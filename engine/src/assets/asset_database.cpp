@@ -4735,6 +4735,17 @@ import_diagnostics asset_database::last_import(const asset_id &id) const {
     return messages;
 }
 
+void asset_database::add_import_warning(const asset_id &id, u64 attempt, std::string warning) {
+    const std::unique_lock lock(mMutex);
+    entry *source = find_entry_locked(id);
+    if (source == nullptr || source->record.is_sub_asset() || attempt == 0 || source->importAttempt != attempt) {
+        return;
+    }
+    auto messages = source->lastImport ? *source->lastImport : import_diagnostics{};
+    messages.warnings.push_back(std::move(warning));
+    source->lastImport = std::make_shared<const import_diagnostics>(std::move(messages));
+}
+
 bool asset_database::contains(const asset_id &id) const {
     const std::shared_lock lock(mMutex);
     return mIndexById.contains(id);

@@ -17,17 +17,17 @@
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/engine/project.h"
+#include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_manifest.h"
 #include "conjure/modules/module_types.h"
 
 // The two commands start the cmake that the PATH of this process names.
 #if CONJURE_PLATFORM_WINDOWS
     #include <Windows.h>
-#else
-    #include <cstdlib>
 #endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -134,6 +134,52 @@ namespace {
     };
 
     /// <summary>
+    /// Simulate starting the editor outside a Developer Command Prompt. Save INCLUDE only for
+    /// restoration. Both changes happen while the editor and its threads are absent.
+    /// </summary>
+    class missing_include final {
+        private:
+            std::optional<std::string> mBefore = {};
+
+        public:
+            missing_include() {
+#if CONJURE_PLATFORM_WINDOWS
+                char *saved = nullptr;
+                usize size = 0;
+                REQUIRE(_dupenv_s(&saved, &size, "INCLUDE") == 0);
+                if (saved != nullptr) {
+                    mBefore = saved;
+                    std::free(saved);
+                }
+                REQUIRE(_putenv_s("INCLUDE", "") == 0);
+#else
+                constexpr std::string_view NAME = "INCLUDE=";
+                for (char **entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
+                    const std::string_view text(*entry);
+                    if (text.starts_with(NAME)) {
+                        mBefore.emplace(text.substr(NAME.size()));
+                        break;
+                    }
+                }
+                REQUIRE(::unsetenv("INCLUDE") == 0);
+#endif
+            }
+
+            ~missing_include() {
+                if (mBefore) {
+#if CONJURE_PLATFORM_WINDOWS
+                    CHECK(_putenv_s("INCLUDE", mBefore->c_str()) == 0);
+#else
+                    CHECK(::setenv("INCLUDE", mBefore->c_str(), 1) == 0);
+#endif
+                }
+            }
+
+            missing_include(const missing_include &) = delete;
+            missing_include &operator=(const missing_include &) = delete;
+    };
+
+    /// <summary>
     /// An editor on a project without scripts.
     /// </summary>
     [[nodiscard]] editor_test::headless_editor_options plain_game() {
@@ -157,10 +203,17 @@ namespace {
 
     /// <summary>
     /// Gives the open project a C++ add-on in its folder, with sources and a Distribution build but no CMake build.
-    /// The editor is up by then: at the start it would load the add-on.
+    /// Load the manifest as on project open, without trying to load the fixture's stand-in binary.
     /// </summary>
-    void add_addon(const editor_test::headless_editor &editor) {
+    void add_addon(editor_test::headless_editor &editor) {
         const std::filesystem::path root = editor.project_directory();
+        editor_test::write_file_with_folders(
+          root / "module.json", R"({"schema": 1, "name": "native_game", "version": "1.0.0", "engine": "*"})"
+        );
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().modules());
+        const auto added = manager.add_manifest(root / "module.json");
+        CONJURE_REQUIRE_OK(added);
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
         editor_test::write_file_with_folders(root / "module.json", ADDON_MANIFEST);
         editor_test::write_file_with_folders(root / "CMakeLists.txt", "# the add-on's own\n");
         editor_test::write_file_with_folders(root / addon_binary(), "of the last build");
@@ -169,7 +222,7 @@ namespace {
     /// <summary>
     /// add_addon() and what CMake leaves in the folder it was set up in.
     /// </summary>
-    void add_configured_addon(const editor_test::headless_editor &editor) {
+    void add_configured_addon(editor_test::headless_editor &editor) {
         add_addon(editor);
         editor_test::write_file_with_folders(
           editor.project_directory() / "build" / "CMakeCache.txt",
@@ -248,6 +301,28 @@ namespace {
 }
 
 TEST_SUITE("editor/commands_modules") {
+    TEST_CASE("module.build - a missing Ninja build environment explains how to start the editor") {
+        const missing_include noTools = {};
+        const fake_cmake cmake = {};
+        editor_test::headless_editor editor(plain_game());
+        add_configured_addon(editor);
+        bool msbuild = false;
+        SUBCASE("Ninja uses the inherited environment") {}
+        SUBCASE("Visual Studio sets its own compiler paths") {
+            msbuild = true;
+        }
+        fake_cmake::does(editor, std::format(
+          "echo-exit 7 game.cpp(1): fatal error C1083: Cannot open include file: 'string'{}\n",
+          msbuild ? " [game.vcxproj]" : ""
+        ));
+        const auto answer = editor.send("module.build", build_args());
+        CHECK(answer.errorCode == protocol_error_code::COMPILE_FAILED);
+        CHECK(answer.errorDetails.root()["exitCode"].as_i64() == 7);
+        CHECK(answer.errorDetails.root()["diagnostics"][0]["code"].as_string() == "C1083");
+        CHECK((answer.errorMessage.find("Developer Command Prompt") != std::string::npos) == !msbuild);
+        CHECK((answer.errorMessage.find("Visual Studio generator") != std::string::npos) == !msbuild);
+    }
+
     TEST_CASE("module.build - is BUSY until a running export has copied the C++ add-ons, and works after that") {
         const fake_cmake cmake = {};
         editor_test::headless_editor editor(plain_game());

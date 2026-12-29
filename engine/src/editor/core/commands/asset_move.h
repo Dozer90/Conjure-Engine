@@ -70,7 +70,7 @@ namespace conjure::editor::moving {
     [[nodiscard]] core::result<std::string> splice_document(
       const std::string &source, const core::json::document &next, std::string_view name
     );
-    void visit_paths(
+    [[nodiscard]] core::result<void> visit_paths(
       changes &plan,
       const std::string &name,
       const std::string &source,

@@ -4947,14 +4947,6 @@ namespace conjure::editor::support {
                     edit.previous = prefab_stamp({reinterpret_cast<const char *>(bytes.data()), bytes.size()});
                 }
             }
-            if (write.unmatched != 0) {
-                CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "'{}' could not match {} node(s) from the previous prefab. Check their instance overrides.",
-                  write.path,
-                  write.unmatched
-                );
-            }
             return saved;
         }
 
@@ -5012,19 +5004,28 @@ namespace conjure::editor::support {
               (!core::str::iends_with(path, ".gltf") && !core::str::iends_with(path, ".glb"))) {
                 return;
             }
+            // A direct import has no background report reader. Show one line with all the reasons
+            // for this model, even when there is no prefab to renew.
+            const auto report = [&](std::string note = {}) {
+                auto messages = database.last_import(record.id);
+                if (!note.empty()) {
+                    messages.warnings.push_back(std::move(note));
+                }
+                if (!messages.warnings.empty()) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "Imported '{}'. {}", path, core::str::join(messages.warnings, " "));
+                }
+            };
             std::string sibling = model_prefab_path(path);
             if (!copied) {
                 const auto existing = find_model_prefab(invocation.context, database, record.id);
                 if (!existing.has_value()) {
-                    CONJURE_LOG_WARN(
-                      LOG_EDITOR, "Imported '{}' but left its prefab alone. {}", path, existing.get_error().message()
-                    );
+                    report(std::format("Left its prefab alone. {}", existing.get_error().message()));
                     return;
                 }
                 if (existing.value().has_value()) {
                     const auto asset = database.asset_path_of(*existing.value());
                     if (!asset.has_value()) {
-                        CONJURE_LOG_WARN(LOG_EDITOR, "Imported '{}' but its generated prefab has no path.", path);
+                        report("Its generated prefab has no path.");
                         return;
                     }
                     sibling = *asset;
@@ -5032,9 +5033,7 @@ namespace conjure::editor::support {
             }
             const auto warn = [&](const core::error &error) {
                 outcome.result.set("prefabProblem", std::string_view(error.message()));
-                CONJURE_LOG_WARN(
-                  LOG_EDITOR, "Imported '{}' but left '{}' alone. {}", path, sibling, error.message()
-                );
+                report(std::format("Left '{}' alone. {}", sibling, error.message()));
             };
             const auto plan = prepare_model_prefab(
               invocation.context, database, record, path, sibling,
@@ -5045,12 +5044,36 @@ namespace conjure::editor::support {
                 return;
             }
             if (!plan.value().has_value()) {
+                // A sidecar remembers removed parts too. Only count a live second part of this source.
+                const auto meta = database.read_meta(record.id);
+                if (meta.has_value() && std::ranges::any_of(meta->subAssets, [&](const auto &part) {
+                    if (!part.subPath.starts_with("mesh/") || !part.subPath.ends_with("/part/2")) {
+                        return false;
+                    }
+                    const auto live = database.find(part.id);
+                    return live && live->parentId == record.id && live->subPath == part.subPath;
+                })) {
+                    database.add_import_warning(
+                      record.id, database.last_import(record.id).attempt,
+                      "A mesh needs more than eight material slots. Using the whole mesh alone can show the wrong "
+                      "material. Choose Create Prefab in Assets to use all its parts."
+                    );
+                }
+                report();
                 return;
             }
             auto saved = write_model_prefab(invocation, *plan.value());
             if (!saved.has_value()) {
                 warn(saved.get_error());
                 return;
+            }
+            if (plan.value()->unmatched != 0) {
+                report(std::format(
+                  "'{}' could not match {} node(s) from the previous prefab. Check their instance overrides.",
+                  plan.value()->path, plan.value()->unmatched
+                ));
+            } else {
+                report();
             }
             pair_model_prefab(outcome, std::move(saved).value());
         }

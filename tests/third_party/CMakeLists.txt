@@ -11,6 +11,10 @@
 #                       licence notices of all four, resolved by cmake/ConjureNotices.cmake, used with the archives
 #                       unpacked and with a clone, and unused in a tree without the renderer
 
+# Check the stb implementation directly without including its headers in a test.
+add_test(NAME third_party.stb_no_hdr COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/stb_no_hdr.cmake")
+set_tests_properties(third_party.stb_no_hdr PROPERTIES LABELS "build;third_party")
+
 set(jxlProbeRoot "${CMAKE_CURRENT_BINARY_DIR}/jxl_checks_probe")
 file(WRITE "${jxlProbeRoot}/source/CMakeLists.txt" [=[
 cmake_minimum_required(VERSION 3.28)

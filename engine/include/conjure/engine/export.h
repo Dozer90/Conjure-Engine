@@ -216,6 +216,12 @@ namespace conjure::engine {
     );
 
     /// <summary>
+    /// Advice when a failed add-on build needs a Visual Studio build environment. Empty when the
+    /// tool output and the inherited environment do not identify that problem.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view addon_toolchain_advice(std::string_view output);
+
+    /// <summary>
     /// Takes .conjure/addon_build.lock in the project's folder. Two cmakes at once spoil each other's files, and one
     /// must not write a binary that is being copied. module.build holds it until the cmake of addon_build_arguments()
     /// has ended. An export of a game with C++ add-ons holds it from begin() until step 4 has copied them, also when it
@@ -616,7 +622,8 @@ namespace conjure::engine {
             /// the export created for the output again, so it writes nothing).
             /// EXPORT_FAILED naming build_game_module, before the output directory is created, when buildNativeModule
             /// is set and the build of a C++ add-on is not set up (addon_build_arguments()), and when the game has C++
-            /// add-ons and another build or export of them is running (lock_addon_builds()).
+            /// add-ons and another build or export of them is running (lock_addon_builds()). A new
+            /// shippable C++ add-on that is absent from the open project's registry needs a reopen first.
             /// EXPORT_FAILED naming publish_managed, before the output directory is created, when publishManaged is
             /// set and the project enables scripting but the engine's configuration disables it (--no-scripting):
             /// the exported runtime would start the .NET host and find no managed code. EXPORT_FAILED naming

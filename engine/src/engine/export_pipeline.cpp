@@ -2515,7 +2515,7 @@ namespace {
     /// The C++ add-ons of the project, as their module.json says now: the module in the project's folder, and those in
     /// its module folders that are loaded. Never a plugin of the engine.
     /// </summary>
-    [[nodiscard]] std::vector<cpp_addon> find_cpp_addons(
+    [[nodiscard]] core::result<std::vector<cpp_addon>> find_cpp_addons(
       const project &loaded,
       const modules::module_manager *manager
     ) {
@@ -2528,10 +2528,24 @@ namespace {
             }
             const modules::module_manifest &manifest = read.value();
             const std::filesystem::path folder = entry.manifestPath.parent_path();
-            const bool ships = !manifest.editorOnly && has_flag(manifest.platforms, modules::host_platform_flag())
-              && (is_same_folder(folder, loaded.root_directory())
-                || std::ranges::binary_search(shipped, manifest.name));
-            if (manifest.binary.empty() || !ships) {
+            if (manifest.binary.empty() || manifest.editorOnly || manifest.kind == modules::module_kind::ENGINE ||
+                !has_flag(manifest.platforms, modules::host_platform_flag())) {
+                continue;
+            }
+            // The builder reads today's files but step 4 can only ship modules known to the open project.
+            // A matching name in another folder does not make this add-on one of them.
+            if (manager == nullptr || !std::ranges::any_of(manager->registry().all(), [&](modules::module_id id) {
+                const auto &registry = manager->registry();
+                return registry.manifest(id).name == manifest.name &&
+                  is_same_folder(registry.root_directory(id), folder);
+            })) {
+                return export_error(export_pipeline::STEP_NAMES[0], std::format(
+                  "The C++ add-on '{}' was added while the project was open. Open the project again, then export.",
+                  manifest.name
+                ));
+            }
+            if (!is_same_folder(folder, loaded.root_directory()) &&
+                !std::ranges::binary_search(shipped, manifest.name)) {
                 continue;
             }
             std::error_code ignored = {};
@@ -2759,16 +2773,8 @@ namespace {
               "then export again."
             );
         }
-        // Microsoft's compiler finds its headers and libraries through the environment of a Developer Command Prompt.
-        // MSBuild sets that up itself, and names the .vcxproj in each error.
-        constexpr std::array<std::string_view, 5> SIGNS = {"C1083", "LNK1104", "LNK1158", "LNK1181", "RC Pass 1"};
-        const bool lacksTools = std::getenv("INCLUDE") == nullptr && !says(".vcxproj");
-        if (lacksTools && std::ranges::any_of(SIGNS, says)) {
-            return export_error(
-              export_pipeline::STEP_NAMES[0],
-              "This C++ add-on needs the Visual Studio build tools. Start the editor from a Developer Command Prompt, "
-              "or set the add-on's build up with the Visual Studio generator, then export again."
-            );
+        if (const auto advice = addon_toolchain_advice(output); !advice.empty()) {
+            return export_error(export_pipeline::STEP_NAMES[0], std::string(advice));
         }
         return error;
     }
@@ -3161,6 +3167,22 @@ bool conjure::engine::is_safe_tool_argument(std::string_view text) noexcept {
     });
 }
 
+std::string_view conjure::engine::addon_toolchain_advice(std::string_view output) {
+    // Ninja inherits the editor's paths to headers and libraries. MSBuild sets them up itself
+    // and names the .vcxproj in each error, so leave those diagnostics to the project.
+    if (std::getenv("INCLUDE") != nullptr || output.find(".vcxproj") != std::string_view::npos) {
+        return {};
+    }
+    constexpr std::array<std::string_view, 5> SIGNS = {"C1083", "LNK1104", "LNK1158", "LNK1181", "RC Pass 1"};
+    for (const auto sign : SIGNS) {
+        if (output.find(sign) != std::string_view::npos) {
+            return "This C++ add-on needs the Visual Studio build tools. Start the editor from a Developer Command "
+              "Prompt or set up the add-on with the Visual Studio generator, then try again.";
+        }
+    }
+    return {};
+}
+
 core::result<std::vector<std::string>> conjure::engine::addon_build_arguments(
   const project &loaded,
   std::string_view name,
@@ -3230,8 +3252,12 @@ std::vector<std::string_view> export_pipeline::steps_with_work(
         });
     }
     // An add-on whose build is not set up is there too: the export is refused because of this step.
-    const auto builds = addon_builds(loaded, find_cpp_addons(loaded, manager));
-    const bool buildsAddons = buildsModule && (!builds.has_value() || !builds.value().empty());
+    const auto addons = find_cpp_addons(loaded, manager);
+    bool buildsAddons = buildsModule;
+    if (buildsModule && addons.has_value()) {
+        const auto builds = addon_builds(loaded, addons.value());
+        buildsAddons = !builds.has_value() || !builds.value().empty();
+    }
     std::vector<std::string_view> steps = {};
     const std::array<bool, STEP_NAMES.size()> works = {
         buildsAddons, true, loaded.description().scripting.enabled, ships, true, true
@@ -3379,13 +3405,13 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     CONJURE_TRY(check_distribution_shaders(settings));
     // And before it too: a C++ add-on whose build is not set up, and an add-on or managed code that no tool could build
     // in the project's folder.
-    std::vector<cpp_addon> addons = find_cpp_addons(*loaded, mContext->modules);
+    CONJURE_TRY(check_modules_ship(*mContext, *loaded, warnings));
+    CONJURE_TRY_ASSIGN(auto addons, find_cpp_addons(*loaded, mContext->modules));
     std::vector<std::vector<std::string>> builds = {};
     if (settings.buildNativeModule) {
         CONJURE_TRY_ASSIGN(builds, addon_builds(*loaded, addons));
     }
     CONJURE_TRY(check_build_folder(settings, config.scripting, *loaded, !builds.empty()));
-    CONJURE_TRY(check_modules_ship(*mContext, *loaded, warnings));
     // The rules of the move, asked here so that a folder it would refuse is refused before any work.
     const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
     // Empty: step 3 compiles in a folder of its staging directory (follow-up FU-ARTIFACTS).

@@ -11987,6 +11987,30 @@ TEST_SUITE("engine/export") {
         CHECK(file_text(fixture.binary("beta")) == "new beta");
     }
 
+    TEST_CASE("export_pipeline - a new C++ add-on requires reopening before any build or output") {
+        const addon_fixture fixture({});
+        auto folder = fixture.root;
+        SUBCASE("beside the project file") {}
+        SUBCASE("inside a project module folder") {
+            folder = fixture.folder("late");
+        }
+        write_file(folder / "module.json", addon_fixture::manifest("late", R"(, "binary": "late")"));
+        write_file(folder / "CMakeLists.txt", "add_library(late SHARED late.cpp)\n");
+        write_file(folder / "build" / "CMakeCache.txt", DISTRIBUTION_CACHE);
+        auto settings = fixture.settings();
+        for (const bool builds : {true, false}) {
+            settings.buildNativeModule = builds;
+            for (const auto &target : {fixture.output, fixture.directory.path() / "new" / "out"}) {
+                settings.outputDirectory = target;
+                fixture.check_step_1_failed(fixture.begin(settings), {"'late'", "Open the project again, then export"});
+            }
+        }
+        CHECK(fixture.calls().empty());
+        CHECK_FALSE(std::filesystem::exists(fixture.root / ".conjure" / "addon_build.lock"));
+        CHECK_FALSE(std::filesystem::exists(fixture.directory.path() / "new"));
+        fixture.check_earlier_export();
+    }
+
     TEST_CASE("export_pipeline - without a preset step 1 builds each add-on of the project that ships in its folder") {
         const addon_fixture fixture({"alpha", "beta"});
         fixture.set_up("alpha", DISTRIBUTION_CACHE);
@@ -11999,7 +12023,12 @@ TEST_SUITE("engine/export") {
             calls += fixture.build_call("beta");
         }
         SUBCASE("with the one in the project's own folder first") {
-            // No other folder: its module.json lies beside the project file.
+            // Register it as on project open, then name its binary as the fixture does for alpha.
+            write_file(fixture.root / "module.json", addon_fixture::manifest("own", ""));
+            auto &manager = CONJURE_REQUIRE_NOT_NULL(fixture.app->context().modules);
+            const auto own = manager.add_manifest(fixture.root / "module.json");
+            CONJURE_REQUIRE_OK(own);
+            CONJURE_REQUIRE_OK(manager.load(own.value()));
             write_file(fixture.root / "module.json", addon_fixture::manifest("own", R"(, "binary": "own")"));
             write_file(fixture.root / "CMakeLists.txt", "add_library(own SHARED own.cpp)\n");
             write_file(fixture.root / "build" / "CMakeCache.txt", DISTRIBUTION_CACHE);

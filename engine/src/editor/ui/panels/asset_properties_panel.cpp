@@ -1218,8 +1218,10 @@ namespace conjure::editor::ui {
         if (reason.empty()) {
             reason = "Reimport the file to see why it failed.";
         }
-        if (failed && property_problem(reason, file->payloadHash != 0, !file->is_sub_asset()) &&
-          data.queued.is_null()) {
+        const bool retry = failed && property_problem(
+          support::import_problem(context, reason), file->payloadHash != 0, !file->is_sub_asset()
+        );
+        if (retry && data.queued.is_null()) {
             data.queue(true);
         }
         if (database->is_import_deferred(file->id)) {

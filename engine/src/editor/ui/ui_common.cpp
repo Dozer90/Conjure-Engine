@@ -10,6 +10,7 @@
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/string_utils.h"
@@ -32,6 +33,47 @@ namespace conjure::editor::ui::support {
         u64 sNextTrackedRequest = 1;
     }
 
+    std::string import_problem(editor_context &context, std::string_view message) {
+        // write_asset_meta names the database path. The native replacement repeats it and names a
+        // second, temporary file before the OS reason. Neither path is the one shown in Properties.
+        constexpr std::string_view WRITE = "cannot write meta '";
+        constexpr std::string_view READ = "cannot read meta '";
+        const auto write = message.find(WRITE);
+        const auto start = write != std::string_view::npos ? write : message.find(READ);
+        if (start == std::string_view::npos) {
+            return std::string(message);
+        }
+        const bool saving = write != std::string_view::npos;
+        const auto detail = message.substr(start + (saving ? WRITE : READ).size());
+        constexpr std::string_view END = ".meta': ";
+        const auto end = detail.find(END);
+        if (end == std::string_view::npos) {
+            return std::string(message);
+        }
+        auto file = detail.substr(0, end + std::string_view(".meta").size());
+        if (const auto *database = context.asset_database()) {
+            for (const auto &mount : database->mounts()) {
+                if (mount.name == "assets" && !mount.rootPath.empty() && file.starts_with(mount.rootPath + "/")) {
+                    file.remove_prefix(mount.rootPath.size() + 1);
+                    break;
+                }
+            }
+        }
+        std::string reason(core::str::trim(detail.substr(detail.rfind("': ") + 3)));
+        if (!reason.empty()) {
+            reason.front() = core::str::to_upper(reason.front());
+            if (!reason.ends_with('.')) {
+                reason += '.';
+            }
+            reason += ' ';
+        }
+        const auto scheme = file.starts_with("assets://") ? "" : "assets://";
+        return std::format(
+          "Could not {} '{}{}'. {}Check that you can {} this file and try again.",
+          saving ? "save" : "read", scheme, file, reason, saving ? "write to" : "read"
+        );
+    }
+
     core::result<core::json::document> run_request(editor_context &context, const protocol_request &request) {
         std::optional<protocol_response> response = context.dispatcher().dispatch(request);
         if (!response.has_value()) {
@@ -39,6 +81,9 @@ namespace conjure::editor::ui::support {
         }
         if (response->ok) {
             return std::move(response->result);
+        }
+        if (request.command == "asset.import" || request.command == "asset.reimport") {
+            response->errorMessage = import_problem(context, response->errorMessage);
         }
         if (!response->asked) {
             CONJURE_LOG_WARN(LOG_EDITOR, "ui: {} failed: {}", request.command, response->errorMessage);

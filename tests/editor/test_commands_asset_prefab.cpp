@@ -12663,6 +12663,53 @@ TEST_SUITE("editor/commands_asset_prefab") {
     }
 #endif
 
+    TEST_CASE("asset.reimport - one warning explains a split mesh without a prefab and retains the importer advice") {
+        editor_test::headless_editor editor = {};
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        const auto file = root / "rig.gltf";
+        const auto again = core::json::object({{"asset", "rig.gltf"}});
+        bool first = false;
+        SUBCASE("first import in place") {
+            first = true;
+        }
+        SUBCASE("a reimport adds the extra materials") {
+            write_file(file, rig_model(8));
+            (void) editor.ok("asset.import", core::json::object({{"source", "rig.gltf"}}));
+        }
+        auto model = core::json::document::parse(rig_model(17));
+        CONJURE_REQUIRE_OK(model);
+        model->set("extensionsUsed", core::json::array({"CUSTOM_finish"}));
+        write_file(file, model->to_string());
+        {
+            const testing::log_capture logs = {};
+            if (first) {
+                (void) editor.ok("asset.import", core::json::object({{"source", "rig.gltf"}}));
+            } else {
+                (void) editor.ok("asset.reimport", again);
+            }
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(core::log_level::WARN, "CUSTOM_finish"));
+            CHECK(logs.contains(core::log_level::WARN, "Create Prefab"));
+        }
+        CHECK_FALSE(std::filesystem::exists(root / "rig.prefab.json"));
+        const auto id = database.find_by_path("assets://rig.gltf");
+        REQUIRE(id.has_value());
+        const auto messages = database.last_import(*id);
+        CHECK(std::ranges::count_if(messages.warnings, [](const auto &line) {
+            return line.find("Create Prefab") != std::string::npos;
+        }) == 1);
+        CHECK(std::ranges::any_of(messages.warnings, [](const auto &line) {
+            return line.find("CUSTOM_finish") != std::string::npos;
+        }));
+
+        write_file(file, rig_model(8));
+        (void) editor.ok("asset.reimport", again);
+        const auto clean = database.last_import(*id);
+        CHECK(clean.attempt > messages.attempt);
+        CHECK(clean.warnings.empty());
+    }
+
     TEST_CASE("regression - #373 prefab creation checks the order of part ids against the sidecar") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory() / "assets";

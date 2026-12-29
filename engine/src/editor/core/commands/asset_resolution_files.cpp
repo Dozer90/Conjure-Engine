@@ -256,7 +256,9 @@ namespace conjure::editor::resolving {
             for (const auto &[from, to] : moves) {
                 update.names.try_emplace(from, to);
             }
-            moving::visit_paths(update, script.name, now.value());
+            if (!moving::visit_paths(update, script.name, now.value()).has_value()) {
+                return false;
+            }
             if (update.scripts.empty()) {
                 return false;
             }

@@ -135,6 +135,8 @@ LATER item): a job that has left its loader's registry read scope but not yet qu
 so its output can still hold the closing binary's values when it lands.
 
 `asset_database::last_import(id)` gives Properties the failure and warnings of a source's latest import.
+After a model import, the editor can append advice about using its mesh parts with `add_import_warning`.
+The attempt number keeps that advice with the import it describes.
 Sub-assets read their primary's messages. A scan keeps them with the source uuid, even when a file moves.
 An in-memory attempt counter lets the editor retire a failed Apply message after another import of the same file,
 even when the payload is identical. A clean result needs no allocation for messages.

@@ -29,6 +29,12 @@
 namespace conjure::editor::ui::support {
 
     /// <summary>
+    /// Names the settings file and the system's reason for a refused import, without exposing the
+    /// temporary file of an atomic write. Other diagnostics pass through unchanged.
+    /// </summary>
+    [[nodiscard]] std::string import_problem(editor_context &context, std::string_view message);
+
+    /// <summary>
     /// Dispatches a request of the local UI client. A failure is logged (WARN) and returned; one the window now asks
     /// about ("Continue without undo?") is only returned. An asynchronous command that parks answers an empty object.
     /// </summary>

@@ -592,11 +592,10 @@ namespace conjure::editor::support {
                     if (succeeded) {
                         mReply.succeed(std::move(result));
                     } else {
-                        mReply.fail(
-                          protocol_error_code::COMPILE_FAILED,
-                          std::format("the build exited with code {}", finished.value().exitCode),
-                          result
-                        );
+                        const auto advice = engine::addon_toolchain_advice(mOutput);
+                        const auto reason = advice.empty() ?
+                          std::format("the build exited with code {}", finished.value().exitCode) : std::string(advice);
+                        mReply.fail(protocol_error_code::COMPILE_FAILED, reason, result);
                     }
                     return true;
                 }

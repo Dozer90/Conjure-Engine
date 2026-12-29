@@ -195,7 +195,7 @@ namespace conjure::editor::moving {
           const std::string &name,
           const core::error &error
         ) {
-            if (name.empty() || plan.names.contains(name)) {
+            if (plan.observe || name.empty() || plan.names.contains(name)) {
                 return error;
             }
             plan.warnings.push_back(std::format("Check {} for paths. Conjure could not read it.", name));
@@ -215,6 +215,9 @@ namespace conjure::editor::moving {
             }
             auto read = core::json::document::parse(json);
             if (!read.has_value()) {
+                if (plan.observe) {
+                    return read.get_error();
+                }
                 return unreadable(plan, name, support::invalid_args(std::format(
                   "Repair {} before moving assets. {}", name.empty() ? plan.root.projectFile : name,
                   read.get_error().message()
@@ -623,7 +626,7 @@ namespace conjure::editor::moving {
         return found == plan.names.end() ? std::string(relative) : found->second;
     }
 
-    void visit_paths(
+    core::result<void> visit_paths(
       changes &plan,
       const std::string &name,
       const std::string &source,
@@ -631,9 +634,9 @@ namespace conjure::editor::moving {
     ) {
         if (core::str::iends_with(name, ".cs")) {
             inspect_script(plan, name, source, {});
-        } else {
-            (void) patch_document(plan, name, source, database);
+            return core::status::success();
         }
+        return patch_document(plan, name, source, database);
     }
 
     core::result<void> gather_references(editor_context &context, changes &plan) {

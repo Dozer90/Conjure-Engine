@@ -1537,6 +1537,21 @@ TEST_SUITE("assets/asset_database") {
         CHECK(stale == expected);
     }
 
+    TEST_CASE("asset_database - a follow-up warning belongs only to the import that produced it") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("robot.ta", "sub Body\nwarn first\nrobot");
+        fixture.scan_and_import();
+        const auto id = fixture.id_of("robot.ta");
+        const auto attempt = fixture.database->last_import(id).attempt;
+        fixture.database->add_import_warning(id, attempt, "second");
+        const std::vector<std::string> both = {"first", "second"};
+        CHECK(fixture.database->last_import(fixture.id_of("robot.ta#Body")).warnings == both);
+        fixture.write_source("robot.ta", "no problem");
+        CONJURE_REQUIRE_OK(fixture.database->import(std::array{id}, fixture.jobs));
+        fixture.database->add_import_warning(id, attempt, "stale");
+        CHECK(fixture.database->last_import(id).warnings.empty());
+    }
+
     TEST_CASE("asset_database - last import messages follow the source until its next import") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};

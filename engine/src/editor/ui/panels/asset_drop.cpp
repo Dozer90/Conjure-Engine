@@ -703,7 +703,10 @@ namespace conjure::editor::ui {
         }
         const core::result<core::json::document> imported = context.dispatcher().run_step(request, entry);
         if (!imported.has_value()) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "ui: {} failed: {}", request.name, imported.get_error().message());
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "ui: {} failed: {}", request.name,
+              support::import_problem(context, imported.get_error().message())
+            );
             return;
         }
         if (entry.undo.empty()) {
@@ -839,7 +842,7 @@ namespace conjure::editor::ui {
               LOG_EDITOR,
               "ui: asset.import of '{}' failed: {}",
               file.source,
-              imported.get_error().message()
+              support::import_problem(context, imported.get_error().message())
             );
             return;
         }

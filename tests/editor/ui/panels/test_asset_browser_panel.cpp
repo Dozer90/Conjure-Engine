@@ -4391,6 +4391,39 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(test.editor.context().asset_database()).contains(*id));
     }
 
+    TEST_CASE("asset_browser_panel - a skipped document shared by mixed and unchecked rows is explained once") {
+        used_files test;
+        const auto one = test.add_picture("box/one.png");
+        const auto two = test.add_picture("box/two.png");
+        (void) test.use(one);
+        (void) test.add_material("paint.cmat", one);
+        const auto broken = std::format(R"({{"textures":{{"normal":"{}","baseColour":"{}")", one, two);
+        editor_test::write_file_with_folders(test.root / "paint.cmat", broken);
+        test.delete_folder("box");
+
+        usize used = 0;
+        usize check = 0;
+        usize problems = 0;
+        for (const auto &label : items_of(kit::widget_kind::LABEL)) {
+            const auto line = record().text_of(label);
+            if (line.starts_with("Used by ")) {
+                ++used;
+                CHECK(line == "Used by test");
+            }
+            if (line.starts_with("Check ")) {
+                ++check;
+                CHECK(line == "Check paint.cmat");
+            }
+            if (line.find("Skipped 'assets://paint.cmat'") != std::string_view::npos) {
+                ++problems;
+            }
+        }
+        CHECK(used == 1);
+        CHECK(check == 1);
+        CHECK(problems == 1);
+        CHECK(editor_test::read_text_file(test.root / "paint.cmat") == broken);
+    }
+
     TEST_CASE("asset_browser_panel - a used folder too large to undo is left to the question about undo") {
         used_files test;
         const auto entity = test.use(test.add_picture("box/sky.png"));

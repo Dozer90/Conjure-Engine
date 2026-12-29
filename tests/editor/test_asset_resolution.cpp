@@ -476,6 +476,63 @@ TEST_SUITE("editor/asset_resolution") {
         }
     }
 
+    TEST_CASE("asset.delete - a broken document matters only to the id or path in its current text") {
+        resolution_fixture test;
+        std::string owner = "paint.cmat";
+        bool model = false;
+        SUBCASE("a material names the id") {}
+        SUBCASE("a model names the path") {
+            model = true;
+            owner = "tree.gltf";
+        }
+        test.only_user(owner, model ? std::string(TREE) : test.material());
+        const auto old = test.sky;
+        test.sky = test.texture("box/sea.png");
+        const auto other = test.texture("box/land.png");
+        const auto file = test.assets / owner;
+        const auto before = test.confirm(test.ask(""));
+        const auto broken = model ? std::string(R"({"images":[{"uri":"box/sea.png")") :
+          std::string(R"({"textures":{"normal":")") + test.sky;
+        editor_test::write_file_with_folders(file, broken);
+        const auto preview = test.editor.ok("asset.delete", test.ask(""));
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 1);
+        CHECK(texts(rows[0]["users"]) == std::vector<std::string>{"assets://" + owner});
+        CHECK(rows[0]["reason"].as_string().find("may use it") != std::string_view::npos);
+        CHECK(rows[0]["reason"].as_string().find(owner) != std::string_view::npos);
+        CHECK(rows[0]["skipped"].size() == 1);
+        CHECK_FALSE(rows[0]["canReplace"].as_bool(true));
+        CHECK_FALSE(test.editor.send("asset.delete", test.ask("replace", other)).ok);
+        CHECK_FALSE(test.editor.send("asset.delete", before).ok);
+        CHECK(editor_test::read_text_file(file) == broken);
+        CHECK(std::filesystem::exists(test.assets / "box/sea.png"));
+
+        // Stale importer dependencies must not turn an unrelated deletion into another question.
+        test.sky = old;
+        CHECK(test.editor.ok("asset.delete", test.ask("")).root()["referenceRows"].size() == 0);
+    }
+
+    TEST_CASE("asset.delete - a document that cannot open is skipped by name with the reason") {
+        resolution_fixture test;
+        test.only_user("paint.cmat", test.material());
+        test.sky = test.texture("sea.png");
+        const auto file = test.assets / "paint.cmat";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        REQUIRE(std::filesystem::create_directory(file, error));
+        const auto preview = test.editor.ok("asset.delete", test.ask(""));
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0]["skipped"].size() == 1);
+        CHECK(rows[0]["reason"].as_string().find("Skipped 'assets://paint.cmat'") != std::string_view::npos);
+        CHECK(rows[0]["reason"].as_string().find("changed outside Conjure") != std::string_view::npos);
+        CHECK_FALSE(rows[0]["canReplace"].as_bool(true));
+        CHECK_FALSE(test.editor.send("asset.delete", test.ask("clear")).ok);
+        CHECK(std::filesystem::is_directory(file));
+        REQUIRE(std::filesystem::remove(file, error));
+        CHECK(test.editor.ok("asset.delete", test.ask("")).root()["referenceRows"].size() == 0);
+    }
+
     TEST_CASE("asset.delete - only an explicit choice for each direct user enables removal") {
         resolution_fixture test;
         const auto revision = test.editor.context().revision();
@@ -1997,6 +2054,77 @@ TEST_SUITE("editor/asset_resolution") {
             CHECK(refused.errorDetails.root()["usedCount"].as_u64() == 1);
             CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
         }
+    }
+
+    TEST_CASE("asset.delete_folder - a newly saved scene has stopped using all ten selected pictures") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        std::vector<std::string> entities = {test.sprite};
+        std::vector<std::string> pictures = {test.sky};
+        for (usize i = 1; i < 10; ++i) {
+            pictures.push_back(test.texture(std::format("box/picture{}.png", i)));
+            entities.push_back(editor.create_entity(std::format("Picture {}", i)));
+            test.show(entities.back(), pictures.back());
+        }
+        (void) editor.ok("scene.save");
+        for (const auto &entity : entities) {
+            (void) editor.ok("component.remove", core::json::object({{"entity", entity}, {"type", "sprite"}}));
+        }
+        (void) editor.ok("scene.save");
+
+        // The second save replaced the file. Its first import still names all the pictures.
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto scene = database.find_by_path(editor_test::TEST_SCENE);
+        REQUIRE(scene.has_value());
+        const auto before = database.dependencies_of(*scene);
+        const auto saved = editor_test::read_text_file(editor_test::test_scene_file(editor));
+        for (const auto &picture : pictures) {
+            REQUIRE(std::ranges::any_of(before, [&](const auto &id) { return id.to_string() == picture; }));
+            REQUIRE(saved.find(picture) == std::string::npos);
+        }
+        const auto preview = editor.ok("asset.delete_folder", test.ask("", "", true));
+        CHECK(preview.root()["deleteCount"].as_u64() == 10);
+        CHECK(preview.root()["referenceRows"].size() == 0);
+        CHECK(preview.root()["ready"].as_bool());
+    }
+
+    TEST_CASE("asset.delete - a picture name on an entity does not bring a removed scene reference back") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        test.sky = test.texture("sea.png");
+        const auto sea = editor.create_entity("sea.png");
+        test.show(sea, test.sky);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("component.remove", core::json::object({{"entity", sea}, {"type", "sprite"}}));
+        (void) editor.ok("scene.save");
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto scene = database.find_by_path(editor_test::TEST_SCENE);
+        REQUIRE(scene.has_value());
+        const auto before = database.dependencies_of(*scene);
+        REQUIRE(std::ranges::any_of(before, [&](const auto &id) { return id.to_string() == test.sky; }));
+        const auto saved = editor_test::read_text_file(editor_test::test_scene_file(editor));
+        REQUIRE(saved.find("sea.png") != std::string::npos);
+        REQUIRE(saved.find(test.sky) == std::string::npos);
+        const auto preview = editor.ok("asset.delete", test.ask(""));
+        CHECK(preview.root()["referenceRows"].size() == 0);
+        CHECK(preview.root()["ready"].as_bool());
+    }
+
+    TEST_CASE("asset.delete - an escaped path in a damaged scene still counts in another letter case") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        (void) editor.ok("component.remove", core::json::object({{"entity", test.sprite}, {"type", "sprite"}}));
+        (void) editor.ok("scene.save");
+        const auto file = editor_test::test_scene_file(editor);
+        const std::string broken = R"({"name":"BOX\/SKY.PNG")";
+        editor_test::write_file_with_folders(file, broken);
+        const auto preview = editor.ok("asset.delete", test.ask(""));
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0]["skipped"].size() == 1);
+        CHECK(rows[0]["reason"].as_string().find("may use it") != std::string_view::npos);
+        CHECK_FALSE(rows[0]["canReplace"].as_bool(true));
+        CHECK(editor_test::read_text_file(file) == broken);
     }
 
     TEST_CASE("asset.delete - a scene saved without the reference is no user, whatever its last import noted") {

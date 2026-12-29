@@ -24,6 +24,7 @@ namespace conjure::editor {
             REQUIRED_PATH,   // a widget that must be named even in a form not yet playable
             INHERITED,  // the pointer holds the source file, not a field to patch in the derived widget
             INSTANCE,   // of a prefab: it can be unpacked, but never take another prefab
+            UNCHECKED,  // a document that must be skipped, even if its last good import named an asset
             UNCERTAIN
         };
 

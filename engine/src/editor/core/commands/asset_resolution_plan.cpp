@@ -236,6 +236,7 @@ namespace conjure::editor::resolving {
             std::set<std::string> users = {};
             std::set<std::string> stuck = {};       // the users with a place that can't be cleared
             std::string why = "";
+            std::set<std::string> skipped = {};
             bool instances = false;
             bool required = false;
             for (const auto &use : entry.sites) {
@@ -251,7 +252,11 @@ namespace conjure::editor::resolving {
                     stuck.insert(use.owner);
                 }
                 if (!use.reason.empty()) {
-                    why = use.reason;
+                    if (use.kind == storage::UNCHECKED) {
+                        skipped.insert(use.reason);
+                    } else {
+                        why = use.reason;
+                    }
                     stuck.insert(use.owner);
                 }
             }
@@ -264,6 +269,13 @@ namespace conjure::editor::resolving {
             if (users.empty()) {
                 work.choices.erase(key);
                 continue;
+            }
+            const std::string confirmedReason = why;
+            for (const auto &problem : skipped) {
+                if (!why.empty()) {
+                    why += ' ';
+                }
+                why += problem;
             }
             const bool canReplace = why.empty() && !instances && !entry.type.empty();
             if (required && why.empty()) {
@@ -298,14 +310,28 @@ namespace conjure::editor::resolving {
                     ));
                 }
             }
-            byPath.emplace(row_place(entry.path, entry.part, key), core::json::object({
+            auto row = core::json::object({
               {"asset", key}, {"path", entry.path}, {"part", entry.part}, {"type", entry.type},
               {"users", names_array(users, users.size())},
               {"action", answer.action}, {"to", answer.to}, {"reason", why},
               {"deadLinks", names_array(stuck, work.folder.empty() && entry.missing ? stuck.size() : 0)},
               {"canMove", !work.folder.empty() && !entry.missing && !entry.type.empty()},
               {"canReplace", canReplace}
-            }));
+            });
+            if (!skipped.empty()) {
+                // Keep the complete users and reason for consent and for commands. The question can
+                // distinguish a live use even when the saved copy of that same scene was unreadable.
+                std::set<std::string> confirmed = {};
+                for (const auto &use : entry.sites) {
+                    if (use.kind != storage::UNCHECKED && !work.removed.contains(use.owner)) {
+                        confirmed.insert(use.owner);
+                    }
+                }
+                row.set("confirmedUsers", names_array(confirmed, confirmed.size()));
+                row.set("confirmedReason", confirmedReason);
+                row.set("skipped", names_array(skipped, skipped.size()));
+            }
+            byPath.emplace(row_place(entry.path, entry.part, key), std::move(row));
         }
         auto rows = core::json::document::array();
         for (const auto &[place, row] : byPath) {

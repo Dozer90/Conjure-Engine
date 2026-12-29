@@ -30,10 +30,12 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <initializer_list>
 #include <semaphore>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -1431,6 +1433,41 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         view.wait_for("1 change");
         view.change("filter", "linear");
         CHECK(view.panel.close_question(context).empty());
+    }
+
+    TEST_CASE("asset_properties_panel - a read-only sidecar names the file and remedy without a code or temp path") {
+        properties_view view = {};
+        const auto id = view.add("brick.png");
+        view.panel.show(id, true);
+        view.change("filter", "point");
+        const auto before = view.meta();
+        const auto file = view.editor.project_directory() / "assets/brick.png.meta";
+        std::error_code error = {};
+        const auto saved = std::filesystem::status(file, error).permissions();
+        REQUIRE_FALSE(error);
+        std::filesystem::permissions(file, std::filesystem::perms::owner_read, error);
+        REQUIRE_FALSE(error);
+        view.editor.log().allow_errors();
+        const bool ok = view.panel.apply_all(view.editor.context());
+        std::filesystem::permissions(file, saved, error);
+        REQUIRE_FALSE(error);
+        REQUIRE_FALSE(ok);
+        CHECK(view.meta() == before);
+        view.wait_for("The last import failed");
+        const auto &record = view.uiKit.kit().record();
+        std::string words = {};
+        for (const auto &item : record.items()) {
+            if (item.kind == kit::widget_kind::LABEL) {
+                words += std::string(record.text_of(item)) + " ";
+            }
+        }
+        CHECK(words.find("assets://brick.png.meta") != std::string::npos);
+        CHECK(words.find("The file is read-only.") != std::string::npos);
+        CHECK(words.find("write to this file and try again.") != std::string::npos);
+        CHECK(words.find("IO_ERROR") == std::string::npos);
+        CHECK(words.find("replace '") == std::string::npos);
+        CHECK(view.panel.apply_all(view.editor.context()));
+        CHECK(view.meta() != before);
     }
 
     TEST_CASE("asset_properties_panel - a failed Apply keeps the current file's pending changes and exact bytes") {

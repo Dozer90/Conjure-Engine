@@ -478,8 +478,9 @@ decides run-length or flat per scanline as Radiance does (stb_image keeps readin
 it checks `texture_asset::MAX_DIMENSION` and a data-size floor (`smallest_scanline` per row) before allocating; and
 it refuses truncated or corrupt scanlines with `DECODE_FAILED` instead of reading past the end. `decode_rgba8`
 reduces its floats as stb_image reduces HDR (`reduce_radiance`: gamma 1/2.2, rounded half up, opaque). stb_image's
-HDR loader is still compiled (`third_party/src/stb_impl.c`), but neither decoder nor `core::image::load_png` (PNG
-signature only) hands it a Radiance file. `test_environment_asset.cpp` covers flat files at every width, a file
+Radiance reader is disabled with `STBI_NO_HDR` in `third_party/src/stb_impl.c`. Both decoders handle Radiance
+before calling stb_image and `core::image::load_png` requires a PNG signature. Keep `stbi_loadf_from_memory` for
+converting ordinary images to floats. `test_environment_asset.cpp` covers flat files at every width, a file
 cooked twice and after a JPEG XL decode, mixed scanlines, header variants, malformed and oversized headers,
 truncated data and the 8-bit reduction.
 
