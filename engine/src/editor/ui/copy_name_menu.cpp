@@ -1,6 +1,7 @@
 #include "editor/ui/copy_name_menu.h"
 
 #include "editor/kit/colour_forms.h"
+#include "editor/ui/ui_common.h"
 
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/kit.h"
@@ -121,9 +122,12 @@ namespace conjure::editor::ui {
         if (!written.has_value() && !context.user_config_directory().empty() &&
           (warned == nullptr || !std::exchange(*warned, true))) {
             CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "the form of a value could not be saved ({}): it lasts this session",
-              written.get_error().to_string()
+              LOG_EDITOR, "{}",
+              support::failure_text(
+                "Couldn't save the value format.",
+                written.get_error().message(),
+                support::SESSION_CHOICE
+              )
             );
         }
     }

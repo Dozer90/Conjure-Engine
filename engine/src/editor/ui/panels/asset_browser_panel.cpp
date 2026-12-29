@@ -129,7 +129,10 @@ namespace conjure::editor::ui {
             const std::chrono::duration<f64> blocked = std::chrono::steady_clock::now() - asked;
             context.dispatcher().extend_deadlines(blocked.count());
             if (!opened.has_value()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "Could not open the folder: {}", opened.get_error().to_string());
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text("Couldn't open the folder.", opened.get_error().message())
+                );
             }
         }
 
@@ -2773,9 +2776,12 @@ namespace conjure::editor::ui {
         );
         if (!written.has_value() && !context.user_config_directory().empty() && !std::exchange(mViewWarned, true)) {
             CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "the Assets panel's view could not be saved ({}): it lasts this session",
-              written.get_error().to_string()
+              LOG_EDITOR, "{}",
+              support::failure_text(
+                "Couldn't save the Assets view.",
+                written.get_error().message(),
+                support::SESSION_CHOICE
+              )
             );
         }
     }

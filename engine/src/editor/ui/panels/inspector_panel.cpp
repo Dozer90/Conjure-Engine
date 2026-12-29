@@ -813,14 +813,20 @@ namespace conjure::editor::ui {
             request.clientId = 0;
             const core::result<persist_pin_result> pinned = context.play().pin(request);
             if (!pinned.has_value()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "ui: pin failed: {}", support::error_text(pinned.get_error()));
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text("Couldn't pin this item.", pinned.get_error().message())
+                );
             }
         }
 
         void unpin_or_warn(editor_context &context, const persist_unpin_request &request) {
             const core::result<usize> removed = context.play().unpin(request);
             if (!removed.has_value()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "ui: unpin failed: {}", support::error_text(removed.get_error()));
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text("Couldn't unpin this item.", removed.get_error().message())
+                );
             }
         }
 
@@ -2272,7 +2278,10 @@ namespace conjure::editor::ui {
         std::vector<std::string> missingObjects = {};
         auto value = access::read_component(scene, entity, id.value(), &missingObjects);
         if (!value.has_value()) {
-            section.note(support::error_text(value.get_error()), kit::colour_token::ERR);
+            section.note(
+              support::failure_text(std::format("Couldn't read {}.", title), value.get_error().message()),
+              kit::colour_token::ERR
+            );
             return;
         }
         const entity_name_fn entityName = entity_names(scene);
@@ -2469,7 +2478,10 @@ namespace conjure::editor::ui {
             value = access::read_component(scene, entity, id.value(), &missingObjects);
         }
         if (!value.has_value()) {
-            section.note(support::error_text(value.get_error()), kit::colour_token::ERR);
+            section.note(
+              support::failure_text(std::format("Couldn't read {}.", title), value.get_error().message()),
+              kit::colour_token::ERR
+            );
             return;
         }
 

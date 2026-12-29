@@ -116,10 +116,14 @@ namespace conjure::editor::ui::project_flow {
             );
             if (!saved.has_value()) {
                 CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "new projects: '{}' is remembered for this session only ({})",
-                  support::utf8_from_path(location),
-                  saved.get_error().to_string()
+                  LOG_EDITOR, "{}",
+                  support::failure_text(
+                    std::format(
+                      "Couldn't save '{}' as the location for new projects.", support::utf8_from_path(location)
+                    ),
+                    saved.get_error().message(),
+                    support::SESSION_CHOICE
+                  )
                 );
             }
         }

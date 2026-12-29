@@ -404,6 +404,8 @@ TEST_SUITE("editor/ui/editor_layer") {
         store.remember("inspector:Transform", 150.0f);
         store.remember("table:assets/Type", 160.0f);
         CHECK(editor.log().messages(core::log_level::WARN).size() == 1);
+        CHECK(editor.log().contains(core::log_level::WARN, "Couldn't save column widths for 'inspector:Transform'. "));
+        CHECK(editor.log().contains(core::log_level::WARN, "This warning appears once."));
     }
 
     TEST_CASE("editor_layer - attaching gives the window the editor icon") {

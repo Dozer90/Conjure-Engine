@@ -135,7 +135,10 @@ namespace conjure::editor::ui {
             const auto text = core::json::object({{"speed", speed}}).to_string();
             const auto result = context.filesystem().write_file_atomic(FILE_NAME, std::as_bytes(std::span(text)));
             if (!result.has_value()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "Could not save Scene speed: {}", result.get_error().to_string());
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text("Couldn't save the Scene speed.", result.get_error().message())
+                );
             }
         }
 
@@ -151,7 +154,10 @@ namespace conjure::editor::ui {
             lockPosition = kit::mouse_position().value_or(press);
             const auto result = engine.window->set_cursor_mode(platform::cursor_mode::DISABLED);
             if (!result.has_value()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot lock the Scene pointer: {}", result.get_error().to_string());
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text("Couldn't lock the Scene pointer.", result.get_error().message())
+                );
                 return;
             }
             captured = true;
@@ -168,7 +174,10 @@ namespace conjure::editor::ui {
             }
             const auto result = engine.window->set_cursor_mode(platform::cursor_mode::NORMAL);
             if (!result.has_value()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot release the Scene pointer: {}", result.get_error().to_string());
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text("Couldn't release the Scene pointer.", result.get_error().message())
+                );
                 return;
             }
             if (engine.window->is_focused() && !kit::application_focus_lost()) {
@@ -1720,9 +1729,12 @@ namespace conjure::editor::ui {
         });
         if (!written.has_value() && !folder.empty() && !std::exchange(mExposureSaveWarned, true)) {
             CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "Could not save the Scene exposure preference ({}). It lasts this session.",
-              written.get_error().to_string()
+              LOG_EDITOR, "{}",
+              support::failure_text(
+                "Couldn't save the Scene exposure.",
+                written.get_error().message(),
+                support::SESSION_CHOICE
+              )
             );
         }
     }

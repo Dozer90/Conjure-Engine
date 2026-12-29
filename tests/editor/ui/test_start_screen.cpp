@@ -395,6 +395,31 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(recorded(start_screen::RECENT_ROW_KEY).text == kit::colour_token::STRONG);
     }
 
+    TEST_CASE("start_screen - a new project can open even when its location cannot be saved") {
+        const testing::temp_directory parent = {};
+        const testing::temp_directory directory = {};
+        editor_test::headless_editor editor(without_project());
+        REQUIRE(std::filesystem::create_directories(directory.file(USER_SETTINGS_FILE_NAME)));
+        editor.context().set_user_config_directory(directory.path());
+        start_screen screen = {};
+        CONJURE_REQUIRE_OK(screen.create_project(editor.context(), parent.path().generic_string(), "Woods"));
+        CHECK(editor.context().host()->has_pending_project_open());
+        CHECK(editor.log().contains(core::log_level::WARN, "as the location for new projects."));
+        CHECK(editor.log().contains(core::log_level::WARN, "This choice lasts for this session."));
+    }
+
+    TEST_CASE("start_screen - a failed recent list save names the project that will return") {
+        const testing::temp_directory directory = {};
+        const auto gone = directory.file("Gone");
+        editor_test::headless_editor editor(without_project(settings_listing({{gone.generic_string(), "Gone"}})));
+        REQUIRE(std::filesystem::create_directories(directory.file(USER_SETTINGS_FILE_NAME)));
+        editor.context().set_user_config_directory(directory.path());
+        start_screen screen = {};
+        CHECK_FALSE(screen.remove_recent(editor.context(), gone).has_value());
+        CHECK(editor.log().contains(core::log_level::WARN, "Couldn't save the recent projects list. "));
+        CHECK(editor.log().contains(core::log_level::WARN, "Gone' will be back next time."));
+    }
+
     TEST_CASE("start_screen - a recent project can be removed from the list and from the settings file") {
         testing::temp_directory present = {};
         write_project(present, "Present");

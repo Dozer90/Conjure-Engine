@@ -2,6 +2,7 @@
 
 #include "editor/core/scene_view.h"
 #include "editor/ui/scene_picture.h"
+#include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
@@ -50,7 +51,8 @@ namespace conjure::editor::ui {
                 const core::result<void> released = context.engine().release_game_cursor();
                 if (!released.has_value()) {
                     CONJURE_LOG_WARN(
-                      LOG_EDITOR, "Game panel: the game keeps the mouse: {}", released.get_error().to_string()
+                      LOG_EDITOR, "{}",
+                      support::failure_text("The game still has the mouse.", released.get_error().message())
                     );
                 }
             }
@@ -62,9 +64,8 @@ namespace conjure::editor::ui {
               platform::change_cursor_mode(*window, engineContext.input, EDITOR_CURSOR_MODE);
             if (!restored.has_value()) {
                 CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "Game panel: the cursor the game set could not be given back to the editor: {}",
-                  restored.get_error().to_string()
+                  LOG_EDITOR, "{}",
+                  support::failure_text("Couldn't restore the editor cursor.", restored.get_error().message())
                 );
             }
         }
@@ -82,9 +83,11 @@ namespace conjure::editor::ui {
             const core::result<void> returned = app.return_game_cursor();
             if (!returned.has_value()) {
                 CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "Game panel: the game has the mouse again, but not its cursor mode: {}",
-                  returned.get_error().to_string()
+                  LOG_EDITOR, "{}",
+                  support::failure_text(
+                    "The game has the mouse again. Couldn't restore its cursor mode.",
+                    returned.get_error().message()
+                  )
                 );
             }
             return false;
@@ -241,9 +244,12 @@ namespace conjure::editor::ui {
         });
         if (!result.has_value() && !folder.empty() && !std::exchange(mShowSaveWarned, true)) {
             CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "Could not save Show on Play ({}). It lasts this session.",
-              result.get_error().to_string()
+              LOG_EDITOR, "{}",
+              support::failure_text(
+                "Couldn't save Show on Play.",
+                result.get_error().message(),
+                support::SESSION_CHOICE
+              )
             );
         }
     }

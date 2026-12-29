@@ -32,6 +32,8 @@
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
+#include "conjure/ecs/world.h"
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/persist_list.h"
@@ -809,6 +811,40 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/inspector_panel") {
+
+    TEST_CASE("inspector_panel - an unreadable component names the section and gives the reason") {
+        editor_test::headless_editor editor = {};
+        auto type = ecs::describe_component<inspector_test::mixer>();
+        type.serializer.writeJson = [](const void *, core::json::writer &) -> core::result<void> {
+            return core::make_error(core::error_code::IO_FAILURE, "no signal");
+        };
+        auto &scene = editor.scene();
+        const auto registered = editor.context().engine_context().components->register_described(type);
+        CONJURE_REQUIRE_OK(registered);
+        const std::string guid = editor.create_entity("Silent");
+        CONJURE_REQUIRE_OK(scene.world().add_raw(scene.find_guid(uuid_of(guid)), *registered));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(std::ranges::any_of(record().items(), [](const kit::record_item &item) {
+            return text_of(item) == "Couldn't read Inspector mixer. No signal.";
+        }));
+    }
+
+    TEST_CASE("inspector_panel - an unsaved value format still applies this session") {
+        editor_test::headless_editor editor = {};
+        editor.context().set_keeps_column_widths(true);
+        const testing::temp_directory directory = {};
+        REQUIRE(std::filesystem::create_directories(directory.file(USER_SETTINGS_FILE_NAME)));
+        editor.context().set_user_config_directory(directory.path());
+        keep_form(editor.context(), "sprite.colour", "hex");
+        CHECK(editor.log().contains(core::log_level::WARN, "Couldn't save the value format. "));
+        CHECK(editor.log().contains(core::log_level::WARN, "This choice lasts for this session."));
+    }
 
     TEST_CASE("inspector_panel - constructs over a drawer registry") {
         property_drawer_registry drawers = {};

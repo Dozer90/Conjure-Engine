@@ -613,7 +613,9 @@ namespace conjure::editor::ui {
             if (!answers->is_trusted(folder)) {
                 const auto saved = answers->trust(folder, true, "editor");
                 if (!saved.has_value()) {
-                    mTrustPromptError = support::error_text(saved.get_error());
+                    mTrustPromptError = support::failure_text(
+                      "Couldn't trust this project.", saved.get_error().message()
+                    );
                     return false;
                 }
             }
@@ -636,7 +638,7 @@ namespace conjure::editor::ui {
           core::json::object({{"path", path}})
         );
         if (!trusted.has_value()) {
-            mTrustPromptError = support::error_text(trusted.get_error());
+            mTrustPromptError = support::failure_text("Couldn't trust this project.", trusted.get_error().message());
             return false;
         }
         // project.trust closed the question. The open is a command like any other: a refusal (the editor is

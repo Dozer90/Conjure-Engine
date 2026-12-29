@@ -545,6 +545,25 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/export_dialog") {
+    TEST_CASE("export_dialog - a failed startup preference save explains what still applies") {
+        editor_test::headless_editor editor(exporting_editor());
+        const testing::temp_directory directory = {};
+        REQUIRE(std::filesystem::create_directories(directory.file(USER_SETTINGS_FILE_NAME)));
+        editor.context().set_user_config_directory(directory.path());
+        editor.context().set_keeps_column_widths(true);
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        ImGui::ActivateItemByID(recorded(export_dialog::STARTUP_KEY).id);
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        CHECK(editor.log().contains(core::log_level::WARN, "Couldn't save Check Game Startup. "));
+        CHECK(editor.log().contains(core::log_level::WARN, "This choice lasts for this session."));
+    }
+
 
     TEST_CASE("export_dialog - constructs closed and idle") {
         export_dialog dialog = {};

@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
 #include "editor/ui/own_layouts.h"
+#include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/input.h"
@@ -22,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <map>
 #include <set>
@@ -318,10 +320,12 @@ namespace conjure::editor::ui {
                 mSavedLayout = std::move(text).value();
             } else if (text.get_error().generic_code() != core::error_code::NOT_FOUND) {
                 CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "the layout file {} could not be read ({}); the default layout is used",
-                  mLayoutFile,
-                  text.get_error().to_string()
+                  LOG_EDITOR, "{}",
+                  support::failure_text(
+                    std::format("The layout file '{}' could not be read.", mLayoutFile),
+                    text.get_error().message(),
+                    "The default layout is in use."
+                  )
                 );
             }
         }
@@ -380,10 +384,11 @@ namespace conjure::editor::ui {
         // ImGui asks again after the next change: one warning until a save works again, not one per change.
         if (!mLayoutSaveFailed) {
             CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "the layout could not be saved to {}: {}",
-              mLayoutFile,
-              saved.get_error().to_string()
+              LOG_EDITOR, "{}",
+              support::failure_text(
+                std::format("The layout could not be saved to '{}'.", mLayoutFile),
+                saved.get_error().message()
+              )
             );
         }
         mLayoutSaveFailed = true;

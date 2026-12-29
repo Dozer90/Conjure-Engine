@@ -491,10 +491,12 @@ namespace conjure::editor::ui {
         );
         if (!saved.has_value()) {
             CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "recent projects: '{}' left this session's list only ({})",
-              support::utf8_from_path(removed),
-              saved.get_error().to_string()
+              LOG_EDITOR, "{}",
+              support::failure_text(
+                "Couldn't save the recent projects list.",
+                saved.get_error().message(),
+                std::format("'{}' will be back next time.", support::utf8_from_path(removed))
+              )
             );
             mRecentProblem = std::format(
               "The list could not be saved, so the project comes back next time: {}",

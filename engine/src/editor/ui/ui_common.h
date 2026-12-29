@@ -165,10 +165,15 @@ namespace conjure::editor::ui::support {
     /// </summary>
     [[nodiscard]] u64 coalesce_key(std::string_view guid, std::string_view path);
 
+    inline constexpr std::string_view SESSION_CHOICE = "This choice lasts for this session.";
+
     /// <summary>
-    /// The error text of a failed command result ("INVALID_ARGS: args.name ...").
+    /// A plain error for a panel or the Console. Supply complete opening and closing sentences only where
+    /// needed. The reason is the message itself, without the command's or system's error code.
     /// </summary>
-    [[nodiscard]] std::string error_text(const core::error &error);
+    [[nodiscard]] std::string failure_text(
+      std::string_view action, std::string_view reason, std::string_view consequence = {}
+    );
 
     /// <summary>
     /// The theme the editor shows: the Theme editor's preview while the attached UI layer's theme applier has one,

@@ -26,6 +26,7 @@
 #include "conjure/platform/window.h"
 
 #include <chrono>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -53,7 +54,10 @@ namespace conjure::editor::ui {
                 );
                 return;
             }
-            CONJURE_LOG_WARN(LOG_EDITOR, "window icon not set: {}", applied.get_error().to_string());
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "{}",
+              support::failure_text("Couldn't set the window icon.", applied.get_error().message())
+            );
         }
 
         /// <summary>
@@ -227,7 +231,10 @@ namespace conjure::editor::ui {
             const core::result<void> saved = mWorkspace->save_layout(*mContext);
             // INVALID_STATE: no ImGui context (a test without a frame scope), so no layout to save.
             if (!saved.has_value() && !saved.get_error().is(core::error_code::INVALID_STATE)) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "the layout could not be saved: {}", saved.get_error().to_string());
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text("The layout could not be saved.", saved.get_error().message())
+                );
             }
         }
         mWorkspace.reset();
@@ -256,7 +263,13 @@ namespace conjure::editor::ui {
             // ordinary threshold, speed, and modifiers, and an unmoved click still enters text on release.
             const auto locked = window->set_cursor_mode(platform::cursor_mode::DISABLED);
             if (!locked.has_value()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot lock the number pointer: {}", locked.get_error().to_string());
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text(
+                    "Couldn't lock the pointer while editing a number.",
+                    locked.get_error().message()
+                  )
+                );
                 return;
             }
             mNumberPress = press;
@@ -280,7 +293,13 @@ namespace conjure::editor::ui {
         if (window != nullptr && window->current_cursor_mode() == platform::cursor_mode::DISABLED) {
             const auto released = window->set_cursor_mode(platform::cursor_mode::NORMAL);
             if (!released.has_value()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot release the number pointer: {}", released.get_error().to_string());
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text(
+                    "Couldn't release the pointer while editing a number.",
+                    released.get_error().message()
+                  )
+                );
                 return;
             }
             if (restore && window->is_focused() && !kit::application_focus_lost()) {
@@ -439,10 +458,12 @@ namespace conjure::editor::ui {
             );
             if (!written.has_value() && !context.user_config_directory().empty() && !std::exchange(warned, true)) {
                 CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "column widths: '{}' could not be saved ({}); widths last this session, later failures unreported",
-                  key,
-                  written.get_error().to_string()
+                  LOG_EDITOR, "{}",
+                  support::failure_text(
+                    std::format("Couldn't save column widths for '{}'.", key),
+                    written.get_error().message(),
+                    "The widths last for this session. This warning appears once."
+                  )
                 );
             }
         };

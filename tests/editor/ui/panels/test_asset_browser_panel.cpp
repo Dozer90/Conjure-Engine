@@ -837,6 +837,27 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/asset_browser_panel") {
+    TEST_CASE("asset_browser_panel - a failed view save explains that the new view lasts this session") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory directory = {};
+        REQUIRE(std::filesystem::create_directories(directory.file(USER_SETTINGS_FILE_NAME)));
+        editor.context().set_user_config_directory(directory.path());
+        editor.context().set_keeps_column_widths(true);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto toggles = items_of(kit::widget_kind::TOGGLE);
+        const auto tiles = std::ranges::find_if(toggles, [](const kit::record_item &item) {
+            return record().text_of(item) == "Tiles";
+        });
+        REQUIRE(tiles != toggles.end());
+        ImGui::ActivateItemByID(tiles->id);
+        frames(scope, panel, editor, 2);
+        CHECK(editor.log().contains(core::log_level::WARN, "Couldn't save the Assets view. "));
+        CHECK(editor.log().contains(core::log_level::WARN, "This choice lasts for this session."));
+    }
+
 
     TEST_CASE("asset_browser_panel - removing a missing widget reports and preserves the required path") {
         required_widget test;

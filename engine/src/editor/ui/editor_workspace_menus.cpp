@@ -455,7 +455,17 @@ namespace conjure::editor::ui {
           core::json::object({{"path", path}})
         );
         if (!saved.has_value()) {
-            mSaveAsError = support::error_text(saved.get_error());
+            auto name = core::str::trim(path.substr(path.find_last_of("/\\") + 1));
+            constexpr std::string_view SUFFIX = ".scene.json";
+            if (core::str::iends_with(name, SUFFIX)) {
+                name.remove_suffix(SUFFIX.size());
+            }
+            const auto action = name.empty() ? "Couldn't save the scene." : std::format("Couldn't save '{}'.", name);
+            const auto &error = saved.get_error();
+            mSaveAsError = support::failure_text(
+              action, error.is(protocol_error_code::WRONG_PLAY_STATE) ?
+                "Stop the game before saving the scene." : error.message()
+            );
             return false;
         }
         mSaveAsError.clear();

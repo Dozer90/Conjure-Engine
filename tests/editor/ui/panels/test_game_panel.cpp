@@ -1,5 +1,7 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/temp_directory.h"
+
 #include "editor_test_support.h"
 
 #include "game_ui/hud_test_support.h"
@@ -18,6 +20,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
+#include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/aspect_ratio.h"
 #include "conjure/engine/engine_context.h"
@@ -36,8 +39,6 @@
 #include "conjure/ui/ui_runtime.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    #include "conjure/testing/temp_directory.h"
-
     #include "editor/core/scene_view.h"
 
     #include "conjure/editor/editor_error.h"
@@ -249,6 +250,18 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/game_panel") {
+    TEST_CASE("game_panel - Show on Play says that the choice lasts only for this session") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory directory = {};
+        REQUIRE(std::filesystem::create_directories(directory.file(USER_SETTINGS_FILE_NAME)));
+        editor.context().set_user_config_directory(directory.path());
+        editor.context().set_keeps_column_widths(true);
+        game_panel panel = {};
+        panel.toggle_show_on_play(editor.context());
+        CHECK(editor.log().contains(core::log_level::WARN, "Couldn't save Show on Play. "));
+        CHECK(editor.log().contains(core::log_level::WARN, "This choice lasts for this session."));
+    }
+
 
     TEST_CASE("game_panel - constructs titled Game, open, with nothing shown yet") {
         game_panel panel = {};

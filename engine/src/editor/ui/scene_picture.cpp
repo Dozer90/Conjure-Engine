@@ -1,6 +1,7 @@
 #include "editor/ui/scene_picture.h"
 
 #include "editor/core/scene_view.h"
+#include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/log_category.h"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 namespace conjure::editor::ui {
 
@@ -87,12 +89,11 @@ namespace conjure::editor::ui {
             if (!mFailureLogged) {
                 mFailureLogged = true;
                 CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "{}: no {}x{} render target, the picture is not shown: {}",
-                  mName,
-                  mPixels.x,
-                  mPixels.y,
-                  sized.get_error().to_string()
+                  LOG_EDITOR, "{}",
+                  support::failure_text(
+                    std::format("Couldn't show the {} picture at {} × {}.", mName, mPixels.x, mPixels.y),
+                    sized.get_error().message()
+                  )
                 );
             }
             return false;

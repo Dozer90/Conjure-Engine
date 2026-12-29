@@ -184,7 +184,7 @@ bool project_list_sections::apply(editor_context &context) {
       context, "project.set_settings", core::json::object({{"settings", patch}})
     );
     if (!result.has_value()) {
-        mError = support::error_text(result.get_error());
+        mError = support::failure_text("Couldn't save the project lists.", result.get_error().message());
         return false;
     }
     mBase = mDraft;

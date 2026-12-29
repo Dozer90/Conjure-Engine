@@ -27,6 +27,7 @@
 
 #include <array>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -145,6 +146,21 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/console_panel") {
+    TEST_CASE("console_panel - a failed preference save names the Console and preserves the system reason") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory directory = {};
+        REQUIRE(std::filesystem::create_directories(directory.file(USER_SETTINGS_FILE_NAME)));
+        editor.context().set_user_config_directory(directory.path());
+        editor.context().set_keeps_column_widths(true);
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        choose(editor, panel, scope, id_of(console_panel::GROUP_KEY));
+        CHECK(editor.log().contains(core::log_level::WARN, "Couldn't save Console preferences. "));
+        CHECK(editor.log().contains(core::log_level::WARN, USER_SETTINGS_FILE_NAME));
+    }
+
 
     TEST_CASE("console_panel - constructs open at the info level") {
         console_panel panel = {};

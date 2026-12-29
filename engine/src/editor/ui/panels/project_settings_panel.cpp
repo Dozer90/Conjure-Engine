@@ -343,8 +343,8 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A refused edit in plain words for the note under its row: last_error() without the place, the error's name,
-        /// and the file, which that row already says. "/window/height: INVALID_ARGS: game.cnjr height: expected a whole
+        /// A refused edit in plain words for the note under its row: last_error() without the place and
+        /// file, which that row already says. "/window/height: game.cnjr height: expected a whole
         /// number from 0 to 9, got -5" is "Enter a whole number from 0 to 9, not -5.".
         /// </summary>
         [[nodiscard]] std::string refusal_note(std::string_view text, std::string_view pointer) {
@@ -358,9 +358,6 @@ namespace conjure::editor::ui {
             drop_first([pointer](std::string_view part) {
                 return part == pointer;
             });
-            drop_first([](std::string_view part) {
-                return part.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ_") == std::string_view::npos;
-            });
             drop_first([pointer](std::string_view part) {
                 // The last word is the setting: "game.cnjr height", "args.settings.icon", "rendering/defaults/ssao".
                 const std::string_view word = part.substr(part.find_last_of(' ') + 1);
@@ -368,7 +365,7 @@ namespace conjure::editor::ui {
                   word.substr(word.find_last_of('.') + 1) == pointer.substr(pointer.find_last_of('/') + 1);
             });
             std::string note(text);
-            if (note.starts_with("expected ")) {
+            if (note.starts_with("expected ") || note.starts_with("Expected ")) {
                 note.replace(0, std::string_view("expected").size(), "Enter");
                 note = core::str::replace_all(note, ", got ", ", not ");
             }
@@ -551,9 +548,10 @@ namespace conjure::editor::ui {
             if (!values.has_value()) {
                 CONJURE_ASSERT(
                   false,
-                  "the reflection of the {} settings cannot write them: {}",
+                  "the reflection of the {} settings cannot write them: {}: {}",
                   renderer::to_string(group),
-                  support::error_text(values.get_error())
+                  values.get_error().code_name(),
+                  values.get_error().message()
                 );
                 return core::json::document::object();
             }
@@ -819,7 +817,7 @@ namespace conjure::editor::ui {
         );
         if (!result.has_value()) {
             mErrorPointer = pointer;
-            mLastError = std::format("{}: {}", mErrorPointer, support::error_text(result.get_error()));
+            mLastError = std::format("{}: {}", pointer, support::failure_text({}, result.get_error().message()));
             return false;
         }
         mLastError.clear();
@@ -897,7 +895,7 @@ namespace conjure::editor::ui {
         );
         if (!result.has_value()) {
             mErrorPointer = pointer;
-            mLastError = std::format("{}: {}", pointer, support::error_text(result.get_error()));
+            mLastError = std::format("{}: {}", pointer, support::failure_text({}, result.get_error().message()));
             return false;
         }
         mLastError.clear();

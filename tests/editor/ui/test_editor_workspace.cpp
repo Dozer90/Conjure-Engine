@@ -1334,7 +1334,28 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/editor_workspace") {
+    TEST_CASE("ui_common - a failure keeps its reason between the action and the consequence") {
+        CHECK(support::failure_text("Couldn't save.", "  access denied  ", "Try again.") ==
+          "Couldn't save. Access denied. Try again.");
+    }
 
+    TEST_CASE("ui_common - a finished reason keeps its punctuation and case") {
+        CHECK(support::failure_text({}, "denied.") == "Denied.");
+        CHECK(support::failure_text({}, "No space left!") == "No space left!");
+        CHECK(support::failure_text({}, "Try another folder?") == "Try another folder?");
+        CHECK(support::failure_text({}, "NTFS refused the request.") == "NTFS refused the request.");
+    }
+
+    TEST_CASE("ui_common - a plain error keeps the whole path even with the same file name in two folders") {
+        CHECK(support::failure_text({}, "cannot copy 'assets://A/x.png' to 'assets://B/x.png'") ==
+          "Cannot copy 'assets://A/x.png' to 'assets://B/x.png'.");
+        CHECK(support::failure_text({}, "castle.cnjr could not be read") == "castle.cnjr could not be read.");
+    }
+
+    TEST_CASE("ui_common - a missing reason adds no stray punctuation or space") {
+        CHECK(support::failure_text("Couldn't open the file.", " \t ") == "Couldn't open the file.");
+        CHECK(support::failure_text("Couldn't save.", {}, "Try again.") == "Couldn't save. Try again.");
+    }
     /*===========================================================================*/
     /*===========================================================================*/
     // Panels
@@ -3381,6 +3402,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.default_layouts_built() == 1);
         CHECK(editor.log().contains(core::log_level::WARN, "could not be read"));
         CHECK(editor.log().contains(core::log_level::WARN, "could not be saved"));
+        CHECK(editor.log().contains(core::log_level::WARN, "The default layout is in use."));
+        CHECK(editor.log().contains(core::log_level::WARN, "The layout could not be saved to '"));
         CHECK_FALSE(workspace.save_layout(editor.context()).has_value());
         CHECK(std::filesystem::is_directory(layout_path(editor)));
     }
@@ -3610,7 +3633,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor_test::read_text_file(file) == saved);
         // The scene.save a still-open dialog would send is refused by the command itself.
         CHECK_FALSE(workspace.save_scene_as(editor.context(), "scenes/played"));
-        CHECK(workspace.save_as_error().find("WRONG_PLAY_STATE") != std::string::npos);
+        CHECK(workspace.save_as_error() == "Couldn't save 'played'. Stop the game before saving the scene.");
+        CHECK(workspace.save_as_error().find("WRONG_PLAY_STATE") == std::string::npos);
         CHECK_FALSE(std::filesystem::exists(file.parent_path() / "played.scene.json"));
 
         (void) editor.ok("play.stop");
@@ -3746,7 +3770,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             std::error_code ignored = {};
             REQUIRE(std::filesystem::remove_all(other, ignored) > 0);
             CHECK_FALSE(workspace.answer_trust_prompt(editor.context(), true));
-            CHECK(workspace.trust_prompt_error().find("PATH_NOT_FOUND") != std::string::npos);
+            CHECK(workspace.trust_prompt_error().starts_with("Couldn't trust this project. Cannot find '"));
+            CHECK(workspace.trust_prompt_error().find("downloaded") != std::string::npos);
+            CHECK(workspace.trust_prompt_error().find("PATH_NOT_FOUND") == std::string::npos);
             CHECK(editor.context().trust_prompt().has_value());
             CHECK_FALSE(editor.application().trust().is_trusted(other));
             draw_frame(editor, workspace, scope);

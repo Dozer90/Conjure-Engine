@@ -1,9 +1,11 @@
 #include "conjure/editor/ui/editor_icon.h"
 
 #include "editor/ui/editor_icon_data.h"
+#include "editor/ui/ui_common.h"
 
 #include "conjure/platform/window.h"
 
+#include <format>
 #include <span>
 #include <utility>
 #include <vector>
@@ -19,9 +21,9 @@ namespace conjure::editor::ui {
             if (!decoded.has_value()) {
                 return core::make_error(
                   core::error_code::PARSE_FAILURE,
-                  "editor icon: the {} px PNG does not decode ({})",
-                  file.size,
-                  decoded.get_error().to_string()
+                  support::failure_text(
+                    std::format("Couldn't read the {} px PNG.", file.size), decoded.get_error().message()
+                  )
                 );
             }
             if (decoded.value().width() != file.size || decoded.value().height() != file.size) {

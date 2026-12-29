@@ -411,7 +411,10 @@ namespace conjure::editor::ui {
             }
         });
         if (!saved.has_value() && !folder.empty() && !std::exchange(mSaveWarned, true)) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "Could not save Console preferences: {}", saved.get_error().to_string());
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "{}",
+              support::failure_text("Couldn't save Console preferences.", saved.get_error().message())
+            );
         }
     }
 

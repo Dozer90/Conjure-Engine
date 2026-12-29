@@ -1166,7 +1166,10 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(contains(shown, "Last stop: 1 pinned applied (undo: \"Persist from play (1)\")."));
         CHECK(contains(shown, "1 skipped:"));
         CHECK(contains(shown, "Lost"));
-        CHECK(contains(shown, "ENTITY_DESTROYED"));
+        REQUIRE(editor.context().play().last_persist_report().skipped.size() == 1);
+        CHECK(editor.context().play().last_persist_report().skipped.front().reason == "ENTITY_DESTROYED");
+        CHECK(contains(shown, "The entity was destroyed during play."));
+        CHECK_FALSE(contains(shown, "ENTITY_DESTROYED"));
         CHECK(panel.skips_drawn() == 1);
         // The skipped pin is a row of a table of its own: the entity, what it kept, why.
         REQUIRE(record().find(persist_panel::SKIPPED_KEY) != nullptr);

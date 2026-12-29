@@ -603,7 +603,10 @@ namespace conjure::editor::ui {
             request.all = true;
             const core::result<usize> removed = play.unpin(request);
             if (!removed.has_value()) {
-                CONJURE_LOG_WARN(LOG_EDITOR, "ui: unpin all failed: {}", support::error_text(removed.get_error()));
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text("Couldn't remove all pins.", removed.get_error().message())
+                );
             }
         }
         if (!shell.begin_content()) {
@@ -652,7 +655,10 @@ namespace conjure::editor::ui {
         }
         const core::result<usize> removed = play.unpin(request);
         if (!removed.has_value()) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "ui: unpin failed: {}", support::error_text(removed.get_error()));
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "{}",
+              support::failure_text("Couldn't unpin this item.", removed.get_error().message())
+            );
         }
     }
 
@@ -782,8 +788,7 @@ namespace conjure::editor::ui {
         const std::string skipped = std::format("{} skipped:", report.skipped.size());
         support::paragraph(skipped, kit::type_role::BODY, kit::colour_token::WARNING);
 
-        // The skipped pins: the entity, what was pinned, and why (the reason's code, then its message, whole in a
-        // tooltip where the cell cuts it).
+        // The report keeps the reason code. The row gives the explanation, with the full message on hover.
         const scene::scene *scene = context.has_scene() ? &context.scene() : nullptr;
         kit::table_view table(
           SKIPPED_KEY,
@@ -804,13 +809,12 @@ namespace conjure::editor::ui {
                 const kit::table_row row(table, index);
                 row.text(ENTITY_COLUMN, label);
                 row.text(TARGET_COLUMN, target_text(context, entry));
-                const std::array<kit::text_run, 3> runs = {{
-                    {skip.reason, kit::colour_token::WARNING},
-                    {NOTE_GAP, kit::colour_token::MUTED},
-                    {skip.message, kit::colour_token::MUTED},
+                const auto reason = support::failure_text({}, skip.message.empty() ?
+                  std::string_view("Couldn't keep this pin.") : std::string_view(skip.message));
+                const std::array<kit::text_run, 1> runs = {{
+                    {reason, kit::colour_token::WARNING},
                 }};
-                const usize runCount = skip.message.empty() ? 1 : runs.size();
-                row.runs(REASON_COLUMN, std::span<const kit::text_run>(runs.data(), runCount));
+                row.runs(REASON_COLUMN, runs);
                 row.hint(REASON_COLUMN, skip.message);
                 ++mSkipsDrawn;
             }

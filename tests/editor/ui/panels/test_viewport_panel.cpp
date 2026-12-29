@@ -4674,6 +4674,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             toggle();
             CHECK(context.user_settings().matchGameExposure);
             CHECK(logs.contains(core::log_level::WARN, "exposure"));
+            CHECK(logs.contains(core::log_level::WARN, "Couldn't save the Scene exposure. "));
+            CHECK(logs.contains(core::log_level::WARN, "This choice lasts for this session."));
             CHECK(logs.count(core::log_level::WARN) == 1);
             CHECK(std::filesystem::is_directory(directory.file(USER_SETTINGS_FILE_NAME)));
         }

@@ -667,9 +667,12 @@ namespace conjure::editor::ui {
                 });
                 if (!saved.has_value() && !folderPath.empty() && !std::exchange(mWarned, true)) {
                     CONJURE_LOG_WARN(
-                      LOG_EDITOR,
-                      "Could not save Check Game Startup ({}). It lasts this session.",
-                      saved.get_error().to_string()
+                      LOG_EDITOR, "{}",
+                      support::failure_text(
+                        "Couldn't save Check Game Startup.",
+                        saved.get_error().message(),
+                        support::SESSION_CHOICE
+                      )
                     );
                 }
             }

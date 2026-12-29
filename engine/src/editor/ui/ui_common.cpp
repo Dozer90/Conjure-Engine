@@ -1,6 +1,7 @@
 #include "editor/ui/ui_common.h"
 
 #include "editor/core/script_build.h"
+#include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/kit/input.h"
@@ -9,6 +10,7 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
+#include "conjure/editor/ui/prompt.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/assert.h"
@@ -147,7 +149,10 @@ namespace conjure::editor::ui::support {
         }
         const core::result<void> released = context.engine().release_game_cursor();
         if (!released.has_value()) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "ui: the game keeps the mouse: {}", released.get_error().to_string());
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "{}",
+              failure_text("The game still has the mouse.", released.get_error().message())
+            );
         }
     }
 
@@ -236,8 +241,38 @@ namespace conjure::editor::ui::support {
         return hash == 0 ? 1 : hash;
     }
 
-    std::string error_text(const core::error &error) {
-        return std::format("{}: {}", error.code_name(), error.message());
+    std::string failure_text(std::string_view action, std::string_view reason, std::string_view consequence) {
+        std::string text(action);
+        reason = core::str::trim(reason);
+        if (!reason.empty()) {
+            if (!text.empty()) {
+                text += ' ';
+            }
+            // Prompts can link a short asset name. Plain labels and logs have no link or tooltip, so keep
+            // the whole path. Don't capitalise a file name, setting path, or command at the start either.
+            const auto first = reason.substr(0, reason.find_first_of(" \t\n"));
+            const bool path = first.find_first_of("/\\") != std::string_view::npos ||
+              first.substr(0, first.size() - 1).find('.') != std::string_view::npos;
+            if (!path && reason.find("'assets://") == std::string_view::npos) {
+                text += message_line(reason).text();
+            } else {
+                const usize start = text.size();
+                text += reason;
+                if (!path) {
+                    text[start] = core::str::to_upper(text[start]);
+                }
+                if (std::string_view(".!?:").find(text.back()) == std::string_view::npos) {
+                    text += '.';
+                }
+            }
+        }
+        if (!consequence.empty()) {
+            if (!text.empty()) {
+                text += ' ';
+            }
+            text += consequence;
+        }
+        return text;
     }
 
     bool frame_is_open() noexcept {

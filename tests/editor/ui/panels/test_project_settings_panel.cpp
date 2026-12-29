@@ -1357,6 +1357,19 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK_FALSE(pair_checked("2_1"));
     }
 
+    TEST_CASE("project_settings_panel - a refused list save keeps the draft and explains the failure") {
+        layers_view view;
+        view.press(section_index("layers"), "Add");
+        view.rename("/layers/0", "Draft");
+        editor_test::write_project(view.editor.project_directory(), "editor_test", R"("layers":["Outside"])");
+        const auto saved = view.bytes();
+        view.change("Apply");
+        CHECK(label_holds("Couldn't save the project lists."));
+        CHECK_FALSE(label_holds("INVALID_ARGS"));
+        CHECK(view.bytes() == saved);
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(field_in("/layers/0"))) == "Draft");
+    }
+
     TEST_CASE("project_settings_panel - a conflicting client edit refuses Apply and Revert shows the client list") {
         layers_view view;
         view.press(section_index("layers"), "Add");
@@ -1810,7 +1823,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         ));
         CHECK(panel.edits_sent() == 1);
         CHECK(panel.last_error().find("/rendering/backend") != std::string::npos);
-        CHECK(panel.last_error().find("INVALID_ARGS") != std::string::npos);
+        CHECK(panel.last_error().find("INVALID_ARGS") == std::string::npos);
+        CHECK(panel.last_error().ends_with("."));
         CHECK(engine::to_string(description(editor).rendering.backend) == backend);
         CHECK(editor.context().undo().size() == undoBefore);
         CHECK_FALSE(panel.apply_setting(editor.context(), "", "name", core::json::init_value("").to_document()));
@@ -1841,7 +1855,9 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         REQUIRE_FALSE(note.empty());
         // What to enter, in words: the row says which setting it is, and last_error() keeps the rest.
         CHECK(joined(note) == "Enter a whole number from 0 to 4294967295.");
-        CHECK(panel.last_error().starts_with("/window/height: INVALID_ARGS: "));
+        CHECK(panel.last_error().starts_with("/window/height: "));
+        CHECK(panel.last_error().find("INVALID_ARGS") == std::string::npos);
+        CHECK(panel.last_error().find("whole number from 0 to 4294967295") != std::string::npos);
         CHECK(note.front().bounds.min.y >= record().items()[row].bounds.max.y);
         // A good edit takes it away.
         CHECK(panel.apply_setting(editor.context(), "window", "vsync", core::json::init_value(false).to_document()));
@@ -2951,7 +2967,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             ));
             CHECK(panel.edits_sent() == 1);
             CHECK(panel.last_error().starts_with("/rendering/defaults/ssao/radius: "));
-            CHECK(panel.last_error().find("INVALID_ARGS") != std::string::npos);
+            CHECK(panel.last_error().find("INVALID_ARGS") == std::string::npos);
+            CHECK(panel.last_error().find("99") != std::string::npos);
             CHECK(panel.last_error().find("rendering/defaults/ssao/radius") != std::string::npos);
         }
         SUBCASE("a group the settings do not have") {
