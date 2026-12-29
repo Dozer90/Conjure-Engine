@@ -7,8 +7,12 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
+#include <iterator>
+#include <optional>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -238,47 +242,180 @@ namespace {
         return core::status::success();
     }
 
-    [[nodiscard]] DWORD resource_error() {
-        const DWORD reason = GetLastError();
-        return reason == ERROR_SUCCESS ? ERROR_INVALID_DATA : reason;
-    }
+    // UpdateResource writes a PE32+ resource directory. Its child offsets are relative to the root,
+    // but a leaf's data address is an RVA. Read only the backed bytes, never load the player as code.
+    class icon_reader {
+        private:
+            HANDLE mFile;
+            u64 mSize = 0;
+            u64 mRoot = 0;
+            IMAGE_DATA_DIRECTORY mResources = {};
 
-    [[nodiscard]] DWORD compare_resource(HMODULE module, WORD type, LPCWSTR name, std::span<const std::byte> data) {
-        const auto item = FindResourceW(module, name, MAKEINTRESOURCEW(type));
-        if (item == nullptr) {
-            return resource_error();
-        }
-        const DWORD size = SizeofResource(module, item);
-        if (size == 0) {
-            return resource_error();
-        }
-        if (size != data.size()) {
-            return ERROR_INVALID_DATA;
-        }
-        const auto handle = LoadResource(module, item);
-        if (handle == nullptr) {
-            return resource_error();
-        }
-        const void *content = LockResource(handle);
-        return content != nullptr && std::memcmp(content, data.data(), data.size()) == 0 ?
-          ERROR_SUCCESS : ERROR_INVALID_DATA;
-    }
+            [[nodiscard]] bool read_at(u64 offset, void *out, DWORD size) const {
+                if (offset > mSize || size > mSize - offset) {
+                    return false;
+                }
+                LARGE_INTEGER position = {};
+                position.QuadPart = static_cast<LONGLONG>(offset);
+                DWORD read = 0;
+                return SetFilePointerEx(mFile, position, nullptr, FILE_BEGIN) &&
+                  ReadFile(mFile, out, size, &read, nullptr) && read == size;
+            }
 
-    // Only map resources. Close the mapping before waiting or replacing the player. Byte differences
-    // don't use GetLastError: an earlier sharing violation must not turn damaged data into a retry.
+            [[nodiscard]] bool locate_resources() {
+                LARGE_INTEGER size = {};
+                if (!GetFileSizeEx(mFile, &size) || size.QuadPart <= 0) {
+                    return false;
+                }
+                mSize = static_cast<u64>(size.QuadPart);
+                IMAGE_DOS_HEADER dos = {};
+                IMAGE_NT_HEADERS64 nt = {};
+                if (!read_at(0, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
+                  dos.e_lfanew < static_cast<LONG>(sizeof(dos)) ||
+                  !read_at(static_cast<u64>(dos.e_lfanew), &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE) {
+                    return false;
+                }
+                const auto &coff = nt.FileHeader;
+                const auto &header = nt.OptionalHeader;
+                const u64 sections = static_cast<u64>(dos.e_lfanew) + sizeof(nt);
+                if ((coff.Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) == 0 || coff.NumberOfSections == 0 ||
+                  coff.NumberOfSections > 96 || coff.SizeOfOptionalHeader != sizeof(header) ||
+                  header.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+                  header.NumberOfRvaAndSizes != IMAGE_NUMBEROF_DIRECTORY_ENTRIES ||
+                  sections + coff.NumberOfSections * sizeof(IMAGE_SECTION_HEADER) > header.SizeOfHeaders ||
+                  header.SizeOfHeaders > mSize) {
+                    return false;
+                }
+                mResources = header.DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE];
+                const u64 rva = mResources.VirtualAddress;
+                if (rva < header.SizeOfHeaders || rva + mResources.Size > header.SizeOfImage) {
+                    return false;
+                }
+                for (WORD i = 0; i < coff.NumberOfSections; ++i) {
+                    IMAGE_SECTION_HEADER section = {};
+                    if (!read_at(sections + i * sizeof(section), &section, sizeof(section))) {
+                        return false;
+                    }
+                    if (rva < section.VirtualAddress || rva - section.VirtualAddress >= section.Misc.VirtualSize) {
+                        continue;
+                    }
+                    const u64 within = rva - section.VirtualAddress;
+                    const u64 end = within + mResources.Size;
+                    if (end > section.Misc.VirtualSize || end > section.SizeOfRawData ||
+                      section.PointerToRawData < header.SizeOfHeaders) {
+                        return false;
+                    }
+                    mRoot = section.PointerToRawData + within;
+                    return mRoot + mResources.Size <= mSize;
+                }
+                return false;
+            }
+
+            template <typename T>
+            [[nodiscard]] bool read_resource(u64 offset, T &item) const {
+                return offset + sizeof(item) <= mResources.Size && read_at(mRoot + offset, &item, sizeof(item));
+            }
+
+            // Named entries precede numeric IDs. The only string key we write is GLFW_ICON.
+            [[nodiscard]] bool find(u32 &offset, std::optional<WORD> id, bool directory) const {
+                IMAGE_RESOURCE_DIRECTORY table = {};
+                if (!read_resource(offset, table)) {
+                    return false;
+                }
+                const u32 named = table.NumberOfNamedEntries;
+                const u32 count = named + table.NumberOfIdEntries;
+                const u64 entries = offset + sizeof(table);
+                if (entries + count * sizeof(IMAGE_RESOURCE_DIRECTORY_ENTRY) > mResources.Size) {
+                    return false;
+                }
+                for (u32 i = id ? named : 0; i < (id ? count : named); ++i) {
+                    IMAGE_RESOURCE_DIRECTORY_ENTRY entry = {};
+                    if (!read_resource(entries + i * sizeof(entry), entry)) {
+                        return false;
+                    }
+                    if (id) {
+                        if (entry.Name != *id) {
+                            continue;
+                        }
+                    } else {
+                        WORD length = 0;
+                        wchar_t name[std::size(GROUP_NAME) - 1] = {};
+                        if (!entry.NameIsString || !read_resource(entry.NameOffset, length)) {
+                            return false;
+                        }
+                        if (length != std::size(name)) {
+                            continue;
+                        }
+                        if (!read_resource(entry.NameOffset + sizeof(length), name)) {
+                            return false;
+                        }
+                        if (std::wstring_view(name, length) != GROUP_NAME) {
+                            continue;
+                        }
+                    }
+                    offset = entry.OffsetToDirectory;
+                    return (entry.DataIsDirectory != 0) == directory;
+                }
+                return false;
+            }
+
+            [[nodiscard]] bool matches(u32 table, std::optional<WORD> name, std::span<const std::byte> expected) const {
+                IMAGE_RESOURCE_DATA_ENTRY data = {};
+                if (!find(table, name, true) || !find(table, WORD{0}, false)) {
+                    return false;
+                }
+                if (!read_resource(table, data) || data.Size != expected.size() ||
+                  data.OffsetToData < mResources.VirtualAddress) {
+                    return false;
+                }
+                u64 offset = data.OffsetToData - mResources.VirtualAddress;
+                if (offset + data.Size > mResources.Size) {
+                    return false;
+                }
+                std::array<std::byte, 4096> buffer = {};
+                while (!expected.empty()) {
+                    const usize count = std::min(buffer.size(), expected.size());
+                    if (!read_at(mRoot + offset, buffer.data(), static_cast<DWORD>(count)) ||
+                      std::memcmp(buffer.data(), expected.data(), count) != 0) {
+                        return false;
+                    }
+                    offset += count;
+                    expected = expected.subspan(count);
+                }
+                return true;
+            }
+
+        public:
+            explicit icon_reader(HANDLE file) : mFile(file) {}
+
+            [[nodiscard]] bool verify(const icon_resources &icons) {
+                u32 group = 0;
+                u32 frames = 0;
+                if (!locate_resources() || !find(group, GROUP, true) || !matches(group, std::nullopt, icons.group) ||
+                  !find(frames, ICON, true)) {
+                    return false;
+                }
+                for (usize i = 0; i < icons.frames.size(); ++i) {
+                    if (!matches(frames, static_cast<WORD>(i + 1), icons.frames[i])) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+    };
+
+    // Only the open can ask for another wait. A short read, missing resource or mismatch is bad data,
+    // regardless of an earlier sharing violation. Release the handle before replacing the player.
     [[nodiscard]] DWORD verify_icons(const std::filesystem::path &candidate, const icon_resources &icons) {
-        const auto module = LoadLibraryExW(
-          candidate.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE
+        const HANDLE file = CreateFileW(
+          candidate.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr
         );
-        if (module == nullptr) {
-            return resource_error();
+        if (file == INVALID_HANDLE_VALUE) {
+            return GetLastError();
         }
-        DWORD reason = compare_resource(module, GROUP, GROUP_NAME, icons.group);
-        for (usize i = 0; reason == ERROR_SUCCESS && i < icons.frames.size(); ++i) {
-            reason = compare_resource(module, ICON, MAKEINTRESOURCEW(static_cast<WORD>(i + 1)), icons.frames[i]);
-        }
-        FreeLibrary(module);
-        return reason;
+        const bool verified = icon_reader(file).verify(icons);
+        CloseHandle(file);
+        return verified ? ERROR_SUCCESS : ERROR_INVALID_DATA;
     }
 }
 

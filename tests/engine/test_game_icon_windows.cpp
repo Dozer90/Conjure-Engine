@@ -6,6 +6,7 @@
 #include "engine/game_icon.h"
 
 #include "conjure/core/clock.h"
+#include "conjure/core/error.h"
 #include "conjure/core/image.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/export.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -86,6 +88,130 @@ namespace {
         const auto *data = static_cast<const std::byte *>(LockResource(handle));
         REQUIRE(data != nullptr);
         return {data, SizeofResource(module, found)};
+    }
+
+    // Change one field in the real, freshly committed resources. The test tool has one named group.
+    // Keep the surrounding bytes valid so a failure cannot come from a truncated executable.
+    struct icon_fixture {
+        std::span<std::byte> bytes = {};
+
+        template <typename T>
+        [[nodiscard]] T read(usize at) const {
+            REQUIRE(at <= bytes.size());
+            REQUIRE(sizeof(T) <= bytes.size() - at);
+            T result = {};
+            std::memcpy(&result, bytes.data() + at, sizeof(T));
+            return result;
+        }
+
+        void put(usize at, DWORD value) const {
+            REQUIRE(at <= bytes.size());
+            REQUIRE(sizeof(value) <= bytes.size() - at);
+            std::memcpy(bytes.data() + at, &value, sizeof(value));
+        }
+
+        [[nodiscard]] usize entry(usize table, DWORD id) const {
+            const auto directory = read<IMAGE_RESOURCE_DIRECTORY>(table);
+            const usize names = directory.NumberOfNamedEntries * sizeof(IMAGE_RESOURCE_DIRECTORY_ENTRY);
+            usize at = table + sizeof(directory) + names;
+            for (WORD i = 0; i < directory.NumberOfIdEntries; ++i) {
+                if (read<IMAGE_RESOURCE_DIRECTORY_ENTRY>(at).Name == id) {
+                    return at;
+                }
+                at += sizeof(IMAGE_RESOURCE_DIRECTORY_ENTRY);
+            }
+            FAIL("missing entry in the unmodified icon fixture");
+            return 0;
+        }
+
+        [[nodiscard]] usize file_offset(DWORD rva) const {
+            const auto dos = read<IMAGE_DOS_HEADER>(0);
+            const auto pe = static_cast<usize>(dos.e_lfanew);
+            const auto nt = read<IMAGE_NT_HEADERS64>(pe);
+            for (WORD i = 0; i < nt.FileHeader.NumberOfSections; ++i) {
+                const auto section = read<IMAGE_SECTION_HEADER>(pe + sizeof(nt) + i * sizeof(IMAGE_SECTION_HEADER));
+                if (rva >= section.VirtualAddress && rva - section.VirtualAddress < section.SizeOfRawData) {
+                    return static_cast<usize>(section.PointerToRawData) + (rva - section.VirtualAddress);
+                }
+            }
+            FAIL("missing section in the unmodified icon fixture");
+            return 0;
+        }
+    };
+
+    enum class icon_damage : u8 { DIRECTORY, GROUP_NAME, FRAME_ID, DATA_ENTRY, FRAME_ADDRESS, LAST_BYTE };
+
+    void damage_copy(icon_fixture file, icon_damage damage) {
+        const auto dos = file.read<IMAGE_DOS_HEADER>(0);
+        const auto nt = file.read<IMAGE_NT_HEADERS64>(static_cast<usize>(dos.e_lfanew));
+        const auto &resources = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE];
+        const auto root = file.file_offset(resources.VirtualAddress);
+        REQUIRE(file.bytes.size() < 0x7ffffffcu);
+        const auto group = file.entry(root, 14);
+        if (damage == icon_damage::DIRECTORY) {
+            file.put(group + sizeof(DWORD), 0xfffffffcu);  // high bit selects a subdirectory
+            return;
+        }
+        if (damage == icon_damage::GROUP_NAME) {
+            const auto names = root + file.read<IMAGE_RESOURCE_DIRECTORY_ENTRY>(group).OffsetToDirectory;
+            REQUIRE(file.read<IMAGE_RESOURCE_DIRECTORY>(names).NumberOfNamedEntries == 1);
+            const auto named = file.read<IMAGE_RESOURCE_DIRECTORY_ENTRY>(names + sizeof(IMAGE_RESOURCE_DIRECTORY));
+            const auto first = root + named.NameOffset + sizeof(WORD);
+            REQUIRE(file.read<wchar_t>(first) == L'G');
+            file.bytes[first] = std::byte{'X'};
+            return;
+        }
+        const auto type = file.read<IMAGE_RESOURCE_DIRECTORY_ENTRY>(file.entry(root, 3));
+        const auto last = file.entry(root + type.OffsetToDirectory, 8);
+        if (damage == icon_damage::FRAME_ID) {
+            file.put(last, 9);
+            return;
+        }
+        const auto languages = root + file.read<IMAGE_RESOURCE_DIRECTORY_ENTRY>(last).OffsetToDirectory;
+        const auto neutral = file.entry(languages, 0);
+        if (damage == icon_damage::DATA_ENTRY) {
+            file.put(neutral + sizeof(DWORD), 0x7ffffffcu);
+            return;
+        }
+        const auto data = root + file.read<IMAGE_RESOURCE_DIRECTORY_ENTRY>(neutral).OffsetToData;
+        if (damage == icon_damage::FRAME_ADDRESS) {
+            file.put(data, 0xfffffffcu);
+            return;
+        }
+        const auto frame = file.read<IMAGE_RESOURCE_DATA_ENTRY>(data);
+        REQUIRE(frame.Size > 0);
+        const auto changed = file.file_offset(frame.OffsetToData) + frame.Size - 1;
+        REQUIRE(changed < file.bytes.size());
+        file.bytes[changed] ^= std::byte{1};
+    }
+
+    void check_rejected_copy(icon_damage damage) {
+        const player_copy player = {};
+        const auto original = player.bytes();
+        core::manual_clock clock = {};
+        bool changed = false;
+        const auto proceed = [&] {
+            std::error_code error = {};
+            const auto size = std::filesystem::file_size(player.directory.file("icon-player.exe"), error);
+            if (!error && !changed && size != original.size()) {
+                core::vfs::native_file_system files(player.directory.path());
+                auto copy = files.read_file("icon-player.exe");
+                CONJURE_REQUIRE_OK(copy);
+                damage_copy({*copy}, damage);
+                CONJURE_REQUIRE_OK(files.write_file("icon-player.exe", *copy));
+                changed = true;
+            }
+            return true;
+        };
+        const auto result = game_icon::embed(player.program, player.images, proceed, clock);
+        REQUIRE(changed);
+        REQUIRE_FALSE(result.has_value());
+        CONJURE_CHECK_ERROR(result, core::error_code::IO_FAILURE);
+        const std::error_code invalid(ERROR_INVALID_DATA, std::system_category());
+        CHECK(result.get_error().message() ==
+          "couldn't verify the new icon resources (" + core::system_error_message(invalid) + ")");
+        CHECK(clock.now_seconds() == 0.0);
+        CHECK(player.bytes() == original);
     }
 }
 
@@ -288,5 +414,30 @@ TEST_SUITE("engine/game_icon_windows") {
             CHECK_FALSE(failed.has_value());
         }
         CHECK(player.bytes() == original);
+    }
+
+    TEST_CASE("game_icon - a data entry beyond the file fails verification without a retry") {
+        SUBCASE("the language points past the file") {
+            check_rejected_copy(icon_damage::DATA_ENTRY);
+        }
+        SUBCASE("the data points past the file") {
+            check_rejected_copy(icon_damage::FRAME_ADDRESS);
+        }
+    }
+
+    TEST_CASE("game_icon - a directory offset beyond the file fails verification without a retry") {
+        check_rejected_copy(icon_damage::DIRECTORY);
+    }
+
+    TEST_CASE("game_icon - a missing named group fails verification without a retry") {
+        check_rejected_copy(icon_damage::GROUP_NAME);
+    }
+
+    TEST_CASE("game_icon - a missing numbered frame fails verification without a retry") {
+        check_rejected_copy(icon_damage::FRAME_ID);
+    }
+
+    TEST_CASE("game_icon - one changed byte in the last frame fails verification without a retry") {
+        check_rejected_copy(icon_damage::LAST_BYTE);
     }
 }
