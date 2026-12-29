@@ -840,6 +840,20 @@ The Inspector enables the [property grid divider](widget-kit.md#property-rows) a
 type, and a script's by its class. Each drawer gets the space left for values after its section applies the label
 width the user gave that type.
 
+With several entities selected, the Inspector draws the last one's values in the sections that all of them have, and a
+private `inspector_selection` compares the others with it. A row whose values differ carries
+`field_mark_flags::MIXED`.
+
+- **Edits.** Each edit becomes one `component.set_many` on the members that changed, in one Undo group. It patches each
+  entity's value as it is at that moment, so the members a person left alone keep their own values. If one entity refuses
+  the value, nothing is written.
+- **Identity.** The entities are held by guid and handle. An edit in progress ends when one of them is destroyed or
+  others are selected. What happens to other entities, such as a spawn during Play, does not end it.
+- **Cost.** A still editor compares nothing again. While the game runs, values are compared again after at most
+  `inspector_panel::OVERRIDE_RECOUNT_FRAMES` simulated frames, and at once after a command.
+- **Not for several.** Scripts belong to the last selected entity. Pins, copying, Add Component, and the prefab buttons
+  are disabled.
+
 The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed), a string a text
 field, a guid a field of its guid, an asset reference an asset slot showing the asset's file name at rest and its guid
 while it is edited (the Inspector shows the guid in Advanced; with `property_walk::assetKind` it has the asset's icon

@@ -227,8 +227,8 @@ expands its parents and scrolls to it.
 <!-- screenshot: editor-tour/inspector: the Inspector showing the Helmet entity, every section expanded, Advanced off; feature_test sample project with scenes/feature_test.scene.json open, Helmet the only selected entity, editing; Midnight theme, 100 % scale -->
 ![The Inspector showing the Helmet entity's sections](images/editor-tour/inspector.jxl)
 
-The Inspector shows the selected entity and lets you change it. With several entities selected, it shows the one you
-selected last and says so at the top. It does not edit several entities at once.
+The Inspector shows the selected entity and lets you change it. With several entities selected, it shows what they
+share and changes all of them at once ([Editing Several Entities](#editing-several-entities)).
 
 To give long property names more room, drag the thin line between the names and their values. Each component has
 its own line, from just below its header to the bottom of the component, and dragging it resizes that component's
@@ -290,7 +290,7 @@ Each value has a field that suits it:
 
 | Value | How you change it |
 |---|---|
-| a number | drag across the field to change it, or click it (without dragging), double-click it or press Enter on it to type a value; Escape cancels a drag |
+| a number | drag across the field to change it, or click it (without dragging), double-click it or press Enter on it to type a value or [a sum](#math-in-number-fields); Escape cancels a drag |
 | a position, a scale, or another vector | one number per axis, each tagged X, Y, Z (and W) |
 | a rotation | three angles in degrees, or a quaternion with **Show As**. The angles normally show up to three decimal places. Open the number for editing to see any extra digits |
 | a colour | its numbers, and a swatch at the end; click the swatch for a colour picker |
@@ -355,6 +355,44 @@ and press **Apply** on that wheel, nothing is written. The reason names both pre
 
 The Inspector shows your scripts and their fields as well. [Your first C# script](first-csharp-script.md) covers
 them.
+
+#### Math in Number Fields
+
+Every number field of the editor works out what you type, with `+`, `-`, `*`, `/`, and brackets. Press Enter for the
+result.
+
+| You type | The field holds |
+|---|---|
+| `350+200` | 550 |
+| `(3+5)*2` | 16 |
+| `45/4` | 11.25 |
+| `+200` | 200, whatever it held before |
+| `-5` | minus 5 |
+| `— + 200` | its old value plus 200 |
+
+Only what stands in the field counts, so to add to a value, type behind it: `350` becomes `350+200`. The dash `—`
+stands for the value the field had, and is there for you when you [edit several
+entities](#editing-several-entities).
+
+The result is kept within the limits of its component. A property that takes whole numbers gets the nearest one. If the
+editor cannot work out the text, such as `5-4sdf` or a division by zero, the field keeps its old value.
+
+#### Editing Several Entities
+
+Select several entities and the Inspector says how many, such as **3 objects**. It shows the components that all of them
+have. A line below counts the others, such as **2 components not on all objects**: rest the pointer on it to read their
+names.
+
+- **A dash means that the entities differ.** A property shows `—` where its values are not the same. A position shows it
+  for each axis alone, and a checkbox shows it when it is on for only some of them.
+- **What you change, you change on all of them.** Type a value and every selected entity gets it. The rest stays as it is
+  on each: a new X leaves every Y and Z alone. One Undo takes the change back on all of them.
+- **You can add to values that differ.** Click the number, press End, and type behind the dash: `— + 5` adds 5 to each
+  entity's own value, and `— * 2` doubles each. If the sum cannot be worked out for one of them, none changes.
+
+Some actions need a single entity and are greyed out: renaming, **Add Component**, everything that copies, and the
+prefab buttons. During Play, so are the pins. Scripts still belong to the entity you selected last: you see its scripts, and
+a change to them reaches that entity alone.
 
 #### Doors, Wheels, Lifts, and Drawers
 

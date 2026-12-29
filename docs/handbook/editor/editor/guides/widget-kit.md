@@ -294,7 +294,7 @@ Without the call every frame of the drag becomes an undo step. A text field writ
 |---|---|
 | `text_field` | one line of text in a type role, a placeholder in faint while empty. It holds 1 KiB unless `unbounded`; a longer value is edited read-only. `live` follows the text as it is typed; `takeFocus` starts the edit in this frame |
 | `search_field` | a text field with a leading search icon; without an icon, the console's filter |
-| `number_field` | over `f64`, `f32`, `i64`, `i32`, or `u64`. Dragging changes the value live (`speed` per pixel, clamped to `minimum` and `maximum`); a click without a drag, a double click, Ctrl+click, or Enter edits the text. `inf`, `-inf`, and `nan` are accepted. Integers stay exact across their whole type. `unit` shows after the value at rest (`"13 px"`). With `rounded` a float at rest shows at most three decimals, and fewer where the field is narrow (`rounded_number`); an edit starts from its whole text. With `track` and two finite limits a slider stands beside the value (`arrange_number_track`): dragging it, or Left and Right, moves the value between the limits, and a click on the value still types. A field too narrow for both keeps the value alone |
+| `number_field` | over `f64`, `f32`, `i64`, `i32`, or `u64`. Dragging changes the value live (`speed` per pixel, clamped to `minimum` and `maximum`); a click without a drag, a double click, Ctrl+click, or Enter edits the text. `inf`, `-inf`, and `nan` are accepted, and [a sum is worked out](#sums-in-number-fields). Integers stay exact across their whole type. `unit` shows after the value at rest (`"13 px"`). With `rounded` a float at rest shows at most three decimals, and fewer where the field is narrow (`rounded_number`); an edit starts from its whole text. With `track` and two finite limits a slider stands beside the value (`arrange_number_track`): dragging it, or Left and Right, moves the value between the limits, and a click on the value still types. A field too narrow for both keeps the value alone |
 | `vector_field` | 2 to 4 floats, each a number field joined to its tag: `AXES` (X Y Z W), `RECT` (X Y W H), `CHANNELS` (a colour's channels, a thin line in red, green, blue, or grey instead of a letter), or `NONE`. The components lie 4 px apart (`GAP_VECTOR`), untagged ones 6 px (`GAP_ROW`). `persisted` marks single components: bit k for component k, for a value pinned in part |
 | `angle_field` | 1 to 4 angles in degrees, shown with `ANGLE_UNIT` (°). The caller converts to radians or a quaternion |
 | `enum_field` | a `FIELD` dropdown that opens a popup list of names; a chosen row reports `started` and `committed` in one frame. `enum_field_props::enabled`, one `bool` per name in the order of `names`, greys out single names: a `false` name is a disabled row of the list and cannot be chosen ([Popups](#popups)). If it is the selected name, the field still shows it as the value, in its normal look. Names past the end of `enabled` stay enabled |
@@ -309,6 +309,7 @@ rotations. Leave `decimals` at `-1` for editable text that reads back exactly. O
 the underlying angle even if the resting text was shorter.
 
 `format_number` and `parse_number` are the text rules of number fields.
+
 When the editor owns the pointer, the press on a draggable number starts relative motion so the user
 can drag past the edge of the screen. Escape restores the starting value. Keep the same widget key
 for the drag, and treat `cancelled` separately from `committed`.
@@ -317,6 +318,22 @@ For an Inspector colour, **Show As** chooses RGBA on a 0–1 or 0–255 scale, H
 In a field that allows colours brighter than white, **Show As** disables Hex and Integer. If either
 is the default, the row shows **RGBA (0-1)** instead. **Copy As** offers all five forms without changing
 the row.
+
+### Sums in Number Fields
+
+A number field reads a plain number with `parse_number`. It turns to the private `number_math.h` only for a text that is
+none:
+
+- `+`, `-`, `*`, `/`, and brackets, from left to right, with `*` and `/` first. The field's unit may follow a number.
+- Only the text counts: `+200` sets 200, and `*2` alone is refused like any text that cannot be read.
+- `—` (U+2014) stands for the value the field holds. A `MIXED` number starts its edit with it, all selected.
+- The limits hold the result, and an integer field rounds it, halves away from zero. A division by zero, a result that is
+  not finite, and in an integer field a size of 2^53 or more are refused. The value then stays, and `edit_result`
+  reports `refused`.
+
+A row that edits several objects takes the typed text and asks `detail::typed_number` with each object's own value, so
+each gets what its own row would give. The work happens when the edit is committed: a frame without a commit does
+none of it.
 
 ### Asset slots with a picker
 

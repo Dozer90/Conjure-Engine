@@ -1905,6 +1905,11 @@ As built (2026-12-28), what the first games asked for:
 - **Scene settings** (#493). The Inspector shows the scene's own settings while the scene's row is selected in the
   Hierarchy: the sky's picture, brightness, and rotation (the scene's `environment` component, whose entity is made at
   the first edit when there is none) and the gravity, which may follow the project's (`scene.set_settings`).
+- **Several entities in the Inspector** (2026-12-30, #461). It shows the components that all of them have and counts the
+  others in one line. Values that differ show a dash, for a vector per axis. An edit is one `component.set_many`, one
+  Undo step, and changes only the members a person changed. A typed text gives each entity what the same text gives with
+  that entity alone, so `— + 5` adds 5 to each own value (04b 3.16.4), and if one refuses, none changes. Scripts are the
+  last selected entity's. Rename, copying, pins, Add Component, and the prefab buttons need one entity.
 - **Export** (#315, #449, #460). The window takes the folder, the game's name, the graphics choice, whether the export
   goes into a subfolder with the time in its name, and Check Game Startup, on at first and kept per user. While an
   export runs it shows its steps with the log of each, also for an export that a client started. When the finished game

@@ -2222,7 +2222,16 @@ date below, and since then the approved editor, not the mockup, is the reference
   - a revealed row is lit by a `persistSoft` band 4 px across and 2 px down past it, 1 s, then fading over 0.6 s; a
     request waits 3 frames of its grid for the target;
   - MIXED shows a faint dash (`ICON_TINY` by 1 px; the baked fonts have no em dash), and an edit of mixed values
-    starts empty;
+    starts empty. Amended 2026-12-30 (#461): the edit of a mixed number starts with `—` (`detail::OWN_VALUE`) in it, all
+    selected, so typing replaces it and End lets a person type behind it. Texts still start empty;
+  - a number field works a sum out (2026-12-30, owner, #461): `+ - * /` and brackets, left to right, with `*` and `/`
+    first, at most one sign before a number or a bracket, and the field's unit after a number. Only what stands in the
+    field counts, so `+200` alone sets 200, and `*2` alone is refused. `—` stands for the value the field holds,
+    anywhere in the text. A plain number takes the path it always took, `parse_number`, and never reaches
+    `number_math.h`. Limits hold the result, an integer field rounds it (halves away from zero), and a text that cannot
+    be read, a division by zero, or a size of 2^53 and more in an integer field leaves the value alone;
+  - for several objects the row asks `detail::typed_number` for each of them: the same text gives each what its own row
+    would. If one is refused, none is written;
   - an angle field shows ° after each value where value and unit both fit (the mockup's Rotation shows bare numbers);
   - the colour swatch's popup edits the value until the phase 4 picker: hex and 0 to 255 channels for an 8-bit colour,
     unclamped float channels for a vec3 or vec4 colour (the inspector edits colours today);

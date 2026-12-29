@@ -27,6 +27,7 @@
 #include "conjure/editor/undo_stack.h"
 
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -562,6 +563,28 @@ TEST_SUITE("editor/ui/inspector_selection") {
         (void) view.editor.ok("history.redo");
         (void) view.editor.ok("history.redo");
         check();
+    }
+
+    TEST_CASE("inspector_selection - an angle typed for objects turned differently stays as typed for each") {
+        inspector view = {};
+        const auto half = glm::radians(20.0f);      // the first object starts at X 40, the last one at X 0
+        view.set(view.first, "transform.rotation", core::json::array({std::sin(half), 0, 0, std::cos(half)}));
+        view.select();
+        view.refresh();
+        const auto turned = [&](const std::string &object, const math::vec3 &degrees) {
+            const auto pose = view.editor.scene().local_transform_of(view.editor.scene().find_guid(guid(object)));
+            REQUIRE(pose.has_value());
+            CHECK(math::same_rotation(pose->rotation, math::quat(glm::radians(degrees)), 1.0e-5f));
+        };
+        view.enter(view.number("/rotation", 1).id, "120");
+        view.refresh();
+        turned(view.first, {40.0f, 120.0f, 0.0f});
+        turned(view.last, {0.0f, 120.0f, 0.0f});
+        // -140, 60, 180 is the same rotation as the first one's. Read that way, Y would differ and X 10 turn it over.
+        CHECK(view.record().text_of(view.number("/rotation", 1)) == "120 \xC2\xB0");
+        view.enter(view.number("/rotation", 0).id, "10");
+        turned(view.first, {10.0f, 120.0f, 0.0f});
+        turned(view.last, {10.0f, 120.0f, 0.0f});
     }
 
     TEST_CASE("inspector_selection - quaternion axes are normalised from each original") {
