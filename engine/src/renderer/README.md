@@ -337,6 +337,10 @@ declaration from a context that outlives it.
 
 ### Game UI
 
+A view submitted with `view_flags::GAME_UI` before SYNC asks for another display of the game's HUD.
+The engine reads `submitted_views()` to lay it out for that target. The resulting list draws over the
+camera without requesting a UI-only view or changing the player's picture.
+
 The renderer's side of the game UI (docs/design/19_ui_system.md 13.2-13.4, 13.8). Extraction fills
 `render_scene::uiLists` through `add_ui_list` (the lists are kept from frame to frame, `clear` empties each in place);
 each `ui_draw_list` names a target (invalid: the swapchain), an optional viewport bounding its scissors, pixel-space

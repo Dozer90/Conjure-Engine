@@ -371,6 +371,8 @@ namespace conjure::ui {
         std::vector<context_id> ids = {};                               // the live ones
         text::layout_cache layouts = text::layout_cache(text::DEFAULT_LAYOUT_CACHE_ENTRIES);
         text::glyph_pool pool;
+        text::glyph_pool_desc poolSettings = {};
+        text::font_family fallback = {};
         core::jobs::job_system *jobs = nullptr;
         const image_metrics_provider *images = nullptr;
         ui_runtime_fonts fonts = {};
@@ -394,6 +396,7 @@ namespace conjure::ui {
 
         explicit state(const runtime_desc &desc) :
             pool(desc.pool),
+            poolSettings(desc.pool),
             jobs(desc.jobs),
             images(desc.images),
             sink(*this) {
@@ -1452,6 +1455,7 @@ namespace conjure::ui {
 
     void ui_runtime::set_global_font_fallback(const text::font_family &family) noexcept {
         CONJURE_ASSERT(mState->on_thread(), "ui_runtime::set_global_font_fallback: not the owner thread");
+        mState->fallback = family;
         mState->layouts.set_global_fallback(family);
         mState->invalidate_fonts();
     }
@@ -2224,6 +2228,50 @@ namespace conjure::ui {
     const draw_data *ui_runtime::draw_data_of(context_id context) const noexcept {
         const state::context_state *found = mState->find_context(context);
         return found != nullptr ? &found->drawData : nullptr;
+    }
+
+    std::optional<surface_paint> ui_runtime::paint_surface(context_id context, math::rect surface) const {
+        const state &owner = *mState;
+        CONJURE_ASSERT(owner.on_thread(), "ui_runtime::paint_surface: not the owner thread");
+        state::context_state *shown = owner.find_context(context);
+        if (shown == nullptr || surface.is_empty() || shown->manager.current().count == 0) {
+            return std::nullopt;
+        }
+
+        context_desc desc = shown->context.desc();
+        desc.surface = surface;
+        const ui_context display(context, desc);
+        text::layout_cache layouts(text::DEFAULT_LAYOUT_CACHE_ENTRIES);
+        layouts.set_global_fallback(owner.fallback);
+        const font_provider *fonts = owner.fonts.installed();
+        const detail::layout_services services = {.text = {&layouts, fonts}, .images = owner.images};
+        const auto &stack = shown->manager.current();
+        std::vector<detail::element_tree> copies = {};
+        std::vector<detail::element_tree *> layers = {};
+        copies.reserve(stack.count);
+        layers.reserve(stack.count);
+        for (usize at = 0; at < stack.count; ++at) {
+            if (const state::instance_entry *screen = shown->find(stack.entries[at])) {
+                detail::element_tree &tree = copies.emplace_back(screen->tree->copy_for_layout());
+                CONJURE_UNUSED(detail::layout_tree(tree, detail::layout_frame_of(display, tree), services));
+                layers.push_back(&tree);
+            }
+        }
+
+        // A one-frame display cannot wait for later frames to finish its queue. Keep the same page and request
+        // limits and rasteriser ownership, but let every queued glyph through in this pass.
+        text::glyph_pool_desc settings = owner.poolSettings;
+        settings.rasterisePerFrame = settings.requestCapacity;
+        surface_paint result = {.glyphs = text::glyph_pool(settings)};
+        result.glyphs.begin_frame();
+        const detail::paint_frame frame = {.surface = surface, .controls = shown->controls};
+        const detail::paint_services paint = {
+            .layouts = &layouts, .pool = &result.glyphs, .jobs = owner.jobs, .fonts = fonts
+        };
+        detail::painter painter = {};
+        detail::hit_list unused = {};
+        painter.paint(layers, frame, paint, result.data, unused, true);
+        return result;
     }
 
     const runtime_counters &ui_runtime::counters() const noexcept {

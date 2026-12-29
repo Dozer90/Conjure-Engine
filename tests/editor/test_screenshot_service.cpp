@@ -460,6 +460,31 @@ TEST_SUITE("editor/screenshot_service") {
         CHECK(editor.fail("view.screenshot", args) == protocol_error_code::INVALID_ARGS);
     }
 
+    TEST_CASE("view.screenshot - gameUi is an optional boolean and does not enable the null device") {
+        editor_test::headless_editor editor = {};
+        const auto schema = editor.ok("editor.schema", core::json::object({{"command", "view.screenshot"}}));
+        const auto option = schema.root()["args"]["properties"]["gameUi"];
+        CHECK(option["type"].as_string() == "boolean");
+        CHECK(option["default"].as_bool());
+        CHECK(option["description"].as_string().find("scene alone") != std::string_view::npos);
+        CHECK(schema.root()["summary"].as_string().find("gameUi") != std::string_view::npos);
+        auto args = core::json::object({{"path", "shot.png"}, {"camera", "game"}});
+        const auto plain = screenshot_service::parse_request(args.root());
+        CONJURE_REQUIRE_OK(plain);
+        CHECK(plain->gameUi);
+        for (const bool include : {false, true}) {
+            args.set("gameUi", include);
+            const auto parsed = screenshot_service::parse_request(args.root());
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed->gameUi == include);
+            CHECK(editor.fail("view.screenshot", args) == protocol_error_code::NOT_AVAILABLE);
+        }
+        args.set("gameUi", "false");
+        CONJURE_CHECK_ERROR(screenshot_service::parse_request(args.root()), protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("view.screenshot", args) == protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "shot.png"));
+    }
+
     TEST_CASE("view.screenshot - a camera guid must name a live entity") {
         editor_test::headless_editor editor = {};
         editor.context().screenshots().set_backend(std::make_unique<memory_screenshot_backend>());

@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -58,6 +59,15 @@ namespace conjure::ui {
         const font_provider *fonts = nullptr;                   // may be set later; nullptr draws every label as tofu
         text::glyph_pool_desc pool = {};                        // ui.text's dynamic_pool_pages, rasterise_per_frame
         core::jobs::job_system *jobs = nullptr;                 // the workers glyphs rasterise on; nullptr: this thread
+    };
+
+    /// <summary>
+    /// A second display's geometry and the private pages its dynamic text uses. Upload those pages separately
+    /// from the runtime's live pool. The picture owns its data even after the screen closes.
+    /// </summary>
+    struct surface_paint {
+        draw_data data = {};
+        text::glyph_pool glyphs = {};
     };
 
     /// <summary>
@@ -537,6 +547,13 @@ namespace conjure::ui {
             /// The context's paint of the last update, or nullptr for an unknown context.
             /// </summary>
             [[nodiscard]] const draw_data *draw_data_of(context_id context) const noexcept;
+
+            /// <summary>
+            /// After update, lay out the presented screens for another display in its own pixels. Keeps the current
+            /// values and control states without advancing the UI or changing input or the live layout. Call on the
+            /// owner thread. An empty surface, unknown context, or empty stack returns no picture.
+            /// </summary>
+            [[nodiscard]] std::optional<surface_paint> paint_surface(context_id context, math::rect surface) const;
 
             /// <summary>
             /// The work counters.

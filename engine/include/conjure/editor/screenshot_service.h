@@ -71,6 +71,8 @@ namespace conjure::editor {
         u32 width = 1280;
         u32 height = 720;
         u32 waitFrames = 0;
+        // Draw the shown game UI at this camera's resolution. The free editor camera always shows the scene alone.
+        bool gameUi = true;
     };
 
     /// <summary>

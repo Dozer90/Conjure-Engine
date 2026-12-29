@@ -787,6 +787,10 @@ u32 renderer::submitted_view_count() const noexcept {
     return static_cast<u32>(mImpl->submittedViews.size());
 }
 
+std::span<const render_view> renderer::submitted_views() const noexcept {
+    return mImpl->submittedViews;
+}
+
 core::result<void> renderer::render_frame() {
     return render(mImpl->pair.read());
 }

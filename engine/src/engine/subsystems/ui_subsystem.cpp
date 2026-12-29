@@ -334,6 +334,8 @@ void ui_subsystem::shutdown(engine_context &context) {
     }
     mSubscription = {};
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    mDisplays.clear();
+    release_display_pages();
     while (!mFontTextures.empty()) {
         release_font_pages(mFontTextures.back().font);
     }
@@ -740,6 +742,11 @@ void ui_subsystem::publish(ecs::system_context &systemContext) {
 
 void ui_subsystem::update(ecs::system_context &systemContext) {
     mRuntime->update(systemContext.delta_time());
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (mServices->renderer != nullptr) {
+        paint_displays();
+    }
+#endif
     if (!mSurfaceEmpty) {
         mHadSurface = true;
     }
@@ -795,6 +802,88 @@ void ui_subsystem::release_font_pages(assets::asset_id font) {
     mFontTextures.erase(held);
 }
 
+// Take each display's state at SYNC. No live layout, element, or glyph pool is borrowed across phases.
+void ui_subsystem::paint_displays() {
+    mDisplays.clear();
+    renderer::renderer &drawing = *mServices->renderer;
+    for (const auto &view : drawing.submitted_views()) {
+        if (!has_flag(view.flags, renderer::view_flags::GAME_UI) || !view.target.is_valid()) {
+            continue;
+        }
+        const auto *target = drawing.get_render_target(view.target);
+        if (target == nullptr) {
+            continue;
+        }
+        auto area = view.viewport;
+        const auto size = target->size();
+        if (area.is_empty()) {
+            area = {0, 0, size.x, size.y};
+        }
+        if (area.x >= size.x || area.y >= size.y) {
+            continue;
+        }
+        const auto pixels = ui_subsystem_to_vec2({
+          std::min(area.width, size.x - area.x), std::min(area.height, size.y - area.y)
+        });
+        const auto *game = mRuntime->find_context(ui::GAME_CONTEXT);
+        for (const auto id : mRuntime->contexts()) {
+            const auto *context = mRuntime->find_context(id);
+            if (context == nullptr || context->desc().kind != ui::context_kind::GAME ||
+              context->desc().target.is_valid()) {
+                continue;
+            }
+            math::rect surface = ui_subsystem_surface_rect(pixels);
+            if (id != ui::GAME_CONTEXT) {
+                // Preserve a player's share of the picture, then lay out afresh within that share.
+                if (context->surface_is_empty() || game == nullptr || !game->has_layout_surface()) {
+                    continue;
+                }
+                const auto &whole = game->layout_surface();
+                const math::vec2 scale = pixels / whole.size();
+                surface.min = (context->surface().min - whole.min) * scale;
+                surface.max = (context->surface().max - whole.min) * scale;
+            }
+            auto paint = mRuntime->paint_surface(id, surface);
+            if (paint && !paint->data.commands.empty()) {
+                mDisplays.push_back({view.target, {area.x, area.y}, std::move(*paint)});
+            }
+        }
+    }
+}
+
+void ui_subsystem::release_display_pages() {
+    if (mServices->renderer != nullptr) {
+        for (const auto page : mDisplayPages) {
+            if (page.is_valid()) {
+                mServices->renderer->release_texture(page);
+            }
+        }
+    }
+    mDisplayPages.clear();
+}
+
+void ui_subsystem::extract_displays(renderer::render_scene &target) {
+    release_display_pages();
+    for (const auto &display : mDisplays) {
+        if (mServices->renderer->get_render_target(display.target) == nullptr) {
+            continue;
+        }
+        // No asset id means a fresh texture. Page zero on one display must never overwrite another's.
+        const usize first = mDisplayPages.size();
+        const auto &pool = display.picture.glyphs;
+        for (u32 page = 0; page < pool.page_count(); ++page) {
+            mDisplayPages.push_back(mServices->renderer->upload_glyph_page(
+              {}, text::GLYPH_POOL_PAGE_SIZE, text::GLYPH_POOL_PAGE_SIZE,
+              std::as_bytes(pool.page_pixels(static_cast<u16>(page)))
+            ));
+        }
+        auto &list = target.add_ui_list();
+        list.target = display.target;
+        fill_list(list, display.picture.data, display.origin, std::span(mDisplayPages).subspan(first));
+    }
+    mDisplays.clear();
+}
+
 void ui_subsystem::extract(renderer::render_scene &target) {
     const text::glyph_pool &pool = mRuntime->glyph_pool();
     if (mRenderer != nullptr) {
@@ -802,6 +891,10 @@ void ui_subsystem::extract(renderer::render_scene &target) {
             CONJURE_UNUSED(mRenderer->upload_ui_glyph_page(page, pool.page_pixels(page)));
         }
         mRenderer->release_ui_glyph_pages(pool.page_count());
+    }
+
+    if (!mDisplays.empty() || !mDisplayPages.empty()) {
+        extract_displays(target);
     }
 
     // Only onto a real picture: a host's target, a headless runtime's off-screen target or a windowed runtime's
@@ -834,7 +927,8 @@ void ui_subsystem::extract(renderer::render_scene &target) {
             renderer::ui_draw_list &list = target.add_ui_list();
             list.target = picture;
             list.gamePicture = true;
-            fill_list(list, *paint);
+            const math::uvec2 origin = mPictureTarget == 0 ? mScreen.targetOrigin : math::uvec2(0);
+            fill_list(list, *paint, origin);
             mGameListExtracted = true;
         }
     }
@@ -846,9 +940,13 @@ void ui_subsystem::extract(renderer::render_scene &target) {
     }
 }
 
-void ui_subsystem::fill_list(renderer::ui_draw_list &list, const ui::draw_data &paint) const {
-    // The game lays out from (0, 0); a framed picture starts further into its target.
-    const math::uvec2 origin = mPictureTarget == 0 ? mScreen.targetOrigin : math::uvec2(0);
+void ui_subsystem::fill_list(
+  renderer::ui_draw_list &list,
+  const ui::draw_data &paint,
+  math::uvec2 origin,
+  std::span<const renderer::gpu_texture_id> pages
+) const {
+    // The game lays out from (0, 0). A framed picture starts further into its target.
     const math::vec2 offset = math::vec2(origin);
     list.viewport = paint.viewport;
     list.viewport.x += origin.x;
@@ -878,8 +976,10 @@ void ui_subsystem::fill_list(renderer::ui_draw_list &list, const ui::draw_data &
             case ui::draw_material::COVERAGE_TEXT:
                 if (source.glyphs.from == ui::glyph_page_ref::source::FONT_PAGE) {
                     command.texture = font_page(source.glyphs.family, source.glyphs.page);
-                } else if (mRenderer != nullptr) {
+                } else if (list.gamePicture && mRenderer != nullptr) {
                     command.texture = mRenderer->ui_glyph_page(source.glyphs.page);
+                } else if (source.glyphs.page < pages.size()) {
+                    command.texture = pages[source.glyphs.page];
                 }
                 command.nearest = source.glyphs.nearest;
                 if (source.material == ui::draw_material::SDF_TEXT && source.effect < paint.effects.size()) {

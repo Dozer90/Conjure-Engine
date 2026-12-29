@@ -2078,6 +2078,123 @@ TEST_SUITE("editor/scene_view") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("view.screenshot - game and named cameras lay out only the HUD shown at their own frame") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        auto &context = editor.context();
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+        const auto ratio = core::json::object({{"aspect_ratio", "4:3"}});
+        (void) editor.ok(
+          "project.set_settings",
+          core::json::object({{"settings", core::json::object({{"window", ratio}})}})
+        );
+        const auto camera = add_camera(editor, "Main", core::json::object({{"isMain", true}}), math::vec3(0.0f));
+        editor.pump(2);
+        auto first = make_renderer_screenshot_backend(context, drawing);
+        auto second = make_renderer_screenshot_backend(context, drawing);
+        screenshot_request game = {};
+        game.camera = "game";
+        game.width = 128;
+        game.height = 72;
+        screenshot_request named = {};
+        named.camera = camera;
+        named.width = 80;
+        named.height = 48;
+        const auto check = [&](screenshot_backend &backend, const screenshot_request &request) {
+            REQUIRE(backend.frame_rendered(request));
+            const auto image = backend.capture(request);
+            CONJURE_REQUIRE_OK(image);
+            CHECK(image->width() == request.width);
+            CHECK(image->height() == request.height);
+        };
+
+        CONJURE_REQUIRE_OK(first->begin(game));
+        editor.pump();
+        CHECK(drawing.stats().uiListsDrawn == 0);
+        check(*first, game);
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        CONJURE_REQUIRE_OK(first->begin(game));
+        editor.pump();
+        CHECK(drawing.stats().uiListsDrawn == 0);
+        REQUIRE(first->frame_rendered(game));
+        first->prepare_frame(game);
+        CONJURE_REQUIRE_OK(second->begin(named));
+        const auto views = drawing.submitted_views();
+        REQUIRE(views.size() == 2);
+        CHECK(views[0].viewport == math::urect{16, 0, 96, 72});
+        CHECK(views[1].viewport.is_empty());
+        CHECK(views[0].target != views[1].target);
+        const auto surface = context.engine().current_game_ui_surface();
+        editor_test::show_hud(editor);
+        editor.pump();
+        CHECK(drawing.stats().uiListsDrawn == 2);
+        CHECK(drawing.stats().uiListsRefused == 0);
+        check(*first, game);
+        check(*second, named);
+        CHECK(context.engine().current_game_ui_surface() == surface);
+
+        (void) editor.ok("play.pause");
+        game.gameUi = false;
+        CONJURE_REQUIRE_OK(first->begin(game));
+        CONJURE_REQUIRE_OK(second->begin(named));
+        editor.pump();
+        CHECK(drawing.stats().uiListsDrawn == 1);
+        check(*first, game);
+        check(*second, named);
+        named.camera = "editor";
+        CONJURE_REQUIRE_OK(second->begin(named));
+        editor.pump();
+        CHECK(drawing.stats().uiListsDrawn == 0);
+        check(*second, named);
+        editor.pump();
+        CHECK(context.engine().current_game_ui_surface() == surface);
+        CHECK_FALSE(context.engine().game_ui_has_list());
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("view.screenshot - scene alone needs a camera even with a live menu") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        auto &context = editor.context();
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+        context.screenshots().set_backend(make_renderer_screenshot_backend(context, drawing));
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        editor.pump(2);
+        const auto args = core::json::object({{"camera", "game"}, {"path", "menu.png"}, {"gameUi", false}});
+        CHECK(editor.fail("view.screenshot", args) == protocol_error_code::COMPONENT_NOT_FOUND);
+        CHECK(context.engine().current_game_ui_surface().pictureTarget == 0);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "menu.png"));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("view.screenshot - a Play camera lost during a wait frees the queue at Stop") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        auto &context = editor.context();
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+        context.screenshots().set_backend(make_renderer_screenshot_backend(context, drawing));
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        const auto camera = add_camera(editor, "Temporary", core::json::object({{"isMain", true}}), math::vec3(0.0f));
+        editor.pump(2);
+        editor_test::parked_client client(editor);
+        const auto args = core::json::object({
+          {"camera", camera}, {"path", "gone.png"}, {"width", 64}, {"height", 64}, {"waitFrames", 5}
+        });
+        REQUIRE_FALSE(client.dispatch("view.screenshot", args).has_value());
+        editor.pump();
+        REQUIRE(drawing.stats().uiListsDrawn == 1);
+        (void) editor.ok("play.stop");
+        const auto stopped = client.wait();
+        CHECK_FALSE(stopped.ok);
+        CHECK(stopped.errorCode == protocol_error_code::STALE_STATE);
+        CHECK(stopped.errorMessage.find("camera") != std::string::npos);
+        CHECK(context.screenshots().pending_count() == 0);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "gone.png"));
+    }
+
     TEST_CASE("view.screenshot - a game with no camera is its game UI alone, at the game UI surface's size") {
         // docs/design/19_ui_system.md 13.18: without a Game panel the GAME surface is the window's, so the backend
         // names a target of its own as the game picture until its capture. The null device reads back zeros.

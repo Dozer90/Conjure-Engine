@@ -79,7 +79,10 @@ namespace conjure::renderer {
         // The pixels of the target outside this view's viewport are cleared to opaque black, whatever they held,
         // before the view is drawn: the bars around a framed picture. For the first view into a target; it clears
         // what an earlier view of the frame drew. Nothing to do for a view that fills its target.
-        CLEAR_TARGET = 1 << 5
+        CLEAR_TARGET = 1 << 5,
+        // Submit before the game's UI update in SYNC to preview the HUD on another display-referred target.
+        // The engine lays out the current game screens for this viewport without changing the player's surface.
+        GAME_UI = 1 << 6
     };
     CONJURE_ENUM_FLAGS(view_flags);
 

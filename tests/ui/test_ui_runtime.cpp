@@ -279,6 +279,87 @@ TEST_SUITE("ui/ui_runtime") {
         CHECK(rig.runtime.draw_data_of(context_id::NONE) == nullptr);
     }
 
+    TEST_CASE("ui_runtime - a second surface uses published values without stealing a live press") {
+        runtime_rig rig = {};
+        const math::rect narrow = {.min = {0.0f, 0.0f}, .max = {960.0f, 720.0f}};
+        CHECK_FALSE(rig.runtime.paint_surface(GAME_CONTEXT, narrow).has_value());
+        const instance_handle hud = rig.create_shown();
+        CHECK_FALSE(rig.runtime.paint_surface(context_id::NONE, narrow).has_value());
+        CHECK_FALSE(rig.runtime.paint_surface(GAME_CONTEXT, {}).has_value());
+        rig.subscribe(hud, RUNTIME_TEST_PAUSE_CLICKED, 5);
+        CONJURE_REQUIRE_OK(rig.set_int(hud, RUNTIME_TEST_HEALTH, 25));
+        CHECK_FALSE(rig.runtime.route_event(pointer_at(RUNTIME_TEST_BUTTON.x, RUNTIME_TEST_BUTTON.y)));
+        REQUIRE(rig.runtime.route_event(left_button(platform::button_action::PRESS)));
+        rig.frame();
+        const runtime_counters before = rig.runtime.counters();
+        const draw_data original = *rig.runtime.draw_data_of(GAME_CONTEXT);
+        const auto second = rig.runtime.paint_surface(GAME_CONTEXT, narrow);
+        REQUIRE(second.has_value());
+        CHECK(second->data.viewport == math::urect{.width = 960, .height = 720});
+        const auto same = rig.runtime.paint_surface(GAME_CONTEXT, runtime_test_surface());
+        REQUIRE(same.has_value());
+        REQUIRE(same->data.vertices.size() == original.vertices.size());
+        for (usize index = 0; index < original.vertices.size(); ++index) {
+            CHECK(same->data.vertices[index].position == original.vertices[index].position);
+            CHECK(same->data.vertices[index].colour == original.vertices[index].colour);
+        }
+        REQUIRE(rig.frame() == 0);
+        CHECK(rig.runtime.counters().layoutsRun == before.layoutsRun);
+        CHECK(rig.runtime.counters().paintsRun == before.paintsRun);
+        CHECK(rig.runtime.counters().bindingsEvaluated == before.bindingsEvaluated);
+        CHECK(rig.runtime.counters().occurrencesQueued == before.occurrencesQueued);
+        CHECK(rig.runtime.draw_data_of(GAME_CONTEXT)->viewport == original.viewport);
+        CHECK(rig.runtime.captures_pointer());
+        CHECK_FALSE(rig.runtime.route_event(left_button(platform::button_action::RELEASE)));
+        REQUIRE(rig.frame() == 1);
+        CHECK(rig.records.front().event == RUNTIME_TEST_PAUSE_CLICKED);
+
+        // The second layout must match a real change of surface, including anchors and the bound health bar.
+        rig.runtime.set_surface(GAME_CONTEXT, narrow);
+        rig.frame();
+        const draw_data &resized = *rig.runtime.draw_data_of(GAME_CONTEXT);
+        REQUIRE(second->data.vertices.size() == resized.vertices.size());
+        for (usize index = 0; index < resized.vertices.size(); ++index) {
+            CHECK(second->data.vertices[index].position == resized.vertices[index].position);
+        }
+        CONJURE_REQUIRE_OK(rig.runtime.destroy_instance(hud));
+        rig.frame();
+        CHECK_FALSE(rig.runtime.paint_surface(GAME_CONTEXT, narrow).has_value());
+        CHECK_FALSE(second->data.empty());
+    }
+
+    TEST_CASE("ui_runtime - large text on a second surface grows only its own glyph pool") {
+        runtime_rig rig(text::glyph_pool_desc{.pages = 1});
+        std::string labels = {};
+        for (u32 index = 0; index < 4; ++index) {
+            if (index != 0) {
+                labels += ", ";
+            }
+            const f32 left = index % 2 == 0 ? 0.0f : 960.0f;
+            const f32 top = index < 2 ? 0.0f : 500.0f;
+            labels += fixed_node(index + 2, "label", {left, top, 960.0f, 400.0f},
+                R"("text": "a0x", "size": )" + std::to_string(300 - index * 4));
+        }
+        const auto cooked = rig.documents.cook("large.ui.json", screen_json(labels));
+        const auto document = rig.documents.load<ui_document>(cooked.payload);
+        CONJURE_REQUIRE_OK(document);
+        const auto hud = rig.runtime.create_instance(GAME_CONTEXT, document.value());
+        CONJURE_REQUIRE_OK(hud);
+        CONJURE_REQUIRE_OK(rig.runtime.show_screen(hud.value()));
+        rig.runtime.set_surface(GAME_CONTEXT, {.min = {0.0f, 0.0f}, .max = {480.0f, 270.0f}});
+        rig.frame();
+        const text::glyph_pool &live = rig.runtime.glyph_pool();
+        const auto before = live.stats();
+        REQUIRE(live.page_count() == 1);
+        const auto page = live.page_pixels(0);
+        const std::vector<u8> pixels(page.begin(), page.end());
+        const auto large = rig.runtime.paint_surface(GAME_CONTEXT, runtime_test_surface());
+        REQUIRE(large.has_value());
+        CHECK(large->glyphs.page_count() > 1);
+        CHECK(live.stats() == before);
+        CHECK(std::ranges::equal(pixels, live.page_pixels(0)));
+    }
+
     TEST_CASE("ui_runtime - ShowScreen replaces the base screen, keeps the old instance and refuses a dead one") {
         runtime_rig rig = {};
         const instance_handle first = rig.create_shown();

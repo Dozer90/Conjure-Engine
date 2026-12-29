@@ -371,11 +371,15 @@ namespace conjure::editor::support {
             "project root). debugView (default \"lit\") is the picture's own shading, whatever view.set_debug_view "
             "set for the Scene panel: \"ambient_occlusion\" shows the ambient-occlusion term alone as grey. Camera "
             "\"game\" frames the picture to the project's window.aspect_ratio, black bars filling the rest. "
-            "\"game\" while a game runs in a scene with no camera is the game UI alone, at the game UI surface's size "
+            "Game and entity cameras include the visible game UI at that resolution by default. Set gameUi to false "
+            "for the scene alone. The editor camera always omits the game UI. Without a camera, \"game\" with "
+            "gameUi false reports a missing camera. With gameUi true a running game shows its UI at its surface size "
             "(not width x height; the reply gives the captured size); it answers STALE_STATE when the game stops, its "
             "game UI stops painting or the Game panel is hidden while it waits.",
             R"({"type":"object","properties":{"path":{"type":"string"},"width":{"type":"integer","minimum":1},)"
             R"("height":{"type":"integer","minimum":1},"camera":{"type":"string"},)"
+            R"("gameUi":{"type":"boolean","default":true,)"
+            R"("description":"Include visible game UI on game and entity cameras. False draws the scene alone."},)"
             R"("format":{"type":"string","enum":["png","jxl"]},)"
             R"("debugView":{"type":"string","enum":["lit","ambient_occlusion"]},)"
             R"("waitFrames":{"type":"integer","minimum":0}},"required":["path"]})",

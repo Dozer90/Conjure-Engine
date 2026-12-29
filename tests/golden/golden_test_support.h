@@ -105,6 +105,11 @@ namespace conjure::golden_test {
     [[nodiscard]] std::filesystem::path stage_project(const std::filesystem::path &destination);
 
     /// <summary>
+    /// Gives a staged project a square game picture and a screen with corner markers and an oversized bottom strip.
+    /// </summary>
+    void stage_framed_hud(const std::filesystem::path &project);
+
+    /// <summary>
     /// Every regular *.meta file under <projectDirectory>/assets, at any depth, sorted by path so the order is the
     /// same on every platform and file system: the committed .meta files of a staged project, whose payload is the
     /// same path without the .meta extension. stage_project pairs them with the payloads it wrote, and golden_project

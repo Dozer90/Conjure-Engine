@@ -128,6 +128,16 @@ namespace conjure::ui::detail {
             element_tree &operator=(element_tree &&) noexcept;
 
         public:
+            /// <summary>
+            /// The same resolved properties with independent measurements and placement for another surface.
+            /// </summary>
+            [[nodiscard]] element_tree copy_for_layout() const {
+                element_tree copy(mInstance, mProgram);
+                copy.mElements = mElements;
+                copy.invalidate_content();
+                return copy;
+            }
+
             [[nodiscard]] instance_handle instance() const noexcept {
                 return mInstance;
             }

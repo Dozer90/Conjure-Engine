@@ -236,6 +236,12 @@ namespace conjure::editor {
             }
             request.camera = std::string(camera);
         }
+        if (args.contains("gameUi")) {
+            if (!args["gameUi"].is_bool()) {
+                return core::make_error(protocol_error_code::INVALID_ARGS, "args.gameUi: expected true or false");
+            }
+            request.gameUi = args["gameUi"].as_bool();
+        }
         if (args.contains("debugView")) {
             const std::string_view debugView = args["debugView"].as_string();
             if (!parse_shading_mode(debugView).has_value()) {

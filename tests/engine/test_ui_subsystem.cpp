@@ -54,6 +54,7 @@
 
     #include "conjure/core/image.h"
     #include "conjure/renderer/gpu_ids.h"
+    #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
     #include "conjure/rhi/texture_format.h"
@@ -816,6 +817,78 @@ TEST_SUITE("engine/ui_subsystem") {
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(editor.stats().uiOnlyViews == 0);
         CHECK(editor.stats().uiListsDrawn == 0);
+    }
+
+    TEST_CASE("ui_subsystem - without a second display a steady HUD allocates nothing and draws just once") {
+        ui_subsystem_editor editor = {};
+        auto &app = editor.app;
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        for (u32 frame = 0; frame < 6; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+        const auto &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        const auto before = runtime.counters();
+        for (u32 frame = 0; frame < 8; ++frame) {
+            allocation_scope scope = {};
+            CONJURE_REQUIRE_OK(app.step_frame());
+            const u64 allocations = scope.allocation_count();
+            CHECK(allocations == 0);
+            CHECK(editor.stats().uiListsDrawn == 1);
+            CHECK(editor.stats().uploadsCompleted == 0);
+        }
+        CHECK(runtime.counters().layoutsRun == before.layoutsRun);
+        CHECK(runtime.counters().paintsRun == before.paintsRun);
+    }
+
+    TEST_CASE("ui_subsystem - two camera displays take the shown HUD at sync without a Game panel") {
+        ui_subsystem_editor editor = {};
+        auto &app = editor.app;
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(app.context().renderer);
+        renderer::render_target_desc desc = {};
+        desc.size = {256, 144};
+        desc.colourFormat = rhi::texture_format::RGBA8_UNORM;
+        const auto second = drawing.create_render_target(desc);
+        CONJURE_REQUIRE_OK(second);
+        renderer::render_view small = {};
+        small.target = editor.picture;
+        small.flags = renderer::view_flags::GAME_UI;
+        small.viewport = {0, 14, 64, 36};
+        renderer::render_view wide = {};
+        wide.target = *second;
+        wide.flags = renderer::view_flags::GAME_UI;
+        const auto queue = [&]() {
+            drawing.submit_view(small);
+            drawing.submit_view(wide);
+            REQUIRE(drawing.submitted_views().size() == 2);
+            CHECK(drawing.submitted_views()[1].target == wide.target);
+        };
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        queue();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(editor.stats().uiListsDrawn == 0);
+        queue();
+        ui_subsystem_show_hud(app);
+        CHECK(drawing.submitted_views().empty());
+        CHECK(editor.stats().uiListsDrawn == 2);
+        CHECK(editor.stats().uiListsRefused == 0);
+        CHECK(editor.stats().uiOnlyViews == 0);
+        CHECK_FALSE(app.game_ui_has_list());
+
+        small.flags = renderer::view_flags::NONE;
+        queue();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(editor.stats().uiListsDrawn == 1);
+        queue();
+        CONJURE_REQUIRE_OK(app.context().ui->destroy_instance(ui_subsystem_hud(app)));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(editor.stats().uiListsDrawn == 0);
+        queue();
+        app.stop_game_ui();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(editor.stats().uiListsDrawn == 0);
+        drawing.destroy_render_target(*second);
     }
 
     TEST_CASE("ui_subsystem - a frame releases the textures of the pages the glyph pool no longer has") {

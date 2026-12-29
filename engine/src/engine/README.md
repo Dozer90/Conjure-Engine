@@ -225,6 +225,11 @@ back. `tests/engine/test_ui_subsystem.cpp` covers startup and its failures, rout
 surface, the editor's picture and Play settings, the headless target on the software adapter, steady-frame
 allocations, an unchanged `world_hash`, the event queue and the default font's startup load.
 
+For a second display, submit a camera with `view_flags::GAME_UI` before SYNC. After the live UI update each
+requested viewport gets independent geometry and glyph pages for the screens currently shown. EXTRACT uploads
+their pages under no asset id, offsets clips and vertices into the viewport, and retires those textures at the
+next extraction. The Game panel can stay hidden. No submitted display means no second layout or list.
+
 A startup scene whose source no longer imports (`asset_record_status::IMPORT_FAILED`, the cache keeps the old
 blob) is `STARTUP_SCENE_FAILED` for the runtime; the editor loads the cached copy. When the startup scene does not
 load, the `STARTUP_SCENE_FAILED` error is kept in `application::startup_scene_failure()` until the next

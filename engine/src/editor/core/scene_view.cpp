@@ -123,7 +123,7 @@ namespace conjure::editor {
                 u64 mSubmittedFrame = 0;    // renderer::frame_count() when the view was last queued
                 bool mGameUi = false;       // the request takes the game UI's picture: no view is queued for it
                 bool mSurfaceNamesView = false; // the GAME surface names mView's target
-                bool mStale = false;        // the game UI's picture stopped being drawn while the request waited
+                bool mStale = false;        // the camera or game UI picture went away while the request waited
 
             public:
                 renderer_screenshot_backend(editor_context &context, renderer::renderer &target) noexcept :
@@ -155,8 +155,7 @@ namespace conjure::editor {
                         mView.release();
                         return view.get_error();
                     }
-                    mView.submit(view.value());
-                    mSubmittedFrame = mRenderer->frame_count();
+                    submit_camera(request, view.value());
                     return core::result<void>::success();
                 }
 
@@ -164,15 +163,16 @@ namespace conjure::editor {
                     // Once per rendered frame: a request made over the protocol is ticked in the frame that
                     // begin() already queued the view for, and a second copy would draw the scene twice. The game
                     // UI's picture needs no view: the GAME context's list draws on it every frame.
-                    if (mGameUi || !mView.is_valid() || mSubmittedFrame == mRenderer->frame_count()) {
+                    if (mGameUi || mStale || !mView.is_valid() || mSubmittedFrame == mRenderer->frame_count()) {
                         return;
                     }
-                    // A camera that went away while the request waited leaves the last picture in the target.
+                    // A camera created during Play can disappear at Stop. Its last frame is no longer current.
                     const core::result<renderer::render_view> view =
                       screenshot_view(*mContext, request, mView.target());
                     if (view.has_value()) {
-                        mView.submit(view.value());
-                        mSubmittedFrame = mRenderer->frame_count();
+                        submit_camera(request, view.value());
+                    } else {
+                        mStale = true;
                     }
                 }
 
@@ -199,6 +199,13 @@ namespace conjure::editor {
                     (void) request;
                     if (mStale) {
                         mStale = false;
+                        if (mView.is_valid()) {
+                            release();
+                            return core::make_error(
+                              protocol_error_code::STALE_STATE,
+                              "The requested camera disappeared while the screenshot waited."
+                            );
+                        }
                         return core::make_error(
                           protocol_error_code::STALE_STATE,
                           "camera \"game\": the game stopped, its game UI stopped painting or the Game panel that "
@@ -227,13 +234,24 @@ namespace conjure::editor {
                 }
 
             private:
+                void submit_camera(const screenshot_request &request, renderer::render_view view) {
+                    // Keep camera resolution independent of display composition. The UI samples its own state
+                    // at SYNC each time this view is queued, including the last frame of a waited request.
+                    if (request.gameUi && request.camera != "editor") {
+                        view.flags |= renderer::view_flags::GAME_UI;
+                    }
+                    mView.submit(view);
+                    mSubmittedFrame = mRenderer->frame_count();
+                }
+
                 /// <summary>
                 /// For a "game" picture while a game runs in a scene with no camera whose game UI paints, the picture
                 /// the player sees is the game UI's alone: its paint, which gives the picture's size. nullptr for
                 /// every other request.
                 /// </summary>
                 [[nodiscard]] const ui::draw_data *game_ui_alone(const screenshot_request &request) {
-                    if (request.camera != "game" || mContext->play().is_editing() || !mContext->has_scene()) {
+                    if (!request.gameUi || request.camera != "game" || mContext->play().is_editing() ||
+                      !mContext->has_scene()) {
                         return nullptr;
                     }
                     const ui::draw_data *paint = game_ui_paint();

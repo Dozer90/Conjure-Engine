@@ -927,7 +927,15 @@ Game panel, so the surface stays the window, onto which the editor draws no game
 "game" in a game with no camera names a target of its own as the game picture until its capture, at the size of the game
 UI's surface; with a Game panel it reads the panel's target, following the target the panel hands over while it waits.
 Such a request ends with `STALE_STATE` when the game stops, its game UI stops painting or the panel is hidden while it
-waits, so it never holds the screenshots behind it. The Scene panel queues the editor camera in `update()` every
+waits, so it never holds the screenshots behind it.
+
+With a camera, `view.screenshot` through "game" or an entity includes the visible game UI by default.
+Each submission asks for a GAME_UI display at the camera viewport size, inside any black bars. SYNC lays out
+the screens shown that frame without moving the live Game surface. Edit never opens registered screens.
+Set `gameUi` to false for the scene alone. That requires a camera even when a menu is visible.
+The free editor camera always omits the game UI.
+
+The Scene panel queues the editor camera in `update()` every
 frame it is open, so it stays the renderer's
 first view; its view sets `renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the theme's backdrop and the Grid show where
 nothing drew, and the overlays stack in the options strip's order (Grid under the scene, bounds under the colliders);

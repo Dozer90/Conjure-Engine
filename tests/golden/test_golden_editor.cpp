@@ -19,8 +19,10 @@
 //   ai_screenshot   the picture an AI client gets from view.screenshot of an in-process headless editor that renders
 //                   off-screen on the software adapter, in builds with the editor core (CONJURE_GOLDEN_AI_SCREENSHOT)
 //
-// Both compare with tests/golden/reference/<name>/<backend>.jxl. A build without the editor compiles this file to
-// nothing; like the scene cases, both are registered with CTest only when CONJURE_TEST_GOLDEN_IMAGES is ON, and run
+//   ai_screenshot_hud   the camera with a HUD, checked against the Game picture at the same resolution
+//
+// These compare with tests/golden/reference/<name>/<backend>.jxl. A build without the editor compiles this file to
+// nothing. Like the scene cases, they are registered with CTest only when CONJURE_TEST_GOLDEN_IMAGES is ON, and run
 // directly in a build with the option OFF they skip where the software adapter is missing and otherwise fail at
 // require_golden_run with the message render_offscreen refuses with.
 
@@ -55,9 +57,15 @@
     #include "conjure/editor/screenshot_service.h"
     #include "conjure/engine/application.h"
     #include "conjure/engine/engine_context.h"
+    #include "conjure/engine/ui_event_router.h"
+    #include "conjure/renderer/renderer.h"
     #include "conjure/rhi/device.h"
+    #include "conjure/rhi/texture_format.h"
+    #include "conjure/ui/ui_runtime.h"
+    #include "editor/core/scene_view.h"
     #include "engine/subsystems/renderer_subsystem.h"
 
+    #include <algorithm>
     #include <format>
     #include <functional>
     #include <optional>
@@ -319,6 +327,136 @@ TEST_SUITE("golden/editor") {
 #endif
 
 #if defined(CONJURE_GOLDEN_AI_SCREENSHOT) && CONJURE_GOLDEN_AI_SCREENSHOT
+    TEST_CASE("golden - ai_screenshot_hud matches its " CONJURE_GOLDEN_BACKEND " reference") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        require_golden_run();
+        log_capture logs = {};
+        temp_directory projectCopy("golden_hud_project");
+        temp_directory userConfig("golden_hud_user");
+        temp_directory shots("golden_hud_shots");
+        const auto project = stage_project(projectCopy.path());
+        stage_framed_hud(project);
+
+        editor::editor_options options = {};
+        options.headless = true;
+        options.offscreen = true;
+        options.aiPort = u16{0};
+        options.engineArguments = {"--software-adapter", "--gpu-validation", "off"};
+        options.projectPath = project;
+        options.trustProject = true;
+        options.userConfigDirectory = userConfig.path();
+        options.timeoutSeconds = DISPATCHER_TIMEOUT_SECONDS;
+        editor::editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        auto &context = application.context();
+        REQUIRE_FALSE(logs.contains(core::log_level::WARN, NULL_FALLBACK_WARNING));
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(context.engine_context().device).backend() == golden_backend());
+        REQUIRE(context.screenshots().available());
+        editor_session_client client(application);
+        for (const auto source : {"assets://ui/framed_hud.ui.json", "assets://ui/framed_hud.uiregistry.json"}) {
+            const auto imported = client.send("asset.import", core::json::object({{"source", source}}));
+            REQUIRE_MESSAGE(imported.ok, describe(imported));
+        }
+        const auto opened = client.send(
+          "scene.open", core::json::object({{"path", "scenes/hdr_bloom_tonemap_aces.scene.json"}})
+        );
+        REQUIRE_MESSAGE(opened.ok, describe(opened));
+        const auto playing = client.send("play.start", core::json::object({}));
+        REQUIRE_MESSAGE(playing.ok, describe(playing));
+        REQUIRE(pump_until(application, [&context]() { return scene_on_gpu(context); }, ASSET_TIMEOUT_SECONDS));
+        for (u32 frame = 0; frame < SETTLE_FRAMES; ++frame) {
+            CONJURE_REQUIRE_OK(application.pump_frame());
+        }
+
+        const auto capture = [&](std::string_view name, i64 width, bool sceneOnly = false) {
+            const auto path = shots.path() / name;
+            auto args = core::json::object({
+              {"camera", "game"}, {"width", width}, {"height", SHOT_HEIGHT}, {"path", path.generic_string()}
+            });
+            if (sceneOnly) {
+                args.set("gameUi", false);
+            }
+            const auto taken = client.send("view.screenshot", std::move(args));
+            REQUIRE_MESSAGE(taken.ok, describe(taken));
+            auto image = core::image::load_file(path);
+            CONJURE_REQUIRE_OK(image);
+            REQUIRE(static_cast<i64>(image->width()) == width);
+            REQUIRE(static_cast<i64>(image->height()) == SHOT_HEIGHT);
+            return std::move(image).value();
+        };
+
+        // A startup screen is hidden until shown. Without its paint, both routes reproduce the same bytes.
+        const auto hidden = capture("hidden.png", SHOT_HEIGHT);
+        const auto plain = capture("plain.png", SHOT_HEIGHT, true);
+        CHECK(std::ranges::equal(hidden.pixels(), plain.pixels()));
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.engine_context().ui);
+        const auto hud = runtime.find_registered(ui::GAME_CONTEXT, "Hud");
+        REQUIRE(hud.is_valid());
+        CONJURE_REQUIRE_OK(runtime.show_screen(hud));
+        const auto visible = capture("visible.png", SHOT_HEIGHT);
+        CHECK_FALSE(std::ranges::equal(plain.pixels(), visible.pixels()));
+        const auto omitted = capture("omitted.png", SHOT_HEIGHT, true);
+        CHECK(std::ranges::equal(plain.pixels(), omitted.pixels()));
+
+        // Give Game its own square picture, exactly as the panel does. Its list must match the camera pixel for pixel.
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+        editor::scene_view panel = {};
+        constexpr u32 SIDE = static_cast<u32>(SHOT_HEIGHT);
+        CONJURE_REQUIRE_OK(panel.ensure(drawing, math::uvec2(SIDE), rhi::texture_format::RGBA8_UNORM));
+        const auto view = editor::resolve_camera_view(context, "game", panel.target());
+        CONJURE_REQUIRE_OK(view);
+        const math::vec2 size(static_cast<f32>(SIDE));
+        auto surface = engine::make_game_ui_surface(math::rect{math::vec2(0.0f), size}, size);
+        surface.pictureTarget = panel.target().to_u64();
+        application.engine().set_game_ui_surface(surface);
+        panel.submit(*view);
+        CONJURE_REQUIRE_OK(application.pump_frame());
+        REQUIRE(application.engine().game_ui_has_list());
+        const auto game = drawing.read_back(panel.target());
+        CONJURE_REQUIRE_OK(game);
+        CHECK(std::ranges::equal(game->pixels(), visible.pixels()));
+
+        // Two views in the same frame as Game. Each must keep its own size and leave Game alone.
+        auto first = editor::make_renderer_screenshot_backend(context, drawing);
+        auto second = editor::make_renderer_screenshot_backend(context, drawing);
+        editor::screenshot_request square = {};
+        square.camera = "game";
+        square.width = SIDE;
+        square.height = SIDE;
+        auto smaller = square;
+        smaller.width /= 2;
+        smaller.height /= 2;
+        CONJURE_REQUIRE_OK(first->begin(square));
+        CONJURE_REQUIRE_OK(second->begin(smaller));
+        panel.submit(*view);
+        CONJURE_REQUIRE_OK(application.pump_frame());
+        const auto same = first->capture(square);
+        const auto half = second->capture(smaller);
+        const auto live = drawing.read_back(panel.target());
+        CONJURE_REQUIRE_OK(same);
+        CONJURE_REQUIRE_OK(half);
+        CONJURE_REQUIRE_OK(live);
+        CHECK(drawing.stats().uiListsDrawn == 3);
+        CHECK(std::ranges::equal(live->pixels(), game->pixels()));
+        CHECK(std::ranges::equal(same->pixels(), game->pixels()));
+        REQUIRE(half->width() == smaller.width);
+        REQUIRE(half->height() == smaller.height);
+        CHECK(half->pixel(5, 5).r > half->pixel(5, 5).g);
+        CHECK(half->pixel(174, 5).g > half->pixel(174, 5).r);
+        application.engine().set_game_ui_surface({});
+
+        // The top squares stay inside the picture. Even the over-wide translucent strip leaves the bars black.
+        const auto framed = capture("framed.png", SHOT_WIDTH);
+        CHECK(framed.pixel(150, 10).r > framed.pixel(150, 10).g);
+        CHECK(framed.pixel(490, 10).g > framed.pixel(490, 10).r);
+        CHECK(framed.pixel(139, 350) == core::rgba8{});
+        CHECK(framed.pixel(500, 350) == core::rgba8{});
+        golden_options goldenOptions = {};
+        goldenOptions.backendName = std::string(golden_image::platform_backend_name());
+        const auto verdict = golden_image::compare("ai_screenshot_hud", framed, goldenOptions);
+        CHECK_MESSAGE(verdict.passed, verdict.message);
+    }
+
     TEST_CASE("golden - ai_screenshot matches its " CONJURE_GOLDEN_BACKEND " reference") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         require_golden_run();

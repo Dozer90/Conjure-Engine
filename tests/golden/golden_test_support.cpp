@@ -618,6 +618,16 @@ std::string conjure::golden_test::scene_uuid(
     return id->to_string();
 }
 
+void conjure::golden_test::stage_framed_hud(const std::filesystem::path &project) {
+    const std::filesystem::path hud = project / "assets" / "ui";
+    std::error_code failure = {};
+    std::filesystem::create_directories(hud, failure);
+    REQUIRE_MESSAGE(!failure, "creating " << hud.string() << " failed: " << failure.message());
+    write_text(project / "golden.cnjr", FRAMED_HUD_PROJECT);
+    write_text(hud / "framed_hud.uiregistry.json", FRAMED_HUD_REGISTRY);
+    write_text(hud / "framed_hud.ui.json", FRAMED_HUD);
+}
+
 void conjure::golden_test::check_scene(std::string_view sceneName, const scene_expectation &expected) {
     CAPTURE(sceneName);
     require_golden_run();
@@ -626,13 +636,7 @@ void conjure::golden_test::check_scene(std::string_view sceneName, const scene_e
     const std::filesystem::path project = stage_project(scratch.path());
     const std::string sceneId = scene_uuid(project, expected.scene.empty() ? sceneName : expected.scene);
     if (expected.framedHud) {
-        const std::filesystem::path hud = project / "assets" / "ui";
-        std::error_code failure = {};
-        std::filesystem::create_directories(hud, failure);
-        REQUIRE_MESSAGE(!failure, "creating " << hud.string() << " failed: " << failure.message());
-        write_text(project / "golden.cnjr", FRAMED_HUD_PROJECT);
-        write_text(hud / "framed_hud.uiregistry.json", FRAMED_HUD_REGISTRY);
-        write_text(hud / "framed_hud.ui.json", FRAMED_HUD);
+        stage_framed_hud(project);
     }
 
     golden_options options = {};

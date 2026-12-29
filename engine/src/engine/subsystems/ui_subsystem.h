@@ -208,6 +208,14 @@ namespace conjure::engine {
             bool mGameStarted = false;                      // the registry's STARTUP instances exist
             bool mGameListExtracted = false;                // the last extraction wrote a non-empty GAME list
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            struct display_paint {
+                renderer::render_target_id target = {};
+                math::uvec2 origin = {};
+                ui::surface_paint picture = {};
+            };
+
+            std::vector<display_paint> mDisplays = {};             // independent views from SYNC to EXTRACT
+            std::vector<renderer::gpu_texture_id> mDisplayPages = {}; // retained until the frame has drawn
             std::vector<font_textures> mFontTextures = {};  // the loaded fonts with baked pages; a handful at most
 #endif
 
@@ -293,7 +301,15 @@ namespace conjure::engine {
             void upload_font_pages(assets::asset_id font);
             void release_font_pages(assets::asset_id font);
             void extract(renderer::render_scene &target);
-            void fill_list(renderer::ui_draw_list &list, const ui::draw_data &paint) const;
+            void paint_displays();
+            void release_display_pages();
+            void extract_displays(renderer::render_scene &target);
+            void fill_list(
+              renderer::ui_draw_list &list,
+              const ui::draw_data &paint,
+              math::uvec2 origin,
+              std::span<const renderer::gpu_texture_id> pages = {}
+            ) const;
 #endif
     };
 }

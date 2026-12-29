@@ -341,6 +341,12 @@ namespace conjure::renderer {
             [[nodiscard]] u32 submitted_view_count() const noexcept;
 
             /// <summary>
+            /// Pending views in submission order, for laying out overlays before extraction. Render thread only.
+            /// Valid until the next submit_view or end_extract.
+            /// </summary>
+            [[nodiscard]] std::span<const render_view> submitted_views() const noexcept;
+
+            /// <summary>
             /// Renders the last extracted scene: render(pair.read()). Render thread only.
             /// </summary>
             [[nodiscard]] core::result<void> render_frame();
