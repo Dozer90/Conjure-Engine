@@ -140,7 +140,8 @@ namespace conjure::editor {
             std::vector<scene_icon> mIcons = {};
             std::vector<object_shape> mShapes = {};
             std::vector<scene_mark> mMarks = {};
-            bool mShowIcons = false;
+            usize mVisible = 0;   // visible icons first, then placements for selection rings alone
+            bool mKeepRings = false;
             std::optional<shape_target> mTarget = {};
 
         public:
@@ -181,7 +182,7 @@ namespace conjure::editor {
             }
 
             [[nodiscard]] std::span<const scene_mark> marks() const noexcept {
-                return mShowIcons ? placements() : std::span<const scene_mark>{};
+                return placements().first(mVisible);
             }
 
             [[nodiscard]] std::optional<core::uuid> hit(

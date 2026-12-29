@@ -1449,6 +1449,28 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(editor.context().project()->description().name == "Typed Game");
     }
 
+    TEST_CASE("start_screen - #469 a missing recent project message stays on Recent Projects") {
+        testing::temp_directory folder = {};
+        editor_test::headless_editor editor(without_project(settings_listing({
+          {(folder.path() / "gone").generic_string(), "Gone"},
+        })));
+        start_screen screen = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, screen, scope);
+        click(editor, screen, scope, recorded(start_screen::RECENT_ROW_KEY).id);
+        draw_frame(editor, screen, scope);
+        const std::string problem(screen.recent_problem());
+        REQUIRE(problem.find("no longer holds a project") != std::string::npos);
+        REQUIRE(find_text(kit::widget_kind::LABEL, problem) != nullptr);
+
+        click(editor, screen, scope, recorded(start_screen::NEW_TAB_KEY).id);
+        REQUIRE(record().find(start_screen::CREATE_KEY) != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, problem) == nullptr);
+        click(editor, screen, scope, recorded(start_screen::RECENT_TAB_KEY).id);
+        CHECK(find_text(kit::widget_kind::LABEL, problem) != nullptr);
+    }
+
     TEST_CASE("start_screen - a click on a recent project opens it, on one that is gone says what to do") {
         testing::temp_directory present = {};
         write_project(present, "Present");

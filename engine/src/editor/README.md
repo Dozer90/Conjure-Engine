@@ -1115,11 +1115,13 @@ The shell after editor UX round 2 (2026-12-09):
   Icons starts on each session. Each object gets one mark for its first enabled light, camera, audio
   source or particle emitter, in that order. If all are off, the first present component supplies the mark.
   Same Size at Any Distance starts on (24 px). Off, the mark spans half a metre, capped at 64 px and
-  omitted below 4 px. Icon Size scales the fixed or world diameter from 25% to 300%.
+  omitted below 4 px. Both limits follow the UI scale. A selected object below the cutoff keeps
+  a ring at the minimum size, with no icon to pick. Icon Size scales the fixed or world diameter from 25% to 300%.
   The mark and its matching shape share one half-strength state when the component or object is off.
   Handles have first choice, then the nearest mark, then the ordinary picker.
   Both 3D projections clip marks against the camera planes. Only 2D takes marks by XY alone.
-  A Scene box and `selection.box` also take visible icon centres. `view.pick` remains geometric.
+  A Scene box and `selection.box` also take visible icon centres. The command uses the last picture's UI
+  scale in framebuffer pixels (one headless). `view.pick` remains geometric.
 - For a click or `view.pick` at a position in the view, Screen sprites come before world geometry. The
   front rectangle wins in sprite draw order. The hit is at distance zero, with no surface normal.
   Ordinary boxes use the same pixel projection as Precise Intersect. An object with a mesh can also

@@ -368,7 +368,7 @@ namespace conjure::editor::ui {
             draw_tabs(context, {math::vec2(column.min.x, tabsTop), math::vec2(column.max.x, tabsBottom)});
         }
 
-        // The content of both tabs starts below what went wrong with opening a project, if anything did.
+        // Open Project is available on either tab. Errors from the recent list belong to that list.
         const f32 left = column.min.x + px(SIDE_PADDING);
         const f32 right = std::max(left + 1.0f, column.max.x - px(SIDE_PADDING));
         const f32 top = tabsBottom + px(mTab == tab::RECENT ? LIST_TOP : FORM_TOP);
@@ -377,7 +377,9 @@ namespace conjure::editor::ui {
             content.min.y = draw_sentence("Opening the project...", kit::colour_token::MUTED, content);
         } else {
             content.min.y = draw_sentence(mOpenProblem, kit::colour_token::ERR, content);
-            content.min.y = draw_sentence(mRecentProblem, kit::colour_token::ERR, content);
+            if (mTab == tab::RECENT) {
+                content.min.y = draw_sentence(mRecentProblem, kit::colour_token::ERR, content);
+            }
         }
         const kit::disabled_scope off(busy);
         if (mTab == tab::RECENT) {

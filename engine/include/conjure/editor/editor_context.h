@@ -41,6 +41,7 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -467,6 +468,7 @@ namespace conjure::editor {
             shading_mode mShadingMode = shading_mode::LIT;
             f32 mViewportAspect = DEFAULT_VIEWPORT_ASPECT;
             u32 mViewportHeight = 720;
+            f32 mViewportScale = 1.0f;
             u64 mRevision = 0;
             u64 mSceneGeneration = 0;                       // see scene_generation()
             u64 mSceneEdits = 0;                            // see scene_edits()
@@ -1509,11 +1511,19 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Records the height for box sampling and screen-space pictures.
+            /// UI scale in pixels of the last Scene picture, one before the first picture or headless.
             /// </summary>
-            void set_viewport_height(u32 height) noexcept {
-                if (height != 0) {
+            [[nodiscard]] f32 viewport_scale() const noexcept {
+                return mViewportScale;
+            }
+
+            /// <summary>
+            /// Records the height and matching scale for box sampling, icon limits and screen-space pictures.
+            /// </summary>
+            void set_viewport_height(u32 height, f32 scale = 1.0f) noexcept {
+                if (height != 0 && std::isfinite(scale) && scale > 0.0f) {
                     mViewportHeight = height;
+                    mViewportScale = scale;
                 }
             }
 

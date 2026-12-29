@@ -190,10 +190,8 @@ namespace conjure::editor::ui {
 
         constexpr std::string_view POSITIVE_INFINITY_TEXT = "inf";
         constexpr std::string_view NEGATIVE_INFINITY_TEXT = "-inf";
-        // The per-component tolerance under which a rotation still matches the one its cached Euler angles were
-        // made for (math::same_rotation): above float rounding of a value written and read back, below any change
-        // made on purpose: rotations more than about 0.002 degrees (4e-5 radians) apart are a new rotation, whose
-        // angles are decomposed afresh.
+        // Allow a rotation written by the drawer to round on its way back. A freshly read rotation
+        // needs no such allowance: even a very small external change can be intentional.
         constexpr f32 EULER_CACHE_TOLERANCE = 1.0e-5f;
 
         /// <summary>
@@ -1036,43 +1034,118 @@ namespace conjure::editor::ui {
         /// decomposition folds yaw past 90 degrees into (180, 180 - yaw, 180)).
         /// </summary>
         constexpr std::array<std::string_view, 3> EULER_DEGREE_KEYS = {"euler.x", "euler.y", "euler.z"};
+        constexpr std::array<std::string_view, 3> EULER_VALUE_KEYS = {"euler.vx", "euler.vy", "euler.vz"};
         constexpr std::array<std::string_view, 4> EULER_QUATERNION_KEYS = {
           "euler.qx", "euler.qy", "euler.qz", "euler.qw",
         };
         constexpr std::string_view EULER_VALID_KEY = "euler.valid";
+        constexpr std::string_view EULER_EDITED_KEY = "euler.edited";
 
-        void store_euler(const std::array<f32, 3> &degrees, const math::quat &rotation) {
+        void store_euler(
+          const std::array<f32, 3> &degrees,
+          const std::array<f32, 3> &values,
+          const math::quat &rotation,
+          bool edited
+        ) {
             for (usize axis = 0; axis < degrees.size(); ++axis) {
                 kit::store_f32(EULER_DEGREE_KEYS[axis], degrees[axis]);
+                kit::store_f32(EULER_VALUE_KEYS[axis], values[axis]);
             }
             kit::store_f32(EULER_QUATERNION_KEYS[0], rotation.x);
             kit::store_f32(EULER_QUATERNION_KEYS[1], rotation.y);
             kit::store_f32(EULER_QUATERNION_KEYS[2], rotation.z);
             kit::store_f32(EULER_QUATERNION_KEYS[3], rotation.w);
             kit::store_bool(EULER_VALID_KEY, true);
+            kit::store_bool(EULER_EDITED_KEY, edited);
         }
 
         /// <summary>
-        /// The Euler angles in degrees of a rotation that no angles are kept for: with the fewest decimals that still
-        /// give this rotation. A quaternion holds -9 degrees as single floats, which come back as -9.000001; the angle
-        /// that was typed is the shortest of all those that lead to the same numbers.
+        /// Recover X, Y and Z for Z * Y * X. Near either pole the sine of Y rounds to one in magnitude
+        /// long before the cosine vanishes. Keep both, forming the matrix terms in double precision.
+        /// At a pole only the combination of X and Z is known. Put it all on X and start Z at zero.
         /// </summary>
-        [[nodiscard]] std::array<f32, 3> shortest_euler(const math::quat &rotation) {
-            // A few units in the last place of a component, about a ten-thousandth of a degree.
-            constexpr f32 SAME_NUMBERS = 5.0e-7f;
+        [[nodiscard]] std::array<f32, 3> rotation_angles(const math::quat &rotation) {
+            const f64 x = static_cast<f64>(rotation.x);
+            const f64 y = static_cast<f64>(rotation.y);
+            const f64 z = static_cast<f64>(rotation.z);
+            const f64 w = static_cast<f64>(rotation.w);
+            const f64 pitchSin = 2.0 * (w * x + y * z);
+            const f64 pitchCos = (w * w - y * y) + (z * z - x * x);
+            const f64 yawCos = std::hypot(pitchSin, pitchCos);
+            const f64 yawSin = 2.0 * (w * y - x * z);
+            const auto degrees = [](f64 sine, f64 cosine) {
+                return static_cast<f32>(glm::degrees(std::atan2(sine, cosine)));
+            };
+            // Nearer than single floats tell apart, X and Z would be two arbitrary halves of one turn.
+            if (yawCos < 5.0e-7) {
+                return {degrees(2.0 * w * x, w * w - x * x), degrees(yawSin, yawCos), 0.0f};
+            }
+            return {
+              degrees(pitchSin, pitchCos),
+              degrees(yawSin, yawCos),
+              degrees(2.0 * (w * z + x * y), (w * w - y * y) + (x * x - z * z)),
+            };
+        }
+
+        /// <summary>
+        /// True when typing these angles would store this rotation: each component is as close as single floats keep
+        /// it, measured by the products it is summed from, so a turn that is small beside no other still counts.
+        /// </summary>
+        [[nodiscard]] bool gives_rotation(const std::array<f32, 3> &degrees, const math::quat &rotation) {
+            constexpr f32 ROUNDING = std::numeric_limits<f32>::epsilon();
+            const math::vec3 radians = glm::radians(math::vec3(degrees[0], degrees[1], degrees[2]));
+            math::quat made = glm::normalize(math::quat(radians));
+            if (glm::dot(made, rotation) < 0.0f) {
+                made = -made;
+            }
+            const math::vec3 half = glm::abs(radians) * 0.5f;
+            const math::vec3 c = glm::abs(glm::cos(half));
+            const math::vec3 s = glm::abs(glm::sin(half));
+            const f32 turn = ROUNDING * (half.x + half.y + half.z);
+            const auto near = [turn](f32 first, f32 second, f32 products) {
+                return std::abs(first - second) <= 4.0f * ROUNDING * products + turn;
+            };
+            return near(made.w, rotation.w, c.x * c.y * c.z + s.x * s.y * s.z) &&
+              near(made.x, rotation.x, s.x * c.y * c.z + c.x * s.y * s.z) &&
+              near(made.y, rotation.y, c.x * s.y * c.z + s.x * c.y * s.z) &&
+              near(made.z, rotation.z, c.x * c.y * s.z + s.x * s.y * c.z);
+        }
+
+        /// <summary>
+        /// The angles to show for a rotation: each with the fewest decimals that, with the other two, still give it. A
+        /// quaternion holds -9 degrees as single floats, which come back as -9.000001. Where all three can't be short,
+        /// as beside a turn made on purpose that is smaller than four decimals, as few as possible keep every digit.
+        /// </summary>
+        [[nodiscard]] std::array<f32, 3> short_angles(const std::array<f32, 3> &values, const math::quat &rotation) {
+            constexpr f64 NOISE_DEGREES = 5.0e-5;                       // more than single floats ever add to an angle
             constexpr std::array<f64, 5> STEPS_PER_DEGREE = {1.0, 10.0, 100.0, 1000.0, 10000.0};
-            const math::vec3 exact = glm::degrees(glm::eulerAngles(rotation));
-            for (const f64 steps : STEPS_PER_DEGREE) {
-                math::vec3 brief(0.0f);
-                for (glm::length_t axis = 0; axis < 3; ++axis) {
-                    // Adding zero turns -0 into 0.
-                    brief[axis] = static_cast<f32>(std::round(static_cast<f64>(exact[axis]) * steps) / steps + 0.0);
-                }
-                if (math::same_rotation(glm::normalize(math::quat(glm::radians(brief))), rotation, SAME_NUMBERS)) {
-                    return {brief.x, brief.y, brief.z};
+            constexpr std::array<u32, 7> FULL_AXES = {0b000, 0b001, 0b010, 0b100, 0b011, 0b101, 0b110};
+            // X and Z share one turn close to a pole, so their own noise grows as Y nears 90 degrees.
+            const f64 level = std::max(std::cos(glm::radians(static_cast<f64>(values[1]))), 1.0e-3);
+            std::array<f32, 3> brief = values;
+            for (usize axis = 0; axis < values.size(); ++axis) {
+                const auto value = static_cast<f64>(values[axis]);
+                const f64 noise = axis == 1 ? NOISE_DEGREES : NOISE_DEGREES / level;
+                for (const f64 steps : STEPS_PER_DEGREE) {
+                    const f64 rounded = std::round(value * steps) / steps;
+                    if (std::abs(value - rounded) <= noise) {
+                        brief[axis] = static_cast<f32>(rounded + 0.0);   // adding zero turns -0 into 0
+                        break;
+                    }
                 }
             }
-            return {exact.x, exact.y, exact.z};
+            for (const u32 full : FULL_AXES) {
+                std::array<f32, 3> shown = brief;
+                for (usize axis = 0; axis < shown.size(); ++axis) {
+                    if ((full & (1u << axis)) != 0) {
+                        shown[axis] = values[axis];
+                    }
+                }
+                if (gives_rotation(shown, rotation)) {
+                    return shown;
+                }
+            }
+            return values;
         }
 
         /// <summary>
@@ -1099,22 +1172,24 @@ namespace conjure::editor::ui {
               kit::stored_f32(EULER_QUATERNION_KEYS[1]),
               kit::stored_f32(EULER_QUATERNION_KEYS[2])
             );
-            std::array<f32, 3> degrees = {};
+            std::array<f32, 3> degrees = {};   // short text for editing, or the angles as typed
+            std::array<f32, 3> values = {};    // retain the full angles on axes the user leaves alone
+            const f32 tolerance = kit::stored_bool(EULER_EDITED_KEY) ? EULER_CACHE_TOLERANCE : 0.0f;
             if (!all_finite(components)) {
                 // A quaternion with an infinite or NaN component is no rotation, so its three angles are NaN, shown
                 // as nan. They are set here, not decomposed: a NaN that arithmetic produced (an infinity normalises
                 // through inf * 0) may carry a sign. Typing an angle repairs the rotation, with the angles that are
                 // still not numbers taken as zero.
                 degrees.fill(std::numeric_limits<f32>::quiet_NaN());
-            } else if (
-              kit::stored_bool(EULER_VALID_KEY) && math::same_rotation(cached, rotation, EULER_CACHE_TOLERANCE)
-            ) {
+            } else if (kit::stored_bool(EULER_VALID_KEY) && math::same_rotation(cached, rotation, tolerance)) {
                 for (usize axis = 0; axis < degrees.size(); ++axis) {
                     degrees[axis] = kit::stored_f32(EULER_DEGREE_KEYS[axis]);
+                    values[axis] = kit::stored_f32(EULER_VALUE_KEYS[axis]);
                 }
             } else {
-                degrees = shortest_euler(rotation);
-                store_euler(degrees, rotation);
+                values = rotation_angles(rotation);
+                degrees = short_angles(values, rotation);
+                store_euler(degrees, values, rotation, false);
             }
             const std::array<f32, 3> before = degrees;
             kit::angle_field_props props = {};
@@ -1125,15 +1200,18 @@ namespace conjure::editor::ui {
             if (!accept_float_edit(before, degrees)) {
                 return false;
             }
-            for (f32 &angle : degrees) {
-                angle = std::isfinite(angle) ? angle : 0.0f;
+            for (usize axis = 0; axis < degrees.size(); ++axis) {
+                degrees[axis] = std::isfinite(degrees[axis]) ? degrees[axis] : 0.0f;
+                if (degrees[axis] != before[axis]) {
+                    values[axis] = degrees[axis];
+                }
             }
             const math::quat updated = glm::normalize(math::quat(glm::radians(math::vec3(
-              degrees[0],
-              degrees[1],
-              degrees[2]
+              values[0],
+              values[1],
+              values[2]
             ))));
-            store_euler(degrees, updated);
+            store_euler(degrees, values, updated, true);
             const std::array<f32, 4> out = {updated.x, updated.y, updated.z, updated.w};
             value = floats_to_json(out);
             return true;

@@ -934,6 +934,48 @@ TEST_SUITE("editor/scene_view") {
         CHECK_FALSE(hit(0.0f));
     }
 
+    TEST_CASE("scene_view_items - #505 tiny rings at 200 percent stay out of clicks and selection boxes") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        context.user_settings().sameSizeIcons = false;
+        context.user_settings().sceneIconSize = 100;
+        auto &camera = context.camera();
+        camera.set_vertical_fov(math::HALF_PI);
+        camera.set_look_at(math::vec3(0.0f, 0.0f, 40.0f), math::vec3(0.0f));
+        const auto add = [&](std::string_view type, f32 x, f32 z) {
+            const auto guid = editor.create_entity("Mark");
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", type}}));
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"position", core::json::array({x, 0.0f, z})},
+            }));
+            return guid;
+        };
+        (void) add("camera", 0.0f, 0.0f);
+        (void) add("light", 0.0f, 0.0f);
+        (void) add("particle_emitter", 0.0f, 0.0f);
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        (void) add("conjure.audio.audio_source", 0.0f, 0.0f);
+#endif
+        const auto nearMark = add("light", 5.0f, 30.0f);
+        editor.pump(2);
+        scene_view_items items = {};
+        items.collect(context, true, false, true, true);
+        const auto clip = camera.projection_matrix(1.0f) * camera.view_matrix();
+        items.project(clip, true, false, {}, icon_scale_for(context, 800.0f, 2.0f));
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        REQUIRE(items.placements().size() == 5);
+#else
+        REQUIRE(items.placements().size() == 4);
+#endif
+        REQUIRE(items.marks().size() == 1);
+        CHECK(items.marks().front().guid.to_string() == nearMark);
+        CHECK(items.marks().front().diameter == doctest::Approx(20.0f));
+        CHECK_FALSE(items.hit(math::vec2(0.5f), math::vec2(800.0f)).has_value());
+        for (const auto &place : items.placements().subspan(1)) {
+            CHECK(place.diameter == 8.0f);
+        }
+    }
+
     TEST_CASE("scene_view_items - a nested mark projects and picks at its rendered origin") {
         editor_test::headless_editor editor = {};
         const auto tip = scene_view_scaled_tip(editor);

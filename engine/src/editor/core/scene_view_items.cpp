@@ -183,6 +183,8 @@ namespace conjure::editor {
       editor_context &context, bool overlays, bool precise, bool includeIcons, bool keepRings
     ) {
         mMarks.clear();
+        mVisible = 0;
+        mKeepRings = keepRings;
         auto &camera = context.camera();
         const bool fit = context.current_view_mode() != editor_context::view_mode::TWO_D;
         const bool bounds = overlays && context.debug_draw().bounds;
@@ -429,7 +431,7 @@ namespace conjure::editor {
       const math::mat4 &clipFromWorld, bool show, bool twoD, const view_range &range, scene_icon_scale scale
     ) {
         mMarks.clear();
-        mShowIcons = show;
+        mVisible = 0;
         const bool clipDepth = !twoD;
         for (usize index = 0; index < mIcons.size(); ++index) {
             const scene_icon &icon = mIcons[index];
@@ -447,18 +449,36 @@ namespace conjure::editor {
             }
             const math::vec2 uv = math::vec2(clip.x, -clip.y) * (0.5f / clip.w) + math::vec2(0.5f);
             f32 diameter = scale.pixels;
+            bool visible = show;
             if (scale.world) {
                 const f32 projected = diameter / clip.w;
-                if (!(projected >= 4.0f * scale.interface)) {
+                if (!std::isfinite(projected)) {
                     continue;
                 }
-                // Whole pixels bound the number of tessellations cached during a dolly.
-                diameter = std::round(std::min(projected, 64.0f * scale.interface));
+                const f32 minimum = 4.0f * scale.interface;
+                if (projected < minimum) {
+                    if (!mKeepRings) {
+                        continue;
+                    }
+                    diameter = minimum;
+                    visible = false;
+                } else {
+                    // Whole pixels bound the number of tessellations cached during a dolly.
+                    diameter = std::round(std::min(projected, 64.0f * scale.interface));
+                }
             }
             mMarks.push_back({icon.guid, uv, depth, index, diameter});
+            if (visible) {
+                // Keep ring-only placements out of the span used for clicks and both kinds of box.
+                if (mVisible != mMarks.size() - 1) {
+                    std::swap(mMarks[mVisible], mMarks.back());
+                }
+                ++mVisible;
+            }
         }
         // Paint back to front in reverse Z. The hit test reads the same order backwards.
-        std::sort(mMarks.begin(), mMarks.end(), [](const scene_mark &a, const scene_mark &b) {
+        const auto icons = std::span(mMarks).first(mVisible);
+        std::sort(icons.begin(), icons.end(), [](const scene_mark &a, const scene_mark &b) {
             return a.depth == b.depth ? a.guid > b.guid : a.depth < b.depth;
         });
     }

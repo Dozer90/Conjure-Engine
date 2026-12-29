@@ -1185,7 +1185,9 @@ namespace conjure::editor::ui {
         // the play border says that what this view shows is the play session; it is stroked again last of all (below),
         // so it stays closed on all four sides over everything drawn on the picture.
         mPicture->set_rectangle(mRectMin, mRectSize);
-        context.set_viewport_height(mPicture->pixel_size().y);
+        // The command projects in framebuffer pixels. The panel measures icon limits in logical units.
+        const u32 pixelHeight = mPicture->pixel_size().y;
+        context.set_viewport_height(pixelHeight, tokens.scale * (static_cast<f32>(pixelHeight) / mRectSize.y));
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         mSelection->set_style(tokens);
 #endif
@@ -1812,7 +1814,7 @@ namespace conjure::editor::ui {
             if (shows_selected(context, place.guid)) {
                 mSelectedMarks.push_back(mark);
                 mRinged.push_back(place.guid);
-            } else if (context.debug_draw().icons) {
+            } else if (mark < mItems->marks().size()) {
                 draw_scene_icon(picture, mark, false, true);
             }
         }
@@ -1918,7 +1920,7 @@ namespace conjure::editor::ui {
         const f32 border = context.play().is_editing() ? 0.0f : paint.tokens().px(kit::metric::OVERLINE);
         const kit::clip_scope clip(paint, picture.inset(border));
         for (const usize mark : mSelectedMarks) {
-            draw_scene_icon(picture, mark, true, context.debug_draw().icons);
+            draw_scene_icon(picture, mark, true, mark < mItems->marks().size());
         }
     }
 

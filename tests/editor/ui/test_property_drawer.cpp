@@ -22,6 +22,7 @@
 #include <imgui_internal.h>
 
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -494,9 +495,6 @@ TEST_SUITE("editor/ui/property_drawer") {
             CHECK(rotation.to_string() == original);
             return std::string(state->TextA.Data, static_cast<usize>(state->TextLen));
         };
-        // The premise: these single floats do not come back as the whole number by themselves.
-        const math::quat nine = glm::normalize(math::quat(glm::radians(math::vec3(-9.0f, 0.0f, 0.0f))));
-        REQUIRE(glm::degrees(glm::eulerAngles(nine)).x != -9.0f);
         CHECK(opened(math::vec3(-9.0f, 0.0f, 0.0f), 0) == "-9");
         CHECK(opened(math::vec3(-9.0f, 0.0f, 0.0f), 1) == "0");
         CHECK(opened(math::vec3(0.0f, 90.0f, 0.0f), 1) == "90");
@@ -505,6 +503,102 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(opened(math::vec3(33.0f, -47.5f, 12.345f), 2) == "12.345");
         // A small turn made on purpose is no noise.
         CHECK(opened(math::vec3(0.0f, 0.0012f, 0.0f), 1) == "0.0012");
+        CHECK(opened(math::vec3(-9.0f, 0.00004f, 33.3333f), 0) == "-9");
+        // Beside larger turns an angle takes on more noise than its own size suggests.
+        CHECK(opened(math::vec3(2.0f, 40.0f, 30.0f), 0) == "2");
+        CHECK(opened(math::vec3(0.0f, 40.0f, 30.0f), 0) == "0");
+        CHECK(opened(math::vec3(-150.2f, 86.3f, -82.4f), 0) == "-150.2");
+        CHECK(opened(math::vec3(-150.2f, 86.3f, -82.4f), 2) == "-82.4");
+        // At a pole X and Z are one turn, which X shows whole.
+        CHECK(opened(math::vec3(30.0f, 90.0f, 20.0f), 0) == "10");
+        CHECK(opened(math::vec3(30.0f, 90.0f, 20.0f), 2) == "0");
+        CHECK(opened(math::vec3(30.0f, -90.0f, 20.0f), 0) == "50");
+    }
+
+    TEST_CASE("property_drawer_registry - #273 a tiny turn opens for editing even over a cached identity") {
+        for (const f32 sign : {1.0f, -1.0f}) {
+            CAPTURE(sign);
+            property_drawer_registry registry = {};
+            kit_test::kit_test_frame frame;
+            auto rotation = core::json::array({0.0f, 0.0f, 0.0f, 1.0f});
+            const section_body body = [&](kit::property_section &section) {
+                (void) draw_value(registry, section, "/rotation", field_kind::QUAT, labelled("Rotation"), rotation);
+            };
+            (void) frame_of(frame, body);
+            rotation = core::json::array({0.0f, sign * 3.4906585e-7f, 0.0f, sign});
+            const auto saved = rotation.to_string();
+            (void) frame_of(frame, body);
+            REQUIRE(number_texts(frame).size() == 3);
+            CHECK(number_texts(frame)[1] == angle_text("0"));
+            const auto id = number_in(frame, "/rotation", 1);
+            ImGui::ActivateItemByID(id);
+            ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+            (void) frame_of(frame, body);
+            (void) frame_of(frame, body);
+            const auto *state = ImGui::GetInputTextState(id);
+            REQUIRE(state != nullptr);
+            f32 angle = 0.0f;
+            const char *end = state->TextA.Data + state->TextLen;
+            const auto parsed = std::from_chars(state->TextA.Data, end, angle);
+            REQUIRE(parsed.ptr == end);
+            CHECK(std::abs(angle - 0.00004f) < 1.0e-9f);
+            CHECK(rotation.to_string() == saved);
+        }
+    }
+
+    TEST_CASE("property_drawer_registry - #273 typing X leaves the full Y and Z turns in the quaternion") {
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        auto rotation = core::json::array({0.0f, 3.4906585e-7f, -2.617994e-7f, 1.0f});
+        const section_body body = [&](kit::property_section &section) {
+            (void) draw_value(registry, section, "/rotation", field_kind::QUAT, labelled("Rotation"), rotation);
+        };
+        SUBCASE("two real turns smaller than the resting precision") {
+            (void) frame_of(frame, body);
+            type_into(frame, body, number_in(frame, "/rotation", 0), "10");
+            const auto expected = math::quat(glm::radians(math::vec3(10.0f, 0.00004f, -0.00003f)));
+            CHECK(std::abs(rotation.root()[0].as_f32() - expected.x) < 1.0e-7f);
+            CHECK(std::abs(rotation.root()[1].as_f32() - expected.y) < 1.0e-10f);
+            CHECK(std::abs(rotation.root()[2].as_f32() - expected.z) < 1.0e-10f);
+        }
+        SUBCASE("a turn whose short text is 60 still carries its last few bits") {
+            constexpr f32 Y = 0.50000018f;
+            constexpr f32 W = 0.8660253f;
+            rotation = core::json::array({0.0f, Y, 0.0f, W});
+            (void) frame_of(frame, body);
+            type_into(frame, body, number_in(frame, "/rotation", 0), "180");
+            // With X at 180 the former Y and W have moved to -Z and X.
+            CHECK(std::abs(rotation.root()[2].as_f32() + Y) < 1.0e-7f);
+            CHECK(std::abs(rotation.root()[0].as_f32() - W) < 1.0e-7f);
+        }
+    }
+
+    TEST_CASE("property_drawer_registry - #273 editing close to either pole preserves the tilt") {
+        for (const f32 sign : {1.0f, -1.0f}) {
+            CAPTURE(sign);
+            property_drawer_registry registry = {};
+            kit_test::kit_test_frame frame;
+            const auto turn = glm::angleAxis(glm::radians(sign * 89.99f), math::vec3(0.0f, 1.0f, 0.0f));
+            auto rotation = core::json::array({turn.x, turn.y, turn.z, turn.w});
+            const section_body body = [&](kit::property_section &section) {
+                (void) draw_value(registry, section, "/rotation", field_kind::QUAT, labelled("Rotation"), rotation);
+            };
+            (void) frame_of(frame, body);
+            type_into(frame, body, number_in(frame, "/rotation", 0), "25");
+            const auto expected = turn * glm::angleAxis(glm::radians(25.0f), math::vec3(1.0f, 0.0f, 0.0f));
+            const auto value = rotation.root();
+            const math::quat actual(value[3].as_f32(), value[0].as_f32(), value[1].as_f32(), value[2].as_f32());
+            CHECK(math::same_rotation(actual, expected, 5.0e-7f));
+
+            // At the exact pole, the shared X/Z turn is placed on X. Lowering Y reveals it.
+            rotation = core::json::array({0.5f, sign * 0.5f, -sign * 0.5f, 0.5f});
+            (void) frame_of(frame, body);
+            type_into(frame, body, number_in(frame, "/rotation", 1), "0");
+            CHECK(rotation.root()[0].as_f32() == doctest::Approx(0.70710678f));
+            CHECK(rotation.root()[1].as_f32() == 0.0f);
+            CHECK(rotation.root()[2].as_f32() == 0.0f);
+            CHECK(rotation.root()[3].as_f32() == doctest::Approx(0.70710678f));
+        }
     }
 
     TEST_CASE("property_drawer_registry - a rotation typed past 90 degrees keeps its Euler angles for the next edit") {

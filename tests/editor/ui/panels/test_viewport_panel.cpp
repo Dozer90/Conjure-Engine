@@ -2278,7 +2278,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         }
     }
 
-    TEST_CASE("viewport_panel - a resized selected icon wears its ring until the mark disappears") {
+    TEST_CASE("viewport_panel - a resized selected icon keeps its smallest ring until clipped") {
         editor_test::headless_editor editor = {};
         const auto lamp = editor.create_entity("Key");
         (void) editor.ok("component.add", core::json::object({{"entity", lamp}, {"type", "light"}}));
@@ -2302,6 +2302,14 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         CHECK(panel.outline_count() == 0);
         CHECK(vertices_in(panel, token(kit::colour_token::OVERLAY), area) == 0);
+        // The 4 px minimum gives a 5 px disc and a 2 px rim. Only the rim is visible.
+        const kit::rect minimum{centre - math::vec2(4.5f), centre + math::vec2(4.5f)};
+        CHECK(kit_test::near(bounds_in(panel, accent, area), minimum, 1.5f));
+        context.debug_draw().icons = false;
+        draw_pinned(editor, panel, scope);
+        CHECK(kit_test::near(bounds_in(panel, accent, area), minimum, 1.5f));
+        context.camera().set_planes(0.1f, 400.0f);
+        draw_pinned(editor, panel, scope);
         CHECK(vertices_in(panel, accent, area) == 0);
     }
 
@@ -2623,6 +2631,55 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
 #endif
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("viewport_panel - #505 a box command and a drag agree on the sound mark at 200 percent") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        CHECK(context.viewport_scale() == 1.0f);
+        const auto sound = editor.create_entity("Speaker");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sound}, {"type", "conjure.audio.audio_source"},
+        }));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        context.camera().set_look_at(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f));
+        context.user_settings().sameSizeIcons = false;
+        context.user_settings().sceneIconSize = 100;
+        context.debug_draw().icons = true;
+        viewport_panel panel = {};
+        panel.gizmo().set_operation(gizmo_operation::SELECT);
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        uiKit.kit().apply_theme(context.themes().active(), 2.0f);
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        draw();
+        REQUIRE(context.viewport_scale() == doctest::Approx(2.0f));
+        // A sound has no other pick box. Its half metre projects below, then above, the eight-pixel cutoff.
+        for (const f32 pixels : {5.0f, 10.0f}) {
+            CAPTURE(pixels);
+            context.camera().set_orthographic_height(panel.rect_size().y * 0.5f / pixels);
+            context.selection().clear();
+            const auto centre = picture_of(panel).centre();
+            const math::vec2 reach = panel.rect_size() * 0.1f;
+            scope.set_mouse(centre - reach, false);
+            draw();
+            scope.set_mouse(centre - reach, true);
+            draw();
+            scope.set_mouse(centre + reach, true);
+            draw();
+            REQUIRE(panel.is_drawing_box());
+            scope.set_mouse(centre + reach, false);
+            draw();
+            const bool picked = context.selection().primary().to_string() == sound;
+            CHECK(picked == (pixels >= 8.0f));
+            context.selection().clear();
+            const auto answer = editor.ok("selection.box", core::json::object({
+              {"from", core::json::array({0.4, 0.4})}, {"to", core::json::array({0.6, 0.6})},
+            }));
+            CHECK(answer.root()["count"].as_u64() == (picked ? 1u : 0u));
+            CHECK((context.selection().primary().to_string() == sound) == picked);
+        }
+    }
+
     TEST_CASE("viewport_panel - a sound source has a selectable mark without renderable geometry") {
         editor_test::headless_editor editor = {};
         const auto guid = editor.create_entity("Speaker");
