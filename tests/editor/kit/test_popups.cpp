@@ -634,7 +634,12 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(row.x == doctest::Approx(two));
         CHECK(row.y == 26.0f);
         const dialog_buttons all = {.confirm = "Save", .alternative = "Discard", .cancel = "Cancel"};
-        CHECK(measure(all, metrics, tokens).x == doctest::Approx(two + 6.0f + measure(discard, metrics, tokens).x));
+        const f32 three = two + 6.0f + measure(discard, metrics, tokens).x;
+        CHECK(measure(all, metrics, tokens).x == doctest::Approx(three));
+        dialog_buttons four = all;
+        four.extra = "Save As...";
+        const button_props extra = {.label = "Save As..."};
+        CHECK(measure(four, metrics, tokens).x == doctest::Approx(three + 6.0f + measure(extra, metrics, tokens).x));
     }
 
     TEST_CASE("to_string - context targets and dialog choices") {
@@ -646,6 +651,7 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(to_string(dialog_choice::CONFIRM) == "confirm");
         CHECK(to_string(dialog_choice::ALTERNATIVE) == "alternative");
         CHECK(to_string(dialog_choice::CANCEL) == "cancel");
+        CHECK(to_string(dialog_choice::EXTRA) == "extra");
         CHECK(to_string(static_cast<dialog_choice>(9)).empty());
     }
 
@@ -2334,13 +2340,14 @@ TEST_SUITE("editor/kit/popups") {
     }
 
     TEST_CASE("modal_dialog - each button reports its choice, the caller closes it and the focus goes back") {
-        constexpr std::array<dialog_choice, 3> CHOICES = {
-            dialog_choice::CONFIRM, dialog_choice::ALTERNATIVE, dialog_choice::CANCEL,
+        constexpr std::array<dialog_choice, 4> CHOICES = {
+            dialog_choice::CONFIRM, dialog_choice::EXTRA, dialog_choice::ALTERNATIVE, dialog_choice::CANCEL,
         };
         for (const dialog_choice expected : CHOICES) {
             CAPTURE(to_string(expected));
             kit_test::kit_test_frame frame;
             dialog_fixture dialog;
+            dialog.buttonRow.extra = "Save As...";
             const std::function<void()> body = [&] {
                 dialog.draw();
             };
@@ -2354,6 +2361,42 @@ TEST_SUITE("editor/kit/popups") {
             frames(frame, body);
             CHECK_FALSE(dialog.dialogOpen);
             CHECK(ImGui::GetCurrentContext()->NavWindow == ImGui::FindWindowByName("Kit"));
+        }
+    }
+
+    TEST_CASE("modal_dialog - a fourth button stands second, and one alone at the left leaves no hole in the row") {
+        for (const bool left : {false, true}) {
+            CAPTURE(left);
+            kit_test::kit_test_frame frame;
+            dialog_fixture dialog;
+            // Wider than the four buttons, so the row has room to spare at its left.
+            dialog.minWidth = 700.0f;
+            dialog.buttonRow.extra = "Save As...";
+            dialog.buttonRow.alternativeLeft = left;
+            const std::function<void()> body = [&] {
+                dialog.draw();
+            };
+            open_dialog(frame, body);
+            const record_item *row = find(frame, "buttons");
+            const record_item *confirm = find(frame, "confirm");
+            const record_item *extra = find(frame, "extra");
+            const record_item *alternative = find(frame, "alternative");
+            const record_item *cancel = find(frame, "cancel");
+            REQUIRE(row != nullptr);
+            REQUIRE(confirm != nullptr);
+            REQUIRE(extra != nullptr);
+            REQUIRE(alternative != nullptr);
+            REQUIRE(cancel != nullptr);
+            CHECK(cancel->bounds.max.x == doctest::Approx(row->bounds.max.x));
+            CHECK(extra->bounds.min.x == doctest::Approx(confirm->bounds.max.x + 6.0f));
+            if (left) {
+                CHECK(alternative->bounds.min.x == doctest::Approx(row->bounds.min.x));
+                CHECK(alternative->bounds.max.x < confirm->bounds.min.x);
+                CHECK(cancel->bounds.min.x == doctest::Approx(extra->bounds.max.x + 6.0f));
+            } else {
+                CHECK(alternative->bounds.min.x == doctest::Approx(extra->bounds.max.x + 6.0f));
+                CHECK(cancel->bounds.min.x == doctest::Approx(alternative->bounds.max.x + 6.0f));
+            }
         }
     }
 
