@@ -1697,6 +1697,61 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - a screen sprite stays under the same pixel when the picture resizes") {
+        editor_test::headless_editor editor = {};
+        const auto id = add_centred_sprite(editor);
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(id));
+        auto &sprite = CONJURE_REQUIRE_NOT_NULL(editor.context().world().get<renderer::sprite_component>(entity));
+        sprite.space = renderer::sprite_space::SCREEN;
+        sprite.size = math::vec2(24);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", id}, {"position", core::json::array({150, 100, 0})},
+        }));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100, 750));
+        editor_test::ui_kit uiKit;
+        math::vec2 previous(0);
+        for (const auto size : {math::vec2(800, 600), math::vec2(520, 400)}) {
+            draw_at(editor, panel, scope, size);
+            draw_at(editor, panel, scope, size);
+            const auto uv = math::vec2(150, 100) / panel.rect_size();
+            panel.pick_at(editor.context(), previous, false);
+            CHECK(editor.context().selection().empty());
+            panel.pick_at(editor.context(), uv, false);
+            CHECK(editor.context().selection().primary().to_string() == id);
+            (void) editor.ok("selection.box", core::json::object({
+              {"from", core::json::array({uv.x - 0.01f, uv.y - 0.01f})},
+              {"to", core::json::array({uv.x + 0.01f, uv.y + 0.01f})}, {"style", "origin"},
+            }));
+            CHECK(editor.context().selection().primary().to_string() == id);
+            previous = uv;
+        }
+    }
+
+    TEST_CASE("viewport_panel - a screen sprite is never a surface for a prefab drop") {
+        editor_test::headless_editor editor = {};
+        const std::string prefab = placement_prefab(editor);
+        const auto id = add_centred_sprite(editor);
+        place_level_camera(editor);
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(id));
+        auto &sprite = CONJURE_REQUIRE_NOT_NULL(editor.context().world().get<renderer::sprite_component>(entity));
+        sprite.space = renderer::sprite_space::SCREEN;
+        sprite.size = math::vec2(2000);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", id}, {"position", core::json::array({0, 4, 3})},
+        }));
+        auto &camera = editor.context().camera();
+        camera.set_look_at(math::vec3(0, 4, 10), math::vec3(0, 4, 0));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const auto point = glm::floor(picture_of(panel).centre() + math::vec2(80, 75));
+        const auto uv = (point - panel.rect_min()) / panel.rect_size();
+        const auto ray = camera.screen_ray(uv, editor.context().viewport_aspect());
+        check_scene_drop(editor, panel, scope, prefab, point, ray.at(-ray.origin.y / ray.direction.y));
+    }
+
     TEST_CASE("viewport_panel - with a fixed Far a drop lands on an object the picture shows, on all of it") {
         editor_test::headless_editor editor = {};
         const std::string prefab = placement_prefab(editor);

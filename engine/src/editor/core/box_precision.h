@@ -52,6 +52,10 @@ namespace conjure::editor {
         ) const;
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        [[nodiscard]] static math::aabb sprite_box(const math::vec2 &size) noexcept {
+            return math::aabb::from_center_extents(math::vec3(0.0f), math::vec3(glm::abs(size * 0.5f), 0.0f));
+        }
+
         [[nodiscard]] math::mat4 screen_projection() const noexcept;
         [[nodiscard]] bool sprite(const renderer::sprite_component &picture, const math::mat4 &pose) const;
         [[nodiscard]] bool mesh(const renderer::mesh_renderer_component &model, const math::mat4 &pose) const;

@@ -32,13 +32,17 @@
     #include "conjure/testing/test_environment.h"
     #include "renderer_test_support.h"
 
+    #include "conjure/assets/asset_ref.h"
+    #include "conjure/assets/asset_slot.h"
     #include "conjure/core/image.h"
     #include "conjure/core/platform_detect.h"
+    #include "conjure/core/random.h"
     #include "conjure/core/string_id.h"
     #include "conjure/ecs/world.h"
     #include "conjure/engine/main_camera.h"
     #include "conjure/renderer/camera.h"
     #include "conjure/renderer/components.h"
+    #include "conjure/renderer/mesh_asset.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
@@ -197,9 +201,319 @@ namespace {
         editor.pump(2);
         return tip.value();
     }
+
+    // Every sample reuses the panel's collection. No pump between changes, so a writer and
+    // the preceding read may otherwise share the same ECS change-detection stamp.
+    struct reach_fixture {
+        editor_test::headless_editor editor = {};
+        scene_view_items kept = {};
+
+        reach_fixture() {
+            editor.context().debug_draw().icons = true;
+            editor.context().camera().set_look_at(math::vec3(0, 0, 10), math::vec3(0));
+        }
+
+        void place(ecs::entity target, f32 z) {
+            scene::local_transform pose = {};
+            pose.position.z = z;
+            CONJURE_REQUIRE_OK(editor.scene().set_local_transform(target, pose));
+        }
+
+        [[nodiscard]] ecs::entity add(f32 z) {
+            const auto result = editor.scene().create_entity(core::string_id("Marker"));
+            CONJURE_REQUIRE_OK(result);
+            place(result.value(), z);
+            return result.value();
+        }
+
+        [[nodiscard]] f32 sample() {
+            kept.collect(editor.context());
+            return editor.context().camera().far_plane();
+        }
+
+        template<class T>
+        [[nodiscard]] T &edit(ecs::entity target) {
+            return CONJURE_REQUIRE_NOT_NULL(editor.scene().world().get<T>(target));
+        }
+    };
+
+    [[nodiscard]] renderer::mesh_asset distant_face(f32 z) {
+        renderer::mesh_geometry data = {};
+        data.positions = {{-1.0f, 0.0f, z}, {1.0f, 0.0f, z}, {0.0f, 1.0f, z}};
+        data.indices = {0, 1, 2};
+        auto result = renderer::mesh_asset::from_geometry(data);
+        CONJURE_REQUIRE_OK(result);
+        return std::move(result.value());
+    }
+
+    // Publish through the slot a component already points to, just as the manager does when
+    // a load finishes. No writes to the world and no strong asset handle in the view.
+    void publish_face(assets::asset_slot &slot, renderer::mesh_asset &face) {
+        slot.object.store(&face);
+        slot.version.fetch_add(1);
+        slot.state.store(assets::asset_state::LOADED);
+    }
+
+    [[nodiscard]] renderer::mesh_renderer_component showing(assets::asset_slot &slot) {
+        renderer::mesh_renderer_component model = {};
+        model.mesh = assets::asset_ref<renderer::mesh_asset>(slot.id, &slot);
+        return model;
+    }
 }
 
 TEST_SUITE("editor/scene_view") {
+
+    TEST_CASE("scene_view_items - creating a distant root extends the kept reach") {
+        reach_fixture view = {};
+        REQUIRE(view.sample() == 1000.0f);
+        (void) view.add(-3000.0f);
+        CHECK(view.sample() > 3000.0f);
+    }
+
+    TEST_CASE("scene_view_items - deleting the last distant root contracts the kept reach") {
+        reach_fixture view = {};
+        const auto root = view.add(-3000.0f);
+        REQUIRE(view.sample() > 3000.0f);
+        CONJURE_REQUIRE_OK(view.editor.scene().destroy_now(root));
+        CHECK(view.sample() == 1000.0f);
+    }
+
+    TEST_CASE("scene_view_items - moving a subtree to a different parent replaces the placed boxes") {
+        reach_fixture view = {};
+        const auto a = view.add(0.0f);
+        const auto b = view.add(-2500.0f);
+        const auto child = view.add(-2000.0f);
+        auto &scene = view.editor.scene();
+        CONJURE_REQUIRE_OK(scene.set_parent(child, a, scene::reparent_mode::KEEP_LOCAL));
+        REQUIRE(view.sample() < 3000.0f);
+        CONJURE_REQUIRE_OK(scene.set_parent(child, b, scene::reparent_mode::KEEP_LOCAL));
+        CHECK(view.sample() > 4500.0f);
+    }
+
+    TEST_CASE("scene_view_items - editing a parent transform moves the far tip without a frame pump") {
+        reach_fixture view = {};
+        const auto root = view.add(-500.0f);
+        const auto child = view.add(-500.0f);
+        CONJURE_REQUIRE_OK(view.editor.scene().set_parent(child, root, scene::reparent_mode::KEEP_LOCAL));
+        REQUIRE(view.sample() < 1100.0f);
+        view.place(root, -4000.0f);
+        CHECK(view.sample() > 4500.0f);
+        view.place(root, -2000.0f);
+        CHECK(view.sample() == doctest::Approx(2510.0f * 1.01f));
+    }
+
+    TEST_CASE("scene_view_items - editing local bounds updates the farthest corner") {
+        reach_fixture view = {};
+        const auto root = view.add(0.0f);
+        CONJURE_REQUIRE_OK(view.editor.scene().world().add<scene::local_bounds>(root, scene::local_bounds{}));
+        REQUIRE(view.sample() == 1000.0f);
+        view.edit<scene::local_bounds>(root).box =
+          math::aabb::from_center_extents(math::vec3(0.0f), math::vec3(0, 0, 3000));
+        CHECK(view.sample() > 3000.0f);
+    }
+
+    TEST_CASE("scene_view_items - changing the mesh binding updates reach at equal publication versions") {
+        auto small = distant_face(-50.0f);
+        auto large = distant_face(-5000.0f);
+        assets::asset_slot a = {};
+        assets::asset_slot b = {};
+        a.id = core::uuid(475, 1);
+        b.id = core::uuid(475, 2);
+        publish_face(a, small);
+        publish_face(b, large);
+        reach_fixture view = {};
+        const auto root = view.add(0.0f);
+        CONJURE_REQUIRE_OK(view.editor.scene().world().add<renderer::mesh_renderer_component>(root, showing(a)));
+        REQUIRE(view.sample() == 1000.0f);
+        view.edit<renderer::mesh_renderer_component>(root).mesh = showing(b).mesh;
+        CHECK(view.sample() > 5000.0f);
+    }
+
+    TEST_CASE("scene_view_items - a mesh finishing its first load replaces the framing box") {
+        auto large = distant_face(-5000.0f);
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(475, 1);
+        reach_fixture view = {};
+        const auto root = view.add(0.0f);
+        CONJURE_REQUIRE_OK(view.editor.scene().world().add<renderer::mesh_renderer_component>(root, showing(slot)));
+        REQUIRE(view.sample() == 1000.0f);
+        publish_face(slot, large);
+        CHECK(view.sample() > 5000.0f);
+    }
+
+    TEST_CASE("scene_view_items - reimport and withdrawal replace a resident mesh without a component write") {
+        auto small = distant_face(-2500.0f);
+        auto large = distant_face(-5000.0f);
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(475, 1);
+        publish_face(slot, small);
+        reach_fixture view = {};
+        const auto root = view.add(0.0f);
+        CONJURE_REQUIRE_OK(view.editor.scene().world().add<renderer::mesh_renderer_component>(root, showing(slot)));
+        REQUIRE(view.sample() > 2500.0f);
+        REQUIRE(view.sample() < 3000.0f);
+        publish_face(slot, large);
+        REQUIRE(view.sample() > 5000.0f);
+        slot.object.store(nullptr);
+        slot.version.fetch_add(1);
+        slot.state.store(assets::asset_state::UNLOADED);
+        CHECK(view.sample() == 1000.0f);
+    }
+
+    TEST_CASE("scene_view_items - changing sprite size or its switch changes reach") {
+        reach_fixture view = {};
+        const auto root = view.add(0.0f);
+        auto &world = view.editor.scene().world();
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(root, renderer::sprite_component{}));
+        REQUIRE(view.sample() == 1000.0f);
+        view.edit<renderer::sprite_component>(root).size.x = 8000.0f;
+        REQUIRE(view.sample() > 4000.0f);
+        const auto type = world.registry().id_of<renderer::sprite_component>();
+        CONJURE_REQUIRE_OK(world.set_component_enabled(root, type, false));
+        CHECK(view.sample() == 1000.0f);
+    }
+
+    TEST_CASE("scene_view_items - camera edits replace the kept frustum") {
+        reach_fixture view = {};
+        const auto root = view.add(-30.0f);
+        CONJURE_REQUIRE_OK(view.editor.scene().world().add<renderer::camera_component>(root, {}));
+        view.kept.collect(view.editor.context());
+        REQUIRE(view.kept.shapes().size() == 1);
+        REQUIRE(view.kept.shapes().front().farPlane != 734.0f);
+        view.edit<renderer::camera_component>(root).cameraData.farPlane = 734.0f;
+        view.kept.collect(view.editor.context());
+        REQUIRE(view.kept.shapes().size() == 1);
+        CHECK(view.kept.shapes().front().farPlane == 734.0f);
+    }
+
+    TEST_CASE("scene_view_items - light edits replace the kept sphere") {
+        reach_fixture view = {};
+        const auto root = view.add(-30.0f);
+        CONJURE_REQUIRE_OK(view.editor.scene().world().add<renderer::light_component>(root, {}));
+        view.kept.collect(view.editor.context());
+        REQUIRE(view.kept.shapes().size() == 1);
+        REQUIRE(view.kept.shapes().front().range != 24.0f);
+        view.edit<renderer::light_component>(root).lightData.range = 24.0f;
+        view.kept.collect(view.editor.context());
+        REQUIRE(view.kept.shapes().size() == 1);
+        CHECK(view.kept.shapes().front().range == 24.0f);
+    }
+
+    TEST_CASE("scene_view_items - emitter settings and visibility update kept travel") {
+        reach_fixture view = {};
+        const auto root = view.add(-1500.0f);
+        renderer::particle_emitter_component emitter = {};
+        emitter.speed = 150.0f;
+        emitter.lifetime = 1.0f;
+        CONJURE_REQUIRE_OK(view.editor.scene().world().add<renderer::particle_emitter_component>(root, emitter));
+        REQUIRE(view.sample() < 2000.0f);
+        view.edit<renderer::particle_emitter_component>(root).lifetime = 40.0f;
+        REQUIRE(view.sample() > 5000.0f);
+        CONJURE_REQUIRE_OK(view.editor.scene().set_enabled(root, false));
+        CHECK(view.sample() < 1600.0f);
+    }
+
+    TEST_CASE("scene_view_items - the editor camera can move and turn without placing the scene again") {
+        reach_fixture view = {};
+        (void) view.add(-3000.0f);
+        auto &context = view.editor.context();
+        REQUIRE(view.sample() > 3000.0f);
+        const auto before = context.world().version();
+        CONJURE_CHECK_NO_ALLOCATIONS(view.kept.collect(context));
+        auto &camera = context.camera();
+        camera.set_look_at(math::vec3(0, 0, 10), math::vec3(0, 0, 20));
+        CHECK(view.sample() == 1000.0f);
+        camera.set_look_at(math::vec3(0, 0, 10), math::vec3(0));
+        CHECK(view.sample() == doctest::Approx(3010.0f * 1.01f));
+        camera.set_look_at(math::vec3(4000, 0, 10), math::vec3(4000, 0, 0));
+        CHECK(view.sample() > 5000.0f);
+        camera.set_orthographic(true);
+        CHECK(view.sample() == doctest::Approx(3010.0f * 1.01f));
+        // A new placement opens a new ECS change interval. Refitting alone must not.
+        CHECK(context.world().version() == before);
+    }
+
+    TEST_CASE("scene_view_items - kept overlays follow their owners and the requested collection") {
+        reach_fixture view = {};
+        const auto root = view.add(-10.0f);
+        const auto other = view.add(-90.0f);
+        auto &context = view.editor.context();
+        auto &scene = view.editor.scene();
+        CONJURE_REQUIRE_OK(scene.world().add<renderer::light_component>(root, {}));
+        CONJURE_REQUIRE_OK(scene.world().add<renderer::light_component>(other, {}));
+        view.kept.collect(context);
+        REQUIRE(view.kept.shapes().size() == 2);
+        REQUIRE(view.kept.shapes().front().position.z == -10.0f);
+        REQUIRE(view.kept.targets().empty());
+        context.camera().set_look_at(math::vec3(0, 0, -100), math::vec3(0));
+        view.kept.collect(context);
+        REQUIRE(view.kept.shapes().size() == 2);
+        CHECK(view.kept.shapes().front().position.z == -90.0f);
+        const auto guid = core::uuid(475, 7);
+        CONJURE_REQUIRE_OK(scene.set_guid(other, guid));
+        view.kept.collect(context);
+        REQUIRE(view.kept.shapes().size() == 2);
+        CHECK(view.kept.shapes().front().guid == guid);
+        view.kept.collect(context, true, true);
+        CHECK(view.kept.targets().size() == 2);
+        context.debug_draw().icons = false;
+        view.kept.collect(context, true, true);
+        CHECK(view.kept.shapes().empty());
+        CHECK(view.kept.icons().empty());
+        CHECK(view.kept.targets().size() == 2);
+    }
+
+    TEST_CASE("scene_view_items - seeded edits match a fresh fit after every step") {
+        reach_fixture view = {};
+        auto &context = view.editor.context();
+        auto &scene = view.editor.scene();
+        core::random::random_engine random(475);
+        const auto anchor = view.add(-1800.0f);
+        std::array<ecs::entity, 8> nodes = {};
+        for (auto &node : nodes) {
+            node = view.add(-900.0f);
+            CONJURE_REQUIRE_OK(scene.world().add<renderer::sprite_component>(node, {}));
+        }
+        for (u32 step = 0; step < 256; ++step) {
+            CAPTURE(step);
+            auto &node = nodes[random() % nodes.size()];
+            const auto distance = static_cast<f32>(random() % 9000);
+            switch (random() % 8) {
+                case 0:
+                    view.place(node, -distance);
+                    break;
+                case 1:
+                    view.place(anchor, -distance);
+                    break;
+                case 2:
+                    CONJURE_REQUIRE_OK(scene.set_parent(node,
+                      scene.tree().parent_of(node).is_null() ? anchor : ecs::NULL_ENTITY,
+                      scene::reparent_mode::KEEP_LOCAL));
+                    break;
+                case 3:
+                    view.edit<renderer::sprite_component>(node).size.x = distance;
+                    break;
+                case 4:
+                    CONJURE_REQUIRE_OK(scene.destroy_now(node));
+                    node = view.add(-distance);
+                    CONJURE_REQUIRE_OK(scene.world().add<renderer::sprite_component>(node, {}));
+                    break;
+                case 5:
+                    context.camera().set_look_at(math::vec3(distance, 0, 10), math::vec3(distance, 0, 0));
+                    break;
+                case 6:
+                    context.debug_draw().bounds = !context.debug_draw().bounds;
+                    break;
+                default:
+                    context.camera().set_orthographic(!context.camera().is_orthographic());
+                    break;
+            }
+            const auto kept = view.sample();
+            scene_view_items fresh = {};
+            fresh.collect(context);
+            CHECK(kept == context.camera().far_plane());
+        }
+    }
 
     TEST_CASE("scene_view_items - a raw sprite outside the hierarchy contributes to range and Bounds") {
         editor_test::headless_editor editor = {};

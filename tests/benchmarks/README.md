@@ -326,6 +326,11 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   One of the four pins tracks a script field, so the scripting module is required. The null host is sufficient.
   With `CONJURE_WITH_SCRIPTING=OFF`, the runner reports `SKIPPED` and exits with code 77 when this scenario
   runs on its own.
+- `editor.scene_reach_flat_10k` and `editor.scene_reach_deep_10k` collect the Scene view's fitted Far for
+  10,000 local boxes, once with all roots and once in chains from depth 0 to 31. The main row measures
+  a still view. MOVE refits the same placed boxes as the eye moves. REBUILD follows a change to the first
+  root. Each phase times collection alone. A still view must keep its reach, each change must move Far,
+  and only a scene edit may start another placement. The steady row allows zero allocations and has no time limit.
 - `editor.hierarchy_frame_10k` / `_100k`: the Hierarchy alone in its 262 x 538 column over 10,000 or 100,000 root
   entities (`entity.create_many`, the most rows a tree can have), the middle one selected and revealed; one frame of
   its update and draw. The row fails unless the tree scrolled to the selected row and every measured frame drew

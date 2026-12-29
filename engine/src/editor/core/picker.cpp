@@ -144,6 +144,10 @@ namespace conjure::editor {
                 const void *raw = world.get_raw(candidate.entity, spriteId);
                 if (raw != nullptr) {
                     const renderer::sprite_component &sprite = *static_cast<const renderer::sprite_component *>(raw);
+                    if (sprite.space == renderer::sprite_space::SCREEN) {
+                        // A separate camera or light can still provide a framing box.
+                        return narrow_result::NO_GEOMETRY;
+                    }
                     const math::vec3 half(sprite.size.x * 0.5f, sprite.size.y * 0.5f, 0.0f);
                     const std::array<math::vec3, 4> corners = {
                         math::vec3(-half.x, -half.y, 0.0f),
@@ -364,6 +368,20 @@ namespace conjure::editor {
         return box_of(scene, components, entity);
     }
 
+    bool screen_sprite(const ecs::world &world, const pick_components &ids, ecs::entity entity) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (ids.sprite.is_valid() && world.is_component_enabled(entity, ids.sprite)) {
+            const auto *sprite = static_cast<const renderer::sprite_component *>(world.get_raw(entity, ids.sprite));
+            return sprite != nullptr && sprite->space == renderer::sprite_space::SCREEN;
+        }
+#else
+        (void) world;
+        (void) ids;
+        (void) entity;
+#endif
+        return false;
+    }
+
     std::vector<pick_candidate> gather_pick_candidates(const scene::scene &scene) {
         std::vector<pick_candidate> candidates = {};
         const pick_components ids = pick_component_ids(scene);
@@ -373,7 +391,11 @@ namespace conjure::editor {
         }
         candidates.reserve(entities.size());
         for (const ecs::entity entity : entities) {
-            const std::optional<math::aabb> bounds = bounds_of(scene, ids, entity);
+            auto parts = ids;
+            if (screen_sprite(scene.world(), ids, entity)) {
+                parts.sprite = {};
+            }
+            const std::optional<math::aabb> bounds = bounds_of(scene, parts, entity);
             if (!bounds.has_value()) {
                 continue;
             }

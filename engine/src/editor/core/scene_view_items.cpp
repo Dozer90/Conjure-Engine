@@ -3,6 +3,7 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/selection_set.h"
 
+#include "conjure/assets/asset_slot.h"
 #include "conjure/core/string_id.h"
 #include "conjure/ecs/archetype.h"
 #include "conjure/ecs/component_registry.h"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <span>
 #include <utility>
@@ -39,14 +41,6 @@ namespace conjure::editor {
             const f64 depth = glm::dot(offset, glm::dvec3(forward));
             const f64 reach = depth > 0.0 && !camera.is_orthographic() ? glm::length(offset) : depth;
             return std::isfinite(reach) ? reach : 0.0;
-        }
-
-        // The farthest point of the upright box around 'box' as 'pose' places it, without its eight corners.
-        [[nodiscard]] math::vec3 farthest_of(const math::aabb &box, const math::mat4 &pose, const math::vec3 &toward) {
-            const math::vec3 half = box.extents();
-            const math::vec3 reach = glm::abs(math::vec3(pose[0])) * half.x + glm::abs(math::vec3(pose[1])) * half.y +
-              glm::abs(math::vec3(pose[2])) * half.z;
-            return math::vec3(pose * math::vec4(box.center(), 1.0f)) + reach * toward;
         }
 
         struct icon_source {
@@ -121,36 +115,116 @@ namespace conjure::editor {
         }
     }
 
+    bool scene_view_items::current(const scene::scene &scene) const {
+        const auto &world = scene.world();
+        // A removal can empty the last chunk, leaving no newer stamp to see. Population and
+        // structure cover deletions, and this count covers a loose drawable losing its pose.
+        if (world.version() < mSince || world.instance_count(scene.ids().localTransform) != mTransforms) {
+            return false;
+        }
+        for (const auto *group : world.archetypes()) {
+            for (const auto id : mColumns) {
+                if (!id.is_valid() || !group->has(id)) {
+                    continue;
+                }
+                for (u32 chunk = 0; chunk < group->chunk_count(); ++chunk) {
+                    if (group->chunk_column_version(chunk, id) >= mSince) {
+                        return false;
+                    }
+                }
+            }
+        }
+        // The manager owns these stable slots. Never keep a pointer to a mesh payload, which
+        // can arrive, be replaced or disappear without any change to the ECS binding.
+        for (const auto &mesh : mMeshes) {
+            if (mesh.slot->version.load(std::memory_order_acquire) != mesh.version) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void scene_view_items::fit_view(editor_camera &camera, bool rebuilt) {
+        const auto forward = camera.forward();
+        const auto eye = camera.position();
+        if (rebuilt || eye != mEye) {
+            // A crowded view draws only the first shapes, so nearest objects come first.
+            std::ranges::sort(mShapes, {}, [&eye](const object_shape &shape) {
+                const math::vec3 away = shape.position - eye;
+                return std::pair(glm::dot(away, away), shape.guid);
+            });
+        }
+        if (rebuilt || eye != mEye || forward != mForward || camera.is_orthographic() != mOrthographic) {
+            mEye = eye;
+            mForward = forward;
+            mOrthographic = camera.is_orthographic();
+            mReach = 0.0;
+            for (const auto &entry : mOrigins) {
+                const auto depth = far_for(entry.point, camera, forward);
+                mReach = std::max(mReach, depth);
+                if (entry.travel > 0.0f) {
+                    // A spray can enter the picture from behind the eye.
+                    const f64 travel = static_cast<f64>(entry.travel);
+                    const f64 start = depth <= 0.0 && depth + travel > 0.0 && !mOrthographic ?
+                      glm::distance(glm::dvec3(entry.point), glm::dvec3(eye)) : depth;
+                    mReach = std::max(mReach, start + travel);
+                }
+            }
+            const auto toward =
+              glm::mix(math::vec3(-1.0f), math::vec3(1.0f), glm::greaterThanEqual(forward, math::vec3(0.0f)));
+            for (const auto &box : mPlaced) {
+                mReach = std::max(mReach, far_for(box.centre + box.extent * toward, camera, forward));
+            }
+        }
+        camera.fit_far(mReach);
+    }
+
     void scene_view_items::collect(editor_context &context, bool overlays, bool precise, bool includeIcons) {
+        mMarks.clear();
+        auto &camera = context.camera();
+        const bool fit = context.current_view_mode() != editor_context::view_mode::TWO_D;
+        const bool bounds = overlays && context.debug_draw().bounds;
+        const bool icons = includeIcons && context.debug_draw().icons;
+        const core::uuid primary = icons && fit && context.debug_draw().gizmos ?
+          context.selection().primary() : core::uuid{};
+        const bool needed = context.has_scene() && (fit || bounds || icons || precise);
+        const inputs request = {
+          .source = needed ? &context.scene() : nullptr,
+          .assets = needed ? context.assets() : nullptr,
+          .moment = needed ? context.moment() : scene_moment{},
+          .structure = needed ? context.scene().structure_version() : 0,
+          .population = needed ? context.world().entity_count() : 0,
+          .primary = primary,
+          .fit = fit,
+          .bounds = bounds,
+          .icons = icons,
+          .shapes = icons && overlays,
+          .precise = precise,
+        };
+        if (needed && request == mInputs && current(*request.source)) {
+            fit_view(camera, false);
+            return;
+        }
+        mInputs = request;
         mTargets.clear();
         mBounds.clear();
         mIcons.clear();
         mShapes.clear();
         mTarget.reset();
-        mMarks.clear();
         mWalk = {};
-        auto &camera = context.camera();
-        const bool fit = context.current_view_mode() != editor_context::view_mode::TWO_D;
-        const bool bounds = overlays && context.debug_draw().bounds;
-        const bool icons = includeIcons && context.debug_draw().icons;
-        if (!context.has_scene() || (!fit && !bounds && !icons && !precise)) {
+        mOrigins.clear();
+        mPlaced.clear();
+        mMeshes.clear();
+        if (!needed) {
             camera.fit_far(0.0);
             return;
         }
 
-        const auto &scene = context.scene();
+        const auto &scene = *request.source;
         const auto &world = scene.world();
         const pick_components ids = overlay_pick_components(scene);
-        const core::uuid primary = icons && fit && context.debug_draw().gizmos ?
-          context.selection().primary() : core::uuid{};
         constexpr core::string_id SOUND("conjure.audio.audio_source");
         const auto sound = icons ? world.registry().find(SOUND) : ecs::component_id{};
-        const math::vec3 forward = camera.forward();
-        const math::vec3 eye = camera.position();
-        const math::vec3 toward =
-          glm::mix(math::vec3(-1.0f), math::vec3(1.0f), glm::greaterThanEqual(forward, math::vec3(0.0f)));
-        f64 reach = 0.0;
-        // Every frame asks this of every object, so an object's component set is looked up once.
         const auto include = [&](ecs::entity entity, const ecs::component_mask &mask, const math::mat4 &pose) {
             const auto has = [&mask](ecs::component_id id) {
                 return id.is_valid() && mask.test(id);
@@ -158,10 +232,19 @@ namespace conjure::editor {
             const bool renderable = (has(ids.mesh) && world.is_component_enabled(entity, ids.mesh)) ||
               (has(ids.sprite) && world.is_component_enabled(entity, ids.sprite));
             const bool shown = renderable || has(ids.camera) || has(ids.light) || has(ids.emitter);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (has(ids.mesh) && world.is_component_enabled(entity, ids.mesh)) {
+                const auto *model =
+                  static_cast<const renderer::mesh_renderer_component *>(world.get_raw(entity, ids.mesh));
+                const auto *slot = model != nullptr ? model->mesh.slot() : nullptr;
+                if (slot != nullptr && (mMeshes.empty() || mMeshes.back().slot != slot)) {
+                    mMeshes.push_back({slot, model->mesh.version()});
+                }
+            }
+#endif
             math::aabb local = {};
             if (fit) {
-                const auto originReach = far_for(math::vec3(pose[3]), camera, forward);
-                reach = std::max(reach, originReach);
+                mOrigins.push_back({math::vec3(pose[3])});
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
                 if (has(ids.emitter) && world.is_component_enabled(entity, ids.emitter) && scene.is_active(entity)) {
                     // Don't sacrifice depth precision across the scene to one unusually long-lived effect.
@@ -169,11 +252,7 @@ namespace conjure::editor {
                     const auto *settings =
                       static_cast<const renderer::particle_emitter_component *>(world.get_raw(entity, ids.emitter));
                     if (settings != nullptr) {
-                        const f64 travel = std::min(MAX_TRAVEL, renderer::particle_reach(*settings));
-                        // A spray can enter the picture from behind the eye.
-                        const f64 start = originReach <= 0.0 && originReach + travel > 0.0 && !camera.is_orthographic()
-                          ? glm::distance(glm::dvec3(pose[3]), glm::dvec3(eye)) : originReach;
-                        reach = std::max(reach, start + travel);
+                        mOrigins.back().travel = std::min(MAX_TRAVEL, renderer::particle_reach(*settings));
                     }
                 }
 #endif
@@ -182,14 +261,19 @@ namespace conjure::editor {
                     local = drawn_box(world, ids, mask, entity);
                 }
                 if (local.is_valid()) {
-                    reach = std::max(reach, far_for(farthest_of(local, pose, toward), camera, forward));
+                    // Keep the axes' full scale and shear. Do not round-trip the centre and extent
+                    // through min/max before fitting a camera at a large coordinate.
+                    const math::vec3 half = local.extents();
+                    const auto extent = glm::abs(math::vec3(pose[0])) * half.x +
+                      glm::abs(math::vec3(pose[1])) * half.y + glm::abs(math::vec3(pose[2])) * half.z;
+                    mPlaced.push_back({math::vec3(pose * math::vec4(local.center(), 1.0f)), extent});
                 }
             }
             const auto box = shown && (bounds || (fit && !local.is_valid())) ?
               prepared_box(scene, ids, entity, pose) : std::optional<pick_box>{};
             const math::aabb upright = box ? world_box(*box) : math::aabb{};
             if (fit && box) {
-                reach = std::max(reach, far_for(upright.center() + upright.extents() * toward, camera, forward));
+                mPlaced.push_back({upright.center(), upright.extents()});
             }
             if (bounds && box && scene.is_active(entity)) {
                 if (mWalk.visited >= MAX_OVERLAY_ENTITIES) {
@@ -308,12 +392,24 @@ namespace conjure::editor {
                 }
             }
         }
-        // A crowded view draws only the first shapes, so those of the nearest objects come first.
-        std::ranges::sort(mShapes, {}, [&eye](const object_shape &shape) {
-            const math::vec3 away = shape.position - eye;
-            return std::pair(glm::dot(away, away), shape.guid);
-        });
-        camera.fit_far(reach);
+        // Alternating instances of the same meshes still cost one version read per asset
+        // in a still view. The common run of identical instances was folded on insertion.
+        if (mMeshes.size() > 1) {
+            std::ranges::sort(mMeshes, {}, &publication::slot);
+            const auto duplicates = std::ranges::unique(mMeshes, {}, &publication::slot);
+            mMeshes.erase(duplicates.begin(), duplicates.end());
+        }
+        const auto &types = scene.ids();
+        mTransforms = world.instance_count(types.localTransform);
+        mColumns = {
+          types.localTransform, types.localBounds, types.parent, types.children,
+          mIcons.empty() && mBounds.empty() ? ecs::component_id{} : types.guid,
+          ids.mesh, ids.sprite, ids.camera, ids.light, ids.emitter,
+        };
+        // Mutable component access stamps the current version, even between two panel draws
+        // in one frame. Open the next interval only after a full placement, never on a hit.
+        mSince = context.world().bump_version();
+        fit_view(camera, true);
     }
 
     void scene_view_items::project(

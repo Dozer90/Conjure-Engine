@@ -147,6 +147,8 @@ namespace conjure::editor::support {
             editor_context &context = invocation.context;
             const core::json::value &args = invocation.args;
             math::ray ray = {};
+            math::vec2 uv = {};
+            f32 aspect = context.viewport_aspect();
             if (args.contains("origin") || args.contains("direction")) {
                 CONJURE_TRY_ASSIGN(ray.origin, read_vec3(args["origin"], "args.origin"));
                 CONJURE_TRY_ASSIGN(ray.direction, read_vec3(args["direction"], "args.direction"));
@@ -162,11 +164,12 @@ namespace conjure::editor::support {
                     return invalid_args("args.x / args.y: expected normalised viewport coordinates in 0..1");
                 }
                 // Without an aspect the ray matches what the viewport panel shows (16:9 headless).
-                CONJURE_TRY_ASSIGN(const f32 aspect, f32_or(args, "aspect", context.viewport_aspect()));
+                CONJURE_TRY_ASSIGN(aspect, f32_or(args, "aspect", aspect));
                 if (aspect <= 0.0f) {
                     return invalid_args("args.aspect: expected a positive ratio");
                 }
-                ray = context.camera().screen_ray(math::vec2(x, y), aspect);
+                uv = math::vec2(x, y);
+                ray = context.camera().screen_ray(uv, aspect);
             }
             pick_mode mode = pick_mode::MESH;
             if (args.contains("mode")) {
@@ -202,7 +205,11 @@ namespace conjure::editor::support {
                         if (!scene.world().mask_of(candidate.entity).test(ids.emitter)) {
                             return false;
                         }
-                        const auto box = find_pick_box(scene, ids, candidate.entity);
+                        auto parts = ids;
+                        if (screen_sprite(scene.world(), ids, candidate.entity)) {
+                            parts.sprite = {};
+                        }
+                        const auto box = find_pick_box(scene, parts, candidate.entity);
                         if (!box || box->drawn) {
                             return false;
                         }
@@ -214,10 +221,15 @@ namespace conjure::editor::support {
                     });
                 }
             }
-            const pick_result picked = pick(ray, candidates, mode, pickContext);
+            // A picture covers the start of the ray and has no world normal. Explicit rays and physics
+            // queries are always about the world, including a mesh on the same entity as a picture.
+            const auto screen = !args.contains("origin") && mode != pick_mode::PHYSICS ?
+              pick_screen(scene, uv, aspect, context.viewport_height()) : screen_hit{};
+            const pick_result picked = screen.guid.is_null() ? pick(ray, candidates, mode, pickContext) :
+              pick_result{.guid = screen.guid, .point = ray.origin, .normal = math::vec3(0.0f), .hit = true};
             core::json::document result = picked.to_json();
             result.set("mode", to_string(mode));
-            result.set("candidates", candidates.size());
+            result.set("candidates", candidates.size() + screen.screenOnly);
             result.set(
               "ray",
               core::json::object({{"origin", vec3_json(ray.origin)}, {"direction", vec3_json(ray.direction)}})

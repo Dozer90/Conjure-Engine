@@ -77,15 +77,14 @@ namespace conjure::editor {
 
     /// <summary>
     /// Every active entity (scene::is_active: it and every ancestor enabled) with renderable or framing bounds:
-    /// mesh renderers and sprites use scene::world_bounds (their local_bounds), lights and cameras a fixed 0.5 m
-    /// box around their position. Entities without a transform are skipped.
+    /// mesh renderers and world sprites use their world bounds, lights and cameras a fixed 0.5 m box around
+    /// their position. Screen sprites are picked in pixels separately. Entities without a transform are skipped.
     /// </summary>
     [[nodiscard]] CONJURE_API std::vector<pick_candidate> gather_pick_candidates(const scene::scene &scene);
 
     /// <summary>
-    /// One entity's part of gather_pick_candidates: the world bounds a click picks it by (its candidate's
-    /// worldBounds), without walking the scene; nullopt for an entity the gather skips (inactive, without a world
-    /// transform, or with nothing drawn or framed). The Scene view outlines its selection with these.
+    /// The box for an entity's outline and framing. Includes sprite bounds irrespective of space. nullopt
+    /// for an inactive entity, one without a world transform, or one with nothing drawn or framed.
     /// </summary>
     [[nodiscard]] CONJURE_API std::optional<math::aabb> pick_bounds(const scene::scene &scene, ecs::entity entity);
 

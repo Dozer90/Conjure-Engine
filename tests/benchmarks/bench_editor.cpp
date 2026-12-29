@@ -26,6 +26,7 @@
 
 #include "bench_support.h"
 
+#include "editor/core/scene_view_items.h"
 #include "editor/kit/typography.h"
 
 #include "conjure/bench/benchmark.h"
@@ -35,10 +36,13 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/result.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
+#include "conjure/ecs/world.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/console_buffer.h"
 #include "conjure/editor/editor_application.h"
+#include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/event_broadcaster.h"
@@ -55,6 +59,7 @@
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/ui/theme_applier.h"
 #include "conjure/engine/application.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 
 #include <imgui.h>
@@ -703,6 +708,94 @@ namespace {
     /*-----------------------------------------------------------------------*/
     // Scenarios
 
+    // The steady row asks for exactly the same picture. MOVE changes only the eye, REBUILD
+    // moves a root. Neither phase includes the edit in the sample. No draw or asset loading.
+    void scene_reach_scenario(bench_context &context, bool deep) {
+        constexpr u32 OBJECTS = 10000;
+        editor_fixture fixture = {};
+        if (!fixture.ok()) {
+            context.fail(fixture.problem());
+            return;
+        }
+        auto &host = fixture.context();
+        auto &scene = host.scene();
+        scene::local_bounds cube = {};
+        cube.box = math::aabb::from_center_extents(math::vec3(0.0f), math::vec3(1.0f));
+        ecs::entity parent = {};
+        ecs::entity first = {};
+        for (u32 index = 0; index < OBJECTS; ++index) {
+            if (!deep || index % scene::MAX_HIERARCHY_DEPTH == 0) {
+                parent = ecs::NULL_ENTITY;
+            }
+            const auto made = scene.create_entity(core::string_id("Box"), parent);
+            if (!made.has_value()) {
+                context.fail(made.get_error().to_string());
+                return;
+            }
+            scene::local_transform local = {};
+            local.position.z = parent.is_null() ? -1500.0f : -50.0f;
+            parent = made.value();
+            if (index == 0) {
+                first = parent;
+            }
+            if (!scene.set_local_transform(parent, local).has_value() ||
+              !scene.world().add<scene::local_bounds>(parent, cube).has_value()) {
+                context.fail("could not place a box for the Scene view");
+                return;
+            }
+        }
+        auto &camera = host.camera();
+        camera.set_look_at(math::vec3(0, 0, 10), math::vec3(0));
+        editor::scene_view_items items = {};
+        items.collect(host);
+        const auto initial = camera.far_plane();
+        if (scene.world().entity_count() != OBJECTS || initial < (deep ? 3050.0f : 1500.0f)) {
+            context.fail("the Scene view did not reach the last level of its 10000 boxes");
+            return;
+        }
+        const auto stamp = scene.world().version();
+        context.set_items(OBJECTS);
+        context.measure([&]() { items.collect(host); });
+        if (stamp != scene.world().version() || initial != camera.far_plane()) {
+            context.fail("a still view placed the scene again or changed its reach");
+            return;
+        }
+
+        const u32 warmup = context.options().warmupIterations;
+        const u32 measured = context.options().measuredIterations;
+        std::vector<f64> samples = {};
+        samples.reserve(measured);
+        for (const bool rebuild : {false, true}) {
+            samples.clear();
+            auto last = camera.far_plane();
+            for (u32 index = 0; index < warmup + measured; ++index) {
+                if (rebuild) {
+                    scene::local_transform moved = {};
+                    moved.position.z = index % 2 == 0 ? -5000.0f : -4000.0f;
+                    if (!scene.set_local_transform(first, moved).has_value()) {
+                        context.fail("could not move the first root");
+                        return;
+                    }
+                } else {
+                    const f32 z = index % 2 == 0 ? 20.0f : 10.0f;
+                    camera.set_look_at(math::vec3(0, 0, z), math::vec3(0));
+                }
+                const u64 start = core::ticks_now();
+                items.collect(host);
+                const u64 end = core::ticks_now();
+                if (camera.far_plane() == last || (!rebuild && stamp != scene.world().version())) {
+                    context.fail("stale reach or an unnecessary placement after moving the camera");
+                    return;
+                }
+                last = camera.far_plane();
+                if (index >= warmup) {
+                    samples.push_back(core::ticks_to_seconds(end - start) * 1000.0);
+                }
+            }
+            context.add_phase(rebuild ? "REBUILD" : "MOVE", samples);
+        }
+    }
+
     /// <summary>
     /// The REBUILD phase of the Hierarchy's row: frames that each first make one structural change (the first two
     /// roots trade places), so every one rebuilds the tree's rows, a walk of every entity. It runs after the row's
@@ -931,6 +1024,14 @@ CONJURE_BENCHMARK(editor.default_layout_frame) {
           DEFAULT_LAYOUT_VERTICES
         ));
     }
+}
+
+CONJURE_BENCHMARK(editor.scene_reach_flat_10k) {
+    scene_reach_scenario(context, false);
+}
+
+CONJURE_BENCHMARK(editor.scene_reach_deep_10k) {
+    scene_reach_scenario(context, true);
 }
 
 CONJURE_BENCHMARK(editor.hierarchy_frame_10k) {

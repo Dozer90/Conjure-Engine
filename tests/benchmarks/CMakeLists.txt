@@ -154,6 +154,8 @@ if(TARGET conjure::editor_ui)
     list(APPEND CONJURE_BENCHMARK_SOURCES bench_editor.cpp)
     list(APPEND CONJURE_BENCHMARK_SCENARIOS
         editor.default_layout_frame
+        editor.scene_reach_flat_10k
+        editor.scene_reach_deep_10k
         editor.hierarchy_frame_10k
         editor.hierarchy_frame_100k
         editor.console_frame

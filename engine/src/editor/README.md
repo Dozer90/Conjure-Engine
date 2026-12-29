@@ -1027,6 +1027,11 @@ The shell after editor UX round 2 (2026-12-09):
   The automatic 3D far follows the furthest object's distance from the camera, from 1,000 to 65,504 m. An explicit far
   plane takes priority. In perspective a far is a distance, so drops, the selection box, icons, the grid and overlay
   lines ask core/view_range what the picture still shows. `view.get_camera` reports `autoFar`. Sending a numeric far fixes it, and null restores fitting.
+  The panel retains placed origins, extents, emitter reach and overlays. Structural edits, scene or
+  Play transitions, writes to relevant ECS columns and mesh publications invalidate them. A camera
+  move refits them without visiting the hierarchy. A still view reuses the fit. On a write, acquire
+  mutable component access again so ECS change detection sees it. Explicit screenshots and
+  selection commands still collect independently.
   A parent-first walk also gathers visible Bounds candidates. Loose sprites and meshes contribute
   their local poses even outside the hierarchy. Game cameras keep their own planes. Flying leaves
   the editing depth for 2D unchanged. The perspective grid scales with height as well as range.
@@ -1037,6 +1042,12 @@ The shell after editor UX round 2 (2026-12-09):
   Handles have first choice, then the nearest mark, then the ordinary picker.
   Both 3D projections clip marks against the camera planes. Only 2D takes marks by XY alone.
   A Scene box also takes visible icon centres. The protocol's picking and box commands stay geometric.
+- For a click or `view.pick` at a position in the view, Screen sprites come before world geometry. The
+  front rectangle wins in sprite draw order. The hit is at distance zero, with no surface normal.
+  Ordinary boxes use the same pixel projection as Precise Intersect. An object with a mesh can also
+  be selected by the mesh. Explicit world rays, physics queries and drops ignore the screen picture.
+  Handles still use the world transform. The silhouette follows the rendered pixels and the fallback
+  wire box uses the object's world bounds.
   Dragging keeps look or 2D pan, even on returning to
   the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.
 - Hierarchy Add selects the child it creates under the live primary selection, or a new root if there is

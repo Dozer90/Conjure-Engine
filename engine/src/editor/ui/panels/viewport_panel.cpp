@@ -615,7 +615,8 @@ namespace conjure::editor::ui {
                     const auto geometry = mesh->cpu_geometry();
                     return geometry.positions.empty() || geometry.indices.empty();
                 }
-                return !ids.sprite.is_valid() || !world.has_raw(candidate.entity, ids.sprite);
+                return !ids.sprite.is_valid() || !world.is_component_enabled(candidate.entity, ids.sprite) ||
+                  screen_sprite(world, ids, candidate.entity);
             });
 #else
             candidates.clear();
@@ -1355,7 +1356,9 @@ namespace conjure::editor::ui {
         if (changed && !precise) {
             mBox->candidates = gather_box_candidates(context.scene());
         }
-        const box_view view = box_view_of(context.camera(), mRectSize.x / mRectSize.y);
+        const box_view view = box_view_of(
+          context.camera(), mRectSize.x / mRectSize.y, context.viewport_height()
+        );
         const box_mode mode = held_box_mode();
         const selection_set &selection = context.selection();
         const u32 height = context.viewport_height();
@@ -1399,7 +1402,9 @@ namespace conjure::editor::ui {
         const auto &settings = context.user_settings();
         const bool precise = precise_intersect(settings.boxSelection, settings.preciseIntersect);
         mItems->collect(context, true, precise);
-        const box_view view = box_view_of(context.camera(), mRectSize.x / mRectSize.y);
+        const box_view view = box_view_of(
+          context.camera(), mRectSize.x / mRectSize.y, context.viewport_height()
+        );
         mItems->project(view.clipFromWorld, context.debug_draw().icons,
           context.current_view_mode() == editor_context::view_mode::TWO_D, view.range);
         ++mBoxGathers;

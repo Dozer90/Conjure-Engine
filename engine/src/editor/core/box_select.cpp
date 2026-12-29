@@ -1,6 +1,7 @@
 #include "editor/core/box_select.h"
 
 #include "editor/core/box_precision.h"
+#include "editor/core/scene_view_items.h"
 
 #include "conjure/editor/selection_set.h"
 
@@ -8,9 +9,11 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/core/jobs/parallel_for.h"
     #include "conjure/core/string_id.h"
+    #include "conjure/ecs/archetype.h"
     #include "conjure/ecs/component_registry.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/mesh_asset.h"
+    #include "conjure/renderer/sprite_batch.h"
 #endif
 
 #include "conjure/scene/scene.h"
@@ -247,23 +250,74 @@ namespace conjure::editor {
             }
             return animation.authored_uv(picture);
         }
+
+        // Match the parent-first matrix walk in scene_view_items. A world TRS would lose a
+        // rotated child's shear below an uneven scale. Only pixel pictures need this extra walk.
+        [[nodiscard]] std::optional<screen_picture> screen_pose(
+          const scene::scene &scene, ecs::entity entity, const renderer::sprite_component &sprite
+        ) {
+            std::array<ecs::entity, scene::MAX_HIERARCHY_DEPTH> path = {};
+            usize depth = 0;
+            while (!entity.is_null()) {
+                if (depth == path.size()) {
+                    return std::nullopt;
+                }
+                path[depth++] = entity;
+                entity = scene.tree().parent_of(entity);
+            }
+            screen_picture result = {.size = sprite.size};
+            while (depth != 0) {
+                const auto local = scene.local_transform_of(path[--depth]);
+                if (!local) {
+                    return std::nullopt;
+                }
+                result.pose = result.pose * local->to_matrix();
+            }
+            return result;
+        }
+
+        [[nodiscard]] box_relation screen_relation(const screen_picture &picture, const box_precision &query) {
+            return classify_box(
+              box_precision::sprite_box(picture.size), query.screen_projection() * picture.pose, query.area
+            );
+        }
 #endif
 
         [[nodiscard]] std::optional<box_candidate> candidate_of(
           const scene::scene &scene, const pick_components &ids, ecs::entity entity
         ) {
-            const auto box = find_pick_box(scene, ids, entity);
-            const auto guid = box ? scene.guid_of(entity) : std::nullopt;
+            auto parts = ids;
+            box_candidate result = {};
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            const auto &world = scene.world();
+            if (screen_sprite(world, ids, entity)) {
+                if (!scene.is_active(entity)) {
+                    return std::nullopt;
+                }
+                const auto *sprite = static_cast<const renderer::sprite_component *>(world.get_raw(entity, ids.sprite));
+                result.screen = screen_pose(scene, entity, *sprite);
+                parts.sprite = {};
+            }
+#endif
+            const auto box = find_pick_box(scene, parts, entity);
+            if (box) {
+                result.origin = box->origin;
+                result.corners = box_corners(*box);
+                result.drawn = box->drawn;
+                result.sphere = sphere_of(*box);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            } else if (result.screen) {
+                result.world = false;
+#endif
+            } else {
+                return std::nullopt;
+            }
+            const auto guid = scene.guid_of(entity);
             if (!guid) {
                 return std::nullopt;
             }
-            return box_candidate{
-              .guid = *guid,
-              .origin = box->origin,
-              .corners = box_corners(*box),
-              .drawn = box->drawn,
-              .sphere = sphere_of(*box),
-            };
+            result.guid = *guid;
+            return result;
         }
     }
 
@@ -283,11 +337,67 @@ namespace conjure::editor {
         return candidates;
     }
 
-    box_view box_view_of(const editor_camera &camera, f32 aspect) noexcept {
+    screen_hit pick_screen(const scene::scene &scene, const math::vec2 &uv, f32 aspect, u32 height) {
+        screen_hit result = {};
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const auto ids = pick_component_ids(scene);
+        if (!ids.sprite.is_valid()) {
+            return result;
+        }
+        const box_precision query = {.view = {.aspect = aspect}, .area = {uv, uv}, .viewportHeight = height};
+        const auto &world = scene.world();
+        u64 front = 0;
+        // Extraction visits archetypes and rows in order. The batcher's stable sort paints the last
+        // equal key on top. Scene hierarchy order can differ after a component changes.
+        for (const auto *group : world.archetypes()) {
+            if (!group->is_enabled(ids.sprite)) {
+                continue;
+            }
+            const auto has = [group](ecs::component_id id) { return id.is_valid() && group->has(id); };
+            const bool other = (has(ids.mesh) && group->is_enabled(ids.mesh)) ||
+              has(ids.light) || has(ids.camera) || has(ids.emitter);
+            for (u32 chunk = 0; chunk < group->chunk_count(); ++chunk) {
+                for (const auto entity : group->chunk_entities(chunk)) {
+                    const auto *sprite =
+                      static_cast<const renderer::sprite_component *>(world.get_raw(entity, ids.sprite));
+                    if (!sprite || sprite->space != renderer::sprite_space::SCREEN || !scene.is_active(entity)) {
+                        continue;
+                    }
+                    const auto guid = scene.guid_of(entity);
+                    const auto picture = screen_pose(scene, entity, *sprite);
+                    if (!guid || !picture) {
+                        continue;
+                    }
+                    if (!other) {
+                        ++result.screenOnly;
+                    }
+                    const u64 hash = sprite->texture.id().hash();
+                    const u64 key = renderer::sprite_batcher::sort_key({
+                      .space = sprite->space, .layer = sprite->layer, .order = sprite->order,
+                      .textureKey = static_cast<u32>(hash ^ (hash >> 32)),
+                    });
+                    if (key >= front && screen_relation(*picture, query) != box_relation::OUTSIDE) {
+                        front = key;
+                        result.guid = *guid;
+                    }
+                }
+            }
+        }
+#else
+        (void) scene;
+        (void) uv;
+        (void) aspect;
+        (void) height;
+#endif
+        return result;
+    }
+
+    box_view box_view_of(const editor_camera &camera, f32 aspect, u32 height) noexcept {
         return {
           .clipFromWorld = picture_clip_from_world(camera, aspect),
           .aspect = aspect,
           .range = view_range_of(camera),
+          .height = height,
         };
     }
 
@@ -329,37 +439,70 @@ namespace conjure::editor {
         return outline_relation(box_outline_of(corners, clipFromLocal, true), low, high);
     }
 
-    bool box_takes(
-      const box_candidate &candidate,
-      const box_view &view,
-      const box_area &area,
-      box_selection style
-    ) noexcept {
-        if (!view.range.reaches(candidate.sphere)) {
+    namespace {
+        [[nodiscard]] std::optional<math::vec2> screen_origin_if_taken(
+          const box_candidate &candidate, const box_view &view, const box_area &area, box_selection style
+        ) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (candidate.screen) {
+                const box_precision query = {view, area, view.height};
+                const auto origin = box_project(query.screen_projection(), math::vec3(candidate.screen->pose[3]), true);
+                if (!origin) {
+                    return std::nullopt;
+                }
+                if (style == box_selection::ORIGIN) {
+                    return box_holds(glm::min(area.from, area.to), glm::max(area.from, area.to), *origin) ?
+                      origin : std::nullopt;
+                }
+                const auto relation = screen_relation(*candidate.screen, query);
+                if (relation == box_relation::ENCLOSED ||
+                  (style == box_selection::INTERSECT && relation == box_relation::BOUNDARY)) {
+                    return origin;
+                }
+            }
+#else
+            (void) candidate;
+            (void) view;
+            (void) area;
+            (void) style;
+#endif
+            return std::nullopt;
+        }
+
+        [[nodiscard]] bool world_takes(
+          const box_candidate &candidate,
+          const box_view &view,
+          const box_area &area,
+          box_selection style
+        ) noexcept {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (!candidate.world) {
+                return false;
+            }
+#endif
+            if (!view.range.reaches(candidate.sphere)) {
+                return false;
+            }
+            const math::vec2 low = glm::min(area.from, area.to);
+            const math::vec2 high = glm::max(area.from, area.to);
+            const bool mindsDepth = box_minds_depth(candidate, view.clipFromWorld);
+            switch (style) {
+                case box_selection::INTERSECT:
+                    return outline_relation(box_outline_of(candidate.corners, view.clipFromWorld, mindsDepth),
+                      low, high) == box_relation::BOUNDARY;
+                case box_selection::ORIGIN: {
+                    const std::optional<math::vec2> origin =
+                      box_project(view.clipFromWorld, candidate.origin, mindsDepth);
+                    return origin.has_value() && box_holds(low, high, *origin);
+                }
+                case box_selection::ENCOMPASS:
+                    return std::all_of(candidate.corners.begin(), candidate.corners.end(), [&](const auto &corner) {
+                        const std::optional<math::vec2> seen = box_project(view.clipFromWorld, corner, mindsDepth);
+                        return seen.has_value() && box_holds(low, high, *seen);
+                    });
+            }
             return false;
         }
-        const math::vec2 low = glm::min(area.from, area.to);
-        const math::vec2 high = glm::max(area.from, area.to);
-        const bool mindsDepth = box_minds_depth(candidate, view.clipFromWorld);
-        switch (style) {
-            case box_selection::INTERSECT:
-                return outline_relation(box_outline_of(candidate.corners, view.clipFromWorld, mindsDepth),
-                  low, high) == box_relation::BOUNDARY;
-            case box_selection::ORIGIN: {
-                const std::optional<math::vec2> origin =
-                  box_project(view.clipFromWorld, candidate.origin, mindsDepth);
-                return origin.has_value() && box_holds(low, high, *origin);
-            }
-            case box_selection::ENCOMPASS:
-                return std::all_of(candidate.corners.begin(), candidate.corners.end(), [&](const math::vec3 &corner) {
-                    const std::optional<math::vec2> seen = box_project(view.clipFromWorld, corner, mindsDepth);
-                    return seen.has_value() && box_holds(low, high, *seen);
-                });
-        }
-        return false;
-    }
-
-    namespace {
         // Choose the primary among hits only. A screen picture supplies its origin in target pixels,
         // projected to the same view coordinates as a world object or an icon.
         struct box_hits {
@@ -382,7 +525,9 @@ namespace conjure::editor {
             }
 
             void consider(const box_candidate &candidate, box_selection style) {
-                if (box_takes(candidate, view, area, style)) {
+                if (const auto pixel = screen_origin_if_taken(candidate, view, area, style)) {
+                    add(candidate.guid, pixel);
+                } else if (world_takes(candidate, view, area, style)) {
                     const bool depth = box_minds_depth(candidate, view.clipFromWorld);
                     add(candidate.guid, box_project(view.clipFromWorld, candidate.origin, depth));
                 }
@@ -410,6 +555,16 @@ namespace conjure::editor {
                 return std::move(taken);
             }
         };
+    }
+
+    bool box_takes(
+      const box_candidate &candidate,
+      const box_view &view,
+      const box_area &area,
+      box_selection style
+    ) noexcept {
+        return screen_origin_if_taken(candidate, view, area, style).has_value() ||
+          world_takes(candidate, view, area, style);
     }
 
     std::vector<core::uuid> box_select(

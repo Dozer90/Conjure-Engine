@@ -123,7 +123,7 @@ namespace conjure::editor::support {
             }
             scene_view_items items = {};
             items.collect(context, false, precise);
-            const box_view view = box_view_of(context.camera(), aspect);
+            const box_view view = box_view_of(context.camera(), aspect, height);
             items.project(view.clipFromWorld, context.debug_draw().icons,
               context.current_view_mode() == editor_context::view_mode::TWO_D, view.range);
             if (precise) {

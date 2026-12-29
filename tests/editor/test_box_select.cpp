@@ -380,6 +380,96 @@ TEST_SUITE("editor/box_select") {
         CHECK(editor.context().selection().primary().to_string() == id);
     }
 
+    TEST_CASE("view.pick - screen pictures use painter order before world geometry and never intercept a ray") {
+        editor_test::headless_editor editor = {};
+        editor.context().set_viewport_aspect(1.0f);
+        editor.context().set_viewport_height(400);
+        editor.context().camera().set_look_at(math::vec3(0, 0, 10), math::vec3(0));
+        const auto wall = add_sprite(editor, "Wall", math::vec3(0), math::vec2(50));
+        const auto a = add_sprite(editor, "First", math::vec3(200, 200, 30), math::vec2(30));
+        const auto b = add_sprite(editor, "Second", math::vec3(200, 200, 15), math::vec2(30));
+        const auto paint = [&](const std::string &guid, i16 layer, i16 order) {
+            const auto entity = editor.scene().find_guid(*core::uuid::parse(guid));
+            auto &sprite = CONJURE_REQUIRE_NOT_NULL(editor.context().world().get<renderer::sprite_component>(entity));
+            sprite.space = renderer::sprite_space::SCREEN;
+            sprite.layer = layer;
+            sprite.order = order;
+        };
+        paint(a, 0, 1);
+        paint(b, 0, 0);
+        const auto centre = core::json::object({{"x", 0.5f}, {"y", 0.5f}});
+        const auto hit = editor.ok("view.pick", centre);
+        CHECK(hit.root()["guid"].as_string() == a);
+        CHECK(hit.root()["distance"].as_f64(-1.0) == 0.0);
+        CHECK(hit.root()["normal"][1].as_f64(-1.0) == 0.0);
+        paint(b, 0, 1);
+        CHECK(editor.ok("view.pick", centre).root()["guid"].as_string() == b);
+        paint(a, 1, -5);
+        CHECK(editor.ok("view.pick", centre).root()["guid"].as_string() == a);
+        CHECK(editor.ok("view.pick", core::json::object({{"mode", "bounds"}})).root()["guid"].as_string() == a);
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", a}, {"type", "sprite"}, {"enabled", false},
+        }));
+        CHECK(editor.ok("view.pick", centre).root()["guid"].as_string() == b);
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", b}, {"enabled", false}}));
+        CHECK(editor.ok("view.pick", centre).root()["guid"].as_string() == wall);
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", b}, {"enabled", true}}));
+        auto ray = core::json::object({
+          {"origin", core::json::array({200, 200, 40})}, {"direction", core::json::array({0, 0, -1})},
+        });
+        CHECK_FALSE(editor.ok("view.pick", ray).root()["hit"].as_bool());
+        ray.set("mode", "bounds");
+        CHECK_FALSE(editor.ok("view.pick", ray).root()["hit"].as_bool());
+        (void) editor.ok("component.add", core::json::object({{"entity", b}, {"type", "camera"}}));
+        ray.set("mode", "mesh");
+        CHECK(editor.ok("view.pick", ray).root()["guid"].as_string() == b);
+        (void) editor.ok("component.remove", core::json::object({{"entity", b}, {"type", "camera"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", b}, {"type", "mesh_renderer"}}));
+        CHECK(editor.ok("view.pick", ray).root()["guid"].as_string() == b);
+        CHECK(editor.ok("view.pick", centre).root()["guid"].as_string() == b);
+    }
+
+    TEST_CASE("selection.box - screen origin and edges follow the pixel rectangle even beside a mesh") {
+        editor_test::headless_editor editor = {};
+        const auto id = add_sprite(editor, "Badge", math::vec3(150, 80, 0), math::vec2(60, 20));
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(id));
+        auto &sprite = CONJURE_REQUIRE_NOT_NULL(editor.context().world().get<renderer::sprite_component>(entity));
+        sprite.space = renderer::sprite_space::SCREEN;
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", id}, {"rotation", core::json::array({0, 0, 90})},
+        }));
+        editor.context().set_viewport_aspect(1.0f);
+        editor.context().set_viewport_height(200);
+        // The rotated rectangle spans (140,50) to (160,110), independent of the world camera.
+        editor.context().camera().set_look_at(math::vec3(150, 80, 10), math::vec3(150, 80, 0));
+        const auto click = core::json::object({{"x", 0.75f}, {"y", 0.27f}});
+        CHECK(editor.ok("view.pick", click).root()["guid"].as_string() == id);
+        CHECK_FALSE(editor.ok("view.pick", core::json::object({{"x", 0.5f}, {"y", 0.5f}})).root()["hit"].as_bool());
+        auto origin = corners(0.73f, 0.38f, 0.77f, 0.42f);
+        origin.set("style", "origin");
+        auto edge = corners(0.72f, 0.22f, 0.78f, 0.28f);
+        edge.set("style", "intersect");
+        edge.set("precise", false);
+        auto whole = corners(0.69f, 0.24f, 0.81f, 0.56f);
+        whole.set("style", "encompass");
+        auto world = corners(0.47f, 0.47f, 0.53f, 0.53f);
+        world.set("style", "origin");
+        CHECK(picked(editor.ok("selection.box", world)).empty());
+        CHECK(picked(editor.ok("selection.box", origin)) == sorted({id}));
+        CHECK(picked(editor.ok("selection.box", edge)) == sorted({id}));
+        CHECK(picked(editor.ok("selection.box", whole)) == sorted({id}));
+        whole.set("viewportHeight", 400);
+        CHECK(picked(editor.ok("selection.box", whole)).empty());
+        origin.set("style", "encompass");
+        CHECK(picked(editor.ok("selection.box", origin)).empty());
+        (void) editor.ok("component.add", core::json::object({{"entity", id}, {"type", "mesh_renderer"}}));
+        CHECK(picked(editor.ok("selection.box", world)) == sorted({id}));
+        CHECK(picked(editor.ok("selection.box", edge)) == sorted({id}));
+        auto both = corners(0.0f, 0.0f, 1.0f, 1.0f);
+        both.set("style", "origin");
+        CHECK(picked(editor.ok("selection.box", both)) == sorted({id}));
+    }
+
     TEST_CASE("selection.box - precise screen pictures use the requested extent or the headless default") {
         editor_test::headless_editor editor = {};
         const auto id = add_sprite(editor, "Badge", math::vec3(360, 180, 10), math::vec2(80));

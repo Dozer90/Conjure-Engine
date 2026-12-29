@@ -34,6 +34,19 @@ namespace conjure::scene {
 
 namespace conjure::editor {
 
+    // A screen sprite uses pixels even when its owner also presents a mesh in the world.
+    struct screen_picture {
+        math::mat4 pose = math::mat4(1.0f);
+        math::vec2 size = {};
+    };
+
+    struct screen_hit {
+        core::uuid guid = {};
+        usize screenOnly = 0;
+    };
+
+    [[nodiscard]] screen_hit pick_screen(const scene::scene &scene, const math::vec2 &uv, f32 aspect, u32 height);
+
     /// <summary>
     /// An entity a box can take: where its origin is, and the corners of the bounds a click picks it by, turned with it
     /// (find_pick_box), both in the world; 'drawn' is pick_box's, and 'sphere' says whether it is in range (sphere_of).
@@ -44,6 +57,10 @@ namespace conjure::editor {
         std::array<math::vec3, 8> corners = {};
         bool drawn = true;
         view_sphere sphere = {};
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        std::optional<screen_picture> screen = {};
+        bool world = true;
+#endif
     };
 
     /// <summary>
@@ -59,6 +76,7 @@ namespace conjure::editor {
         math::mat4 clipFromWorld = math::mat4(1.0f);
         f32 aspect = 1.0f;
         view_range range = {};
+        u32 height = 720;
 
         [[nodiscard]] bool operator==(const box_view &) const = default;
     };
@@ -66,7 +84,7 @@ namespace conjure::editor {
     /// <summary>
     /// The picture the editor's camera shows at a width over height.
     /// </summary>
-    [[nodiscard]] box_view box_view_of(const editor_camera &camera, f32 aspect) noexcept;
+    [[nodiscard]] box_view box_view_of(const editor_camera &camera, f32 aspect, u32 height = 720) noexcept;
 
     /// <summary>
     /// A box by two opposite corners, the one the drag began at first, in the view's own coordinates: (0, 0) at its top

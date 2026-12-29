@@ -6,19 +6,29 @@
 #include "editor/core/view_range.h"
 
 #include "conjure/editor/picker.h"
+#include "conjure/editor/protocol/protocol_message.h"
 
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/component.h"
 
+#include <array>
 #include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
 
+namespace conjure::assets {
+    class asset_manager;
+    struct asset_slot;
+}
+
 namespace conjure::editor {
 
     class editor_context;
+
+    // A screen picture has no surface in world space. Other components keep their own framing.
+    [[nodiscard]] bool screen_sprite(const ecs::world &world, const pick_components &ids, ecs::entity entity);
 
     // What 'entity', whose component set is 'mask', draws in its own space: the authored local_bounds, else the mesh
     // asset's or the sprite quad's own bounds. An invalid box when neither is known.
@@ -58,7 +68,7 @@ namespace conjure::editor {
         math::mat3 axes = math::mat3(1.0f);
     };
 
-    // Scene-only scratch. Collect once before rendering and reuse for the picture's overlays.
+    // Keep the placed scene between pictures. A camera move only refits and reorders it.
     class scene_view_items {
         private:
             struct bound {
@@ -66,6 +76,52 @@ namespace conjure::editor {
                 core::uuid guid = {};
                 view_sphere sphere = {};
             };
+
+            struct inputs {
+                const scene::scene *source = nullptr;
+                const assets::asset_manager *assets = nullptr;
+                scene_moment moment = {};
+                u64 structure = 0;
+                u32 population = 0;
+                core::uuid primary = {};
+                bool fit = false;
+                bool bounds = false;
+                bool icons = false;
+                bool shapes = false;
+                bool precise = false;
+
+                [[nodiscard]] bool operator==(const inputs &) const = default;
+            };
+
+            struct placed_box {
+                math::vec3 centre = {};
+                math::vec3 extent = {};
+            };
+
+            struct origin {
+                math::vec3 point = {};
+                f32 travel = 0.0f;
+            };
+
+            struct publication {
+                const assets::asset_slot *slot = nullptr;
+                u32 version = 0;
+            };
+
+            inputs mInputs = {};
+            u64 mSince = 0;
+            u32 mTransforms = 0;
+            std::array<ecs::component_id, 10> mColumns = {};
+            std::vector<publication> mMeshes = {};
+            std::vector<origin> mOrigins = {};
+            std::vector<placed_box> mPlaced = {};
+            math::vec3 mEye = {};
+            math::vec3 mForward = {};
+            bool mOrthographic = false;
+            f64 mReach = 0.0;
+
+            [[nodiscard]] bool current(const scene::scene &scene) const;
+            void fit_view(editor_camera &camera, bool rebuilt);
 
             std::vector<box_target> mTargets = {};
             std::vector<bound> mBounds = {};

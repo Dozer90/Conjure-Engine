@@ -568,6 +568,9 @@ namespace conjure::editor {
 
     math::mat4 box_precision::screen_projection() const noexcept {
         const auto size = box_samples(*this).size;
+        if (!(size.x >= 1.0f && size.y >= 1.0f) || !std::isfinite(size.x)) {
+            return math::mat4(0.0f);
+        }
         auto projection = math::mat4(1.0f);
         projection[0][0] = 2.0f / size.x;
         projection[1][1] = -2.0f / size.y;
@@ -580,7 +583,7 @@ namespace conjure::editor {
         const bool screen = picture.space == renderer::sprite_space::SCREEN;
         const auto transform = (screen ? screen_projection() : view.clipFromWorld) * pose;
         const auto half = picture.size * 0.5f;
-        const auto bounds = math::aabb::from_center_extents(math::vec3(0.0f), math::vec3(glm::abs(half), 0.0f));
+        const auto bounds = sprite_box(picture.size);
         if (!screen && !view.range.reaches(sphere_of({.local = bounds, .worldFromLocal = pose, .sprite = true}))) {
             return false;
         }
