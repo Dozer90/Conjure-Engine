@@ -11488,9 +11488,231 @@ TEST_SUITE("engine/export") {
         }
     }
 
-    [[nodiscard]] std::filesystem::path preset_marker(const addon_fixture &fixture) {
-        return fixture.folder("alpha") / "bin" / (".conjure-building-" + core::dynamic_library::decorate_name("alpha"));
+    [[nodiscard]] std::filesystem::path preset_marker(
+      const addon_fixture &fixture, std::string_view name = "alpha"
+    ) {
+        return fixture.folder(name) / "bin" / (".conjure-building-" + core::dynamic_library::decorate_name(name));
     }
+
+    [[nodiscard]] std::filesystem::path unfinished_build(const addon_fixture &fixture) {
+        return fixture.folder("alpha") / "bin" /
+          (".conjure-unfinished-" + core::dynamic_library::decorate_name("alpha"));
+    }
+
+    TEST_CASE("export_run - a preset retry gets an empty output path even when the stamp can repeat") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        write_file(preset_marker(fixture), "");
+        fixture.place("alpha", "half");
+        std::error_code error = {};
+        const auto stamp = std::filesystem::last_write_time(fixture.binary("alpha"), error);
+        REQUIRE_FALSE(error);
+        SUBCASE("another retry died while the file was aside") {
+            std::filesystem::rename(fixture.binary("alpha"), unfinished_build(fixture), error);
+            REQUIRE_FALSE(error);
+        }
+        SUBCASE("another retry died after writing a new file") {
+            write_file(unfinished_build(fixture), "older");
+        }
+        SUBCASE("only the marked file remains") {}
+        auto wanted = fixture.settings();
+        wanted.cmakeExecutable = stepwise_waiting_cmake(fixture.directory);
+        const auto begun = fixture.begin(wanted);
+        CONJURE_REQUIRE_OK(begun);
+        auto &run = *begun.value();
+        run.advance(export_wait::POLL);
+        REQUIRE_FALSE(run.finished());
+        CHECK_FALSE(std::filesystem::exists(fixture.binary("alpha")));
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        CHECK(file_text(unfinished_build(fixture)) == "half");
+        fixture.place("alpha", "done");
+        std::filesystem::last_write_time(fixture.binary("alpha"), stamp, error);
+        REQUIRE_FALSE(error);
+        write_file(fixture.root / "release.txt", "go");
+        while (!run.finished()) {
+            run.advance(export_wait::BLOCK);
+        }
+        CONJURE_REQUIRE_OK(run.take_result());
+        CHECK(file_text(fixture.binary("alpha")) == "done");
+        CHECK_FALSE(std::filesystem::exists(unfinished_build(fixture)));
+        CHECK_FALSE(std::filesystem::exists(preset_marker(fixture)));
+    }
+
+    TEST_CASE("export_run - another preset failure keeps the newer file marked for a fresh retry") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.place("alpha", "half");
+        write_file(preset_marker(fixture), "");
+        fixture.script(fixture.build_line("alpha", "almost") + "exit 3\n");
+        fixture.check_step_1_failed(fixture.run(fixture.settings()), {"exited with 3"});
+        CHECK(std::filesystem::exists(preset_marker(fixture)));
+        CHECK(file_text(fixture.binary("alpha")) == "almost");
+        CHECK_FALSE(std::filesystem::exists(unfinished_build(fixture)));
+        fixture.script(fixture.build_line("alpha", "finished"));
+        CONJURE_REQUIRE_OK(fixture.run(fixture.settings()));
+        CHECK(file_text(fixture.binary("alpha")) == "finished");
+        CHECK_FALSE(std::filesystem::exists(preset_marker(fixture)));
+    }
+
+    TEST_CASE("export_run - the tool sees both first build markers and failure settles both") {
+        const addon_fixture fixture({"alpha", "beta"}, "dist");
+        fixture.write_sources("beta");
+        // The stub exits 97 if a file it is asked to print is absent, even for an empty marker.
+        std::string script = {};
+        for (const auto *name : {"alpha", "beta"}) {
+            script += "print " + generic_utf8(preset_marker(fixture, name).lexically_relative(fixture.root)) + "\n";
+        }
+        fixture.script(script + fixture.build_line("alpha", "partial") + "exit 3\n");
+        fixture.check_step_1_failed(fixture.run(fixture.settings()), {"exited with 3"});
+        for (const auto *name : {"alpha", "beta"}) {
+            CHECK_FALSE(std::filesystem::exists(fixture.binary(name)));
+            CHECK_FALSE(std::filesystem::exists(preset_marker(fixture, name)));
+        }
+    }
+
+    TEST_CASE("export_pipeline - a running preset takes priority over a lone marker") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        auto other = lock_addon_builds(fixture.loaded());
+        CONJURE_REQUIRE_OK(other);
+        REQUIRE(other.value().held());
+        write_file(preset_marker(fixture), "");
+        auto wanted = fixture.settings();
+        wanted.buildNativeModule = false;
+        fixture.check_step_1_failed(fixture.begin(wanted), {"is being built"});
+        other.value().release();
+        fixture.check_step_1_failed(fixture.begin(wanted), {"interrupted", "buildNativeModule"});
+        CHECK(fixture.can_build());
+    }
+
+    TEST_CASE("export_run - the interrupted build advice names what the preset can do") {
+        SUBCASE("no preset remains") {
+            const addon_fixture fixture({"alpha"});
+            fixture.write_sources("alpha");
+            write_file(preset_marker(fixture), "");
+            fixture.check_step_1_failed(fixture.begin(fixture.settings()), {"'alpha'", "Name a CMake build preset"});
+        }
+        SUBCASE("the preset ran but omitted the file") {
+            const addon_fixture fixture({"alpha"}, "dist");
+            write_file(preset_marker(fixture), "");
+            fixture.check_step_1_failed(fixture.run(fixture.settings()), {"'dist'", "'alpha'", "Add it to the preset"});
+        }
+        SUBCASE("something else occupies the marker path") {
+            const addon_fixture fixture({"alpha"}, "dist");
+            write_file(preset_marker(fixture), "mine");
+            fixture.check_step_1_failed(fixture.run(fixture.settings()), {
+              "'alpha'", utf8(preset_marker(fixture).filename()), "Move"
+            });
+            CHECK(file_text(preset_marker(fixture)) == "mine");
+        }
+    }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("export_run - a held old binary never leaves a finished replacement marked") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.place("alpha", "last build");
+        fixture.script(fixture.build_line("alpha", "new build"));
+        const auto begun = fixture.begin(fixture.settings());
+        CONJURE_REQUIRE_OK(begun);
+        auto &run = *begun.value();
+        run.advance(export_wait::POLL);
+        std::ifstream held(fixture.last("alpha"), std::ios::binary);
+        REQUIRE(held.is_open());
+        while (!run.finished()) {
+            run.advance(export_wait::BLOCK);
+        }
+        held.close();
+        const auto ended = run.take_result();
+        CONJURE_REQUIRE_OK(ended);
+        CHECK(count_warnings(ended.value(), utf8(fixture.last("alpha").filename())) == 1);
+        CHECK_FALSE(std::filesystem::exists(preset_marker(fixture)));
+        auto wanted = fixture.settings();
+        wanted.buildNativeModule = false;
+        CONJURE_REQUIRE_OK(fixture.run(wanted));
+        CHECK(file_text(fixture.binary("alpha")) == "new build");
+    }
+
+    TEST_CASE("export_run - a held marker keeps the good backup aside until both can settle") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.place("alpha", "complete");
+        auto wanted = fixture.settings();
+        const auto marker = preset_marker(fixture);
+        SUBCASE("recover an interrupted build") {
+            write_file(fixture.last("alpha"), "complete");
+            fixture.place("alpha", "partial");
+            write_file(marker, "");
+            wanted.buildNativeModule = false;
+            std::ifstream held(marker, std::ios::binary);
+            REQUIRE(held.is_open());
+            fixture.check_step_1_failed(fixture.run(wanted), {"'alpha'", utf8(marker.filename())});
+        }
+        SUBCASE("the tool omitted the add-on or failed") {
+            bool fails = false;
+            SUBCASE("omitted") {}
+            SUBCASE("failed") {
+                fixture.script(fixture.build_line("alpha", "partial") + "exit 3\n");
+                fails = true;
+            }
+            const auto begun = fixture.begin(wanted);
+            CONJURE_REQUIRE_OK(begun);
+            auto &run = *begun.value();
+            run.advance(export_wait::POLL);
+            std::ifstream held(marker, std::ios::binary);
+            REQUIRE(held.is_open());
+            while (!run.finished()) {
+                run.advance(export_wait::BLOCK);
+            }
+            if (fails) {
+                fixture.check_step_1_failed(run.take_result(), {"exited with 3"});
+            } else {
+                fixture.check_step_1_failed(run.take_result(), {"'alpha'", utf8(marker.filename())});
+            }
+            CHECK(count_lines(fixture.logs, core::log_level::WARN, "could not be put back") == 1);
+        }
+        CHECK_FALSE(std::filesystem::exists(fixture.binary("alpha")));
+        CHECK(file_text(fixture.last("alpha")) == "complete");
+        CHECK(std::filesystem::exists(marker));
+        wanted.buildNativeModule = false;
+        CONJURE_REQUIRE_OK(fixture.run(wanted));
+        CHECK(file_text(fixture.binary("alpha")) == "complete");
+        CHECK_FALSE(std::filesystem::exists(marker));
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+    }
+
+    TEST_CASE("export_run - a held marker warns by name but does not keep the old build after success") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.place("alpha", "old");
+        fixture.script(fixture.build_line("alpha", "new build"));
+        const auto begun = fixture.begin(fixture.settings());
+        CONJURE_REQUIRE_OK(begun);
+        auto &run = *begun.value();
+        run.advance(export_wait::POLL);
+        std::ifstream held(preset_marker(fixture), std::ios::binary);
+        REQUIRE(held.is_open());
+        while (!run.finished()) {
+            run.advance(export_wait::BLOCK);
+        }
+        const auto ended = run.take_result();
+        CONJURE_REQUIRE_OK(ended);
+        CHECK(count_warnings(ended.value(), utf8(preset_marker(fixture).filename())) == 1);
+        CHECK(count_warnings(ended.value(), "'alpha'") == 1);
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        CHECK(file_text(fixture.binary("alpha")) == "new build");
+    }
+#else
+    TEST_CASE("export_run - a marked linked backup moves back as a link") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.place("alpha", "partial");
+        write_file(fixture.binary("alpha").parent_path() / "versioned", "complete");
+        write_file(preset_marker(fixture), "");
+        std::error_code error = {};
+        std::filesystem::create_symlink("versioned", fixture.last("alpha"), error);
+        REQUIRE_FALSE(error);
+        auto wanted = fixture.settings();
+        wanted.buildNativeModule = false;
+        CONJURE_REQUIRE_OK(fixture.run_step_1(wanted));
+        CHECK(std::filesystem::is_symlink(fixture.binary("alpha")));
+        CHECK(file_text(fixture.binary("alpha")) == "complete");
+        CHECK_FALSE(std::filesystem::exists(preset_marker(fixture)));
+    }
+#endif
 
     TEST_CASE("export_run - a marked preset puts the saved binary back even on a copy-only export") {
         const addon_fixture fixture({"alpha"}, "dist");
@@ -11681,10 +11903,12 @@ TEST_SUITE("engine/export") {
         for (const std::string_view name : {"alpha", "beta"}) {
             CAPTURE(name);
             CHECK_FALSE(std::filesystem::exists(fixture.last(name)));
+            CHECK_FALSE(std::filesystem::exists(preset_marker(fixture, name)));
         }
         CHECK(count_warnings(ran.value(), "add-on") == 0);
         CHECK(count_lines(fixture.logs, core::log_level::INFO, "did not build the C++ add-on 'beta'") == 1);
         CHECK(count_lines(fixture.logs, core::log_level::INFO, "did not build the C++ add-on 'alpha'") == 0);
+        CONJURE_REQUIRE_OK(fixture.run(fixture.settings()));
     }
 
     TEST_CASE("export_run - only an add-on set up without a configuration is moved aside in its own build") {

@@ -238,6 +238,12 @@ namespace {
         return order;
     }
 
+    bool same_source_stamp(const asset_database &database, const asset_record &record, std::string_view path) {
+        const auto stat = database.vfs().stat(path);
+        return stat.has_value() && stat.value().isRegular && stat.value().size == record.sourceSize &&
+          static_cast<i64>(stat.value().writeTimeNanoseconds) == record.sourceWriteTime;
+    }
+
     /// <summary>
     /// Whether the source at 'filePath' is the file its record was imported from: no import is owed (the record
     /// is OK, has a type and is not stale), and the file has the size and write time the record holds, which is
@@ -253,9 +259,7 @@ namespace {
         if (record->type == asset_type_id::INVALID || database.is_stale(owner)) {
             return false;
         }
-        const core::result<core::vfs::file_stat> stat = database.vfs().stat(filePath);
-        return stat.has_value() && stat.value().isRegular && stat.value().size == record->sourceSize &&
-          static_cast<i64>(stat.value().writeTimeNanoseconds) == record->sourceWriteTime;
+        return same_source_stamp(database, *record, filePath);
     }
 
     /// <summary>
@@ -758,6 +762,14 @@ void hot_reload_controller::collect_change(
                 mTakenUp.push_back(*owner);
             }
         } else {
+            // A new copy can still be waiting when the watcher first sees it. Compare before marking it
+            // present, which refreshes the stamp. Returning files must retry previously failed loads.
+            bool waiting = false;
+            if (!isMeta && mDatabase->is_import_deferred(*owner)) {
+                const auto prior = mDatabase->find(*owner);
+                waiting = prior.has_value() && prior->status == asset_record_status::OK &&
+                  same_source_stamp(*mDatabase, *prior, path);
+            }
             // (A file that was away only while a scan listed its folder is reported as changed.)
             const bool isBack = change.kind == file_change_kind::ADDED ||
               mDatabase->status_of(*owner) == asset_record_status::MISSING_SOURCE;
@@ -776,7 +788,9 @@ void hot_reload_controller::collect_change(
                     );
                 }
             }
-            outDirty.push_back(*owner);
+            if (!waiting) {
+                outDirty.push_back(*owner);
+            }
         }
     } else if (!isMeta && asks_for_a_record(change)) {
         std::string assetPath = asset_path_of(*mDatabase, path);

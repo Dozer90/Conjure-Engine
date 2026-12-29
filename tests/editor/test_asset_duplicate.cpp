@@ -1,6 +1,9 @@
 #include "conjure/testing/doctest.h"
 
 #include "editor_test_support.h"
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "gltf_test_builder.h"
+#endif
 
 #include "conjure/testing/folder_link.h"
 #include "conjure/testing/temp_directory.h"
@@ -8,6 +11,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_extension_desc.h"
 #include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/binary_asset.h"
 #include "conjure/core/clock.h"
@@ -18,6 +22,7 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/headless_runner.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_context.h"
@@ -27,11 +32,13 @@
 #include "editor/core/asset_move_files.h"
 #include "editor/core/undo_payload_store.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
 #include <memory>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -562,6 +569,41 @@ TEST_SUITE("editor/asset_duplicate") {
         }
     }
 
+    TEST_CASE("asset.duplicate - loading a waiting copy works after a start with nothing deferred") {
+        headless_editor editor(editor_test::one_worker_options());
+        make_pack(editor, 6);
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto copy = database.find_by_path("assets://Pack 2/5.dat");
+        REQUIRE(copy.has_value());
+        REQUIRE(database.is_import_deferred(*copy));
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(context.assets());
+        const auto loaded = manager.load_blocking(*copy);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK_FALSE(database.is_import_deferred(*copy));
+        CHECK(context.imports().progress().remaining == 5);
+    }
+
+    TEST_CASE("asset.duplicate - a command file waits between large copies") {
+        const editor_test::busy_clock busy = {};
+        headless_editor editor(editor_test::one_worker_options());
+        make_pack(editor, 12);
+        editor.context().imports().set_clock(&busy);
+        const auto requests = headless_runner::parse_command_file(R"([
+          {"cmd":"asset.duplicate","args":{"assets":["assets://Pack"]}},
+          {"cmd":"asset.duplicate","args":{"assets":["assets://Pack"]}}
+        ])");
+        CONJURE_REQUIRE_OK(requests);
+        headless_runner runner = {};
+        std::ostringstream out = {};
+        const auto summary = runner.run_requests(editor.application(), requests.value(), out, false);
+        CHECK(summary.succeeded == 2);
+        CHECK(summary.failed == 0);
+        CHECK(read_text_file(editor.project_directory() / "assets/Pack 3/11.dat") == "one");
+        editor.context().imports().set_clock(nullptr);
+    }
+
     TEST_CASE("asset.duplicate - only more than five sources start background imports") {
         headless_editor editor(editor_test::one_worker_options());
         make_pack(editor, 5);
@@ -694,6 +736,93 @@ TEST_SUITE("editor/asset_duplicate") {
         CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset.duplicate - the model precedes its prefab and an imported part follows Undo and Redo") {
+        headless_editor editor(editor_test::one_worker_options());
+        make_pack(editor, 4);
+        const auto root = editor.project_directory() / "assets";
+        const auto writeModel = [](const std::filesystem::path &path, bool material) {
+            using testing::gltf_builder::gltf_test_builder;
+            gltf_test_builder builder = {};
+            testing::gltf_builder::node_input tree = {};
+            tree.name = "Tree";
+            const auto mesh = material ? gltf_test_builder::quad(1.0f, builder.add_material({})) :
+                                         gltf_test_builder::quad(1.0f);
+            tree.mesh = builder.add_mesh(mesh);
+            builder.add_node(tree);
+            const auto glb = builder.build_glb();
+            REQUIRE_FALSE(glb.empty());
+            write_file_with_folders(path, std::string_view(reinterpret_cast<const char *>(glb.data()), glb.size()));
+        };
+        writeModel(editor.project_directory() / "incoming.glb", false);
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "incoming.glb"}, {"destination", "Pack/tree.glb"}
+        }));
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        REQUIRE_FALSE(database.find_by_path("assets://Pack/tree.glb#material/0").has_value());
+        writeModel(root / "Pack/tree.glb", true);   // Re-exported after the last import.
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
+        const auto model = database.find_by_path("assets://Pack 2/tree.glb");
+        const auto prefab = database.find_by_path("assets://Pack 2/tree.prefab.json");
+        REQUIRE(model.has_value());
+        REQUIRE(prefab.has_value());
+        const auto first = database.next_deferred({.sources = 100});
+        CHECK(std::find(first.begin(), first.end(), *model) != first.end());
+        CHECK(std::find(first.begin(), first.end(), *prefab) == first.end());
+        const auto wait = [&]() {
+            REQUIRE(editor_test::pump_until(editor, [&]() { return !editor.context().imports().running(); }));
+        };
+        wait();
+        const auto part = database.find_by_path("assets://Pack 2/tree.glb#material/0");
+        REQUIRE(part.has_value());
+        SUBCASE("the import alone") {}
+        SUBCASE("outside changes to the completed sidecar still refuse") {
+            const auto path = root / "Pack 2/tree.glb.meta";
+            const auto contents = read_text_file(path);
+            std::string edited = {};
+            SUBCASE("extra whitespace") {
+                edited = contents + " ";
+            }
+            SUBCASE("a new byte order mark") {
+                edited = "\xef\xbb\xbf" + contents;
+            }
+            write_file_with_folders(path, edited);
+            CHECK_FALSE(editor.send("history.undo").ok);
+            CHECK(read_text_file(path) == edited);
+            write_file_with_folders(path, contents);
+        }
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(database.contains(*part));
+        CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
+        (void) editor.ok("history.redo");
+        wait();
+        CHECK(database.find_by_path("assets://Pack 2/tree.glb#material/0") == part);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(database.contains(*part));
+        CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
+    }
+#endif
+
+    TEST_CASE("asset.duplicate - a full step over the limit leaves no records or waiting copies") {
+        headless_editor editor(editor_test::one_worker_options());
+        make_pack(editor, 6);
+        const auto root = editor.project_directory() / "assets";
+        u64 bytes = 0;
+        for (const auto &file : std::filesystem::directory_iterator(root / "Pack")) {
+            bytes += file.file_size();
+        }
+        // The plan holds just one root. The final step also holds six records and thirteen inventory entries.
+        auto &context = editor.context();
+        context.undo().set_size_limit(bytes + 1024);
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("asset.duplicate", duplicate_args("assets://Pack")).has_value());
+        CHECK_FALSE(client.wait().ok);
+        CHECK_FALSE(context.imports().running());
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        CHECK_FALSE(database.find_by_path("assets://Pack 2/0.dat").has_value());
+        CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
+    }
+
     TEST_CASE("asset.duplicate - closing the project leaves the copies and detaches the old imports") {
         const editor_test::busy_clock busy = {};
         headless_editor editor(editor_test::one_worker_options());
@@ -711,6 +840,13 @@ TEST_SUITE("editor/asset_duplicate") {
         CHECK_FALSE(editor.context().imports().running());
         CHECK(read_text_file(root / "assets/Pack 2/11.dat") == "one");
         editor.context().imports().set_clock(nullptr);
+        editor.trust_project(root);
+        (void) editor.ok("project.open", core::json::object({{"path", root.generic_string()}}));
+        REQUIRE(editor_test::pump_until(editor, [&]() { return !editor.context().imports().running(); }));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto copy = database.find_by_path("assets://Pack 2/11.dat");
+        REQUIRE(copy.has_value());
+        CHECK_FALSE(database.is_stale(*copy));
     }
 
     TEST_CASE("asset.duplicate - the files of a folder are imported together") {

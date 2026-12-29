@@ -7,6 +7,7 @@
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/undo_stack.h"
 
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/log.h"
 #include "conjure/core/native_path.h"
@@ -29,17 +30,43 @@ namespace conjure::editor::duplicating {
         using moving::text;
         using support::invalid_args;
 
+        // The importer only appends parts to its sidecar. Compare the original portion, without changing
+        // the file (a parked copy needs the new ids again on Redo). Even a reformat must still refuse.
+        [[nodiscard]] bool completed_sidecar(
+          const history &saved, const copy_root &root, const std::filesystem::path &path, std::string_view expected
+        ) {
+            vfs::native_file_system files(path.parent_path(), true);
+            const auto bytes = files.read_file(text(path.filename()));
+            if (!bytes || bytes->empty()) {
+                return false;
+            }
+            // read_text_file would strip a newly added byte order mark.
+            const std::string_view contents(reinterpret_cast<const char *>(bytes->data()), bytes->size());
+            auto meta = assets::parse_asset_meta(contents);
+            if (!meta || assets::serialize_asset_meta(*meta) != contents ||
+                std::find(saved.deferred.begin(), saved.deferred.end(), meta->id) == saved.deferred.end()) {
+                return false;
+            }
+            const auto extra = std::erase_if(meta->subAssets, [&](const assets::sub_asset_entry &part) {
+                return !root.records.contains(part.id);
+            });
+            const auto original = assets::serialize_asset_meta(*meta);
+            return extra != 0 && std::format("{}-{:016x}", original.size(), core::hash::fnv1a64(original)) == expected;
+        }
+
         // Replay compares file contents rather than file numbers. Another Undo step
         // can restore exactly the same bytes with an atomic replacement.
         [[nodiscard]] core::result<void> inspect(
-          inventory &contents, const std::filesystem::path &path, const std::string &key
+          inventory &contents, const std::filesystem::path &path, const std::string &key,
+          const history &saved, const copy_root &root
         ) {
             CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(path));
             if (type == vfs::native_entry_kind::DIRECTORY) {
                 contents.emplace(key, "folder");
                 CONJURE_TRY_ASSIGN(const auto children, vfs::list_native_directory(path));
                 for (const auto &child : children) {
-                    CONJURE_TRY(inspect(contents, child.path, key + "/" + text(child.path.filename())));
+                    const auto name = key + "/" + text(child.path.filename());
+                    CONJURE_TRY(inspect(contents, child.path, name, saved, root));
                 }
                 return core::status::success();
             }
@@ -47,6 +74,13 @@ namespace conjure::editor::duplicating {
                 return changed(text(path));
             }
             CONJURE_TRY_ASSIGN(contents[key], file_contents(path));
+            if (!saved.deferred.empty() && key.ends_with(".meta")) {
+                const auto prior = saved.contents.find(key);
+                if (prior != saved.contents.end() && contents[key] != prior->second &&
+                    completed_sidecar(saved, root, path, prior->second)) {
+                    contents[key] = prior->second;
+                }
+            }
             return core::status::success();
         }
 
@@ -57,10 +91,10 @@ namespace conjure::editor::duplicating {
             for (usize index = 0; index < saved.roots.size(); ++index) {
                 const auto &root = saved.roots[index];
                 const auto name = parked ? std::to_string(index) : root.to;
-                CONJURE_TRY(inspect(contents, base / native(name), root.to));
+                CONJURE_TRY(inspect(contents, base / native(name), root.to, saved, root));
                 const auto side = base / native(name + ".meta");
                 if (root.sidecar) {
-                    CONJURE_TRY(inspect(contents, side, root.to + ".meta"));
+                    CONJURE_TRY(inspect(contents, side, root.to + ".meta", saved, root));
                 } else {
                     const auto occupant = vfs::native_kind_of(side);
                     if (occupant.has_value() || occupant.get_error().generic_code() != core::error_code::NOT_FOUND) {

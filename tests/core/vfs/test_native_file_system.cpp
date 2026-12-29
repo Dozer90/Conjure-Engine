@@ -30,6 +30,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -174,6 +175,80 @@ TEST_SUITE("core/native_file_system") {
         CONJURE_CHECK_ERROR(written, error_code::IO_FAILURE);
         REQUIRE_FALSE(written.has_value());
         CHECK(written.get_error().message() == "cannot write 'game.bin': " + system_error_message(expected));
+    }
+
+    TEST_CASE("native_file_system - the final copy piece reports delayed errors when flushed") {
+        class full_buffer final : public std::streambuf {
+            protected:
+                std::streamsize xsputn(const char *, std::streamsize count) override {
+                    return count;
+                }
+
+                int sync() override {
+                    errno = ENOSPC;
+                    return -1;
+                }
+        };
+        full_buffer buffer = {};
+        std::ostream stream(&buffer);
+        const auto bytes = to_bytes("last");
+        CONJURE_REQUIRE_OK(internal::write_copy_piece(stream, bytes, "game.bin", false));
+#if CONJURE_PLATFORM_WINDOWS
+        (void) _set_doserrno(ERROR_NOT_READY);   // a stale Windows reason must not win
+#endif
+        const auto flushed = internal::write_copy_piece(stream, bytes, "game.bin", true);
+        CONJURE_CHECK_ERROR(flushed, error_code::IO_FAILURE);
+        REQUIRE_FALSE(flushed.has_value());
+        const std::error_code full(ENOSPC, std::generic_category());
+        CHECK(flushed.get_error().message() == "cannot write 'game.bin': " + system_error_message(full));
+    }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("native_file_system - the device error wins over the C runtime permission error") {
+        class not_ready final : public std::streambuf {
+            protected:
+                std::streamsize xsputn(const char *, std::streamsize) override {
+                    (void) _set_doserrno(ERROR_NOT_READY);
+                    errno = EACCES;
+                    return 0;
+                }
+        };
+        not_ready buffer = {};
+        std::ostream stream(&buffer);
+        const auto bytes = to_bytes("gone");
+        const auto result = internal::write_copy_piece(stream, bytes, "drive.bin");
+        CONJURE_CHECK_ERROR(result, error_code::IO_FAILURE);
+        REQUIRE_FALSE(result.has_value());
+        const std::error_code device(ERROR_NOT_READY, std::system_category());
+        CHECK(result.get_error().message() == "cannot write 'drive.bin': " + system_error_message(device));
+    }
+#endif
+
+    TEST_CASE("native_file_system - a failed staged close keeps a reason without inheriting a stale error") {
+        std::ofstream stream = {};
+        errno = EACCES;
+        const auto closed = internal::close_copy(stream, "stage.bin");
+        CONJURE_CHECK_ERROR(closed, error_code::IO_FAILURE);
+        REQUIRE_FALSE(closed.has_value());
+        const auto message = closed.get_error().message();
+        constexpr std::string_view PREFIX = "cannot finish writing 'stage.bin': ";
+        CHECK(message.starts_with(PREFIX));
+        CHECK(message.size() > PREFIX.size());
+        CHECK(message.find(system_error_message(std::error_code(EACCES, std::generic_category()))) ==
+          std::string::npos);
+    }
+
+    TEST_CASE("native_file_system - a staged open names the destination and reason") {
+        testing::temp_directory folder("copy_open");
+        CONJURE_REQUIRE_OK(folder.write_text("source", std::string(MIB + 1, 'x')));
+        const auto failed = copy_native_file_in_pieces(folder.path() / "source", folder.path() / "gone/out", {});
+        CONJURE_CHECK_ERROR(failed, error_code::IO_FAILURE);
+        REQUIRE_FALSE(failed.has_value());
+        const auto message = failed.get_error().message();
+        CHECK(message.find("cannot open") != std::string::npos);
+        const auto path = message.find("gone/out': ");
+        REQUIRE(path != std::string::npos);
+        CHECK(message.size() > path + std::string_view("gone/out': ").size());
     }
 
     TEST_CASE("native_file_system - a staged copy can stop at a MiB and resume from a clean start") {

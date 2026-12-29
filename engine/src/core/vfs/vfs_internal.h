@@ -73,11 +73,16 @@ namespace conjure::core::vfs::internal {
     [[nodiscard]] error io_error(std::string_view operation, std::string_view path, const std::error_code &code);
 
     /// <summary>
-    /// Write a piece of a staged native copy. Report a short write before closing loses its cause.
+    /// Write a piece of a staged native copy. Flush the last piece before closing loses a delayed error.
     /// </summary>
     [[nodiscard]] status write_copy_piece(
-      std::ostream &output, std::span<const std::byte> data, std::string_view destination
+      std::ostream &output, std::span<const std::byte> data, std::string_view destination, bool last = false
     );
+
+    /// <summary>
+    /// Close a staged copy and report any final device failure with the destination.
+    /// </summary>
+    [[nodiscard]] status close_copy(std::ofstream &stream, std::string_view destination);
 
     /// <summary>
     /// Converts a UTF-8 path to the native std::filesystem::path.

@@ -608,6 +608,38 @@ TEST_SUITE("assets/deferred_imports") {
         CHECK(fixture.database->stale_ids().empty());
     }
 
+    TEST_CASE("hot_reload - arriving copies keep their turns unless edited or returning from missing") {
+        pipeline_fixture fixture = {};
+        polling_file_watcher watcher(*fixture.fileSystem, fixture.jobs, 0.0);
+        hot_reload_controller controller(*fixture.database, *fixture.manager, watcher, fixture.jobs);
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        std::vector<asset_id> copies = {};
+        for (const auto *file : {"a.ta", "b.ta", "c.ta"}) {
+            fixture.write_source(file, "one");
+            const auto added = fixture.database->add_file(std::format("assets://{}", file));
+            CONJURE_REQUIRE_OK(added);
+            copies.push_back(added.value());
+        }
+        fixture.database->defer_copies(copies, {});
+        u32 changed = 0;
+        SUBCASE("only the copies") {}
+        SUBCASE("a source was edited before the poll") {
+            fixture.write_source("b.ta", "now longer");
+            changed = 1;
+        }
+        SUBCASE("a missing source is back with exactly its recorded stamp") {
+            CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(copies[1]));
+            changed = 1;
+        }
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        controller.update();
+        CHECK(controller.last_report().sourcesReimported == changed);
+        check_progress(*fixture.database, 3, 3 - changed);
+        CHECK(has_blob(fixture, copies[1]) == (changed == 1));
+    }
+
     TEST_CASE("hot_reload - the metas a scan wrote do not import sources whose import is deferred") {
         pipeline_fixture fixture = {};
         polling_file_watcher watcher(*fixture.fileSystem, fixture.jobs, 0.0);

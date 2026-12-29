@@ -740,6 +740,21 @@ namespace conjure::assets {
                     usize mMemory = 0;
 
                 public:
+                    /// <summary>Whether the captured folder held this id as a record or a claim in a sidecar.</summary>
+                    [[nodiscard]] bool contains(const asset_id &id) const noexcept {
+                        for (const auto &item : mSaved) {
+                            if (item.record.id == id) {
+                                return true;
+                            }
+                        }
+                        for (const auto &claim : mClaims) {
+                            if (claim.first == id) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+
                     /// <summary>Approximate retained memory for history's limit.</summary>
                     [[nodiscard]] usize memory() const noexcept {
                         return mMemory;

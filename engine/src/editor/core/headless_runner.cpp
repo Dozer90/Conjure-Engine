@@ -6,6 +6,7 @@
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/log_category.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/native_path.h"
@@ -146,8 +147,10 @@ namespace conjure::editor {
 
         bool outputFailed = false;
         for (usize index = 0; index < requests.size(); ++index) {
-            while (context.waits_for_export(requests[index].command)) {
-                // The export of a client beside the file (--ai-port); the file's own were waited for.
+            // A command file cannot retry BUSY. A connected client still gets the immediate refusal.
+            while (context.waits_for_export(requests[index].command) ||
+                   (requests[index].command == "asset.duplicate" && context.asset_database() != nullptr &&
+                    context.asset_database()->importing_copies())) {
                 const core::result<void> stepped = application.pump_frame();
                 ++mFramesPumped;
                 if (!stepped.has_value()) {

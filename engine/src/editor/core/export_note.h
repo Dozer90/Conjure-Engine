@@ -3,6 +3,8 @@
 #include "conjure/engine/export.h"
 
 #include <filesystem>
+#include <memory>
+#include <vector>
 
 // The note an editor leaves while it exports: <project>/.conjure/export.json names the folder the export writes to. An
 // editor that is killed while it moves an export into place leaves that folder with parts of two games, and nothing in
@@ -19,6 +21,7 @@ namespace conjure::editor {
         private:
             std::filesystem::path mFile = {};
             std::filesystem::path mFolder = {};
+            std::shared_ptr<std::vector<std::filesystem::path>> mRestored = {};
 
         public:
             export_note() = delete;
@@ -28,7 +31,7 @@ namespace conjure::editor {
             export_note(
               const std::filesystem::path &projectRoot,
               const std::filesystem::path &folder,
-              engine::export_review *review
+              std::shared_ptr<std::vector<std::filesystem::path>> restored
             );
             ~export_note();
 
@@ -44,6 +47,6 @@ namespace conjure::editor {
     /// a word while the folder is missing (a drive that is not connected).
     /// </summary>
     void repair_noted_export(
-      const std::filesystem::path &projectRoot, engine::export_review *review = nullptr
+      const std::filesystem::path &projectRoot, std::vector<std::filesystem::path> &restored
     );
 }

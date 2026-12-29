@@ -694,10 +694,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         editor.context().imports().set_clock(nullptr);
     }
 
-    TEST_CASE("export_dialog - the game put back before Replace is named once in this export's warnings") {
-        editor_test::headless_editor editor(exporting_editor());
-        (void) editor.ok("scene.save");
-        const auto output = editor.project_directory() / "interrupted_game";
+    static void interrupted_game(const std::filesystem::path &output) {
         const auto work = output / ".conjure_export";
         editor_test::write_file_with_folders(work / "previous/project.json", R"({"cooked":true,"name":"First"})");
         editor_test::write_file_with_folders(work / "previous/cooked/content.cpak", "earlier");
@@ -709,11 +706,84 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
           "files":[{"path":"cooked/content.cpak","size":3,"write_time":1},{"path":"project.json","size":16,
           "write_time":1}]})"
         );
+    }
+
+    TEST_CASE("project.export - a client receives the recovery warning only after a completed export") {
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        const auto root = editor.project_directory();
+        const auto output = root / "agent_game";
+        interrupted_game(output);
+        const auto args = core::json::object({
+          {"directory", output.generic_string()}, {"copyRuntime", false}, {"overwrite", true}
+        });
+        SUBCASE("a note and a cancelled run") {
+            editor_test::write_file_with_folders(
+              root / ".conjure/export.json", core::json::object({{"directory", output.generic_string()}}).to_string()
+            );
+            editor_test::parked_client client(editor);
+            REQUIRE_FALSE(client.dispatch("project.export", args).has_value());
+            CHECK(editor.ok("project.cancel_export").root()["cancelling"].as_bool());
+            CHECK(client.wait().errorCode == protocol_error_code::CANCELLED);
+        }
+        SUBCASE("the output is repaired before begin refuses Replace") {
+            auto refused = args;
+            refused.set("overwrite", false);
+            CHECK_FALSE(editor.send("project.export", refused).ok);
+        }
+        REQUIRE(editor_test::read_text_file(output / "cooked/content.cpak") == "earlier");
+        for (const usize expected : {usize{1}, usize{0}}) {
+            const auto result = editor.ok("project.export", args);
+            usize count = 0;
+            for (const auto warning : result.root()["warnings"]) {
+                if (warning.as_string().find("the earlier export was put back") != std::string_view::npos) {
+                    CHECK(warning.as_string().find("agent_game") != std::string_view::npos);
+                    ++count;
+                }
+            }
+            CHECK(count == expected);
+        }
+    }
+
+    TEST_CASE("export_dialog - the game put back before Replace is named once in this export's warnings") {
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        const auto output = editor.project_directory() / "interrupted_game";
+        interrupted_game(output);
         SUBCASE("the project note finds it first") {
             editor_test::write_file_with_folders(
               editor.project_directory() / ".conjure/export.json",
               core::json::object({{"directory", output.generic_string()}}).to_string()
             );
+        }
+        SUBCASE("the project opened after the interruption") {
+            const auto root = editor.project_directory();
+            const auto other = root / "other";
+            editor_test::write_project(other, "Other");
+            editor.trust_project(other);
+            (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}}));
+            editor_test::write_file_with_folders(
+              root / ".conjure/export.json", core::json::object({{"directory", output.generic_string()}}).to_string()
+            );
+            editor.trust_project(root);
+            (void) editor.ok("project.open", core::json::object({{"path", root.generic_string()}}));
+            REQUIRE(editor_test::read_text_file(output / "cooked/content.cpak") == "earlier");
+            REQUIRE_FALSE(std::filesystem::exists(root / ".conjure/export.json"));
+        }
+        SUBCASE("cancel the first Replace question") {
+            export_dialog first = {};
+            first.set_open(true);
+            first.set_directory(output.generic_string());
+            imgui_frame_scope firstScope{};
+            editor_test::ui_kit firstKit;
+            first.start_export(editor.context());
+            finish_export(editor, first);
+            draw_frames(editor, first, firstScope, 3);
+            REQUIRE(first.asks_to_replace());
+            ImGui::ActivateItemByID(recorded("cancel").id);
+            draw_frames(editor, first, firstScope, 3);
+            CHECK_FALSE(first.asks_to_replace());
+            REQUIRE(editor_test::read_text_file(output / "cooked/content.cpak") == "earlier");
         }
         SUBCASE("only the destination records the interrupted move") {}
 

@@ -338,6 +338,9 @@ namespace conjure::engine {
         std::weak_ptr<export_review> review = {};
         // For a host that keeps a log of its own: the tools' output and the warnings, each line here or in the log.
         hidden_line_fn hiddenLine = {};
+        // The editor keeps these across requests, even when a client has no interactive review.
+        // Clear only after delivering the report. A stand-alone window can use review instead.
+        std::shared_ptr<std::vector<std::filesystem::path>> restoredFolders = {};
     };
 
     /// <summary>

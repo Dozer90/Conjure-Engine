@@ -228,6 +228,16 @@ core::result<void> assets_subsystem::post_startup(engine_context &context) {
     if (!scanned.has_value()) {
         return database_error("scanning the project sources", scanned.get_error());
     }
+    // Duplicate can queue copies later, even after a start with no outstanding imports.
+    assets::asset_database &database = *mServices->assetDatabase;
+    core::jobs::job_system &jobs = mServices->jobs;
+    // The manager drops the hook when it shuts down, before the database goes.
+    mServices->assetManager->set_load_hook([&database, &jobs](std::span<const assets::asset_id> ids) {
+        const core::result<assets::import_report> imported = database.import_deferred_for(ids, jobs);
+        if (!imported.has_value()) {
+            CONJURE_LOG_WARN(LOG_ENGINE, "assets: importing before a load: {}", imported.get_error().to_string());
+        }
+    });
     if (context.config->assets.deferStartupImports) {
         return defer_imports(*context.config);
     }
@@ -255,15 +265,6 @@ core::result<void> assets_subsystem::defer_imports(const engine_config &config) 
     assets::asset_database &database = *mServices->assetDatabase;
     core::jobs::job_system &jobs = mServices->jobs;
     database.defer_stale_imports();
-    if (database.deferred_imports().remaining > 0) {
-        // The manager drops the hook when it shuts down, before the database goes.
-        mServices->assetManager->set_load_hook([&database, &jobs](std::span<const assets::asset_id> ids) {
-            const core::result<assets::import_report> imported = database.import_deferred_for(ids, jobs);
-            if (!imported.has_value()) {
-                CONJURE_LOG_WARN(LOG_ENGINE, "assets: importing before a load: {}", imported.get_error().to_string());
-            }
-        });
-    }
 
     // The startup scene and everything it uses, side by side, which its load would import a few at a time.
     std::optional<assets::asset_id> startupScene = std::nullopt;

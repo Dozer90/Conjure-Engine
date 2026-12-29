@@ -9,9 +9,11 @@
 #include "conjure/core/native_path.h"
 #include "conjure/core/result.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace conjure::editor {
 
@@ -40,11 +42,13 @@ namespace conjure::editor {
         /// <summary>
         /// Repairs 'folder'; false when that failed and has to be tried again.
         /// </summary>
-        [[nodiscard]] bool repair(const std::filesystem::path &folder, engine::export_review *review = nullptr) {
+        [[nodiscard]] bool repair(
+          const std::filesystem::path &folder, std::vector<std::filesystem::path> &restored
+        ) {
             const core::result<bool> repaired = engine::repair_interrupted_export(folder);
             if (repaired.has_value()) {
-                if (repaired.value() && review != nullptr) {
-                    review->restoredFolders.push_back(folder);
+                if (repaired.value() && std::ranges::find(restored, folder) == restored.end()) {
+                    restored.push_back(folder);
                 }
                 return true;
             }
@@ -69,12 +73,13 @@ namespace conjure::editor {
     export_note::export_note(
       const std::filesystem::path &projectRoot,
       const std::filesystem::path &folder,
-      engine::export_review *review
+      std::shared_ptr<std::vector<std::filesystem::path>> restored
     ) :
         mFile(projectRoot / NOTE_FILE),
-        mFolder(folder) {
+        mFolder(folder),
+        mRestored(std::move(restored)) {
         // The note of another folder that still waits for its repair would be lost: this one takes its place.
-        repair_noted_export(projectRoot, review);
+        repair_noted_export(projectRoot, *mRestored);
         std::error_code ignored = {};
         std::filesystem::create_directories(core::native_path(mFile.parent_path()), ignored);
         core::json::document note = core::json::document::object();
@@ -91,12 +96,14 @@ namespace conjure::editor {
 
     export_note::~export_note() {
         // Nothing to do after an export that ended by itself, except one whose move could not be undone.
-        if (repair(mFolder)) {
+        if (repair(mFolder, *mRestored)) {
             remove_note(mFile);
         }
     }
 
-    void repair_noted_export(const std::filesystem::path &projectRoot, engine::export_review *review) {
+    void repair_noted_export(
+      const std::filesystem::path &projectRoot, std::vector<std::filesystem::path> &restored
+    ) {
         const std::filesystem::path file = projectRoot / NOTE_FILE;
         std::error_code ignored = {};
         if (!std::filesystem::exists(core::native_path(file), ignored)) {
@@ -110,7 +117,7 @@ namespace conjure::editor {
             remove_note(file);
             return;
         }
-        if (std::filesystem::exists(core::native_path(folder), ignored) && repair(folder, review)) {
+        if (std::filesystem::exists(core::native_path(folder), ignored) && repair(folder, restored)) {
             remove_note(file);
         }
     }

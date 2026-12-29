@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <ostream>
@@ -596,18 +597,48 @@ result<void> native_file_system::write_bytes(
 /*===========================================================================*/
 // On-disk files
 
+namespace {
+    // The CRT may collapse a device or network failure to EACCES. Prefer the original system code.
+    // An operation can fail without setting either number, so neither may come from an earlier call.
+    void clear_copy_error() {
+#if CONJURE_PLATFORM_WINDOWS
+        (void) _set_doserrno(0);
+#endif
+        errno = 0;
+    }
+
+    [[nodiscard]] std::error_code copy_error() {
+        const int reason = errno;
+#if CONJURE_PLATFORM_WINDOWS
+        unsigned long deviceError = 0;
+        if (_get_doserrno(&deviceError) == 0 && deviceError != 0) {
+            return std::error_code(static_cast<int>(deviceError), std::system_category());
+        }
+#endif
+        return reason ? std::error_code(reason, std::generic_category()) : std::make_error_code(std::errc::io_error);
+    }
+}
+
 status internal::write_copy_piece(
-  std::ostream &output, std::span<const std::byte> data, std::string_view destination
+  std::ostream &output, std::span<const std::byte> data, std::string_view destination, bool last
 ) {
-    // The stream writes through the C runtime on both platforms. An errno is in the generic category
-    // even on Windows. A short write need not set it, so don't report one from a previous operation.
-    errno = 0;
+    clear_copy_error();
     output.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
-    const int reason = errno;
+    if (last && output) {
+        clear_copy_error();
+        output.flush();
+    }
     if (!output) {
-        const auto code = reason ? std::error_code(reason, std::generic_category()) :
-          std::make_error_code(std::errc::io_error);
-        return io_error("cannot write", destination, code);
+        return io_error("cannot write", destination, copy_error());
+    }
+    return status::success();
+}
+
+status internal::close_copy(std::ofstream &stream, std::string_view destination) {
+    clear_copy_error();
+    stream.close();
+    if (stream.fail()) {
+        return io_error("cannot finish writing", destination, copy_error());
     }
     return status::success();
 }
@@ -654,9 +685,11 @@ result<void> conjure::core::vfs::copy_native_file_in_pieces(
         return make_error(error_code::IO_FAILURE, std::format("cannot copy '{}' to '{}'", name, target));
     }
     CONJURE_TRY_ASSIGN(auto input, internal::open_read_handle(from, name));
-    std::ofstream stream(to, std::ios::binary | std::ios::trunc);
+    std::ofstream stream = {};
+    clear_copy_error();
+    stream.open(to, std::ios::binary | std::ios::trunc);
     if (!stream) {
-        return make_error(error_code::IO_FAILURE, std::format("cannot open '{}' for writing", target));
+        return internal::io_error("cannot open", target, copy_error());
     }
     std::vector<std::byte> buffer(PIECE);
     for (u64 done = 0; done < total;) {
@@ -665,14 +698,11 @@ result<void> conjure::core::vfs::copy_native_file_in_pieces(
         if (read != count) {
             return make_error(error_code::IO_FAILURE, std::format("short read from '{}'", name));
         }
-        CONJURE_TRY(internal::write_copy_piece(stream, std::span(buffer).first(count), target));
+        CONJURE_TRY(internal::write_copy_piece(stream, std::span(buffer).first(count), target, count == total - done));
         done += count;
         CONJURE_TRY(tell(done));
     }
-    stream.close();
-    if (stream.fail()) {
-        return make_error(error_code::IO_FAILURE, std::format("cannot finish writing '{}'", target));
-    }
+    CONJURE_TRY(internal::close_copy(stream, target));
     std::filesystem::permissions(to, info.permissions(), code);
     if (code) {
         return internal::io_error("set permissions on", target, code);

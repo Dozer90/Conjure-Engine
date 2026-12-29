@@ -949,9 +949,11 @@ namespace conjure::editor {
             mScripts->bind(*mContext);
         }
 #endif
+        const auto restored = mContext->restored_exports();
+        restored->clear();
         if (mContext->project() != nullptr && mode != project_open_mode::SAFE_MODE) {
             // The note lies in the project and can name any folder of the machine: only a trusted one is believed.
-            repair_noted_export(mContext->project()->root_directory());
+            repair_noted_export(mContext->project()->root_directory(), *restored);
         }
         if (mode == project_open_mode::SAFE_MODE) {
             CONJURE_LOG_INFO(LOG_EDITOR, "the project is open in Safe Mode: its scripts and modules are off");

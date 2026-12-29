@@ -4036,11 +4036,24 @@ core::result<void> asset_database::move_folders(
     } else {
         const std::shared_lock lock(mMutex);
         for (const auto &item : mEntries) {
+            // A deferred import can add parts after Duplicate took its snapshot. Take those records back
+            // with their saved primary. The original records and claims must still match below.
+            if (takingCopies && item.record.is_sub_asset() && ids.contains(item.record.parentId)) {
+                ids.insert(item.record.id);
+                continue;
+            }
             if (ids.contains(item.record.id) || item.record.status == asset_record_status::MISSING_SOURCE) {
                 continue;
             }
             if (const auto *folder = lookup.holder_of(item.record); folder != nullptr) {
                 return conflict(*folder);
+            }
+        }
+        if (takingCopies) {
+            for (const auto &[id, claim] : mSubAssetClaims) {
+                if (ids.contains(claim.source)) {
+                    ids.insert(id);
+                }
             }
         }
         for (const auto *folder : folders) {

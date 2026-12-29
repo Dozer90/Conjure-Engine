@@ -451,6 +451,8 @@ namespace conjure::editor {
             u32 mExportReviewer = 0;
             std::weak_ptr<engine::export_review> mExportReview = {};
             export_status mExportStatus = {};
+            std::shared_ptr<std::vector<std::filesystem::path>> mRestoredExports =
+              std::make_shared<std::vector<std::filesystem::path>>();
             export_status mEarlierExportStatus = {};        // of the export before that one
             export_line_fn mExportLines = {};
             bool mReplacingExport = false;
@@ -1432,6 +1434,13 @@ namespace conjure::editor {
                 if (mExportLines) {
                     mExportLines(number, level, line);
                 }
+            }
+
+            /// <summary>
+            /// Folders repaired in this project, kept until a successful export reports them.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<std::vector<std::filesystem::path>> restored_exports() const noexcept {
+                return mRestoredExports;
             }
 
             /// <summary>

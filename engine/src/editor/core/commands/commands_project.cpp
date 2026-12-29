@@ -2057,6 +2057,10 @@ namespace conjure::editor::support {
                     const auto check = mRun->startup_check();
                     const core::result<engine::export_report> report = mRun->take_result();
                     mRun.reset();
+                    if (report.has_value() && isAnswered) {
+                        // The report includes the repairs known at begin. Keep any later one from the note below.
+                        context.restored_exports()->clear();
+                    }
                     mRequest.note.reset();
                     if (report.has_value()) {
                         succeed(report.value());
@@ -2293,6 +2297,7 @@ namespace conjure::editor::support {
             settings.copyRuntime = bool_or(invocation.args, "copyRuntime", !settings.distributionDirectory.empty());
             settings.checkStartup = bool_or(invocation.args, "checkStartup", true);
             settings.review = context.export_review_for(invocation.clientId);
+            settings.restoredFolders = context.restored_exports();
             settings.copyShaders = settings.copyRuntime;
             if (settings.copyRuntime && !distribution.empty()) {
                 // The folder the runtime is copied from must be there before anything is cooked: checked here, a
@@ -2342,7 +2347,7 @@ namespace conjure::editor::support {
             request.reply = invocation.reply;
             request.clientId = invocation.clientId;
             request.note = std::make_unique<export_note>(
-              context.project()->root_directory(), settings.outputDirectory, settings.review.lock().get()
+              context.project()->root_directory(), settings.outputDirectory, settings.restoredFolders
             );
             auto steps = engine::export_pipeline::steps_with_work(game, context.modules(), settings.buildNativeModule);
             const bool buildsAddons = steps.front() == engine::export_pipeline::STEP_NAMES[0];
