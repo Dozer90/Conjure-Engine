@@ -53,7 +53,10 @@ namespace conjure::physics {
     struct one_way_surface {
         ecs::entity part = {};
         math::vec3 normal = math::vec3(0.0f);
-        math::vec3 point = math::vec3(0.0f);    // centre of the authored box face in body space
+        math::vec3 point = math::vec3(0.0f);    // the highest one along the normal, in body space (not of a mesh)
+        // Where the collider lies in the body, so that the filter can tell how an edit moved it.
+        math::vec3 position = math::vec3(0.0f);
+        math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
         leaf_kind kind = leaf_kind::BOX;
         one_way_face side = one_way_face::OFF;
         u32 mask = 0;

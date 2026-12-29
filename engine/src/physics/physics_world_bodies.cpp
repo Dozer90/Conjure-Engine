@@ -1742,7 +1742,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 if (lostParts && !platforms.empty()) {
                     shift_platform_center(target, before, *built.shape);
                 }
-                oneWay.before_reshape(row->bodyId, before.shape);
+                oneWay.before_reshape(row->bodyId);
                 bodies.SetShape(row->bodyId, built.shape.GetPtr(), false, JPH::EActivation::Activate);
                 if (oneWay.has_faces(row->bodyId) || !built.surfaces.empty()) {
                     // A face edit can reuse the very same leaf. SetShape and the ordinary support diff

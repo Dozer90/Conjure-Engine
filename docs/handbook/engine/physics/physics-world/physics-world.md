@@ -208,7 +208,7 @@ class CONJURE_API physics_world
     <a href="../../ecs/entity/entity.html">ecs::entity</a> actor,
     <a href="../../ecs/entity/entity.html">ecs::entity</a> platform);</code></pre></div>
 
-<p>Lets one supported character or dynamic body pass through this platform&#x27;s one-way pieces until clear. A joined child selects only its pieces. Owner thread, between steps. Returns <code>true</code> for an existing grant and <code>false</code> without a matching support. Gravity or the actor&#x27;s own movement supplies the descent. A lower shelf still catches the actor, even on the same mesh.</p>
+<p>Lets one supported character or dynamic body pass through this platform&#x27;s one-way pieces until clear. A joined child selects only its pieces. Owner thread, between steps. Returns <code>true</code> for an existing grant and <code>false</code> without a matching support. Gravity or the actor&#x27;s own movement supplies the descent. A lower shelf still catches the actor, even on the same mesh. The grant ends early after half a second in which something else held the actor up, and after two seconds at the latest.</p>
 
 #### `first_dropped_request` {#function-first-dropped-request}
 

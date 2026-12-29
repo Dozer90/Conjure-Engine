@@ -177,6 +177,8 @@ namespace {
             for (auto surface : piece.surfaces) {
                 surface.normal = piece.rotation * surface.normal;
                 surface.point = piece.position + piece.rotation * surface.point;
+                surface.position = piece.position + piece.rotation * surface.position;
+                surface.rotation = piece.rotation * surface.rotation;
                 if (compound != nullptr) {
                     surface.prepend(compound->GetSubShapeIDFromIndex(static_cast<int>(i), {}));
                 }
@@ -791,7 +793,7 @@ void physics_world::state::flush_retired() {
         if (!platforms.empty()) {
             shift_platform_center(row->entity, before, *shape);
         }
-        oneWay.before_reshape(row->bodyId, before.shape);
+        oneWay.before_reshape(row->bodyId);
         physicsSystem->GetBodyInterface().SetShape(row->bodyId, shape.GetPtr(), false, JPH::EActivation::Activate);
         oneWay.install(row->bodyId, joined_surfaces(*shape, group.pieces));
         apply_mass_properties(*row, row->mirror);

@@ -602,6 +602,32 @@ namespace {
         context.measure([&]() { fixture.run_step(); });
     }
 
+    // Crates kept awake on an ordinary floor, with a single platform outside their reach. What it costs the
+    // world to have one platform at all.
+    void measure_crates_beside_platform(bench_context &context, bool enabled) {
+        constexpr u32 COUNT = 1000;
+        physics_fixture fixture(context.jobs(), bench_settings(false));
+        const auto floor = fixture.spawn_ground();
+        const auto platform = fixture.spawn_box(
+          {0.0f, 20.0f, 0.0f}, physics::motion_type::STATIC, {2.0f, 0.1f, 2.0f}, physics::rigid_body_flags::NONE
+        );
+        if (floor.is_null() || platform.is_null()
+          || fixture.spawn_grid(COUNT, 1, 0.5f, physics::rigid_body_flags::NONE) != COUNT) {
+            context.fail("could not create the crates and the platform");
+            return;
+        }
+        if (enabled) {
+            fixture.world.get<physics::box_collider>(platform)->oneWay = physics::one_way_face::UP;
+        }
+        fixture.run_steps(60);
+        context.set_items(COUNT);
+        context.measure([&]() { fixture.run_step(); });
+        const auto stats = fixture.physics.stats();
+        if (stats.activeBodies != COUNT || stats.updateErrors != 0 || context.max_allocations_per_iteration() != 0) {
+            context.fail("a crate fell asleep, or a measured step allocated");
+        }
+    }
+
     void measure_one_way_grid(bench_context &context, bool character) {
         std::vector<math::vec3> points = {};
         std::vector<u32> indices = {};
@@ -694,6 +720,14 @@ CONJURE_BENCHMARK(physics.step_sleeping_shelves_off) {
 
 CONJURE_BENCHMARK(physics.step_sleeping_shelves_on) {
     measure_sleeping_shelves(context, true);
+}
+
+CONJURE_BENCHMARK(physics.step_1k_crates_beside_platform_off) {
+    measure_crates_beside_platform(context, false);
+}
+
+CONJURE_BENCHMARK(physics.step_1k_crates_beside_platform_on) {
+    measure_crates_beside_platform(context, true);
 }
 
 CONJURE_BENCHMARK(physics.step_one_way_grid_crate) {

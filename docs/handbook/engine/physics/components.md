@@ -94,7 +94,7 @@ enum class one_way_face : u8 {
 };
 ```
 
-Local outward normal of the blocking side. Off blocks both ways.
+Local outward normal of the solid side. It holds what comes from there and lets everything else pass. Off blocks both ways.
 
 ### `rigid_body_flags` {#symbol-rigid-body-flags}
 

@@ -312,7 +312,9 @@ void physics_world::step(f32 fixedDeltaTime) {
     };
     s.oneWay.purge_ignored(s.world, nullptr, &parts);
     if (!s.oneWay.empty()) {
-        s.oneWay.begin_step(*s.physicsSystem, parts, fixedDeltaTime);
+        s.oneWay.begin_step(
+          *s.physicsSystem, parts, fixedDeltaTime, s.settings.collisionSteps, s.contacts.slot_count()
+        );
         s.contacts.bind_platforms(&s.oneWay);
     }
     if (!s.platforms.empty()) {
@@ -744,7 +746,7 @@ void physics_world::state::teleport_row(body_record &row, const math::transform 
         }
     } else {
         if (positionChanged) {
-            oneWay.teleported(row.bodyId);
+            oneWay.teleported(row.bodyId, physicsSystem->GetBodyInterface());
         }
         // The body takes itself from under what sleeps on it, and may land in what sleeps elsewhere (#348).
         if (!platforms.empty()) {
@@ -782,7 +784,7 @@ void physics_world::state::reposition_character(
     if (!platforms.empty()) {
         reset_platform(row.entity);
     }
-    oneWay.teleported(row.bodyId);
+    oneWay.teleported(row.bodyId, physicsSystem->GetBodyInterface());
     row.character->SetPosition(jolt::to_jolt(position));
     row.character->SetRotation(jolt::to_jolt(rotation));
     note_support_change(before, support_state_of(row));
@@ -902,7 +904,7 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                 if (!platforms.empty()) {
                     reset_platform(row->entity);
                 }
-                oneWay.teleported(id);
+                oneWay.teleported(id, bodies);
                 const support_state before = support_state_of(*row);   // as in teleport_row (#348)
                 bodies.SetPositionAndRotation(
                   id,

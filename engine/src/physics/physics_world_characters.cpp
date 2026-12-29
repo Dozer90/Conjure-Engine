@@ -394,6 +394,9 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
           *tempAllocator
         );
         character.SetListener(nullptr);
+        if (!oneWay.empty()) {
+            oneWay.touched_character(character);
+        }
         if (choose && !jump && character.GetGroundState() != JPH::CharacterBase::EGroundState::OnGround) {
             // Walking off is known only after the sweep. Keep the character's own part in the pull,
             // replacing a lift's share once, with no change to the movement already simulated.

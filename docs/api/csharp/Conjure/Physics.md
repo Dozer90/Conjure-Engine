@@ -228,7 +228,7 @@ To include trigger volumes, pass `QueryFlags.IncludeTriggers` just after `hits`.
     <a href="Entity.html">Entity</a> actor,
     <a href="Entity.html">Entity</a> platform)</code></pre></div>
 
-<p>Lets a supported character or dynamic body pass through the platform's one-way colliders until clear. Pass a joined child to select only that child's colliders. Returns <code>true</code> for a drop already granted and <code>false</code> for <code><a href="Entity.html#field-null">Entity.Null</a></code> or no matching support. A destroyed entity throws <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code>. Gravity or your movement takes the actor through. A lower shelf still catches the actor, even when both shelves belong to one mesh.</p>
+<p>Lets a supported character or dynamic body pass through the platform's one-way colliders until clear. Pass a joined child to select only that child's colliders. Returns <code>true</code> for a drop already granted and <code>false</code> for <code><a href="Entity.html#field-null">Entity.Null</a></code> or no matching support. A destroyed entity throws <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code>. Gravity or your movement takes the actor through. A lower shelf still catches the actor, even when both shelves belong to one mesh. The permission ends early after half a second in which something else held the actor up, and after two seconds at the latest.</p>
 
 #### `IgnoreCollision` {#function-ignorecollision}
 

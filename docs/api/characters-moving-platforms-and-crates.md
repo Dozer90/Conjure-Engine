@@ -155,4 +155,53 @@ The script asks for a jump at 4 metres per second. These are the upward speeds a
 
 The same [choice](csharp/Conjure.Components/PlatformLeave.md) applies when you step off the edge.
 Set **Lift** back to 0 to line up with the ground again.
+
+## Add a Shelf You Can Jump Up Through
+
+Stop Play and create one more **Cube** at the top level. Name it `Shelf`, with **Position** 0, 0.5, −2 and
+**Scale** 3, 0.1, 1.5. On its **Box Collider**, set **One way** to **Up (+Y)**.
+
+Play again, ride across, and walk under the shelf with W. The rider passes through it. Tap Space there and the
+rider jumps up through the shelf and lands on top.
+
+**One way** names the side that is solid. Whatever comes from that side stops there, and everything else passes.
+It works on all five colliders, for characters and for objects with a **Dynamic** Rigidbody. The side belongs to
+the object, so a shelf that you turn upside down holds from below.
+
+To climb down again, add this script to **Shelf**. It lets the rider fall through while S is down.
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class DropDown : ScriptBehaviour
+{
+    private Entity rider;
+
+    protected override void OnCreate()
+    {
+        rider = Entity.Find("Rider");
+    }
+
+    protected override void OnFixedUpdate(float dt)
+    {
+        if (Input.IsKeyDown(Key.S))
+        {
+            Physics.DropThrough(rider, Entity);
+        }
+    }
+}
+```
+
+[Physics.DropThrough](csharp/Conjure/Physics.md#function-dropthrough) opens the shelf for that one rider until the
+rider is below it. A crate on the same shelf stays where it is, and so does a shelf farther down.
+
+Some things to know when you build with these platforms:
+
+- One way only decides whether two things touch. It never moves or holds anything.
+- An object that starts up to 5 cm deep in a platform is lifted onto it.
+- A platform can tilt. On one steeper than about 55 degrees, an object that falls straight down onto the upper end
+  passes through.
+- Several shelves can share one **Mesh Collider**. Dropping through one of them leaves the others solid.
 <!-- doc-content:body:end -->

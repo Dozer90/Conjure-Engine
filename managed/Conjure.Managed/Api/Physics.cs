@@ -59,7 +59,8 @@ public static unsafe class Physics
     /// clear. Pass a joined child to select only that child's colliders. Returns true for a drop
     /// already granted and false for Entity.Null or no matching support. A destroyed entity throws
     /// EntityNotAliveException. Gravity or your movement takes the actor through. A lower shelf
-    /// still catches the actor, even when both shelves belong to one mesh.
+    /// still catches the actor, even when both shelves belong to one mesh. The permission ends early
+    /// after half a second in which something else held the actor up, and after two seconds at the latest.
     /// </summary>
     public static bool DropThrough(Entity actor, Entity platform)
     {

@@ -76,6 +76,7 @@ an entity with the component and for what hangs on it, and the world transform f
 | A floor or wall | a collider without a `rigid_body` (static), or `rigid_body` with `motion_type::STATIC` |
 | A moving platform you drive | `rigid_body` with `motion_type::KINEMATIC` and `KINEMATIC_MOVES_WITH_TRANSFORM`, then edit `local_transform` |
 | Loose objects that start, turn, and stop with that platform | `moving_platform` on it |
+| A platform that bodies can jump up through | any collider with `oneWay` set to its solid side |
 | A door, a drawer, a rope, or two bodies held together | `joint` on one of the two bodies |
 | One body made of several objects | a `rigid_body` on the parent, colliders on the children |
 | A sensor volume | any collider with `isTrigger = true` |
@@ -301,6 +302,33 @@ slides over the edge keeps its speed. A `DYNAMIC` platform feels the opposite im
 - A body connected to the platform with a joint is no load, unless the joint lets the two collide.
 - A platform can stand on another platform (a cart on a ferry), and its load still gets each change once.
 - A body that stands on two platforms goes with the one it stands on more squarely.
+
+## One Way Colliders
+
+`oneWay` on a collider names its solid side, `one_way_face::UP` for a platform that is entered from below. The
+direction is in the collider's entity space. It counts for `DYNAMIC` bodies and characters. Triggers and queries see
+the collider from every side.
+
+The setting only answers whether a contact is solid. It never changes a velocity, a position, or a contact, and a
+world without such a collider pays nothing for it. For each step a contact holds when the body
+
+- already stands on that surface, or on one that runs on into it with a kerb of up to 5 cm;
+- was above the surface one collision step earlier;
+- came down onto the end of the platform.
+
+Everything else passes. For each collider of a body the world remembers the surfaces it met last. A body that turns
+round inside a platform therefore goes back out the way it came, and a floor made of several tiles or triangles carries
+like one. A character counts everything up to its `stepHeight` as one floor.
+
+`physics_world::drop_through(actor, platform)` opens a platform that holds the actor until the whole actor is below it.
+It returns false when that platform doesn't hold the actor. Pass a joined child to open only that child's colliders.
+A lower shelf still catches the actor, even on the same mesh. The permission ends early after half a second in which
+something else held the actor up, and after two seconds at the latest.
+
+- A body placed up to 5 cm deep in a platform is pushed out through the solid side.
+- A platform may tilt. On one steeper than about 55 degrees, a body that falls straight down onto the upper end passes.
+- Teleporting a body clears what it remembers, unless its platform moved along with it.
+- On an open mesh, face the triangles towards the solid side. The back of a triangle never holds.
 
 A character needs no such component to ride: moving ground carries it by itself
 ([The character controller](#the-character-controller)).

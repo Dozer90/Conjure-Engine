@@ -16,6 +16,7 @@ conjure_add_test_module(physics
     SOURCES
         determinism_scenario.h
         drawn_poses.h
+        loaded_mesh.h
         physics_test_fixture.h
         test_character_controller.cpp
         test_colliders.cpp
@@ -27,6 +28,7 @@ conjure_add_test_module(physics
         test_determinism.cpp
         test_fixed_step.cpp
         test_moving_platform.cpp
+        test_one_way_paths.cpp
         test_one_way_platforms.cpp
         test_platform_baseline.cpp
         test_joints.cpp

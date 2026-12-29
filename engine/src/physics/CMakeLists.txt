@@ -70,6 +70,8 @@ conjure_add_module(physics
         physics_world_bodies.cpp
         one_way_filter.cpp
         one_way_filter.h
+        one_way_geometry.cpp
+        one_way_geometry.h
         physics_world_parts.cpp
         physics_world_characters.cpp
         physics_world_contacts.cpp

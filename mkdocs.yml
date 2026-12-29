@@ -80,6 +80,7 @@ nav:
       - api/what-changes-for-existing-projects.md
       - api/editor-tour.md
       - api/first-csharp-script.md
+      - api/characters-moving-platforms-and-crates.md
       - api/sprite-sheets.md
       - api/make-it-yours.md
       - api/particle-emitter.md
@@ -95,6 +96,7 @@ nav:
           - api/authoring-ui-with-an-agent.md
       - api/project-settings.md
       - api/exporting.md
+      - api/driving-the-editor-from-an-agent.md
       # BEGIN GENERATED CSHARP NAV
       - "C# API Reference":
           - api/csharp/index.md

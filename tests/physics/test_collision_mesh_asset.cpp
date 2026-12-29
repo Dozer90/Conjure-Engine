@@ -2,6 +2,7 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
 #include "drawn_poses.h"
+#include "loaded_mesh.h"
 #include "physics_test_fixture.h"
 
 #include "conjure/assets/asset_importer.h"
@@ -208,54 +209,6 @@ f -4 -8 -5 -1
         );
         return importer->import(context);
     }
-
-    /// <summary>
-    /// Publishes a mesh through a memory source and an asset manager, binding a ref to it.
-    /// </summary>
-    class loaded_mesh {
-        public:
-            core::jobs::job_system jobs = {};
-            assets::memory_asset_source *source = nullptr;
-            std::unique_ptr<assets::asset_manager> manager = nullptr;
-            assets::asset_handle handle = {};
-            core::uuid id = {};
-
-        public:
-            explicit loaded_mesh(
-              const physics::collision_mesh_asset &mesh,
-              core::uuid assetId = core::uuid(0x5EEDu, 0x7u)
-            ) :
-                id(assetId) {
-                assets::asset_manager_desc desc = {};
-                desc.jobs = &jobs;
-                std::unique_ptr<assets::memory_asset_source> owned = std::make_unique<assets::memory_asset_source>();
-                source = owned.get();
-                desc.source = std::move(owned);
-                manager = std::make_unique<assets::asset_manager>(std::move(desc));
-                assets::importer_registry importers = {};
-                CONJURE_REQUIRE_OK(physics::register_asset_types(manager->types(), importers));
-
-                assets::cooked_blob_header header = {};
-                header.type = assets::asset_type_traits<physics::collision_mesh_asset>::id();
-                header.typeVersion = 1;
-                header.importerVersion = 1;
-                header.id = id;
-                source->add(assets::make_cooked_blob(header, {}, mesh.to_payload()));
-                const core::result<assets::asset_handle> loaded = manager->load_blocking(id);
-                CONJURE_REQUIRE_OK(loaded);
-                handle = loaded.value();
-                REQUIRE(handle.state() == assets::asset_state::LOADED);
-            }
-
-            ~loaded_mesh() {
-                handle.reset();
-                manager->shutdown();
-            }
-
-            [[nodiscard]] assets::asset_ref<physics::collision_mesh_asset> ref() const {
-                return handle.ref<physics::collision_mesh_asset>();
-            }
-    };
 
     [[nodiscard]] physics::collision_mesh_asset box_mesh(const math::vec3 &halfExtents) {
         std::vector<math::vec3> positions = {};
@@ -604,11 +557,13 @@ TEST_SUITE("physics/collision_mesh_asset") {
                     platform_lane(f, 2, mesh, 0.0f, enabled);
                     const auto box = trial_actor(f, 0, {2.49f - speed * STEP, 0.06f, 1.0f}, {speed, -4.0f, 0.0f});
                     f.run_steps(4);
-                    return f.position_of(box).y;
+                    return f.position_of(box);
                 };
-                const f32 solid = landing(false);
-                CHECK(solid > 0.45f);
-                CHECK(std::abs(landing(true) - solid) <= 0.001f);
+                const auto solid = landing(false);
+                const auto actual = landing(true);
+                CHECK(solid.y > 0.45f);
+                CHECK(std::abs(actual.y - solid.y) <= 0.001f);
+                CHECK(std::abs(actual.x - solid.x) <= 0.001f);
             }
         }
     }

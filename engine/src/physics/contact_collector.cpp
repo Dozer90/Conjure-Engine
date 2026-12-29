@@ -297,6 +297,9 @@ void contact_collector::OnContactAdded(
   JPH::ContactSettings &settings
 ) {
     apply_surface_velocity(body1, body2, manifold, settings);
+    if (mOneWay != nullptr) {
+        mOneWay->touched(body1, body2, manifold);
+    }
     raw_contact contact = {};
     contact.bodyA = body1.GetID().GetIndexAndSequenceNumber();
     contact.bodyB = body2.GetID().GetIndexAndSequenceNumber();
@@ -333,8 +336,11 @@ void contact_collector::OnContactPersisted(
   const JPH::ContactManifold &manifold,
   JPH::ContactSettings &settings
 ) {
-    // Apply friction even when the event budget below cannot retain a STAY for this pair.
+    // Apply friction and remember the surface even when the event budget below cannot retain a STAY for this pair.
     apply_surface_velocity(body1, body2, manifold, settings);
+    if (mOneWay != nullptr) {
+        mOneWay->touched(body1, body2, manifold);
+    }
     raw_contact contact = {};
     contact.bodyA = body1.GetID().GetIndexAndSequenceNumber();
     contact.bodyB = body2.GetID().GetIndexAndSequenceNumber();

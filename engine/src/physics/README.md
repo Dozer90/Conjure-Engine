@@ -35,7 +35,8 @@ Jolt), `jolt_temp_allocator.h` (a step's scratch block, with the heap behind it 
 `jolt_job_system.{h,cpp}` (`JPH::JobSystemWithBarrier` adapter over `core::jobs`), `jolt_layers.{h,cpp}`
 (object and broad-phase layer tables, query filters), `jolt_conversions.h`, `body_record.h` (the row table),
 `shape_builder.{h,cpp}` and `shape_cache.{h,cpp}` (collider gathering, compound shapes, shared Jolt shapes),
-`one_way_filter.{h,cpp}` (one-way passage and explicit exclusions by entity or joined part),
+`one_way_filter.{h,cpp}` (which contacts with a One Way collider are solid, `drop_through`, and explicit
+exclusions by entity or joined part), `one_way_geometry.{h,cpp}` (the planes and distances it measures),
 `contact_collector.{h,cpp}` (the `ContactListener` and `BodyActivationListener`), `warn_limiter.h` (repeated
 diagnostics), `collision_mesh_internal.h`,
 `collision_mesh_loader.{h,cpp}`, `collision_mesh_importer.{h,cpp}` (cgltf and OBJ readers, welding),
@@ -44,10 +45,16 @@ joints, characters, platforms, sync, contacts, queries, debug) plus `physics_sys
 
 ## How it works
 
-- One Way remembers support or passage for each actor part and platform piece. New contacts
-  continue a nearby plane or use the previous relative pose. A drop opens the supporting surface
-  and leaves lower shelves solid, even on the same mesh. A surviving piece keeps its passage
-  through a compound rebuild. Teleporting an actor relative to the platform clears its answer.
+- One Way only answers whether a contact is solid. It never changes a velocity, a position, or a contact.
+  A contact is solid if the body already stands on that surface or on one that runs on into it, was above
+  it one collision step ago, or came down onto its end. Everything else passes. For each collider of a body
+  the filter remembers the surfaces that it met last, so a floor goes on over seams and kerbs of up to 5 cm,
+  and a body that turns round inside a platform goes back out. Near a platform this includes ordinary floors.
+  A character counts everything up to his step height as one floor. A drop opens the pieces it names until
+  the whole body is below them, and leaves lower shelves solid, even on the same mesh. It ends after half a
+  second in which something else held the body up, and after two seconds at the latest. A piece that moves
+  inside its platform takes along what bodies remember of it. Teleporting an actor clears what it remembers,
+  unless its platform moved along with it.
 - A switchable joint stores metres and a local direction. The push builds a hinge after
   teleports. A private row retains its world frame through shape changes. A body or joint scale change
   requires new anchors. A change to the centre of mass alone updates both endpoint frames in place

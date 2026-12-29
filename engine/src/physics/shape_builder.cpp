@@ -676,9 +676,15 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
         one_way_surface face = {};
         face.part = input.entity;
         face.normal = glm::normalize((piece.rotation * axis) / scale);
-        if (piece.kind == leaf_kind::BOX) {
-            const auto half = glm::max(glm::abs(input.box->halfExtents), math::vec3(1.0e-4f));
-            face.point = scale * (piece.offset + piece.rotation * (axis * half));
+        face.position = scale * piece.offset;
+        face.rotation = piece.rotation;
+        if (piece.kind != leaf_kind::MESH) {
+            JPH::ConvexShape::SupportBuffer buffer;
+            const auto *support = static_cast<const JPH::ConvexShape &>(*piece.shape).GetSupportFunction(
+              JPH::ConvexShape::ESupportMode::IncludeConvexRadius, buffer, JPH::Vec3::sOne()
+            );
+            const auto highest = piece.shape->GetCenterOfMass() + support->GetSupport(jolt::to_jolt(axis));
+            face.point = scale * (piece.offset + piece.rotation * jolt::from_jolt(highest));
         }
         face.kind = piece.kind;
         face.side = piece.face;

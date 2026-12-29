@@ -375,7 +375,8 @@ namespace conjure::physics {
             /// until clear. A joined child selects only its pieces. Owner thread, between steps. Returns
             /// true for an existing grant and false without a matching support. Gravity or the actor's
             /// own movement supplies the descent. A lower shelf still catches the actor, even on
-            /// the same mesh.
+            /// the same mesh. The grant ends early after half a second in which something else held
+            /// the actor up, and after two seconds at the latest.
             /// </summary>
             [[nodiscard]] bool drop_through(ecs::entity actor, ecs::entity platform);
 

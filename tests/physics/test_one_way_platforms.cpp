@@ -250,24 +250,42 @@ TEST_SUITE("physics/one_way_platforms") {
         core::jobs::job_system jobs = {};
         for (const f32 height : {0.1f, 0.3f, 1.0f}) {
             CAPTURE(height);
-            physics_fixture f(jobs);
-            const auto lift = f.create_at(math::vec3(0.0f));
-            physics::rigid_body body = {};
-            body.motionType = physics::motion_type::KINEMATIC;
-            CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(lift, body));
-            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(lift));
-            const auto deck = plank(f, lift, 0.0f, -0.1f);
-            const auto load = f.spawn_box(math::vec3(0.0f, 0.8f, 0.0f));
-            f.run_steps(45);
-            (void)f.spawn_box(math::vec3(0.0f, 1.5f + height, 0.0f));
-            CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(lift, math::vec3(0.0f, 0.5f, 0.0f)));
-            f.run_steps(60);
-            CHECK(std::abs(f.position_of(load).y - 1.0f) < 0.05f);
-            for (u32 step = 0; step < 10; ++step) {
-                CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(deck)).position.y += STEP;
-                f.run_step();
+            const auto trace = [&](bool enabled) {
+                std::vector<math::vec3> path = {};
+                physics_fixture f(jobs);
+                const auto lift = f.create_at(math::vec3(0.0f));
+                physics::rigid_body body = {};
+                body.motionType = physics::motion_type::KINEMATIC;
+                CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(lift, body));
+                CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(lift));
+                const auto deck = plank(f, lift, 0.0f, -0.1f);
+                if (!enabled) {
+                    CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(deck)).oneWay
+                      = physics::one_way_face::OFF;
+                }
+                const auto load = f.spawn_box(math::vec3(0.0f, 0.8f, 0.0f));
+                f.run_steps(45);
+                (void)f.spawn_box(math::vec3(0.0f, 1.5f + height, 0.0f));
+                CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(lift, math::vec3(0.0f, 0.5f, 0.0f)));
+                for (u32 step = 0; step < 60; ++step) {
+                    f.run_step();
+                    path.push_back(f.position_of(load));
+                }
+                CHECK(std::abs(path.back().y - 1.0f) < 0.05f);
+                for (u32 step = 0; step < 10; ++step) {
+                    CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(deck)).position.y += STEP;
+                    f.run_step();
+                    path.push_back(f.position_of(load));
+                }
+                // A piece that moves by its transform pushes the load only by going into it.
+                CHECK(std::abs(path.back().y - 1.25f) < 0.06f);
+                return path;
+            };
+            const auto plain = trace(false);
+            const auto actual = trace(true);
+            for (std::size_t i = 0; i < plain.size(); ++i) {
+                REQUIRE(glm::length(actual[i] - plain[i]) <= 0.001f);
             }
-            CHECK(std::abs(f.position_of(load).y - 1.25f) < 0.05f);
         }
     }
 
@@ -332,26 +350,28 @@ TEST_SUITE("physics/one_way_platforms") {
 
     TEST_CASE("one_way - a tilted crate thrown at the side travels as if the deck were absent") {
         core::jobs::job_system jobs = {};
-        for (const f32 angle : {-5.0f, -2.0f, 2.0f, 5.0f}) {
-            const auto trace = [&](bool enabled) {
-                physics_fixture f(jobs);
-                if (enabled) {
-                    const auto deck = f.spawn_box(
-                      math::vec3(2.0f, 0.0f, 0.0f), physics::motion_type::STATIC, math::vec3(2.0f, 0.25f, 2.0f)
-                    );
-                    auto &surface = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(deck));
-                    surface.oneWay = physics::one_way_face::UP;
-                }
-                const auto actor = f.spawn_box(math::vec3(-1.5f, 0.0f, 0.0f));
-                auto &pose = CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(actor));
-                pose.rotation = glm::angleAxis(math::radians(angle), math::vec3(0.0f, 0.0f, 1.0f));
-                auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(actor));
-                body.linearVelocity.x = 8.0f;
-                body.gravityFactor = 0.0f;
-                f.run_steps(24);
-                return f.position_of(actor);
-            };
-            CHECK(glm::length(trace(false) - trace(true)) < 0.001f);
+        for (const f32 speed : {0.5f, 1.0f, 2.0f, 8.0f}) {
+            for (const f32 angle : {-5.0f, -2.0f, 2.0f, 5.0f}) {
+                const auto trace = [&](bool enabled) {
+                    physics_fixture f(jobs);
+                    if (enabled) {
+                        const auto deck = f.spawn_box(
+                          math::vec3(2.0f, 0.0f, 0.0f), physics::motion_type::STATIC, math::vec3(2.0f, 0.25f, 2.0f)
+                        );
+                        auto &surface = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(deck));
+                        surface.oneWay = physics::one_way_face::UP;
+                    }
+                    const auto actor = f.spawn_box(math::vec3(-1.5f, 0.0f, 0.0f));
+                    auto &pose = CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(actor));
+                    pose.rotation = glm::angleAxis(math::radians(angle), math::vec3(0.0f, 0.0f, 1.0f));
+                    auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(actor));
+                    body.linearVelocity.x = speed;
+                    body.gravityFactor = 0.0f;
+                    f.run_steps(static_cast<u32>(std::lround(24.0f * 8.0f / speed)));
+                    return f.position_of(actor);
+                };
+                CHECK(glm::length(trace(false) - trace(true)) < 0.001f);
+            }
         }
     }
 
