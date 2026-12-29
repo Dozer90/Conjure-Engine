@@ -25,6 +25,8 @@ namespace conjure::editor::kit {
         /// </summary>
         constexpr usize MAX_CONTINUATION_BYTES = 3;
 
+        constexpr f32 CARET_PERIOD = 1.20f;
+
         /// <summary>
         /// True for a UTF-8 continuation byte (10xxxxxx): the middle of a character, never its start.
         /// </summary>
@@ -344,7 +346,7 @@ namespace conjure::editor::kit {
         // bottom one font size down), while its blink shows it.
         const ImGuiIO &io = ImGui::GetIO();
         const bool shown = !io.ConfigInputTextCursorBlink || state->CursorAnim <= 0.0f ||
-          std::fmod(state->CursorAnim, 1.20f) <= 0.80f;
+          std::fmod(state->CursorAnim, CARET_PERIOD) <= 0.80f;
         if (!shown) {
             return;
         }
@@ -554,6 +556,13 @@ namespace conjure::editor::kit {
         const bool init = context.TempInputId != id;
         if (init) {
             ImGui::ClearActiveID();
+        } else {
+            // Keep the phase small before InputTextEx adds this frame's delta, for both stock and shaped text.
+            // A negative value is the steady interval after typing or moving the caret.
+            ImGuiInputTextState *state = ImGui::GetInputTextState(id);
+            if (state != nullptr && state->CursorAnim >= CARET_PERIOD) {
+                state->CursorAnim = std::fmod(state->CursorAnim, CARET_PERIOD);
+            }
         }
         context.CurrentWindow->DC.CursorPos = ImVec2(frame.min.x, frame.min.y);
         context.LastItemData.ItemFlags |= ImGuiItemFlags_AllowDuplicateId;

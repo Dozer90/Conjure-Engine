@@ -39,7 +39,7 @@ public sealed class PlatformMover : FeatureScript
 
     [SerializeField]
     [HideInInspector]
-    private float _seconds;
+    private double _seconds;
 
     protected override void Tick(int frame, float deltaTime)
     {
@@ -79,14 +79,14 @@ public sealed class PlatformMover : FeatureScript
             Vector3 position = self.Transform.World.Position;
             FeatureCheck.Run("PlatformMover.teleport", () =>
                 FeatureCheck.Near("position after the teleport", position, _start, 0.01f));
-            _seconds = 0.0f;
+            _seconds = 0.0;
         }
         if (frame >= TeleportFrame && frame <= TeleportReportFrame)
         {
             return;
         }
         _seconds += deltaTime;
-        float offset = Amplitude * MathF.Sin(2.0f * MathF.PI * _seconds / PeriodSeconds);
+        float offset = Amplitude * (float)Math.Sin(2.0 * Math.PI * _seconds / PeriodSeconds);
         _lastTarget = _start + new Vector3(offset, 0.0f, 0.0f);
         body.MoveKinematic(Pose(_lastTarget));
     }

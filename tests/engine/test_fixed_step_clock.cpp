@@ -8,6 +8,7 @@
 #include "conjure/engine/fixed_step_clock.h"
 
 #include <cmath>
+#include <limits>
 
 // fixed_step_clock.h (docs/design/06_engine_loop.md 2.2, D3): the pure accumulator with its clamped step
 // count and render-side alpha.
@@ -68,6 +69,16 @@ TEST_SUITE("engine/fixed_step_clock") {
         CHECK(result.droppedTime);
         CHECK(clock.accumulator() == 0.0);
         CHECK(result.interpolationAlpha == 0.0f);
+    }
+
+    TEST_CASE("fixed_step_clock - a finite delta beyond the integer step range still trips the cap") {
+        fixed_step_clock clock(STEP, 8);
+        const fixed_step_result result = clock.advance(std::numeric_limits<f32>::max());
+        CHECK(result.stepCount == 8);
+        CHECK(result.droppedTime);
+        CHECK(result.interpolationAlpha == 0.0f);
+        CHECK(clock.accumulator() == 0.0);
+        CHECK(clock.advance(STEP).stepCount == 1);
     }
 
     TEST_CASE("fixed_step_clock - the dropped flag clears on the next advance") {

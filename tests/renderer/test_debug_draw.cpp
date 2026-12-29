@@ -782,6 +782,29 @@ TEST_SUITE("renderer/debug_draw") {
         CHECK(inSecond.max.z - inSecond.min.z > 0.1f);
     }
 
+    TEST_CASE("debug_draw - long lived lines and labels count every fast frame before expiry") {
+        debug_draw facade = {};
+        const debug_text_view view = orthographic_view(math::vec3(0.0f), 720.0f, 1.0f);
+        const math::vec3 anchor(0.0f, 0.0f, -1.0f);
+        facade.line(anchor, math::vec3(1.0f), RED, 131073.0f);
+        facade.text(anchor, "HP", RED, 131073.0f);
+        // At this magnitude a float loses the entire 1/144 s tick. Jump to just before the deadline
+        // after those small ticks have accounted for a little over a second.
+        for (u32 frame = 0; frame < 145; ++frame) {
+            facade.tick(1.0f / 144.0f);
+        }
+        facade.tick(131071.5f);
+        debug_draw_buffer frame = {};
+        facade.append_to(frame, view);
+        REQUIRE(frame.depth_tested().size() == 2);
+        REQUIRE(frame.overlay().size() == vertices_of("HP"));
+        facade.tick(0.5f);
+        frame.clear();
+        facade.append_to(frame, view);
+        CHECK(frame.depth_tested().empty());
+        CHECK(frame.overlay().empty());
+    }
+
     TEST_CASE("debug_draw - timed text expires and its arena bytes are reclaimed") {
         debug_draw facade = {};
         const debug_text_view view = orthographic_view(math::vec3(0.0f), 720.0f, 1.0f);

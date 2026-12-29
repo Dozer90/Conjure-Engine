@@ -10159,6 +10159,11 @@ If the pointer leaves the window and no release arrives, the capture ends as a c
 brings it back with the button up (read from the input's pending state). A cancelled VALUE or MOVE drag keeps the last
 value it wrote: a cancel ends a drag, it does not undo it.
 
+**Motion samples.** Record the UI clock (16.1) in double precision at the press, before the pointer reaches the
+drag threshold. The press has sample time zero. For each later sample subtract that press time from the current
+clock in double precision, then store the elapsed seconds as `f32`. This keeps the gaps used for swipe speed precise
+even after hours of play. If the clock stood still, two samples at the same time give no speed measurement.
+
 **The runtime.** One capture record per (context, pointer), keyed by pointer id so that touch could join later (30):
 
 ```cpp
@@ -10171,7 +10176,7 @@ namespace conjure::ui {
     inline constexpr u32 MAX_MOTION_SAMPLES = 8;     // swipe speed over the last 0.1 s
 
     struct motion_sample {
-        f32 time = 0.0f;                             // UI clock
+        f32 time = 0.0f;                             // UI seconds since this press
         math::vec2 position = math::vec2(0.0f);      // reference units
     };
 
@@ -10182,6 +10187,7 @@ namespace conjure::ui {
         u8 armedCount = 0;
         std::array<element_handle, MAX_ARMED> armed = {};
         element_handle captor = {};
+        f64 pressTime = 0.0;                         // UI clock when armed
         math::vec2 pressWindow = math::vec2(0.0f);   // logical window pixels, for the threshold
         math::vec2 pressSurface = math::vec2(0.0f);  // reference units, for the drag
         f32 valueAtPress = 0.0f;                     // VALUE drags
@@ -10261,7 +10267,7 @@ samples and the raise sequences are fixed.
 `ui_pointer - a press that moves less than the threshold clicks`, `ui_pointer - a horizontal slider in a vertical
 scroll view takes sideways drags and leaves vertical ones to the view`, `ui_drag - a thumb grabbed off-centre does not
 jump`, `ui_move - a window dragged past its parent's edge stops at the edge`, `ui_raise - a pressed window draws and
-takes clicks in front of its sibling`.
+takes clicks in front of its sibling`, `ui_pointer - a swipe at thirty hours measures the same speed as at startup`.
 
 ### 14.14 Drag and drop
 

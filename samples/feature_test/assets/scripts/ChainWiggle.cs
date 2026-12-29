@@ -24,7 +24,7 @@ public sealed class ChainWiggle : FeatureScript
 
     [SerializeField]
     [HideInInspector]
-    private float _seconds;
+    private double _seconds;
 
     protected override void Tick(int frame, float deltaTime)
     {
@@ -87,7 +87,7 @@ public sealed class ChainWiggle : FeatureScript
             }
             Transform link = chain[index].Transform;
             TransformData local = link.Local;
-            float angle = AmplitudeRadians * MathF.Sin(2.0f * MathF.PI * FrequencyHertz * _seconds + index);
+            float angle = AmplitudeRadians * (float)Math.Sin(2.0 * Math.PI * FrequencyHertz * _seconds + index);
             local.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle);
             link.Local = local;
         }

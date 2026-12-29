@@ -32,6 +32,11 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/character_controller.h"
+    #include "conjure/physics/components.h"
+    #include "conjure/physics/physics_world.h"
+#endif
 #include "conjure/platform/platform_error.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
@@ -50,10 +55,12 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -1603,6 +1610,79 @@ TEST_SUITE("editor/commands_script") {
 #endif
 
 #if defined(CONJURE_EDITOR_TEST_FEATURE_TEST_SCRIPTS) && defined(CONJURE_EDITOR_TEST_FEATURE_TEST_MANAGED)
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS && defined(CONJURE_EDITOR_TEST_HAS_BINDINGS)
+    TEST_CASE("script - the feature sample chain and platforms keep moving at thirty hours [dotnet]") {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor_options options = {};
+        options.dotnetHost = true;
+        editor_test::headless_editor editor(options);
+        const auto entity = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const std::string root = editor.create_entity("DeepChain_0");
+        const auto child = entity(editor.create_entity("DeepChain_1", root));
+        const auto platform = entity(editor.create_entity("KinematicPlatform"));
+        const auto lift = entity(editor.create_entity("Lift"));
+        const auto player = entity(editor.create_entity("Player"));
+        auto &world = editor.context().world();
+        for (const auto body : {platform, lift}) {
+            CONJURE_REQUIRE_OK(world.add<physics::box_collider>(body));
+            CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(body, {.motionType = physics::motion_type::KINEMATIC}));
+        }
+        CONJURE_REQUIRE_NOT_NULL(world.get<scene::local_transform>(player)).position.x = 10.0f;
+        CONJURE_REQUIRE_OK(world.add<physics::character_controller>(player));
+        editor.pump(1);
+
+        // Load the sample's built assembly directly, as for the fixture's Conjure.TestScripts assembly.
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        runtime.set_load_check({});
+        const auto assembly = std::filesystem::path(CONJURE_EDITOR_TEST_FEATURE_TEST_MANAGED) / "Game.dll";
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly(assembly));
+        constexpr f64 START = 108000.0;
+        const auto seed = core::json::object({{"_seconds", START}});
+        const auto chain = runtime.add_script(entity(root), "Game.ChainWiggle", seed.root());
+        const auto mover = runtime.add_script(platform, "Game.PlatformMover", seed.root());
+        const auto ride = runtime.add_script(player, "Game.PlatformRide", core::json::object({}).root());
+        REQUIRE(chain.is_valid());
+        REQUIRE(mover.is_valid());
+        REQUIRE(ride.is_valid());
+        runtime.set_mode(scripting::script_mode::PLAY);
+
+        constexpr f32 DT = 1.0f / 60.0f;
+        runtime.run_phase(scripting::script_phase::UPDATE, DT);
+        // Both periods divide thirty hours exactly. Compare the motion to the first tick of a fresh period.
+        const auto chainFields = runtime.collect_entry_fields(chain);
+        const auto moverFields = runtime.collect_entry_fields(mover);
+        CONJURE_REQUIRE_OK(chainFields);
+        CONJURE_REQUIRE_OK(moverFields);
+        CHECK(std::abs(chainFields->root()["_seconds"].as_f64() - START - static_cast<f64>(DT)) < 1.0e-8);
+        CHECK(std::abs(moverFields->root()["_seconds"].as_f64() - START - static_cast<f64>(DT)) < 1.0e-8);
+        const auto rotation = CONJURE_REQUIRE_NOT_NULL(world.get<const scene::local_transform>(child)).rotation;
+        const f64 angle = 0.15 * std::sin(1.0 + std::numbers::pi * static_cast<f64>(DT));
+        CHECK(std::abs(static_cast<f64>(rotation.z) - std::sin(angle * 0.5)) < 1.0e-6);
+        const f64 offset = 2.0 * std::sin(std::numbers::pi * static_cast<f64>(DT) * 0.5);
+        CHECK(std::abs(moverFields->root()["_lastTarget"][0].as_f64() - offset) < 1.0e-6);
+
+        // PlatformRide has no saved clock. Jump its script alone to 1/64 s before the lift turns.
+        // At 144 Hz two real ticks fall short, but rounding both up to 1/128 s reverses it early.
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(editor.context().physics());
+        constexpr f32 TICK = 1.0f / 144.0f;
+        const auto lift_speed = [&](f32 scriptDelta) {
+            runtime.run_phase(scripting::script_phase::FIXED_UPDATE, scriptDelta);
+            simulation.push_transforms(TICK);
+            simulation.step(TICK);
+            simulation.pull_transforms();
+            simulation.collect_contact_events();
+            return CONJURE_REQUIRE_NOT_NULL(world.get<const physics::rigid_body>(lift)).linearVelocity.y;
+        };
+        REQUIRE(lift_speed(108003.484375f) > 0.0f);
+        REQUIRE(lift_speed(TICK) > 0.0f);
+        CHECK(lift_speed(TICK) > 0.0f);
+        CHECK(lift_speed(TICK) < 0.0f);
+        runtime.set_mode(scripting::script_mode::EDIT);
+    }
+#endif
+
     TEST_CASE("script.list - the sample's sources and its assembly name the same scripts [dotnet]"
       * doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);

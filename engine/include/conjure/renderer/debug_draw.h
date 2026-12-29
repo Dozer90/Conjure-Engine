@@ -220,7 +220,7 @@ namespace conjure::renderer {
         private:
             struct timed_entry {
                 debug_draw_buffer shape = {};
-                f32 remainingSeconds = 0.0f;
+                f64 remainingSeconds = 0.0;
             };
 
             /// <summary>
@@ -232,7 +232,7 @@ namespace conjure::renderer {
                 debug_depth depth = debug_depth::OVERLAY;
                 u32 offset = 0;                         // first byte in the record's arena
                 u32 length = 0;                         // bytes in the arena
-                f32 remainingSeconds = 0.0f;            // timed text only
+                f64 remainingSeconds = 0.0;             // timed text only
             };
 
             mutable std::mutex mMutex = {};

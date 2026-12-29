@@ -26,7 +26,7 @@ public sealed class PlatformRide : ScriptBehaviour
     private Entity _turntable;
     private Entity _parcel;
     private bool _jump;
-    private float _seconds;
+    private double _seconds;
 
     protected override void OnStart()
     {
@@ -59,9 +59,9 @@ public sealed class PlatformRide : ScriptBehaviour
     /// <summary>
     /// Every platform starts, stops, and turns round at once, the hardest case for what stands on it.
     /// </summary>
-    private void DrivePlatforms(float time)
+    private void DrivePlatforms(double time)
     {
-        Vector3 across = Vector3.UnitX * (MathF.Cos(time * MathF.PI / 2.0f) >= 0.0f ? ShuttleSpeed : -ShuttleSpeed);
+        Vector3 across = Vector3.UnitX * (Math.Cos(time * Math.PI / 2.0) >= 0.0 ? ShuttleSpeed : -ShuttleSpeed);
         if (_shuttle.IsAlive)
         {
             Rigidbody shuttle = _shuttle.Rigidbody;
@@ -75,7 +75,7 @@ public sealed class PlatformRide : ScriptBehaviour
         if (_lift.IsAlive)
         {
             Rigidbody lift = _lift.Rigidbody;
-            lift.LinearVelocity = Vector3.UnitY * (time % 4.0f < 2.0f ? LiftSpeed : -LiftSpeed);
+            lift.LinearVelocity = Vector3.UnitY * (time % 4.0 < 2.0 ? LiftSpeed : -LiftSpeed);
         }
         if (_turntable.IsAlive)
         {

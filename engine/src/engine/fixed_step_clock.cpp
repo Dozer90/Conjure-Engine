@@ -33,17 +33,16 @@ fixed_step_result fixed_step_clock::advance(f32 scaledDeltaSeconds) {
 
     const f64 fixedDelta = static_cast<f64>(mFixedDeltaSeconds);
     const f64 rawSteps = std::floor(mAccumulatorSeconds / fixedDelta);
-    const u64 steps = rawSteps > 0.0 ? static_cast<u64>(rawSteps) : 0;
-
-    if (steps > mMaxStepsPerFrame) {
+    // Bound the quotient before converting it. Even a finite delta can represent more steps than fit in u64.
+    if (rawSteps > static_cast<f64>(mMaxStepsPerFrame)) {
         // Spiral-of-death guard (D3): the leftover is discarded so one slow frame cannot snowball into
         // ever more steps on the next.
         result.stepCount = mMaxStepsPerFrame;
         result.droppedTime = true;
         mAccumulatorSeconds = 0.0;
     } else {
-        result.stepCount = static_cast<u32>(steps);
-        mAccumulatorSeconds -= static_cast<f64>(steps) * fixedDelta;
+        result.stepCount = static_cast<u32>(rawSteps);
+        mAccumulatorSeconds -= rawSteps * fixedDelta;
         if (mAccumulatorSeconds < 0.0) {
             mAccumulatorSeconds = 0.0;
         }

@@ -2,15 +2,24 @@
 
 #include "engine_test_support.h"
 
+#include "conjure/core/clock.h"
 #include "conjure/core/types.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_phase.h"
 #include "conjure/engine/engine_time.h"
+#include "conjure/engine/fixed_step_clock.h"
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "engine/subsystems/scripting_subsystem.h"
+    #include "conjure/platform/input_state.h"
+    #include "conjure/scripting/native_api.h"
+#endif
 
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 // engine_time.h (docs/design/06_engine_loop.md 2.1): the per-frame timing block, its clamp and scale rules
@@ -184,6 +193,107 @@ TEST_SUITE("engine/engine_time") {
         advance_fixed_step(time);
         time.inFixedStep = false;
         CHECK(make_frame_info(time).fixedStepIndex == 2);
+    }
+
+    TEST_CASE("engine_time - headless 60 Hz steps every frame with under ten ms drift at thirty hours") {
+        const engine_config config = engine_test::inline_config();
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        for (u32 frame = 1; frame <= 60; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+            REQUIRE(app.time().fixedStepsThisFrame == 1);
+            REQUIRE(app.time().fixedStepIndex == frame);
+        }
+        engine_time time = app.time();
+        app.shutdown();
+
+        // Include the rounding cost of 6,480,000 float steps when seeding the fixed clock.
+        time.frameIndex = 6480000;
+        time.fixedStepIndex = time.frameIndex;
+        time.time = 108000.0;
+        time.unscaledTime = time.time;
+        time.fixedTime = static_cast<f64>(time.fixedStepIndex) * static_cast<f64>(time.fixedDeltaTime);
+        REQUIRE(std::abs(time.fixedTime - time.time) < 0.010);
+        fixed_step_clock clock(config.time.fixedDeltaSeconds, config.time.maxFixedStepsPerFrame);
+        for (u32 frame = 0; frame < 60; ++frame) {
+            begin_frame(time, config.time, 1.0 / 60.0);
+            const fixed_step_result result = clock.advance(time.deltaTime);
+            REQUIRE(result.stepCount == 1);
+            advance_fixed_step(time);
+            REQUIRE(time.fixedStepIndex == time.frameIndex);
+            REQUIRE(std::abs(time.fixedTime - time.time) < 0.010);
+        }
+    }
+
+    TEST_CASE("engine_time - at thirty hours half speed takes a step every other frame") {
+        constexpr f64 START = 108000.0;
+        engine_time time = {};
+        time.time = START;
+        time.unscaledTime = START;
+        time.fixedTime = START;
+        time.frameIndex = 6480000;
+        time.fixedStepIndex = 6480000;
+        time_settings settings = sixty_hz();
+        settings.timeScale = 0.5f;
+        fixed_step_clock clock(settings.fixedDeltaSeconds, settings.maxFixedStepsPerFrame);
+        for (u32 frame = 0; frame < 120; ++frame) {
+            begin_frame(time, settings, 1.0 / 60.0);
+            const fixed_step_result result = clock.advance(time.deltaTime);
+            REQUIRE(result.stepCount == frame % 2);
+            for (u32 step = 0; step < result.stepCount; ++step) {
+                advance_fixed_step(time);
+            }
+            CHECK(clock.accumulator() == (frame % 2 == 0 ? static_cast<f64>(time.deltaTime) : 0.0));
+            REQUIRE(std::abs(time.time - time.fixedTime) < 0.010);
+        }
+        CHECK(time.fixedStepIndex == 6480060);
+        CHECK(std::abs(time.time - (START + 1.0)) < 1.0e-8);
+        const ecs::frame_info info = make_frame_info(time);
+        CHECK(info.time == time.time);
+        CHECK(info.fixedStepIndex == time.fixedStepIndex);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        conjure_frame_block block = {};
+        scripting_subsystem::write_frame_block(block, time, platform::input_state{}, game_screen{});
+        CHECK(block.time_seconds == time.time);
+        CHECK(block.unscaled_time_seconds == time.unscaledTime);
+        CHECK(block.fixed_step_index == time.fixedStepIndex);
+        CHECK(block.frame_index == time.frameIndex);
+#endif
+    }
+
+    TEST_CASE("engine_time - thirty hours of capped frames leave the next second in sync") {
+        engine_config config = engine_test::inline_config();
+        config.time = sixty_hz();
+        config.time.maxFrameDeltaSeconds = 10800.0f;
+        core::manual_clock clock(108000.0);
+        application_desc desc = engine_test::make_desc(config);
+        desc.clockOverride = &clock;
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.time().time == 0.0);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(app.time().fixedStepsThisFrame == 1);
+        // Frame zero always uses the configured step. Frame one is the first to use the double input.
+        CONJURE_REQUIRE_OK(app.step_frame(1.0 / 60.0));
+        REQUIRE(app.time().fixedStepsThisFrame == 1);
+        REQUIRE(app.time().fixedStepIndex == 2);
+        for (u32 jump = 0; jump < 10; ++jump) {
+            CONJURE_REQUIRE_OK(app.step_frame(10800.0));
+            REQUIRE(app.time().droppedFixedTime);
+        }
+        // A capped frame discards its remainder. Measure only the time earned from this clean boundary.
+        const engine_time start = app.time();
+        REQUIRE(start.time >= 108000.0);
+        for (u32 frame = 0; frame < 60; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame(1.0 / 60.0));
+            const engine_time &now = app.time();
+            REQUIRE(now.fixedStepsThisFrame == 1);
+            const f64 drift = (now.time - start.time) - (now.fixedTime - start.fixedTime);
+            REQUIRE(std::abs(drift) < 0.010);
+        }
+        CHECK(app.time().fixedStepIndex == start.fixedStepIndex + 60);
+        CHECK(app.time().interpolationAlpha == 0.0f);
+        app.shutdown();
     }
 
     TEST_CASE("engine_time - forced delta sequences are identical across two applications") {

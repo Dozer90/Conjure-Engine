@@ -324,7 +324,7 @@ void debug_draw::text(
     record.colour = pack_debug_colour(colour);
     record.depth = depth;
     record.length = static_cast<u32>(bytes.size());
-    record.remainingSeconds = timed ? durationSeconds : 0.0f;
+    record.remainingSeconds = timed ? static_cast<f64>(durationSeconds) : 0.0;
 
     const std::scoped_lock lock(mMutex);
     const usize queuedBytes = mImmediateTextBytes.size() + mTimedTextBytes.size();
@@ -362,7 +362,7 @@ void debug_draw::add_timed(debug_draw_buffer &&shape, f32 durationSeconds) {
     }
     const usize tested = shape.depth_tested().size();
     const usize overlay = shape.overlay().size();
-    timed_entry entry = {.shape = std::move(shape), .remainingSeconds = durationSeconds};
+    timed_entry entry = {.shape = std::move(shape), .remainingSeconds = static_cast<f64>(durationSeconds)};
     {
         const std::scoped_lock lock(mMutex);
         if (mTimedDepthVertices + tested <= MAX_DEBUG_VERTICES &&
@@ -390,14 +390,14 @@ void debug_draw::add_timed(debug_draw_buffer &&shape, f32 durationSeconds) {
 void debug_draw::tick(f32 deltaSeconds) {
     const std::scoped_lock lock(mMutex);
     for (timed_entry &entry : mTimed) {
-        entry.remainingSeconds -= deltaSeconds;
-        if (entry.remainingSeconds <= 0.0f) {
+        entry.remainingSeconds -= static_cast<f64>(deltaSeconds);
+        if (entry.remainingSeconds <= 0.0) {
             mTimedDepthVertices -= entry.shape.depth_tested().size();
             mTimedOverlayVertices -= entry.shape.overlay().size();
         }
     }
     std::erase_if(mTimed, [](const timed_entry &entry) {
-        return entry.remainingSeconds <= 0.0f;
+        return entry.remainingSeconds <= 0.0;
     });
     // A frame without a fixed step may submit nothing while the lists are still full (R19).
     if (!mTimedDroppedThisFrame && mTimedDepthVertices <= MAX_DEBUG_VERTICES / 2 &&
@@ -412,8 +412,8 @@ void debug_draw::tick(f32 deltaSeconds) {
     u32 liveBytes = 0;
     for (usize index = 0; index < mTimedText.size(); ++index) {
         text_record record = mTimedText[index];
-        record.remainingSeconds -= deltaSeconds;
-        if (record.remainingSeconds <= 0.0f) {
+        record.remainingSeconds -= static_cast<f64>(deltaSeconds);
+        if (record.remainingSeconds <= 0.0) {
             continue;
         }
         if (record.offset != liveBytes) {

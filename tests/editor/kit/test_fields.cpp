@@ -673,6 +673,38 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(active_id() == 0);
     }
 
+    TEST_CASE("text_field - an idle caret keeps its blink after thirty hours and beyond") {
+        kit_test::kit_test_frame frame;
+        std::string value = "Filter";
+        const rect bounds = rect::at(math::vec2(20.0f), math::vec2(200.0f, 22.0f));
+        u32 id = 0;
+        constexpr f32 TICK = 1.0f / 144.0f;
+        const auto draw = [&] {
+            (void) frame.frame([&] {
+                id = field_id("filter");
+                ImGuiIO &io = ImGui::GetIO();
+                const f32 previous = io.DeltaTime;
+                io.DeltaTime = TICK;
+                (void) text_field("filter", value, {.takeFocus = true}, bounds);
+                io.DeltaTime = previous;
+            });
+        };
+        draw();
+        draw();
+        REQUIRE(active_id() == id);
+        ImGuiInputTextState &state = CONJURE_REQUIRE_NOT_NULL(ImGui::GetInputTextState(id));
+        for (const f32 idle : {108000.0f, 131073.0f}) {
+            state.CursorAnim = idle;
+            const f32 phase = std::fmod(idle, 1.20f);
+            draw();
+            REQUIRE(active_id() == id);
+            CHECK(std::abs(state.CursorAnim - (phase + TICK)) < 1.0e-6f);
+        }
+        state.CursorAnim = -0.30f;
+        draw();
+        CHECK(std::abs(state.CursorAnim - (-0.30f + TICK)) < 1.0e-6f);
+    }
+
     TEST_CASE("text_field - keyboard activation starts an edit with the text selected") {
         kit_test::kit_test_frame frame;
         std::string value = "cell_open";
