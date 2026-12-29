@@ -442,6 +442,7 @@ every project. For settings that belong to your game, open [Project Settings](pr
 | Assets view (`assetsView`) | shows the open folder in the **Assets** panel as a list or as tiles | `list` | **List** and **Tiles** in the **Assets** panel |
 | Console levels (`consoleLevels`) | which levels the **Console** lists | **Info** to **Fatal** (`60`) | **Levels** in the **Console** |
 | Grouped messages (`groupDuplicates`) | lists a message that repeats once, with a count | on (`true`) | **Group duplicates** in the **Console** |
+| Game previews (`gamePreviews`) | remembers the screen you preview, hidden entries, and your own sizes | **Free Aspect** | the [Game panel](editor-tour.md#game) menu and **Customise...** |
 | Show on Play (`showOnPlay`) | brings the **Game** panel to the front when you press Play | on (`true`) | **Show on Play** in the **Game** panel's header |
 | Scene view exposure (`matchGameExposure`) | gives the 3D **Scene** view the exposure of the game's camera, so both look equally bright | on (`true`) | **Match game exposure** on the **Scene View** page in **Preferences**, or on the **Scene** panel's shading menu |
 | Startup check (`checkGameStartup`) | runs a game you export [before the export finishes](exporting.md#checking-that-the-game-starts) | on (`true`) | **Check Game Startup** in the **Export** window |
@@ -531,6 +532,7 @@ example of the file:
   "assetsView": "tiles",
   "boxSelection": "intersect",
   "preciseIntersect": true,
+  "gamePreviews": {"selected": "9:16", "hidden": ["800x600"], "custom": []},
   "showOnPlay": false
 }
 ```

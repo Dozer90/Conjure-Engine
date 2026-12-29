@@ -145,6 +145,29 @@ namespace conjure::editor {
     inline constexpr u32 ALL_CONSOLE_LEVELS = 0b111111u;
 
     /// <summary>
+    /// A Game preview named in the user's settings. With pixels off, width and height are the two parts of a ratio.
+    /// </summary>
+    struct game_shape {
+        std::string name = {};
+        u32 width = 0;
+        u32 height = 0;
+        bool pixels = false;
+
+        [[nodiscard]] bool operator==(const game_shape &) const = default;
+    };
+
+    /// <summary>
+    /// The local Game menu. Each name identifies one entry, including devices that share dimensions.
+    /// </summary>
+    struct game_previews {
+        std::string selected = "free";
+        std::vector<std::string> hidden = {"800x600"};
+        std::vector<game_shape> custom = {};
+
+        [[nodiscard]] bool operator==(const game_previews &) const = default;
+    };
+
+    /// <summary>
     /// The per-user preferences of the editor.
     /// </summary>
     struct editor_user_settings {
@@ -174,6 +197,7 @@ namespace conjure::editor {
         bool orthoOnAxisSelect = true;                            // return to perspective on manual rotation
         bool sameSizeIcons = true;                                // otherwise half a metre at 100 percent
         u32 sceneIconSize = 100;                                  // percent, 25 to 300
+        game_previews previews = {};
         bool matchGameExposure = true;                            // the lit Scene view follows the game camera
         // What the windowed editor itself draws with, from its next start or project on. A project's own choice is its
         // exported game's. AUTO, D3D12 or VULKAN; one that can't start is a preference (tryOtherBackends).

@@ -3178,6 +3178,354 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(shown_in_node("game"));
     }
 
+    TEST_CASE("editor_workspace - #330 choosing and customising a Game preview uses local preferences") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        testing::temp_directory fonts = {};
+        uiKit.load_fonts(fonts.path());
+        auto &context = editor.context();
+        context.set_keeps_column_widths(true);
+        const auto &record = uiKit.kit().record();
+        const auto settle = [&] {
+            for (int i = 0; i < 4; ++i) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        const auto click = [&](std::string_view key) {
+            CAPTURE(key);
+            const auto &item = CONJURE_REQUIRE_NOT_NULL(record.find(key));
+            click_dialog_item(editor, workspace, scope, item.id);
+            settle();
+        };
+        const auto scroll = [&] {
+            // The custom rows follow both device groups. Wheel over the choices, leaving the action in reach.
+            scope.set_mouse(CONJURE_REQUIRE_NOT_NULL(record.find("9:16")).bounds.centre(), false);
+            settle();
+            for (int step = 0; step < 4; ++step) {
+                ImGui::GetIO().AddMouseWheelEvent(0.0f, -6.0f);
+                draw_frame(editor, workspace, scope);
+            }
+            settle();
+        };
+        const auto select = [&](std::string_view key) {
+            click("game_shape");
+            if (!CONJURE_REQUIRE_NOT_NULL(record.find(key)).has(kit::item_state_flags::VISIBLE)) {
+                scroll();
+            }
+            click(key);
+        };
+        const auto saved = [&] { return load_user_settings(editor.user_config_directory()).settings.previews; };
+        settle();
+        REQUIRE(workspace.show_panel("game"));
+        settle();
+        const auto steps = context.undo().size();
+        const auto revision = context.revision();
+        select("9:16");
+        REQUIRE(context.user_settings().previews.selected == "9:16");
+        REQUIRE(saved().selected == "9:16");
+        select("customise");
+        SUBCASE("Cancel leaves the selected ratio visible") {
+            click("9:16");
+            click("cancel");
+            CHECK(saved().selected == "9:16");
+            CHECK(context.user_settings().previews == saved());
+        }
+        SUBCASE("hide a selected ratio and reveal a pixel size") {
+            click("9:16");
+            click("800x600");
+            click("confirm");
+            CHECK(saved().selected == "free");
+            select("800x600");
+            CHECK(saved().selected == "800x600");
+        }
+        SUBCASE("add a named shape then remove it while selected") {
+            click("add_preview");
+            const auto id = CONJURE_REQUIRE_NOT_NULL(record.find("##preview_name")).id;
+            type_into_field(editor, workspace, scope, id, "Poster", false);
+            click("confirm");
+            REQUIRE(saved().custom.size() == 1);
+            select("Poster");
+            REQUIRE(saved().selected == "Poster");
+            select("customise");
+            click("remove_preview");
+            click("confirm");
+            CHECK(saved().selected == "free");
+            CHECK(saved().custom.empty());
+        }
+        SUBCASE("a failed write keeps the draft for retry against the last saved list") {
+            const auto file = editor.user_config_directory() / USER_SETTINGS_FILE_NAME;
+            const auto original = editor.user_config_directory() / "original.json";
+            std::error_code error = {};
+            std::filesystem::rename(file, original, error);
+            REQUIRE_FALSE(error);
+            REQUIRE(std::filesystem::create_directory(file, error));
+            click("add_preview");
+            const auto id = CONJURE_REQUIRE_NOT_NULL(record.find("##preview_name")).id;
+            type_into_field(editor, workspace, scope, id, "Cards", false);
+            click("4:3");
+            click("confirm");
+            REQUIRE(context.user_settings().previews.custom.size() == 1);
+            CHECK(context.user_settings().previews.custom.front().name == "Cards");
+            REQUIRE(std::filesystem::remove(file, error));
+            std::filesystem::rename(original, file, error);
+            REQUIRE_FALSE(error);
+            REQUIRE(saved().custom.empty());
+            select("customise");
+            click("confirm");
+            const auto retried = saved();
+            REQUIRE(retried.custom.size() == 1);
+            CHECK(retried.custom.front().name == "Cards");
+            CHECK(std::ranges::count(retried.hidden, "4:3") == 1);
+            // A further edit compares against the successful retry.
+            select("customise");
+            click("4:3");
+            click("confirm");
+            CHECK(std::ranges::count(saved().hidden, "4:3") == 0);
+        }
+        SUBCASE("a competing selection does not replace a local preview on a list conflict") {
+            bool hide = false;
+            SUBCASE("still visible") {
+                hide = false;
+            }
+            SUBCASE("hidden elsewhere") {
+                hide = true;
+            }
+            const auto change = [hide](editor_user_settings &other) {
+                other.previews.selected = "4:3";
+                other.previews.custom.push_back({"Cards", 4, 5});
+                if (hide) {
+                    other.previews.hidden.push_back("9:16");
+                }
+            };
+            CONJURE_REQUIRE_OK(update_user_settings(editor.user_config_directory(), change));
+            click("confirm");
+            click("cancel");
+            const auto &local = context.user_settings().previews;
+            CHECK(local.selected == (hide ? "free" : "9:16"));
+            CHECK(local.custom == saved().custom);
+            CHECK(local.hidden == saved().hidden);
+            CHECK(saved().selected == "4:3");
+        }
+        SUBCASE("the choices scroll in group order with Customise always available") {
+            click("add_preview");
+            const auto id = CONJURE_REQUIRE_NOT_NULL(record.find("##preview_name")).id;
+            type_into_field(editor, workspace, scope, id, "Cards", false);
+            click("confirm");
+            click("game_shape");
+            const kit::record_item *previous = nullptr;
+            for (const auto key : {"free", "9:16", "1280x720", "iPhone 17 Portrait", "Galaxy S26 Landscape",
+                   "Cards", "customise"}) {
+                CAPTURE(key);
+                const auto *item = record.find(key);
+                REQUIRE(item != nullptr);
+                if (previous != nullptr) {
+                    CHECK(previous < item);
+                }
+                previous = item;
+            }
+            const auto visible = [&](std::string_view key) {
+                return CONJURE_REQUIRE_NOT_NULL(record.find(key)).has(kit::item_state_flags::VISIBLE);
+            };
+            REQUIRE(visible("free"));
+            REQUIRE(visible("customise"));
+            scroll();
+            CHECK_FALSE(visible("free"));
+            CHECK(visible("Cards"));
+            REQUIRE(visible("customise"));
+            click("customise");
+            click("cancel");
+        }
+        SUBCASE("renaming the selected custom shape keeps it selected") {
+            click("add_preview");
+            const auto name = [&] { return CONJURE_REQUIRE_NOT_NULL(record.find("##preview_name")).id; };
+            type_into_field(editor, workspace, scope, name(), "Cards", false);
+            click("confirm");
+            (void) editor.ok("editor.preferences.set", core::json::object({{"gameShape", "Cards"}}));
+            REQUIRE(saved().selected == "Cards");
+            select("customise");
+            type_into_field(editor, workspace, scope, name(), "Deck", false);
+            click("confirm");
+            CHECK(saved().selected == "Deck");
+            REQUIRE(saved().custom.size() == 1);
+            CHECK(saved().custom.front().name == "Deck");
+            CHECK(context.user_settings().previews == saved());
+        }
+        SUBCASE("a competing editor has added a row") {
+            CONJURE_REQUIRE_OK(update_user_settings(editor.user_config_directory(), [](editor_user_settings &other) {
+                other.previews.custom.push_back({"Cards", 4, 5});
+            }));
+            click("9:16");
+            click("confirm");
+            REQUIRE(saved().custom.size() == 1);
+            CHECK(saved().custom.front().name == "Cards");
+            CHECK(saved().selected == "9:16");
+            click("cancel");
+        }
+        CHECK(context.undo().size() == steps);
+        CHECK(context.revision() == revision);
+    }
+
+    TEST_CASE("editor_workspace - Game tab preview edits survive Stop until the dialog closes") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        testing::temp_directory fonts = {};
+        uiKit.load_fonts(fonts.path());
+        editor.context().set_keeps_column_widths(true);
+        const auto &record = uiKit.kit().record();
+        const auto settle = [&] {
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        const auto click = [&](std::string_view key) {
+            CAPTURE(key);
+            click_dialog_item(editor, workspace, scope, CONJURE_REQUIRE_NOT_NULL(record.find(key)).id);
+            settle();
+        };
+        settle();
+        REQUIRE(shown_in_node("viewport"));
+        (void) editor.ok("play.start");
+        settle();
+        REQUIRE(shown_in_node("game"));
+        scope.set_mouse(CONJURE_REQUIRE_NOT_NULL(record.find("game")).bounds.centre(), false);
+        draw_frame(editor, workspace, scope);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw_frame(editor, workspace, scope);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        settle();
+        click("game_preview_menu");
+        click("customise");
+        click("add_preview");
+        const auto id = CONJURE_REQUIRE_NOT_NULL(record.find("##preview_name")).id;
+        type_into_field(editor, workspace, scope, id, "Cards", false);
+        (void) editor.ok("play.stop");
+        settle();
+        REQUIRE(shown_in_node("game"));
+        REQUIRE(record.find("##preview_name") != nullptr);
+        click("confirm");
+        CHECK(shown_in_node("viewport"));
+        const auto saved = load_user_settings(editor.user_config_directory()).settings.previews;
+        REQUIRE(saved.custom.size() == 1);
+        CHECK(saved.custom.front().name == "Cards");
+    }
+
+    TEST_CASE("editor_workspace - Game preview visibility keeps each device and orientation independent") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        testing::temp_directory fonts = {};
+        uiKit.load_fonts(fonts.path());
+        editor.context().set_keeps_column_widths(true);
+        const auto settle = [&] {
+            for (int i = 0; i < 4; ++i) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        const auto click = [&](std::string_view key) {
+            CAPTURE(key);
+            const auto id = CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find(key)).id;
+            click_dialog_item(editor, workspace, scope, id);
+        };
+        const auto customise = [&] {
+            click("game_shape");
+            settle();
+            click("customise");
+            settle();
+        };
+        const auto expand = [&](std::string_view group) {
+            click(group);
+            settle();
+        };
+        const auto saved = [&] { return load_user_settings(editor.user_config_directory()).settings.previews; };
+        settle();
+        REQUIRE(workspace.show_panel("game"));
+        settle();
+        constexpr std::string_view PHONE = "iPhone 17 Portrait";
+        constexpr std::string_view GALAXY = "Galaxy S26 Landscape";
+        (void) editor.ok("editor.preferences.set", core::json::object({{"gameShape", PHONE}}));
+        const auto original = saved();
+        REQUIRE(original.selected == PHONE);
+        customise();
+        SUBCASE("every device choice can be hidden without hiding ratios or ordinary sizes") {
+            const auto menu = editor.ok("editor.preferences.get");
+            for (const std::string_view group : {"Apple", "Android"}) {
+                expand(group);
+                for (const auto entry : menu.root()["gameShapes"]) {
+                    const auto name = entry["name"].as_string();
+                    const bool apple = name.starts_with("iPhone ") || name.starts_with("iPad ");
+                    const bool android = name.starts_with("Galaxy ") || name.starts_with("Pixel ");
+                    if (group == "Apple" ? apple : android) {
+                        click(name);
+                    }
+                }
+            }
+            click("confirm");
+            const auto after = editor.ok("editor.preferences.get");
+            CHECK(after.root()["gameShapes"].size() == 8);
+            CHECK(saved().hidden.size() == original.hidden.size() + 32);
+            CHECK(saved().selected == "free");
+        }
+        SUBCASE("Cancel discards device changes and a custom row together") {
+            expand("Apple");
+            click(PHONE);
+            expand("Android");
+            click(GALAXY);
+            click("add_preview");
+            settle();
+            click("cancel");
+            CHECK(saved() == original);
+            CHECK(editor.context().user_settings().previews == original);
+        }
+        SUBCASE("Save hides only the chosen orientations and reopening can show them again") {
+            const auto toggle = [&] {
+                expand("Apple");
+                click(PHONE);
+                expand("Android");
+                click(GALAXY);
+                click("confirm");
+                settle();
+            };
+            toggle();
+            const auto hidden = saved();
+            CHECK(hidden.selected == "free");
+            CHECK(editor.context().user_settings().previews == hidden);
+            const auto menu = editor.ok("editor.preferences.get");
+            const auto visible = [&](std::string_view name) {
+                for (const auto entry : menu.root()["gameShapes"]) {
+                    if (entry["name"].as_string() == name) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            CHECK_FALSE(visible(PHONE));
+            CHECK_FALSE(visible(GALAXY));
+            CHECK(visible("iPhone 17 Landscape"));
+            CHECK(visible("Galaxy S26 Portrait"));
+            CHECK(visible("iPhone 18 Pro Portrait"));
+            CHECK(visible("Galaxy A57 5G Landscape"));
+            CHECK_FALSE(editor.send("editor.preferences.set", core::json::object({{"gameShape", GALAXY}})).ok);
+            customise();
+            toggle();
+            CHECK(saved().hidden == original.hidden);
+            (void) editor.ok("editor.preferences.set", core::json::object({{"gameShape", GALAXY}}));
+            REQUIRE(saved().selected == GALAXY);
+            customise();
+            expand("Android");
+            click(GALAXY);
+            click("confirm");
+            CHECK(saved().selected == "free");
+        }
+    }
+
     TEST_CASE("editor_workspace - #495 Show on Play brings Game forward once and both controls save the choice") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};

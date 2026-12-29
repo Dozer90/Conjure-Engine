@@ -8,14 +8,15 @@
 #include <string_view>
 
 // A picture of the scene inside a panel (docs/design/04_editor.md 3.10, 3.14; code sweep F104): the render target
-// a scene_view owns, kept at the panel's size in framebuffer pixels, the view drawn into it and the target's colour
-// texture registered with the ImGui renderer, which the owner draws (the Scene panel through kit::picture, 04b
-// 3.16.5). The Scene panel shows the editor camera through one, the Game panel the game camera.
+// a scene_view owns, the view drawn into it, and the target's colour texture registered with the ImGui renderer.
+// The Scene panel shows the editor camera through kit::picture (04b 3.16.5), the Game panel the game camera.
+// The target follows the picture rectangle in framebuffer pixels for Scene, Free Aspect, and ratios.
+// A pixel or device preview supplies its own target size so the picture can scale without resizing the game.
 //
 // The three steps run at different points of a frame, so an owner can submit its view before any panel draws:
-// set_rectangle() while the panel draws (its rectangle on screen), render() to keep the target at that size and
+// set_rectangle() while the panel draws (screen rectangle and target pixels), render() to size the target and
 // queue the view for this frame, shown_texture() for the texture to draw. The rules every owner gets from here:
-// - render() sizes the target to the rectangle of the last set_rectangle() every frame, also while a splitter is
+// - render() uses the pixel size from the last set_rectangle() every frame, also while a splitter is
 //   dragged (a resize waits for the GPU, in the frames whose size changed only). An owner that sets the rectangle
 //   before render() never shows a stretched picture (the Game panel); one that renders before it draws (the Scene
 //   panel, which must queue its view first, 04_editor.md 3.14) shows the last frame's size over the new rectangle
@@ -88,13 +89,18 @@ namespace conjure::editor::ui {
         public:
             /// <summary>
             /// Where the picture goes, in ImGui's logical units (screen position and size). The target follows the
-            /// size times ImGui's framebuffer scale (kit::framebuffer_scale), at least one pixel a side.
+            /// size times ImGui's framebuffer scale (kit::framebuffer_scale), at least one pixel a side, unless
+            /// targetPixels gives the exact size for a scaled preview.
             /// </summary>
-            void set_rectangle(const math::vec2 &origin, const math::vec2 &size);
+            void set_rectangle(
+              const math::vec2 &origin,
+              const math::vec2 &size,
+              math::uvec2 targetPixels = math::uvec2(0)
+            );
 
             /// <summary>
             /// The pixels a picture 'size' large in ImGui's logical units has: the size times ImGui's framebuffer
-            /// scale, at least one pixel a side. What set_rectangle() makes of its size.
+            /// scale, at least one pixel a side. The default when set_rectangle() has no explicit target size.
             /// </summary>
             [[nodiscard]] static math::uvec2 pixels_of(const math::vec2 &size);
 
@@ -181,7 +187,7 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The size render() keeps the target at: the rectangle of the last set_rectangle() in framebuffer
+            /// The size render() keeps the target at: explicit targetPixels or the rectangle in framebuffer
             /// pixels, at least one a side; (0, 0) before the first set_rectangle(). Until the next render() or
             /// prepare() the target may still have its earlier size (target_size()).
             /// </summary>

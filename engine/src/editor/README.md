@@ -933,10 +933,20 @@ pick bounds. Mesh and sprite silhouettes still draw and use the previous draw's 
 
 Show on Play remembers the front tab in each group for one Play session. Stop can restore the tab that Game
 covered while another panel keeps the keyboard. A change of tab in Game's group, a move or close of either
-panel, or a change of layout cancels that return. The workspace holds IDs across frames because a node can disappear.
+panel, or a change of layout cancels that return. An open popup delays the return so a preview draft survives
+Stop. A popup also keeps the keyboard and prevents Game from reclaiming a hidden pointer on focus.
+The workspace holds IDs across frames because a node can disappear.
 
-`ui/scene_picture` is what the Scene and Game panels share: a `scene_view` sized to the panel in
-framebuffer pixels every frame, including during a splitter drag. The renderer queues the view with
+The Scene and Game panels use `ui/scene_picture` to size a `scene_view` in framebuffer pixels. Game's preview menu
+uses `editor.preferences.set` with `gameShape`. The local `gamePreviews` list keeps names, hidden rows, and custom
+sizes. Apple and Android ticks edit the same draft as other presets. Each hidden device choice is stored by model
+and orientation, so models with matching sizes remain independent. The kit scrolls the choices above Customise...
+and keeps the action on the keyboard path. After a failed save the draft opens from the session's rows, but
+the next save compares the file with the last saved list. A competing list replaces the rows and preserves a
+still-visible local choice. Other settings writes leave the original preview data alone when it is unchanged.
+
+Free Aspect takes the panel, a ratio fits within it, and a pixel size scales to fit without changing the
+target resolution. The project aspect ratio frames the picture inside that screen. The renderer queues the view with
 `renderer::submit_view` and its `imgui_renderer` registers the colour texture. The format is set at construction
 (`picture_format`,
 passed on to `scene_view::ensure`, where another format makes a new target): the Game panel's is `RGBA8_UNORM`,
@@ -944,7 +954,7 @@ display-referred like the runtime's swapchain, so a game's UI can draw after the
 `RGBA8_SRGB`, because it draws no game UI (docs/design/19_ui_system.md 13.3). Playing or paused, every frame the Game
 panel draws it hands the application the game UI's GAME surface (`engine::application::set_game_ui_surface`, 19 14.8,
 6.5 and 4.5): the picture's rectangle in window coordinates, the map onto the pixels of the target drawn this frame,
-which has the panel's size, and that target (`game_ui_surface::pictureTarget`), which the game
+and that target (`game_ui_surface::pictureTarget`), which the game
 UI draws into. A game whose camera goes keeps the target: the renderer's UI-only view clears it to black under the game
 UI (19 13.18), and the panel shows the picture while the game UI draws a list, the "No camera" notice only when it does
 not. Paused, the game UI still draws and protocol input still reaches it; only a person's input stays with the editor.

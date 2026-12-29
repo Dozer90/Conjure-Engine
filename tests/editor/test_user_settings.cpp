@@ -276,6 +276,33 @@ TEST_SUITE("editor/user_settings") {
         CHECK(settings == before);
     }
 
+    TEST_CASE("game_previews - custom ratios and pixels round trip and missing choices fall back to free") {
+        editor_user_settings settings = {};
+        auto &menu = settings.previews;
+        menu.custom = {{"Poster", 4, 5}, {"TV", 720, 576, true}};
+        menu.hidden = {"9:16", "TV"};
+        menu.selected = "Poster";
+        const auto loaded = parse_user_settings(serialise_user_settings(settings));
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(loaded.value().previews == menu);
+        for (const auto name : {"9:16", "TV", "Deleted"}) {
+            CAPTURE(name);
+            menu.selected = name;
+            const auto removed = parse_user_settings(serialise_user_settings(settings));
+            CONJURE_REQUIRE_OK(removed);
+            CHECK(removed.value().previews.selected == "free");
+        }
+        const auto damaged = parse_user_settings(
+          R"({"gamePreviews":{"selected":"Broken","custom":[{"name":"Broken","width":0,"height":1,"pixels":true},)"
+          R"({"name":"Bad","width":-1,"height":2,"pixels":false},{"name":"TV","width":1,"height":1,"pixels":true},)"
+          R"({"name":"tv","width":2,"height":2,"pixels":true}]}})"
+        );
+        CONJURE_REQUIRE_OK(damaged);
+        CHECK(damaged.value().previews.selected == "free");
+        REQUIRE(damaged.value().previews.custom.size() == 1);
+        CHECK(damaged.value().previews.custom.front().name == "TV");
+    }
+
     TEST_CASE("parse_user_settings - reads every member") {
         const testing::temp_directory directory = {};
         const std::filesystem::path first = directory.path() / "first";
@@ -954,6 +981,30 @@ TEST_SUITE("editor/user_settings") {
         CHECK(document.value().root()["recentProjects"].is_array());
         // No backup: the file was usable.
         CHECK_FALSE(std::filesystem::exists(directory.file(USER_SETTINGS_BACKUP_FILE_NAME)));
+    }
+
+    TEST_CASE("user_settings - saving another preference preserves unknown Game preview entries") {
+        const testing::temp_directory directory = {};
+        CONJURE_REQUIRE_OK(directory.write_text(
+          USER_SETTINGS_FILE_NAME,
+          R"({"gamePreviews":{"selected":"Folded","hidden":["4:3","Wide"],"hinge":17,)"
+          R"("custom":[{"name":"Poster","width":4,"height":5,"pixels":false,"inset":9}]}})"
+        ));
+        const auto updated = update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.showOnPlay = false;
+        });
+        CONJURE_REQUIRE_OK(updated);
+        CHECK(updated.value().previews.selected == "free");
+        const auto document = core::json::document::parse_file(directory.file(USER_SETTINGS_FILE_NAME));
+        CONJURE_REQUIRE_OK(document);
+        const auto root = document.value().root();
+        CHECK_FALSE(root["showOnPlay"].as_bool(true));
+        const auto menu = root["gamePreviews"];
+        CHECK(menu["selected"].as_string() == "Folded");
+        REQUIRE(menu["hidden"].size() == 2);
+        CHECK(menu["hidden"][1].as_string() == "Wide");
+        CHECK(menu["hinge"].as_i64() == 17);
+        CHECK(menu["custom"][0]["inset"].as_i64() == 9);
     }
 
     TEST_CASE("save_user_settings - a file that cannot be read is not written over") {

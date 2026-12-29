@@ -122,8 +122,9 @@ RASTER_SCALE_MISS: font Pixel Hero (regular) has no glyphs baked for 24 px, so t
 ```
 
 > [!NOTE]
-> In the editor's Game panel the interface is scaled to the panel, whatever size that has. A `RASTER` font usually looks
-> soft there, and the Console says so. Judge it in the exported game, and do not add sizes for the panel.
+> With **Free Aspect** or a ratio, resizing the **Game** panel can change the text size and trigger a
+> `RASTER_SCALE_MISS` warning. Choose a pixel size or device to keep the game's resolution fixed. The panel
+> may still scale the picture to fit. Judge sharpness in the exported game before adding sizes to the font.
 
 A few characters of a font may not be possible to bake, such as one drawn more than sixteen times as large as the text
 size. The import warns, names the first of them, and a [fallback font](#fallback-fonts) draws them. A `DYNAMIC` font

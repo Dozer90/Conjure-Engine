@@ -1,5 +1,7 @@
 #include "conjure/editor/user_settings.h"
 
+#include "editor/core/game_shapes.h"
+
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/error.h"
@@ -136,6 +138,65 @@ namespace conjure::editor {
             ));
         }
 
+        [[nodiscard]] game_previews read_previews(core::json::value file) {
+            game_previews menu = {};
+            const auto custom = file["custom"];
+            for (const auto row : custom) {
+                if (menu.custom.size() >= MAX_CUSTOM_PREVIEWS) {
+                    break;
+                }
+                const u64 width = row["width"].as_u64();
+                const u64 height = row["height"].as_u64();
+                if (!row["width"].is_integer() || !row["height"].is_integer() || width > 65535 || height > 65535 ||
+                  !row["pixels"].is_bool()) {
+                    continue;
+                }
+                game_shape shape = {
+                  std::string(row["name"].as_string()), static_cast<u32>(width), static_cast<u32>(height),
+                  row["pixels"].as_bool()
+                };
+                if (valid_custom_shape(shape) && std::ranges::none_of(menu.custom, [&](const game_shape &other) {
+                    return core::str::iequals(shape.name, other.name);
+                })) {
+                    menu.custom.push_back(std::move(shape));
+                }
+            }
+            const auto hidden = file["hidden"];
+            if (hidden.is_array()) {
+                menu.hidden.clear();
+                for (const auto entry : hidden) {
+                    if (const auto *shape = find_game_shape(menu, entry.as_string()); shape != nullptr) {
+                        menu.hidden.push_back(shape->name);
+                    }
+                }
+            }
+            const std::string_view selected = file["selected"].as_string();
+            if (find_game_shape(menu, selected) != nullptr) {
+                menu.selected = selected;
+            }
+            return menu;
+        }
+
+        void write_previews(core::json::document &document, const game_previews &menu) {
+            auto rows = core::json::document::array();
+            for (const auto &shape : menu.custom) {
+                rows.push_back(core::json::object({
+                  {"name", std::string_view(shape.name)}, {"width", shape.width},
+                  {"height", shape.height}, {"pixels", shape.pixels}
+                }));
+            }
+            auto hidden = core::json::document::array();
+            for (const auto &name : menu.hidden) {
+                hidden.push_back(std::string_view(name));
+            }
+            auto saved = document.root()["gamePreviews"].is_object() ?
+              core::json::document::from_value(document.root()["gamePreviews"]) : core::json::document::object();
+            saved.set("selected", std::string_view(menu.selected));
+            saved.set("custom", rows);
+            saved.set("hidden", hidden);
+            document.set("gamePreviews", saved);
+        }
+
         /// <summary>
         /// The settings a parsed settings document holds; see parse_user_settings for the rules.
         /// </summary>
@@ -242,6 +303,9 @@ namespace conjure::editor {
             if (iconSize.is_integer() && percent >= 25 && percent <= 300) {
                 settings.sceneIconSize = static_cast<u32>(percent);
             }
+            if (root["gamePreviews"].is_object()) {
+                settings.previews = read_previews(root["gamePreviews"]);
+            }
             settings.matchGameExposure = root["matchGameExposure"].as_bool(true);
             settings.graphicsBackend =
               parse_graphics_backend(root["graphicsBackend"].as_string()).value_or(settings.graphicsBackend);
@@ -299,7 +363,9 @@ namespace conjure::editor {
         /// <summary>
         /// Writes the members this version owns into 'document' (an object), keeping every other member.
         /// </summary>
-        void fill_document(core::json::document &document, const editor_user_settings &settings) {
+        void fill_document(
+          core::json::document &document, const editor_user_settings &settings, const game_previews &originalPreviews
+        ) {
             core::json::document projects = core::json::document::array();
             for (const recent_project &project : settings.recentProjects) {
                 core::json::document entry = core::json::object({
@@ -362,6 +428,10 @@ namespace conjure::editor {
             }
             if (!settings.checkGameStartup || document.root().contains("checkGameStartup")) {
                 document.set("checkGameStartup", settings.checkGameStartup);
+            }
+            // Rebuilding an unchanged list would lose shapes and keys only a newer editor knows.
+            if (settings.previews != originalPreviews) {
+                write_previews(document, settings.previews);
             }
             if (!settings.showOnPlay || document.root().contains("showOnPlay")) {
                 document.set("showOnPlay", settings.showOnPlay);
@@ -499,7 +569,7 @@ namespace conjure::editor {
                   USER_SETTINGS_BACKUP_FILE_NAME
                 );
             }
-            fill_document(document, settings);
+            fill_document(document, settings, file.load.settings.previews);
             std::string text = document.to_string(true);
             if (text.empty()) {
                 return invalid_settings("the settings hold text that is not UTF-8");
@@ -626,7 +696,7 @@ namespace conjure::editor {
 
     std::string serialise_user_settings(const editor_user_settings &settings) {
         core::json::document document = core::json::document::object();
-        fill_document(document, settings);
+        fill_document(document, settings, {});
         std::string text = document.to_string(true);
         text += '\n';
         return text;
@@ -663,6 +733,25 @@ namespace conjure::editor {
         }
         core::vfs::native_file_system fileSystem(configDirectory, true);
         return std::move(read_settings_file(fileSystem).load.settings);
+    }
+
+    core::result<bool> save_preview_list(
+      const std::filesystem::path &folder, const game_previews &original, const game_previews &next
+    ) {
+        if (folder.empty()) {
+            return invalid_settings("there is no user configuration folder to save the settings in");
+        }
+        core::vfs::native_file_system fileSystem(folder);
+        settings_file file = read_settings_file(fileSystem);
+        auto settings = file.load.settings;
+        const auto &current = settings.previews;
+        if (file.load.state == user_settings_state::LOADED &&
+          (current.hidden != original.hidden || current.custom != original.custom)) {
+            return false;
+        }
+        settings.previews = next;
+        CONJURE_TRY(write_settings_file(fileSystem, settings, file));
+        return true;
     }
 
     core::result<void> save_user_settings(

@@ -702,6 +702,12 @@ namespace conjure::editor::ui {
         if (mFrontFrames > 0 && !layoutChanged) {
             remember_game_tab();
         }
+        // A popup can belong to Game itself. Hiding its tab would discard the open editor and its draft.
+        // While waiting, a layout change or a manual switch can still cancel the return.
+        if (mInPlay && !playing && !layoutChanged && mPlayReturn.gameNode != 0 && kit::any_popup_open() &&
+          check_play_tabs(false)) {
+            return;
+        }
         if (mInPlay && (layoutChanged || !check_play_tabs(!playing) || !playing)) {
             // A pending reveal must not fight the user's next tab, even in the first frame after Play.
             if (mPanelToFront == "game" && !mPlayReturn.fronts.empty()) {

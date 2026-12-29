@@ -813,80 +813,90 @@ namespace conjure::editor::kit {
             return button;
         }
 
-        /// <summary>
-        /// Paints the FIELD look: a sunken box pressed as a button (SUNKEN_FILLS: sunken at rest and under the pointer,
-        /// SUNKEN_HELD pressed, open or not, so a press shows on an open field and open is told from
-        /// pressed), its edge the field's (faint under the pointer, accent held). While 'open' (3.16.12) the box takes
-        /// the ghost's hovered fill inside the focus ring's accent and its chevron points up: sunken inside an accent
-        /// edge alone was almost the closed field with the keyboard's focus ring (the v11 images). Disabled, it is
-        /// sunken with the dimmed edge.
-        /// </summary>
-        void paint_field_dropdown(widget_scope &scope, const dropdown_props &props, item_state_flags look, bool open) {
-            const token_set &tokens = scope.tokens();
-            const rect &bounds = scope.bounds();
-            const bool disabled = scope.disabled();
-            const bool readOnly = has_flag(props.marks, field_mark_flags::READ_ONLY);
-            const bool invalid = has_flag(props.marks, field_mark_flags::INVALID);
-            const bool persisted = has_flag(props.marks, field_mark_flags::PERSISTED);
-            const bool mixed = has_flag(props.marks, field_mark_flags::MIXED);
-            colour_token fill = disabled ? colour_token::SUNKEN : detail::SUNKEN_FILLS.pick(look);
-            if (open && !disabled && !has_flag(look, item_state_flags::HELD)) {
-                fill = colour_token::GHOST_HOVERED;
+    }
+
+    /// <summary>
+    /// Paints the FIELD look: a sunken box pressed as a button (SUNKEN_FILLS: sunken at rest and under the pointer,
+    /// SUNKEN_HELD pressed, open or not, so a press shows on an open field and open is told from
+    /// pressed), its edge the field's (faint under the pointer, accent held). While 'open' (3.16.12) the box takes
+    /// the ghost's hovered fill inside the focus ring's accent and its chevron points up: sunken inside an accent
+    /// edge alone was almost the closed field with the keyboard's focus ring (the v11 images). Disabled, it is
+    /// sunken with the dimmed edge.
+    /// </summary>
+    void detail::paint_field_dropdown(
+      const painter &paint,
+      const rect &bounds,
+      const dropdown_props &props,
+      item_state_flags look,
+      bool disabled,
+      widget_scope *scope
+    ) {
+        const token_set &tokens = paint.tokens();
+        const bool open = props.open;
+        const bool readOnly = has_flag(props.marks, field_mark_flags::READ_ONLY);
+        const bool invalid = has_flag(props.marks, field_mark_flags::INVALID);
+        const bool persisted = has_flag(props.marks, field_mark_flags::PERSISTED);
+        const bool mixed = has_flag(props.marks, field_mark_flags::MIXED);
+        colour_token fill = disabled ? colour_token::SUNKEN : detail::SUNKEN_FILLS.pick(look);
+        if (open && !disabled && !has_flag(look, item_state_flags::HELD)) {
+            fill = colour_token::GHOST_HOVERED;
+        }
+        if (readOnly) {
+            // As a read-only field: no fill, so it reads as a value that is shown, not one that is chosen.
+            fill = colour_token::CLEAR;
+        }
+        const colour_token edge = detail::field_line(look, false, invalid, persisted);
+        const colour_token pointed = open ? colour_token::FOCUS_RING : edge;
+        const colour_token line = disabled ? colour_token::DISABLED_LINE : pointed;
+        // Faint (a placeholder, the mixed dash) is derived to read on the sunken fill and the panel, never on a
+        // stepped one: open (GHOST_HOVERED) or pressed (SUNKEN_HELD) it takes muted, which every step keeps, as a
+        // button's shortcut does (Midnight's open fill took faint to 2.69:1).
+        const bool faintReads = fill == colour_token::SUNKEN || fill == colour_token::CLEAR;
+        const colour_token hint = faintReads ? colour_token::FAINT : colour_token::MUTED;
+        colour_token text = readOnly ? colour_token::MUTED : colour_token::STRONG;
+        if (props.destructive) {
+            text = colour_token::ERR;
+        }
+        if (props.placeholder) {
+            text = hint;
+        }
+        if (disabled) {
+            text = colour_token::DISABLED_TEXT;
+        }
+        const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : colour_token::MUTED;
+        const f32 radius = tokens.px(metric::RADIUS_FIELD);
+        const f32 padding = tokens.px(metric::PAD_FIELD);
+        const f32 icon = tokens.px(metric::ICON_TINY);
+        paint.fill(bounds, fill, radius);
+        paint.stroke(bounds, line, radius);
+        if (persisted) {
+            paint.ring(bounds, colour_token::PERSIST_SOFT, radius);
+        }
+        const f32 chevronStart = bounds.max.x - padding - icon;
+        rect textArea{
+          math::vec2(bounds.min.x + padding, bounds.min.y),
+          math::vec2(chevronStart - tokens.px(metric::GAP_ROW), bounds.max.y)
+        };
+        if (!mixed && !props.icon.empty() && textArea.width() >= icon) {
+            const math::vec2 at(textArea.min.x, centre_in(bounds.min.y, bounds.height(), icon));
+            paint.icon(props.icon, at, icon, text);
+            textArea.min.x = std::min(textArea.max.x, textArea.min.x + icon + tokens.px(metric::GAP_ROW));
+        }
+        if (mixed) {
+            // The selection's values differ: the mark stands for the value, which is still recorded.
+            paint_mixed_mark(paint, textArea, disabled ? colour_token::DISABLED_TEXT : hint);
+            if (scope != nullptr) {
+                scope->kit().record().append_text(scope->record_index(), props.value);
             }
-            if (readOnly) {
-                // As a read-only field: no fill, so it reads as a value that is shown, not one that is chosen.
-                fill = colour_token::CLEAR;
-            }
-            const colour_token edge = detail::field_line(look, false, invalid, persisted);
-            const colour_token pointed = open ? colour_token::FOCUS_RING : edge;
-            const colour_token line = disabled ? colour_token::DISABLED_LINE : pointed;
-            // Faint (a placeholder, the mixed dash) is derived to read on the sunken fill and the panel, never on a
-            // stepped one: open (GHOST_HOVERED) or pressed (SUNKEN_HELD) it takes muted, which every step keeps, as a
-            // button's shortcut does (Midnight's open fill took faint to 2.69:1).
-            const bool faintReads = fill == colour_token::SUNKEN || fill == colour_token::CLEAR;
-            const colour_token hint = faintReads ? colour_token::FAINT : colour_token::MUTED;
-            colour_token text = readOnly ? colour_token::MUTED : colour_token::STRONG;
-            if (props.destructive) {
-                text = colour_token::ERR;
-            }
-            if (props.placeholder) {
-                text = hint;
-            }
-            if (disabled) {
-                text = colour_token::DISABLED_TEXT;
-            }
-            const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : colour_token::MUTED;
-            const painter paint = scope.paint();
-            const f32 radius = tokens.px(metric::RADIUS_FIELD);
-            const f32 padding = tokens.px(metric::PAD_FIELD);
-            const f32 icon = tokens.px(metric::ICON_TINY);
-            paint.fill(bounds, fill, radius);
-            paint.stroke(bounds, line, radius);
-            if (persisted) {
-                paint.ring(bounds, colour_token::PERSIST_SOFT, radius);
-            }
-            const f32 chevronStart = bounds.max.x - padding - icon;
-            rect textArea{
-              math::vec2(bounds.min.x + padding, bounds.min.y),
-              math::vec2(chevronStart - tokens.px(metric::GAP_ROW), bounds.max.y)
-            };
-            if (!mixed && !props.icon.empty() && textArea.width() >= icon) {
-                const math::vec2 at(textArea.min.x, centre_in(bounds.min.y, bounds.height(), icon));
-                paint.icon(props.icon, at, icon, text);
-                textArea.min.x = std::min(textArea.max.x, textArea.min.x + icon + tokens.px(metric::GAP_ROW));
-            }
-            if (mixed) {
-                // The selection's values differ: the mark stands for the value, which is still recorded.
-                paint_mixed_mark(paint, textArea, disabled ? colour_token::DISABLED_TEXT : hint);
-                scope.kit().record().append_text(scope.record_index(), props.value);
-            } else {
-                paint.text_in(type_role::BODY, textArea, text, props.value);
-            }
-            const math::vec2 corner(chevronStart, centre_in(bounds.min.y, bounds.height(), icon));
-            const icon_turn turn = open && !disabled ? icon_turn::HALF : icon_turn::NONE;
-            paint.icon("chevron.down", corner, icon, chevron, turn);
-            detail::focus_ring(paint, look, bounds, radius);
-            scope.describe(fill, line, text, type_role::BODY);
+        } else {
+            paint.text_in(type_role::BODY, textArea, text, props.value);
+        }
+        const math::vec2 corner(chevronStart, centre_in(bounds.min.y, bounds.height(), icon));
+        const icon_turn turn = open && !disabled ? icon_turn::HALF : icon_turn::NONE;
+        paint.icon("chevron.down", corner, icon, chevron, turn);
+        detail::focus_ring(paint, look, bounds, radius);
+        if (scope != nullptr) {
+            scope->describe(fill, line, text, type_role::BODY);
         }
     }
 
@@ -921,7 +931,7 @@ namespace conjure::editor::kit {
         if (props.look == dropdown_look::BUTTON) {
             paint_button(scope, as_button(props), scope.look(), props.open);
         } else {
-            paint_field_dropdown(scope, props, scope.look(), props.open);
+            detail::paint_field_dropdown(scope.paint(), scope.bounds(), props, scope.look(), scope.disabled(), &scope);
         }
         return pressed;
     }

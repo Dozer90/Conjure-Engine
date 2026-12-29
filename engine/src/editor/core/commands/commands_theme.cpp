@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/game_shapes.h"
 
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/theme.h"
@@ -174,7 +175,26 @@ namespace conjure::editor::support {
         /// The user's preferences as this editor holds them.
         /// </summary>
         [[nodiscard]] core::json::document preferences_json(const editor_user_settings &settings) {
+            const auto &menu = settings.previews;
+            auto choices = core::json::document::array();
+            const auto append = [&](const game_shape &shape) {
+                if (preview_visible(menu, shape.name)) {
+                    choices.push_back(core::json::object({
+                      {"name", std::string_view(shape.name)}, {"width", shape.width},
+                      {"height", shape.height}, {"pixels", shape.pixels}
+                    }));
+                }
+            };
+            append({"free"});
+            for (const auto &preset : game_presets()) {
+                append(preset.shape);
+            }
+            for (const auto &row : menu.custom) {
+                append(row);
+            }
             return core::json::object({
+              {"gameShape", std::string_view(menu.selected)},
+              {"gameShapes", choices},
               {"activeTheme", std::string_view(settings.activeTheme)},
               {"uiScale", settings.uiScale},
               {"codeLigatures", settings.codeLigatures},
@@ -420,9 +440,23 @@ namespace conjure::editor::support {
             if (args.contains("matchGameExposure")) {
                 exposure = args["matchGameExposure"].as_bool(true);
             }
+            const auto shape = args["gameShape"].as_string();
+            if (args.contains("gameShape") && shape != "free") {
+                const auto *row = find_game_shape(context.user_settings().previews, shape);
+                if (row == nullptr) {
+                    return invalid_args("args.gameShape: choose a visible name from editor.preferences.get gameShapes");
+                }
+                if (const auto problem = game_shape_problem(context, *row); !problem.empty()) {
+                    return invalid_args(problem);
+                }
+            }
             const auto rotation = args["rotationForm"].as_string();
             const auto colour = args["colourForm"].as_string();
             const user_settings_change change = [=](editor_user_settings &settings) {
+                if (!shape.empty()) {
+                    // A second editor can hide or remove the row between our last read and this save.
+                    settings.previews.selected = find_game_shape(settings.previews, shape) != nullptr ? shape : "free";
+                }
                 if (!rotation.empty()) {
                     settings.rotationForm = rotation;
                 }
@@ -443,9 +477,12 @@ namespace conjure::editor::support {
             const bool forms = !rotation.empty() || !colour.empty();
             const bool graphics = backend.has_value() || validation.has_value();
             const usize changed = usize{limits} + usize{ligatures.has_value()} + usize{selection} +
-              usize{warn.has_value()} + usize{forms} + usize{graphics} + usize{exposure.has_value()};
+              usize{warn.has_value()} + usize{forms} + usize{graphics} + usize{exposure.has_value()} +
+              usize{!shape.empty()};
             std::string_view what = "preferences: the changed settings";
-            if (changed == 1 && forms) {
+            if (changed == 1 && !shape.empty()) {
+                what = "preferences: the Game preview";
+            } else if (changed == 1 && forms) {
                 what = "preferences: the default Inspector mode";
             } else if (changed == 1 && limits) {
                 what = "preferences: the undo limits";
@@ -565,6 +602,9 @@ namespace conjure::editor::support {
 
     void register_preference_commands(command_registry &registry) {
         constexpr std::string_view PREFERENCES_PROPERTIES =
+          R"("gameShape":{"type":"string","description":"selected name or free"},)"
+          R"("gameShapes":{"type":"array","description":"available Game previews. Zero dimensions mean Free Aspect. )"
+          R"(Other dimensions are pixels when pixels is true, otherwise a ratio.","items":{"type":"object"}},)"
           R"("activeTheme":{"type":"string","description":"the theme the user chose with editor.theme.set"},)"
           R"("uiScale":{"type":"integer","description":"the UI scale in percent, 50 to 300"},)"
           R"("codeLigatures":{"type":"boolean","description":"the code font's ligatures are drawn"},)"
@@ -591,7 +631,8 @@ namespace conjure::editor::support {
             "Get Preferences",
             "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code "
             "ligatures switch, default rotation and colour forms, what a box in the Scene view selects and whether "
-            "the view matches the game's exposure, the limits of the undo history, the question before a change that "
+            "the view matches the game's exposure, Game preview and choices, the limits of the undo history, "
+            "the question before a change that "
             "cannot be undone, and the graphics backend and GPU validation of the editor window.",
             R"({"type":"object","additionalProperties":false})",
             std::format(R"({{"type":"object","properties":{{{}}}}})", PREFERENCES_PROPERTIES),
@@ -606,7 +647,8 @@ namespace conjure::editor::support {
             "Change Preferences",
             "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches "
             "the code font's ligatures, boxSelection chooses what a box in the Scene view selects, and "
-            "preciseIntersect tests triangles and visible pixels for Intersect. matchGameExposure "
+            "preciseIntersect tests triangles and visible pixels for Intersect. gameShape selects a Game preview "
+            "by name from editor.preferences.get gameShapes. Use free to fit the panel. matchGameExposure "
             "makes the lit Scene view as bright as the game camera's picture, undoSteps and undoSizeMib limit the "
             "undo history, and lowering one drops the oldest undo steps at once. graphicsBackend and gpuValidation "
             "choose what the editor window draws with from its next start, or the next project it opens, on: a "
@@ -621,6 +663,7 @@ namespace conjure::editor::support {
               R"({{"type":"object","properties":{{"codeLigatures":{{"type":"boolean"}},)"
               R"("boxSelection":{{"type":"string","enum":["intersect","origin","encompass"]}},)"
               R"("preciseIntersect":{{"type":"boolean"}},)"
+              R"("gameShape":{{"type":"string"}},)"
               R"("rotationForm":{{"type":"string","enum":["angles","quaternion"]}},)"
               R"("colourForm":{{"type":"string","enum":["rgba","rgba255","hsva","hex","integer"]}},)"
               R"("undoSteps":{{"type":"integer","minimum":{},"maximum":{}}},)"

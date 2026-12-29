@@ -415,15 +415,38 @@ entity has a camera component, it says **No camera shows the game: give an enabl
 While the game plays or is paused, a scene with no camera still shows your game's UI, over black; the notice shows
 only when nothing draws at all. [UI without a camera](ui-without-a-camera.md) explains it.
 
-To check how your game looks at different sizes, drag an edge of the Game panel. The picture resizes as you
-drag. While playing or paused, you can see how your game's UI fits before you release the mouse button. When your
-project has an [aspect ratio](project-settings.md#aspect-ratio), the picture keeps that shape and black bars fill the
-rest of the panel, as in the exported game's window.
+To check whether your score fits on a phone, open **Free Aspect** in the **Game** header and choose **9:16 Portrait**.
+You can also right-click the tab and choose **Game Preview**. Change the preview while editing, playing, or paused.
+The choice stays with your editor. It leaves the project and exported game alone.
+
+- **Free Aspect** uses the whole panel as the player's screen. Drag an edge to resize it.
+- **Ratios** fit a screen of that shape between black bars. Drag an edge to try different sizes of the same shape.
+- **Pixel Sizes** keep the chosen number of pixels as you resize the panel. For example, a **1920 × 1080** screen
+  shown at 480 × 270 still has room for the same buttons. If your graphics card can't show a size, the editor
+  tells you why.
+- **Apple** and **Android** offer each model in portrait and landscape. These are the panels' sizes. Some phones
+  run games at a lower resolution.
+
+The project's [aspect ratio](project-settings.md#aspect-ratio) applies inside that screen. For example, with a
+square picture on a 1920 × 1080 screen, your game and its UI get the middle 1080 × 1080 pixels.
+
+Choose **Customise...** to show or hide ratios, pixel sizes, and devices. It stays below the list as you scroll.
+
+- Open **Apple** or **Android**. Beside each model, tick **Portrait**, **Landscape**, or both. Untick both to
+  hide a model. Other devices with the same screen size keep their own settings.
+- Under **Custom**, click **Add**, give the preview a unique name, choose **Ratio** or **Pixel Size**, and enter
+  the width and height. Untick a row to hide it or click its bin to delete it.
+
+**Save** keeps the list and **Cancel** leaves it alone. Renaming the current choice keeps it selected.
+Hiding or deleting it returns the panel to **Free Aspect**. If the editor can't save your list, you can still
+use it until you quit. Reopen **Customise...** and click **Save** to try again.
 
 Play brings the **Game** tab forward while **Show on Play** is ticked, in the panel's header or in its tab's menu. The
 editor remembers your choice. If Play brought **Game** forward, **Stop** returns to the tab it covered. Switch tabs
 in that group, move or close either tab, or change layouts during Play, and the editor keeps your new arrangement.
-You can still check **Console** or **History** in another group without losing the return.
+You can still check **Console** or **History** in another group without losing the return. If you stop with
+**Customise Previews** open, you can finish the edit before the earlier tab returns. While the menu or dialog
+is open, typing goes to the editor.
 
 Click inside the panel to give it the focus before you use the keyboard. For ordinary
 mouse input, a click on the picture reaches the game. The bars beside the picture pass movement and releases along, so
@@ -437,12 +460,13 @@ A game that only hides the pointer lets you move it into other panels. The point
 focus or pausing. Game can hide it again on gaining focus or on a click. That click reaches the game. See
 [Making Game Menus](game-menus.md#keep-menu-input-out-of-play) for handling the mouse in a script.
 
-While you play, the Game panel's picture is your game's screen. `Screen.Width`, `Screen.Height` and
-`Input.MousePosition` describe the picture, not the editor window, so a script that finds what is under the pointer
-works as it does in the finished game. Resizing the Game panel is to your game what resizing the window is to the
-finished one: the next frame has the new size, and a size a script read once and kept does not change. The Game tab
-may be behind another tab: the screen then has the size the picture will show at. If the Game panel has stayed closed
-since you started the editor, the screen is the whole editor window, so open the panel before you play.
+While you play, `Screen.Width`, `Screen.Height`, and `Input.MousePosition` describe the game's picture.
+With **Free Aspect** or a ratio, read the size again after resizing the panel. With a pixel size or device,
+the picture keeps its resolution and scales to fit the panel. A script can use the same coordinates to pick
+an object in either preview.
+
+When another tab covers **Game**, the game still uses the preview size. If **Game** has stayed closed since
+you started the editor, the game uses the whole editor window. Open **Game** before you play to use the preview.
 
 > [!NOTE]
 > This is a change. In earlier versions, `Screen` and `Input.MousePosition` described the whole editor window while

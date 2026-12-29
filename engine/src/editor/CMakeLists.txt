@@ -181,6 +181,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/undo_stack.cpp
     core/user_paths.cpp
     core/user_paths.h
+    core/game_shapes.cpp
+    core/game_shapes.h
     core/user_settings.cpp
     core/view_range.cpp
     core/view_range.h
@@ -465,6 +467,7 @@ set(CONJURE_EDITOR_KIT_PUBLIC_HEADERS
 set(CONJURE_EDITOR_KIT_SOURCES
     kit/builtin_icon_data.h
     kit/catalogue.cpp
+    kit/choice_menu.h
     kit/colour_forms.cpp
     kit/colour_forms.h
     kit/colour_picker.cpp
@@ -773,6 +776,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/console_panel.cpp
     ui/panels/export_dialog.cpp
     ui/panels/game_panel.cpp
+    ui/panels/game_preview_menu.cpp
+    ui/panels/game_preview_menu.h
     ui/panels/hierarchy_panel.cpp
     ui/panels/history_panel.cpp
     ui/panels/inspector_panel.cpp

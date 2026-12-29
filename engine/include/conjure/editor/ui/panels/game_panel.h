@@ -14,12 +14,11 @@
 // "game"), drawn with the widget kit: what the player would see. Every frame the panel is visible it draws the camera
 // the engine shows first (the camera engine::find_main_camera names: an enabled camera, a main one before any other,
 // then the highest priority, then world order; view.screenshot's camera "game") into a render target of its own at the
-// picture's size (the panel's without an aspect ratio), with that camera's post-processing and the debug lines the game
-// draws, as the runtime presents it, and shows it as a kit::picture over black, the colour of game pixels nothing was
-// drawn into, from edge to edge of the panel, which never scrolls. With an aspect ratio in the project (project.json
-// "window.aspect_ratio", read every frame, so a change shows at once) the picture is the largest of that shape in the
-// panel, centred between black bars, exactly as the exported game's window shows it (engine::framed_picture). No gizmo,
-// no picking, no editor overlays.
+// picture's pixel size, with that camera's post-processing and the debug lines the game draws. Free Aspect uses
+// the whole panel as the player's screen. A ratio fits a screen of that shape in the panel. A pixel preview shows
+// the chosen screen scaled to fit. The project's window.aspect_ratio frames the picture within that screen, centred
+// between black bars as in the exported game (engine::framed_picture). The panel shows it as a kit::picture over black,
+// with no scrolling, gizmo, picking, or editor overlays.
 // Playing or paused, the panel has the play border at its edge. While neither a camera nor a running game's UI draws,
 // the panel shows an empty state that says why, on its own background.
 //
@@ -32,9 +31,9 @@
 // the cursor is said to be. A hidden, held cursor (DISABLED) then reaches no other panel (engine::imgui_layer).
 // A visible one (CAPTURED) still does. The picture is the game's screen
 // (engine::application::set_game_picture): the panel hands over its place in the window and its size in pixels every
-// frame it is open, also while editing and behind another tab, so scripts, camera picking and the game UI measure in
-// the picture's pixels from the first frame of a game on, and a resized panel is to them a resized window, seen in the
-// next frame. A closed panel's last picture stays the game's screen. A game shares the editor's window, so a cursor
+// frame it is open, also while editing and behind another tab. Scripts, camera picking, and the game UI measure
+// in the picture's pixels from the first frame on. Resizing changes only the scale of a fixed pixel preview.
+// A closed panel's last picture stays the game's screen. A game shares the editor's window, so a cursor
 // mode it sets (input_set_cursor_mode: hidden, captured, disabled) applies to the editor too: the panel puts the cursor
 // back to NORMAL when play stops or pauses and when the game stops getting the panel's input (another panel takes the
 // focus while the game holds the cursor or the cursor is off the picture, or the panel is hidden), each time that
@@ -67,6 +66,7 @@
 namespace conjure::editor::ui {
 
     class scene_picture;
+    class game_preview_menu;
 
     /// <summary>
     /// What the Game panel found to show in its last frame.
@@ -87,6 +87,7 @@ namespace conjure::editor::ui {
             // The off-screen picture (engine/src/editor/ui/scene_picture.h); it dies with the panel, which the
             // editor layer destroys before the renderer goes.
             std::unique_ptr<scene_picture> mPicture{};
+            std::unique_ptr<game_preview_menu> mPreviews{};
             u64 mPicturesDrawn = 0;
             math::vec2 mRectMin = math::vec2(0.0f);
             math::vec2 mRectSize = math::vec2(1.0f);
@@ -107,6 +108,9 @@ namespace conjure::editor::ui {
 
             /// <summary>Flips and remembers the same preference from the tab bar and its menu.</summary>
             void toggle_show_on_play(editor_context &context);
+
+            /// <summary>Opens the shape menu even on a Game tab too narrow for its dropdown.</summary>
+            void request_previews();
 
         public:
             /// <summary>

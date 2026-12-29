@@ -848,6 +848,13 @@ namespace conjure::editor::kit {
                 if (action.frame != frame) {
                     continue;
                 }
+                if (action.dropdownOpen.has_value()) {
+                    const dropdown_props field = {
+                      .value = action.label, .look = dropdown_look::FIELD, .open = *action.dropdownOpen
+                    };
+                    detail::paint_field_dropdown(paint, action.bounds, field, action.look, action.disabled, nullptr);
+                    continue;
+                }
                 if (action.checked.has_value()) {
                     const checkbox_props box = {.label = action.label, .checked = *action.checked};
                     detail::paint_checkbox(paint, action.bounds, box, action.look, action.disabled, nullptr);
@@ -1632,11 +1639,18 @@ namespace conjure::editor::kit {
         return mChromeOn && mVisible && submit_action(key, {}, label, checked);
     }
 
+    bool panel_shell::header_dropdown(std::string_view key, std::string_view value, bool open, rect &anchor) {
+        anchor = {};
+        return mChromeOn && mVisible && submit_action(key, {}, value, std::nullopt, &anchor, open);
+    }
+
     bool panel_shell::submit_action(
       std::string_view key,
       std::string_view icon,
       std::string_view label,
-      std::optional<bool> checked
+      std::optional<bool> checked,
+      rect *anchor,
+      bool open
     ) {
         rect bar = {};
         if (!action_bar(bar)) {
@@ -1644,9 +1658,17 @@ namespace conjure::editor::kit {
         }
         const token_set &tokens = mKit->tokens();
         const f32 size = tokens.px(metric::HEADER_ACTION);
-        const math::vec2 extent = checked.has_value() ?
+        math::vec2 extent = checked.has_value() ?
           measure(checkbox_props{.label = label}, mKit->metrics(), tokens) : math::vec2(size, size);
         const f32 right = bar.max.x - tokens.px(metric::PAD_CONTROL) - mActionWidth;
+        const bool field = anchor != nullptr;
+        if (field) {
+            const f32 room = right - bar.min.x - mWindow->DockNode->TabBar->WidthAllTabs - tokens.px(metric::GAP_ROW);
+            if (room < 64.0f * tokens.scale) {
+                return false;
+            }
+            extent.x = std::min(room, std::round(188.0f * tokens.scale));
+        }
         const math::vec2 corner(right - extent.x, centre_in(bar.min.y, bar.height(), extent.y));
         if (checked.has_value() && corner.x < bar.min.x + mWindow->DockNode->TabBar->WidthAllTabs) {
             return false;   // Keep the tab usable in a very narrow dock. The tab menu still has this choice.
@@ -1666,7 +1688,8 @@ namespace conjure::editor::kit {
             state->key.assign(key);
         }
         state->checked = checked;
-        if (checked.has_value()) {
+        state->dropdownOpen = field ? std::optional<bool>(open) : std::nullopt;
+        if (checked.has_value() || field) {
             state->label.assign(label);
         }
         if (state->icon != icon) {
@@ -1683,7 +1706,8 @@ namespace conjure::editor::kit {
         {
             const layout_guard layout;
             const id_scope panel(mChrome->mRegistryName);
-            const widget_kind kind = checked.has_value() ? widget_kind::CHECKBOX : widget_kind::ICON_BUTTON;
+            const widget_kind kind = field ? widget_kind::DROPDOWN :
+              (checked.has_value() ? widget_kind::CHECKBOX : widget_kind::ICON_BUTTON);
             widget_scope scope(key, bounds, detail::options_of(kind));
             detail::pointer_cursor(scope);
             mKit->record().append_text(scope.record_index(), label);
@@ -1694,7 +1718,10 @@ namespace conjure::editor::kit {
             state->frame = static_cast<u64>(ImGui::GetFrameCount());
             const colour_token fill = state->disabled ? colour_token::CLEAR : detail::GHOST_FILLS.pick(state->look);
             const colour_token ink = state->disabled ? colour_token::DISABLED_TEXT : colour_token::BODY_TEXT;
-            if (checked.has_value()) {
+            if (anchor != nullptr) {
+                *anchor = state->bounds;
+                scope.describe(colour_token::SUNKEN, colour_token::CONTROL_LINE, colour_token::STRONG, type_role::BODY);
+            } else if (checked.has_value()) {
                 const auto background = *checked ? colour_token::ACCENT_FILL : colour_token::SUNKEN;
                 scope.describe(background, colour_token::CONTROL_LINE, ink, type_role::BODY);
             } else {

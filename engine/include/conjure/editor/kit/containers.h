@@ -562,6 +562,7 @@ namespace conjure::editor::kit {
         std::string icon = {};
         std::string label = {};
         std::optional<bool> checked = std::nullopt;
+        std::optional<bool> dropdownOpen = std::nullopt;
         rect bounds = {};
         item_state_flags look = item_state_flags::NONE;
         u64 frame = 0;              // the ImGui frame that submitted it (0: never)
@@ -940,6 +941,12 @@ namespace conjure::editor::kit {
             [[nodiscard]] bool header_checkbox(std::string_view key, std::string_view label, bool checked);
 
             /// <summary>
+            /// A field dropdown to the left of earlier header actions. Returns a press and gives the popup its
+            /// anchor in window coordinates. An empty anchor means the tabs left no room for the dropdown.
+            /// </summary>
+            [[nodiscard]] bool header_dropdown(std::string_view key, std::string_view value, bool open, rect &anchor);
+
+            /// <summary>
             /// Opens the scrolling child the rest of the body goes in, below what was submitted so far (the panel's
             /// strips) and, when the panel shows a footer (footer() this frame or the last), above its height.
             /// Keyboard navigation crosses into it; a flush panel's scrollbar lies over it (set_flush). True when its
@@ -992,7 +999,9 @@ namespace conjure::editor::kit {
               std::string_view key,
               std::string_view icon,
               std::string_view label,
-              std::optional<bool> checked
+              std::optional<bool> checked,
+              rect *anchor = nullptr,
+              bool open = false
             );
             [[nodiscard]] bool action_bar(rect &bar) const;
             void draw_footer();

@@ -200,9 +200,9 @@ shows more at the sides than a narrow one.
 
 Choose a ratio, such as **16:9**, when every player should see the same part of your game. The picture is then the
 largest one of that shape that fits, in the middle of the window, with black bars beside it or above and below it.
-**9:16** and **3:4** are upright, taller than they are wide. The Game panel shows the same picture with the same
-bars, and changes as soon as you choose another ratio, also while the game runs. In the **Scene** view, the dashed
-frame of a 2D game camera takes the ratio's shape too.
+**9:16** and **3:4** are upright, taller than they are wide. The [Game panel](editor-tour.md#game) applies the
+ratio inside the screen you preview. It changes as soon as you choose another ratio, even while the game runs.
+In the **Scene** view, the dashed frame of a 2D game camera takes the ratio's shape too.
 
 Choosing a ratio does not change **Width** and **Height**. With **4:3** in a window of 1600 x 900, the game starts with
 bars at the sides; set a size of the same shape, such as 1200 x 900, to start without them.

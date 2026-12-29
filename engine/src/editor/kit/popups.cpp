@@ -5,6 +5,7 @@
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/views.h"
 #include "conjure/editor/kit/widget.h"
+#include "editor/kit/choice_menu.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/item_probe.h"
 #include "editor/kit/view_frame.h"
@@ -20,6 +21,7 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <functional>
 #include <optional>
 
 // The kit's popups (docs/design/04b_editor_widget_kit.md 3.16.5): the menu bar, menus, menu items, separators,
@@ -824,7 +826,13 @@ namespace conjure::editor::kit {
             colour_token chevron = colour_token::MUTED;
         };
 
-        [[nodiscard]] row_colours colours_of_row(tone emphasis, item_state_flags look, bool disabled, bool open) {
+        [[nodiscard]] row_colours colours_of_row(
+          tone emphasis,
+          item_state_flags look,
+          bool disabled,
+          bool open,
+          bool selected = false
+        ) {
             if (disabled) {
                 return row_colours{
                   colour_token::CLEAR,
@@ -849,6 +857,11 @@ namespace conjure::editor::kit {
                 colours.fill = fills.hovered;
             } else {
                 colours.fill = fills.rest;
+            }
+            if (selected) {
+                colours.fill = has(look, item_state_flags::HELD) ? colour_token::SELECTED_HELD :
+                  (colours.fill != colour_token::CLEAR ? colour_token::SELECTED_HOVERED : colour_token::ACCENT_SOFT);
+                colours.text = colour_token::ACCENT_TEXT;
             }
             return colours;
         }
@@ -899,8 +912,14 @@ namespace conjure::editor::kit {
         /// <summary>
         /// Paints a menu row (an item, or a submenu's row) in its look and records its tokens.
         /// </summary>
-        void paint_menu_row(row_scope &row, const row_content &content, const menu_columns &columns, bool open) {
-            row_colours colours = colours_of_row(content.emphasis, row.look(), row.disabled(), open);
+        void paint_menu_row(
+          row_scope &row,
+          const row_content &content,
+          const menu_columns &columns,
+          bool open,
+          bool selected = false
+        ) {
+            row_colours colours = colours_of_row(content.emphasis, row.look(), row.disabled(), open, selected);
             const bool heading = content.expanded.has_value();
             const type_role role = heading ? type_role::HEADING : type_role::CONTROL;
             if (heading && !row.disabled()) {
@@ -1364,7 +1383,7 @@ namespace conjure::editor::kit {
         return std::min(count - 1, static_cast<usize>(offset / height));
     }
 
-    bool menu_item(std::string_view key, const menu_item_props &props) {
+    static bool submit_menu_item(std::string_view key, const menu_item_props &props, bool selected) {
         kit_context &kit = require_kit();
         ImGuiContext &context = *ImGui::GetCurrentContext();
         ImGuiWindow *window = popups_require_window();
@@ -1410,7 +1429,7 @@ namespace conjure::editor::kit {
                 content.expanded = props.expanded;
                 content.nested = props.nested;
                 const bool suggested = props.suggested && context.ActiveId != 0;
-                paint_menu_row(row, content, columns, suggested);
+                paint_menu_row(row, content, columns, suggested, selected);
                 pressed = row.pressed();
                 if (heading && !row.disabled() && context.NavWindow == window && context.NavId == row.id() &&
                     context.NavMoveDir == (*props.expanded ? ImGuiDir_Left : ImGuiDir_Right)) {
@@ -1425,6 +1444,14 @@ namespace conjure::editor::kit {
             ImGui::CloseCurrentPopup();
         }
         return pressed;
+    }
+
+    bool menu_item(std::string_view key, const menu_item_props &props) {
+        return submit_menu_item(key, props, false);
+    }
+
+    bool menu_choice(std::string_view key, std::string_view label, bool selected) {
+        return submit_menu_item(key, {.label = label}, selected);
     }
 
     void menu_separator() {
@@ -1528,6 +1555,63 @@ namespace conjure::editor::kit {
             return;
         }
         end_popup_window(*mKit, mHost);
+    }
+
+    bool detail::choice_menu(
+      std::string_view key,
+      const rect &anchor,
+      const std::function<void()> &choices,
+      std::string_view action,
+      std::string_view label
+    ) {
+        kit_context &kit = require_kit();
+        const ImGuiID id = popup_id(key);
+        if (popups_require_window()->SkipItems || id == 0 || !ImGui::IsPopupOpen(id, ImGuiPopupFlags_None)) {
+            return false;
+        }
+        layout_host *host = nullptr;
+        const f32 height = place_growing_menu(id, anchor, true);
+        if (!begin_menu_popup(kit, id, anchor.width(), host, height)) {
+            return false;
+        }
+
+        // Let the same natural row widths size the popup. Cap only its list, leaving the action in the
+        // parent window. Flatten navigation so Down from the last choice reaches the action.
+        const auto &tokens = kit.tokens();
+        const f32 inset = popup_px(POPUP_PADDING, tokens) * 2.0f;
+        const f32 separator = popup_px(MENU_SEPARATOR_SPACE, tokens) * 2.0f + tokens.px(metric::LINE_WIDTH);
+        const f32 reserved = inset + separator + tokens.px(metric::CONTROL_TINY);
+        const f32 width = row_cap();
+        const f32 limit = std::max(1.0f, std::floor(height - reserved));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(std::max(0.0f, anchor.width() - inset), 0.0f), ImVec2(width, limit));
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
+        }
+        bool visible = false;
+        {
+            const popup_begin_style style(tokens, math::vec2(0.0f), 0.0f);
+            visible = ImGui::BeginChild(
+              "choices", ImVec2(0.0f, 0.0f),
+              ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY |
+                ImGuiChildFlags_AlwaysAutoResize,
+              ImGuiWindowFlags_NoBackground
+            );
+        }
+        if (visible) {
+            ImGuiWindow &child = *ImGui::GetCurrentWindowRead();
+            child.DrawList->PushClipRect(child.OuterRectClipped.Min, child.OuterRectClipped.Max, false);
+            paint_scrollbars(child);
+            child.DrawList->PopClipRect();
+            set_row_cap(child, width - child.ScrollbarSizes.x);
+            choices();
+        }
+        enter_kit_submission();
+        ImGui::EndChild();
+        leave_kit_submission();
+        menu_separator();
+        const bool pressed = menu_item(action, {.label = label});
+        end_popup_window(kit, host);
+        return pressed;
     }
 
     std::string_view to_string(context_target target) noexcept {
@@ -1729,14 +1813,7 @@ namespace conjure::editor::kit {
             const bool focused = item.id() != 0 && context.NavId == item.id() && !item.disabled();
             const bool chosen = item.pressed() || (enterUnclaimed && focused);
 
-            row_colours colours = colours_of_row(row.emphasis, item.look(), item.disabled(), false);
-            if (selected && !item.disabled()) {
-                // The selected family, as a view's selected row: everything on it in its one readable ink.
-                const bool held = has(item.look(), item_state_flags::HELD);
-                colours.fill = held ? colour_token::SELECTED_HELD :
-                  (colours.fill != colour_token::CLEAR ? colour_token::SELECTED_HOVERED : colour_token::ACCENT_SOFT);
-                colours.text = colour_token::ACCENT_TEXT;
-            }
+            row_colours colours = colours_of_row(row.emphasis, item.look(), item.disabled(), false, selected);
             item.describe(colours.fill, colour_token::CLEAR, colours.text, type_role::BODY);
             if (!item.visible()) {
                 return chosen;

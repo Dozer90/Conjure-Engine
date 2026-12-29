@@ -49,7 +49,7 @@ Usage and complete examples are described in the reference sections below.
 | Replace, close or quit a scene that has unsaved changes | `discard: true` on `scene.new`, `scene.open`, `scene.close` and `project.open`; `editor.quit {saveChanges: true}` or `{discard: true}`. Without it they are refused (see [Unsaved changes](#unsaved-changes)) |
 | Rename, move, duplicate, or delete files and folders | `asset.move`, `asset.duplicate` (see [Moving, renaming, and duplicating](#moving-and-duplicating)), `asset.delete`, `asset.delete_folder` (see [Deleting scenes and exporting](#deleting-scenes-and-exporting)) |
 | Switch a component off, or check a value | `component.set_enabled`, `component.expect` (see [Component switches and checks](#component-switches)) |
-| Change the editor's theme, code ligatures, box selection, value forms, undo limits, graphics, or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures?, boxSelection?, preciseIntersect?, rotationForm?, colourForm?, undoSteps?, undoSizeMib?, warnUnrecorded?, graphicsBackend?, gpuValidation?, matchGameExposure?}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
+| Change the editor's theme, code ligatures, box selection, value forms, undo limits, graphics, Game preview, or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures?, boxSelection?, preciseIntersect?, rotationForm?, colourForm?, undoSteps?, undoSizeMib?, warnUnrecorded?, graphicsBackend?, gpuValidation?, matchGameExposure?, gameShape?}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
 | Select a region of the Scene view | [`selection.box`](#selection-by-box) |
 | Author the game's UI and its C# | `ui.create`, `ui.get`, `ui.edit {path, expectedRevision, ops}`, `ui.generate` (see [Game UI documents](#game-ui-documents)) |
 <!-- doc-content:at_a_glance:end -->
@@ -348,12 +348,16 @@ stays.
   arguments, the answers and the errors are on [Themes](themes.md#theme-commands).
 - `editor.preferences.get` answers `{activeTheme, uiScale, codeLigatures, boxSelection, preciseIntersect,
   rotationForm, colourForm, undoSteps, undoSizeMib, warnUnrecorded, graphicsBackend, gpuValidation,
-  matchGameExposure}`. `editor.preferences.set` accepts all except `activeTheme` and `uiScale`. It changes the supplied
-  preferences and saves them (`persisted` false when they are kept for this session only). With none it answers
-  `INVALID_ARGS`. Both work headless too.
+  matchGameExposure, gameShape, gameShapes}`. `editor.preferences.set` accepts all except `activeTheme`, `uiScale`,
+  and `gameShapes`. It changes the supplied preferences and saves them (`persisted` false when they are kept for
+  this session only). With none it answers `INVALID_ARGS`. Both work headless too.
   - `codeLigatures` switches the code font's ligatures ([Fonts and code ligatures](fonts.md#code-ligatures)).
   - `graphicsBackend` (`"auto"`, `"d3d12"`, or `"vulkan"`) and `gpuValidation` (`"off"`, `"debug_layer"`, or
     `"gpu_based"`) apply the next time the editor starts or opens a project.
+  - `gameShape` names a visible Game preview. Send `{"gameShape":"9:16"}` for portrait or `{"gameShape":"free"}`
+    to fit the panel. Read `gameShapes` for available names and their `width`, `height`, and `pixels`. Zero sides
+    mean Free Aspect. Otherwise the sides are pixels when `pixels` is true and a ratio when false. Unknown,
+    hidden, or unsupported choices return `INVALID_ARGS`. Headless editors save the choice for the Game panel.
   - `matchGameExposure` lets the lit Scene view follow the brightness of the game camera.
   - `boxSelection` chooses `"intersect"`, `"origin"`, or the default `"encompass"`.
     `preciseIntersect` defaults to `false`. Only `"intersect"` uses it.

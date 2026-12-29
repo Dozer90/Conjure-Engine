@@ -1597,11 +1597,12 @@ As built (2026-11-17), the Scene and Game panels and Project Settings:
 - **Names.** The Scene panel is the former Viewport (registry name and layout key `viewport`, title "Scene"), the
   Game panel is `game`, Project Settings `project_settings`. Scene and Game open by default. History, Profiler,
   AI Session, and Export start closed. Window > Project Settings opens a separate window (#492).
-- **Shared picture.** Both views go through `ui/scene_picture` (private): the target follows the panel's rectangle in
-  framebuffer pixels every frame, a splitter drag included, so the picture is never stretched (amended 2026-12-17, the
+- **Shared picture.** Both views go through `ui/scene_picture` (private). The target follows the picture rectangle
+  in framebuffer pixels unless Game supplies a fixed preview resolution. The fit follows each frame of a
+  splitter drag so the picture is never stretched (amended 2026-12-17, the
   owner's U1 hand check, 19_ui_system.md D169: it used to keep its size while the left button was down, and a resize
-  waits for the GPU only in the frames whose size changed), nothing is drawn from a missing target or an
-  unregistered texture, a target made again gets its new colour texture registered (an unknown handle would draw the
+  waits for the GPU only in the frames whose size changed). Nothing is drawn from a missing target or an
+  unregistered texture. A rebuilt target gets its new colour texture registered (an unknown handle would draw the
   font atlas), and the texture is unregistered only while the target's renderer still has the ImGui renderer it was
   registered with. Amended 2026-12-22: "never stretched" holds for the Game panel, which sets the rectangle before it
   renders. The Scene panel renders in `update()`, before any panel draws (View order, below), so after each change of
@@ -1623,7 +1624,7 @@ As built (2026-11-17), the Scene and Game panels and Project Settings:
   and must not go through the shared `renderer::debug_draw`, which every view draws. Where the game draws nothing the
   panel shows black, as a game window does (game pixels are never themed); without a scene or an enabled camera it
   shows a message on the panel's own background. No gizmo, no picking.
-- **Input (amended 2026-12-29).** While `PLAYING`, the Game panel hands over the keyboard while focused.
+- **Input (amended 2026-12-29).** During `PLAYING`, Game gets the keyboard when focused with no popup open.
   With a normal cursor it also registers the picture with `imgui_layer`. That layer checks the window and
   pointer position before sending a press to Game. The first click can reach the HUD even with no earlier
   hover frame. An editor window over the picture takes precedence. Crossing into the editor clears the
@@ -1646,7 +1647,7 @@ As built (2026-11-17), the Scene and Game panels and Project Settings:
   `NORMAL` and keeps the game's requested mode. Calls to `set_game_cursor_mode` then replace that request
   without changing the window. A game reading its mode gets the request.
   Until a held mouse is given back, the picture accepts no new mouse press for gameplay. Key and button
-  releases still clear held input. The game keeps the keyboard while the panel has focus. A fresh click
+  releases still clear held input. The same keyboard rule applies here. A fresh click
   on the playing picture restores the latest requested mode. Releasing a button already down at Shift+F1
   cannot do this. The return click belongs to the editor. The next mouse delta is skipped. If the mode
   permits physical positions and the frame loop has one, the router and input state receive that position
@@ -1664,12 +1665,15 @@ As built (2026-11-17), the Scene and Game panels and Project Settings:
   application the picture's rectangle in window coordinates and its size in pixels (`application::set_game_picture`,
   `06_engine_loop.md` 4.2). Scripts (`Screen`, `Input.MousePosition`), camera picking, the game UI and debug text all
   measure in it, so a point under the cursor is the same pixel to each, and the first frame of a game already has the
-  size it is shown at. A resized panel is to a game a resized window, seen in the next frame. A closed panel's last
+  size it is shown at. A resize changes the scale alone for a fixed pixel preview. A closed panel's last
   picture stays the screen; until the panel was open once, the screen is the editor's window. `Input.Inject.MouseMove`
   takes the same coordinates as `Input.MousePosition`, the protocol's `input.inject` those of the window. Before #329
   scripts got the whole editor window, and picking under the cursor missed.
+- **Game previews (#330).** Free Aspect takes the panel's framebuffer size. A ratio takes the largest rectangle of
+  that shape in the panel. Pixel sizes and devices keep their own resolution and scale to fit. This gives the
+  simulated window for #329. The two fits share one rectangle for pointer routing, bars, and the picture.
 - **Aspect ratio (#329).** The panel reads the edited project's `window.aspect_ratio` every frame and frames its
-  picture with `engine::framed_picture`, on the panel's framebuffer pixels: the target, the picture's rectangle, the
+  picture with `engine::framed_picture` inside the simulated window: the target, the picture's rectangle, the
   game's screen and the GAME surface are the picture's. The bars are a second `kit::picture` under it, black, an input
   surface of their own. While playing, the mouse is the game's over them too: the panel says so with the picture it
   hands over (`game_picture::framed`), and the frame loop's one rule for both hosts passes moves and releases and
@@ -1862,7 +1866,12 @@ As built (2026-12-28), what the first games asked for:
 - **Game** (#489). Show on Play, in the panel's tab row and tab menu, brings the panel to the front when play starts. It
   waits for an open popup and for a text field that has the keyboard. On at first, kept per user. On Stop (#504)
   the displaced tab returns unless someone switched tabs in that group, moved or closed either panel, or changed
-  layouts. Another group with the keyboard keeps it.
+  layouts. The return waits for any open popup to close. Another group with the keyboard keeps it.
+  The preview dropdown to the left of Show on Play and Game Preview in the tab menu open the same choices.
+  Free Aspect, Ratios, Pixel Sizes, Apple, Android, and Custom scroll together. Customise... stays visible
+  below the scrolling choices.
+  Customise Previews expands one device group (Apple or Android) at a time above Custom. Each model has independent
+  Portrait and Landscape ticks. The full model and orientation identify each choice even when dimensions coincide.
 - **Console** (#489). Levels is a list of check boxes, Info and above at first. Group duplicates, on at first, shows
   equal lines as one with a count, at the place of the latest. Both are kept per user; the category filter is not.
 - **AI Session** (#498; `panels/session_actions`). One row for each request with its time, what it does, to what, and
@@ -2015,6 +2024,11 @@ As built (2026-11-16; additions to this design):
   `matchGameExposure`, all four on at first (added 2026-12-27), keep the choices of the Console, the Game panel, the
   Export window, and the Scene view's Shaded menu (3.14). A click writes its own key alone, by the same runs as the
   widths.
+- `gamePreviews` stores `selected` (default `free`), `hidden` (initially `800x600`), and `custom`. Custom and
+  built-in sizes use unique names. Hiding or deleting the selection returns to Free Aspect. Save checks the list
+  against the latest file before replacing it. A failed write keeps the session rows and retries against the
+  original list. On a conflict the editor adopts the saved list and keeps its local selection if still visible.
+  Saving other preferences leaves an unchanged preview list intact, including any unknown entries.
 - `graphicsBackend` (default `"auto"`) and `gpuValidation` (default `"off"`) are per user and take effect on the
   next editor start or project open. The Graphics page in Preferences sets them.
 - The settings are loaded when `editor_application` creates the `editor_context` (before the UI layer is created,
@@ -2655,8 +2669,8 @@ Required args in **bold**. Every mutating result includes `revision`. `entity` a
 | `editor.theme.set` | | `{**name**}` -> `{active, persisted}` (per-user setting, not undoable; stored with `update_user_settings`, `persisted` false when there is no user configuration folder or the file cannot be written; an unknown or invalid theme is `INVALID_ARGS`; then, as built, `NOT_AVAILABLE` while no `editor_ui_host` is registered, so headless, consistent with `editor.layout.reset`; `theme.changed` only when the active theme changes) |
 | `editor.theme.save` / `editor.theme.delete` | | `{**theme**, name?}` -> `{name, file, active}` / `{**name**}` -> `{name, file, active}` (`active` is the name of the active theme afterwards, as in `editor.theme.set` and `theme.changed`; user themes only; built-ins `INVALID_ARGS` "built-in themes are read-only; save a copy under another name"; a theme with problems is `INVALID_ARGS` with `details.problems [{rule, path, message}]`, each path below the argument it came from (`args.name` for a name problem of the `name` argument, `args.theme.<member>` otherwise), so the design's `validation` member is not returned; `save` is `NOT_AVAILABLE` without a user configuration folder; deleting the chosen theme chooses Midnight) |
 | `ui.create` / `ui.edit` / `ui.generate` / `ui.get` | M P D / M P D / M P D / P | game UI documents: [`19_ui_system.md`](19_ui_system.md) 20.1 |
-| `editor.preferences.get` | | -> `{activeTheme, uiScale, codeLigatures, boxSelection, preciseIntersect, rotationForm, colourForm, undoSteps, undoSizeMib, warnUnrecorded, graphicsBackend, gpuValidation, matchGameExposure}` (the user's preferences as this editor holds them, 3.15) |
-| `editor.preferences.set` | | `{codeLigatures?, boxSelection?:"intersect"\|"origin"\|"encompass", preciseIntersect?, rotationForm?, colourForm?, undoSteps?, undoSizeMib?, warnUnrecorded?, graphicsBackend?, gpuValidation?, matchGameExposure?}` -> the answer of `get` plus `persisted`. Supply at least one preference or receive `INVALID_ARGS`. Works headless, with no Undo step or event. See 3.8 for box selection and D30 for the Undo limits (16 to 10000 steps and 64 to 65536 MiB). Lower limits apply immediately. `update_user_settings` saves the changes. Without a configuration folder or on write failure the choices last for the session and `persisted` is false. A write failure logs one warning. See [preferences and limits](../handbook/editor/editor/guides/ai-protocol.md#themes-preferences-and-the-layout). |
+| `editor.preferences.get` | | -> `{activeTheme, uiScale, codeLigatures, boxSelection, preciseIntersect, rotationForm, colourForm, undoSteps, undoSizeMib, warnUnrecorded, graphicsBackend, gpuValidation, matchGameExposure, gameShape, gameShapes}` (the user's preferences as this editor holds them, 3.15) |
+| `editor.preferences.set` | | `{codeLigatures?, boxSelection?:"intersect"\|"origin"\|"encompass", preciseIntersect?, rotationForm?, colourForm?, undoSteps?, undoSizeMib?, warnUnrecorded?, graphicsBackend?, gpuValidation?, matchGameExposure?, gameShape?}` -> the answer of `get` plus `persisted`. Supply at least one preference or receive `INVALID_ARGS`. Works headless, with no Undo step or event. See 3.8 for box selection and D30 for the Undo limits (16 to 10000 steps and 64 to 65536 MiB). Lower limits apply immediately. `update_user_settings` saves the changes. Without a configuration folder or on write failure the choices last for the session and `persisted` is false. A write failure logs one warning. See [preferences and limits](../handbook/editor/editor/guides/ai-protocol.md#themes-preferences-and-the-layout). |
 | `editor.layout.reset` | P | -> `{}` (rebuilds the default layout, 3.14; UI state, not undoable; `PROJECT_NOT_OPEN` on the start screen, which has no layout; `NOT_AVAILABLE` without a UI host, so headless) |
 | `input.inject` / `input.clear` | | `{key?, button?, gamepadButton?, gamepad?, axis?, value?, position?, scroll?, text?, modifiers?, action:"press"\|"release"\|"tap", holdFrames?}` (`position` in the editor's window, not in the Game panel's picture; with an invalid argument nothing is injected) |
 | `view.screenshot` | A | `{path, width?, height?, camera?, gameUi?=true, format?:"png"\|"jxl", debugView?, waitFrames?}` -> `{path, width, height, frame, format}` (`debugView` as in `view.set_debug_view`, `lit` whatever the Scene panel shows; a relative `path` is relative to the project root, and the answer names the absolute one, D24) |

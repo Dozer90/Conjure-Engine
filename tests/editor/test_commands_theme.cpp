@@ -22,6 +22,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -611,6 +612,97 @@ TEST_SUITE("editor/commands_theme") {
 
     /*-------------------------------------------------------------------*/
     // editor.preferences.get / editor.preferences.set
+
+    TEST_CASE("editor.preferences - Game offers each device in portrait and landscape with a distinct name") {
+        editor_test::headless_editor editor = {};
+        const auto read = editor.ok("editor.preferences.get");
+        REQUIRE(read.root()["gameShape"].as_string() == "free");
+        const auto choices = read.root()["gameShapes"];
+        REQUIRE(choices.size() == 40);   // Free, four ratios, three shown pixel sizes, and sixteen pairs.
+        const auto check = [&](std::string_view name, u32 width, u32 height, bool pixels) {
+            CAPTURE(name);
+            usize count = 0;
+            for (const auto row : choices) {
+                if (row["name"].as_string() == name) {
+                    ++count;
+                    CHECK(row["width"].as_u64() == width);
+                    CHECK(row["height"].as_u64() == height);
+                    CHECK(row["pixels"].as_bool() == pixels);
+                }
+            }
+            CHECK(count == 1);
+        };
+        check("9:16", 9, 16, false);
+        check("1920x1080", 1920, 1080, true);
+        const auto device = [&](std::string_view name, u32 width, u32 height) {
+            check(std::format("{} Portrait", name), width, height, true);
+            check(std::format("{} Landscape", name), height, width, true);
+        };
+        device("iPhone SE (3rd generation)", 750, 1334);
+        device("iPhone 17", 1206, 2622);
+        device("iPhone Air", 1260, 2736);
+        device("iPhone 18 Pro", 1206, 2622);
+        device("iPhone 18 Pro Max", 1320, 2868);
+        device("iPad mini (A20 Pro)", 1512, 2316);
+        device("iPad 11-inch (A16)", 1640, 2360);
+        device("iPad Air 11-inch (M4)", 1640, 2360);
+        device("iPad Pro 13-inch (M5)", 2064, 2752);
+        device("Pixel 11", 1080, 2424);
+        device("Pixel 11 Pro", 1280, 2856);
+        device("Pixel 11 Pro XL", 1344, 2992);
+        device("Galaxy S26", 1080, 2340);
+        device("Galaxy S26 Ultra", 1440, 3120);
+        device("Galaxy A57 5G", 1080, 2340);
+        device("Galaxy Tab S12+", 1752, 2800);
+        CHECK_FALSE(settings_file(editor).has_value());
+    }
+
+    TEST_CASE("editor.preferences.set - Game previews save locally without changing the project or Undo") {
+        editor_test::headless_editor editor = {};
+        const auto &config = editor.context().user_config_directory();
+        CONJURE_REQUIRE_OK(update_user_settings(config, [](editor_user_settings &settings) {
+            settings.codeLigatures = false;
+            settings.previews.custom.push_back({"Poster", 4, 5});
+        }));
+        const u64 revision = editor.context().revision();
+        const usize steps = editor.context().undo().size();
+        for (const auto name : {"9:16", "iPhone Air Landscape", "free", "1920x1080"}) {
+            CAPTURE(name);
+            const auto result = editor.ok("editor.preferences.set", core::json::object({{"gameShape", name}}));
+            CHECK(result.root()["gameShape"].as_string() == name);
+            CHECK(result.root()["persisted"].as_bool());
+            const auto saved = settings_file(editor);
+            REQUIRE(saved.has_value());
+            CHECK(saved->previews.selected == name);
+            CHECK_FALSE(saved->codeLigatures);
+            REQUIRE(saved->previews.custom.size() == 1);
+            CHECK(saved->previews.custom.front().name == "Poster");
+        }
+        editor.context().user_settings().previews.custom.push_back({"Huge", 65535, 12, true});
+        for (const auto name : {"800x600", "Missing", "", "Huge"}) {
+            const auto response = editor.send("editor.preferences.set", core::json::object({{"gameShape", name}}));
+            REQUIRE_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+            if (std::string_view(name) == "Huge") {
+                CHECK(response.errorMessage.find("pixels per side") != std::string::npos);
+            }
+            CHECK(editor.context().user_settings().previews.selected == "1920x1080");
+        }
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("editor.preferences.set - a failed preview save lasts for the session and warns") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.context().user_config_directory() / USER_SETTINGS_FILE_NAME;
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directories(file, error));
+        const auto choice = editor.ok("editor.preferences.set", core::json::object({{"gameShape", "4:3"}}));
+        CHECK_FALSE(choice.root()["persisted"].as_bool(true));
+        CHECK(editor.ok("editor.preferences.get").root()["gameShape"].as_string() == "4:3");
+        CHECK(warnings_about(editor, "the Game preview could not be saved") == 1);
+        CHECK(std::filesystem::is_directory(file));
+    }
 
     TEST_CASE("editor.preferences.get - the user's preferences as the editor holds them") {
         editor_test::headless_editor editor = {};

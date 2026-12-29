@@ -386,6 +386,9 @@ namespace conjure::editor::kit {
     /// </summary>
     [[nodiscard]] CONJURE_API bool menu_item(std::string_view key, const menu_item_props &props);
 
+    /// <summary>A dropdown choice in a grouped menu. Highlights the current value as in a popup list.</summary>
+    [[nodiscard]] CONJURE_API bool menu_choice(std::string_view key, std::string_view label, bool selected);
+
     /// <summary>
     /// Call just before 'count' consecutive results in a popup menu. Returns the index to highlight and accept from
     /// the search field: the visible row under the pointer, or zero for the best match when no row has the pointer.

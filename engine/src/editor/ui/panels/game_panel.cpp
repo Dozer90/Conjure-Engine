@@ -1,6 +1,8 @@
 #include "conjure/editor/ui/panels/game_panel.h"
 
+#include "editor/core/game_shapes.h"
 #include "editor/core/scene_view.h"
+#include "editor/ui/panels/game_preview_menu.h"
 #include "editor/ui/scene_picture.h"
 #include "editor/ui/ui_common.h"
 
@@ -12,6 +14,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/aspect_ratio.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/imgui_layer.h"
 #include "conjure/engine/layer_stack.h"
@@ -132,21 +135,45 @@ namespace conjure::editor::ui {
             }
         }
 
-        /// <summary>
-        /// Where the game's picture goes in the panel's 'area', both in window coordinates: the rectangle the project's
-        /// aspect ratio gives it in the area's framebuffer pixels (engine::framed_picture, as the exported game's
-        /// window has it); 'area' itself where the picture covers it.
-        /// </summary>
-        [[nodiscard]] kit::rect picture_area(const editor_context &context, const kit::rect &area) {
-            const math::vec2 size = area.max - area.min;
-            const math::uvec2 pixels = scene_picture::pixels_of(size);
-            const math::urect place = engine::framed_picture(pixels, game_aspect_ratio(context));
+        struct game_preview {
+            kit::rect area = {};
+            math::uvec2 pixels = math::uvec2(0);
+        };
+
+        [[nodiscard]] kit::rect fit_picture(const kit::rect &area, math::uvec2 pixels, math::urect place) {
             if (math::uvec2(place.width, place.height) == pixels) {
                 return area;
             }
-            const math::vec2 units = size / math::vec2(pixels);
+            const math::vec2 units = (area.max - area.min) / math::vec2(pixels);
             const math::vec2 corner = area.min + math::vec2(math::uvec2(place.x, place.y)) * units;
             return kit::rect::at(corner, math::vec2(math::uvec2(place.width, place.height)) * units);
+        }
+
+        // Fit the simulated screen into the panel, then frame the game's picture in that screen, just
+        // as the player does in its window. Only the inner picture is rendered and receives new presses.
+        [[nodiscard]] game_preview picture_area(editor_context &context, const kit::rect &body) {
+            auto &menu = context.user_settings().previews;
+            const auto *shape = find_game_shape(menu, menu.selected);
+            const auto panel = scene_picture::pixels_of(body.max - body.min);
+            if (shape != nullptr) {
+                if (const auto problem = game_shape_problem(context, *shape); !problem.empty()) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "{} Using Free Aspect.", problem);
+                    menu.selected = "free";
+                    shape = nullptr;
+                }
+            }
+            const auto ratio = game_aspect_ratio(context);
+            if (shape == nullptr) {
+                // Keep Free Aspect's original rounding, including on high-density displays.
+                const auto area = fit_picture(body, panel, engine::framed_picture(panel, ratio));
+                return {area, scene_picture::pixels_of(area.max - area.min)};
+            }
+            const auto outer = engine::framed_picture(panel, {shape->width, shape->height});
+            const auto screen = fit_picture(body, panel, outer);
+            const auto pixels = shape->pixels ? math::uvec2(shape->width, shape->height) :
+              math::uvec2(outer.width, outer.height);
+            const auto inner = engine::framed_picture(pixels, ratio);
+            return {fit_picture(screen, pixels, inner), math::uvec2(inner.width, inner.height)};
         }
 
         /// <summary>
@@ -184,7 +211,8 @@ namespace conjure::editor::ui {
 
     game_panel::game_panel() :
         editor_panel("Game"),
-        mPicture(std::make_unique<scene_picture>("Game panel", picture_format::RGBA8_UNORM)) {}
+        mPicture(std::make_unique<scene_picture>("Game panel", picture_format::RGBA8_UNORM)),
+        mPreviews(std::make_unique<game_preview_menu>()) {}
 
     // Out of line: scene_picture is complete only here.
     game_panel::~game_panel() = default;
@@ -254,39 +282,56 @@ namespace conjure::editor::ui {
         }
     }
 
+    void game_panel::request_previews() {
+        mPreviews->request();
+    }
+
     void game_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
         if (shell.header_checkbox("show_on_play", "Show on Play", context.user_settings().showOnPlay)) {
             toggle_show_on_play(context);
         }
+        mPreviews->draw(context, shell);
         mDrawnSinceUpdate = true;
         // A stock ImGui widget here would show the canary (04b 3.16.7): the Game view is drawn with the kit alone.
         const kit::stock_canary_scope canary;
         const math::vec2 available = kit::available_size();
         const kit::rect body =
           kit::rect::at(kit::layout_cursor(), math::vec2(std::max(available.x, 1.0f), std::max(available.y, 1.0f)));
-        // The picture in the panel: all of it, or the project's aspect ratio of it between black bars.
-        const kit::rect area = picture_area(context, body);
-        const bool framed = area.min != body.min || area.max != body.max;
-        mRectMin = area.min;
-        mRectSize = area.max - area.min;
-        mPicture->set_rectangle(mRectMin, mRectSize);
-
-        // The camera view.screenshot calls "game", into this panel's own target; the renderer derives the
-        // projection's aspect from the target, which has the picture's shape.
+        // Apply the project framing inside the preview before sizing the target.
+        auto preview = picture_area(context, body);
+        const auto setRectangle = [&] {
+            mRectMin = preview.area.min;
+            mRectSize = preview.area.max - preview.area.min;
+            const bool fit = context.user_settings().previews.selected == "free";
+            mPicture->set_rectangle(mRectMin, mRectSize, fit ? math::uvec2(0) : preview.pixels);
+        };
+        setRectangle();
+        // The camera view.screenshot calls "game". The renderer derives the projection's aspect
+        // from the target, including when the panel shows it at a different scale.
         mStatus = context.has_scene() ? game_view_status::NO_CAMERA : game_view_status::NO_SCENE;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (context.has_scene()) {
-            const core::result<renderer::render_view> view = resolve_camera_view(context, "game", {});
+            const auto view = resolve_camera_view(context, "game", {});
             if (view.has_value()) {
                 mStatus = game_view_status::CAMERA;
-                (void) mPicture->render(context.renderer(), view.value());
+            }
+            // Without a camera the game UI draws alone on a cleared target while playing or paused.
+            const auto render = [&] {
+                return view.has_value() ? mPicture->render(context.renderer(), view.value()) :
+                  context.play().is_editing() || mPicture->prepare(context.renderer());
+            };
+            auto &choice = context.user_settings().previews.selected;
+            if (!render() && context.renderer() != nullptr && choice != "free") {
+                // The driver can run out of memory below its dimension limit. prepare logged its reason.
+                choice = "free";
+                preview = picture_area(context, body);
+                setRectangle();
+                (void) render();
             }
         }
-        // With no camera a game still needs its picture: the game UI draws on it alone (19 13.18).
-        if (mStatus == game_view_status::NO_CAMERA && !context.play().is_editing()) {
-            (void) mPicture->prepare(context.renderer());
-        }
 #endif
+        const kit::rect area = preview.area;
+        const bool framed = area.min != body.min || area.max != body.max;
         // The picture over black, the colour of game pixels nothing was drawn into (the runtime's window shows black
         // where its views drew nothing; game pixels are never themed, 04_editor.md 3.15), only a texture the picture
         // hands out. With no camera the game UI still draws on the picture, cleared to black (19 13.18), so the
@@ -341,7 +386,8 @@ namespace conjure::editor::ui {
         // HIDDEN never holds the mouse. Let the picture take a normal press, even while the editor
         // is showing the pointer. Shift+F1 on a focused Game waits for a new focus or a click.
         const bool hidden = context.engine().game_cursor_mode() == platform::cursor_mode::HIDDEN;
-        const bool gainedFocus = hidden && !mKeyboardToGame && kit::window_focused();
+        const bool popup = kit::any_popup_open();
+        const bool gainedFocus = hidden && !mKeyboardToGame && kit::window_focused() && !popup;
         const bool reclaim = !context.editor_holds_pointer() && (gainedFocus || (reply.pressed && mPressedReleased));
         const bool released = editor_has_mouse(context, reclaim) && !hidden && !mHoverToGame;
         const engine::engine_context &engineContext = context.engine_context();
@@ -366,12 +412,12 @@ namespace conjure::editor::ui {
                 hand_over_game_mouse(context, area);
             }
         }
-        mKeyboardToGame = playing && focused;
+        mKeyboardToGame = playing && focused && !popup;
 
         // Playing or paused, the picture is the GAME surface (19 14.8, 6.5): its rectangle in window coordinates,
         // the ones pointer events carry, onto the pixels of the target it shows, which the game UI draws into (19
-        // 13.18). That is the target drawn this frame, which follows the panel's size every frame, a splitter drag
-        // included, or the one kept from an earlier frame, else the size the picture would give one.
+        // 13.18). Use the target drawn this frame, or the one kept from an earlier frame, else the size the
+        // picture would give one. Fixed sizes keep their pixel count through a splitter drag.
         // Paused, the surface stays, so the game UI keeps drawing (19 4.5); only a person's input stays with the
         // editor. A panel with no area has no surface, and outside a game there is none.
         const bool drawnInto = mStatus == game_view_status::CAMERA || !context.play().is_editing();
@@ -397,7 +443,7 @@ namespace conjure::editor::ui {
     void game_panel::skip_contents(editor_context &context, const kit::panel_shell &shell) {
         // A hidden tab cannot keep last frame's claim on the workspace's object shortcuts.
         mKeyboardToGame = false;
-        const kit::rect area = picture_area(context, shell.body());
-        hand_over_game_picture(context, area, scene_picture::pixels_of(area.max - area.min), false);
+        const auto preview = picture_area(context, shell.body());
+        hand_over_game_picture(context, preview.area, preview.pixels, false);
     }
 }

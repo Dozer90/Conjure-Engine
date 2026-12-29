@@ -167,7 +167,8 @@ status bar  ● AI port, clients                                      build, GPU
 Every panel window is identified by its registry name (`"{title}###{name}"` without the dock chrome), so a saved
 layout survives a title change and two panels with the same title stay two windows; `dockspace_id()` is the
 dockspace's ImGui id. Tabs have no close button: a right click on a tab opens its menu, with Close, Close others,
-Undock, and Reset layout, and on the Game panel's tab Show on Play as well. The Window menu shows and hides panels too.
+Undock, and Reset layout, and on the Game panel's tab Show on Play and Game Preview. The Window menu shows and
+hides panels too.
 
 The layout lives in the project, in `.conjure/editor_layout.ini` (`LAYOUT_FILE`,
 `"project://.conjure/editor_layout.ini"`), read and written through the project's file system, never by ImGui itself. It
@@ -459,8 +460,10 @@ row is deleted. A script does not: its row goes with its file.
 
 The default layout puts Scene and Game as tabs in the central node. Both are open by default.
 
-**Pictures.** The Scene and Game panels each draw a camera into a render target of their own, the size of their
-picture, and show it with the kit. The Scene panel queues its view in `update()` every frame it is open, also while
+**Pictures.** Scene and Game each draw a camera into a separate render target and show it with the kit.
+Scene, Free Aspect, and ratio previews size the target from the picture rectangle. Pixel and device previews
+keep their own resolution as the rectangle changes.
+The Scene panel queues its view in `update()` every frame it is open, also while
 its tab is behind another one; the Game panel queues while it draws, so only while it is visible. The editor camera
 is therefore always the first view the renderer draws (after a `view.screenshot`'s) and the game camera the second,
 so the state the renderer keeps per view (auto-exposure history, among others) never passes from one camera to the
@@ -638,15 +641,23 @@ while another action waits is refused with a message too.
 `"game"` (the camera `engine::find_main_camera` picks, as the runtime does: a main camera first, then the highest
 priority), as the runtime presents it: with that camera's post-processing, its `post_process` overrides included, and
 the debug lines the game draws. It has no gizmo, no picking and no editor overlays. Where the game draws nothing it
-shows black, as a game window does; game pixels never take the theme's colours. When the project has an aspect ratio,
-the picture is the largest of that shape in the panel, centred between black bars (`engine::framed_picture`). Playing
-or paused, the panel has the play border at its edge. `status()` reports `game_view_status::NO_SCENE`, `NO_CAMERA`, or
+shows black, as a game window does. Game pixels never take the theme's colours.
+
+The Game preview fits the simulated screen into the panel with `engine::framed_picture`. Free Aspect fills the
+panel. A ratio uses the fitted size in framebuffer pixels. A pixel size keeps the chosen resolution. A second fit
+applies the project's aspect ratio within that screen. The resulting rectangle in window coordinates and target
+size in pixels can differ. Pass both to `scene_picture::set_rectangle` to keep the camera and HUD at the chosen
+resolution when the panel shrinks.
+
+Playing or paused, the panel has the play border at its edge. `status()` reports `game_view_status::NO_SCENE`,
+`NO_CAMERA`, or
 `CAMERA`. With no camera, a running game's UI can still draw over black. The panel shows a notice when it has neither
 a camera view nor game UI to display.
 
 While playing, the panel hands input to the game: the mouse while the cursor is over the picture or the bars beside it
-(or a press that began there is held), and the keyboard while the panel has focus. ImGui is told to leave those events
-to the engine from the next frame on; `routes_mouse_to_game()` and `routes_keyboard_to_game()` report the last frame.
+(or a press that began there is held), and the keyboard while the panel has focus and no popup is open.
+ImGui leaves those events to the engine from the next frame on. `routes_mouse_to_game()` and
+`routes_keyboard_to_game()` report the last frame.
 The game shares the editor's window, so a cursor mode it sets (hidden, captured or disabled) holds for the editor too.
 The panel gives the cursor back (mode `NORMAL`) when play stops or pauses, and when the game stops getting the panel's
 input (another panel takes the focus while the game holds the cursor or the cursor is off the picture, or the panel is
@@ -659,7 +670,7 @@ Shift+F1 and Play > Release Mouse take the mouse back while the game goes on
 (`engine::application::release_game_cursor`), and so does a pause: the cursor shows, and no mouse event reaches the
 game, over the picture either, whatever cursor mode the game sets meanwhile. A click on the picture of the playing
 game gives it back in the mode the game set last (`return_game_cursor`); the game sees neither that click nor a jump
-of the mouse. Stop ends it. Until the click the keyboard stays the game's while the panel has focus. When only the
+of the mouse. Stop ends it. The same keyboard rule applies until the click. When only the
 focus goes to another panel, the mode is kept and a click on the picture brings it back too, but a hover over the
 picture is the game's, as it is any game's.
 

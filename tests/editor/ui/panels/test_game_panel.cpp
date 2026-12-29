@@ -420,6 +420,67 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("game_panel - Game preview popups keep typing and the pointer out of gameplay") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("play.start");
+        engine::application &app = editor.context().engine();
+        auto probe = std::make_unique<game_panel_input_layer>(editor.context());
+        game_panel &panel = probe->mPanel;
+        app.layers().push_layer(std::move(probe));
+        app.layers().push_layer(std::make_unique<engine::imgui_layer>());
+        editor.pump();
+        editor_test::ui_kit uiKit;
+        testing::temp_directory fonts = {};
+        uiKit.load_fonts(fonts.path());
+        auto &window = CONJURE_REQUIRE_NOT_NULL(app.context().window);
+        auto &events = CONJURE_REQUIRE_NOT_NULL(window.as_null());
+        const auto &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        const auto click = [&](math::vec2 at) {
+            events.push_event(platform::mouse_move_event{.position = at});
+            editor.pump(2);
+            for (const auto action : {platform::button_action::PRESS, platform::button_action::RELEASE}) {
+                events.push_event(platform::mouse_button_event{
+                  .button = platform::mouse_button::LEFT, .action = action
+                });
+                editor.pump();
+            }
+            editor.pump(4);
+        };
+        const auto press = [&](bool reachesGame) {
+            CHECK(panel.routes_keyboard_to_game() == reachesGame);
+            CHECK(ImGui::GetIO().WantCaptureKeyboard == !reachesGame);
+            events.push_event(platform::key_event{
+              .keyCode = platform::key::W, .action = platform::button_action::PRESS
+            });
+            editor.pump();
+            CHECK(input.snapshot().is_key_down(platform::key::W) == reachesGame);
+            events.push_event(platform::key_event{
+              .keyCode = platform::key::W, .action = platform::button_action::RELEASE
+            });
+            editor.pump(2);
+            REQUIRE_FALSE(input.snapshot().is_key_down(platform::key::W));
+        };
+        editor.pump(3);
+        click(panel.rect_min() + panel.rect_size() * 0.5f);
+        press(true);
+        CONJURE_REQUIRE_OK(app.set_game_cursor_mode(platform::cursor_mode::HIDDEN));
+        CONJURE_REQUIRE_OK(app.release_game_cursor());
+        panel.request_previews();
+        editor.pump(4);
+        press(false);
+        CHECK(app.game_cursor_released());
+        const auto &record = uiKit.kit().record();
+        click(CONJURE_REQUIRE_NOT_NULL(record.find("customise")).bounds.centre());
+        click(CONJURE_REQUIRE_NOT_NULL(record.find("add_preview")).bounds.centre());
+        click(CONJURE_REQUIRE_NOT_NULL(record.find("##preview_name")).bounds.centre());
+        press(false);
+        CHECK(app.game_cursor_released());
+        click(CONJURE_REQUIRE_NOT_NULL(record.find("cancel")).bounds.centre());
+        press(true);
+        CHECK_FALSE(app.game_cursor_released());
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("regression - #306 the first press over the Game picture reaches the HUD once at the pointer") {
         // A real screen with one button in its top left quarter. The rest belongs to gameplay.
         editor_test::headless_editor_options options = {};
@@ -1325,6 +1386,35 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("game_panel - pixel previews give scripts and the HUD the same scaled pointer without a camera") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto &block = CONJURE_REQUIRE_NOT_NULL(context.scripting()).frame_block();
+        auto &events = CONJURE_REQUIRE_NOT_NULL(CONJURE_REQUIRE_NOT_NULL(context.engine_context().window).as_null());
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("editor.preferences.set", core::json::object({{"gameShape", "1920x1080"}}));
+        (void) editor.ok("play.start");
+        for (const auto scale : {1.0f, 2.0f}) {
+            ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+            draw_placed(context, panel, scope, math::vec2(20.0f), math::vec2(480.0f, 380.0f));
+            const auto point = panel.rect_min() + panel.rect_size() * 0.25f;
+            events.push_event(platform::mouse_move_event{.position = point});
+            editor.pump();
+            CHECK(block.screen_width == 1920);
+            CHECK(block.screen_height == 1080);
+            const math::vec2 pixel(
+              block.input.mouse_x * block.content_scale_x, block.input.mouse_y * block.content_scale_y
+            );
+            CHECK(same_point(pixel, math::vec2(480.0f, 270.0f)));
+            CHECK(same_point(game_surface(context).to_surface(point), pixel));
+            CHECK(same_point(context.engine().current_game_screen().to_pixels(point), pixel));
+        }
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("game_panel - a panel resized during play is a resized screen to scripts from the next frame on") {
         // As a resized window is: what a game read once stays what it read, and the next frame has the new size.
         editor_test::headless_editor editor = {};
@@ -1369,6 +1459,107 @@ TEST_SUITE("editor/ui/panels/game_panel") {
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("game_panel - ratios fit the panel while a pixel preview keeps its camera target through resize") {
+        editor_test::picture_editor fixture = {};
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        (void) fixture.add_camera("Main", core::json::document::object(), math::vec3(0.0f, 0.0f, 4.0f));
+        fixture.end_frame();
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        game_panel panel = {};
+        const auto frame = [&](f32 width) {
+            draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(width, 380.0f));
+            fixture.end_frame();
+            const auto &drawn = CONJURE_REQUIRE_NOT_NULL(fixture.last_window_scene());
+            REQUIRE(drawn.views.size() == 1);
+            const auto &target = CONJURE_REQUIRE_NOT_NULL(fixture.window_renderer().get_render_target(
+              drawn.views.front().target
+            ));
+            CHECK(context.engine().current_game_screen().pixels == target.size());
+            return target.size();
+        };
+        const auto initial = frame(480.0f);
+        (void) fixture.ok("editor.preferences.set", core::json::object({{"gameShape", "9:16"}}));
+        const auto portrait = frame(480.0f);
+        CHECK(portrait.y == initial.y);
+        CHECK(portrait.x == engine::framed_picture(initial, {9, 16}).width);
+        CHECK(panel.rect_min().x > body_rect(panel).min.x);
+        (void) fixture.ok("play.start");
+        (void) fixture.ok("editor.preferences.set", core::json::object({{"gameShape", "1920x1080"}}));
+        CHECK(frame(480.0f) == math::uvec2(1920, 1080));
+        CHECK(same_point(panel.rect_size(), math::vec2(480.0f, 270.0f)));
+        (void) fixture.ok("play.pause");
+        CHECK(frame(320.0f) == math::uvec2(1920, 1080));
+        CHECK(same_point(panel.rect_size(), math::vec2(320.0f, 180.0f)));
+        CHECK(game_surface(context).surfaceSize == math::vec2(1920.0f, 1080.0f));
+        (void) fixture.ok("editor.preferences.set", core::json::object({{"gameShape", "free"}}));
+        CHECK(frame(480.0f) == initial);
+        (void) fixture.ok("play.stop");
+    }
+
+    TEST_CASE("game_panel - project framing inside a pixel preview rejects bar presses and keeps drags") {
+        testing::temp_directory directory("editor_game_panel_nested");
+        {
+            std::ofstream project(directory.path() / "project.cnjr", std::ios::binary);
+            project << R"({"schema_version": 1, "name": "framed", "window": {"aspect_ratio": "1:1"}})";
+        }
+        editor_test::picture_editor fixture(directory.path());
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        (void) fixture.add_camera("Main", core::json::document::object(), math::vec3(0.0f, 0.0f, 4.0f));
+        fixture.end_frame();
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        game_panel panel = {};
+        (void) fixture.ok("editor.preferences.set", core::json::object({{"gameShape", "1920x1080"}}));
+        (void) fixture.ok("play.start");
+        const auto frame = [&] {
+            draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(480.0f, 400.0f));
+            fixture.end_frame();
+        };
+        frame();
+        const auto screen = context.engine().current_game_screen();
+        REQUIRE(screen.pixels == math::uvec2(1080));
+        REQUIRE(same_point(panel.rect_size(), math::vec2(270.0f)));
+        const auto body = body_rect(panel);
+        const auto centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        const auto inner = math::vec2(body.min.x + 12.0f, centre.y);
+        const auto outer = math::vec2(centre.x, body.min.y + 8.0f);
+        CHECK(same_point(screen.to_pixels(centre), math::vec2(540.0f)));
+        CHECK_FALSE(screen.contains(inner));
+        CHECK_FALSE(screen.contains(outer));
+        auto &events = CONJURE_REQUIRE_NOT_NULL(CONJURE_REQUIRE_NOT_NULL(context.engine_context().window).as_null());
+        const auto &input = CONJURE_REQUIRE_NOT_NULL(context.engine_context().input);
+        const auto click = [&](math::vec2 pos, bool down) {
+            scope.set_mouse(pos, down);
+            platform::mouse_button_event button = {};
+            button.button = platform::mouse_button::LEFT;
+            button.action = down ? platform::button_action::PRESS : platform::button_action::RELEASE;
+            events.push_event(platform::mouse_move_event{.position = pos});
+            events.push_event(button);
+            frame();
+        };
+        scope.set_mouse(centre, false);
+        frame();
+        frame();
+        for (const auto bar : {inner, outer}) {
+            click(bar, true);
+            CHECK_FALSE(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+            click(bar, false);
+        }
+        click(centre, true);
+        REQUIRE(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+        events.push_event(platform::mouse_move_event{.position = outer});
+        scope.set_mouse(outer, true);
+        frame();
+        CHECK(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+        CHECK(input.snapshot().mousePosition == outer);
+        click(outer, false);
+        CHECK(input.snapshot().is_mouse_button_released(platform::mouse_button::LEFT));
+        (void) fixture.ok("play.stop");
+    }
 
     TEST_CASE("game_panel - while playing the GAME surface maps onto the target the picture drew") {
         editor_test::picture_editor fixture = {};

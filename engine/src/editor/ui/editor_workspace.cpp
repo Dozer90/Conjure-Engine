@@ -769,6 +769,10 @@ namespace conjure::editor::ui {
             if (kit::menu_item("game_show_on_play", {.label = "Show on Play", .checked = show})) {
                 game->toggle_show_on_play(context);
             }
+            if (kit::menu_item("game_preview_menu", {.label = "Game Preview"})) {
+                (void) show_panel("game");
+                game->request_previews();
+            }
             kit::menu_separator();
         }
         // Without a project there is no layout to reset (the start screen's Themes panel).

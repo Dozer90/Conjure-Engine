@@ -21,11 +21,21 @@
 namespace conjure::editor::kit {
     struct button_props;
     struct checkbox_props;
+    struct dropdown_props;
 }
 
 namespace conjure::editor::kit::detail {
 
     /// <summary>Also used by dock chrome, where the bar paints after its controls were submitted.</summary>
+    void paint_field_dropdown(
+      const painter &paint,
+      const rect &bounds,
+      const dropdown_props &props,
+      item_state_flags look,
+      bool disabled,
+      widget_scope *scope
+    );
+
     void paint_checkbox(
       const painter &paint,
       const rect &bounds,

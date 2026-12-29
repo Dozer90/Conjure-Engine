@@ -45,10 +45,10 @@ namespace conjure::editor::ui {
         unregister_texture();
     }
 
-    void scene_picture::set_rectangle(const math::vec2 &origin, const math::vec2 &size) {
+    void scene_picture::set_rectangle(const math::vec2 &origin, const math::vec2 &size, math::uvec2 targetPixels) {
         mOrigin = origin;
         mSize = math::vec2(std::max(size.x, 1.0f), std::max(size.y, 1.0f));
-        mPixels = pixels_of(mSize);
+        mPixels = targetPixels.x > 0 && targetPixels.y > 0 ? targetPixels : pixels_of(mSize);
         mHasRectangle = true;
     }
 
