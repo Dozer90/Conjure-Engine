@@ -178,6 +178,7 @@ namespace conjure::editor::ui {
             std::unique_ptr<asset_part_cache> mPartCache{};     // the meshes of the model dragged or listed last
             asset_part_source mPartSource = {};                 // what a mesh slot asks for them, given to every walk
             object_source mObjects = {};
+            property_list_edit mListEdit = {};
             core::uuid mApplyEntity = {};
             std::string mApplyProblem = "";
             u64 mApplyRevision = 0;

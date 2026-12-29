@@ -471,6 +471,31 @@ namespace conjure::editor::ui {
             return true;
         }
 
+        /// <summary>Use the element type even for an empty list. A vacant reference keeps its wire spelling.</summary>
+        [[nodiscard]] core::json::document new_script_item(scripting::script_field_kind element) {
+            using kind = scripting::script_field_kind;
+            switch (element) {
+                case kind::BOOL:
+                    return core::json::init_value(false).to_document();
+                case kind::ASSET:
+                case kind::STRING:
+                    return core::json::init_value("").to_document();
+                case kind::FLOAT:
+                case kind::DOUBLE:
+                    return core::json::init_value(0.0).to_document();
+                case kind::VEC2:
+                    return core::json::array({0.0, 0.0});
+                case kind::VEC3:
+                    return core::json::array({0.0, 0.0, 0.0});
+                case kind::VEC4:
+                case kind::QUAT:
+                case kind::COLOR:
+                    return core::json::array({0.0, 0.0, 0.0, 0.0});
+                default:
+                    return core::json::init_value(0).to_document();
+            }
+        }
+
         /// <summary>
         /// Field details from a script's class, including list elements, asset types, help and bounds. A field the
         /// class no longer has (nullptr) keeps only what its stored shape says.
@@ -483,7 +508,12 @@ namespace conjure::editor::ui {
                 return known;
             }
             known.list = field->kind == scripting::script_field_kind::LIST;
+            if (known.list) {
+                known.newItem = new_script_item(field->elementKind);
+                known.elementType = scripting::to_string(field->elementKind);
+            }
             known.help = field->meta.root()["tooltip"].as_string();
+            known.category = field->meta.root()["category"].as_string();
             known.range = script_range(*field);
             switch (known.list ? field->elementKind : field->kind) {
                 case scripting::script_field_kind::FLOAT:
@@ -1592,6 +1622,9 @@ namespace conjure::editor::ui {
         if (kit::current() == nullptr) {
             forget_markers();
             return;
+        }
+        if (!mListEdit.owner.empty() && mListEdit.frame + 1 != kit::require_kit().frame()) {
+            mListEdit = {};
         }
         // A stock ImGui widget here would show the canary (3.16.7): the inspector draws with the kit alone.
         const kit::stock_canary_scope canary;
@@ -2811,6 +2844,10 @@ namespace conjure::editor::ui {
                 };
             }
             property_walk walk = {};
+            const std::string listScope =
+              std::format("{}/{}/{}/{}", mObjects.scene, mObjects.play, valueScope, hash);
+            walk.listScope = listScope;
+            walk.listEdit = &mListEdit;
             walk.basePath = fieldsPath;
             walk.basePointer = fieldsPointer;
             walk.marks = playing ? &marks : nullptr;
@@ -2880,7 +2917,8 @@ namespace conjure::editor::ui {
                     if (declared != nullptr) {
                         using kind = scripting::script_field_kind;
                         const auto element = declared->kind == kind::LIST ? declared->elementKind : declared->kind;
-                        discrete = discrete || element == kind::ENUM || element == kind::ENTITY ||
+                        discrete = discrete || (declared->kind == kind::LIST && kit::drag_of_frame() == 0) ||
+                          element == kind::ENUM || element == kind::ENTITY ||
                           element == kind::ASSET;
                     }
                     if (reset && !playing && same_json_value(field.item, defaults.root()[field.key])) {

@@ -8,9 +8,11 @@ namespace Conjure.TestScripts;
 public sealed class InspectorProbe : ScriptBehaviour
 {
     [Range(0.0, 10.0)]
+    [Category("Movement")]
     [Tooltip("Speed in metres per second")]
     public float Speed = 3.0f;
 
+    [Category("")]
     public Mode Current = Mode.Run;
 
     [HideInInspector]

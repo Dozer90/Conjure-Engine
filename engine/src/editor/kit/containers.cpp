@@ -1,6 +1,7 @@
 #include "conjure/editor/kit/containers.h"
 
 #include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
 #include "editor/kit/edit_session.h"
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <iterator>
@@ -3484,6 +3486,11 @@ namespace conjure::editor::kit {
         label({text, type_role::CAPTION, colour}, place(math::vec2(0.0f, height)));
     }
 
+    bool property_section::revealing(std::string_view key) const noexcept {
+        const property_reveal *reveal = mGrid->mReveal;
+        return mRevealHere && (reveal->wants_row(key) || reveal->passes_through(key));
+    }
+
     f32 property_section::indent() const noexcept {
         const token_set &tokens = mKit->tokens();
         return static_cast<f32>(mDepth) * (tokens.px(metric::ICON_TINY) + tokens.px(metric::GAP_ICON_TEXT));
@@ -3502,6 +3509,58 @@ namespace conjure::editor::kit {
 
     /*-----------------------------------------------------------------------*/
     // property_row
+
+    namespace {
+        // The grip sits in the indent. Keep the status slot for pins and the asset slot's cross for clearing.
+        void list_controls(property_list_item &item, property_row_slots &slots, const rect &first) {
+            kit_context &kit = require_kit();
+            const auto &tokens = kit.tokens();
+            const f32 unit = tokens.px(metric::LINE_WIDTH);
+            const f32 side = std::min(tokens.px(metric::CONTROL_TINY), slots.values.width());
+            const rect bin = rect::at(math::vec2(first.max.x - side, first.min.y), math::vec2(side, first.height()));
+            slots.values.max.x = std::max(slots.values.min.x, bin.min.x - tokens.px(metric::GAP_ROW));
+            {
+                widget_scope remove("remove_item", bin, detail::options_of(widget_kind::ICON_BUTTON));
+                const bool hot = remove.hovered() || remove.held();
+                const auto fill = hot ? colour_token::ERROR_SOFT : colour_token::CLEAR;
+                const auto ink = hot ? colour_token::ERR : colour_token::MUTED;
+                remove.describe(fill, colour_token::CLEAR, ink, type_role::BODY);
+                kit.record().append_text(remove.record_index(), "Remove Item");
+                if (remove.visible()) {
+                    const painter paint = remove.paint();
+                    paint.fill(bin, fill, tokens.px(metric::RADIUS_FIELD));
+                    const math::vec2 at = bin.centre();
+                    const auto point = [&](f32 x, f32 y) { return at + math::vec2(x, y) * unit; };
+                    paint.stroke(rect{point(-4, -3), point(4, 5)}, ink, unit);
+                    paint.line(point(-5, -5), point(5, -5), ink);
+                    paint.line(point(-2, -6), point(2, -6), ink);
+                    paint.line(point(-1, -1), point(-1, 3), ink);
+                    paint.line(point(1, -1), point(1, 3), ink);
+                }
+                item.remove = remove.pressed();
+            }
+            (void) tooltip("Remove Item");
+            const f32 width = tokens.px(metric::ICON_TINY) + tokens.px(metric::GAP_ICON_TEXT);
+            const f32 left = std::max(slots.status.max.x, slots.label.min.x - width);
+            const rect handle{math::vec2(left, first.min.y), math::vec2(slots.label.min.x, first.max.y)};
+            widget_options options = detail::options_of(widget_kind::SEPARATOR);
+            options.focusable = false;
+            widget_scope grip("move_item", handle, options);
+            const auto ink = grip.hovered() || item.moving ? colour_token::BODY_TEXT : colour_token::FAINT;
+            grip.describe(colour_token::CLEAR, colour_token::CLEAR, ink, type_role::BODY);
+            kit.record().append_text(grip.record_index(), "Move Item");
+            if (grip.held() && ImGui::GetCurrentContext()->ActiveIdIsJustActivated) {
+                item.grip = grip.id();
+            }
+            if (grip.visible()) {
+                for (const f32 y : {-4.0f, 0.0f, 4.0f}) {
+                    for (const f32 x : {-2.0f, 2.0f}) {
+                        grip.paint().dot(handle.centre() + math::vec2(x, y) * unit, 2.0f * unit, ink);
+                    }
+                }
+            }
+        }
+    }
 
     property_row::property_row(property_section &section, std::string_view key, const property_row_props &props) :
         mSection(&section) {
@@ -3573,6 +3632,9 @@ namespace conjure::editor::kit {
             ink = row_label_ink(props.marks, lit, scope.disabled(), tokens);
             scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, type_role::BODY);
             if (scope.visible()) {
+                if (props.item != nullptr && props.item->moving) {
+                    scope.paint().fill(area, colour_token::ACCENT_SOFT, tokens.px(metric::RADIUS_FIELD));
+                }
                 paint_property_label(scope.paint(), mSlots.label, ink, props.label);
             } else {
                 kit.record().append_text(scope.record_index(), props.label);
@@ -3608,6 +3670,10 @@ namespace conjure::editor::kit {
             if (shown.change) {
                 ++section.mChangeDots;
             }
+        }
+        if (props.item != nullptr) {
+            const id_scope owner(props.item->owner);
+            list_controls(*props.item, mSlots, first);
         }
         mCursor = mSlots.values.min.x;
         mPreviousHost = kit.host();
@@ -3696,7 +3762,7 @@ namespace conjure::editor::kit {
         }
         property_reveal *reveal = grid.mReveal;
         mOpen = stored_open(id, props.defaultOpen);
-        if (section.mRevealHere && reveal->passes_through(key) && !mOpen) {
+        if ((props.revealChild || (section.mRevealHere && reveal->passes_through(key))) && !mOpen) {
             mOpen = true;
             store_open(id, true);
         }
@@ -3716,13 +3782,22 @@ namespace conjure::editor::kit {
         const f32 after = std::min(slots.label.min.x + afterChevron, slots.label.max.x);
         const rect labelArea{math::vec2(after, area.min.y), slots.label.max};
 
+        rect toggle = area;
+        button_props add = {.label = "Add", .icon = "action.add", .height = control_height::TINY,
+          .iconSize = metric::ICON_SMALL, .compact = true};
+        if (props.canAdd) {
+            const f32 left = std::max(slots.values.min.x, area.max.x - measure(add, kit.metrics(), tokens).x);
+            mAddArea = rect{math::vec2(left, area.min.y), area.max};
+            toggle.max.x = left;
+            slots.values.max.x = std::max(slots.values.min.x, left - tokens.px(metric::GAP_ROW));
+        }
         section.note_row();
         colour_token ink = colour_token::MUTED;
         {
             widget_options options = detail::options_of(widget_kind::PROPERTY_GROUP);
             options.allowOverlap = true;
-            widget_scope scope(key, area, options);
-            if (scope.pressed() || (!scope.disabled() && arrow_toggles(scope.id(), mOpen))) {
+            widget_scope scope(key, toggle, options);
+            if (!props.emptyList && (scope.pressed() || (!scope.disabled() && arrow_toggles(scope.id(), mOpen)))) {
                 mOpen = !mOpen;
                 store_open(id, mOpen);
             }
@@ -3735,8 +3810,8 @@ namespace conjure::editor::kit {
             const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : rest;
             // A pinned group's label in persist (editor UX round 2, item 14b); chevron and detail keep the row's ink.
             ink = row_label_ink(props.marks, lit, disabled, tokens);
-            const type_role role = page ? type_role::HEADING : type_role::BODY;
-            if (page && !disabled) {
+            const type_role role = page || props.category || props.canAdd ? type_role::HEADING : type_role::BODY;
+            if ((page || props.category) && !disabled) {
                 ink = colour_token::STRONG;
             }
             scope.describe(fill, colour_token::CLEAR, ink, role);
@@ -3745,7 +3820,9 @@ namespace conjure::editor::kit {
                 paint.fill(area, fill, tokens.px(metric::RADIUS_FIELD));
                 const icon_turn turn = mOpen ? icon_turn::NONE : icon_turn::QUARTER;
                 const math::vec2 corner(slots.label.min.x, centre_in(area.min.y, area.height(), tiny));
-                paint.icon("chevron.down", corner, tiny, chevron, turn);
+                if (!props.emptyList) {
+                    paint.icon("chevron.down", corner, tiny, chevron, turn);
+                }
                 paint.text_in(role, labelArea, ink, props.label);
                 if (!props.detail.empty()) {
                     paint.text_in(type_role::BODY, slots.values, chevron, props.detail);
@@ -3763,8 +3840,12 @@ namespace conjure::editor::kit {
         {
             // The marks under a scope of their own in the group's, so a row inside keyed "pin" never shares its id.
             const id_scope marks(MARKS_KEY);
+            row_marks status = props.marks;
+            if (props.category && mOpen) {
+                status.changedByPlay = false;
+            }
             const status_shown shown = submit_status(
-              props.marks,
+              status,
               props.pinLabel,
               props.changeLabel,
               props.label,
@@ -3779,6 +3860,10 @@ namespace conjure::editor::kit {
                 ++section.mChangeDots;
             }
         }
+        if (props.canAdd) {
+            const id_scope owner(props.actionScope);
+            mAdded = button("add_item", add, mAddArea);
+        }
         if (mOpen && !page) {
             // A page's rows line up under their group's title.
             ++section.mDepth;
@@ -3786,7 +3871,116 @@ namespace conjure::editor::kit {
         }
     }
 
+    bool property_group::over_add() const {
+        return !mAddArea.empty() && window_takes_drop() &&
+          ImGui::IsMouseHoveringRect(ImVec2(mAddArea.min.x, mAddArea.min.y), ImVec2(mAddArea.max.x, mAddArea.max.y));
+    }
+
+    property_list_range property_group::list_rows(std::string_view key, usize count, u32 lines, bool focusLast) {
+        if (!mOpen || count == 0) {
+            return {};
+        }
+        mCount = count;
+        mListTop = mSection->mCursor;
+        mStride = static_cast<f32>(lines) * (mSection->row_height() + mSection->row_gap());
+        const auto &clip = ImGui::GetCurrentWindowRead()->ClipRect;
+        const auto index = [&](f32 row) {
+            return std::min(count, static_cast<usize>(std::max(0.0f, row)));
+        };
+        const property_list_range visible = {
+          index(std::floor((clip.Min.y - mListTop) / mStride)),
+          index(std::ceil((clip.Max.y - mListTop) / mStride)),
+        };
+        // A pin may ask for a row far below the fold. Bring its slot into view without submitting the
+        // intervening rows. The row itself will finish the reveal once it is visible.
+        const auto *reveal = mSection->mGrid->mReveal;
+        usize target = focusLast ? count - 1 : count;
+        if (mSection->mRevealHere && reveal->passes_through(key)) {
+            const std::string_view suffix = reveal->row().substr(key.size() + 1);
+            usize requested = 0;
+            if (std::from_chars(suffix.data(), suffix.data() + suffix.size(), requested).ec == std::errc()) {
+                target = requested;
+            }
+        }
+        if (target < count) {
+            const f32 top = mListTop + static_cast<f32>(target) * mStride;
+            mSection->mGrid->scroll_to(rect{
+              math::vec2(mHeader.min.x, top), math::vec2(mHeader.max.x, top + mStride - mSection->row_gap()),
+            });
+        }
+        mSection->mCursor += static_cast<f32>(visible.first) * mStride;
+        return visible;
+    }
+
+    std::optional<usize> property_group::carry(u32 &grip, std::string_view title, std::string_view icon) const {
+        const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+        const auto mouse = mouse_position();
+        if (!mOpen || mCount == 0 || !mouse || application_focus_lost() || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+          (!released && (ImGui::GetActiveID() != grip || !ImGui::IsMouseDown(ImGuiMouseButton_Left)))) {
+            if (ImGui::GetActiveID() == grip) {
+                ImGui::ClearActiveID();
+            }
+            grip = 0;
+            return std::nullopt;
+        }
+        // The grip can scroll out of the submitted range. Its id owns this press until release or cancellation.
+        ImGui::KeepAliveID(grip);
+        if (released) {
+            if (ImGui::GetActiveID() == grip) {
+                ImGui::ClearActiveID();
+            }
+            grip = 0;
+        }
+        if (!ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left, ImGui::GetIO().MouseDragThreshold) ||
+          !window_takes_drop() ||
+          mouse->x < mHeader.min.x || mouse->x > mHeader.max.x) {
+            return std::nullopt;
+        }
+        const auto &clip = ImGui::GetCurrentWindowRead()->ClipRect;
+        const f32 end = mListTop + static_cast<f32>(mCount) * mStride;
+        if (mouse->y < std::max(clip.Min.y, mHeader.min.y) || mouse->y > std::min(clip.Max.y, end)) {
+            return std::nullopt;
+        }
+        const f32 offset = std::round((mouse->y - mListTop) / mStride);
+        const auto boundary = static_cast<usize>(std::clamp(offset, 0.0f, static_cast<f32>(mCount)));
+        if (released) {
+            return boundary;
+        }
+        const f32 band = mSection->row_height() + mSection->row_gap();
+        const f32 distance = std::max(1.0f, 14.0f * band * frame_seconds());
+        if (mouse->y < clip.Min.y + band && mListTop < clip.Min.y) {
+            ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - distance));
+        } else if (mouse->y > clip.Max.y - band && end > clip.Max.y) {
+            ImGui::SetScrollY(ImGui::GetScrollY() + distance);
+        }
+        kit_context &kit = *mSection->mKit;
+        const auto &tokens = kit.tokens();
+        const painter paint = painter::window();
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        const f32 y = mListTop + static_cast<f32>(boundary) * mStride - mSection->row_gap() * 0.5f;
+        const math::vec2 start(mHeader.min.x + tokens.px(metric::PAD_FIELD), y);
+        paint.line(start, math::vec2(mHeader.max.x, y), colour_token::DROP_LINE, line * 2.0f);
+        paint.dot(start, line * 6.0f, colour_token::DROP_LINE);
+        const painter front(*ImGui::GetForegroundDrawList(), kit);
+        const f32 pad = tokens.px(metric::PAD_FIELD);
+        const f32 size = tokens.px(metric::ICON_SMALL);
+        const f32 lead = icon.empty() ? pad : pad * 2.0f + size;
+        const f32 width = std::min(mHeader.width(), kit.metrics().measure(type_role::BODY, title).x + lead + pad);
+        const rect chip = rect::at(*mouse + math::vec2(pad, -band - pad), math::vec2(width, band));
+        front.fill(chip, colour_token::CONTROL, tokens.px(metric::RADIUS_FIELD));
+        front.stroke(chip, colour_token::ACCENT, tokens.px(metric::RADIUS_FIELD));
+        if (!icon.empty()) {
+            front.icon(icon, chip.min + math::vec2(pad, (band - size) * 0.5f), size, colour_token::ACCENT);
+        }
+        const rect text{chip.min + math::vec2(lead, 0.0f), chip.max - math::vec2(pad, 0.0f)};
+        front.text_in(type_role::BODY, text, colour_token::BODY_TEXT, title);
+        return std::nullopt;
+    }
+
     property_group::~property_group() {
+        if (mCount != 0) {
+            mSection->mCursor = mListTop + static_cast<f32>(mCount) * mStride;
+        }
         if (mIndents && mSection->mDepth > 0) {
             --mSection->mDepth;
         }

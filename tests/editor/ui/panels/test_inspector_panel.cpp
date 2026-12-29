@@ -3448,6 +3448,73 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector_panel - adjacent script fields fold in order and a repeated category folds separately") {
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Squad", {{"Speed"}, {"Gap"}, {"Repeat"}, {"Delay"}});
+        for (auto &field : type.fields) {
+            field.meta = core::json::object({{"category", field.name == "Repeat" ? "" : "Movement"}});
+        }
+        load_script_classes(editor, {type});
+        const auto guid = editor.create_entity("Scout");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Squad"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        using names = std::vector<std::string>;
+        CHECK(script_row_names(SCRIPT_SECTION) == names{"Speed", "Gap", "Repeat", "Delay"});
+        const auto group = kit::widget_kind::PROPERTY_GROUP;
+        const auto &first = CONJURE_REQUIRE_NOT_NULL(in_section(SCRIPT_SECTION, group, "#category/Speed"));
+        CHECK(text_of(first) == "Movement");
+        CHECK(in_section(SCRIPT_SECTION, group, "#category/Gap") == nullptr);
+        CHECK(in_section(SCRIPT_SECTION, group, "#category/Repeat") == nullptr);
+        activate(editor, panel, scope, first.id);
+        CHECK(script_row_names(SCRIPT_SECTION) == names{"Repeat", "Delay"});
+        const auto &last = CONJURE_REQUIRE_NOT_NULL(in_section(SCRIPT_SECTION, group, "#category/Delay"));
+        activate(editor, panel, scope, last.id);
+        CHECK(script_row_names(SCRIPT_SECTION) == names{"Repeat"});
+    }
+
+    TEST_CASE("inspector_panel - a closed category shows the change made to a child during Play") {
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Squad", {{"Speed"}, {"Gap"}});
+        for (auto &field : type.fields) {
+            field.meta = core::json::object({{"category", "Movement"}});
+        }
+        load_script_classes(editor, {type});
+        const auto guid = editor.create_entity("Scout");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Squad"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto heading = []() -> const kit::record_item & {
+            const auto group = kit::widget_kind::PROPERTY_GROUP;
+            return CONJURE_REQUIRE_NOT_NULL(in_section(SCRIPT_SECTION, group, "#category/Speed"));
+        };
+        activate(editor, panel, scope, heading().id);
+        CHECK(inside(kit::widget_kind::DOT, heading().bounds) == nullptr);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "script.scripts[0].fields.Gap"}, {"value", 7},
+        }));
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION).empty());
+        CHECK(inside(kit::widget_kind::DOT, heading().bounds) != nullptr);
+        activate(editor, panel, scope, heading().id);
+        CHECK(inside(kit::widget_kind::DOT, heading().bounds) == nullptr);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(SCRIPT_SECTION, "/scripts/0/fields/Gap"));
+        CHECK(inside(kit::widget_kind::DOT, row.bounds) != nullptr);
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("regression - #421 a [HideInInspector] field of a script is listed neither stopped nor playing") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
@@ -4172,6 +4239,386 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
         FAIL("missing choice ", text);
         return 0;
+    }
+
+    struct script_list_rig {
+        editor_test::headless_editor editor = {};
+        property_drawer_registry drawers = {};
+        inspector_panel panel{drawers};
+        imgui_frame_scope scope{math::vec2(1100.0f, PANEL_SIZE.y + 200.0f)};
+        editor_test::ui_kit uiKit;
+        std::string guid = {};
+
+        void refresh() {
+            draw(editor, panel, scope);
+        }
+
+        void start(const scripting::script_class_info &type) {
+            load_script_classes(editor, {type});
+            guid = editor.create_entity("Scout");
+            (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", type.fullName}}));
+            select(editor, guid);
+            refresh();
+            refresh();
+        }
+
+        void numbers() {
+            start(declared_class("Game.Squad", {{"Items", scripting::script_field_kind::LIST, "[2,5,8]"}}));
+        }
+
+        [[nodiscard]] core::json::document items() {
+            return core::json::document::from_value(own_fields(editor, guid).root()["Items"]);
+        }
+
+        [[nodiscard]] const kit::record_item &control(usize index, std::string_view key) {
+            const auto path = std::format("/scripts/0/fields/Items/{}", index);
+            const auto bounds = CONJURE_REQUIRE_NOT_NULL(row_in(SCRIPT_SECTION, path)).bounds;
+            for (const auto &item : record().items()) {
+                if (record().key_of(item) == key && bounds.contains(item.bounds.centre())) {
+                    return item;
+                }
+            }
+            FAIL("missing list control ", key);
+            return CONJURE_REQUIRE_NOT_NULL(record().find("add_item"));
+        }
+
+        void add() {
+            activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find("add_item")).id);
+        }
+
+        void submit(const char *text) {
+            kit_test::type_text(text);
+            refresh();
+            kit_test::key(ImGuiKey_Enter, true);
+            refresh();
+            kit_test::key(ImGuiKey_Enter, false);
+            refresh();
+        }
+
+        void mouse(math::vec2 at, bool down) {
+            scope.set_mouse(at, down);
+            refresh();
+        }
+
+        [[nodiscard]] math::vec2 move_last_to_front() {
+            const auto from = control(2, "move_item").bounds.centre();
+            const auto target = control(0, "move_item").bounds.min;
+            const math::vec2 to(from.x, target.y + 1.0f);
+            mouse(from, false);
+            mouse(from, true);
+            mouse(to, true);
+            return to;
+        }
+    };
+
+    TEST_CASE("inspector_panel - Add supplies an empty item of every script element type") {
+        using kind = scripting::script_field_kind;
+        for (const auto element : {
+          kind::BOOL, kind::INT32, kind::INT64, kind::FLOAT, kind::DOUBLE, kind::STRING, kind::VEC2, kind::VEC3,
+          kind::VEC4, kind::QUAT, kind::COLOR, kind::ENTITY, kind::ASSET, kind::ENUM,
+        }) {
+            CAPTURE(scripting::to_string(element));
+            auto type = declared_class("Game.Squad", {{"Items", kind::LIST, "[]", false, element}});
+            if (element == kind::ASSET) {
+                type.fields[0].meta = core::json::object({{"assetType", "conjure.audio.clip"}});
+            } else if (element == kind::ENUM) {
+                type.fields[0].meta = core::json::object({
+                  {"enumNames", core::json::array({"Off", "On"})}, {"enumValues", core::json::array({0, 1})},
+                });
+            }
+            script_list_rig rig = {};
+            rig.start(type);
+            rig.add();
+            const auto added = rig.items();
+            REQUIRE(added.root().size() == 1);
+            const auto item = added.root()[0];
+            if (element == kind::BOOL) {
+                CHECK_FALSE(item.as_bool(true));
+            } else if (element == kind::ASSET || element == kind::STRING) {
+                CHECK(item.is_string());
+                CHECK(item.as_string().empty());
+            } else if (element == kind::VEC2 || element == kind::VEC3 || element == kind::VEC4 ||
+              element == kind::QUAT || element == kind::COLOR) {
+                CHECK(item.size() == (element == kind::VEC2 ? 2u : element == kind::VEC3 ? 3u : 4u));
+                for (const auto part : item) {
+                    CHECK(part.as_f64(1.0) == 0.0);
+                }
+            } else {
+                CHECK(item.as_f64(1.0) == 0.0);
+            }
+        }
+    }
+
+    TEST_CASE("inspector_panel - Add and Remove Item take separate whole list history steps") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto before = rig.editor.context().undo().size();
+        rig.add();
+        CHECK(rig.items() == core::json::array({2, 5, 8, 0}));
+        activate(rig.editor, rig.panel, rig.scope, rig.control(1, "remove_item").id);
+        CHECK(rig.items() == core::json::array({2, 8, 0}));
+        CHECK(rig.editor.context().undo().size() == before + 2);
+        (void) rig.editor.ok("history.undo");
+        CHECK(rig.items() == core::json::array({2, 5, 8, 0}));
+        (void) rig.editor.ok("history.undo");
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+        (void) rig.editor.ok("history.redo");
+        (void) rig.editor.ok("history.redo");
+        CHECK(rig.items() == core::json::array({2, 8, 0}));
+    }
+
+    TEST_CASE("inspector_panel - Add opens a closed list for typing with range and item help") {
+        using kind = scripting::script_field_kind;
+        auto type = declared_class("Game.Squad", {{"Items", kind::LIST, "[1]", false, kind::INT32}});
+        type.fields[0].meta = core::json::object({{"min", 0}, {"max", 4}, {"tooltip", "How many to drop."}});
+        script_list_rig rig = {};
+        rig.start(type);
+        const auto *group = in_section(SCRIPT_SECTION, kit::widget_kind::PROPERTY_GROUP, "/scripts/0/fields/Items");
+        REQUIRE(group != nullptr);
+        activate(rig.editor, rig.panel, rig.scope, group->id);
+        REQUIRE(script_row_names(SCRIPT_SECTION).empty());
+        rig.add();
+        rig.submit("17");
+        CHECK(rig.items() == core::json::array({1, 4}));
+        const auto &number = script_control("Items/1", kit::widget_kind::NUMBER_FIELD);
+        const auto point = number.bounds.centre();
+        for (int i = 0; i < 60; ++i) {
+            rig.mouse(point, false);
+        }
+        CHECK(std::ranges::any_of(record().items(), [](const kit::record_item &item) {
+            return text_of(item) == "How many to drop.";
+        }));
+    }
+
+    TEST_CASE("inspector_panel - long script lists submit only visible rows and reveal the new text edit") {
+        using kind = scripting::script_field_kind;
+        auto type = declared_class("Game.Squad", {{"Items", kind::LIST, "[]", false, kind::STRING}});
+        for (usize i = 0; i < 400; ++i) {
+            type.fields[0].defaultValue.push_back("kept");
+        }
+        script_list_rig rig = {};
+        rig.start(type);
+        REQUIRE(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/0") != nullptr);
+        CHECK(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/399") == nullptr);
+        rig.add();
+        rig.refresh();
+        rig.refresh();
+        REQUIRE(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/400") != nullptr);
+        CHECK(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/0") == nullptr);
+        rig.submit("last");
+        const auto values = rig.items();
+        CHECK(values.root().size() == 401);
+        CHECK(values.root()[399].as_string() == "kept");
+        CHECK(values.root()[400].as_string() == "last");
+    }
+
+    TEST_CASE("inspector_panel - moving a script item commits only on release and undoes in one step") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto before = rig.editor.context().undo().size();
+        const auto to = rig.move_last_to_front();
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+        CHECK(rig.editor.context().undo().size() == before);
+        rig.mouse(to, false);
+        CHECK(rig.items() == core::json::array({8, 2, 5}));
+        CHECK(rig.editor.context().undo().size() == before + 1);
+        (void) rig.editor.ok("history.undo");
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+        (void) rig.editor.ok("history.redo");
+        CHECK(rig.items() == core::json::array({8, 2, 5}));
+    }
+
+    TEST_CASE("inspector_panel - the lower boundary moves to the end and the source boundary does nothing") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto before = rig.editor.context().undo().size();
+        const auto first = rig.control(0, "move_item").bounds;
+        const auto last = rig.control(2, "move_item").bounds;
+        const auto from = first.centre();
+        const auto drag = [&](f32 y) {
+            const math::vec2 to(from.x, y);
+            rig.mouse(from, false);
+            rig.mouse(from, true);
+            rig.mouse(to, true);
+            rig.mouse(to, false);
+        };
+        drag(first.max.y - 1.0f);
+        CHECK(rig.editor.context().undo().size() == before);
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+        drag(last.max.y - 1.0f);
+        CHECK(rig.items() == core::json::array({5, 8, 2}));
+        CHECK(rig.editor.context().undo().size() == before + 1);
+    }
+
+    TEST_CASE("inspector_panel - a cancelled or stale list drag cannot write its snapshot") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto to = rig.move_last_to_front();
+        SUBCASE("Escape") {
+            kit_test::key(ImGuiKey_Escape, true);
+            rig.mouse(to, true);
+            kit_test::key(ImGuiKey_Escape, false);
+        }
+        SUBCASE("the list changed") {
+            (void) rig.editor.ok("component.set", core::json::object({
+              {"entity", rig.guid}, {"path", "script.scripts[0].fields.Items"}, {"value", core::json::array({9})},
+            }));
+        }
+        SUBCASE("another owner") {
+            const auto other = rig.editor.create_entity("Other");
+            (void) rig.editor.ok("script.attach", core::json::object({{"entity", other}, {"className", "Game.Squad"}}));
+            select(rig.editor, other);
+            rig.guid = other;
+        }
+        const auto fields = own_fields(rig.editor, rig.guid);
+        const auto steps = rig.editor.context().undo().size();
+        rig.mouse(to, false);
+        CHECK(own_fields(rig.editor, rig.guid) == fields);
+        CHECK(rig.editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("inspector_panel - a held grip scrolls a long list and the original item still moves") {
+        auto type = declared_class("Game.Squad", {{"Items", scripting::script_field_kind::LIST, "[]"}});
+        for (i32 i = 0; i < 400; ++i) {
+            type.fields[0].defaultValue.push_back(i);
+        }
+        script_list_rig rig = {};
+        rig.start(type);
+        const auto visible = script_row_names(SCRIPT_SECTION).size();
+        REQUIRE(visible > 2);
+        REQUIRE(visible < 400);
+        const auto first = rig.control(0, "move_item").bounds.centre();
+        const auto last = rig.control(visible - 1, "move_item").bounds;
+        rig.mouse(first, false);
+        rig.mouse(first, true);
+        const math::vec2 edge(first.x, last.min.y);
+        for (i32 frame = 0; frame < 40; ++frame) {
+            rig.mouse(edge, true);
+        }
+        REQUIRE(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/0") == nullptr);
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+        rig.mouse(edge, false);
+        const auto after = rig.items();
+        REQUIRE(after.root().size() == 400);
+        CHECK(after.root()[0].as_i64() == 1);
+        CHECK(after.root()[visible].as_i64() == static_cast<i64>(visible + 1));
+        CHECK(std::count_if(after.root().begin(), after.root().end(), [](const auto &item) {
+            return item.as_i64() == 0;
+        }) == 1);
+    }
+
+    TEST_CASE("inspector_panel - unequal list lengths show and edit only the last selection") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto first = rig.editor.create_entity("First");
+        (void) rig.editor.ok("script.attach", core::json::object({
+          {"entity", first}, {"className", "Game.Squad"},
+          {"fields", core::json::object({{"Items", core::json::array({7})}})},
+        }));
+        (void) rig.editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, rig.guid})}}));
+        rig.refresh();
+        rig.refresh();
+        REQUIRE(script_row_names(SCRIPT_SECTION).size() == 3);
+        rig.add();
+        CHECK(rig.items() == core::json::array({2, 5, 8, 0}));
+        CHECK(own_fields(rig.editor, first).root()["Items"] == core::json::array({7}).root());
+    }
+
+    TEST_CASE("inspector_panel - script list actions still copy paste and reset the entire field") {
+        script_list_rig rig = {};
+        rig.numbers();
+        capture_clipboard();
+        constexpr std::string_view PATH = "/scripts/0/fields/Items";
+        constexpr auto GROUP = kit::widget_kind::PROPERTY_GROUP;
+        activate(rig.editor, rig.panel, rig.scope, rig.control(0, "remove_item").id);
+        const auto at = label_at(SCRIPT_SECTION, GROUP, PATH);
+        shift_click(rig.editor, rig.panel, rig.scope, at, ImGuiMouseButton_Right);
+        CHECK(clipboard_json() == core::json::array({5, 8}));
+        gClipboard = "[4,3,2,1]";
+        shift_click(rig.editor, rig.panel, rig.scope, at, ImGuiMouseButton_Left);
+        CHECK(rig.items() == core::json::array({4, 3, 2, 1}));
+        open_field_menu(rig.editor, rig.panel, rig.scope, SCRIPT_SECTION, GROUP, PATH);
+        click_menu_item(rig.editor, rig.panel, rig.scope, RESET_VALUE_ITEM);
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+        CHECK(script_row_names(SCRIPT_SECTION).size() == 3);
+    }
+
+    TEST_CASE("inspector_panel - Add edits the running list and Stop discards an unpinned addition") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto before = rig.editor.context().undo().size();
+        (void) rig.editor.ok("play.start");
+        rig.editor.pump(2);
+        rig.refresh();
+        rig.refresh();
+        rig.add();
+        CHECK(rig.items() == core::json::array({2, 5, 8, 0}));
+        CHECK(rig.editor.context().undo().size() == before);
+        (void) rig.editor.ok("play.stop");
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+        CHECK(rig.editor.context().undo().size() == before);
+    }
+
+    TEST_CASE("inspector_panel - missing and undeclared script lists cannot invent an element type") {
+        script_list_rig rig = {};
+        SUBCASE("known class without the field") {
+            load_script_classes(rig.editor, {declared_class("Game.Squad", {})});
+        }
+        SUBCASE("missing class") {
+            load_script_classes(rig.editor, {});
+        }
+        rig.guid = rig.editor.create_entity("Scout");
+        (void) rig.editor.ok("script.attach", core::json::object({
+          {"entity", rig.guid}, {"className", "Game.Squad"},
+          {"fields", core::json::object({{"Items", core::json::array({1, 2, 3, 4, 5})}})},
+        }));
+        select(rig.editor, rig.guid);
+        rig.refresh();
+        rig.refresh();
+        REQUIRE(in_section(SCRIPT_SECTION, kit::widget_kind::PROPERTY_GROUP, "/scripts/0/fields/Items") != nullptr);
+        CHECK(record().find("add_item") == nullptr);
+        CHECK(record().find("remove_item") == nullptr);
+        CHECK(record().find("move_item") == nullptr);
+        CHECK(rig.items() == core::json::array({1, 2, 3, 4, 5}));
+    }
+
+    TEST_CASE("inspector_panel - asset drops append on Add and replace on a row while clear keeps the slot") {
+        using kind = scripting::script_field_kind;
+        script_list_rig rig = {};
+        const auto folder = rig.editor.project_directory() / "assets";
+        (void) editor_test::write_silent_wav(folder / "steps.wav", 0.1);
+        (void) editor_test::write_tiny_png(folder / "cell.png");
+        const auto import = [&](std::string_view source) {
+            const auto done = rig.editor.ok("asset.import", core::json::object({{"source", source}}));
+            return std::string(done.root()["uuid"].as_string());
+        };
+        const auto sound = import("steps.wav");
+        const auto image = import("cell.png");
+        rig.start(declared_class("Game.Squad", {
+          {"Items", kind::LIST, "[]", false, kind::ASSET, "conjure.audio.clip"},
+        }));
+        const auto drop = [&](std::string_view asset, math::vec2 target) {
+            const math::vec2 size(PANEL_SIZE.x, PANEL_SIZE.y);
+            editor_ui_test::drop_asset(rig.editor, rig.panel, rig.scope, asset, target, size);
+            rig.refresh();
+            rig.refresh();
+        };
+        const auto add = []() {
+            return CONJURE_REQUIRE_NOT_NULL(record().find("add_item")).bounds.centre();
+        };
+        const auto before = rig.editor.context().undo().size();
+        drop(image, add());
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+        drop(sound, add());
+        CHECK(rig.items() == core::json::array({sound}));
+        CHECK(rig.editor.context().undo().size() == before + 1);
+        activate(rig.editor, rig.panel, rig.scope, rig.control(0, "slot_clear").id);
+        CHECK(rig.items() == core::json::array({""}));
+        drop(sound, script_control("Items/0", kit::widget_kind::ASSET_SLOT).bounds.centre());
+        CHECK(rig.items() == core::json::array({sound}));
+        activate(rig.editor, rig.panel, rig.scope, rig.control(0, "remove_item").id);
+        CHECK(rig.items() == core::json::document::array());
+        CHECK(rig.editor.context().undo().size() == before + 4);
     }
 
     TEST_CASE("inspector_panel - script choices use signed values and toggling a mask preserves unnamed bits") {

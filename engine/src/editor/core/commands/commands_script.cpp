@@ -193,11 +193,16 @@ namespace conjure::editor::support {
                 const scripting::script_class_info *info = runtime->classes().find(className);
                 if (info != nullptr) {
                     for (const scripting::script_field_info &field : info->fields) {
-                        fields.push_back(core::json::object({
+                        auto description = core::json::object({
                           {"name", std::string_view(field.name)},
                           {"kind", scripting::to_string(field.kind)},
                           {"default", field.defaultValue},
-                        }));
+                        });
+                        const std::string_view category = field.meta.root()["category"].as_string();
+                        if (!category.empty()) {
+                            description.set("category", category);
+                        }
+                        fields.push_back(std::move(description));
                     }
                 }
             }

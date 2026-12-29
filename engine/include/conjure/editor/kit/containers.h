@@ -1702,6 +1702,9 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] f32 values_width() const noexcept;
 
+            /// <summary>True if a pending reveal in this section targets the row or one of its values.</summary>
+            [[nodiscard]] bool revealing(std::string_view key) const noexcept;
+
             /// <summary>
             /// The next line of the body for a widget of 'size': at the body's left (past the indent of the groups
             /// around it), 'size.x' wide (0 or more than the body: the body's width), 'size.y' tall; the body advances
@@ -1740,6 +1743,17 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
+    /// A movable list row. Its owner sets moving on the row being carried and reads a grip press or removal.
+    /// </summary>
+    struct property_list_item {
+        std::string_view owner = {};
+        bool moving = false;
+        bool takeFocus = false;
+        u32 grip = 0;
+        bool remove = false;
+    };
+
+    /// <summary>
     /// A property row's label, marks and shape.
     /// </summary>
     struct property_row_props {
@@ -1755,6 +1769,7 @@ namespace conjure::editor::kit {
         f32 height = 0.0f;                      // the values' height in pixels where it is no number of lines (a row of
                                                 // cards), instead of 'lines'; the label is then beside its middle
         bool readOnly = false;                  // the values take READ_ONLY (field_marks())
+        property_list_item *item = nullptr;     // list controls at either end, outside the value
         bool mixed = false;                     // the values take MIXED (field_marks())
         bool valueClicks = false;               // Shift + right click asks to copy the value (copy_requested())
                                                 // instead of the menu, Shift + left click to paste over it
@@ -1938,6 +1953,17 @@ namespace conjure::editor::kit {
         std::string_view changeLabel = {};      // the change dot's tooltip
         bool defaultOpen = false;
         bool valueClicks = false;               // as a property_row's, for the whole group
+        bool canAdd = false;                    // reserve an Add button in the values
+        bool emptyList = false;                 // no rows to fold yet
+        std::string_view actionScope = {};      // a press on Add must end on the same owner
+        bool category = false;                  // a heading whose change dot moves to the rows while open
+        bool revealChild = false;               // an enclosed row needs revealing but does not share the group's path
+    };
+
+    /// <summary>The half-open range of rows to submit for a property list.</summary>
+    struct property_list_range {
+        usize first = 0;
+        usize end = 0;
     };
 
     /// <summary>
@@ -1960,6 +1986,11 @@ namespace conjure::editor::kit {
             std::optional<math::vec2> mAltPinAt = std::nullopt;
             bool mOpen = false;
             bool mIndents = false;              // its rows are one depth in (open, and not on a page)
+            bool mAdded = false;
+            rect mAddArea = {};
+            f32 mListTop = 0.0f;
+            f32 mStride = 0.0f;
+            usize mCount = 0;
             bool mPinPressed = false;
             bool mMenuRequested = false;
             bool mCopyRequested = false;
@@ -1982,6 +2013,30 @@ namespace conjure::editor::kit {
             property_group &operator=(property_group &&) = delete;
 
         public:
+            /// <summary>Whether the user pressed Add.</summary>
+            [[nodiscard]] bool added() const noexcept {
+                return mAdded;
+            }
+
+            /// <summary>True while the pointer is over the visible part of Add during a drop.</summary>
+            [[nodiscard]] bool over_add() const;
+
+            /// <summary>
+            /// Reserve the space for the whole list and submit only this visible range. Each item takes 'lines'
+            /// value lines. A new last item or a pending reveal scrolls into view before its editor takes focus.
+            /// </summary>
+            [[nodiscard]] property_list_range list_rows(std::string_view key, usize count, u32 lines, bool focusLast);
+
+            /// <summary>
+            /// Carry the grabbed row, scrolling at the edges. On release return the insertion boundary in the
+            /// original list, from zero through count. Clear 'grip' when cancelled or released.
+            /// </summary>
+            [[nodiscard]] std::optional<usize> carry(
+              u32 &grip,
+              std::string_view title,
+              std::string_view icon
+            ) const;
+
             /// <summary>
             /// The group's heading, including when collapsed, for drops that add an element.
             /// </summary>

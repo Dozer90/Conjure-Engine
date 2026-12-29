@@ -43,6 +43,24 @@ public sealed class TooltipAttribute : Attribute
 }
 
 /// <summary>
+/// Groups consecutive script fields under a folding heading in the Inspector.
+/// Put <c>[Category("Movement")]</c> on each field in the group. The fields stay in the order
+/// you wrote them. If one changes during Play, its dot appears on the closed heading.
+/// </summary>
+[AttributeUsage(AttributeTargets.Field, AllowMultiple = false)]
+public sealed class CategoryAttribute : Attribute
+{
+    /// <summary>Use the same name on each field in the group. An empty name leaves the field ungrouped.</summary>
+    public CategoryAttribute(string name)
+    {
+        Name = name;
+    }
+
+    /// <summary>The heading above the fields. A blank name leaves the field outside any group.</summary>
+    public string Name { get; }
+}
+
+/// <summary>
 /// Hides a field from the Inspector. The field is still saved with the scene.
 /// </summary>
 [AttributeUsage(AttributeTargets.Field, AllowMultiple = false)]

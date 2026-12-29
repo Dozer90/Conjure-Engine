@@ -300,6 +300,7 @@ namespace conjure::editor::ui {
             }
             const Integer before = current;
             kit::number_field_props props = {};
+            props.takeFocus = context.takeFocus;
             props.speed = drag_speed(context, PROPERTY_DRAWER_INTEGER_SPEED);
             props.minimum = static_cast<f64>(lower);
             props.maximum = static_cast<f64>(upper);
@@ -353,6 +354,7 @@ namespace conjure::editor::ui {
             }
             const unit_display display = unit_display_of(context);
             kit::number_field_props props = {};
+            props.takeFocus = context.takeFocus;
             props.speed = drag_speed(context, FLOAT_SPEED);
             props.minimum = lower * display.scale;
             props.maximum = upper * display.scale;
@@ -406,6 +408,7 @@ namespace conjure::editor::ui {
             std::string current = std::string(value.root().as_string(""));
             kit::text_field_props props = {};
             props.marks = context.marks;
+            props.takeFocus = context.takeFocus;
             // The value changes only on a commit (Enter, a click elsewhere); the same text is no commit.
             if (!kit::text_field(VALUE_KEY, current, props, line_of(context, 0)).committed) {
                 return false;
@@ -617,7 +620,10 @@ namespace conjure::editor::ui {
                     parts = context.assetParts->find(*dragged, context.assetType);
                 }
                 props.takesDrop = context.assetType.empty() || kind.type == context.assetType || !parts.empty();
-                if (holder) {
+                if (kind.missing && !context.listLabel.empty()) {
+                    props.takesDrop = false;
+                    props.refusal = "This asset is missing.";
+                } else if (holder) {
                     props.refusal = NO_MESH_FOUND;
                 } else if (!props.takesDrop) {
                     // An element of a list is refused in the list's name.
@@ -657,6 +663,48 @@ namespace conjure::editor::ui {
             // As in draw_uuid: an unbound asset is null in the ECS and "" in a script's field.
             value = context.field != nullptr && guid->empty() ? scalar(nullptr) : scalar(std::string_view(*guid));
             return true;
+        }
+
+        // Add takes the same typed assets as a row. A model with several meshes still needs a choice.
+        [[nodiscard]] std::optional<std::string> list_asset_drop(
+          const kit::property_group &group,
+          const property_draw_context &context
+        ) {
+            if (context.assetKind == nullptr || !*context.assetKind) {
+                return std::nullopt;
+            }
+            const bool mesh = context.assetType == MESH_TYPE && context.assetParts != nullptr &&
+              context.assetParts->find;
+            const auto dragged = kit::dragged_tile();
+            if (!dragged || !group.over_add()) {
+                return mesh ? chosen_part(*context.assetParts, MESH_TYPE) : std::nullopt;
+            }
+            const asset_kind kind = (*context.assetKind)(*dragged);
+            if (kind.missing || !core::uuid::parse(*dragged).has_value()) {
+                kit::require_kit().refuse_drag("This asset is missing.");
+                return std::nullopt;
+            }
+            const bool model = mesh && kind.type == MODEL_TYPE;
+            if (!model && !context.assetType.empty() && context.assetType != kind.type) {
+                kit::require_kit().refuse_drag(refused_asset(context.label, context.assetType, kind.type));
+                return std::nullopt;
+            }
+            const auto parts = model ? context.assetParts->find(*dragged, MESH_TYPE) : std::span<const asset_part>();
+            if (model && parts.empty()) {
+                kit::require_kit().refuse_drag(NO_MESH_FOUND);
+                return std::nullopt;
+            }
+            if (!kit::mouse_released(kit::mouse_button::LEFT)) {
+                return std::nullopt;
+            }
+            kit::focus_window();
+            if (parts.size() > 1) {
+                context.assetParts->listed.assign(*dragged);
+                context.assetParts->at = kit::mouse_position().value_or(math::vec2(0.0f));
+                kit::open_popup(PARTS_LIST_KEY);
+                return std::nullopt;
+            }
+            return model ? parts.front().guid : std::string(*dragged);
         }
 
         [[nodiscard]] std::optional<object_choice> dropped_object(object_source *source, const kit::rect &area) {
@@ -887,6 +935,7 @@ namespace conjure::editor::ui {
             } else {
                 kit::vector_field_props props = {};
                 props.number.speed = drag_speed(context, FLOAT_SPEED);
+                props.number.takeFocus = context.takeFocus;
                 props.marks = context.marks;
                 props.tags = asColour ? kit::vector_tags::CHANNELS : kit::vector_tags::AXES;
                 // A component a pin keeps alone shows the persisted mark on its own field (item 14f); a colour edited
@@ -1537,7 +1586,9 @@ namespace conjure::editor::ui {
         values(walk.values),
         basePath(walk.basePath.size()),
         project(walk.project),
-        basePointer(walk.basePointer.size()) {}
+        basePointer(walk.basePointer.size()),
+        listEdit(walk.listEdit),
+        listScope(walk.listScope) {}
 
     std::string_view property_drawer_registry::field_walk::field_name() const noexcept {
         std::string_view inner = std::string_view(path).substr(std::min(nameStart, path.size()));
@@ -1779,6 +1830,7 @@ namespace conjure::editor::ui {
         }
         props.readOnly = context.readOnly;
         props.valueClicks = hasMenu;
+        props.item = walk != nullptr ? walk->item : nullptr;
         kit::property_row row(section, key, props);
         std::optional<kit::id_scope> values = std::nullopt;
         if (!valueScope.empty()) {
@@ -1787,6 +1839,7 @@ namespace conjure::editor::ui {
         property_draw_context inner = context;
         // The row is the layout host while it lives: the drawer's fields land in its values slot.
         inner.row = &row;
+        inner.takeFocus = props.item != nullptr && props.item->takeFocus;
         inner.marks = context.marks | row.field_marks();
         inner.persistedComponents = static_cast<u8>(context.persistedComponents | marks.persistedComponents);
         const usize kindIndex = static_cast<usize>(kind);
@@ -2133,22 +2186,52 @@ namespace conjure::editor::ui {
             }
             return changed;
         }
-        std::vector<std::string> keys = {};
+        // Snapshot names before a write can invalidate the object iterator. A category has no path of its own:
+        // the children's menus, pins and reveals still use their field paths.
+        std::vector<std::pair<std::string, json_member_info>> entries = {};
         for (const core::json::member entry : value.root().members()) {
-            keys.emplace_back(entry.key);
+            json_member_info info = member != nullptr ? (*member)(entry.key) : json_member_info();
+            info.readOnly = info.readOnly || known.readOnly;
+            entries.emplace_back(entry.key, std::move(info));
         }
-        for (const std::string &key : keys) {
-            core::json::document item = core::json::document::from_value(value.root()[key]);
-            // What the caller knows is said of its own members alone; read only holds all the way down.
-            json_member_info itemKnown = member != nullptr ? (*member)(key) : json_member_info();
-            itemKnown.readOnly = itemKnown.readOnly || known.readOnly;
-            const std::pair<usize, usize> mark = walk.enter_member(key);
-            const bool itemChanged = draw_json_value(display::field_title(key), item, itemKnown, walk);
-            walk.leave(mark);
-            if (itemChanged) {
-                value.set(key, item);
-                changed = true;
+        for (usize first = 0; first < entries.size();) {
+            usize end = first + 1;
+            const auto &[name, info] = entries[first];
+            std::optional<kit::property_group> heading = {};
+            if (!info.category.empty()) {
+                kit::property_group_props props = {};
+                props.category = true;
+                props.defaultOpen = true;
+                props.label = info.category;
+                while (end < entries.size() && entries[end].second.category == info.category) {
+                    ++end;
+                }
+                for (usize i = first; i < end; ++i) {
+                    const auto mark = walk.enter_member(entries[i].first);
+                    props.revealChild = props.revealChild || walk.section->revealing(walk.pointer);
+                    const auto status = walk.marks_of(nullptr, entries[i].second.list);
+                    if (status.marks.changedByPlay) {
+                        props.marks.changedByPlay = true;
+                        props.changeLabel = status.changeLabel;
+                    }
+                    walk.leave(mark);
+                }
+                heading.emplace(*walk.section, std::format("#category/{}", name), props);
             }
+            if (!heading || heading->open()) {
+                for (usize i = first; i < end; ++i) {
+                    const auto &[key, itemKnown] = entries[i];
+                    core::json::document item = core::json::document::from_value(value.root()[key]);
+                    const auto mark = walk.enter_member(key);
+                    const bool itemChanged = draw_json_value(display::field_title(key), item, itemKnown, walk);
+                    walk.leave(mark);
+                    if (itemChanged) {
+                        value.set(key, item);
+                        changed = true;
+                    }
+                }
+            }
+            first = end;
         }
         return changed;
     }
@@ -2186,7 +2269,144 @@ namespace conjure::editor::ui {
         props.defaultOpen = true;
         return draw_group(nullptr, props, value, known.readOnly, walk, [&]() {
             return draw_json_members(label, value, known, walk);
-        }, known.list && known.kind == field_kind::ENTITY);
+        }, known.list && value.root().is_array() ? &known : nullptr);
+    }
+
+    bool property_drawer_registry::draw_list(
+      kit::property_group &group,
+      const json_member_info &known,
+      std::string_view label,
+      core::json::document &value,
+      field_walk &walk
+    ) const {
+        auto &edit = *walk.listEdit;
+        const std::string owner =
+          std::format("{}{}:{}:{}", walk.listScope, walk.pointer, known.elementType, known.assetType);
+        const u64 frame = kit::require_kit().frame();
+        const u64 revision = walk.objects != nullptr ? walk.objects->revision : 0;
+        const usize count = value.root().size();
+        // The snapshot never goes back into the scene. A write during the drag takes precedence.
+        if (edit.owner == owner && (edit.frame + 1 != frame || edit.original != value ||
+          (!edit.focusLast && edit.revision != revision) || !group.open())) {
+            edit = {};
+        }
+        if (edit.owner == owner) {
+            edit.frame = frame;
+        }
+        bool append = group.added();
+        core::json::document next = {};
+        if (known.kind == field_kind::ENTITY) {
+            if (const auto added = dropped_object(walk.objects, group.header())) {
+                next = scalar(added->handle);
+                append = true;
+            }
+        } else if (known.kind == field_kind::ASSET_REF) {
+            property_draw_context target = {};
+            target.label = label;
+            target.assetType = known.assetType;
+            target.assetKind = walk.assetKind;
+            target.assetParts = walk.assetParts;
+            const kit::id_scope destination(owner);
+            if (const auto guid = list_asset_drop(group, target)) {
+                next = scalar(std::string_view(*guid));
+                append = true;
+            }
+        }
+
+        const bool focus = edit.owner == owner && edit.focusLast;
+        const bool texture = known.kind == field_kind::ASSET_REF && walk.assetParts != nullptr &&
+          walk.assetParts->picker != nullptr && known.assetType == asset_picker::TEXTURE;
+        const u32 lines = known.choices ? enum_lines(&*known.choices) : texture ? 2u : 1u;
+        const auto range = group.list_rows(walk.pointer, count, lines, focus);
+        bool changed = false;
+        std::optional<usize> remove = {};
+        json_member_info element = known;
+        element.list = false;
+        element.newItem.reset();
+        for (usize index = range.first; index < range.end; ++index) {
+            kit::property_list_item controls = {};
+            controls.owner = owner;
+            controls.moving = edit.owner == owner && edit.grip != 0 && edit.from == index;
+            controls.takeFocus = focus && index + 1 == count;
+            auto item = core::json::document::from_value(value.root()[index]);
+            const auto mark = walk.enter_element(index);
+            walk.item = &controls;
+            const bool written = draw_json_value(element_label(index), item, element, walk, label);
+            walk.item = nullptr;
+            walk.leave(mark);
+            if (written) {
+                changed = value.set_pointer(std::format("/{}", index), item) || changed;
+            }
+            if (controls.takeFocus) {
+                edit = {};
+            }
+            if (controls.remove) {
+                remove = index;
+            }
+            if (controls.grip != 0) {
+                edit = {};
+                edit.owner = owner;
+                edit.frame = frame;
+                edit.revision = revision;
+                edit.grip = controls.grip;
+                edit.from = index;
+                edit.original = value;
+                edit.title = item.root().is_string() ? std::string(item.root().as_string()) : item.to_string();
+                if (known.kind == field_kind::ASSET_REF) {
+                    if (walk.assetKind && *walk.assetKind) {
+                        edit.icon = (*walk.assetKind)(edit.title).icon;
+                    }
+                    if (walk.assetName && *walk.assetName) {
+                        edit.title = (*walk.assetName)(edit.title).value_or(edit.title);
+                    }
+                }
+                if (edit.title.empty()) {
+                    edit.title = element_label(index);
+                }
+            }
+        }
+        if (append) {
+            value.push_back(next.root().is_null() ? *known.newItem : next);
+            edit = {};
+            edit.owner = owner;
+            edit.frame = frame;
+            edit.focusLast = true;
+            edit.original = value;
+            return true;
+        }
+        // A boundary is an index in the original list. Inserting before or after the source is a no-op.
+        std::optional<usize> boundary = {};
+        if (edit.owner == owner && edit.grip != 0) {
+            boundary = group.carry(edit.grip, edit.title, edit.icon);
+            if (boundary && !changed && *boundary != edit.from && *boundary != edit.from + 1) {
+                remove = edit.from;
+            } else {
+                boundary.reset();
+            }
+            if (edit.grip == 0 || changed) {
+                edit = {};
+            }
+        }
+        if (!remove) {
+            return changed;
+        }
+        core::json::document reordered = core::json::document::array();
+        const auto moved = value.root()[*remove];
+        usize index = 0;
+        for (const auto entry : value.root()) {
+            if (boundary == index) {
+                reordered.push_back(moved);
+            }
+            if (index != *remove) {
+                reordered.push_back(entry);
+            }
+            ++index;
+        }
+        if (boundary == count) {
+            reordered.push_back(moved);
+        }
+        value = std::move(reordered);
+        return true;
     }
 
     bool property_drawer_registry::draw_group(
@@ -2196,7 +2416,7 @@ namespace conjure::editor::ui {
       bool readOnly,
       field_walk &walk,
       const std::function<bool()> &body,
-      bool appendObjects
+      const json_member_info *list
     ) const {
         const property_field_marks marks = walk.marks_of(field, true);
         props.marks = marks.marks;
@@ -2204,15 +2424,25 @@ namespace conjure::editor::ui {
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
         props.valueClicks = true;
-        const kit::property_group group(*walk.section, walk.pointer, props);
+        const bool editableList = list != nullptr && !readOnly &&
+          (walk.values == nullptr || !walk.values->disableFields);
+        props.canAdd = editableList && list->newItem.has_value() && walk.listEdit != nullptr;
+        props.emptyList = props.canAdd && value.root().size() == 0;
+        props.actionScope = walk.listScope;
+        if (props.canAdd && walk.listEdit->focusLast) {
+            const auto &edit = *walk.listEdit;
+            props.revealChild = edit.owner ==
+              std::format("{}{}:{}:{}", walk.listScope, walk.pointer, list->elementType, list->assetType) &&
+              edit.original == value;
+        }
+        kit::property_group group(*walk.section, walk.pointer, props);
         field_walk::menu_answer answer =
           walk.answer_menu(clicks_of(group), walk.here(field, true), marks, value.root(), readOnly);
         if (group.pin_pressed() || answer.pinChosen) {
             walk.pin_pressed(field, true);
         }
-        bool changed = group.open() && body();
-        if (appendObjects && !readOnly && value.root().is_array() &&
-            (walk.values == nullptr || !walk.values->disableFields)) {
+        bool changed = props.canAdd ? draw_list(group, *list, props.label, value, walk) : group.open() && body();
+        if (editableList && list->kind == field_kind::ENTITY && !props.canAdd) {
             if (const auto added = dropped_object(walk.objects, group.header())) {
                 value.push_back(added->handle);
                 changed = true;

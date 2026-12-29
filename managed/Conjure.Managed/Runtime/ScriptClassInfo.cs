@@ -191,8 +191,8 @@ public sealed class FieldAccessor
     }
 
     /// <summary>
-    /// {"tooltip","min","max","enumNames","enumValues","enumFlags","assetType","hidden"} from the attributes and the
-    /// field type; a key with nothing to say is left out. The Inspector requires both [Range] bounds to be
+    /// Category, tooltip, range, enum names and values, flags, asset type, layer mask and visibility from the
+    /// attributes and field type. Empty keys are omitted. The Inspector requires both [Range] bounds to be
     /// finite. An enum field (or a list of enums) gets enumNames and the parallel enumValues, the int32 the
     /// blob carries for each name (a uint enum's 0xFFFFFFFF is -1), and enumFlags: true when the enum is [Flags]. An
     /// asset field (or a list of them) gets assetType, the registered asset type name of the AssetRef tag
@@ -217,6 +217,13 @@ public sealed class FieldAccessor
         {
             Separator();
             builder.Append("\"layerMask\":true");
+        }
+        CategoryAttribute? category = Field.GetCustomAttribute<CategoryAttribute>();
+        if (category != null && !string.IsNullOrWhiteSpace(category.Name))
+        {
+            Separator();
+            builder.Append("\"category\":");
+            JsonText.AppendString(builder, category.Name);
         }
         TooltipAttribute? tooltip = Field.GetCustomAttribute<TooltipAttribute>();
         if (tooltip != null)

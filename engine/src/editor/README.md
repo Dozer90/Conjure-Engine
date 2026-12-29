@@ -1025,11 +1025,16 @@ The shell after editor UX round 2 (2026-12-09):
   type (a script's by its class) for the session whichever entity is selected; double-click puts it back on the
   default. Themes and Profiler resize per section the same way, the Assets and Persist tables by the
   ruled grips in their headers, and the Console and AI Session columns by the rules between them, all in line2.
+  Consecutive script fields with the same nonempty category share a foldout. Its first field keys the foldout.
+  When closed, it shows the Play change dot of any changed field inside. Field paths stay independent of headings.
   Script enums and their list elements use the class's signed values. Flag checkboxes preserve unnamed bits.
   Each choice gets a separate Undo step. Missing enum metadata leaves the field read-only.
   Entity rows show the object's icon and name, None, or Missing Object. A click on the name reveals it in the
   Hierarchy. The chevron opens a searchable scene list. Drop a Hierarchy row on an editable link to replace
-  it or on a script list heading to append. Fixed arrays keep their length. Only the Inspector requests the
+  it or on a script list heading to append. A script array or list takes Add, typed drops, removal, and grip
+  reordering. Only visible rows have controls. A grip holds the original list for comparison until release,
+  when a valid move goes through component.set in one step. The bin changes length and the slot's cross
+  only clears the reference. Fixed reflection arrays keep their length. Only the Inspector requests the
   missing field paths alongside the normal GUID or null representation of reflected components.
   Each opening builds one snapshot. Duplicate names show their parent paths, with numbers in tree order
   when those paths also match. An explicit reveal scrolls even when the object is already selected.

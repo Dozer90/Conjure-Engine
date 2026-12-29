@@ -206,6 +206,7 @@ namespace conjure::editor::kit {
         i32 dragDecimals = -1;                  // optional minimum drag precision, independent of the text edit
         bool track = false;                     // a slider from minimum to maximum beside the value, where both are
                                                 // finite and in order
+        bool takeFocus = false;                 // open the text editor, on the first component of a vector
     };
 
     /// <summary>

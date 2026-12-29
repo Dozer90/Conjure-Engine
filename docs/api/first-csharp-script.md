@@ -513,6 +513,42 @@ too narrow for the slider.
 
 A value outside the range stays as it is until you edit it. Your script can still assign one.
 
+### Group fields and edit lists
+
+Put `[Category("Movement")]` on each field you want under **Movement**. Try these two fields together
+inside a new script with `using Conjure;` and `using System.Collections.Generic;` at the top.
+
+```csharp
+[Category("Movement")]
+public float Speed = 5.0f;
+
+[Category("Movement")]
+[Range(0, 10)]
+[Tooltip("Seconds to wait at each stop.")]
+public List<float> Delays = new() { 1.0f, 2.0f };
+```
+
+After you compile, select an entity with the script. Click **Movement** to fold or reopen the group.
+The Inspector keeps your field order. A field without a category, or with an empty name in
+`[Category("")]`, ends the group. Repeating **Movement** later starts another group.
+If a value changes during Play, you can still see its dot on the closed heading.
+
+**Delays** starts with two items. Hover over an item for the hint. Each delay has its own slider
+from 0 to 10 seconds. Lists and arrays use the same controls.
+
+- Click **Add** to append an item. For **Delays**, the new number starts at zero. Type a value and
+  press Enter. Text starts empty, a checkbox starts off, and a reference starts with an empty slot.
+- Drag the grip beside an item's number. The line shows where the item will land. Hold near the top
+  or bottom to scroll, or press Escape to cancel.
+- Click the bin (**Remove Item**) to delete a row. In an asset list, **×** clears the slot and keeps
+  the row. Drag a matching asset from **Assets** onto a slot to replace it or onto **Add** to append it.
+- Right-click the list name for **Copy value**, **Paste value**, and **Reset to default**.
+  These act on the whole list.
+
+With several entities selected, you see and edit only the last one's list, even if the others have
+different lengths. Outside Play, one Undo reverses one addition, removal, or move. During Play,
+[pin a value](#tune-values-and-keep-them) if you want to keep it after Stop.
+
 ### When An Asset Loads
 
 An asset you pick for an `AssetRef<T>` field can take time to load before `OnCreate`. A list of prefabs

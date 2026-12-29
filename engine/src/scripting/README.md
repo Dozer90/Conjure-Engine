@@ -231,6 +231,9 @@ An entry keeps its class's full name in `script_entry::className`: from the JSON
 or from `add_script`'s form that takes a name. `"class"` is written from it while the class is not loaded, and the
 missing-class warning names it, with the first object that has it.
 
+The SDK includes a named `[Category]` in the field metadata alongside `[Tooltip]` and `[Range]`.
+The Inspector and `script.list` read it without adding a value to saved fields or changing the field blob.
+
 A saved script entry may carry `"entityFields"`: the sorted names of the top-level fields that hold packed entity ids
 and that no loaded class describes (`script_entry::entityFields`), or that hold a real id, neither null nor
 archive-local (`listed_entity_fields`), so that undo and copies stay right when the class goes. It is written only when

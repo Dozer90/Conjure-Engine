@@ -177,6 +177,17 @@ TEST_SUITE("scripting/script_fields_inspector") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("inspector - only a named category reaches the field metadata [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        dotnet_fixture fixture("v1", false);
+        const auto &probe = CONJURE_REQUIRE_NOT_NULL(fixture.runtime.classes().find(INSPECTOR_PROBE));
+        const auto &speed = CONJURE_REQUIRE_NOT_NULL(probe.find_field("Speed"));
+        CHECK(speed.meta.root()["category"].as_string() == "Movement");
+        CHECK(speed.meta.root()["tooltip"].as_string() == "Speed in metres per second");
+        const auto &current = CONJURE_REQUIRE_NOT_NULL(probe.find_field("Current"));
+        CHECK_FALSE(current.meta.root().contains("category"));
+    }
+
     TEST_CASE(
       "inspector - range, tooltip, hidden and enum names arrive in the field meta [dotnet]" * doctest::timeout(60)
     ) {

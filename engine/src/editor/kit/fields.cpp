@@ -1342,7 +1342,8 @@ namespace conjure::editor::kit {
                   session.track_held(id) == track_hold::NONE;
                 const bool byMouse = !pasting && ((clicked && context.IO.KeyCtrl) || (doubleClicked && !overTrack) ||
                   releasedInPlace || (readOnly && clicked));
-                const bool textAsked = byMouse || preferInput || (readOnly && navigated);
+                const bool textAsked = byMouse || preferInput || (readOnly && navigated) ||
+                  (props.takeFocus && !readOnly);
                 if (textAsked && !textArea.empty()) {
                     // Every start asks InputTextEx for input through navigation, as DragScalar does, so ImGui takes the
                     // edit wherever on the field the click landed (a number's whole text is selected anyway).
@@ -1932,6 +1933,7 @@ namespace conjure::editor::kit {
                 const slot_box fieldBox = placed.box(index * 2 + 1);
                 const rect field{math::vec2(fieldBox.start, area.min.y), math::vec2(fieldBox.end(), area.max.y)};
                 component.marks = props.marks;
+                component.takeFocus = props.number.takeFocus && index == 0;
                 if ((props.mixed & (1u << index)) != 0) {
                     component.marks |= field_mark_flags::MIXED;
                 }

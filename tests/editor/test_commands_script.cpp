@@ -1513,6 +1513,26 @@ TEST_SUITE("editor/commands_script") {
         CHECK(member.root()["kind"].as_string() == "UNKNOWN");
     }
 
+    TEST_CASE("script.list - fields report their named Inspector category only when present") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Follower"}}));
+        auto type = follower_class();
+        type.fields[1].meta = core::json::object({{"category", "Squad"}});
+        set_known_script_classes(editor, {type});
+        const auto list = editor.ok("script.list");
+        const auto fields = list.root()["scripts"][0]["classes"][0]["fields"];
+        REQUIRE(fields.size() == 2);
+        for (const auto field : fields) {
+            if (field["name"].as_string() == "Others") {
+                CHECK(field["category"].as_string() == "Squad");
+                CHECK(field["kind"].as_string() == "LIST");
+            } else {
+                CHECK(field["name"].as_string() == "Target");
+                CHECK_FALSE(field.contains("category"));
+            }
+        }
+    }
+
     TEST_CASE("component.get - known script field types agree with script.list without changing reflection kinds") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Follower"}}));

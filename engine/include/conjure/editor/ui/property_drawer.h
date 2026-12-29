@@ -191,6 +191,7 @@ namespace conjure::editor::ui {
                                                             // the slot takes no model
         std::string_view assetType = {};                    // the registered name of the type of asset an asset
                                                             // reference takes; empty: not known, any asset
+        bool takeFocus = false;                             // type into the newly added item
         std::string listLabel = "";                         // the label of the list this value is an element of
         u8 persistedComponents = 0;                         // a vector's component k shows PERSISTED when bit k is
                                                             // set (kit::vector_field_props::persisted)
@@ -323,12 +324,30 @@ namespace conjure::editor::ui {
         std::optional<core::reflect::enum_info> choices = std::nullopt;
         std::string_view help = {};
         std::optional<property_number_range> range = std::nullopt;
+        std::string_view category = {};         // adjacent members with the same heading fold together
+        std::string_view elementType = {};      // the declaration that supplies the new item
+        std::optional<core::json::document> newItem = std::nullopt;     // no value for a fixed-size collection
     };
 
     /// <summary>
     /// Describes the member 'name' of the object draw_json draws (its own members, not those of an object inside it).
     /// </summary>
     using json_member_fn = std::function<json_member_info(std::string_view name)>;
+
+    /// <summary>
+    /// A list gesture belongs to one field across consecutive frames. Its snapshot is for comparison only.
+    /// </summary>
+    struct property_list_edit {
+        std::string owner = {};
+        u64 frame = 0;
+        u64 revision = 0;
+        u32 grip = 0;
+        usize from = 0;
+        bool focusLast = false;
+        core::json::document original = {};
+        std::string title = {};
+        std::string icon = {};
+    };
 
     /// <summary>
     /// Where a path-aware draw starts and what it shows around the fields.
@@ -349,6 +368,8 @@ namespace conjure::editor::ui {
                                                 // entity guid, so an edit stays with the entity it began on
         std::string_view nameBase = {};         // the start of basePath the names the rows' menus copy leave out;
                                                 // empty: all of basePath ("conjure.scene": "parent.value")
+        property_list_edit *listEdit = nullptr;
+        std::string_view listScope = {};        // owner of the active list across scene, Play and script changes
         const json_member_fn *member = nullptr; // draw_json: what is known of an object's members; nullptr: nothing
         const property_values *values = nullptr;    // the rows' defaults, pastes and forms; nullptr: a row's value can
                                                     // only be copied
@@ -388,6 +409,9 @@ namespace conjure::editor::ui {
                 usize basePath = 0;                 // the lengths of the walk's base path and base pointer
                 const engine::project_description *project = nullptr;
                 usize basePointer = 0;
+                property_list_edit *listEdit = nullptr;
+                std::string_view listScope = {};
+                kit::property_list_item *item = nullptr;
 
                 /// <summary>
                 /// What the menu or a Shift + click of the row did: its pin's entry was chosen, and the value to write.
@@ -615,7 +639,14 @@ namespace conjure::editor::ui {
               bool readOnly,
               field_walk &walk,
               const std::function<bool()> &body,
-              bool appendObjects = false
+              const json_member_info *list = nullptr
+            ) const;
+            bool draw_list(
+              kit::property_group &group,
+              const json_member_info &known,
+              std::string_view label,
+              core::json::document &value,
+              field_walk &walk
             ) const;
 
             bool draw_fields(
