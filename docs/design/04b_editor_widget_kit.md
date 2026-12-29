@@ -2932,8 +2932,10 @@ half of their space, and `hint` is the tooltip of both.
   - the rest of the field is what it was: a click on the value types, and a drag from it scrubs;
   - a drag writes no more digits than one pixel tells from the next, and the limits exactly. A value outside the range
     stays as it is until somebody changes it, with the knob at the nearer end;
-  - fields of one width start their tracks at the same place, whatever their values. Where a column has no room for the
-    value and 40 px of track, the plain field stays.
+  - fields of one width start their tracks at the same place, whatever their values. Only a range whose values need more
+    than six characters moves its start (0.000382 in a range to 0.001, and 38200000 in one to 100,000,000), so that the
+    text is never further than a hundredth of the range from the value. Where a column has no room for the value and
+    40 px of track, the plain field stays.
 - **A dialog that grows stays on the screen.** It opens centred and keeps its place while it grows, so that nothing moves
   from under the pointer. It is lifted only as far as its foot would leave the work area: the clips of a sprite sheet
   took Apply and Cancel off a screen of 1920 × 1080 pixels at 150 %.

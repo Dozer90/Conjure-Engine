@@ -5864,6 +5864,21 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(slide<i64>(1, -END, END, 300.0f, {318.0f, 245.0f}) == 0);
         CHECK(slide<f64>(0.0, -DBL_MAX, DBL_MAX, 400.0f, {415.0f}) == DBL_MAX);
         CHECK(slide<f64>(0.0, -DBL_MAX, DBL_MAX, 400.0f, {415.0f, 5.0f}) == -DBL_MAX);
+        // A third of a pixel below zero is zero, and not the "-0.0" that a scene would store.
+        const f64 zero = slide<f64>(1.0, -4.0, 10.0, 190.0f, {114.0f});
+        CHECK(zero == 0.0);
+        CHECK_FALSE(std::signbit(zero));
+    }
+
+    TEST_CASE("number_field - the knob of zero stands in the middle of the widest range there is") {
+        track_probe<f64> probe(0.0);
+        probe.props.minimum = -DBL_MAX;
+        probe.props.maximum = DBL_MAX;
+        probe.bounds.max.x = probe.bounds.min.x + 400.0f;
+        probe.draw();
+        const f32 middle = probe.painted(probe.line()).centre().x;
+        const rect filled = probe.painted(colour_of(probe.frame, colour_token::ACCENT));
+        CHECK(std::abs(filled.max.x - (middle + 4.5f)) <= 1.5f);
     }
 
     TEST_CASE("number_field - Left and Right step a field with a track, one edit a press, and stop at its limits") {
@@ -5929,6 +5944,14 @@ TEST_SUITE("editor/kit/fields") {
                 ImGui::GetCurrentContext()->NavId = probe.id;
                 probe.draw();
             }
+            CHECK(probe.value == 0.5);
+            CHECK(probe.log == edit_log{});
+        }
+        SUBCASE("with Alt they are not the field's") {
+            kit_test::key(ImGuiMod_Alt, true);
+            probe.draw();
+            tap(ImGuiKey_RightArrow, probe.draw);
+            kit_test::key(ImGuiMod_Alt, false);
             CHECK(probe.value == 0.5);
             CHECK(probe.log == edit_log{});
         }
@@ -6003,5 +6026,67 @@ TEST_SUITE("editor/kit/fields") {
         const f32 room = metrics.measure(type_role::MONO, "00000000000").x;
         CHECK(rounded_number(123456789.26, room, metrics, buffer) == "123456789.3");
         CHECK(rounded_number(1234567.891, room, metrics, buffer) == "1234567.891");
+    }
+
+    TEST_CASE("number_field - beside a track of any size stands the value, close to a hundredth of the way") {
+        struct sample {
+            f64 minimum = 0.0;
+            f64 maximum = 0.0;
+        };
+        const auto check = [](const sample &limits, auto zero) {
+            using number = decltype(zero);
+            CAPTURE(limits.minimum);
+            CAPTURE(limits.maximum);
+            track_probe<number> probe(static_cast<number>(limits.minimum));
+            probe.props.minimum = limits.minimum;
+            probe.props.maximum = limits.maximum;
+            probe.bounds.max.x = probe.bounds.min.x + 220.0f;
+            probe.draw();
+            const f64 way = limits.maximum - limits.minimum;
+            const f32 start = probe.painted(probe.line()).min.x;
+            const f32 end = probe.painted(probe.line()).max.x;
+            REQUIRE(end - start >= 40.0f);
+            for (const f32 share : {0.07f, 0.31f, 0.5f, 0.69f, 0.93f}) {
+                CAPTURE(share);
+                wait(probe.draw);
+                const f32 x = std::round(start + (end - start) * share);
+                probe.press_at(x);
+                const std::string held(probe.text());
+                probe.point(x, false);
+                probe.draw();
+                const auto shown = parse_number(probe.text());
+                REQUIRE(shown.has_value());
+                CHECK(std::abs(*shown - static_cast<f64>(probe.value)) <= way * 0.01);
+                CHECK(std::abs(*shown - (limits.minimum + way * static_cast<f64>(share))) <= way * 0.03);
+                CHECK(probe.text() == held);
+                // The track is still there, and where it was.
+                CHECK(probe.painted(probe.line()).min.x == start);
+            }
+        };
+        for (const sample &limits : {sample{0.0, 0.01}, {0.0, 0.001}, {0.0, 1e-6}, {-1e-6, 1e-6}, {0.0, 1e-30},
+               {1000.0, 1001.0}, {0.0, 5000.0}, {0.0, 1e7}, {0.0, 1e8}, {-1e8, 1e8}, {-1e30, 1e30}}) {
+            check(limits, 0.0f);
+            check(limits, 0.0);
+        }
+    }
+
+    TEST_CASE("number_field - the usual ranges start their tracks at one place, with every digit of a value") {
+        for (const auto &[minimum, maximum] : {std::pair{0.0, 1.0}, {-1.0, 1.0}, {0.0, 0.1}, {1.0, 9.0}, {0.0, 100.0},
+               {-180.0, 180.0}, {0.0, 5000.0}, {0.0, 1e6}}) {
+            CAPTURE(minimum);
+            CAPTURE(maximum);
+            track_probe<f32> probe(static_cast<f32>(minimum));
+            probe.props.minimum = minimum;
+            probe.props.maximum = maximum;
+            probe.draw();
+            CHECK(std::abs(probe.painted(probe.line()).min.x - 80.0f) <= 1.0f);
+        }
+        // A script's own value has more digits than its track tells apart.
+        track_probe<f32> third(0.001f / 3.0f);
+        third.props.maximum = 0.001;
+        third.draw();
+        CHECK(third.text() == "0.000333");
+        CHECK(third.count(third.line()) > 0);
+        CHECK(third.value == 0.001f / 3.0f);
     }
 }

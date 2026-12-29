@@ -364,6 +364,9 @@ namespace conjure::editor::ui {
                     props.speed = step;
                     props.dragDecimals = 1 + static_cast<i32>(std::ceil(-std::log10(step)));
                 }
+                // A very broad one needs a step that a single's largest values do not swallow.
+                constexpr f64 MOST_SPEED = 1e30;
+                props.speed = std::max(props.speed, std::min(step / 500.0, MOST_SPEED));
             }
             props.marks = context.marks;
             props.unit = display.unit;

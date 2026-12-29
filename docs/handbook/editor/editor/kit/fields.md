@@ -86,7 +86,7 @@ What a vector field&#x27;s components are tagged with: <code>AXES</code> &quot;X
 
 <div class="function-declaration" id="function-kit-arrange-number-track-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="layout/kit-rect.html">rect</a> arrange_number_track( <span class="k">const</span> <a href="layout/kit-rect.html">rect</a> &amp;bounds, <a href="../../../engine/core/types.html#symbol-f32">f32</a> textWidth, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens ) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Where the track of a number field placed at <code>bounds</code> runs (<code>number_field_props::track</code>, pure): from the middle of the knob at the minimum to its middle at the maximum, as high as its line. Fields of one width start their tracks 60 px in, whatever their value, and only a <code>textWidth</code> (the wider limit&#x27;s text) that needs more room moves the start. It ends <code>PAD_CONTROL</code> before the field&#x27;s edge: 120 px of a 190 px field. Empty where less than 40 px would be left. All at 100 %.</p>
+<p>Where the track of a number field placed at <code>bounds</code> runs (<code>number_field_props::track</code>, pure): from the middle of the knob at the minimum to its middle at the maximum, as high as its line. Fields of one width start their tracks 60 px in, whatever their value, and only a <code>textWidth</code> (the widest text of the limits and of the values between them) that needs more room moves the start. It ends <code>PAD_CONTROL</code> before the field&#x27;s edge: 120 px of a 190 px field. Empty where less than 40 px would be left. All at 100 %.</p>
 
 #### `kit::arrange_vector` {#function-kit-arrange-vector}
 

@@ -8494,4 +8494,103 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         CHECK(panel.fields_marked() == 0);
     }
+
+    TEST_CASE("inspector_panel - an arrow key moves a value on the track of a very broad range") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Broad", {
+          {"single", kind::FLOAT, "50000000"},
+          {"wide", kind::DOUBLE, "50000000"},
+          {"usual", kind::FLOAT, "2500"},
+        });
+        for (const usize field : {usize{0}, usize{1}}) {
+            type.fields[field].meta = core::json::object({{"min", 0}, {"max", 100000000}});
+        }
+        type.fields[2].meta = core::json::object({{"min", 0}, {"max", 5000}});
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Broad");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Broad"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto step = [&](std::string_view name) {
+            const auto row = std::string("/scripts/0/fields/").append(name);
+            const u32 id = number_in(SCRIPT_SECTION, row, 0).id;
+            ImGui::GetCurrentContext()->NavId = id;
+            for (const bool down : {true, false}) {
+                kit_test::key(ImGuiKey_RightArrow, down);
+                draw(editor, panel, scope);
+            }
+            draw(editor, panel, scope);
+            return own_fields(editor, guid).root()[name].as_f64();
+        };
+        CHECK(step("single") == doctest::Approx(50001000.0).epsilon(1e-6));
+        CHECK(step("wide") == doctest::Approx(50001000.0).epsilon(1e-6));
+        CHECK(step("usual") == doctest::Approx(2500.05).epsilon(1e-7));
+    }
+
+    TEST_CASE("inspector_panel - scripts that load under a held knob leave its value alone, and it stays one edit") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Edge", {{"share", kind::DOUBLE, "0"}, {"single", kind::DOUBLE, "5"}});
+        type.fields[0].meta = core::json::object({{"min", 0}, {"max", 1}});
+        type.fields[1].meta = core::json::object({{"min", 5}, {"max", 5}});
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Edge");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Edge"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // A field's track runs from 60 px after its left edge to 10 px before its right one.
+        const auto point = [&](std::string_view name, f32 share, bool down) {
+            const auto row = std::string("/scripts/0/fields/").append(name);
+            const kit::rect bounds = number_in(SCRIPT_SECTION, row, 0).bounds;
+            const f32 x = bounds.min.x + 60.0f + (bounds.width() - 70.0f) * share;
+            ImGui::GetIO().AddMousePosEvent(x, bounds.centre().y);
+            draw(editor, panel, scope);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            draw(editor, panel, scope);
+        };
+        const auto value = [&](std::string_view name) {
+            return own_fields(editor, guid).root()[name].as_f64();
+        };
+        const auto before = editor.context().undo().size();
+        point("share", 0.2f, true);
+        point("share", 0.6f, true);
+        const f64 held = value("share");
+        CHECK(held == doctest::Approx(0.6).epsilon(0.02));
+        SUBCASE("with a lower limit than the value") {
+            type.fields[0].meta = core::json::object({{"min", 0}, {"max", 0.5}});
+            load_script_classes(editor, {type});
+            draw(editor, panel, scope);
+            CHECK(value("share") == held);
+            point("share", 0.4f, true);
+            CHECK(value("share") == doctest::Approx(0.2).epsilon(0.03));
+            point("share", 0.4f, false);
+        }
+        SUBCASE("without the range") {
+            type.fields[0].meta = core::json::document::object();
+            load_script_classes(editor, {type});
+            draw(editor, panel, scope);
+            CHECK(value("share") == held);
+            point("share", 0.6f, false);
+            CHECK(value("share") == held);
+        }
+        CHECK_FALSE(kit::current()->edits().holds_value());
+        CHECK(editor.context().undo().size() == before + 1);
+        // Two equal limits are no range: the value is as free as one without the attribute.
+        point("single", 0.3f, true);
+        point("single", 0.9f, true);
+        point("single", 0.9f, false);
+        CHECK(value("single") > 5.5);
+    }
 }

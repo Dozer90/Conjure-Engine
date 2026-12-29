@@ -33,6 +33,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <semaphore>
 #include <string>
@@ -379,6 +380,13 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
         view.choose("Cell Size");
         CHECK(view.text("##width") == "64");
         CHECK(view.said("2 × 2 frames") != nullptr);
+        // Cells that are no squares.
+        view.choose("Grid");
+        view.grid("4", "1");
+        view.choose("Cell Size");
+        CHECK(view.text("##width") == "32");
+        CHECK(view.text("##height") == "64");
+        CHECK(view.said("4 × 1 frames") != nullptr);
     }
 
     TEST_CASE("sprite_sheet_window - its rows stand where they were drawn") {
@@ -606,6 +614,8 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
         view.press("confirm");
         CHECK(view.said("Importing fox.png...") != nullptr);
         CHECK_FALSE(view.enabled("confirm"));
+        CHECK_FALSE(view.enabled("##columns"));
+        CHECK_FALSE(view.enabled("add_clip"));
         CHECK(view.meta() == before);
         view.wait_for([&view] { return !view.shown(); });
         view.frame(3);
@@ -905,6 +915,12 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
         CHECK(view.said("Frame 3 of 8") != nullptr);
         CHECK(view.enabled("previous"));
         CHECK(view.enabled("next"));
+        // A cut without the chosen frame goes to its last one.
+        view.grid("2", "1");
+        CHECK(view.said("Frame 2 of 2") != nullptr);
+        CHECK(view.text("##frame_name") == "Frame 2");
+        CHECK(view.enabled("previous"));
+        CHECK_FALSE(view.enabled("next"));
     }
 
     TEST_CASE("sprite_sheet_window - no frame's number and no frame's size is cut") {
@@ -991,6 +1007,111 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
         );
         CONJURE_REQUIRE_OK(copied);
         CHECK_FALSE(copied.value().settings.root()["spriteSheet"].is_object());
+    }
+
+    TEST_CASE("sprite_sheet_window - the keyboard alone cuts a picture") {
+        cutting_view view = {};
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        view.open();
+        const auto tap = [&view](ImGuiKey key) {
+            kit_test::key(key, true);
+            view.frame();
+            kit_test::key(key, false);
+            view.frame(3);
+        };
+        const auto go = [&](std::string_view key) {
+            for (int step = 0; step < 30 && !view.at(key).has(kit::item_state_flags::FOCUSED); ++step) {
+                tap(ImGuiKey_Tab);
+            }
+            CAPTURE(key);
+            REQUIRE(view.at(key).has(kit::item_state_flags::FOCUSED));
+        };
+        const auto fill = [&](std::string_view key, const char *words) {
+            go(key);
+            tap(ImGuiKey_Enter);
+            view.type(words);
+        };
+        fill("##columns", "4");
+        fill("##rows", "2");
+        go("next");
+        tap(ImGuiKey_Space);
+        CHECK(view.said("Frame 2 of 8") != nullptr);
+        fill("##frame_name", "Jump");
+        go("add_clip");
+        tap(ImGuiKey_Space);
+        view.type("Run");
+        fill("##last", "4");
+        // Escape in a field takes only its edit back.
+        go("##fps");
+        tap(ImGuiKey_Enter);
+        kit_test::type_text("99");
+        view.frame();
+        tap(ImGuiKey_Escape);
+        REQUIRE(view.shown());
+        CHECK(view.text("##fps") == "12");
+        go("confirm");
+        tap(ImGuiKey_Space);
+        view.wait_for([&view] { return !view.shown(); });
+        const auto expected = core::json::object({
+          {"mode", "grid"}, {"x", 4}, {"y", 2},
+          {"names", core::json::array({
+            "Frame 1", "Jump", "Frame 3", "Frame 4", "Frame 5", "Frame 6", "Frame 7", "Frame 8"
+          })},
+          {"clips", core::json::array({core::json::object({
+            {"name", "Run"}, {"first", 1}, {"last", 4}, {"fps", 12}
+          })})}
+        });
+        CHECK(view.settings().root()["spriteSheet"] == expected.root());
+    }
+
+    TEST_CASE("sprite_sheet_window - the most a sheet can have: 4096 frames with names, and 128 clips") {
+        cutting_view view(1024, 1024);
+        auto clips = core::json::document::array();
+        for (u32 clip = 1; clip <= 128; ++clip) {
+            clips.push_back(core::json::object({
+              {"name", std::format("Clip {}", clip)}, {"first", 1}, {"last", 4096}, {"fps", 12}
+            }));
+        }
+        auto names = core::json::document::array();
+        for (u32 name = 1; name <= 4096; ++name) {
+            names.push_back(std::format("Pose {}", name));
+        }
+        const auto sheet = core::json::object({
+          {"mode", "grid"}, {"x", 64}, {"y", 64}, {"names", names}, {"clips", clips}
+        });
+        const auto options = core::json::object({{"spriteSheet", sheet}});
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "fox.png"}, {"options", options}}));
+        view.open();
+        CHECK(view.said("Frame 1 of 4096") != nullptr);
+        CHECK(view.text("##frame_name") == "Pose 1");
+        CHECK(view.enabled("confirm"));
+        REQUIRE(view.find("##clip_name", 127) != nullptr);
+        CHECK_FALSE(view.enabled("add_clip"));
+        // One goes, and a new one takes a name that is free.
+        view.press("delete");
+        CHECK(view.text("##clip_name") == "Clip 2");
+        REQUIRE(view.find("##clip_name", 126) != nullptr);
+        CHECK(view.find("##clip_name", 127) == nullptr);
+        view.press("add_clip");
+        view.frame(3);
+        kit_test::key(ImGuiKey_Enter, true);
+        view.frame();
+        kit_test::key(ImGuiKey_Enter, false);
+        view.frame(2);
+        CHECK(view.text("##clip_name", 127) == "Clip 129");
+        CHECK(view.enabled("confirm"));
+        CHECK_FALSE(view.enabled("add_clip"));
+        view.enter("##fps", "999", 127);
+        CHECK(view.text("##fps", 127) == "120");
+    }
+
+    TEST_CASE("sprite_sheet_window - it starts from a cut that waits in Properties") {
+        cutting_view view = {};
+        const auto cut = core::json::object({{"mode", "grid"}, {"x", 2}, {"y", 1}});
+        REQUIRE(view.panel.stage(view.editor.context(), "spriteSheet", cut));
+        view.open();
+        CHECK(view.text("##columns") == "2");
+        CHECK(view.said("Frame 1 of 2") != nullptr);
     }
 }
 

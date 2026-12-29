@@ -307,9 +307,9 @@ namespace conjure::editor::kit {
     /// <summary>
     /// Where the track of a number field placed at 'bounds' runs (number_field_props::track, pure): from the middle of
     /// the knob at the minimum to its middle at the maximum, as high as its line. Fields of one width start their
-    /// tracks 60 px in, whatever their value, and only a 'textWidth' (the wider limit's text) that needs more room
-    /// moves the start. It ends PAD_CONTROL before the field's edge: 120 px of a 190 px field. Empty where less than
-    /// 40 px would be left. All at 100 %.
+    /// tracks 60 px in, whatever their value, and only a 'textWidth' (the widest text of the limits and of the values
+    /// between them) that needs more room moves the start. It ends PAD_CONTROL before the field's edge: 120 px of a
+    /// 190 px field. Empty where less than 40 px would be left. All at 100 %.
     /// </summary>
     [[nodiscard]] CONJURE_API rect arrange_number_track(
       const rect &bounds,

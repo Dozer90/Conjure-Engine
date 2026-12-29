@@ -968,6 +968,57 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
+        /// The decimals that tell one pixel of a track 'length' pixels long from the next: 3 for 0.0083 a pixel, -1 for
+        /// 38. A whole number has none, and a field with fixed decimals no more than those.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] f64 track_decimals(
+          const number_range<ValueType> &range,
+          f32 length,
+          const number_field_props &props
+        ) noexcept {
+            const f64 pixels = static_cast<f64>(length);
+            const f64 pixel = static_cast<f64>(range.upper) / pixels - static_cast<f64>(range.lower) / pixels;
+            const f64 decimals = std::ceil(-std::log10(pixel));
+            if constexpr (std::is_integral_v<ValueType>) {
+                return std::min(decimals, 0.0);
+            } else {
+                return props.decimals < 0 ? decimals :
+                  std::min(decimals, static_cast<f64>(std::max(props.decimals, props.dragDecimals)));
+            }
+        }
+
+        /// <summary>
+        /// 'number' to so many decimals, below 0 to zeros before the point.
+        /// </summary>
+        [[nodiscard]] f64 round_to_decimals(f64 number, f64 decimals) noexcept {
+            // The powers of ten a double holds exactly.
+            constexpr f64 EXACT_POWERS = 22.0;
+            if (std::abs(decimals) <= EXACT_POWERS) {
+                const f64 power = std::pow(10.0, std::abs(decimals));
+                return decimals >= 0.0 ? std::round(number * power) / power : std::round(number / power) * power;
+            }
+            if (number == 0.0) {
+                return number;
+            }
+            // Past them the digits are written out and read back.
+            constexpr f64 MOST_DIGITS = 16.0;
+            const f64 digits = std::floor(std::log10(std::abs(number))) + decimals;
+            std::array<char, 32> buffer = {};
+            char *const end = buffer.data() + buffer.size();
+            const auto written = std::to_chars(
+              buffer.data(),
+              end,
+              number,
+              std::chars_format::scientific,
+              static_cast<i32>(std::clamp(digits, 0.0, MOST_DIGITS))
+            );
+            f64 rounded = number;       // kept where it rounds past the largest double
+            (void) std::from_chars(buffer.data(), written.ptr, rounded);
+            return rounded;
+        }
+
+        /// <summary>
         /// The value at a share of a track 'length' pixels long. Its ends are the limits exactly. Between them it has
         /// no more digits than tell one pixel's value from the next, nor than the field shows where that is fixed:
         /// 0.558 and not 0.5583333, and 550 on a track to 5,000.
@@ -987,20 +1038,8 @@ namespace conjure::editor::kit {
             }
             const f64 lower = static_cast<f64>(range.lower);
             const f64 upper = static_cast<f64>(range.upper);
-            const f64 pixels = static_cast<f64>(length);
-            f64 decimals = std::ceil(-std::log10(upper / pixels - lower / pixels));
-            if constexpr (std::is_integral_v<ValueType>) {
-                decimals = std::min(decimals, 0.0);
-            } else if (props.decimals >= 0) {
-                decimals = std::min(decimals, static_cast<f64>(std::max(props.decimals, props.dragDecimals)));
-            }
-            f64 number = std::lerp(lower, upper, share);
-            // The powers of ten a double holds exactly. A range past them keeps the digits of the way itself.
-            constexpr f64 EXACT_POWERS = 22.0;
-            if (std::abs(decimals) <= EXACT_POWERS) {
-                const f64 power = std::pow(10.0, std::abs(decimals));
-                number = decimals >= 0.0 ? std::round(number * power) / power : std::round(number / power) * power;
-            }
+            const f64 decimals = track_decimals(range, length, props);
+            f64 number = round_to_decimals(std::lerp(lower, upper, share), decimals);
             if (number <= lower) {
                 return range.lower;
             }
@@ -1018,12 +1057,15 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// The text of a value beside its track: all of it where that fits in 'width', else a float's rounded text
-        /// where that one does.
+        /// The text of a value beside its track: all of it where that fits in 'width'. Else, for a float, its rounded
+        /// text, then the digits its track tells apart. Rounding may take a hundredth of the way between the limits: in
+        /// a range to 0.001 every value would be 0 or 0.001 otherwise. Empty where none of them is that close and fits.
         /// </summary>
         template <typename ValueType>
-        [[nodiscard]] std::string_view track_number_text(
+        [[nodiscard]] std::string_view close_track_text(
           ValueType value,
+          const number_range<ValueType> &range,
+          f32 length,
           const number_field_props &props,
           f32 width,
           const text_metrics &metrics,
@@ -1033,15 +1075,61 @@ namespace conjure::editor::kit {
                 return metrics.measure(type_role::MONO, text).x <= width + NUMBER_FIT_TOLERANCE;
             };
             const std::string_view whole = number_text(value, props, buffer);
+            const bool wholeFits = fits(whole);
             if constexpr (std::is_floating_point_v<ValueType>) {
-                // rounded_number names a value past a single's range "inf".
                 const f64 number = static_cast<f64>(value);
-                if ((props.rounded || !fits(whole)) && std::abs(number) <= static_cast<f64>(FLT_MAX)) {
-                    const std::string_view brief = rounded_number(number, width, metrics, buffer);
-                    return fits(brief) ? brief : number_text(value, props, buffer);
+                if (std::isfinite(number) && (props.rounded || !wholeFits)) {
+                    constexpr f64 CLOSE = 0.01;
+                    const bool inside = value >= range.lower && value <= range.upper;
+                    const f64 way = static_cast<f64>(range.upper) * CLOSE - static_cast<f64>(range.lower) * CLOSE;
+                    const f64 slack = inside ? way : std::abs(number) * CLOSE;
+                    // rounded_number names a value past a single's range "inf".
+                    if (std::abs(number) <= static_cast<f64>(FLT_MAX)) {
+                        const std::string_view brief = rounded_number(number, width, metrics, buffer);
+                        const f64 shown = parse_number(brief).value_or(std::numeric_limits<f64>::infinity());
+                        if (fits(brief) && std::abs(shown - number) <= slack) {
+                            return brief;
+                        }
+                    }
+                    if (!wholeFits) {
+                        const f64 told = round_to_decimals(number, track_decimals(range, length, props));
+                        const std::string_view text = number_text(from_f64<ValueType>(told), props, buffer);
+                        return fits(text) && std::abs(told - number) <= slack ? text : std::string_view();
+                    }
+                    return number_text(value, props, buffer);
                 }
             }
-            return whole;
+            return wholeFits ? whole : std::string_view();
+        }
+
+        /// <summary>
+        /// The text of a value beside its track, as close_track_text() has it. Where that has none a float's rounded
+        /// text that fits, however far off, else all of the value.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] std::string_view track_number_text(
+          ValueType value,
+          const number_range<ValueType> &range,
+          f32 length,
+          const number_field_props &props,
+          f32 width,
+          const text_metrics &metrics,
+          std::span<char> buffer
+        ) {
+            if (const auto close = close_track_text(value, range, length, props, width, metrics, buffer);
+                !close.empty()) {
+                return close;
+            }
+            if constexpr (std::is_floating_point_v<ValueType>) {
+                const f64 number = static_cast<f64>(value);
+                if (std::abs(number) <= static_cast<f64>(FLT_MAX)) {
+                    const std::string_view brief = rounded_number(number, width, metrics, buffer);
+                    if (metrics.measure(type_role::MONO, brief).x <= width + NUMBER_FIT_TOLERANCE) {
+                        return brief;
+                    }
+                }
+            }
+            return number_text(value, props, buffer);
         }
 
         /// <summary>
@@ -1063,20 +1151,34 @@ namespace conjure::editor::kit {
             if (usual.empty()) {
                 return rect{};
             }
-            // The limits decide the start, never the value, so the track stands still while the value changes.
+            // The limits decide the start, never the value, so the track stands still while the value changes. Places
+            // between them count too: a range to 0.001 has 0.000382 in it, and one to 1e+30 3.8e+29.
             std::array<char, 64> buffer = {};
             const f32 room = track_text_area(bounds, usual, tokens).width();
             f32 widest = 0.0f;
-            for (const ValueType limit : {range.lower, range.upper}) {
-                const std::string_view text = track_number_text(limit, props, room, metrics, buffer);
+            const auto make_room = [&](ValueType shown) {
+                std::string_view text = close_track_text(shown, range, usual.width(), props, room, metrics, buffer);
+                if (text.empty()) {
+                    text = number_text(shown, props, buffer);
+                }
                 widest = std::max(widest, number_text_width(metrics, text, props.unit));
+            };
+            make_room(range.lower);
+            make_room(range.upper);
+            if constexpr (std::is_floating_point_v<ValueType>) {
+                // No round parts of the way, whose values may have fewer digits than their neighbours.
+                for (const f64 share : {0.146, 0.382, 0.618, 0.854}) {
+                    make_room(value_on_track(share, range, usual.width(), props));
+                }
             }
             const rect track = arrange_number_track(bounds, widest, tokens);
             if (track.empty() || anyText) {
                 return track;
             }
             const f32 width = track_text_area(bounds, track, tokens).width();
-            const std::string_view text = track_number_text(value, props, width, metrics, buffer);
+            const std::string_view text = track_number_text(
+              value, range, track.width(), props, width, metrics, buffer
+            );
             return metrics.measure(type_role::MONO, text).x <= width + NUMBER_FIT_TOLERANCE ? track : rect{};
         }
 
@@ -1378,7 +1480,9 @@ namespace conjure::editor::kit {
                 std::string_view text = {};
                 if constexpr (std::is_floating_point_v<ValueType>) {
                     if (slider) {
-                        text = track_number_text(value, props, roomy.width(), kit.metrics(), buffer);
+                        text = track_number_text(
+                          value, range, track.width(), props, roomy.width(), kit.metrics(), buffer
+                        );
                     } else if (props.rounded) {
                         // Decimals give way to the unit: "202.3°" says more than "202.27". Where not even the whole
                         // number leaves it room, the unit goes instead.
