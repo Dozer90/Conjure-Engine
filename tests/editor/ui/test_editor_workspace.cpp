@@ -14047,11 +14047,14 @@ namespace {
             scope.end_frame();
         }
 
+        // From below the title: only a workspace paints the names on a dock's tabs.
         [[nodiscard]] core::image panel_picture(editor_panel &panel) {
             for (int frame = 0; frame < 10; ++frame) {
                 draw_panel(panel);
             }
-            return capture(kit::rect::at(math::vec2(0.0f), scope.display_size()));
+            const std::string name(panel.window_name());
+            const auto &window = CONJURE_REQUIRE_NOT_NULL(ImGui::FindWindowByName(name.c_str()));
+            return capture({{0.0f, std::ceil(window.InnerRect.Min.y)}, scope.display_size()});
         }
     };
 

@@ -334,7 +334,7 @@ f64 frame_loop::measure_raw_delta(std::optional<f64> deltaOverride) {
 void frame_loop::pump_events() {
     application &app = *mApp;
     mLostFocusThisFrame = false;
-    platform::window *window = app.mContext.window;
+    platform::window *window = mServices->window.get();
     std::span<const platform::event> events = {};
     if (window != nullptr) {
         events = window->pump_events();
@@ -433,7 +433,7 @@ bool frame_loop::lands_in_bar(const platform::event &event, bool sent) const {
     if (!pressed && platform::event_as<platform::mouse_scroll_event>(event) == nullptr) {
         return false;
     }
-    const platform::window *window = mApp->mContext.window;
+    const platform::window *window = mServices->window.get();
     const platform::cursor_mode mode =
       window != nullptr ? window->current_cursor_mode() : platform::cursor_mode::NORMAL;
     if ((!sent && !mPointer) || mode == platform::cursor_mode::DISABLED || mode == platform::cursor_mode::CAPTURED) {

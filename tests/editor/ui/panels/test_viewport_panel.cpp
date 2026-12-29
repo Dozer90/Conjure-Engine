@@ -1903,8 +1903,11 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         context.debug_draw().gizmos = false;
         context.selection().clear();
         const auto entity = editor.scene().find_guid(guids_of(guid).front());
-        auto &light = CONJURE_REQUIRE_NOT_NULL(context.world().get<renderer::light_component>(entity));
-        light.lightData.colour = math::vec3(1.0f, 0.0f, 0.0f);
+        // Taken anew for each write: a pointer kept from before the last frame doesn't report the change.
+        const auto light = [&]() -> renderer::light_component & {
+            return CONJURE_REQUIRE_NOT_NULL(context.world().get<renderer::light_component>(entity));
+        };
+        light().lightData.colour = math::vec3(1.0f, 0.0f, 0.0f);
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
@@ -1912,7 +1915,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         scene_view_items items = {};
         for (const auto type : {renderer::light_type::DIRECTIONAL, renderer::light_type::POINT,
           renderer::light_type::SPOT}) {
-            light.lightData.type = type;
+            light().lightData.type = type;
             const auto name = type == renderer::light_type::DIRECTIONAL ? "entity.light.directional" :
               type == renderer::light_type::POINT ? "entity.light.point" : "entity.light.spot";
             items.collect(context);

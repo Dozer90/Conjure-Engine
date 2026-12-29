@@ -4,6 +4,9 @@
 
 #include "conjure/testing/fake_ui_router.h"
 
+#include "engine/engine_services.h"
+#include "engine/frame_loop.h"
+
 #include "conjure/core/enum_flags.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
@@ -29,6 +32,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -127,22 +131,23 @@ TEST_SUITE("engine/ui_event_router") {
         app.set_ui_event_router(&router);
         CONJURE_REQUIRE_OK(app.initialise());
         ui_event_router_settle_startup(app, router);
-        auto &context = app.context();
-        const auto &input = ui_event_router_input(app);
+        // A loop of its own over services that have no window. The app's window keeps its waiting event.
+        engine_services services = {};
+        services.input = std::make_unique<platform::input>();
+        const platform::input &input = *services.input;
+        frame_loop loop(app, services);
         ui_event_router_window(app).push_event(ui_event_router_key(platform::key::Q, platform::button_action::PRESS));
-        platform::window *window = std::exchange(context.window, nullptr);
         app.queue_game_input(platform::key_event{
           .keyCode = platform::key::E, .action = platform::button_action::PRESS
         });
-        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(loop.run_frame(std::nullopt));
         CHECK(input.snapshot().is_key_pressed(platform::key::E));
         CHECK_FALSE(input.snapshot().is_key_down(platform::key::Q));
         router.mConsumeAll = true;
         app.queue_game_input(platform::key_event{.keyCode = platform::key::E});
         app.queue_game_input(platform::text_event{.codepoint = 'x'});
         app.queue_game_input(platform::mouse_move_event{.position = math::vec2(600.0f, 180.0f)});
-        CONJURE_REQUIRE_OK(app.step_frame());
-        context.window = window;
+        CONJURE_REQUIRE_OK(loop.run_frame(std::nullopt));
         CHECK(router.mRouted.size() == 4);
         CHECK(input.snapshot().is_key_released(platform::key::E));
         CHECK_FALSE(input.snapshot().is_key_down(platform::key::E));

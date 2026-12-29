@@ -246,21 +246,23 @@ TEST_SUITE("editor/commands_input") {
         editor.pump(1);
         const auto scripts = runtime.scripts_of(editor.scene().find_path("Reader"));
         REQUIRE(scripts.size() == 1);
-        const auto check = [&](i64 down) {
+        const auto check = [&](i64 down, u64 frame) {
             const auto fields = runtime.collect_entry_fields(scripts.front());
             CONJURE_REQUIRE_OK(fields);
             CHECK(fields.value().root()["SpaceDown"].as_i64(-1) == down);
-            CHECK(fields.value().root()["LastFrame"].as_u64() == editor.context().frame_index());
+            CHECK(fields.value().root()["LastFrame"].as_u64() == frame);
         };
         (void) editor.ok("input.inject", core::json::object({{"key", "SPACE"}}));
         editor.pump(1);
-        check(1);
+        check(1, editor.context().frame_index());
         editor.pump(2);
-        check(0);
+        check(0, editor.context().frame_index());
         (void) editor.ok("play.pause");
         (void) editor.ok("input.inject", core::json::object({{"key", "SPACE"}}));
+        // The next frame runs the step. Its reply can take one frame more.
+        const u64 paused = editor.context().frame_index();
         (void) editor.ok("play.step", core::json::object({{"fixedSteps", 1}}));
-        check(1);
+        check(1, paused + 1);
         (void) editor.ok("play.stop");
     }
 #endif
