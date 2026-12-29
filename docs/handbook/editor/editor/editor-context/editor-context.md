@@ -139,6 +139,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mViewMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-context-view-mode">view_mode</a></code></td><td><code class="signature">view_<wbr>mode::<wbr>THREE_<wbr>D</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Viewport<wbr>Aspect</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature">DEFAULT_<wbr>VIEWPORT_<wbr>ASPECT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Viewport<wbr>Height</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">720</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Viewport<wbr>Scale</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">THEME_<wbr>WATCH_<wbr>INTERVAL_<wbr>TICKS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">30</span></code></td><td>How often <code>tick()</code> looks at the user themes folder (<code>theme_library::rescan</code>): every this many ticks, about twice a second at 60 frames per second, so a theme saved from an external text editor is applied.</td></tr>
 </tbody>
 </table>
@@ -983,9 +984,10 @@ class CONJURE_API editor_context
 #### `set_viewport_height` {#function-set-viewport-height}
 
 <div class="function-declaration" id="function-set-viewport-height-1"><pre><code><span class="k">void</span> set_viewport_height(
-    <a href="../../../engine/core/types.html#symbol-u32">u32</a> height) <span class="k">noexcept</span>;</code></pre></div>
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> height,
+    <a href="../../../engine/core/types.html#symbol-f32">f32</a> scale = <span class="mi">1.0</span>f) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Records the height for box sampling and screen-space pictures.</p>
+<p>Records the height and matching scale for box sampling, icon limits and screen-space pictures.</p>
 
 #### `start_new_history` {#function-start-new-history}
 
@@ -1107,6 +1109,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-viewport-height-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u32">u32</a> viewport_height() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Last Scene picture height in framebuffer pixels. A headless editor starts at 720.</p>
+
+#### `viewport_scale` {#function-viewport-scale}
+
+<div class="function-declaration" id="function-viewport-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f32">f32</a> viewport_scale() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>UI scale in pixels of the last Scene picture, one before the first picture or headless.</p>
 
 #### `waits_for_export` {#function-waits-for-export}
 

@@ -766,6 +766,9 @@ TEST_SUITE("editor/asset_duplicate") {
         auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
         REQUIRE_FALSE(database.find_by_path("assets://Pack/tree.glb#material/0").has_value());
         writeModel(root / "Pack/tree.glb", true);   // Re-exported after the last import.
+        // One source a frame, however long a frame takes, so the model still waits when the command answers.
+        const editor_test::busy_clock busy = {};
+        editor.context().imports().set_clock(&busy);
         (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
         const auto model = database.find_by_path("assets://Pack 2/tree.glb");
         const auto prefab = database.find_by_path("assets://Pack 2/tree.prefab.json");
@@ -774,6 +777,7 @@ TEST_SUITE("editor/asset_duplicate") {
         const auto first = database.next_deferred({.sources = 100});
         CHECK(std::find(first.begin(), first.end(), *model) != first.end());
         CHECK(std::find(first.begin(), first.end(), *prefab) == first.end());
+        editor.context().imports().set_clock(nullptr);
         const auto wait = [&]() {
             REQUIRE(editor_test::pump_until(editor, [&]() { return !editor.context().imports().running(); }));
         };

@@ -53,7 +53,8 @@ namespace conjure::editor::game_ui {
         constexpr auto SDK_TYPE_NAMES = std::to_array<std::string_view>({
             "Conjure.AntiAliasingSettings", "Conjure.Application", "Conjure.AssetId", "Conjure.AssetLoadPriority",
             "Conjure.AssetState", "Conjure.Audio", "Conjure.AudioClipAsset", "Conjure.AudioSource",
-            "Conjure.ButtonAction", "Conjure.Camera", "Conjure.CharacterController", "Conjure.Collision",
+            "Conjure.ButtonAction", "Conjure.Camera", "Conjure.CategoryAttribute", "Conjure.CharacterController",
+            "Conjure.Collision",
             "Conjure.CollisionMeshAsset", "Conjure.Color", "Conjure.Components.AgxLook",
             "Conjure.Components.AttenuationModel", "Conjure.Components.AudioListenerData",
             "Conjure.Components.AudioPlaybackRequest", "Conjure.Components.AudioSourceData",
