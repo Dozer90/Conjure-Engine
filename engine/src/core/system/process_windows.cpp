@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -997,6 +998,10 @@ conjure::u32 process::process_id() const noexcept {
 /*===========================================================================*/
 /*===========================================================================*/
 // Free functions
+
+conjure::u64 conjure::core::open_file_limit() noexcept {
+    return std::numeric_limits<u64>::max();
+}
 
 conjure::u32 conjure::core::current_process_id() noexcept {
     return GetCurrentProcessId();

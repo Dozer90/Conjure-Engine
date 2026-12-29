@@ -297,6 +297,9 @@ core::result<void> importer_registry::unregister_importer(std::string_view id) {
     if (found == mImporters.end()) {
         return core::error(core::error_code::NOT_FOUND, std::format("importer '{}' is not registered", id));
     }
+    if (export_reading()) {
+        return core::error(core::error_code::INVALID_STATE, "an export still uses the registered importers");
+    }
     if (imports_in_flight() > 0) {
         return core::error(core::error_code::INVALID_STATE, "imports are in flight");
     }

@@ -143,6 +143,35 @@ namespace {
 
 TEST_SUITE("core/native_file_system") {
 
+    TEST_CASE("native_file_system - a staged copy can stop at a MiB and resume from a clean start") {
+        testing::temp_directory folder("native_copy");
+        const std::string text(2 * MIB + 19, 'q');
+        CONJURE_REQUIRE_OK(folder.write_text("payload", text));
+        const auto source = folder.path() / "payload";
+        const auto staged = folder.path() / "staged";
+        std::vector<u64> amounts = {};
+        const auto copy = [&](bool stop) {
+            amounts.clear();
+            return copy_native_file_in_pieces(source, staged, [&](u64 done, u64 total) {
+                CHECK(total == text.size());
+                amounts.push_back(done);
+                return !stop || done < MIB;
+            });
+        };
+        CONJURE_CHECK_ERROR(copy(true), error_code::CANCELLED);
+        CHECK(amounts == std::vector<u64>{0, MIB});
+        native_file_system files(folder.path());
+        const auto partial = files.stat("staged");
+        CONJURE_REQUIRE_OK(partial);
+        CHECK(partial->size == MIB);
+        CONJURE_REQUIRE_OK(copy(false));
+        CHECK(amounts == std::vector<u64>{0, MIB, 2 * MIB, text.size()});
+        const auto data = files.read_text_file("staged");
+        CONJURE_REQUIRE_OK(data);
+        CHECK(*data == text);
+        CONJURE_CHECK_ERROR(copy_native_file_in_pieces(source, source, {}), error_code::IO_FAILURE);
+    }
+
 #if CONJURE_PLATFORM_WINDOWS
     TEST_CASE("regression - code sweep F752 a Windows file error retains its code when no system text exists") {
         // A customer-defined code has no Windows message, even when all the installed messages are ASCII.

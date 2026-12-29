@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -37,6 +38,31 @@
 namespace conjure::modules {
 
     struct module_record;
+
+    /// <summary>
+    /// A snapshot of the manifests, registered assemblies, and source folders to ship. The export
+    /// can write it on a worker while the host continues to use the registry on its own thread.
+    /// </summary>
+    class CONJURE_API module_export_layout final {
+        private:
+            friend class module_manager;
+            struct layout_entry {
+                module_manifest manifest = {};
+                std::filesystem::path rootDirectory = {};
+            };
+            std::vector<layout_entry> mSources = {};
+
+        public:
+            /// <summary>
+            /// Writes the captured layout. progress receives bytes done and total within each file.
+            /// Returning false cancels the copy. As for export_layout, use a staging folder.
+            /// </summary>
+            [[nodiscard]] core::result<void> write(
+              const std::filesystem::path &outputDirectory,
+              build_config targetConfig,
+              const std::function<bool(u64, u64)> &progress = {}
+            ) const;
+    };
 
     namespace detail {
         class shadow_cache_instance;
@@ -301,6 +327,11 @@ namespace conjure::modules {
             /// a host asks before it starts an export.
             /// </summary>
             [[nodiscard]] core::result<void> check_export() const;
+
+            /// <summary>
+            /// Checks the current module set and copies the export inputs while the registry is stable.
+            /// </summary>
+            [[nodiscard]] core::result<module_export_layout> capture_export_layout() const;
 
             /// <summary>
             /// Writes &lt;out&gt;/modules/&lt;name&gt;/ (manifest without editorOnly and with an

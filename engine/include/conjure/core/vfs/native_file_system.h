@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -64,6 +65,16 @@ namespace conjure::core::vfs {
 
             [[nodiscard]] result<std::vector<std::byte>> read_file(std::string_view path) override;
             [[nodiscard]] result<void> write_file(std::string_view path, std::span<const std::byte> data) override;
+            /// <summary>
+            /// Writes in pieces of at most 'limit' bytes. The callback gets the cumulative byte count after
+            /// each piece. Returning false stops with CANCELLED. Use a temporary path as a prefix may remain.
+            /// </summary>
+            [[nodiscard]] result<void> write_file_in_pieces(
+              std::string_view path,
+              std::span<const std::byte> data,
+              usize limit,
+              const std::function<bool(usize)> &progress
+            );
             [[nodiscard]] result<void> write_file_atomic(
               std::string_view path,
               std::span<const std::byte> data
@@ -92,9 +103,22 @@ namespace conjure::core::vfs {
             [[nodiscard]] result<void> write_bytes(
               const std::filesystem::path &nativePath,
               std::string_view displayPath,
-              std::span<const std::byte> data
+              std::span<const std::byte> data,
+              usize limit,
+              const std::function<bool(usize)> &progress
             ) const;
     };
+
+    /// <summary>
+    /// Copies a regular file to an owned staging path in an existing directory. Reports bytes done
+    /// and total before copying and after each MiB or final fraction. Returning false stops with
+    /// CANCELLED. A failure may leave a partial copy. A successful copy preserves execution permissions.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<void> copy_native_file_in_pieces(
+      const std::filesystem::path &source,
+      const std::filesystem::path &destination,
+      const std::function<bool(u64, u64)> &progress
+    );
 
     /// <summary>
     /// Replaces the file at the on-disk path 'path' with 'data' in one step, the way

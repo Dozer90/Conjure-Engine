@@ -314,6 +314,13 @@ namespace conjure::core {
     };
 
     /// <summary>
+    /// Soft limit on open files for this process, or zero if unknown. Linux first tries once to raise
+    /// the limit to the hard one. Windows has no such descriptor limit on native handles and returns
+    /// the maximum u64. Leave room for other users, including saves and the editor's tools.
+    /// </summary>
+    [[nodiscard]] CONJURE_API u64 open_file_limit() noexcept;
+
+    /// <summary>
     /// The operating system's identifier of the calling process (GetCurrentProcessId / getpid).
     /// </summary>
     [[nodiscard]] CONJURE_API u32 current_process_id() noexcept;

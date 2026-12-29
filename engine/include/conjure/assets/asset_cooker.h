@@ -11,6 +11,8 @@
 #include "conjure/core/vfs/file_system.h"
 
 #include <functional>
+#include <limits>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -96,6 +98,70 @@ namespace conjure::assets {
     };
 
     /// <summary>
+    /// The unit of a cook progress count. WRITING counts bytes, the others count files or members.
+    /// </summary>
+    enum class cook_part : u8 {
+        SCANNING,
+        IMPORTING,
+        FINDING,
+        READING,
+        INSPECTING,
+        PACKING,
+        WRITING,
+        METADATA
+    };
+
+    /// <summary>
+    /// A host can drain the cook inline, or run a captured cook on a worker. progress returns false to stop.
+    /// On a worker, main runs the indexed operations on the host thread before returning. It may spread them
+    /// over frames. False means the host has stopped and no operation is still running.
+    /// </summary>
+    struct cook_control {
+        std::function<bool(cook_part, u64, u64)> progress = {};
+        std::function<bool(usize, const std::function<void(usize)> &)> main = {};
+        // A host can budget fewer files than the process limit. Retain at most half for large cache blobs.
+        u64 openFileLimit = std::numeric_limits<u64>::max();
+
+        [[nodiscard]] bool perform(usize count, const std::function<void(usize)> &operation) const {
+            if (main) {
+                return main(count, operation);
+            }
+            for (usize index = 0; index < count; ++index) {
+                operation(index);
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool next(cook_part part, u64 done, u64 total) const {
+            return !progress || progress(part, done, total);
+        }
+    };
+
+    /// <summary>
+    /// A private database for a windowed export. Construct on main and keep the project open until destruction.
+    /// A single worker can scan and cook it while the editor keeps using the live database. Only the
+    /// scan's still-current metadata additions reach the source tree, on main.
+    /// </summary>
+    class CONJURE_API cook_snapshot final {
+        private:
+            struct state;
+            std::unique_ptr<state> mState = {};
+
+        public:
+            cook_snapshot(asset_database &live, cook_control control);
+            ~cook_snapshot();
+
+            cook_snapshot(const cook_snapshot &) = delete;
+            cook_snapshot &operator=(const cook_snapshot &) = delete;
+
+        public:
+            [[nodiscard]] core::result<scan_report> scan();
+            [[nodiscard]] asset_database &database();
+            [[nodiscard]] std::string changed_input() const;
+            [[nodiscard]] core::status publish_metadata();
+    };
+
+    /// <summary>
     /// Produces the export pack from the database and the cache. Main thread.
     /// </summary>
     class CONJURE_API asset_cooker {
@@ -133,6 +199,15 @@ namespace conjure::assets {
             /// extendRoots' own error when it returns one. Nothing is written then.
             /// </summary>
             [[nodiscard]] core::result<cook_report> cook(const cook_settings &settings);
+
+            /// <summary>
+            /// Continues a scan the caller already used to choose roots. Only a cook_snapshot can run
+            /// off the main thread. Its extendRoots callback must use just that snapshot and owned inputs.
+            /// </summary>
+            [[nodiscard]] core::result<cook_report> cook_scanned(
+              const cook_settings &settings,
+              const scan_report &scanned
+            );
 
             /// <summary>
             /// The report of the last cook(), successful or not.

@@ -33,6 +33,7 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
+#include "conjure/platform/window.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -1855,6 +1856,10 @@ namespace conjure::editor::support {
                     tell_step(step, mHeldFraction);
                 }
 
+                void tell_piece(engine::export_piece piece) {
+                    mContext->set_export_piece(mStatus.number, piece);
+                }
+
                 /// <summary>
                 /// 'text' is export_run::waiting_for(); told once, not in every frame that waits.
                 /// </summary>
@@ -1963,6 +1968,8 @@ namespace conjure::editor::support {
                 static constexpr std::string_view DROPPED = "project.export was dropped before it finished";
 
                 export_request mRequest = {};
+                export_frame_budget mBudget = {};
+                core::steady_clock mTime = {};
                 std::unique_ptr<engine::export_run> mRun{};     // null once the request was answered
                 std::shared_ptr<export_progress> mProgress = nullptr;
                 std::shared_ptr<bool> mCancel = nullptr;        // editor_context::export_cancel_flag() while this lives
@@ -2001,12 +2008,20 @@ namespace conjure::editor::support {
                         mProgress->go_on();
                     }
                     if (*mCancel) {
-                        mRun->cancel();
-                    } else {
+                        mRun->cancel_frame();
+                    } else if (context.is_headless()) {
                         mRun->advance(wait_for(context));
+                    } else {
+                        const auto *input = context.input();
+                        const auto *window = context.engine_context().window;
+                        const bool drag = context.is_dragging() || (input && input->snapshot().mouseButtonsDown != 0);
+                        mBudget.begin(mTime, input ? input->stats().eventsApplied : 0, drag,
+                          window && window->is_focused());
+                        mRun->advance_frame(wait_for(context), [this] { return mBudget.more(mTime); });
                     }
                     if (!mRun->finished()) {
                         mProgress->tell_waiting(mRun->waiting_for());
+                        mProgress->tell_piece(*mCancel ? engine::export_piece{"Stopping export"} : mRun->piece());
                         return false;
                     }
                     const auto check = mRun->startup_check();

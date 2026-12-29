@@ -3177,6 +3177,39 @@ TEST_SUITE("engine/export") {
         );
     }
 
+    TEST_CASE("export_run - the prebuilt SDK copy returns to the window before the managed step finishes") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_sdk_frames");
+        const auto prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        project loaded = engine_test::write_project(directory.path() / "project", "scripts");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        application app(scripted_desc(loaded, false));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = directory.path() / "out";
+        settings.buildNativeModule = false;
+        settings.copyRuntime = false;
+        settings.prebuiltManagedDirectory = prebuilt;
+        const auto begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        auto &run = *begun.value();
+        const auto tick = [&]() { run.advance_frame(export_wait::POLL, [] { return true; }); };
+        while (!run.finished() && run.current_step() != "publish_managed") {
+            tick();
+        }
+        tick();
+        REQUIRE(run.current_step() == "publish_managed");
+        while (!run.finished()) {
+            tick();
+        }
+        CONJURE_REQUIRE_OK(run.take_result());
+        const auto folder = settings.outputDirectory / "managed";
+        CHECK(std::filesystem::is_regular_file(folder / "Conjure.Managed.dll"));
+        CHECK_FALSE(std::filesystem::exists(folder / export_pipeline::MANAGED_SDK_MANIFEST_NAME));
+        CHECK_FALSE(std::filesystem::exists(folder / "Conjure.Managed.xml"));
+    }
+
     TEST_CASE("export_pipeline - publish_managed copies a prebuilt SDK without its manifest and documentation file "
       "and runs no dotnet") {
         // Owner decision OWN-INSTALL: a project without game scripts needs no .NET SDK at all, so the dotnet of this
@@ -6735,6 +6768,46 @@ namespace {
 
 TEST_SUITE("engine/export") {
 
+    TEST_CASE("export_run - a window can yield after each member and produces the same pack") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_members");
+        project loaded = engine_test::write_project(directory.path() / "project", "members");
+        for (int index = 0; index < 9; ++index) {
+            CONJURE_REQUIRE_OK(directory.write_text(std::format("project/assets/item{}.bytes", index), "item"));
+        }
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const auto settings = stepwise_settings(directory.path() / "out");
+        const auto reference = pipeline.run(settings);
+        CONJURE_REQUIRE_OK(reference);
+        std::vector<std::string> announced = {};
+        const auto begun = pipeline.begin(settings, stepwise_recorder(announced));
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        usize yields = 0;
+        while (!run.finished()) {
+            usize calls = 0;
+            run.advance_frame(export_wait::POLL, [&]() {
+                ++calls;
+                return false;
+            });
+            REQUIRE(calls <= 1);
+            if (calls != 0 && run.piece().action == "Checking assets") {
+                ++yields;
+                CHECK(run.piece().done == yields);
+                CHECK(run.current_step() == "cook_assets");
+            }
+        }
+        const auto result = run.take_result();
+        CONJURE_REQUIRE_OK(result);
+        REQUIRE(yields >= 8);
+        CHECK(result->contentHash == reference->contentHash);
+        CHECK(result->packBytes == reference->packBytes);
+        CHECK(result->assetCount == reference->assetCount);
+        CHECK(announced.size() == export_pipeline::STEP_NAMES.size() + 1);
+    }
+
     TEST_CASE("export_pipeline - begin announces the first step and each advance finishes one step and announces "
       "the next") {
         // Code sweep F490: an export a host spreads over its frames. begin() checks the settings and names step 1;
@@ -6881,6 +6954,95 @@ TEST_SUITE("engine/export") {
         CHECK(std::find(files.begin(), files.end(), game_program("same")) != files.end());
         CHECK(stepwise_listing(stepped) == files);
         CHECK(file_text(stepped / "project.json") == file_text(whole / "project.json"));
+    }
+
+    TEST_CASE("export_run - a window can stop a dispatched player copy before the earlier game is replaced") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_copy_frames");
+        const auto output = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "ships");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const auto settings = stepwise_settings(output, directory.path() / "dist");
+        const auto earlier = pipeline.run(settings);
+        CONJURE_REQUIRE_OK(earlier);
+        const std::string payload(2 * 1024 * 1024 + 17, 'p');
+        CONJURE_REQUIRE_OK(directory.write_text("dist/" + runtime_name(), payload));
+        const auto begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        auto &run = *begun.value();
+        const auto tick = [&]() { run.advance_frame(export_wait::POLL, [] { return true; }); };
+        while (!run.finished() && run.current_step() != "copy_runtime") {
+            tick();
+        }
+        tick();   // dispatch only, even if the worker has already copied the file
+        REQUIRE(run.current_step() == "copy_runtime");
+        core::vfs::native_file_system files(output, false);
+        const auto program = game_program("ships");
+        SUBCASE("stop") {
+            while (!run.finished()) {
+                run.cancel_frame();
+            }
+            CONJURE_CHECK_ERROR(run.take_result(), core::error_code::CANCELLED);
+            const auto original = files.read_file(program);
+            CONJURE_REQUIRE_OK(original);
+            CHECK(original->empty());
+            CHECK_FALSE(files.exists(".conjure_export"));
+        }
+        SUBCASE("finish") {
+            while (!run.finished()) {
+                tick();
+            }
+            const auto completed = run.take_result();
+            CONJURE_REQUIRE_OK(completed);
+            CHECK(completed->runtimeFile == program);
+            const auto shipped = files.read_text_file(program);
+            CONJURE_REQUIRE_OK(shipped);
+            CHECK(*shipped == payload);
+            CHECK(completed->copiedFiles == earlier->copiedFiles);
+        }
+    }
+
+    TEST_CASE("export_run - stopping a windowed cook wakes a waiting worker and preserves the earlier game") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_stop_cook");
+        const auto output = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "stopping");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/one.bytes", "first"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/two.bytes", "second"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const auto settings = stepwise_settings(output);
+        CONJURE_REQUIRE_OK(pipeline.run(settings));
+        core::vfs::native_file_system files(output, false);
+        const auto before = files.read_file("cooked/content.cpak");
+        CONJURE_REQUIRE_OK(before);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/one.bytes", "changed"));
+        const auto begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        bool suspended = false;
+        while (!suspended && !run.finished()) {
+            run.advance_frame(export_wait::POLL, [&]() {
+                suspended = true;
+                return false;
+            });
+        }
+        REQUIRE(suspended);
+        CHECK(run.piece().action == "Checking assets");
+        while (!run.finished()) {
+            run.cancel_frame();
+        }
+        CONJURE_CHECK_ERROR(run.take_result(), core::error_code::CANCELLED);
+        const auto after = files.read_file("cooked/content.cpak");
+        CONJURE_REQUIRE_OK(after);
+        CHECK(*after == *before);
+        CHECK_FALSE(files.exists(".conjure_export"));
+        CONJURE_REQUIRE_OK(pipeline.run(settings));
     }
 
     TEST_CASE("export_pipeline - cancel between steps ends with CANCELLED and leaves nothing of the export") {
@@ -7773,6 +7935,48 @@ TEST_SUITE("engine/export") {
         CHECK_FALSE(std::filesystem::exists(outputDir));
     }
 #endif
+
+    TEST_CASE("export_run - a captured cook holds module code but leaves the live assets editable") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_live_edits");
+        const auto output = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "plugged");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/one.bytes", "before"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/two.bytes", "before"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/extras/content/readme.txt", "extras"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto *manager = app.context().modules;
+        auto *database = app.context().assetDatabase;
+        REQUIRE(manager != nullptr);
+        REQUIRE(database != nullptr);
+        const auto extras = manager->registry().find(core::string_id("extras"));
+        REQUIRE(extras.is_valid());
+        export_pipeline pipeline(app.context());
+        const auto begun = pipeline.begin(stepwise_settings(output));
+        CONJURE_REQUIRE_OK(begun);
+        auto &run = *begun.value();
+        bool suspended = false;
+        while (!suspended && !run.finished()) {
+            run.advance_frame(export_wait::POLL, [&]() {
+                suspended = true;
+                return false;
+            });
+        }
+        REQUIRE(suspended);
+        CHECK_FALSE(database->has_open_batch());
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/one.bytes", "saved while exporting"));
+        CONJURE_REQUIRE_OK(database->scan());
+        CONJURE_CHECK_ERROR(manager->unload(extras), modules::module_error::IN_USE);
+        manager->request_unload(extras, modules::unload_policy::REFUSE_IF_IN_USE);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(manager->pending_count() == 1);
+        run.cancel();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(manager->pending_count() == 0);
+        CHECK(manager->registry().state(extras) != modules::module_state::LOADED);
+    }
 
     TEST_CASE("export_pipeline - a module unloaded between the cook and step 4 fails the export") {
         // Code sweep F490: run() does its six steps without a frame between them, so no module request is applied

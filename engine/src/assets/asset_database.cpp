@@ -1,4 +1,5 @@
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_cooker.h"
 #include "conjure/assets/log_category.h"
 #include "assets/binary_io.h"
 #include "assets/database_snapshot.h"
@@ -48,6 +49,37 @@ namespace {
     constexpr u32 DEFERRED_SAVE_INTERVAL = 25;   // sources imported between two saves of the snapshot
     constexpr u64 BYTES_PER_MEGABYTE = u64{1024} * 1024;
     constexpr u64 LARGE_SOURCE_BYTES = 16 * BYTES_PER_MEGABYTE;   // worth a line in the log before a wait
+
+    // A main thread helping the pool must never pick up a long export import or a file read while
+    // it waits for a frame job. LOW keeps these on workers and the export thread that waits for them.
+    bool run_cook_jobs(
+      const cook_control &control,
+      cook_part part,
+      core::jobs::job_system *jobs,
+      usize count,
+      const std::function<void(usize)> &operation
+    ) {
+        constexpr usize BATCH = 64;
+        std::vector<std::function<void()>> group = {};
+        for (usize start = 0; start < count; start += BATCH) {
+            if (!control.next(part, start, count)) {
+                return false;
+            }
+            const usize end = start + std::min(BATCH, count - start);
+            group.clear();
+            for (usize index = start; index < end; ++index) {
+                if (jobs == nullptr || jobs->worker_count() == 0) {
+                    operation(index);
+                } else {
+                    group.emplace_back([&operation, index] { operation(index); });
+                }
+            }
+            if (!group.empty()) {
+                jobs->wait(jobs->schedule(group, core::jobs::job_priority::LOW));
+            }
+        }
+        return true;
+    }
 
     std::vector<std::byte> to_bytes(std::string_view text) {
         std::vector<std::byte> bytes(text.size());
@@ -773,6 +805,10 @@ core::result<void> asset_database::open(std::string_view cacheRoot, std::string_
 
 core::result<scan_report> asset_database::scan() {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::scan is main-thread only");
+    return scan_sources();
+}
+
+core::result<scan_report> asset_database::scan_sources() {
     CONJURE_TRY(ensure_open());
 
     scan_report report = {};
@@ -780,7 +816,9 @@ core::result<scan_report> asset_database::scan() {
     // The previous entries (snapshot or last scan) are looked up by uuid and, for records
     // without a persisted uuid, by path, so hashes, types and graphs survive a rescan.
     std::vector<entry> previous = {};
-    {
+    if (mCook != nullptr) {
+        previous.swap(mEntries);   // a private database, read by this worker alone
+    } else {
         const std::shared_lock lock(mMutex);
         previous = mEntries;
     }
@@ -1173,7 +1211,11 @@ core::result<scan_report> asset_database::scan() {
     core::flat_hash_set<asset_id> reclaimedSources = {};
     core::flat_hash_set<asset_id> reclaimedBlobs = {};
 
+    usize processed = 0;
     for (const scanned_source &source : sources) {
+        if (mCook != nullptr && !mCook->next(cook_part::SCANNING, processed++, sources.size())) {
+            return core::error(core::error_code::CANCELLED, "stopped scanning assets");
+        }
         const asset_mount &mount = mMounts[source.mountIndex];
         const std::string filePath = file_path_for(source.mountIndex, source.relativePath);
         const std::string metaPath = meta_path_of(filePath);
@@ -1620,7 +1662,11 @@ core::result<scan_report> asset_database::scan() {
         entry &target = next[toHash[position]];
         target.record.sourceHash = hash_source(target.record.mountIndex, target.record.relativePath, target.sideFiles);
     };
-    if (mJobs != nullptr && toHash.size() > 1) {
+    if (mCook != nullptr) {
+        if (!run_cook_jobs(*mCook, cook_part::SCANNING, mJobs, toHash.size(), hashOne)) {
+            return core::error(core::error_code::CANCELLED, "stopped hashing assets");
+        }
+    } else if (mJobs != nullptr && toHash.size() > 1) {
         mJobs->parallel_for(toHash.size(), hashOne);
     } else {
         for (usize position = 0; position < toHash.size(); ++position) {
@@ -2147,7 +2193,12 @@ core::result<import_report> asset_database::run_import(
             return;
         }
     };
-    if (sourceJobs.size() > 1) {
+    if (mCook != nullptr) {
+        if (!run_cook_jobs(*mCook, cook_part::IMPORTING, &jobs, sourceJobs.size(), importOne)) {
+            mImporters->end_imports();
+            return core::error(core::error_code::CANCELLED, "stopped importing assets");
+        }
+    } else if (sourceJobs.size() > 1) {
         jobs.parallel_for(sourceJobs.size(), importOne);
     } else {
         for (usize index = 0; index < sourceJobs.size(); ++index) {
@@ -5479,7 +5530,11 @@ void asset_database::compute_stale(const std::vector<asset_id> *only) {
         }
     }
 
+    usize checked = 0;
     for (stale_candidate &candidate : candidates) {
+        if (mCook != nullptr && !mCook->next(cook_part::SCANNING, checked++, candidates.size())) {
+            return;   // the private database is about to be discarded
+        }
         for (const blob_probe &blob : candidate.probes) {
             if (candidate.stale) {
                 break;
@@ -5509,6 +5564,10 @@ void asset_database::compute_stale(const std::vector<asset_id> *only) {
 }
 
 u64 asset_database::registration_fingerprint() const {
+    if (mCook != nullptr) {
+        // Both registries of a captured cook are fixed for its lifetime.
+        return 1;
+    }
     // Compared within one process only, where the registration order is fixed, so the spans are hashed in
     // their own order.
     constexpr std::byte END_OF_TEXT{0};

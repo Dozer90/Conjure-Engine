@@ -305,10 +305,12 @@ namespace conjure::assets {
     /// </summary>
     class CONJURE_API importer_registry {
         private:
+            friend class cook_snapshot;
             struct registration;
             std::vector<std::shared_ptr<registration>> mImporters = {};
             std::vector<const asset_importer *> mView = {};
             std::atomic<u32> mImportsInFlight = 0;
+            std::atomic<u32> mExportReaders = 0;
 
         public:
             importer_registry();
@@ -327,7 +329,7 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> register_importer(std::unique_ptr<asset_importer> importer);
 
             /// <summary>
-            /// NOT_FOUND (core) for an unknown id; INVALID_STATE while imports are in flight.
+            /// NOT_FOUND (core) for an unknown id; INVALID_STATE during an import or a captured cook.
             /// </summary>
             [[nodiscard]] core::result<void> unregister_importer(std::string_view id);
 
@@ -365,6 +367,14 @@ namespace conjure::assets {
             /// </summary>
             void begin_imports() noexcept;
             void end_imports() noexcept;
+
+            /// <summary>
+            /// An isolated cook still borrows the registered code. Keep that code loaded, without
+            /// treating the live database as busy or blocking edits to the sources.
+            /// </summary>
+            [[nodiscard]] bool export_reading() const noexcept {
+                return mExportReaders.load() != 0;
+            }
 
             [[nodiscard]] u32 imports_in_flight() const noexcept {
                 return mImportsInFlight.load(std::memory_order_acquire);

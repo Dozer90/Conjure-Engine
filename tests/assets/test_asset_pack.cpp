@@ -1,5 +1,6 @@
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/doctest.h"
+#include "conjure/testing/temp_directory.h"
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_manager.h"
@@ -8,6 +9,7 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
 #include <array>
@@ -135,6 +137,42 @@ namespace {
 }
 
 TEST_SUITE("assets/asset_pack") {
+
+    TEST_CASE("pack_writer - a large payload yields during hashing and writing without changing the pack") {
+        const conjure::testing::temp_directory folder("pack_pieces");
+        core::vfs::native_file_system files(folder.path());
+        const pack_writer writer = make_large_writer(1, 3 * MIB);
+        pack_stats stats = {};
+        const auto expected = writer.build(stats);
+        u64 previous = 0;
+        const auto wrote = writer.write_in_pieces(files, "out/game.cpak", [&](u64 done, u64 total) {
+            CHECK(total == expected.size() * 2);
+            CHECK(done >= previous);
+            CHECK(done - previous <= MIB);
+            previous = done;
+            return true;
+        });
+        CONJURE_REQUIRE_OK(wrote);
+        CHECK(previous == 2 * expected.size());
+        CHECK(wrote->contentHash == stats.contentHash);
+        const auto actual = files.read_file("out/game.cpak");
+        CONJURE_REQUIRE_OK(actual);
+        CHECK(actual.value() == expected);
+    }
+
+    TEST_CASE("pack_writer - cancelling before the last piece leaves the earlier pack and no temporary") {
+        const conjure::testing::temp_directory folder("pack_interrupt");
+        core::vfs::native_file_system files(folder.path());
+        constexpr std::string_view PATH = "out/game.cpak";
+        CONJURE_REQUIRE_OK(files.write_text_file(PATH, "earlier"));
+        const auto writer = make_large_writer(1, 3 * 1024 * 1024);
+        const auto interrupted = writer.write_in_pieces(files, PATH, [](u64 done, u64 total) {
+            return done <= total / 2;
+        });
+        CONJURE_CHECK_ERROR(interrupted, core::error_code::CANCELLED);
+        CHECK_FALSE(files.exists("out/game.cpak.tmp"));
+        CHECK(files.read_text_file(PATH).value_or("") == "earlier");
+    }
 
     TEST_CASE("pack_writer - add verifies the payload hash and rejects duplicate uuids") {
         pack_writer writer = {};

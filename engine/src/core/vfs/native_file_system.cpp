@@ -279,7 +279,20 @@ result<std::vector<std::byte>> native_file_system::read_file(std::string_view pa
 
 result<void> native_file_system::write_file(std::string_view path, std::span<const std::byte> data) {
     CONJURE_TRY_ASSIGN(const std::filesystem::path nativePath, resolve_writable(path));
-    return write_bytes(nativePath, path, data);
+    return write_bytes(nativePath, path, data, data.size(), {});
+}
+
+result<void> native_file_system::write_file_in_pieces(
+  std::string_view path,
+  std::span<const std::byte> data,
+  usize limit,
+  const std::function<bool(usize)> &progress
+) {
+    if (limit == 0) {
+        return make_error(error_code::INVALID_ARGUMENT, "a write needs a positive piece size");
+    }
+    CONJURE_TRY_ASSIGN(const std::filesystem::path nativePath, resolve_writable(path));
+    return write_bytes(nativePath, path, data, limit, progress);
 }
 
 result<void> native_file_system::write_file_atomic(std::string_view path, std::span<const std::byte> data) {
@@ -541,7 +554,9 @@ result<std::filesystem::path> native_file_system::resolve_writable(std::string_v
 result<void> native_file_system::write_bytes(
   const std::filesystem::path &nativePath,
   std::string_view displayPath,
-  std::span<const std::byte> data
+  std::span<const std::byte> data,
+  usize limit,
+  const std::function<bool(usize)> &progress
 ) const {
     // The display path is the caller's VFS path: the native one may carry the extended-length prefix on
     // Windows, whose root name differs from mRoot's, so lexically_relative would yield nothing (review 4).
@@ -557,8 +572,16 @@ result<void> native_file_system::write_bytes(
     if (!stream.is_open()) {
         return make_error(error_code::IO_FAILURE, std::format("open '{}' for writing failed", displayPath));
     }
-    if (!data.empty()) {
-        stream.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    for (usize offset = 0; offset < data.size();) {
+        const usize count = std::min(limit, data.size() - offset);
+        stream.write(reinterpret_cast<const char *>(data.data() + offset), static_cast<std::streamsize>(count));
+        if (!stream) {
+            break;
+        }
+        offset += count;
+        if (progress && !progress(offset)) {
+            return make_error(error_code::CANCELLED, std::format("stopped writing '{}'", displayPath));
+        }
     }
     stream.close();
     if (stream.fail()) {
@@ -571,6 +594,77 @@ result<void> native_file_system::write_bytes(
 /*===========================================================================*/
 /*===========================================================================*/
 // On-disk files
+
+result<void> conjure::core::vfs::copy_native_file_in_pieces(
+  const std::filesystem::path &source,
+  const std::filesystem::path &destination,
+  const std::function<bool(u64, u64)> &progress
+) {
+    constexpr u64 PIECE = 1024 * 1024;
+    const auto from = native_path(source);
+    const auto to = native_path(destination);
+    const auto name = internal::path_to_utf8(source);
+    std::error_code code = {};
+    const auto info = std::filesystem::status(from, code);
+    if (code) {
+        return internal::io_error("read", name, code);
+    }
+    if (!std::filesystem::is_regular_file(info)) {
+        return make_error(error_code::IO_FAILURE, std::format("'{}' is not a regular file", name));
+    }
+    const u64 total = std::filesystem::file_size(from, code);
+    if (code) {
+        return internal::io_error("measure", name, code);
+    }
+    const auto tell = [&](u64 done) -> status {
+        if (progress && !progress(done, total)) {
+            return make_error(error_code::CANCELLED, std::format("stopped copying '{}'", name));
+        }
+        return status::success();
+    };
+    CONJURE_TRY(tell(0));
+    if (total <= PIECE) {
+        std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, code);
+        if (code) {
+            return internal::io_error("copy", name, code);
+        }
+        return tell(total);
+    }
+    const auto target = internal::path_to_utf8(destination);
+    const auto existing = std::filesystem::symlink_status(to, code);
+    if (existing.type() != std::filesystem::file_type::not_found &&
+      (!std::filesystem::is_regular_file(existing) || std::filesystem::equivalent(from, to, code) || code)) {
+        return make_error(error_code::IO_FAILURE, std::format("cannot copy '{}' to '{}'", name, target));
+    }
+    CONJURE_TRY_ASSIGN(auto input, internal::open_read_handle(from, name));
+    std::ofstream stream(to, std::ios::binary | std::ios::trunc);
+    if (!stream) {
+        return make_error(error_code::IO_FAILURE, std::format("cannot open '{}' for writing", target));
+    }
+    std::vector<std::byte> buffer(PIECE);
+    for (u64 done = 0; done < total;) {
+        const auto count = static_cast<usize>(std::min(PIECE, total - done));
+        CONJURE_TRY_ASSIGN(const auto read, internal::read_at(input, done, std::span(buffer).first(count), name));
+        if (read != count) {
+            return make_error(error_code::IO_FAILURE, std::format("short read from '{}'", name));
+        }
+        stream.write(reinterpret_cast<const char *>(buffer.data()), static_cast<std::streamsize>(count));
+        if (!stream) {
+            return make_error(error_code::IO_FAILURE, std::format("cannot write '{}'", target));
+        }
+        done += count;
+        CONJURE_TRY(tell(done));
+    }
+    stream.close();
+    if (stream.fail()) {
+        return make_error(error_code::IO_FAILURE, std::format("cannot finish writing '{}'", target));
+    }
+    std::filesystem::permissions(to, info.permissions(), code);
+    if (code) {
+        return internal::io_error("set permissions on", target, code);
+    }
+    return status::success();
+}
 
 result<void> conjure::core::vfs::write_native_file_atomic(
   const std::filesystem::path &path,

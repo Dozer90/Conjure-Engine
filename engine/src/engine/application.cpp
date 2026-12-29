@@ -1374,7 +1374,10 @@ core::result<void> application::run_frame(std::optional<f64> deltaOverride) {
     // meanwhile wait for the hold; when the registry cannot be held now (a reader is open), the requests stay
     // queued for the next frame. Module entries and consumers therefore must not wait on a job that reads the
     // registry.
-    if (mServices->modules != nullptr && mServices->modules->pending_count() > 0) {
+    // An export can still be executing module code on its captured assets. Leave module requests
+    // queued until the cook lets the registrations go, without holding the live asset database.
+    if (mServices->modules != nullptr && mServices->modules->pending_count() > 0 &&
+        !mServices->importers.export_reading()) {
         const core::result<ecs::registry_redefinition_scope> held = mServices->components != nullptr
           ? mServices->components->hold_for_redefinition()
           : core::result<ecs::registry_redefinition_scope>(ecs::registry_redefinition_scope{});

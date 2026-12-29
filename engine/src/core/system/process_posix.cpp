@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -961,6 +962,22 @@ conjure::u32 process::process_id() const noexcept {
 /*===========================================================================*/
 /*===========================================================================*/
 // Free functions
+
+conjure::u64 conjure::core::open_file_limit() noexcept {
+#if CONJURE_PLATFORM_LINUX
+    static std::once_flag raised = {};
+    std::call_once(raised, [] {
+        rlimit limits = {};
+        if (::getrlimit(RLIMIT_NOFILE, &limits) == 0 && limits.rlim_cur < limits.rlim_max) {
+            limits.rlim_cur = limits.rlim_max;
+            static_cast<void>(::setrlimit(RLIMIT_NOFILE, &limits));
+        }
+    });
+#endif
+    // Raising the limit may have been refused, or the soft limit changed again since then.
+    rlimit current = {};
+    return ::getrlimit(RLIMIT_NOFILE, &current) == 0 ? static_cast<u64>(current.rlim_cur) : 0;
+}
 
 conjure::u32 conjure::core::current_process_id() noexcept {
     return static_cast<conjure::u32>(::getpid());

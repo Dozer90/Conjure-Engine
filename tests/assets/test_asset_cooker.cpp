@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_cooker.h"
@@ -9,16 +10,19 @@
 #include "conjure/assets/binary_asset.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <format>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -268,6 +272,283 @@ namespace {
 }
 
 TEST_SUITE("assets/asset_cooker") {
+
+    TEST_CASE("cook_snapshot - saves and new or deleted sources after the scan belong to the next export") {
+        cook_fixture fixture = {};
+        auto &project = fixture.pipeline;
+        auto all = fixture.settings_for({});
+        all.includeAll = true;
+        const auto baseline = fixture.cooker.cook(all);
+        CONJURE_REQUIRE_OK(baseline);
+        project.write_source("leaf.ta", "before capture");
+        const auto reference = fixture.cooker.cook(all);
+        CONJURE_REQUIRE_OK(reference);
+        cook_snapshot capture(*project.database, {});
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        CHECK(reference->contentHash != baseline->contentHash);
+        project.write_source("leaf.ta", "after capture");
+        project.write_source("later.ta", "new");
+        CONJURE_REQUIRE_OK(project.fileSystem->remove("assets/alone.ta"));
+        CONJURE_REQUIRE_OK(project.fileSystem->remove("assets/leaf.ta.meta"));
+        auto &database = capture.database();
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        const auto result = cooker.cook_scanned(all, *scan);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(result->contentHash == reference->contentHash);
+        CHECK(result->assetCount == 4);
+        CHECK(capture.changed_input().empty());
+        CHECK_FALSE(project.fileSystem->exists("assets/leaf.ta.meta"));
+    }
+
+    TEST_CASE("cook_snapshot - a reimport cannot replace a captured cache entry") {
+        cook_fixture fixture = {};
+        auto &project = fixture.pipeline;
+        project.write_source("alone.ta", std::string(80000, 'a'));
+        const auto settings = fixture.settings_for({fixture.alone});
+        const auto earlier = fixture.cooker.cook(settings);
+        CONJURE_REQUIRE_OK(earlier);
+        cook_snapshot capture(*project.database, {});
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        project.write_source("alone.ta", std::string(80000, 'b'));
+        const auto newer = fixture.cooker.cook(settings);
+        CONJURE_REQUIRE_OK(newer);
+        REQUIRE(earlier->contentHash != newer->contentHash);
+        auto &database = capture.database();
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        const auto result = cooker.cook_scanned(settings, *scan);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(result->contentHash == earlier->contentHash);
+        CHECK(capture.changed_input().empty());
+    }
+
+    TEST_CASE("cook_snapshot - only a changed large file still needed by an import stops the cook") {
+        cook_fixture fixture = {};
+        auto &project = fixture.pipeline;
+        project.write_source("alone.ta", std::string(80000, 'a'));
+        cook_snapshot capture(*project.database, {});
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        project.write_source("alone.ta", std::string(80000, 'b'));
+        auto &database = capture.database();
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        SUBCASE("unreferenced") {
+            CONJURE_REQUIRE_OK(cooker.cook_scanned(fixture.settings_for({fixture.leaf}), *scan));
+            CHECK(capture.changed_input().empty());
+        }
+        SUBCASE("needed") {
+            const auto result = cooker.cook_scanned(fixture.settings_for({fixture.alone}), *scan);
+            CHECK_FALSE(result.has_value());
+            CHECK(capture.changed_input() ==
+              "'assets/alone.ta' changed while the game was exported. Export again to include the change.");
+            CHECK_FALSE(project.fileSystem->exists("export/content.cpak"));
+        }
+    }
+
+    TEST_CASE("cook_snapshot - a warm scan and cached cook open no source files") {
+        pipeline_fixture project(PROBED_DATABASE);
+        project.write_source("small.ta", "small");
+        project.write_source("large.ta", std::string(80000, 'a'));
+        project.scan_and_import();
+        project.probe.reset_counts();
+        cook_snapshot capture(*project.database, {});
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        using operation = probe_file_system::operation;
+        const auto checkReads = [&] {
+            CHECK(project.probe.count(operation::OPEN_READ, "assets/") == 0);
+            CHECK(project.probe.count(operation::READ_FILE, "assets/") ==
+              project.probe.count(operation::READ_FILE, ".ta.meta"));
+        };
+        checkReads();
+        auto &database = capture.database();
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        cook_settings settings = {};
+        settings.includeAll = true;
+        settings.outputDirectory = "export";
+        const auto cooked = cooker.cook_scanned(settings, *scan);
+        CONJURE_REQUIRE_OK(cooked);
+        CHECK(cooked->assetCount == 2);
+        checkReads();
+    }
+
+    TEST_CASE("cook_snapshot - a changed small source still needed by an import stops the export") {
+        cook_fixture fixture = {};
+        auto &project = fixture.pipeline;
+        project.write_source("alone.ta", "before");
+        cook_snapshot capture(*project.database, {});
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        SUBCASE("saved") {
+            project.write_source("alone.ta", "after");
+        }
+        SUBCASE("deleted") {
+            CONJURE_REQUIRE_OK(project.fileSystem->remove("assets/alone.ta"));
+        }
+        auto &database = capture.database();
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        const auto result = cooker.cook_scanned(fixture.settings_for({fixture.alone}), *scan);
+        CHECK_FALSE(result.has_value());
+        CHECK(capture.changed_input() ==
+          "'assets/alone.ta' changed while the game was exported. Export again to include the change.");
+        CHECK_FALSE(project.fileSystem->exists("export/content.cpak"));
+    }
+
+    TEST_CASE("cook_snapshot - both readers catch an edit with the original size and date") {
+        conjure::testing::temp_directory folder("cook_digest");
+        core::vfs::native_file_system files(folder.path());
+        pipeline_fixture project(files);
+        const auto path = conjure::testing::extended_length_path(folder.path() / "assets" / "digest.ta");
+        CONJURE_REQUIRE_OK(files.write_text_file("assets/digest.ta", "old"));
+        project.scan_and_import();
+        std::error_code error = {};
+        const auto stamp = std::filesystem::last_write_time(path, error);
+        REQUIRE_FALSE(error);
+        cook_snapshot capture(*project.database, {});
+        CONJURE_REQUIRE_OK(capture.scan());
+        auto &view = capture.database().vfs();
+        CONJURE_REQUIRE_OK(view.open_read("assets/digest.ta"));
+        CONJURE_REQUIRE_OK(files.write_text_file("assets/digest.ta", "new"));
+        std::filesystem::last_write_time(path, stamp, error);
+        REQUIRE_FALSE(error);
+        const auto before = view.stat("assets/digest.ta");
+        const auto now = files.stat("assets/digest.ta");
+        CONJURE_REQUIRE_OK(before);
+        CONJURE_REQUIRE_OK(now);
+        REQUIRE(before->size == now->size);
+        REQUIRE(before->writeTimeNanoseconds == now->writeTimeNanoseconds);
+        SUBCASE("whole file") {
+            CHECK_FALSE(view.read_file("assets/digest.ta").has_value());
+        }
+        SUBCASE("open handle") {
+            CHECK_FALSE(view.open_read("assets/digest.ta").has_value());
+        }
+        CHECK(capture.changed_input() ==
+          "'assets/digest.ta' changed while the game was exported. Export again to include the change.");
+    }
+
+    TEST_CASE("cook_snapshot - large cache entries retain at most half the file limit") {
+        pipeline_fixture project(PROBED_DATABASE);
+        project.write_source("first.ta", std::string(80000, 'a'));
+        project.write_source("second.ta", std::string(80000, 'b'));
+        project.write_source("third.ta", std::string(80000, 'c'));
+        project.scan_and_import();
+        project.probe.reset_counts();
+        cook_control control = {};
+        control.openFileLimit = 2;
+        cook_snapshot capture(*project.database, std::move(control));
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        CHECK(project.probe.peak_reads() == 2);   // one retained and one short-lived
+        auto &database = capture.database();
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        cook_settings settings = {};
+        settings.includeAll = true;
+        settings.outputDirectory = "export";
+        const auto cooked = cooker.cook_scanned(settings, *scan);
+        CONJURE_REQUIRE_OK(cooked);
+        CHECK(cooked->assetCount == 3);
+        CHECK(project.probe.peak_reads() == 2);
+        CHECK(capture.changed_input().empty());
+    }
+
+    TEST_CASE("cook_snapshot - only an unchanged sidecar receives newly imported part ids") {
+        cook_fixture fixture = {};
+        auto &project = fixture.pipeline;
+        project.write_source("alone.ta", "sub handle\ncup");
+        cook_snapshot capture(*project.database, {});
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        auto &database = capture.database();
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        CONJURE_REQUIRE_OK(cooker.cook_scanned(fixture.settings_for({fixture.alone}), *scan));
+        const auto path = "assets/alone.ta.meta";
+        const auto old = project.fileSystem->read_text_file(path);
+        const auto staged = database.vfs().read_text_file(path);
+        CONJURE_REQUIRE_OK(old);
+        CONJURE_REQUIRE_OK(staged);
+        REQUIRE(*old != *staged);
+        std::string expected = *staged;
+        SUBCASE("unchanged") {}
+        SUBCASE("saved while cooking") {
+            expected = *old + "\n";
+            CONJURE_REQUIRE_OK(project.fileSystem->write_text_file(path, expected));
+        }
+        CONJURE_REQUIRE_OK(capture.publish_metadata());
+        const auto result = project.fileSystem->read_text_file(path);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(*result == expected);
+    }
+
+    TEST_CASE("cook_snapshot - a replaced overflow blob names its source and leaves no pack") {
+        cook_fixture fixture = {};
+        auto &project = fixture.pipeline;
+        project.write_source("alone.ta", std::string(80000, 'a'));
+        const auto settings = fixture.settings_for({fixture.alone});
+        CONJURE_REQUIRE_OK(fixture.cooker.cook(settings));
+        cook_control control = {};
+        control.openFileLimit = 1;   // no retained handles
+        cook_snapshot capture(*project.database, std::move(control));
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        project.write_source("alone.ta", std::string(80000, 'b'));
+        project.scan_and_import();
+        auto &database = capture.database();
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        auto staged = settings;
+        staged.outputDirectory = "staged";
+        const auto result = cooker.cook_scanned(staged, *scan);
+        CHECK_FALSE(result.has_value());
+        CHECK(capture.changed_input() ==
+          "'assets/alone.ta' changed while the game was exported. Export again to include the change.");
+        CHECK_FALSE(project.fileSystem->exists("staged/content.cpak"));
+    }
+
+    TEST_CASE("cook_snapshot - cancellation at a member boundary writes nothing") {
+        cook_fixture fixture = {};
+        auto &project = fixture.pipeline;
+        cook_control control = {};
+        u64 reads = 0;
+        control.progress = [&](cook_part part, u64 done, u64) {
+            if (part == cook_part::READING) {
+                ++reads;
+                return done == 0;
+            }
+            return true;
+        };
+        cook_snapshot capture(*project.database, std::move(control));
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        auto &database = capture.database();
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        const auto result = cooker.cook_scanned(fixture.settings_for({fixture.top}), *scan);
+        CONJURE_CHECK_ERROR(result, core::error_code::CANCELLED);
+        CHECK(reads == 2);
+        CHECK_FALSE(project.fileSystem->exists("export/content.cpak"));
+    }
+
+    TEST_CASE("cook_snapshot - touching a needed source without changing its bytes still exports") {
+        cook_fixture fixture = {};
+        auto &project = fixture.pipeline;
+        project.write_source("alone.ta", "same bytes");
+        cook_snapshot capture(*project.database, {});
+        const auto scan = capture.scan();
+        CONJURE_REQUIRE_OK(scan);
+        auto &database = capture.database();
+        const auto before = database.vfs().stat("assets/alone.ta");
+        CONJURE_REQUIRE_OK(before);
+        project.write_source("alone.ta", "same bytes");
+        const auto now = project.fileSystem->stat("assets/alone.ta");
+        CONJURE_REQUIRE_OK(now);
+        REQUIRE(before->writeTimeNanoseconds != now->writeTimeNanoseconds);
+        asset_cooker cooker(database, *database.cache(), *project.fileSystem, project.jobs);
+        const auto result = cooker.cook_scanned(fixture.settings_for({fixture.alone}), *scan);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(capture.changed_input().empty());
+        CHECK(result->assetCount == 1);
+        CHECK(project.fileSystem->exists("export/content.cpak"));
+    }
 
     TEST_CASE("asset_cooker - the closure from the roots excludes unreferenced assets") {
         cook_fixture fixture = {};

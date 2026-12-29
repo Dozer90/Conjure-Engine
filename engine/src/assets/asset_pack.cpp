@@ -5,6 +5,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,7 @@ using namespace conjure;
 using namespace conjure::assets;
 
 namespace {
+    constexpr usize PACK_PIECE_BYTES = 1024 * 1024;
     constexpr std::string_view ASSET_PACK_TEMPORARY_SUFFIX = ".tmp";
 
     core::error corrupt(std::string message) {
@@ -63,12 +65,27 @@ namespace {
     core::result<void> write_atomically(
       core::vfs::file_system &fileSystem,
       std::string_view path,
-      std::span<const std::byte> bytes
+      std::span<const std::byte> bytes,
+      const pack_writer::progress_fn &progress = {}
     ) {
         const std::string temporary = std::string(path) + std::string(ASSET_PACK_TEMPORARY_SUFFIX);
-        core::result<void> written = fileSystem.write_file(temporary, bytes);
+        const auto report = [&](usize count) {
+            return progress(bytes.size() + count, bytes.size() * 2);
+        };
+        auto *native = dynamic_cast<core::vfs::native_file_system *>(&fileSystem);
+        const bool inPieces = native != nullptr && progress;
+        const auto written = inPieces ? native->write_file_in_pieces(temporary, bytes, PACK_PIECE_BYTES, report) :
+                                        fileSystem.write_file(temporary, bytes);
         if (!written.has_value()) {
+            if (written.get_error().is(core::error_code::CANCELLED)) {
+                static_cast<void>(fileSystem.remove(temporary));
+                return written.get_error();
+            }
             return asset_pack_io_error("write", temporary, written.get_error());
+        }
+        if (!inPieces && progress && !report(bytes.size())) {
+            static_cast<void>(fileSystem.remove(temporary));
+            return core::error(core::error_code::CANCELLED, "stopped writing the pack");
         }
         core::result<void> renamed = fileSystem.rename(temporary, path);
         if (!renamed.has_value()) {
@@ -137,6 +154,10 @@ core::result<void> pack_writer::add(cooked_blob blob, std::string_view assetPath
 }
 
 std::vector<std::byte> pack_writer::build(pack_stats &outStats) const {
+    return assemble(outStats, {});
+}
+
+std::vector<std::byte> pack_writer::assemble(pack_stats &outStats, const progress_fn &progress) const {
     std::vector<const entry *> sorted = {};
     sorted.reserve(mEntries.size());
     for (const entry &item : mEntries) {
@@ -233,9 +254,35 @@ std::vector<std::byte> pack_writer::build(pack_stats &outStats) const {
         out.chars(std::span<const char>(item->assetPath.data(), item->assetPath.size()));
     }
     pack.resize(static_cast<usize>(blobsOffset));
+    // Hash each complete piece as soon as it is in place. Count the header once but leave it out of the hash.
+    usize hashed = 0;
+    u64 hash = detail::FNV1A64_OFFSET_BASIS;
+    const auto consume = [&](bool last) {
+        while (hashed < pack.size() && (last || pack.size() - hashed >= PACK_PIECE_BYTES)) {
+            const usize end = hashed + std::min(PACK_PIECE_BYTES, pack.size() - hashed);
+            const usize begin = std::max<usize>(hashed, pack_header::SIZE);
+            hash = detail::fnv1a64_bytes(std::span<const std::byte>(pack).subspan(begin, end - begin), hash);
+            hashed = end;
+            if (progress && !progress(hashed, 2 * packEnd)) {
+                return false;
+            }
+        }
+        return true;
+    };
     for (const u32 index : placed) {
         pack.resize(static_cast<usize>(toc[index].blobOffset));
-        out.bytes(sorted[index]->blob.payload);
+        std::span<const std::byte> remaining(sorted[index]->blob.payload);
+        while (!remaining.empty()) {
+            const usize count = std::min(remaining.size(), PACK_PIECE_BYTES);
+            out.bytes(remaining.first(count));
+            remaining = remaining.subspan(count);
+            if (!consume(false)) {
+                return {};
+            }
+        }
+    }
+    if (!consume(true)) {
+        return {};
     }
     CONJURE_ASSERT(pack.size() == packEnd, "pack_writer::build wrote {} of {} bytes", pack.size(), packEnd);
 
@@ -248,7 +295,7 @@ std::vector<std::byte> pack_writer::build(pack_stats &outStats) const {
     header.dependencyTableOffset = dependencyTableOffset;
     header.stringTableOffset = stringTableOffset;
     header.blobsOffset = blobsOffset;
-    header.contentHash = hash_bytes(std::span<const std::byte>(pack).subspan(pack_header::SIZE));
+    header.contentHash = hash;
 
     std::vector<std::byte> headerBytes = {};
     headerBytes.reserve(pack_header::SIZE);
@@ -273,9 +320,20 @@ std::vector<std::byte> pack_writer::build(pack_stats &outStats) const {
 }
 
 core::result<pack_stats> pack_writer::write(core::vfs::file_system &fileSystem, std::string_view packPath) const {
+    return write_in_pieces(fileSystem, packPath, {});
+}
+
+core::result<pack_stats> pack_writer::write_in_pieces(
+  core::vfs::file_system &fileSystem,
+  std::string_view packPath,
+  const progress_fn &progress
+) const {
     pack_stats stats = {};
-    const std::vector<std::byte> bytes = build(stats);
-    core::result<void> written = write_atomically(fileSystem, packPath, bytes);
+    const std::vector<std::byte> bytes = assemble(stats, progress);
+    if (bytes.empty()) {
+        return core::error(core::error_code::CANCELLED, "stopped assembling the pack");
+    }
+    core::result<void> written = write_atomically(fileSystem, packPath, bytes, progress);
     if (!written.has_value()) {
         return std::move(written).get_error();
     }

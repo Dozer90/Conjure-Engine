@@ -178,6 +178,39 @@ namespace {
 
 TEST_SUITE("editor/editor_context") {
 
+    TEST_CASE("export_frame_budget - input and a held drag shorten the allowance until half a quiet second") {
+        core::manual_clock time = {};
+        export_frame_budget budget = {};
+        const auto check = [&](f64 start, u64 events, bool drag, bool front, f64 seconds) {
+            time.set(start);
+            budget.begin(time, events, drag, front);
+            time.set(start + seconds - 0.0001);
+            CHECK(budget.more(time));
+            time.set(start + seconds);
+            CHECK_FALSE(budget.more(time));
+        };
+        check(0.0, 1, false, true, 0.006);
+        check(0.49, 1, false, true, 0.006);
+        check(0.50, 1, false, true, 0.025);
+        check(1.0, 2, false, true, 0.006);
+        check(2.0, 2, true, true, 0.006);
+        check(2.3, 2, false, true, 0.006);
+        check(2.4, 3, true, false, 0.025);
+    }
+
+    TEST_CASE("export_frame_budget - a stopped clock still bounds the number of operations") {
+        core::manual_clock time = {};
+        export_frame_budget budget = {};
+        CHECK(export_frame_budget::MAX_RECORDS == 4096);
+        for (int frame = 0; frame < 2; ++frame) {
+            budget.begin(time, 0, false, false);
+            for (usize record = 1; record < export_frame_budget::MAX_RECORDS; ++record) {
+                REQUIRE(budget.more(time));
+            }
+            CHECK_FALSE(budget.more(time));
+        }
+    }
+
     TEST_CASE("editor_context - binds the engine services and reports the project and scene state") {
         editor_test::headless_editor editor = {};
         editor_context &context = editor.context();

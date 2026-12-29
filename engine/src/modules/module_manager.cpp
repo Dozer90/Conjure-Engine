@@ -16,6 +16,7 @@
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
 #include <array>
@@ -115,7 +116,8 @@ namespace {
       std::string_view moduleName,
       const std::filesystem::path &source,
       const std::filesystem::path &target,
-      std::vector<std::filesystem::path> &openFolders
+      std::vector<std::filesystem::path> &openFolders,
+      const std::function<bool(u64, u64)> &progress
     );
 
     // Copies the entries of 'source' into the existing folder 'target', leaving out the by-products.
@@ -127,7 +129,8 @@ namespace {
       std::string_view moduleName,
       const std::filesystem::path &source,
       const std::filesystem::path &target,
-      std::vector<std::filesystem::path> &openFolders
+      std::vector<std::filesystem::path> &openFolders,
+      const std::function<bool(u64, u64)> &progress
     ) {
         std::error_code failure = {};
         std::filesystem::directory_iterator iterator(core::native_walk_root(source), failure);
@@ -143,7 +146,7 @@ namespace {
             std::error_code statusFailure = {};
             const std::filesystem::file_status status = entry.status(statusFailure);
             if (std::filesystem::is_directory(status)) {
-                CONJURE_TRY(copy_binary_folder(moduleName, entryPath, destination, openFolders));
+                CONJURE_TRY(copy_binary_folder(moduleName, entryPath, destination, openFolders, progress));
                 continue;
             }
             if (!std::filesystem::is_regular_file(status)) {
@@ -160,21 +163,18 @@ namespace {
                 );
             }
 
-            std::error_code copyFailure = {};
-            std::filesystem::copy_file(
-              entry.path(),
-              core::native_path(destination),
-              std::filesystem::copy_options::overwrite_existing,
-              copyFailure
-            );
-            if (copyFailure) {
+            const auto copied = vfs::copy_native_file_in_pieces(entryPath, destination, progress);
+            if (!copied) {
+                if (copied.get_error().is(error_code::CANCELLED)) {
+                    return copied.get_error();
+                }
                 return core::make_error(
                   module_error::EXPORT_FAILED,
                   "module '{}': cannot copy '{}' to '{}': {}",
                   moduleName,
                   path_text(entryPath),
                   path_text(destination),
-                  core::system_error_message(copyFailure)
+                  copied.get_error().message()
                 );
             }
         }
@@ -197,7 +197,8 @@ namespace {
       std::string_view moduleName,
       const std::filesystem::path &source,
       const std::filesystem::path &target,
-      std::vector<std::filesystem::path> &openFolders
+      std::vector<std::filesystem::path> &openFolders,
+      const std::function<bool(u64, u64)> &progress
     ) {
         // canonical() returns the classic form whatever form it is given (the standard library drops the
         // extended-length prefix on Windows), so every entry of 'openFolders' compares in the same form.
@@ -234,7 +235,7 @@ namespace {
         }
 
         openFolders.push_back(canonicalSource);
-        const result<void> copied = copy_binary_entries(moduleName, source, target, openFolders);
+        const result<void> copied = copy_binary_entries(moduleName, source, target, openFolders, progress);
         openFolders.pop_back();
         return copied;
     }
@@ -896,15 +897,37 @@ result<void> module_manager::export_layout(
   const std::filesystem::path &outputDirectory,
   build_config targetConfig
 ) const {
+    CONJURE_TRY_ASSIGN(const auto layout, capture_export_layout());
+    return layout.write(outputDirectory, targetConfig);
+}
+
+result<module_export_layout> module_manager::capture_export_layout() const {
     CONJURE_TRY(check_export());
-    const binary_triplet triplet = host_binary_triplet(targetConfig);
+    module_export_layout layout = {};
     for (const module_id id : mRegistry.load_order()) {
         const module_record &record = *mRegistry.record(id);
-        const module_manifest &manifest = record.manifest;
-        if (!is_exported(record)) {
-            continue;
+        if (is_exported(record)) {
+            auto &item = layout.mSources.emplace_back();
+            item.rootDirectory = record.rootDirectory;
+            item.manifest = record.manifest;
+            item.manifest.managedAssemblies = record.registrations.managedAssemblies;
+            item.manifest.contentDirectories.clear();
         }
+    }
+    return layout;
+}
 
+result<void> module_export_layout::write(
+  const std::filesystem::path &outputDirectory,
+  build_config targetConfig,
+  const std::function<bool(u64, u64)> &progress
+) const {
+    const binary_triplet triplet = host_binary_triplet(targetConfig);
+    for (const auto &record : mSources) {
+        const auto &manifest = record.manifest;
+        if (progress && !progress(0, 0)) {
+            return make_error(error_code::CANCELLED, "stopped copying modules");
+        }
         const std::filesystem::path targetRoot = outputDirectory / "modules" / manifest.name;
         std::error_code failure = {};
         // The manifest written below lists less than the module's own, which it would replace.
@@ -932,13 +955,8 @@ result<void> module_manager::export_layout(
             );
         }
 
-        // The exported manifest lists every assembly the runtime has to load, entry-registered
-        // ones included, so the exported tree describes itself completely.
-        module_manifest exportedManifest = manifest;
-        exportedManifest.managedAssemblies = record.registrations.managedAssemblies;
-        // The content folder does not ship: the export cooks its files into the pack (docs/design/07_modules.md 3.7).
-        exportedManifest.contentDirectories.clear();
-        const json::document exported = write_module_manifest(exportedManifest, false);
+        // Registered assemblies ship with the manifest. Content travels in the game's pack.
+        const json::document exported = write_module_manifest(manifest, false);
         const result<void> written = exported.write_file(targetRoot / MODULE_MANIFEST_FILE_NAME, true);
         if (!written.has_value()) {
             return core::make_error(
@@ -966,12 +984,12 @@ result<void> module_manager::export_layout(
             const std::filesystem::path targetBin = module_binary_directory(targetRoot, triplet);
             CONJURE_TRY(remove_stale_by_products(manifest.name, sourceBin, targetBin));
             std::vector<std::filesystem::path> openFolders = {};
-            CONJURE_TRY(copy_binary_folder(manifest.name, sourceBin, targetBin, openFolders));
+            CONJURE_TRY(copy_binary_folder(manifest.name, sourceBin, targetBin, openFolders, progress));
         }
 
         // The registration set holds the manifest's assemblies plus those the entry added through
         // module_registrar::register_managed_assembly(); the exported game needs every one of them.
-        for (const std::string &assembly : record.registrations.managedAssemblies) {
+        for (const std::string &assembly : manifest.managedAssemblies) {
             const std::filesystem::path source = record.rootDirectory / assembly;
             const std::filesystem::path target = targetRoot / assembly;
             if (!std::filesystem::is_regular_file(core::native_path(source), failure)) {
@@ -992,20 +1010,18 @@ result<void> module_manager::export_layout(
                   core::system_error_message(failure)
                 );
             }
-            std::filesystem::copy_file(
-              core::native_path(source),
-              core::native_path(target),
-              std::filesystem::copy_options::overwrite_existing,
-              failure
-            );
-            if (failure) {
+            const auto copied = vfs::copy_native_file_in_pieces(source, target, progress);
+            if (!copied) {
+                if (copied.get_error().is(error_code::CANCELLED)) {
+                    return copied.get_error();
+                }
                 return core::make_error(
                   module_error::EXPORT_FAILED,
                   "module '{}': cannot copy '{}' to '{}': {}",
                   manifest.name,
                   path_text(source),
                   path_text(target),
-                  core::system_error_message(failure)
+                  copied.get_error().message()
                 );
             }
         }

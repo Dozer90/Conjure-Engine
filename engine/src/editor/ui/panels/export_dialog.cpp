@@ -399,7 +399,7 @@ namespace conjure::editor::ui {
     }
 
     const export_status *export_dialog::own_status(const editor_context &context) const {
-        return mState->number ? context.export_status_of(*mState->number) : nullptr;
+        return mState && mState->number ? context.export_status_of(*mState->number) : nullptr;
     }
 
     void export_dialog::finish_steps(editor_context &context) {
@@ -738,6 +738,11 @@ namespace conjure::editor::ui {
                 const auto imports = context.imports().progress();
                 shown.total = imports.total;
                 shown.done = imports.total - std::min(imports.remaining, imports.total);
+            } else if (step.state == step_state::RUNNING && mRunning) {
+                if (const auto *own = own_status(context)) {
+                    shown.total = static_cast<usize>(own->piece.total);
+                    shown.done = static_cast<usize>(own->piece.done);
+                }
             }
             std::function<void(bool)> toggled = {};
             if (!locked) {
@@ -770,6 +775,15 @@ namespace conjure::editor::ui {
         } else if (mRefused && mRunning) {
             text = OTHER_EXPORT_TEXT;
             colour = kit::colour_token::ERR;
+        } else if (const auto *own = own_status(context); mRunning && own && !own->piece.action.empty()) {
+            const auto &piece = own->piece;
+            text = piece.action;
+            if (piece.total != 0) {
+                const auto amount = [&](u64 count) {
+                    return piece.bytes ? core::str::format_short_bytes(count) : std::to_string(count);
+                };
+                text += std::format(" ({} of {})", amount(piece.done), amount(piece.total));
+            }
         }
         if (!text.empty()) {
             support::cut_paragraph("note", text, area, STEP_NOTE_LINES, colour);

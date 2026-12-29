@@ -23,6 +23,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/api.h"
+#include "conjure/core/clock.h"
 #include "conjure/core/event.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
@@ -34,6 +35,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/input.h"
 #include "conjure/scene/scene.h"
@@ -203,6 +205,44 @@ namespace conjure::editor {
     };
 
     /// <summary>
+    /// Main-thread allowance for one export tick. The input counter also sees text, repeats and
+    /// movement that a panel has already consumed. Count completed records even on a coarse clock.
+    /// </summary>
+    class export_frame_budget final {
+        public:
+            /// <summary>
+            /// Guard against a stopped clock. On a running clock the time allowance normally wins.
+            /// </summary>
+            static constexpr usize MAX_RECORDS = 4096;
+
+        private:
+            static constexpr f64 ACTIVE_SECONDS = 0.006;
+            static constexpr f64 IDLE_SECONDS = 0.025;
+            static constexpr f64 QUIET_SECONDS = 0.5;
+            std::optional<f64> mLastInput = {};
+            u64 mEvents = 0;
+            usize mCompleted = 0;
+            f64 mDeadline = 0.0;
+
+        public:
+            void begin(const core::clock &time, u64 events, bool dragging, bool inFront) {
+                const f64 now = time.now_seconds();
+                if (!mLastInput || events != mEvents || dragging) {
+                    mLastInput = now;
+                }
+                mEvents = events;
+                const bool active = inFront && now - *mLastInput < QUIET_SECONDS;
+                mDeadline = now + (active ? ACTIVE_SECONDS : IDLE_SECONDS);
+                mCompleted = 0;
+            }
+
+            [[nodiscard]] bool more(const core::clock &time) {
+                ++mCompleted;
+                return mCompleted < MAX_RECORDS && time.now_seconds() < mDeadline;
+            }
+    };
+
+    /// <summary>
     /// How far a project.export is, as its last progress event said.
     /// </summary>
     struct export_status {
@@ -212,6 +252,7 @@ namespace conjure::editor {
         f32 fraction = 0.0f;
         bool buildsModule = false;          // C++ add-ons are built first
         bool checksStartup = false;         // the game is started once before its files go to their place
+        engine::export_piece piece = {};    // window only, between progress events
         bool stopped = false;               // somebody stopped it; one that ended before "done" without this failed
         std::filesystem::path logFile = {};         // empty: there is none, as the export did not start
         std::string logProblem = "";                // why the log file could not be written; empty: it could
@@ -1365,6 +1406,12 @@ namespace conjure::editor {
                     return &mExportStatus;
                 }
                 return number == mEarlierExportStatus.number ? &mEarlierExportStatus : nullptr;
+            }
+
+            void set_export_piece(u64 number, engine::export_piece piece) {
+                if (mExportStatus.number == number) {
+                    mExportStatus.piece = piece;
+                }
             }
 
             void set_export_status(export_status status) {

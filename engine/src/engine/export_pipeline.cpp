@@ -29,6 +29,7 @@
 #include "conjure/core/file_lock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/log.h"
 #include "conjure/core/native_path.h"
@@ -60,10 +61,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <condition_variable>
 #include <cstdlib>
 #include <format>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -304,29 +308,36 @@ namespace {
         return std::string(text.begin(), text.end());
     }
 
+    using export_copy_progress = std::function<bool(u64, u64)>;
+
+    [[nodiscard]] core::status copy_staged(
+      std::string_view step,
+      const std::filesystem::path &source,
+      const std::filesystem::path &destination,
+      const export_copy_progress &tell
+    ) {
+        const auto result = core::vfs::copy_native_file_in_pieces(source, destination, tell);
+        if (!result) {
+            const auto &reason = result.get_error().message();
+            return export_error(step, std::format("copying '{}': {}", display_utf8(source), reason));
+        }
+        return core::status::success();
+    }
+
     [[nodiscard]] core::result<void> copy_into(
       std::string_view step,
       const std::filesystem::path &source,
       const std::filesystem::path &destination,
       std::vector<std::string> &copied,
-      const std::filesystem::path &outputDirectory
+      const std::filesystem::path &outputDirectory,
+      const export_copy_progress &tell
     ) {
         std::error_code error = {};
         std::filesystem::create_directories(core::native_path(destination.parent_path()), error);
-        // copy_file, not copy: a source that is a folder, or a folder where the file belongs, is an error here
-        // instead of a copy that does nothing or lands one level too deep.
-        std::filesystem::copy_file(
-          core::native_path(source),
-          core::native_path(destination),
-          std::filesystem::copy_options::overwrite_existing,
-          error
-        );
         if (error) {
-            return export_error(
-              step,
-              std::format("copying '{}': {}", display_utf8(source), core::system_error_message(error))
-            );
+            return export_error(step, core::system_error_message(error));
         }
+        CONJURE_TRY(copy_staged(step, source, destination, tell));
         copied.push_back(display_utf8(destination.lexically_relative(outputDirectory)));
         return core::result<void>::success();
     }
@@ -412,7 +423,8 @@ namespace {
       std::string_view step,
       const std::filesystem::path &source,
       std::vector<std::string> &copied,
-      const std::filesystem::path &outputDirectory
+      const std::filesystem::path &outputDirectory,
+      const export_copy_progress &tell
     ) {
         std::error_code error = {};
         std::vector<std::filesystem::path> names = {};
@@ -447,7 +459,7 @@ namespace {
         std::sort(names.begin(), names.end(), byName);
         std::sort(debugNames.begin(), debugNames.end(), byName);
         for (const std::filesystem::path &name : names) {
-            CONJURE_TRY(copy_into(step, source / name, outputDirectory / name, copied, outputDirectory));
+            CONJURE_TRY(copy_into(step, source / name, outputDirectory / name, copied, outputDirectory, tell));
         }
         msvc_runtime_copy outcome = {};
         outcome.copiedCount = names.size();
@@ -481,7 +493,8 @@ namespace {
       const std::filesystem::path &source,
       const std::filesystem::path &destination,
       std::vector<std::string> &copied,
-      const std::filesystem::path &outputDirectory
+      const std::filesystem::path &outputDirectory,
+      const export_copy_progress &tell
     ) {
         std::error_code error = {};
         std::filesystem::create_directories(core::native_path(destination), error);
@@ -518,22 +531,7 @@ namespace {
                       )
                     );
                 }
-                std::filesystem::copy_file(
-                  path,
-                  core::native_path(target),
-                  std::filesystem::copy_options::overwrite_existing,
-                  error
-                );
-                if (error) {
-                    return export_error(
-                      step,
-                      std::format(
-                        "copying '{}': {}",
-                        display_utf8(source / relative),
-                        core::system_error_message(error)
-                      )
-                    );
-                }
+                CONJURE_TRY(copy_staged(step, source / relative, target, tell));
             }
             walker.increment(error);
         }
@@ -1637,7 +1635,8 @@ namespace {
     [[nodiscard]] core::result<void> copy_prebuilt_managed_sdk(
       const std::filesystem::path &source,
       const std::filesystem::path &destination,
-      bool withDebugSymbols
+      bool withDebugSymbols,
+      const export_copy_progress &tell
     ) {
         const std::string_view step = export_pipeline::STEP_NAMES[2];
         std::error_code error = {};
@@ -1667,18 +1666,7 @@ namespace {
               != documentationFiles.value().end();
             const bool shipped = !manifest && !documentation && (withDebugSymbols || !symbols);
             if (shipped && walker->is_regular_file(status)) {
-                std::filesystem::copy_file(
-                  walker->path(),
-                  core::native_path(destination / name),
-                  std::filesystem::copy_options::overwrite_existing,
-                  error
-                );
-                if (error) {
-                    return export_error(
-                      step,
-                      std::format("copying '{}': {}", display_utf8(source / name), core::system_error_message(error))
-                    );
-                }
+                CONJURE_TRY(copy_staged(step, source / name, destination / name, tell));
             }
             walker.increment(error);
         }
@@ -1940,7 +1928,8 @@ namespace {
       const std::filesystem::path &output,
       std::span<const needed_component> needed,
       std::string &notices,
-      export_report &report
+      export_report &report,
+      const export_copy_progress &tell
     ) {
         const std::string_view step = export_pipeline::STEP_NAMES[4];
         std::vector<core::runtime_component_listing> shipped = {};
@@ -1984,7 +1973,7 @@ namespace {
             if (!fragmentText.has_value()) {
                 return export_error(step, fragmentText.get_error());
             }
-            CONJURE_TRY(copy_into(step, source / library, output / library, report.copiedFiles, output));
+            CONJURE_TRY(copy_into(step, source / library, output / library, report.copiedFiles, output, tell));
             append_notices_fragment(notices, fragmentText.value());
             shipped.push_back({row->component, std::filesystem::path(library), {}});
 
@@ -2832,8 +2821,120 @@ struct export_review::destination {
     }
 };
 
-// export_run::state
+// Work a window can poll. The worker owns its call stack, captured inputs, and the step's output until
+// join. Only the progress and the batch a worker hands back to main are shared while it is running.
+namespace {
+    class export_pieces final {
+        private:
+            mutable std::mutex mMutex = {};
+            std::condition_variable mResume = {};
+            std::atomic<bool> mStopping = false;
+            std::atomic<bool> mDone = false;
+            export_piece mPiece = {};
+            std::function<void(usize)> mOperation = {};
+            usize mNext = 0;
+            usize mCount = 0;
+            core::status mResult = core::status::success();
+            std::optional<core::jobs::dedicated_thread> mWorker = {};
 
+        public:
+            ~export_pieces() {
+                stop();
+                mWorker.reset();
+            }
+
+            void start(std::function<core::status()> work) {
+                mWorker.emplace("Export", [this, work = std::move(work)](std::stop_token) {
+                    mResult = work();
+                    mDone.store(true);
+                });
+            }
+
+            void stop() {
+                const std::lock_guard lock(mMutex);
+                mStopping.store(true);
+                mResume.notify_one();
+            }
+
+            bool stopped() const {
+                return mDone.load();
+            }
+
+            bool tell(const export_piece &piece) {
+                const std::lock_guard lock(mMutex);
+                mPiece = piece;
+                return !mStopping.load();
+            }
+
+            export_piece progress() const {
+                const std::lock_guard lock(mMutex);
+                return mPiece;
+            }
+
+            // The worker suspends here while main inspects the blobs or checks and publishes new sidecars.
+            // Nothing waits on a worker while drawing. A stop wakes the producer even on editor shutdown.
+            bool on_main(usize count, const std::function<void(usize)> &operation) {
+                if (count == 0 || mStopping.load()) {
+                    return !mStopping.load();
+                }
+                std::unique_lock lock(mMutex);
+                mOperation = operation;
+                mNext = 0;
+                mCount = count;
+                mResume.wait(lock, [this] { return mNext == mCount || mStopping.load(); });
+                mOperation = {};
+                return !mStopping.load();
+            }
+
+            std::optional<core::status> poll(const std::function<bool()> &more) {
+                if (mDone.load()) {
+                    mWorker->join();
+                    return std::move(mResult);
+                }
+                std::unique_lock lock(mMutex);
+                while (!mStopping.load() && mNext < mCount) {
+                    // Only main can call stop or poll. The producer cannot resume until the count advances.
+                    lock.unlock();
+                    mOperation(mNext);
+                    lock.lock();
+                    ++mNext;
+                    mPiece.done = mNext;
+                    if (mNext == mCount) {
+                        mResume.notify_one();
+                        break;
+                    }
+                    if (more && !more()) {
+                        break;
+                    }
+                }
+                return std::nullopt;
+            }
+
+            assets::cook_control control() {
+                assets::cook_control hooks = {};
+                hooks.progress = [this](assets::cook_part part, u64 done, u64 total) {
+                    using part_type = assets::cook_part;
+                    switch (part) {
+                        case part_type::SCANNING: return tell({"Scanning files", done, total});
+                        case part_type::IMPORTING: return tell({"Importing assets", done, total});
+                        case part_type::FINDING: return tell({"Finding assets", done, total});
+                        case part_type::READING: return tell({"Reading assets", done, total});
+                        case part_type::INSPECTING: return tell({"Checking assets", done, total});
+                        case part_type::PACKING: return tell({"Packing assets", done, total});
+                        case part_type::WRITING: return tell({"Writing the pack", done, total, true});
+                        case part_type::METADATA: return tell({"Saving asset details", done, total});
+                    }
+                    return false;
+                };
+                hooks.main = [this](usize count, const std::function<void(usize)> &operation) {
+                    return on_main(count, operation);
+                };
+                return hooks;
+            }
+    };
+}
+
+// export_run::state
 // What a run keeps between two calls of export_run::advance(): the locals of the one function the six steps used to
 // be, the piece of work that is next and the tool that is running. Each piece is a function that returns the error
 // that ends the export.
@@ -2843,7 +2944,8 @@ struct export_run::state {
     enum class phase : u8 {
         BUILD_MODULE,       // step 1: starts the next cmake, or has nothing to build
         COOK,               // step 2
-        MANAGED_BEGIN,      // step 3: the prebuilt SDK, the Conjure.Ui reference, the staging directory, the commands
+        MANAGED_SDK,        // step 3: the prebuilt SDK
+        MANAGED_BEGIN,      // the Conjure.Ui reference, the staging directory, the commands
         MANAGED_COMMANDS,   // step 3: starts the next dotnet command
         MANAGED_END,        // step 3: removes the staging directory and the documentation files
         MODULES,            // step 4
@@ -2909,6 +3011,8 @@ struct export_run::state {
     bool moveTold = false;                                  // that the checked game goes to its place
     std::optional<core::error> endedBy = {};                // what ended the run before its last step
     bool resultTaken = false;
+    std::unique_ptr<assets::cook_snapshot> capture = {};
+    std::unique_ptr<export_pieces> pieces = {};   // joined before anything its worker borrows goes
 
     /// <summary>
     /// Tells the progress callback and the log that the step STEP_NAMES[index] is next.
@@ -2963,7 +3067,12 @@ struct export_run::state {
     /// </summary>
     void settle_last_builds(bool built);
 
-    [[nodiscard]] core::result<void> cook();                // step 2
+    [[nodiscard]] core::status cook(bool windowed);
+    [[nodiscard]] core::status cook_assets(assets::cook_settings cook, std::vector<std::string> warnings);
+    [[nodiscard]] core::status finish_cook();
+    using copy_operation = std::function<core::status(const export_copy_progress &)>;
+    [[nodiscard]] core::status copy_files(bool windowed, std::string_view action, copy_operation operation);
+    [[nodiscard]] core::status copy_sdk(bool windowed);
     [[nodiscard]] core::result<void> begin_managed();       // step 3
     [[nodiscard]] core::result<void> start_managed_command();
     [[nodiscard]] core::result<void> end_managed();
@@ -2974,8 +3083,10 @@ struct export_run::state {
     /// </summary>
     void name_uncompiled_scripts(std::span<const project_script> leftOut);
 
-    [[nodiscard]] core::result<void> export_modules();      // step 4
-    [[nodiscard]] core::result<void> copy_runtime();        // step 5
+    [[nodiscard]] core::status export_modules(bool windowed);   // step 4
+    [[nodiscard]] core::status finish_modules();
+    [[nodiscard]] core::status copy_runtime(const export_copy_progress &tell);   // step 5
+    [[nodiscard]] core::status finish_copy();
     [[nodiscard]] core::result<void> write_project();       // step 6
 
     /// <summary>
@@ -2999,7 +3110,7 @@ struct export_run::state {
     /// runs pieces until one starts a tool, a step ends or the run ends. A tool or a piece that fails ends the run
     /// with its error. Nothing once the run has ended.
     /// </summary>
-    void advance(export_wait wait);
+    void advance(export_wait wait, const std::function<bool()> &more = {});
 
     /// <summary>
     /// Ends the run with 'error': the running tool is killed with what it started, then step 3's staging directory
@@ -3176,6 +3287,24 @@ const export_startup_check &export_run::startup_check() const noexcept {
 
 void export_run::advance(export_wait wait) {
     mState->advance(wait);
+}
+
+void export_run::advance_frame(export_wait wait, const std::function<bool()> &more) {
+    mState->advance(wait, more);
+}
+
+export_piece export_run::piece() const {
+    return mState->pieces ? mState->pieces->progress() : export_piece{};
+}
+
+void export_run::cancel_frame() {
+    if (mState->pieces) {
+        mState->pieces->stop();
+        if (!mState->pieces->stopped()) {
+            return;
+        }
+    }
+    cancel();
 }
 
 void export_run::cancel() {
@@ -3520,6 +3649,7 @@ usize export_run::state::step_index() const noexcept {
         case phase::COOK: {
             return 1;
         }
+        case phase::MANAGED_SDK:
         case phase::MANAGED_BEGIN:
         case phase::MANAGED_COMMANDS:
         case phase::MANAGED_END: {
@@ -3763,7 +3893,7 @@ core::result<void> export_run::state::check_modules(std::string_view step) const
     return core::result<void>::success();
 }
 
-core::result<void> export_run::state::cook() {
+core::status export_run::state::cook(bool windowed) {
     // The modules the cook works for are the ones the export began with, and step 4 asks again before it ships them.
     CONJURE_TRY(check_modules(export_pipeline::STEP_NAMES[1]));
     if (confirmed) {
@@ -3779,23 +3909,41 @@ core::result<void> export_run::state::cook() {
         work.emplace(std::move(created).value());
         output = work->output();
     }
+    // Step 1 may have taken minutes, and only from here on does the lock keep other exports out.
+    CONJURE_TRY(check_folder_use(export_pipeline::STEP_NAMES[1], folder, settings.replaceEarlierExport));
+    if (assetDatabase->cache() == nullptr) {
+        return export_error(export_pipeline::STEP_NAMES[1], "the asset database is not open");
+    }
+    assets::cook_settings input = {};
+    std::vector<std::string> warnings = {};
+    if (moduleManager != nullptr) {
+        add_module_content(moduleManager->registry(), input, warnings);
+    }
+    if (!windowed) {
+        CONJURE_TRY(cook_assets(std::move(input), std::move(warnings)));
+        return finish_cook();
+    }
+    pieces = std::make_unique<export_pieces>();
+    capture = std::make_unique<assets::cook_snapshot>(*assetDatabase, pieces->control());
+    pieces->start([this, input = std::move(input), warnings = std::move(warnings)]() mutable {
+        auto result = cook_assets(std::move(input), std::move(warnings));
+        capture.reset();   // closing the pinned sources and blobs belongs off the main thread too
+        return result;
+    });
+    return core::status::success();
+}
+
+core::status export_run::state::cook_assets(assets::cook_settings cook, std::vector<std::string> warnings) {
     if (settings.publishManaged) {
         scriptsAtCook = stamp_scripts(loaded.assets_directory());
     }
-    // Step 1 may have taken minutes, and only from here on does the lock keep other exports out.
-    CONJURE_TRY(check_folder_use(export_pipeline::STEP_NAMES[1], folder, settings.replaceEarlierExport));
-    assets::asset_database &database = *assetDatabase;
-    if (database.cache() == nullptr) {
-        return export_error(export_pipeline::STEP_NAMES[1], "the asset database is not open");
-    }
-    // The cook scans too, but the paths below are looked up before it. Without a file watcher (a headless editor, hot
-    // reload off) the database does not know what came or went since the project was opened.
-    const core::result<assets::scan_report> scanned = database.scan();
+    assets::asset_database &database = capture ? capture->database() : *assetDatabase;
+    // Use one scan both to look up roots and to cook. A headless editor may have no file watcher.
+    const auto scanned = capture ? capture->scan() : database.scan();
     if (!scanned.has_value()) {
         return export_error(export_pipeline::STEP_NAMES[1], scanned.get_error());
     }
     scripts = find_project_scripts(database, loaded.assets_directory());
-    assets::cook_settings cook = {};
     cook.outputDirectory = std::string(COOKED_DIRECTORY);
     cook.platform = std::string(database.platform());
     const std::filesystem::path &startupScene = loaded.description().startupScene;
@@ -3830,9 +3978,7 @@ core::result<void> export_run::state::cook() {
     }
     cook.includeAll = cook.roots.empty();
     cook.skipPrefixes.emplace_back("modules://");   // an editor-only module's content is not the game's
-    if (moduleManager != nullptr) {
-        add_module_content(moduleManager->registry(), cook, report.warnings);
-    }
+    std::ranges::move(warnings, std::back_inserter(report.warnings));
 
     // The game's UI (docs/design/19_ui_system.md 18.5, 12.8): the registry is always included, never a root, so
     // a project with no startup scene still cooks every asset; the default family joins only when text uses it, and
@@ -3904,7 +4050,16 @@ core::result<void> export_run::state::cook() {
         return named;
     };
     assets::asset_cooker cooker(database, *database.cache(), destination, *jobs);
-    core::result<assets::cook_report> cooked = cooker.cook(cook);
+    core::result<assets::cook_report> cooked = cooker.cook_scanned(cook, *scanned);
+    if (capture) {
+        const auto changed = capture->changed_input();
+        if (!changed.empty()) {
+            return core::make_error(engine_error::EXPORT_FAILED, changed);
+        }
+        if (cooked) {
+            CONJURE_TRY(capture->publish_metadata());
+        }
+    }
     for (const auto &[id, fields] : scriptUse.users()) {
         for (const std::string &field : fields) {
             fontUse.add_use(id, field);
@@ -3989,6 +4144,10 @@ core::result<void> export_run::state::cook() {
         }
         report.copiedFiles.emplace_back(export_pipeline::CONTENT_NOTICES_FILE_NAME);
     }
+    return core::status::success();
+}
+
+core::status export_run::state::finish_cook() {
     // The pack is on the drive now, so what is free has to hold the rest.
     const bool copiesPrebuilt = !prebuilt.empty() && config.scripting.enabled && settings.publishManaged;
     CONJURE_TRY(check_space_for(
@@ -4003,8 +4162,52 @@ core::result<void> export_run::state::cook() {
       report.assetCount == 1 ? "asset" : "assets",
       core::str::format_short_bytes(report.packBytes)
     );
-    end_step(phase::MANAGED_BEGIN, true);
+    end_step(phase::MANAGED_SDK, true);
     return core::result<void>::success();
+}
+
+core::status export_run::state::copy_files(bool windowed, std::string_view action, copy_operation operation) {
+    if (!windowed) {
+        CONJURE_TRY(operation({}));
+        return finish_copy();
+    }
+    pieces = std::make_unique<export_pieces>();
+    auto *worker = pieces.get();
+    worker->start([worker, action, operation = std::move(operation)] {
+        const auto tell = [worker, action](u64 done, u64 total) {
+            return worker->tell({action, done, total, true});
+        };
+        return operation(tell);
+    });
+    return core::status::success();
+}
+
+core::status export_run::state::finish_copy() {
+    if (current == phase::MANAGED_SDK) {
+        current = phase::MANAGED_BEGIN;
+        return core::status::success();
+    }
+    if (current == phase::MODULES) {
+        return finish_modules();
+    }
+    CONJURE_ASSERT(current == phase::RUNTIME, "unexpected copy step");
+    CONJURE_LOG_INFO(LOG_ENGINE, "export: files in the game's folder: {}", report.copiedFiles.size());
+    end_step(phase::PROJECT, settings.copyRuntime && !settings.distributionDirectory.empty());
+    return core::status::success();
+}
+
+core::status export_run::state::copy_sdk(bool windowed) {
+    // Owner decision OWN-INSTALL: the prebuilt SDK replaces the publish of the bootstrap.
+    if (prebuilt.empty() || !config.scripting.enabled || !settings.publishManaged) {
+        current = phase::MANAGED_BEGIN;
+        return core::status::success();
+    }
+    CONJURE_LOG_INFO(LOG_ENGINE, "export: copying the prebuilt SDK '{}'", display_utf8(prebuilt));
+    return copy_files(windowed, "Copying script files", [this](const export_copy_progress &tell) {
+        return copy_prebuilt_managed_sdk(
+          prebuilt, output / MANAGED_DIRECTORY, config.scripting.exportDebugSymbols, tell
+        );
+    });
 }
 
 core::result<void> export_run::state::begin_managed() {
@@ -4018,12 +4221,6 @@ core::result<void> export_run::state::begin_managed() {
             );
         } else {
             managed = output / MANAGED_DIRECTORY;
-            // Owner decision OWN-INSTALL: the prebuilt SDK replaces the publish of the bootstrap. Only the game's
-            // scripts still need dotnet, so an export of a project without them runs no dotnet command at all.
-            if (!prebuilt.empty()) {
-                CONJURE_LOG_INFO(LOG_ENGINE, "export: copying the prebuilt SDK '{}'", display_utf8(prebuilt));
-                CONJURE_TRY(copy_prebuilt_managed_sdk(prebuilt, managed, config.scripting.exportDebugSymbols));
-            }
             // A scripts project written before Conjure.Ui existed gains that reference first, as at script.compile
             // (add_ui_reference_to_game_project). One that cannot be updated is built as it is, with a warning: the
             // build's own errors then say what is missing.
@@ -4140,15 +4337,6 @@ core::result<void> export_run::state::check_compiled_scripts() {
     const std::filesystem::path assets = loaded.assets_directory();
     core::result<script_build_difference> difference =
       compare_compiled_scripts(list.value().scripts, scripts, assets, scriptsFolder);
-    if (difference.has_value() && !difference.value().unknown.empty()) {
-        // A script saved since step 2 looked has no record yet.
-        const core::result<assets::scan_report> scanned = assetDatabase->scan();
-        if (!scanned.has_value()) {
-            return export_error(export_pipeline::STEP_NAMES[2], scanned.get_error());
-        }
-        scripts = find_project_scripts(*assetDatabase, assets);
-        difference = compare_compiled_scripts(list.value().scripts, scripts, assets, scriptsFolder);
-    }
     if (!difference.has_value()) {
         return export_error(export_pipeline::STEP_NAMES[2], difference.get_error());
     }
@@ -4159,6 +4347,12 @@ core::result<void> export_run::state::check_compiled_scripts() {
         const std::string_view below = std::string_view(assetPath).substr(assetPath.find("://") + 3);
         const std::filesystem::path file = assets / std::filesystem::path(std::u8string(below.begin(), below.end()));
         std::error_code ignored = {};
+        // The compiler may have picked up a newly saved script. Check just this path against the scan
+        // rules. A new ordinary .cs is covered by the script-change warning, not a second project scan.
+        if (core::str::iends_with(below, ".cs") && script_path_problem(below, scriptsFolder).empty() &&
+          std::filesystem::is_regular_file(core::native_path(file), ignored)) {
+            continue;
+        }
         if (std::filesystem::exists(core::native_path(file), ignored)) {
             unlisted += std::format("{}{}", unlisted.empty() ? "" : ", ", assetPath);
         }
@@ -4202,15 +4396,29 @@ core::result<void> export_run::state::end_managed() {
     return core::result<void>::success();
 }
 
-core::result<void> export_run::state::export_modules() {
+core::status export_run::state::export_modules(bool windowed) {
+    if (moduleManager == nullptr) {
+        return finish_modules();
+    }
+    CONJURE_TRY(check_modules(export_pipeline::STEP_NAMES[3]));
+    auto layout = moduleManager->capture_export_layout();
+    if (!layout) {
+        return export_error(export_pipeline::STEP_NAMES[3], layout.get_error());
+    }
+    return copy_files(windowed && !shippingModules.empty(), "Copying add-ons",
+      [this, files = std::move(layout).value()](const export_copy_progress &tell) -> core::status {
+          const auto exported = files.write(output, modules::build_config::DISTRIBUTION, tell);
+          if (!exported) {
+              return export_error(export_pipeline::STEP_NAMES[3], exported.get_error());
+          }
+          return core::status::success();
+      });
+}
+
+core::status export_run::state::finish_modules() {
     // 4. Modules. The binaries it ships are runtime components step 6 lists.
     if (moduleManager != nullptr) {
         CONJURE_TRY(check_modules(export_pipeline::STEP_NAMES[3]));
-        const core::result<void> exported =
-          moduleManager->export_layout(output, modules::build_config::DISTRIBUTION);
-        if (!exported.has_value()) {
-            return export_error(export_pipeline::STEP_NAMES[3], exported.get_error());
-        }
         const modules::module_registry &registry = moduleManager->registry();
         for (const modules::module_id id : registry.load_order()) {
             const modules::module_manifest &manifest = registry.manifest(id);
@@ -4241,7 +4449,7 @@ core::result<void> export_run::state::export_modules() {
     return core::result<void>::success();
 }
 
-core::result<void> export_run::state::copy_runtime() {
+core::status export_run::state::copy_runtime(const export_copy_progress &tell) {
     // 5. Runtime.
     std::error_code fsError = {};
     if (!settings.copyRuntime || settings.distributionDirectory.empty()) {
@@ -4266,22 +4474,23 @@ core::result<void> export_run::state::copy_runtime() {
             const std::string_view step = export_pipeline::STEP_NAMES[4];
             std::vector<std::string> &copied = report.copiedFiles;
             const auto leaf = program_name(loaded);
-            CONJURE_TRY(copy_into(step, source / runtimeName, output / leaf, copied, output));
+            CONJURE_TRY(copy_into(step, source / runtimeName, output / leaf, copied, output, tell));
             report.runtimeFile = display_utf8(leaf);
+            // The staged program is complete here. Finish any edits to its icon before recording its identity.
             const auto recorded = record_program(output, report.runtimeFile);
             if (!recorded.has_value()) {
                 return export_error(step, recorded.get_error());
             }
             programIdentity = *recorded;
             copied.emplace_back(PROGRAM_RECEIPT);
-            CONJURE_TRY(copy_into(step, source / sharedName, output / sharedName, copied, output));
+            CONJURE_TRY(copy_into(step, source / sharedName, output / sharedName, copied, output, tell));
             const std::string nethostName(NETHOST_FILE_NAME);
             if (std::filesystem::is_regular_file(core::native_path(source / nethostName), fsError)) {
-                CONJURE_TRY(copy_into(step, source / nethostName, output / nethostName, copied, output));
+                CONJURE_TRY(copy_into(step, source / nethostName, output / nethostName, copied, output, tell));
             }
             CONJURE_TRY_ASSIGN(
               const msvc_runtime_copy runtimeLibraries,
-              copy_msvc_runtime_libraries(step, source, copied, output)
+              copy_msvc_runtime_libraries(step, source, copied, output, tell)
             );
             if (!runtimeLibraries.debugLibraries.empty()) {
                 report.warnings.push_back(
@@ -4317,7 +4526,8 @@ core::result<void> export_run::state::copy_runtime() {
                 output,
                 neededComponents,
                 notices,
-                report
+                report,
+                tell
               )
             );
             if (!shippedComponents.empty()) {
@@ -4331,7 +4541,7 @@ core::result<void> export_run::state::copy_runtime() {
                 }
                 copied.push_back(noticesName);
             } else if (baseNotices) {
-                CONJURE_TRY(copy_into(step, source / noticesName, output / noticesName, copied, output));
+                CONJURE_TRY(copy_into(step, source / noticesName, output / noticesName, copied, output, tell));
             }
             if (!baseNotices) {
                 report.warnings.push_back(
@@ -4346,13 +4556,11 @@ core::result<void> export_run::state::copy_runtime() {
             if (settings.copyShaders) {
                 // begin() found the index there (check_distribution_shaders).
                 const std::filesystem::path shaders(SHADERS_DIRECTORY);
-                CONJURE_TRY(copy_shader_blobs(step, source / shaders, output / shaders, copied, output));
+                CONJURE_TRY(copy_shader_blobs(step, source / shaders, output / shaders, copied, output, tell));
             }
         }
     }
-    CONJURE_LOG_INFO(LOG_ENGINE, "export: files in the game's folder: {}", report.copiedFiles.size());
-    end_step(phase::PROJECT, settings.copyRuntime && !settings.distributionDirectory.empty());
-    return core::result<void>::success();
+    return core::status::success();
 }
 
 core::result<void> export_run::state::write_project() {
@@ -4544,12 +4752,27 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
     return core::result<void>::success();
 }
 
-void export_run::state::advance(export_wait wait) {
+void export_run::state::advance(export_wait wait, const std::function<bool()> &more) {
     if (current == phase::DONE) {
         return;
     }
     if (work && !work->owns_stage()) {
         fail(export_error("prepare", "The staging folder changed during export."));
+        return;
+    }
+    if (pieces) {
+        auto result = pieces->poll(more);
+        if (!result) {
+            return;
+        }
+        pieces.reset();
+        capture.reset();
+        if (result->has_value()) {
+            *result = current == phase::COOK ? finish_cook() : finish_copy();
+        }
+        if (!result->has_value()) {
+            fail(std::move(*result).get_error());
+        }
         return;
     }
     if (tool.has_value()) {
@@ -4582,7 +4805,11 @@ void export_run::state::advance(export_wait wait) {
                 break;
             }
             case phase::COOK: {
-                worked = cook();
+                worked = cook(static_cast<bool>(more));
+                break;
+            }
+            case phase::MANAGED_SDK: {
+                worked = copy_sdk(static_cast<bool>(more));
                 break;
             }
             case phase::MANAGED_BEGIN: {
@@ -4598,11 +4825,14 @@ void export_run::state::advance(export_wait wait) {
                 break;
             }
             case phase::MODULES: {
-                worked = export_modules();
+                worked = export_modules(static_cast<bool>(more));
                 break;
             }
             case phase::RUNTIME: {
-                worked = copy_runtime();
+                const bool background = more && settings.copyRuntime && !settings.distributionDirectory.empty();
+                worked = copy_files(background, "Copying player files", [this](const export_copy_progress &tell) {
+                    return copy_runtime(tell);
+                });
                 break;
             }
             case phase::PROJECT: {
@@ -4668,10 +4898,12 @@ void export_run::state::advance(export_wait wait) {
             fail(std::move(worked).get_error());
             return;
         }
-    } while (!tool.has_value() && !fileInUse.has_value() && step_index() == step);
+    } while (!pieces && !tool.has_value() && !fileInUse.has_value() && step_index() == step);
 }
 
 void export_run::state::fail(core::error error) {
+    pieces.reset();
+    capture.reset();
     endedBy = std::move(error);
     // In this order: the tool is gone before the directory it works in is removed. Destroying the tool waits for it
     // and for whatever holds its output; other processes it started are told to end and not waited for, so the

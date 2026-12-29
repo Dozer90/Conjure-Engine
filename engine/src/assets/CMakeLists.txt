@@ -28,6 +28,7 @@ conjure_add_module(assets
     SOURCES
         asset_cache.cpp
         asset_cooker.cpp
+        cook_snapshot.cpp
         asset_database.cpp
         asset_extension_desc.cpp
         asset_importer.cpp

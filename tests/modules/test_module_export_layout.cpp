@@ -134,6 +134,29 @@ namespace {
 
 TEST_SUITE("modules/module_export_layout") {
 
+    TEST_CASE("module_manager - a captured export can stop during copying and outlive the loaded set") {
+        export_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.host.manager.load_all());
+        const auto layout = fixture.host.manager.capture_export_layout();
+        CONJURE_REQUIRE_OK(layout);
+        fixture.host.manager.unload_all();
+        const auto output = fixture.output.path();
+        bool sawFile = false;
+        const auto stopped = layout->write(output, host_build_config(), [&](u64 done, u64 total) {
+            if (total != 0 && done == 0) {
+                sawFile = true;
+                return false;
+            }
+            return true;
+        });
+        CONJURE_CHECK_ERROR(stopped, error_code::CANCELLED);
+        CHECK(sawFile);
+        CONJURE_REQUIRE_OK(layout->write(output, host_build_config()));
+        CHECK(path_exists(output / "modules" / "module_alpha" / "module.json"));
+        CHECK(path_exists(output / "modules" / "module_managed_only" / "managed" / "ManagedOnly.dll"));
+        CHECK_FALSE(path_exists(output / "modules" / "editor_tools"));
+    }
+
     TEST_CASE("module_manager - export_layout writes the non-engine, non-editor modules with binaries and assemblies") {
         export_fixture fixture = {};
         CONJURE_REQUIRE_OK(fixture.host.manager.load_all());

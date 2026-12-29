@@ -17,6 +17,7 @@
 #if CONJURE_PLATFORM_WINDOWS
     #include <Windows.h>
 #else
+    #include <sys/resource.h>
     #include <sys/types.h>
     #include <sys/wait.h>
     #include <unistd.h>
@@ -1376,6 +1377,18 @@ TEST_SUITE("core/process") {
         const std::string printed = without_carriage_returns(finished->standardOutput);
         REQUIRE_FALSE(printed.empty());
         CHECK(std::stoull(printed) == reportedByParent);
+    }
+
+    TEST_CASE("process - the open file allowance reflects the effective limit") {
+        const u64 reported = open_file_limit();
+#if CONJURE_PLATFORM_WINDOWS
+        CHECK(reported == std::numeric_limits<u64>::max());
+#else
+        rlimit current = {};
+        REQUIRE(::getrlimit(RLIMIT_NOFILE, &current) == 0);
+        CHECK(reported == static_cast<u64>(current.rlim_cur));
+#endif
+        CHECK(open_file_limit() == reported);
     }
 
     TEST_CASE("process - current_process_id is the calling process's operating system id") {

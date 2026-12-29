@@ -263,11 +263,18 @@ namespace conjure::assets {
       std::string_view path
     );
 
+    struct cook_control;
+
     /// <summary>
     /// The project's sources, their identities and their cooked state.
     /// </summary>
     class CONJURE_API asset_database {
         private:
+            friend class cook_snapshot;
+            friend class asset_cooker;
+            const cook_control *mCook = nullptr;   // only on a private export snapshot
+            [[nodiscard]] core::result<scan_report> scan_sources();
+
             struct entry {
                 asset_record record = {};
                 std::vector<asset_id> dependencies = {};   // sorted, unique

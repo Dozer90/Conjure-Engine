@@ -199,6 +199,12 @@ core::result<void> assets_module_consumer::can_detach(modules::module_id id, mod
     if (record == nullptr) {
         return core::result<void>::success();
     }
+    if (mImporters->export_reading() && (!record->importerIds.empty() || !record->types.empty() ||
+        record->contentMounted || record->contentIndexed)) {
+        return core::make_error(
+          modules::module_error::IN_USE, "assets: an export still uses module '{}'", record->name
+        );
+    }
     const u32 uses = live_use_count(id);
     if (uses == 0) {
         return core::result<void>::success();

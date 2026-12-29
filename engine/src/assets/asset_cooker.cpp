@@ -235,8 +235,6 @@ asset_cooker::~asset_cooker() {}
 core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_cooker::cook is main-thread only");
     mLastReport = cook_report();
-    cook_report &report = mLastReport;
-
     if (settings.outputDirectory.empty()) {
         return core::error(core::error_code::INVALID_ARGUMENT, "cook_settings::outputDirectory is empty");
     }
@@ -245,8 +243,26 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     if (!scanned.has_value()) {
         return std::move(scanned).get_error();
     }
+    return cook_scanned(settings, *scanned);
+}
+
+core::result<cook_report> asset_cooker::cook_scanned(
+  const cook_settings &settings,
+  const scan_report &scanned
+) {
+    CONJURE_ASSERT(mDatabase->mCook || core::jobs::is_main_thread(), "the live database belongs to main");
+    mLastReport = cook_report();
+    cook_report &report = mLastReport;
+    if (settings.outputDirectory.empty()) {
+        return core::error(core::error_code::INVALID_ARGUMENT, "cook_settings::outputDirectory is empty");
+    }
+    const cook_control inlineControl = {};
+    const auto &control = mDatabase->mCook == nullptr ? inlineControl : *mDatabase->mCook;
+    const auto stopped = []() {
+        return core::error(core::error_code::CANCELLED, "stopped preparing assets");
+    };
     // An excluded project copy can change what a scene shows even when the copy itself is outside the pack.
-    for (const auto &copy : scanned->copyWarnings) {
+    for (const auto &copy : scanned.copyWarnings) {
         report.warnings.push_back(copy.second);
     }
 
@@ -275,8 +291,12 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         return record.mountIndex < mounts.size() && mounts[record.mountIndex].name == ENGINE_MOUNT &&
           (record.relativePath.starts_with("shapes/") || record.relativePath.starts_with("skies/"));
     };
+    usize foundCount = 0;
     if (settings.includeAll) {
         for (const asset_record &record : records) {
+            if (!control.next(cook_part::FINDING, foundCount++, records.size())) {
+                return stopped();
+            }
             const bool named = is_named(settings, record.id);
             const std::string path = path_of(record);
             const bool underRoot = is_under_any(path, settings.rootPrefixes);
@@ -301,6 +321,9 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         roots.insert(roots.end(), settings.roots.begin(), settings.roots.end());
         roots.insert(roots.end(), settings.alwaysInclude.begin(), settings.alwaysInclude.end());
         for (const asset_record &record : records) {
+            if (!control.next(cook_part::FINDING, foundCount++, records.size())) {
+                return stopped();
+            }
             if (record.mountIndex < mounts.size() && mounts[record.mountIndex].name == ENGINE_MOUNT &&
                 !startingAsset(record)) {
                 candidates.push_back(record.id);
@@ -348,7 +371,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             for (const asset_id &primary : toImport) {
                 importedThisCook.insert(primary);
             }
-            core::result<import_report> imported = mDatabase->import(toImport, *mJobs);
+            core::result<import_report> imported = mDatabase->import_sources(toImport, *mJobs, false);
             if (!imported.has_value()) {
                 return std::move(imported).get_error();
             }
@@ -387,11 +410,14 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     // its source is imported, once per cook like every other, and the closure is built again. What still cannot
     // be read after that is the member's failure further down.
     std::vector<core::result<cooked_blob>> blobs = {};   // one per member, in the members' order
-    const auto read_members = [this, &members, &blobs, &importedThisCook]() {
+    const auto read_members = [&]() -> core::result<std::vector<asset_id>> {
         std::vector<asset_id> damagedSources = {};
         blobs.clear();
         blobs.reserve(members.size());
         for (const asset_id &id : members) {
+            if (!control.next(cook_part::READING, blobs.size(), members.size())) {
+                return stopped();
+            }
             blobs.push_back(mCache->read(id));
             if (blobs.back().has_value()) {
                 continue;
@@ -413,6 +439,9 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         return damagedSources;
     };
     while (true) {
+        if (!control.next(cook_part::FINDING, 0, 0)) {
+            return stopped();
+        }
         core::result<std::vector<asset_id>> closure = mDatabase->dependency_closure(roots);
         if (!closure.has_value()) {
             report.failures.push_back(cook_failure{asset_id(), {}, closure.get_error().to_string()});
@@ -436,7 +465,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             if (!can_cook(record->status)) {
                 const std::optional<std::string> path = mDatabase->asset_path_of(id);
                 memberFailures.push_back(
-                  cook_failure{id, path.value_or(std::string()), failure_text(*mDatabase, *record, *scanned)}
+                  cook_failure{id, path.value_or(std::string()), failure_text(*mDatabase, *record, scanned)}
                 );
                 continue;
             }
@@ -469,7 +498,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
                     continue;
                 }
             }
-            toImport = read_members();
+            CONJURE_TRY_ASSIGN(toImport, read_members());
             if (toImport.empty()) {
                 finalClosure = std::move(closure).value();
                 break;
@@ -478,7 +507,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         for (const asset_id &primary : toImport) {
             importedThisCook.insert(primary);
         }
-        core::result<import_report> imported = mDatabase->import(toImport, *mJobs);
+        core::result<import_report> imported = mDatabase->import_sources(toImport, *mJobs, false);
         if (!imported.has_value()) {
             return std::move(imported).get_error();
         }
@@ -554,8 +583,26 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     // unregistered since import are failures too. Each member's export inspector reads the blob before it
     // goes into the pack: a refusal is a failure (nothing is written), notices and runtime components go
     // into the report.
+    std::vector<asset_export_inspection> inspections(members.size());
+    const auto inspect = [&](usize index) {
+        if (!blobs[index]) {
+            return;
+        }
+        const auto &blob = *blobs[index];
+        const auto *type = types.find(blob.header.type);
+        if (type != nullptr && type->exportInspector) {
+            const auto path = mDatabase->asset_path_of(members[index]);
+            inspections[index] = type->exportInspector(blob, path.value_or(std::string()));
+        }
+    };
+    if (!control.next(cook_part::INSPECTING, 0, members.size()) || !control.perform(members.size(), inspect)) {
+        return stopped();
+    }
     pack_writer writer = {};
     for (usize index = 0; index < members.size(); ++index) {
+        if (!control.next(cook_part::PACKING, index, members.size())) {
+            return stopped();
+        }
         const asset_id &id = members[index];
         core::result<cooked_blob> &blob = blobs[index];
         const std::optional<std::string> path = mDatabase->asset_path_of(id);
@@ -572,7 +619,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             continue;
         }
         if (type->exportInspector) {
-            asset_export_inspection inspection = type->exportInspector(blob.value(), path.value_or(std::string()));
+            asset_export_inspection &inspection = inspections[index];
             for (std::string &notice : inspection.notices) {
                 report.notices.push_back(std::move(notice));
             }
@@ -642,9 +689,10 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
           std::format("cannot create '{}': {}", outputDirectory, created.get_error().message())
         );
     }
-    core::result<pack_stats> written = writer.write(
+    core::result<pack_stats> written = writer.write_in_pieces(
       *mFileSystem,
-      core::vfs::path_utils::join(outputDirectory, PACK_FILE)
+      core::vfs::path_utils::join(outputDirectory, PACK_FILE),
+      [&control](u64 done, u64 total) { return control.next(cook_part::WRITING, done, total); }
     );
     if (!written.has_value()) {
         return std::move(written).get_error();

@@ -401,6 +401,16 @@ namespace conjure::engine {
     };
 
     /// <summary>
+    /// Detail within the current step for a window. Zero total means the amount of work is not known yet.
+    /// </summary>
+    struct export_piece {
+        std::string_view action = {};   // a literal, independent of the run's lifetime
+        u64 done = 0;
+        u64 total = 0;
+        bool bytes = false;
+    };
+
+    /// <summary>
     /// One export in progress (export_pipeline::begin), for a host that spreads the six steps over its frames.
     /// Main thread only, and only where export_pipeline::run() may be called. It holds copies of the project and
     /// the engine configuration taken at begin(), so a change to either after that does not reach the export, and
@@ -455,6 +465,19 @@ namespace conjure::engine {
             /// seconds is EXPORT_FAILED naming write_project.
             /// </summary>
             void advance(export_wait wait);
+
+            /// <summary>
+            /// Like advance, but captures assets for a windowed cook, polls its worker, and returns between
+            /// main-thread operations when more() says this frame's budget is spent. Use throughout a run.
+            /// </summary>
+            void advance_frame(export_wait wait, const std::function<bool()> &more);
+            [[nodiscard]] export_piece piece() const;
+
+            /// <summary>
+            /// Signals a worker to stop. Call once per frame until finished() so even an indivisible
+            /// import or a slow write does not stall the window. Destruction still drains synchronously.
+            /// </summary>
+            void cancel_frame();
 
             /// <summary>
             /// What the export waits for the person to do, as a sentence that names the file and the folder; empty

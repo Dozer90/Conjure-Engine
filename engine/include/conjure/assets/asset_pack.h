@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -72,9 +73,12 @@ namespace conjure::assets {
     };
 
     /// <summary>
-    /// Collects blobs and writes a pack. Not thread-safe; used by the cooker on the main thread.
+    /// Collects blobs and writes a pack. One writer belongs to one cook.
     /// </summary>
     class CONJURE_API pack_writer {
+        public:
+            using progress_fn = std::function<bool(u64, u64)>;
+
         private:
             struct entry {
                 cooked_blob blob = {};
@@ -121,6 +125,16 @@ namespace conjure::assets {
             ) const;
 
             /// <summary>
+            /// Reports completed and total bytes over assembly and output. Return false to stop before
+            /// replacing the old pack. Native output checks after every MiB, other backends write once.
+            /// </summary>
+            [[nodiscard]] core::result<pack_stats> write_in_pieces(
+              core::vfs::file_system &fileSystem,
+              std::string_view packPath,
+              const progress_fn &progress
+            ) const;
+
+            /// <summary>
             /// The manifest: a JSON array of {uuid, type, name, size, hash, dependencies[]} sorted
             /// by uuid, canonical form, newline terminated.
             /// </summary>
@@ -133,6 +147,9 @@ namespace conjure::assets {
               core::vfs::file_system &fileSystem,
               std::string_view manifestPath
             ) const;
+
+        private:
+            [[nodiscard]] std::vector<std::byte> assemble(pack_stats &stats, const progress_fn &progress) const;
     };
 
     /// <summary>
