@@ -1840,6 +1840,337 @@ TEST_SUITE("editor/ui/prompt") {
     }
 
     /*-----------------------------------------------------------------------*/
+    // Forms, progress, and steps
+
+    TEST_CASE("prompt - the controls of a form stand in one column beside their quiet labels") {
+        const auto make = [] {
+            prompt question("New Script");
+            question.add_text_field("Name", "Swing", {});
+            question.add_dropdown("Template", {{"Empty"}, {"Movement"}}, 1, {});
+            question.add_checkbox("Open It", true, {});
+            question.add_button("Create", button_look::PRIMARY);
+            return question;
+        };
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            asked_prompt asked(make, {.scale = scale});
+            const kit::rect window = asked.window();
+            const f32 left = window.min.x + asked.px(INSET);
+            const f32 column = left + asked.px(90.0f) + asked.px(14.0f);
+            f32 top = asked.text("Name").centre().y;
+            for (const auto &[label, key] : {
+                   std::pair<std::string_view, std::string_view>{"Name", "##field"}, {"Template", "dropdown"},
+                 }) {
+                CAPTURE(label);
+                const auto controls = asked.items(key);
+                REQUIRE(controls.size() == 1);
+                const kit::rect place = controls.front().bounds;
+                const kit::rect name = asked.text(label);
+                CHECK(name.min.x == left);
+                CHECK(asked.letters(kit::colour_token::MUTED, name).has_value());
+                CHECK(close_to(name.centre().y, place.centre().y));
+                CHECK(close_to(place.min.x, column));
+                CHECK(place.max.x == window.max.x - asked.px(INSET));
+                CHECK(place.height() == asked.widgets().tokens().px(kit::metric::CONTROL_HEIGHT));
+                CHECK(close_to(place.centre().y, top));
+                top += place.height() + asked.px(LIST_GAP);
+            }
+            // It has its own name beside it, so it stands under the fields and not under their labels.
+            const auto boxes = asked.items("check");
+            REQUIRE(boxes.size() == 1);
+            CHECK(asked.widgets().record().text_of(boxes.front()) == "Open It");
+            CHECK(close_to(boxes.front().bounds.min.x, column));
+            CHECK(close_to(boxes.front().bounds.centre().y, top));
+        }
+    }
+
+    TEST_CASE("prompt - a dropdown shows the choice with its picture, and one that takes something away in red") {
+        std::optional<usize> chosen = 1;
+        const auto make = [&] {
+            prompt question("Delete File");
+            question.add_dropdown("Use", {
+              {.text = "Harbour", .icon = icons::SCENE},
+              {.text = "Crate", .icon = icons::of_asset("crate.png")},
+              {.text = "None", .destructive = true},
+            }, chosen, [&](usize row) { chosen = row; }, "Choose...");
+            question.add_button("Delete", button_look::DESTRUCTIVE);
+            return question;
+        };
+        asked_prompt asked(make);
+        const f32 size = asked.widgets().tokens().px(kit::metric::ICON_TINY);
+        const auto field = [&] {
+            const auto found = asked.items("dropdown");
+            REQUIRE(found.size() == 1);
+            return found.front();
+        };
+        const auto shown = [&] { return std::string(asked.widgets().record().text_of(field())); };
+        CHECK(shown() == "Crate");
+        CHECK(field().text == kit::colour_token::STRONG);
+        CHECK(asked.icons("tile.texture", size, kit::colour_token::STRONG).size() == 1);
+
+        asked.click(field().bounds.centre());
+        const auto rows = asked.items("row");
+        REQUIRE(rows.size() == 3);
+        // The list marks the choice it has, and says in red what takes something away.
+        CHECK(rows[0].text == kit::colour_token::BODY_TEXT);
+        CHECK(rows[1].text == kit::colour_token::ACCENT_TEXT);
+        CHECK(rows[2].text == kit::colour_token::ERR);
+        asked.click(rows[2].bounds.centre());
+        CHECK(chosen == usize{2});
+        CHECK(asked.items("row").empty());
+        CHECK(asked.open());
+        CHECK(shown() == "None");
+        CHECK(field().text == kit::colour_token::ERR);
+
+        chosen.reset();
+        asked.draw(2);
+        CHECK(shown() == "Choose...");
+        CHECK(field().text != kit::colour_token::ERR);
+        CHECK(asked.icons("tile.texture", size, kit::colour_token::STRONG).empty());
+    }
+
+    TEST_CASE("prompt - a checkbox is ticked by a click, and explains itself under the pointer") {
+        bool ticked = false;
+        const auto make = [&] {
+            prompt question("Continue Without Undo");
+            question.add_checkbox(
+              "Don't Ask Again", ticked, [&](bool checked) { ticked = checked; }, "Deleting still asks."
+            );
+            question.add_button("Continue", button_look::PRIMARY);
+            return question;
+        };
+        asked_prompt asked(make);
+        const auto box = [&] {
+            const auto found = asked.items("check");
+            REQUIRE(found.size() == 1);
+            return found.front();
+        };
+        const math::vec2 at = box().bounds.centre();
+        const auto clear = box().fill;
+        asked.rest_pointer(at);
+        CHECK(asked.tooltip() == "Deleting still asks.");
+        asked.click(at);
+        CHECK(ticked);
+        CHECK(box().fill != clear);
+        asked.click(at);
+        CHECK_FALSE(ticked);
+        CHECK(asked.open());
+    }
+
+    TEST_CASE("prompt - the first text field has the keyboard as the prompt opens, and tells every change") {
+        std::string name = {};
+        std::string note = {};
+        presses done = {};
+        const auto make = [&] {
+            prompt question("Save Layout");
+            question.add_text_field("Name", name, [&](std::string_view text) { name = text; });
+            question.add_text_field("Note", note, [&](std::string_view text) { note = text; });
+            question.add_button("Save", button_look::PRIMARY, [&] { done.emplace_back("Save"); });
+            question.add_button("Cancel");
+            return question;
+        };
+        asked_prompt asked(make, {.fonts = false});
+        ImGui::GetIO().AddInputCharactersUTF8("Wide");
+        asked.draw(2);
+        CHECK(name == "Wide");
+        CHECK(note.empty());
+        asked.press(ImGuiKey_Enter);
+        CHECK(done == only("Save"));
+        CHECK_FALSE(asked.open());
+    }
+
+    TEST_CASE("prompt - words under a control stand close to it, and the next control further away") {
+        const auto make = [] {
+            prompt question("Delete Files");
+            question.begin_content_box();
+            for (const std::string_view name : {"crate", "barrel"}) {
+                string_builder label = {};
+                label.append_asset_ref(std::format("assets://{}.png", name));
+                question.add_dropdown(std::move(label), {{"None"}}, 0, {});
+                question.add_text_line(string_builder().append_note(std::format("Used by {}", name)));
+            }
+            question.end_content_box();
+            question.add_button("Delete", button_look::DESTRUCTIVE);
+            return question;
+        };
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            asked_prompt asked(make, {.scale = scale});
+            const auto controls = asked.items("dropdown");
+            REQUIRE(controls.size() == 2);
+            const kit::rect first = asked.text("Used by crate");
+            CHECK(close_to(first.min.y, controls[0].bounds.max.y + asked.px(1.0f)));
+            CHECK(close_to(controls[1].bounds.min.y, first.max.y + asked.px(10.0f)));
+            CHECK(close_to(asked.text("Used by barrel").min.y, controls[1].bounds.max.y + asked.px(1.0f)));
+            // The names stand at the left, and the controls below each other at the right.
+            CHECK(asked.text("crate.png").min.x == asked.text("barrel.png").min.x);
+            CHECK(asked.text("crate.png").max.x < controls[0].bounds.min.x);
+            CHECK(controls[0].bounds.min.x == controls[1].bounds.min.x);
+            CHECK(controls[0].bounds.max.x == asked.box().max.x - asked.px(BOX_SIDE));
+        }
+    }
+
+    TEST_CASE("prompt - a progress bar is as long as the share that is done, with the count below it") {
+        usize done = 2;
+        usize total = 8;
+        const auto make = [&] {
+            prompt question("Importing Assets");
+            question.add_progress(done, total);
+            question.add_button("Cancel");
+            return question;
+        };
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            done = 2;
+            total = 8;
+            asked_prompt asked(make, {.scale = scale});
+            const auto bar = [&] {
+                const auto &items = asked.widgets().record().items();
+                const auto found = std::ranges::find(items, kit::widget_kind::PROGRESS, &kit::record_item::kind);
+                REQUIRE(found != items.end());
+                return found->bounds;
+            };
+            const auto filled = [&] {
+                const auto found = asked.shapes(kit::colour_token::ACCENT, bar().inset(-1.0f));
+                REQUIRE(found.has_value());
+                return *found;
+            };
+            const kit::rect track = bar();
+            CHECK(track.min.x == asked.window().min.x + asked.px(INSET));
+            CHECK(track.max.x == asked.window().max.x - asked.px(INSET));
+            CHECK(close_to(filled().min.x, track.min.x, 2.0f));
+            CHECK(close_to(filled().width(), track.width() * 0.25f, 2.0f));
+            const kit::rect count = asked.text("2 of 8");
+            CHECK(close_to(count.min.y, track.max.y + asked.px(LIST_GAP)));
+            CHECK(asked.letters(kit::colour_token::MUTED, count).has_value());
+
+            done = 8;
+            asked.draw(2);
+            CHECK(close_to(filled().width(), track.width(), 2.0f));
+
+            // Nobody knows how much there is: a part of the bar moves along it.
+            total = 0;
+            asked.draw(2);
+            CHECK(asked.texts().empty());
+            const f32 before = filled().min.x;
+            asked.draw(10);
+            CHECK(filled().min.x != before);
+            CHECK(filled().width() < track.width());
+        }
+    }
+
+    TEST_CASE("prompt - the step that runs is bold beside a ring that shows how much of it is done") {
+        usize done = 1;
+        usize total = 4;
+        const auto make = [&] {
+            prompt question("Export");
+            question.add_step({.name = "Prepare Assets", .state = step_state::DONE}, {});
+            question.add_step(
+              {.name = "Build Scripts", .state = step_state::RUNNING, .done = done, .total = total}, {}
+            );
+            question.add_step({.name = "Export Files", .state = step_state::WAITING}, {});
+            question.add_step({.name = "Final Checks", .state = step_state::FAILED}, {});
+            question.add_button("Cancel");
+            return question;
+        };
+        struct step_look {
+            std::string_view name = {};
+            kit::colour_token colour = kit::colour_token::MUTED;
+            kit::type_role role = kit::type_role::BODY;
+        };
+        const std::array<step_look, 4> looks = {{
+            {"Prepare Assets", kit::colour_token::BODY_TEXT},
+            {"Build Scripts", kit::colour_token::STRONG, kit::type_role::HEADING},
+            {"Export Files"},
+            {"Final Checks"},
+        }};
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            done = 1;
+            total = 4;
+            asked_prompt asked(make, {.scale = scale});
+            for (const auto &[name, colour, role] : looks) {
+                CAPTURE(name);
+                const auto letters = asked.letters(colour, asked.text(name));
+                REQUIRE(letters.has_value());
+                CHECK(close_to(letters->width(), asked.width_of(name, role), 2.0f * LETTER_EDGE * scale));
+            }
+            REQUIRE(asked.width_of("Build Scripts", kit::type_role::HEADING) > asked.width_of("Build Scripts"));
+
+            const auto rings = asked.items("running");
+            REQUIRE(rings.size() == 1);
+            const kit::rect ring = rings.front().bounds;
+            CHECK(ring.width() == ring.height());
+            CHECK(asked.text("Build Scripts").min.x >= ring.max.x + asked.px(4.0f));
+            CHECK(close_to(ring.centre().y, asked.text("Build Scripts").centre().y));
+
+            // Its end goes round from the top, like the hand of a clock.
+            const auto tip = [&] {
+                const auto found = asked.shapes(kit::colour_token::ACCENT, ring.inset(-1.0f));
+                REQUIRE(found.has_value());
+                return found->centre() - ring.centre();
+            };
+            const f32 outward = ring.width() * 0.3f;
+            const f32 sideways = ring.width() * 0.15f;
+            CHECK(tip().x > outward);
+            CHECK(std::abs(tip().y) < sideways);
+            done = 2;
+            asked.draw(2);
+            CHECK(tip().y > outward);
+            CHECK(std::abs(tip().x) < sideways);
+            // Nobody knows how much there is: it keeps turning.
+            total = 0;
+            asked.draw(2);
+            const math::vec2 before = tip();
+            asked.draw(10);
+            const math::vec2 way = tip() - before;
+            CHECK(std::max(std::abs(way.x), std::abs(way.y)) > sideways);
+        }
+    }
+
+    TEST_CASE("prompt - the triangle beside Output points down over an open output and aside at a closed one") {
+        bool open = false;
+        const std::vector<string_builder> log = {string_builder("Cooked crate.png")};
+        const auto make = [&] {
+            prompt question("Export");
+            question.add_step(
+              {.name = "Prepare Assets", .state = step_state::DONE, .log = log, .open = open},
+              [&](bool opens) { open = opens; }
+            );
+            question.add_button("Close");
+            return question;
+        };
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            open = false;
+            asked_prompt asked(make, {.scale = scale});
+            const auto toggle = [&] {
+                const auto found = asked.items("log");
+                REQUIRE(found.size() == 1);
+                return found.front().bounds;
+            };
+            // The pointer lies on it after a click, which makes it brighter.
+            const auto triangle = [&](kit::colour_token colour) {
+                const kit::rect all = toggle();
+                const auto found = asked.shapes(colour, {all.min, {all.min.x + asked.px(8.0f), all.max.y}});
+                REQUIRE(found.has_value());
+                return *found;
+            };
+            const kit::rect closed = triangle(kit::colour_token::MUTED);
+            CHECK(closed.height() > closed.width());
+            CHECK_FALSE(asked.shows("Cooked crate.png"));
+            asked.click(toggle().centre());
+            CHECK(open);
+            const kit::rect opened = triangle(kit::colour_token::STRONG);
+            CHECK(opened.width() > opened.height());
+            CHECK(asked.shows("Cooked crate.png"));
+            asked.click(toggle().centre());
+            CHECK_FALSE(open);
+            CHECK_FALSE(asked.shows("Cooked crate.png"));
+        }
+    }
+
+    /*-----------------------------------------------------------------------*/
     // The ready-made prompts
 
     TEST_CASE("delete_prompt - one file is asked about in a sentence, and only its red button deletes") {
