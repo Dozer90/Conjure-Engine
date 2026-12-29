@@ -840,13 +840,12 @@ namespace conjure::editor::ui {
             focus_next_window();
             mPanelToShow.clear();
         }
+        // Asked before the panel draws: it may open another one, which moves the list 'entry' is in.
+        auto *preferences = entry.name == preferences_panel::REGISTRY_NAME ?
+          dynamic_cast<preferences_panel *>(entry.panel.get()) : nullptr;
         entry.panel->draw(context);
-        if (entry.name == preferences_panel::REGISTRY_NAME) {
-            auto *preferences = dynamic_cast<preferences_panel *>(entry.panel.get());
-            if (preferences != nullptr && preferences->take_themes_request()) {
-                // Last: opening a panel may move the list 'entry' is in.
-                (void) show_panel(theme_editor_panel::REGISTRY_NAME);
-            }
+        if (preferences != nullptr && preferences->take_themes_request()) {
+            (void) show_panel(theme_editor_panel::REGISTRY_NAME);
         }
     }
 
