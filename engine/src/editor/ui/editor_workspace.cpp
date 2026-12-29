@@ -765,6 +765,17 @@ namespace conjure::editor::ui {
         if (autosave) {
             autosave->set_dragging(kit::mouse_dragging(kit::mouse_button::LEFT));
         }
+        const auto discardCopy = [this, &context] {
+            auto *waiting = scene_autosave::get(context);
+            const auto discarded = waiting->discard_copy();
+            if (!discarded) {
+                // Kept for the next start, as Later does.
+                waiting->later();
+                show_message(discarded.get_error().message());
+            }
+            mRecovery.reset();
+            return true;
+        };
         if (!mRecovery) {
             const auto *copy = autosave ? autosave->offer() : nullptr;
             const bool ready = copy && !mPending && !mSaveAsPending && mDialog == dialog_kind::NONE &&
@@ -802,17 +813,7 @@ namespace conjure::editor::ui {
                     mRecovery.reset();
                     return true;
                 };
-                mRecovery->discard = [this, &context] {
-                    auto *waiting = scene_autosave::get(context);
-                    const auto discarded = waiting->discard_copy();
-                    if (!discarded) {
-                        // Kept for the next start, as Later does.
-                        waiting->later();
-                        show_message(discarded.get_error().message());
-                    }
-                    mRecovery.reset();
-                    return true;
-                };
+                mRecovery->discard = discardCopy;
             }
             mRecoveryScene = context.moment().generation;
             kit::open_popup(KEY);
@@ -854,14 +855,7 @@ namespace conjure::editor::ui {
             }
             question.add_text_line(std::move(line.append(" could not be opened.")));
             question.add_text_line(support::message_line(mRecoveryError));
-            question.add_button("Discard", button_look::DESTRUCTIVE, [&] {
-                const auto discarded = autosave->discard_copy();
-                if (!support::succeeded(discarded, mRecoveryError)) {
-                    return false;
-                }
-                mRecovery.reset();
-                return true;
-            });
+            question.add_button("Discard", button_look::DESTRUCTIVE, discardCopy);
             question.add_button("Later", button_look::PLAIN, later);
             question.draw(KEY);
             return;

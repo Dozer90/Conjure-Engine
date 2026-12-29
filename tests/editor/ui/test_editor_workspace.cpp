@@ -12453,11 +12453,24 @@ TEST_SUITE("editor/ui/editor_workspace") {
         SUBCASE("Later keeps the copy") {
             later = true;
         }
+        bool changed = false;
         SUBCASE("Discard removes it") {}
+        SUBCASE("Discard keeps a copy that another program changed, and says so") {
+            changed = true;
+            editor_test::write_file_with_folders(copies.front(), sum + text + "\n");
+        }
         click_dialog_button(editor, workspace, scope, "scene-recovery", later ? "cancel" : "confirm");
         CHECK_FALSE(popup_open(editor, workspace, scope, "scene-recovery"));
-        CHECK(std::filesystem::exists(copies.front()) == later);
+        CHECK(std::filesystem::exists(copies.front()) == (later || changed));
+        CHECK(scene_autosave::get(context)->offer() == nullptr);
         CHECK(context.scene_path() == menu);
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK_FALSE(popup_open(editor, workspace, scope, "scene-recovery"));
+        const auto *said = find_text(kit::widget_kind::LABEL, "The recovery copy changed outside Conjure.");
+        CHECK((said != nullptr) == changed);
+        CHECK((find_text(kit::widget_kind::DIALOG, "Something Went Wrong") != nullptr) == changed);
     }
 
     TEST_CASE("editor_workspace - a large asset deleted in the Assets panel asks, and only the answer deletes it") {
