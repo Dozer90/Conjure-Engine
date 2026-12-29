@@ -17,7 +17,11 @@ namespace {
     /// Blended draws come after every opaque / masked draw in the merged list.
     /// </summary>
     [[nodiscard]] constexpr u64 variant_prefix(draw_variant variant) noexcept {
-        return static_cast<u64>(variant) << 56;
+        return static_cast<u64>(variant) << 57;
+    }
+
+    [[nodiscard]] bool reverse_winding(const draw_item &item) noexcept {
+        return item.mirrored && !item.doubleSided;
     }
 
     // The depths a blended key tells apart: the powers of two its five exponent bits name, 2^-10 to 2^21.
@@ -84,6 +88,9 @@ void draw_list_builder::add(const draw_item &item, f32 viewDepth, f32 farPlane, 
         }
         const f32 bucket = farPlane > 0.0f ? math::saturate(viewDepth / farPlane) * 255.0f : 0.0f;
         record.sortKey = opaque_key(item.variant, item.materialIndex, item.meshIndex, item.submesh, bucket);
+        if (reverse_winding(item)) {
+            record.sortKey |= u64{1} << 56;
+        }
     }
     mItems.push_back(record);
 }
@@ -128,6 +135,7 @@ void draw_list_builder::build() {
         const draw_item &item = mSorted[index];
         const bool mergeable = item.variant != draw_variant::BLENDED && !mBatches.empty() &&
           mBatches.back().variant == item.variant && mBatches.back().doubleSided == item.doubleSided &&
+          mBatches.back().mirrored == reverse_winding(item) &&
           mBatches.back().meshIndex == item.meshIndex && mBatches.back().materialIndex == item.materialIndex &&
           mBatches.back().submesh == item.submesh;
         if (mergeable) {
@@ -137,6 +145,7 @@ void draw_list_builder::build() {
         draw_batch batch = {};
         batch.variant = item.variant;
         batch.doubleSided = item.doubleSided;
+        batch.mirrored = reverse_winding(item);
         batch.meshIndex = item.meshIndex;
         batch.materialIndex = item.materialIndex;
         batch.submesh = item.submesh;

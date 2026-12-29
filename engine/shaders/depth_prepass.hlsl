@@ -19,7 +19,7 @@ prepass_output vs_main(mesh_vertex vertex, uint instanceId : SV_InstanceID) {
     prepass_output output;
     float3 worldPosition = transform_point(instance, vertex.position);
     output.position = mul(float4(worldPosition, 1.0), gView.clipFromWorld);
-    output.worldNormal = transform_normal(instance, vertex.normal.xyz);
+    output.worldNormal = mesh_surface_normal(instance, vertex.normal.xyz);
     output.uv0 = vertex.uv0;
     output.uv1 = vertex.uv1;
     output.colour = vertex.colour * instance.colour;

@@ -815,12 +815,9 @@ namespace {
         const auto fill = [&scene, items, destination](usize begin, usize end) {
             for (usize index = begin; index < end; ++index) {
                 const mesh_instance &source = scene.meshes[items[index].instanceIndex];
-                destination[index] = gpu::make_instance(
-                  source.worldFromLocal,
-                  source.entityId,
-                  source.receivesShadows ? gpu::INSTANCE_FLAG_RECEIVES_SHADOWS : 0u,
-                  source.colour
-                );
+                const u32 flags = (source.receivesShadows ? gpu::INSTANCE_FLAG_RECEIVES_SHADOWS : 0u) |
+                  (items[index].mirrored ? gpu::INSTANCE_FLAG_MIRRORED : 0u);
+                destination[index] = gpu::make_instance(source.worldFromLocal, source.entityId, flags, source.colour);
             }
         };
         core::jobs::job_system *jobs = state.desc.jobs;
@@ -895,6 +892,7 @@ namespace {
                 }
                 item.variant = variant_of(material.alphaMode);
                 item.doubleSided = material.doubleSided;
+                item.mirrored = state.meshMirrored[instanceIndex] != 0;
                 item.layer = 0;
                 if (shadowsOnly && item.variant == draw_variant::BLENDED) {
                     continue;
@@ -2032,12 +2030,15 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
 /// lower count tried, down to one sample, which always exists. One WARN when the frame starts rendering fewer
 /// samples than requested, armed again by a frame that renders the requested count (R19).
 /// </summary>
-[[nodiscard]] u32 settle_msaa_sample_count(renderer_state &state) {
+[[nodiscard]] u32 settle_msaa_sample_count(renderer_state &state, bool needsMirrors) {
     const u32 requested = effective_anti_aliasing(state).msaaSampleCount;
     const u32 deviceCounts = state.desc.device->capabilities().msaaSampleCounts;
     u32 count = effective_msaa_sample_count(requested, deviceCounts & ~state.refusedMsaaCounts);
-    while (count > 1 && !state.pipelines->has_sample_count(count)) {
-        const core::result<void> created = state.pipelines->ensure_sample_count(count);
+    while (count > 1) {
+        core::result<void> created = state.pipelines->ensure_sample_count(count);
+        if (created.has_value() && needsMirrors) {
+            created = state.pipelines->ensure_mirrored(count);
+        }
         if (created.has_value()) {
             break;
         }
@@ -2419,11 +2420,25 @@ core::result<void> renderer::render(const render_scene &scene) {
     // in render_stats::settingsClamped and logged their WARNs.
     prepare_frame_settings(state, scene);
 
+    // One world determinant per mesh, shared by the views, cascades and atlas tiles. A pair of
+    // reflections in a hierarchy cancels. A singular transform keeps the ordinary winding.
+    state.meshMirrored.resize(scene.meshes.size());
+    bool needsMirrors = false;
+    for (usize index = 0; index < scene.meshes.size(); ++index) {
+        const bool mirrored = glm::determinant(math::mat3(scene.meshes[index].worldFromLocal)) < 0.0f;
+        state.meshMirrored[index] = static_cast<u8>(mirrored);
+        needsMirrors = needsMirrors || mirrored;
+    }
+
     // 0. Anti-aliasing, before the acquire and so before the command list opens: a sample count whose pipelines
     //    are created now, or refused, never leaves a half-recorded frame (anti-aliasing design 2.2 decision 3). The
     //    count is the override's when set_anti_aliasing gave one, else this scene's group's, and holds for every
     //    view of the frame: a scene that changes the group renders the new count from its own frame on.
-    state.frameMsaaSampleCount = settle_msaa_sample_count(state);
+    state.frameMsaaSampleCount = settle_msaa_sample_count(state, needsMirrors);
+    if (needsMirrors && state.frameMsaaSampleCount == 1) {
+        CONJURE_TRY(state.pipelines->ensure_mirrored(1));
+    }
+
     // As for MSAA, create every needed pipeline before opening the command list. On a device refusal
     // leave the view intact, omit only its outline and retry on the next request.
     if (state.pipelines->graphics(graphics_variant::SELECTION_EDGE) == nullptr) {

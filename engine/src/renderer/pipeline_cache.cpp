@@ -773,7 +773,8 @@ core::result<void> pipeline_cache::create_compute(compute_variant variant) {
 nvrhi::IGraphicsPipeline *pipeline_cache::graphics(
   graphics_variant variant,
   bool doubleSided,
-  u32 sampleCount
+  u32 sampleCount,
+  bool mirrored
 ) const noexcept {
     if (variant >= graphics_variant::COUNT) {
         return nullptr;
@@ -784,8 +785,13 @@ nvrhi::IGraphicsPipeline *pipeline_cache::graphics(
     }
     // Only the multisampled variants are stored in the slots above one sample; the others stay null there.
     const usize index = static_cast<usize>(variant);
-    if (doubleSided && has_cull_variants(variant)) {
-        return mGraphicsDoubleSided[slot][index].Get();
+    if (has_cull_variants(variant)) {
+        if (doubleSided) {
+            return mGraphicsDoubleSided[slot][index].Get();
+        }
+        if (mirrored) {
+            return mGraphicsMirrored[slot][index].Get();
+        }
     }
     return mGraphics[slot][index].Get();
 }
@@ -853,6 +859,51 @@ core::result<void> pipeline_cache::ensure_sample_count(u32 sampleCount) {
     mGraphicsDoubleSided[slot] = std::move(createdDoubleSided);
     mSampleCounts |= sampleCount;
     mPipelinesCreated += createdCount;
+    return core::result<void>();
+}
+
+core::result<void> pipeline_cache::ensure_mirrored(u32 sampleCount) {
+    if (!has_sample_count(sampleCount)) {
+        return core::make_error(core::error_code::INVALID_ARGUMENT, "unprepared mesh sample count {}", sampleCount);
+    }
+    if ((mMirroredCounts & sampleCount) != 0) {
+        return core::result<void>();
+    }
+
+    // Reuse the settled shaders, framebuffer formats, depth bias and MSAA state. Publish the whole
+    // set together so a rejected pipeline never leaves a partly usable winding in the cache.
+    graphics_set created = {};
+    for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
+        const graphics_variant variant = static_cast<graphics_variant>(index);
+        if (!has_cull_variants(variant)) {
+            continue;
+        }
+        const u32 samples = is_multisampled_variant(variant) ? sampleCount : 1u;
+        const usize slot = sample_count_slot(samples);
+        if (mGraphicsMirrored[slot][index] != nullptr) {
+            continue;
+        }
+        nvrhi::GraphicsPipelineDesc desc = mGraphics[slot][index]->getDesc();
+        desc.renderState.rasterState.frontCounterClockwise = false;
+        created[index] = mDevice->createGraphicsPipeline(desc, framebuffer_info(variant, samples));
+        if (created[index] == nullptr) {
+            return core::make_error(
+              renderer_error::PIPELINE_CREATION_FAILED,
+              "mirrored pipeline {} at {} samples was refused by the device",
+              to_string(variant),
+              samples
+            );
+        }
+    }
+    for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
+        if (created[index] != nullptr) {
+            const graphics_variant variant = static_cast<graphics_variant>(index);
+            const usize slot = is_multisampled_variant(variant) ? sample_count_slot(sampleCount) : 0;
+            mGraphicsMirrored[slot][index] = std::move(created[index]);
+            ++mPipelinesCreated;
+        }
+    }
+    mMirroredCounts |= sampleCount;
     return core::result<void>();
 }
 

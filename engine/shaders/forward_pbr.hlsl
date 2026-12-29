@@ -73,8 +73,9 @@ forward_output vs_main(mesh_vertex vertex, uint instanceId : SV_InstanceID) {
     forward_output output;
     output.worldPosition = transform_point(instance, vertex.position);
     output.position = mul(float4(output.worldPosition, 1.0), gView.clipFromWorld);
-    output.worldNormal = transform_normal(instance, vertex.normal.xyz);
-    output.worldTangent = float4(transform_direction(instance, vertex.tangent.xyz), vertex.normal.w);
+    output.worldNormal = mesh_surface_normal(instance, vertex.normal.xyz);
+    float tangentSign = mesh_mirrored(instance) ? -vertex.normal.w : vertex.normal.w;
+    output.worldTangent = float4(transform_direction(instance, vertex.tangent.xyz), tangentSign);
     output.uv0 = vertex.uv0;
     output.uv1 = vertex.uv1;
     output.colour = vertex.colour * instance.colour;

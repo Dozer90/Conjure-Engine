@@ -426,15 +426,16 @@ namespace conjure::renderer {
         [[nodiscard]] graph_texture_desc hdr_desc(u32 sampleCount) const noexcept;
 
         /// <summary>
-        /// The graphics pipeline of 'variant' at 'sampleCount' samples (pipeline_cache::graphics). renderer::create
-        /// builds every single-sample pipeline and step 0 of renderer::render the multisampled ones of the frame's
-        /// count, so nullptr means the frame wiring asked for a count that was never settled: it asserts, and a
+        /// The graphics pipeline of 'variant' at 'sampleCount' samples (pipeline_cache::graphics). Step 0 of
+        /// renderer::render creates any missing mirrored, selection and multisampled variants before recording.
+        /// A nullptr means the frame requested a pipeline that was never settled: it asserts, and a
         /// build without asserts gets nullptr, on which the pass skips its draw.
         /// </summary>
         [[nodiscard]] nvrhi::IGraphicsPipeline *graphics_pipeline(
           graphics_variant variant,
           bool doubleSided = false,
-          u32 sampleCount = 1
+          u32 sampleCount = 1,
+          bool mirrored = false
         ) const noexcept;
 
         /// <summary>

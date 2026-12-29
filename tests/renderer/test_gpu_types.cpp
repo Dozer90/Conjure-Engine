@@ -375,6 +375,7 @@ TEST_SUITE("renderer/gpu_types") {
         CHECK(value_of(defines, "CONJURE_MATERIAL_UNLIT") == gpu::MATERIAL_FLAG_UNLIT);
         CHECK(value_of(defines, "CONJURE_MATERIAL_DIFFUSE_ONLY") == gpu::MATERIAL_FLAG_DIFFUSE_ONLY);
         CHECK(value_of(defines, "CONJURE_INSTANCE_RECEIVES_SHADOWS") == gpu::INSTANCE_FLAG_RECEIVES_SHADOWS);
+        CHECK(value_of(defines, "CONJURE_INSTANCE_MIRRORED") == gpu::INSTANCE_FLAG_MIRRORED);
         CHECK(value_of(defines, "CONJURE_DRAW_FLAG_LIGHT_LIST_B") == gpu::DRAW_FLAG_LIGHT_LIST_B);
         CHECK(value_of(defines, "CONJURE_DRAW_FLAG_SCREEN_SPACE") == gpu::DRAW_FLAG_SCREEN_SPACE);
         CHECK(value_of(defines, "CONJURE_DRAW_FLAG_POINT_SAMPLER") == gpu::DRAW_FLAG_POINT_SAMPLER);

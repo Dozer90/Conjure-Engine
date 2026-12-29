@@ -11,10 +11,10 @@
 #include <vector>
 
 // Draw lists (docs/design/02_renderer.md 2.8). One item per (instance, submesh). Opaque and masked
-// runs of the same material, mesh, part and sidedness collapse into instanced draws. The first sort
-// packs [variant:8][material:22][mesh:22][submesh:4][depth:8]. If a part needs more than four bits,
+// runs of the same material, mesh, part and culling collapse into instanced draws. The first sort
+// packs [variant:7][reverse winding:1][material:22][mesh:22][submesh:4][depth:8]. For wide parts,
 // a second stable sort uses the low twelve key bits for the upper twelve bits of its index.
-// Blended items sort by [variant:8][layer:8][inverse depth:24][entity:24] and are never instanced. The
+// Blended items sort by [variant:7][0:1][layer:8][inverse depth:24][entity:24] and are never instanced. The
 // depth is a small float there, so its order needs no range and holds beyond the camera's Far too, where
 // a perspective view still draws what reaches across the limit (R22).
 // Both sorts preserve the input order of a blended mesh's parts at equal depth.
@@ -53,6 +53,7 @@ namespace conjure::renderer {
         draw_variant variant = draw_variant::OPAQUE_SURFACE;
         bool doubleSided = false;
         u8 layer = 0;
+        bool mirrored = false;          // the world transform reverses handedness, even on two-sided materials
     };
 
     /// <summary>
@@ -62,6 +63,7 @@ namespace conjure::renderer {
     struct draw_batch {
         draw_variant variant = draw_variant::OPAQUE_SURFACE;
         bool doubleSided = false;
+        bool mirrored = false;          // reverse the winding for this one-sided batch
         u32 meshIndex = 0;
         u32 materialIndex = 0;
         u32 submesh = 0;

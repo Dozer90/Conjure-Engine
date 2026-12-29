@@ -53,6 +53,18 @@ struct mesh_vertex_position {
     float3 position : POSITION;
 };
 
+bool mesh_mirrored(gpu_instance instance) {
+    return (asuint(instance.normal1.w) & CONJURE_INSTANCE_MIRRORED) != 0;
+}
+
+// One-sided draws reverse the rasteriser winding. Two-sided draws keep their shared pipeline,
+// so compensate here for the reversed SV_IsFrontFace that both pixel shaders will see.
+float3 mesh_surface_normal(gpu_instance instance, float3 normal) {
+    float3 world = transform_normal(instance, normal);
+    bool twoSided = (gMaterial.flags.y & CONJURE_MATERIAL_DOUBLE_SIDED) != 0;
+    return twoSided && mesh_mirrored(instance) ? -world : world;
+}
+
 #define CONJURE_TEXTURE_BASE_COLOUR 1
 #define CONJURE_TEXTURE_METALLIC_ROUGHNESS 2
 #define CONJURE_TEXTURE_NORMAL 4

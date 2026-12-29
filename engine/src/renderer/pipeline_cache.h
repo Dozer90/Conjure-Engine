@@ -19,6 +19,7 @@
 // Selection always sees both sides. create, called by renderer::create, builds the game's single-sample
 // variants (docs/design/02_renderer.md R7, 6). The following are created later, all outside frame recording.
 // - The Scene view's selection mask and outline, on the first selection request (ensure_selection).
+// - Reversed one-sided winding, on the first frame with a mirrored mesh at each sample count (ensure_mirrored).
 // - Blit pipelines: their colour format is the target's, so they are created per format at create
 //   (swapchain) and at create_render_target. A blit into a target that stores display values
 //   (shader_encodes_srgb: RGBA8_UNORM or BGRA8_UNORM, every swapchain and the headless runtime's target) uses the
@@ -157,6 +158,8 @@ namespace conjure::renderer {
             // Slot 0 holds every variant once the Scene view requests selection. The others hold MSAA variants.
             std::array<graphics_set, SAMPLE_COUNT_SLOTS> mGraphics = {};
             std::array<graphics_set, SAMPLE_COUNT_SLOTS> mGraphicsDoubleSided = {};
+            std::array<graphics_set, SAMPLE_COUNT_SLOTS> mGraphicsMirrored = {};
+            u32 mMirroredCounts = 0;
             u32 mSampleCounts = 0;                          // bit value = a sample count whose set exists
             std::array<nvrhi::ComputePipelineHandle, COMPUTE_COUNT> mCompute = {};
             std::unordered_map<u8, nvrhi::GraphicsPipelineHandle> mBlit = {};
@@ -199,7 +202,8 @@ namespace conjure::renderer {
             );
 
             /// <summary>
-            /// The pipeline of a variant at a sample count. Only variants with two cull modes use doubleSided.
+            /// The pipeline of a variant at a sample count. Only one-sided material draws use mirrored,
+            /// and those pipelines stay null until ensure_mirrored succeeds for their sample count.
             /// nullptr for COUNT, for a count other than 1, 2, 4 or 8, for
             /// a count above 1 of a variant that is not is_multisampled_variant, and for a count
             /// ensure_sample_count() has not created. Selection variants stay null until ensure_selection succeeds.
@@ -207,7 +211,8 @@ namespace conjure::renderer {
             [[nodiscard]] nvrhi::IGraphicsPipeline *graphics(
               graphics_variant variant,
               bool doubleSided = false,
-              u32 sampleCount = 1
+              u32 sampleCount = 1,
+              bool mirrored = false
             ) const noexcept;
 
             /// <summary>
@@ -233,6 +238,14 @@ namespace conjure::renderer {
             /// tries the whole count again.
             /// </summary>
             [[nodiscard]] core::result<void> ensure_sample_count(u32 sampleCount);
+
+            /// <summary>
+            /// Before recording a frame with a reflection, reverse the single-sided mesh pipelines of
+            /// its settled sample count. All counts use the same two single-sample shadow pipelines.
+            /// Device refusal leaves the cache unchanged. The renderer can try a lower sample count
+            /// or report the failure at one sample before it acquires the swapchain.
+            /// </summary>
+            [[nodiscard]] core::result<void> ensure_mirrored(u32 sampleCount);
 
             /// <summary>
             /// Builds the single-sample Scene selection pipelines once, on the render thread before recording.
@@ -266,7 +279,7 @@ namespace conjure::renderer {
             [[nodiscard]] core::result<nvrhi::IGraphicsPipeline *> ui(rhi::texture_format targetFormat);
 
             /// <summary>
-            /// Pipelines created so far (graphics, both cull modes, compute, multisampled, blits, clears, UI).
+            /// Pipelines created so far (graphics, both windings and cull modes, compute, MSAA, blits, clears, UI).
             /// </summary>
             [[nodiscard]] u32 pipeline_count() const noexcept {
                 return mPipelinesCreated;

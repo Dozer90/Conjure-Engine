@@ -186,9 +186,10 @@ graph_texture_desc pass_shared::hdr_desc(u32 sampleCount) const noexcept {
 nvrhi::IGraphicsPipeline *pass_shared::graphics_pipeline(
   graphics_variant variant,
   bool doubleSided,
-  u32 sampleCount
+  u32 sampleCount,
+  bool mirrored
 ) const noexcept {
-    nvrhi::IGraphicsPipeline *pipeline = pipelines->graphics(variant, doubleSided, sampleCount);
+    nvrhi::IGraphicsPipeline *pipeline = pipelines->graphics(variant, doubleSided, sampleCount, mirrored);
     CONJURE_ASSERT(
       pipeline != nullptr,
       "{} has no pipeline at {} samples: the frame's MSAA sample count was not settled",
@@ -314,7 +315,7 @@ void conjure::renderer::draw_mesh_region(
         }
 
         nvrhi::GraphicsState state = {};
-        state.pipeline = shared.graphics_pipeline(variant, batch.doubleSided, sampleCount);
+        state.pipeline = shared.graphics_pipeline(variant, batch.doubleSided, sampleCount, batch.mirrored);
         if (state.pipeline == nullptr) {
             continue;
         }

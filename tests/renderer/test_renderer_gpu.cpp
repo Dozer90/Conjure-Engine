@@ -1004,6 +1004,82 @@ namespace {
         return result;
     }
 
+    void check_mirrored_meshes(renderer_type &instance) {
+        const render_target_id target = make_target(instance, TARGET_SIZE);
+        const mesh_asset cubeMesh = mesh_asset::unit_cube();
+        const gpu_mesh_id cube = instance.upload_mesh(test_asset_id(1), cubeMesh);
+        // The front (+Z) face has tangent +X and bitangent +Y. After reflecting X the bitangent must
+        // still point up. With the wrong sign, or the inside of the back face, N.L is close to zero.
+        const texture_asset tilt = texture_asset::solid_colour(
+          core::rgba8{128, 218, 218, 255},
+          texture_colour_space::LINEAR,
+          4,
+          4
+        );
+        static_cast<void>(instance.upload_texture(test_asset_id(2), tilt));
+        material_asset paint = white_rough();
+        paint.desc().textures[static_cast<usize>(material_texture::NORMAL)] =
+          assets::asset_ref<texture_asset>(test_asset_id(2));
+        const gpu_material_id front = instance.upload_material(test_asset_id(3), paint);
+        paint.desc().doubleSided = true;
+        const gpu_material_id both = instance.upload_material(test_asset_id(4), paint);
+        render_scene scene = {};
+        render_view view = look_at_view(math::vec3(0, 0, 5), math::vec3(0), target, 0.9f);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.environment = black_environment(instance, 5);
+        scene.ssao.enabled = false;
+        light sun = {};
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = glm::normalize(math::vec3(0, -1, -1));
+        sun.intensity = math::HALF_PI;
+        sun.castsShadows = false;
+        scene.lights.push_back(sun);
+        const math::vec3 control(-1.25f, 0, 0);
+        const math::vec3 centre(0);
+        const math::vec3 right(1.25f, 0, 0);
+        scene.meshes.push_back(instance_at(cube, front, control, cubeMesh.bounds()));
+        scene.meshes.push_back(instance_at(cube, front, centre, cubeMesh.bounds()));
+        scene.meshes.push_back(instance_at(cube, both, right, cubeMesh.bounds()));
+        scene.meshes[1].worldFromLocal[0] *= -1.0f;
+        scene.meshes[2].worldFromLocal[0] *= -1.0f;
+        const math::mat4 clip = clip_from_world_of(view);
+        for (const u32 samples : {1u, 4u}) {
+            if ((instance.supported_msaa_sample_counts() & samples) == 0) {
+                continue;
+            }
+            CAPTURE(samples);
+            scene.antiAliasing.msaaSampleCount = samples;
+            const core::image image = render_and_read(instance, scene, target);
+            CHECK(instance.stats().msaaSampleCount == samples);
+            const f32 reference = linear_luminance(pixel_at(image, clip, control));
+            REQUIRE(reference > 0.35f);
+            CHECK(linear_luminance(pixel_at(image, clip, centre)) == doctest::Approx(reference).epsilon(0.05));
+            CHECK(linear_luminance(pixel_at(image, clip, right)) == doctest::Approx(reference).epsilon(0.05));
+        }
+
+        // Only a correctly wound sheet can block the sun. A closed cube could still cast from its far face.
+        const mesh_asset floorMesh = floor_mesh();
+        const gpu_mesh_id floor = instance.upload_mesh(test_asset_id(6), floorMesh);
+        const gpu_material_id white = instance.upload_material(test_asset_id(7), white_rough());
+        scene.meshes.clear();
+        scene.meshes.push_back(instance_at(floor, white, centre, floorMesh.bounds()));
+        scene.meshes.push_back(instance_at(floor, white, math::vec3(0, 1.5f, 0), floorMesh.bounds(), 0.025f));
+        scene.meshes[1].worldFromLocal[0] *= -1.0f;
+        scene.lights[0].direction = math::vec3(0, -1, 0);
+        scene.lights[0].castsShadows = true;
+        scene.lights[0].filter = shadow_filter::HARD;
+        scene.shadows.enabled = true;
+        scene.shadows.distance = 50.0f;
+        view = look_at_view(math::vec3(0, 6, 6), centre, target, 0.8f);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views[0] = view;
+        const core::image shadow = render_and_read(instance, scene, target);
+        const math::mat4 floorClip = clip_from_world_of(view);
+        REQUIRE(linear_luminance(pixel_at(shadow, floorClip, math::vec3(2, 0, 0))) > 0.35f);
+        CHECK(linear_luminance(pixel_at(shadow, floorClip, centre)) < 0.05f);
+    }
+
     void check_orthographic_lamp(renderer_type &instance) {
         const render_target_id target = make_target(instance, TARGET_SIZE);
         const mesh_asset floorMesh = floor_mesh();
@@ -1050,6 +1126,25 @@ namespace {
 }
 
 TEST_SUITE("renderer/gpu") {
+
+    TEST_CASE("gpu - mirrored cubes keep front lighting and a mirrored sheet casts a shadow [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        check_mirrored_meshes(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+#if CONJURE_RHI_VULKAN
+    TEST_CASE("gpu - Vulkan keeps mirrored cube lighting and the mirrored sheet shadow [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        check_mirrored_meshes(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+#endif
 
     TEST_CASE("gpu - an off-axis point light reaches the floor in an orthographic view [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);

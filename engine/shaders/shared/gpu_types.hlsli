@@ -70,6 +70,7 @@
 
 // gpu_instance flags bits.
 #define CONJURE_INSTANCE_RECEIVES_SHADOWS 1
+#define CONJURE_INSTANCE_MIRRORED 2
 
 // Near plane of the local-light shadow projections (gpu_types.h LOCAL_SHADOW_NEAR_PLANE); the far
 // plane is the light's range. Reverse-Z atlas depths are linearised from the pair.

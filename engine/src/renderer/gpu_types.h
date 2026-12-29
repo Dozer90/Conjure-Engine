@@ -44,6 +44,7 @@ namespace conjure::renderer::gpu {
     // the default material an empty material slot draws (gpu_resource_cache::default_material); no .cmat sets it.
     inline constexpr u32 MATERIAL_FLAG_DIFFUSE_ONLY = 4;
     inline constexpr u32 INSTANCE_FLAG_RECEIVES_SHADOWS = 1;
+    inline constexpr u32 INSTANCE_FLAG_MIRRORED = 2;
 
     // Tile list B, set only by the blended forward pass, so the shader also reads it as "blended draw: write
     // the base-colour alpha" (forward_pbr.hlsl output_alpha; every other draw writes alpha 1).

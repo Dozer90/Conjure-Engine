@@ -96,6 +96,7 @@ namespace conjure::renderer {
         particle_batch particles = {};
         shadow_atlas_allocator atlas;
         std::vector<gpu::instance> instanceData = {};
+        std::vector<u8> meshMirrored = {};                        // one sign per submitted mesh across all views
         std::vector<frame_view_state> views = {};                 // pool; the first preparedViewCount are this frame's
         u32 preparedViewCount = 0;
         std::vector<u32> visible = {};

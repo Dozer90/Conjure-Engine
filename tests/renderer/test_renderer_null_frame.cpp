@@ -527,6 +527,59 @@ namespace {
 
 TEST_SUITE("renderer/null_frame") {
 
+    TEST_CASE("null_frame - only an odd number of reflected parents splits the cube draw in depth and colour") {
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(128, 96));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        scene.shadows.enabled = false;
+        scene.ssao.enabled = false;
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(-1, 0, 0), assets.cubeBounds));
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(1, 0, 0), assets.cubeBounds));
+        const math::mat4 local = scene.meshes[1].worldFromLocal;
+        // Swapping X and Y reflects across the diagonal. Both parents keep the cube's local bounds.
+        math::mat4 parent(1.0f);
+        parent[0] = math::vec4(0, 1, 0, 0);
+        parent[1] = math::vec4(1, 0, 0, 0);
+        const u32 startup = graphics_pipelines_created(*fixture.device);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const u32 draws = fixture->stats().drawCalls;
+        scene.meshes[1].worldFromLocal = local * parent * parent;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().drawCalls == draws);
+        CHECK(graphics_pipelines_created(*fixture.device) == startup);
+        scene.meshes[1].worldFromLocal = local * parent;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().drawCalls == draws + 2);
+        CHECK(graphics_pipelines_created(*fixture.device) == startup + 7);
+        scene.meshes[0].worldFromLocal *= parent;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().drawCalls == draws);
+        CHECK(graphics_pipelines_created(*fixture.device) == startup + 7);
+    }
+
+    TEST_CASE("null_frame - a refused mirrored MSAA pipeline falls back before recording any draws") {
+        log_capture logs = {};
+        logs.allow_errors();
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(128, 96));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(0), assets.cubeBounds));
+        scene.antiAliasing.msaaSampleCount = 4;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        REQUIRE(fixture->stats().msaaSampleCount == 4);
+        scene.meshes[0].worldFromLocal[0] *= -1.0f;
+        fixture.device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE, 2);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 2);
+        CHECK(fixture->stats().instancesDrawn > 0);
+        CHECK(logs.contains(core::log_level::ERR, "mirrored pipeline"));
+        CHECK((fixture->supported_msaa_sample_counts() & 4u) == 0);
+    }
+
     TEST_CASE("null_frame - only a view with matching selection members draws a single outline mask") {
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer();

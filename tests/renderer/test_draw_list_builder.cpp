@@ -42,6 +42,49 @@ namespace {
 
 TEST_SUITE("renderer/draw_list_builder") {
 
+    TEST_CASE("draw_list_builder - only one-sided runs split by winding and blend order stays far first") {
+        for (const draw_variant variant : {draw_variant::OPAQUE_SURFACE, draw_variant::MASKED, draw_variant::BLENDED}) {
+            for (const bool doubleSided : {false, true}) {
+                CAPTURE(static_cast<u32>(variant));
+                CAPTURE(doubleSided);
+                draw_list_builder builder = {};
+                for (u32 index = 0; index < 4; ++index) {
+                    draw_item part = item(variant, 1, 2, MAX_DRAW_KEY_SUBMESH - 1, index, doubleSided);
+                    part.mirrored = index % 2 == 1;
+                    builder.add(part, static_cast<f32>(index + 1), 5.0f);
+                }
+                builder.build();
+                const auto batches = builder.batches();
+                const auto items = builder.items();
+                REQUIRE(items.size() == 4);
+                for (const draw_item &part : items) {
+                    CHECK(part.mirrored == (part.instanceIndex % 2 == 1));
+                }
+                if (variant == draw_variant::BLENDED) {
+                    REQUIRE(batches.size() == 4);
+                    for (u32 index = 0; index < 4; ++index) {
+                        CHECK(items[index].instanceIndex == 3 - index);
+                        CHECK(batches[index].mirrored == (!doubleSided && items[index].mirrored));
+                    }
+                } else if (doubleSided) {
+                    REQUIRE(batches.size() == 1);
+                    CHECK(batches[0].instanceCount == 4);
+                    CHECK_FALSE(batches[0].mirrored);
+                } else {
+                    REQUIRE(batches.size() == 2);
+                    CHECK_FALSE(batches[0].mirrored);
+                    CHECK(batches[1].mirrored);
+                    CHECK(batches[0].instanceCount == 2);
+                    CHECK(batches[1].instanceCount == 2);
+                    CHECK(items[0].instanceIndex == 0);
+                    CHECK(items[1].instanceIndex == 2);
+                    CHECK(items[2].instanceIndex == 1);
+                    CHECK(items[3].instanceIndex == 3);
+                }
+            }
+        }
+    }
+
     TEST_CASE("opaque_key - orders by variant, material, mesh, submesh then depth bucket") {
         const u64 base = draw_list_builder::opaque_key(draw_variant::OPAQUE_SURFACE, 5, 5, 0, 0.0f);
         CHECK(

@@ -209,6 +209,68 @@ TEST_SUITE("renderer/pipeline_cache") {
         CHECK(desc->bindings[1].size == 16);
     }
 
+    TEST_CASE("pipeline_cache - mirrored mesh winding is lazy and shares single-sample shadows under MSAA") {
+        cache_fixture fixture = {};
+        pipeline_cache &cache = *fixture.pipelines;
+        CONJURE_REQUIRE_OK(cache.ensure_selection());
+        CONJURE_REQUIRE_OK(cache.ensure_sample_count(4));
+        const u32 before = cache.pipeline_count();
+        CHECK(cache.graphics(graphics_variant::FORWARD_OPAQUE, false, 4, true) == nullptr);
+        CONJURE_REQUIRE_OK(cache.ensure_mirrored(4));
+        CHECK(cache.pipeline_count() == before + 7);
+        CHECK(cache.graphics(graphics_variant::FORWARD_OPAQUE, false, 1, true) == nullptr);
+        CONJURE_REQUIRE_OK(cache.ensure_mirrored(1));
+        CHECK(cache.pipeline_count() == before + 12);
+        CONJURE_REQUIRE_OK(cache.ensure_mirrored(4));
+        CHECK(cache.pipeline_count() == before + 12);
+        for (const graphics_variant variant : {
+               graphics_variant::SHADOW_DEPTH,
+               graphics_variant::SHADOW_DEPTH_MASKED,
+               graphics_variant::DEPTH_PREPASS,
+               graphics_variant::DEPTH_PREPASS_MASKED,
+               graphics_variant::FORWARD_OPAQUE,
+               graphics_variant::FORWARD_MASKED,
+               graphics_variant::FORWARD_BLEND
+             }) {
+            CAPTURE(to_string(variant));
+            for (const u32 samples : {1u, 4u}) {
+                const auto *normal = cache.graphics(variant, false, samples);
+                const auto *mirror = cache.graphics(variant, false, samples, true);
+                if (samples > 1 && !is_multisampled_variant(variant)) {
+                    CHECK(mirror == nullptr);
+                    continue;
+                }
+                REQUIRE(normal != nullptr);
+                REQUIRE(mirror != nullptr);
+                CHECK(normal->getDesc().renderState.rasterState.frontCounterClockwise);
+                const auto &raster = mirror->getDesc().renderState.rasterState;
+                CHECK_FALSE(raster.frontCounterClockwise);
+                CHECK(raster.cullMode == nvrhi::RasterCullMode::Back);
+                CHECK(raster.multisampleEnable == (samples > 1));
+                CHECK(raster.depthBias == normal->getDesc().renderState.rasterState.depthBias);
+                CHECK(cache.graphics(variant, true, samples, true) == cache.graphics(variant, true, samples));
+            }
+        }
+        CHECK(cache.graphics(graphics_variant::SELECTION_MESH, false, 1, true) ==
+          cache.graphics(graphics_variant::SELECTION_MESH));
+    }
+
+    TEST_CASE("pipeline_cache - a refused mirror set leaves no partial pipelines and permits retry") {
+        log_capture logs = {};
+        logs.allow_errors();
+        cache_fixture fixture = {};
+        pipeline_cache &cache = *fixture.pipelines;
+        const u32 before = cache.pipeline_count();
+        CONJURE_CHECK_ERROR(cache.ensure_mirrored(3), core::error_code::INVALID_ARGUMENT);
+        CONJURE_CHECK_ERROR(cache.ensure_mirrored(4), core::error_code::INVALID_ARGUMENT);
+        fixture.device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE, 3);
+        CONJURE_CHECK_ERROR(cache.ensure_mirrored(1), renderer_error::PIPELINE_CREATION_FAILED);
+        CHECK(cache.pipeline_count() == before);
+        CHECK(cache.graphics(graphics_variant::SHADOW_DEPTH, false, 1, true) == nullptr);
+        CONJURE_REQUIRE_OK(cache.ensure_mirrored(1));
+        CHECK(cache.pipeline_count() == before + 7);
+    }
+
     TEST_CASE("pipeline_cache - create defers only the Scene selection variants until requested") {
         cache_fixture fixture = {};
         CHECK(fixture.pipelines->pipeline_count() == pipeline_cache::expected_pipeline_count());

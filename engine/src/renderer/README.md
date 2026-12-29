@@ -434,7 +434,12 @@ holding the id follows the resize.
 - The wave 3 integration recorded these in `docs/design/09_cross_area_resolutions.md` section 3 and
   `02_renderer.md` was corrected where only a name differed (`alpha_mode::SOLID`, the `ray_from_viewport`
   aspect ratio, the draw key layout); the rest stays here as the behavioural record.
-- `draw_list_builder` packs the first opaque key as `[variant:8][material:22][mesh:22][submesh:4][depth:8]`.
+- `draw_list_builder` packs the first opaque key as `[variant:7][winding:1][material:22][mesh:22][submesh:4][depth:8]`.
+  A negative world determinant reverses one-sided winding. Opaque and masked instances split by winding.
+  Blended meshes keep their depth order. Two-sided meshes still batch together. The instance flag reverses
+  the tangent sign and corrects two-sided face normals in the depth and colour passes.
+  Before the first frame containing a mirrored mesh, the cache builds two reversed shadow pipelines and
+  five depth and colour pipelines at the frame's sample count. Only the latter five depend on that count.
   When an opaque or masked part has index 16 or above, a second stable sort uses those final twelve bits
   for the high twelve of the submesh index. The first sort orders the low four and the depth bucket
   within each group. The two sorts share scratch space and support all 65,536 parts of a mesh.
