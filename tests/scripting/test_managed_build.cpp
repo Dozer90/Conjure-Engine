@@ -13,9 +13,11 @@
 #include "conjure/scripting/scripting_error.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -440,6 +442,27 @@ TEST_SUITE("scripting/managed_build") {
             CONJURE_REQUIRE_OK(text);
             CHECK(project_property(text.value(), "EnableDynamicLoading") == "true");
         }
+    }
+
+    TEST_CASE("managed_build_runner - a refused launch ends the compile display before report delivery") {
+        log_capture logs = {};
+        managed_build_runner runner = {};
+        runner.set_dotnet_executable("conjure-no-such-dotnet-executable");
+        build_request request = {};
+        request.projectPath = "Game.csproj";
+        request.configuration = "Debug";
+        request.compiling = std::make_shared<std::atomic<bool>>(false);
+        bool delivered = false;
+        runner.build(request, [&delivered](const build_report &report) {
+            delivered = true;
+            CHECK_FALSE(report.launch.has_value());
+        });
+        runner.wait();
+        CHECK_FALSE(request.compiling->load());
+        CHECK_FALSE(delivered);
+        CHECK(core::jobs::drain_main_thread_queue() >= 1);
+        CHECK(delivered);
+        CHECK(logs.count(core::log_level::WARN) == 1);
     }
 
     TEST_CASE("managed_build_runner - a dotnet that cannot start yields a launch failure on the main thread") {

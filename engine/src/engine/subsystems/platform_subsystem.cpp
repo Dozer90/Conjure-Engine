@@ -2,6 +2,7 @@
 
 #include "engine/game_icon.h"
 
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/log_category.h"
@@ -36,7 +37,10 @@ std::string_view platform_subsystem::name() const noexcept {
 }
 
 core::result<void> platform_subsystem::startup(engine_context &context) {
-    const platform::window_desc desc = make_window_desc(*context.config, context.project);
+    platform::window_desc desc = make_window_desc(*context.config, context.project);
+    if (context.app != nullptr && context.app->desc().opening && !context.app->desc().opening->failed.load()) {
+        desc.flags &= ~platform::window_flags::VISIBLE;
+    }
     core::result<std::unique_ptr<platform::window>> created = platform::create_window(desc);
     if (!created.has_value()) {
         return core::make_error(
@@ -51,6 +55,9 @@ core::result<void> platform_subsystem::startup(engine_context &context) {
     mServices->input = std::make_unique<platform::input>();
     context.window = mServices->window.get();
     context.input = mServices->input.get();
+    if (context.app != nullptr && context.app->desc().opening && context.app->desc().opening->placed) {
+        context.app->desc().opening->placed(context);
+    }
     CONJURE_LOG_INFO(
       LOG_ENGINE,
       "platform: {} window {} x {} ({})",

@@ -174,6 +174,10 @@ until the first fixed script phase. It swaps only those bits into the frame bloc
 then restores them for frame callbacks. All scripts see the same transitions. A tap between steps reports
 both edges with the current down bit clear. The pending masks take 168 bytes per runtime and add no ABI slots.
 
+A host may pass an atomic flag in `build_request::compiling`. The runner sets it just before asking the
+system to run the build and clears it as soon as the call returns, including on launch failure. The result
+can still be waiting in the main thread's queue when the flag reads false.
+
 ## UI events
 
 The game UI's events reach C# in one managed call per frame: `scripting.ui_dispatch`, the seventh exclusive

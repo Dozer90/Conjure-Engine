@@ -148,6 +148,10 @@ build on a computer can need the internet, to fetch what the SDK does not bring 
 
 ## Your first start
 
+On Windows and on Linux with X11, you may see a small Conjure window while the editor starts or opens a project.
+It names the project while Conjure scans its assets or compiles its scripts. The blue line moves back and forth
+without estimating how long the work will take. On Wayland the editor opens without this window.
+
 The editor opens on its start screen, with the version at the top. [Start here](start-here.md) takes you from there
 to your first project. The Windows installer also connects `.cnjr` files, Conjure's project files, with the editor: a
 double-click on one opens the project.

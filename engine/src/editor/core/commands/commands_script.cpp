@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <filesystem>
 #include <format>
@@ -1215,6 +1216,12 @@ namespace conjure::editor::support {
             runner->set_dotnet_executable(context.dotnet_executable());
             scripting::build_request request = {};
             request.projectPath = projectFile;
+            if (const auto *app = context.engine_context().app; app != nullptr) {
+                const auto &activity = app->desc().opening;
+                if (activity && !activity->drawn) {
+                    request.compiling = std::shared_ptr<std::atomic<bool>>(activity, &activity->compiling);
+                }
+            }
             request.configuration = build.configuration;
             request.artifactsDirectory = artifacts;
             request.targetsFile = targets;

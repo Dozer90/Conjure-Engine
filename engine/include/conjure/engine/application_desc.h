@@ -8,7 +8,9 @@
 #include "conjure/core/clock.h"
 #include "conjure/core/result.h"
 
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -31,6 +33,38 @@ namespace conjure::engine {
         FRAME
     };
 
+    /// <summary>
+    /// What is happening now, without any estimate of the work left.
+    /// </summary>
+    enum class startup_stage : u8 {
+        STARTING,
+        SCANNING,
+        COMPILING
+    };
+
+    /// <summary>
+    /// A host covering a hidden main window while it starts. Workers can independently report a build
+    /// or a failed cover. Only the main thread decides when a frame contains the host's interface.
+    /// </summary>
+    struct startup_activity {
+        std::atomic<bool> scanning = false;
+        std::atomic<bool> compiling = false;
+        std::atomic<bool> failed = false;
+        bool drawn = false;
+        // Called on the main thread when the new window has its monitor, before the asset scan.
+        std::function<void(const engine_context &)> placed = {};
+
+        /// <summary>
+        /// The current operation, independent of the order in which the host samples it.
+        /// </summary>
+        [[nodiscard]] startup_stage stage() const noexcept {
+            if (scanning.load()) {
+                return startup_stage::SCANNING;
+            }
+            return compiling.load() ? startup_stage::COMPILING : startup_stage::STARTING;
+        }
+    };
+
     struct CONJURE_API application_desc {
         engine_config config = {};
         std::optional<engine::project> project = std::nullopt;  // qualified: the member's name hides the type
@@ -48,6 +82,9 @@ namespace conjure::engine {
         /// Optional synchronous observer of startup and run(). During LOADING the context is incomplete.
         /// </summary>
         std::function<void(const engine_context &, application_progress)> progress = {};
+
+        // When set, the host shows the main window itself after its first picture.
+        std::shared_ptr<startup_activity> opening = {};
 
         /// <summary>
         /// Performs the whole configuration merge: baseConfig, headless_defaults() when --headless is given

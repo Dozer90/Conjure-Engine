@@ -336,6 +336,9 @@ namespace conjure::editor::ui {
         (void) mKit.end_frame();
         // The glyphs this frame's texts added are in the texture before the renderer draws them.
         (void) mThemes.upload_glyphs(*mContext);
+        if (mFramesDrawn == 0 && engineContext.app != nullptr && engineContext.app->desc().opening) {
+            engineContext.app->desc().opening->drawn = true;
+        }
         ++mFramesDrawn;
     }
 

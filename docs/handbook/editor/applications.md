@@ -58,6 +58,19 @@ and the exit codes.
 
 ### Startup order
 
+For an interactive launch on Windows or X11, the executable calls `editor_application::show_startup` after
+parsing the arguments. A dedicated thread draws the startup card in software while the main thread opens
+the project. Only the main thread uses GLFW. The card gets a copy of the project name and the monitor's
+position and scale. It reads the scan and build flags even when the main thread cannot process events.
+
+The editor draws the first workspace or start screen into a hidden window. After a successful presentation,
+it stops and joins the card thread, then shows the window. A question about trust, moving scripts, or recovery
+therefore appears in the editor. If the hidden window cannot present even after a retry, the editor logs a
+warning and shows its window anyway. Startup errors close the card before the error dialog.
+
+Opening another project reuses this sequence after the current editor has dealt with questions about the
+switch. A failed project switch that reopens the previous project keeps the same card through both attempts.
+
 `editor_application::initialise(options, uiFactory)` checks everything that can be wrong without an engine before it
 starts one, in this order:
 

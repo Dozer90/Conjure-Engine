@@ -1,6 +1,7 @@
 #include "conjure/editor/editor_application.h"
 
 #include "editor/core/export_note.h"
+#include "editor/core/opening.h"
 #include "editor/core/project_rename.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
@@ -22,6 +23,11 @@
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/user_directories.h"
+#include "conjure/platform/window.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/renderer.h"
+#endif
 
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
     #include "conjure/engine/imgui_layer.h"
@@ -280,7 +286,12 @@ namespace conjure::editor {
         }
     }
 
-    editor_application::editor_application() = default;
+    editor_application::editor_application() :
+        mOpening(std::make_unique<opening>()) {}
+
+    void editor_application::show_startup(const editor_options &options, std::shared_ptr<startup_window> window) {
+        mOpening->start(options, std::move(window));
+    }
 
     editor_application::~editor_application() {
         shutdown();
@@ -566,6 +577,22 @@ namespace conjure::editor {
         }
         CONJURE_TRY(mEngine->step_frame());
         ++mTicks;
+        if (mOpening->activity()) {
+            const auto &context = mEngine->context();
+            // The first frame can precede the UI layer. A skipped acquire or refused present is not a picture,
+            // and the pacer's VSync flag is no indication that the swapchain took one.
+            bool presented = true;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (context.renderer != nullptr && context.window != nullptr) {
+                presented = !context.window->is_minimised() && context.renderer->stats().presented;
+            }
+#endif
+            if (mQuitRequested || mEngine->is_quit_requested()) {
+                mOpening->end();
+            } else if (mOpening->handoff(presented) && context.window != nullptr && !context.window->is_visible()) {
+                context.window->show();
+            }
+        }
         if (mPendingProject.has_value()) {
             CONJURE_TRY(apply_pending_project_open());
         }
@@ -600,6 +627,7 @@ namespace conjure::editor {
     }
 
     void editor_application::shutdown() {
+        mOpening->end();
         if (mServer != nullptr) {
             mServer->stop();
         }
@@ -913,6 +941,15 @@ namespace conjure::editor {
                 );
             }
         }
+        if (mOpening->activity()) {
+            desc.opening = mOpening->activity();
+            // The name comes from the project that actually starts, including the fallback on a failed open.
+            mOpening->follow(desc.project ? desc.project->game_name() : std::string_view(), nullptr);
+            desc.opening->placed = [this](const engine::engine_context &context) {
+                const auto *project = context.project;
+                mOpening->follow(project != nullptr ? project->game_name() : std::string_view(), context.window);
+            };
+        }
         std::unique_ptr<engine::application> engine = std::make_unique<engine::application>(std::move(desc));
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
         if (!mOptions.headless) {
@@ -1012,6 +1049,7 @@ namespace conjure::editor {
             }
             CONJURE_LOG_INFO(LOG_EDITOR, "Renamed the project file to '{}'.", editor_application_utf8_text(next));
         }
+        mOpening->restart(mEngine->context().window);
         // The user moved on from the project that could not be opened: the next start screen does not repeat it.
         mStartupProblem.clear();
         const auto previous = mContext != nullptr && mContext->project() != nullptr

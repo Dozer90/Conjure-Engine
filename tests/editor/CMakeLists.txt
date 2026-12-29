@@ -54,6 +54,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_commands_view.cpp
     test_console_buffer.cpp
     test_editor_application.cpp
+    test_opening.cpp
     test_editor_camera.cpp
     test_editor_command.cpp
     test_editor_context.cpp
@@ -147,6 +148,7 @@ if(TARGET conjure::editor_ui)
         ui/test_editor_workspace.cpp
         ui/test_import_guard.cpp
         ui/test_own_layouts.cpp
+        ui/test_splash.cpp
         ui/draw_test_support.cpp
         ui/draw_test_support.h
         ui/font_test_support.cpp

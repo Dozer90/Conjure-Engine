@@ -122,6 +122,10 @@ together when their colours differ.
 
 ## The frame
 
+A host that needs to show its first picture can read `render_stats::presented` after the render.
+It means the swapchain accepted this frame, even with VSync off. It stays false on a skipped acquire,
+a refused present, or a render without a swapchain.
+
 `renderer::render(scene)` (render thread) does, in order:
 
 0. Before the acquire: the scene's settings groups (`postProcess`, `shadows`, `ssao`, `antiAliasing`) are clamped

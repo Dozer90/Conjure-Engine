@@ -152,6 +152,8 @@ namespace {
         if (options.stdout_carries_protocol()) {
             route_log_to_standard_error();
         }
+        editor::editor_application application = {};
+        application.show_startup(options, editor::ui::create_startup_window());
         if (options.trustStoreFile.empty()) {
             core::result<std::filesystem::path> store = editor::default_trust_store_file();
             if (store.has_value()) {
@@ -165,7 +167,6 @@ namespace {
                 );
             }
         }
-        editor::editor_application application = {};
         const core::result<void> initialised = application.initialise(options, [](editor::editor_context &context) {
             return editor::ui::create_editor_layer(context);
         });

@@ -838,6 +838,23 @@ TEST_SUITE("renderer/failures") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("renderer - a host can distinguish a presentation from a skipped or refused frame") {
+        const presenting_renderer fixture = make_presenting_renderer();
+        renderer_type &instance = *fixture.instance;
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), render_target_id()));
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK(instance.stats().presented);
+        fixture.device->inject_null_fault(rhi::null_fault::ACQUIRE_OUT_OF_DATE);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK_FALSE(instance.stats().presented);
+        fixture.device->inject_null_fault(rhi::null_fault::PRESENT_FAILED);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK_FALSE(instance.stats().presented);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK(instance.stats().presented);
+    }
+
     TEST_CASE("regression - code sweep L-port-1 an OUT_OF_DATE present sets render_stats::swapchainOutOfDate") {
         // The present half of L-port-1: a frame that was recorded and executed but whose present the swapchain
         // refused as OUT_OF_DATE asks for the same resize as an out-of-date acquire.

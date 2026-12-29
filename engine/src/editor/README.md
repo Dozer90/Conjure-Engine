@@ -60,7 +60,9 @@ core/protocol/         protocol_message, line_splitter, protocol_server, access_
                        stdio, loopback)
 core/net/              socket.h + socket_win32.cpp / socket_posix.cpp
 core/user_paths*       the per-user state folder: user_paths.{h,cpp} + user_paths_windows.cpp /
-                       user_paths_posix.cpp (with the socket pair, the only platform-specific files)
+                       user_paths_posix.cpp
+core/opening*          startup display lifetime, launch filters, and handoff
+ui/splash*             card, software picture, and the Windows and X11 window backends
 kit/                   the widget kit: tokens, layout, record, paint, widget, input, controls, fields, containers,
                        popups, views (tree, list, table, grid, view_frame), colour_picker, gradient_stops,
                        catalogue, kit_context, stock_style, icon_svg and icons, icon_fill (private: the hole
@@ -634,6 +636,17 @@ if it changes nothing clients share, starts no program and loads no code, and ad
 `tests/editor/test_command_catalogue.cpp`. Every request of a transport client is appended to
 `<project>/.conjure/ai_audit.log`. The logger withholds tokens, rotates at 4 MiB, and keeps one previous file.
 Asynchronous work has an acceptance and an outcome with the same `asyncId`. The editor's own requests stay out.
+
+## Opening the editor
+
+Only the desktop executable opts into the startup card. Help, headless, command files, exports, standard
+input protocol sessions, explicit ports (including zero), and explicit credentials skip it. The implicit
+server on a normal launch does not. The card uses Midnight colours and bundled fonts independent of the
+project, with no ImGui context, rendering device, or project pointers on the card thread.
+
+The Windows tool window never requests activation. X11 uses a separate connection and an unmanaged window.
+Wayland controls placement and focus itself, so the editor opens directly there. See
+[Startup order](../../../docs/handbook/editor/applications.md#startup-order) for the lifetime of the card.
 
 ## Which projects are opened
 

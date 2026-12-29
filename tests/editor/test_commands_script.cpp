@@ -147,7 +147,6 @@ namespace {
         REQUIRE_MESSAGE(run.has_value(), testing::describe_error(run));
         return std::move(run).value();
     }
-#endif
 
     /// <summary>
     /// Runs a command as a client, 0 being the person at the editor, and REQUIREs success.
@@ -185,6 +184,7 @@ namespace {
         undo_entry dropped = {};
         CONJURE_REQUIRE_OK(editor.context().dispatcher().run_step(request, dropped));
     }
+#endif
 
     /// <summary>
     /// Every entry under 'folder' at any depth (files and folders) as its path relative to 'folder' in the generic

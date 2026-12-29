@@ -2,6 +2,7 @@
 
 #include "engine/module_consumers/module_content_file_system.h"
 
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_time.h"
@@ -224,7 +225,15 @@ core::result<void> assets_subsystem::post_startup(engine_context &context) {
     }
 
     // Every importer is registered by now (steps 10-15), so the scan sees the full extension table (R33).
+    const auto *app = context.app;
+    auto *opening = app != nullptr ? app->desc().opening.get() : nullptr;
+    if (opening != nullptr) {
+        opening->scanning = true;
+    }
     core::result<assets::scan_report> scanned = mServices->assetDatabase->scan();
+    if (opening != nullptr) {
+        opening->scanning = false;
+    }
     if (!scanned.has_value()) {
         return database_error("scanning the project sources", scanned.get_error());
     }

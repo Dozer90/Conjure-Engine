@@ -157,6 +157,12 @@ alone does not rewrite its numbers.
 
 ## Coming in a Later Update
 
+### While a Project Opens
+
+On Windows and Linux with X11, a [small startup window](getting-conjure.md#your-first-start) can appear
+between projects. If Conjure needs your answer to a question, the question appears in the editor after
+the startup window closes.
+
 ### Project Files Ending In .cnjr
 
 When you open an older project, the editor will ask before renaming `project.json` to a file such as

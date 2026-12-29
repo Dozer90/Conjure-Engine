@@ -155,6 +155,7 @@ namespace conjure::renderer {
         // again"). The engine's frame loop answers it with a resize to the window's framebuffer size in its next
         // frame, after the event pump; a host that drives render() itself calls resize_swapchain.
         bool swapchainOutOfDate = false;
+        bool presented = false;             // swapchain accepted the frame, independent of VSync
         // Executed passes in order (every view); holds the largest frame, MAX_VIEWS full view graphs.
         core::small_vector<const char *, MAX_VIEWS * MAX_PASSES_PER_VIEW> passNames = {};
         core::small_vector<pass_timing, 48> passTimings = {};    // Development builds with timer queries

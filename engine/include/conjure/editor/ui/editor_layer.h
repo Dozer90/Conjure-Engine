@@ -53,7 +53,16 @@
 // file outside the kit's SVG subset, a name already taken by a built-in or another module's icon) is left out with one
 // WARN each time the icons are made again, and widgets drawing it show the crossed box.
 
+namespace conjure::editor {
+    class startup_window;
+}
+
 namespace conjure::editor::ui {
+
+    /// <summary>
+    /// The desktop startup display for editor_application::show_startup. Empty on unsupported hosts.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::shared_ptr<startup_window> create_startup_window();
 
     class CONJURE_API editor_layer final : public engine::layer, public editor_ui_host {
         private:

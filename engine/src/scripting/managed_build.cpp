@@ -285,7 +285,14 @@ build_report managed_build_runner::run_blocking(
   const std::stop_token &stop
 ) {
     build_report report = {};
-    core::result<core::process_result> run = core::process::run(command_line(request, dotnet), stop);
+    const core::process_desc command = command_line(request, dotnet);
+    if (request.compiling) {
+        *request.compiling = true;
+    }
+    core::result<core::process_result> run = core::process::run(command, stop);
+    if (request.compiling) {
+        *request.compiling = false;
+    }
     if (!run.has_value()) {
         report.launch = run.get_error();
         report.succeeded = false;

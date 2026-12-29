@@ -443,6 +443,13 @@ without it (or with a folder of that name) is exported with one warning in the r
 runtime neither copies nor warns. The file names the engine's software only: what a game adds is the game's to
 list.
 
+### Startup window
+
+An optional `application_desc::opening` lets a host keep the main window hidden until it can show its first
+picture. The platform subsystem reports the window once, on the main thread. The assets subsystem sets
+`startup_activity::scanning` around the database scan only. The watcher snapshot and imports fall outside it.
+A host that supplies a cover must show the window itself. Without one, window creation is unchanged.
+
 ## Allocation-free frames
 
 `08_testing.md` 7.1 gates the three `engine.full_frame_10k_*` benchmarks (and the `headless_engine` integration

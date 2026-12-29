@@ -41,6 +41,8 @@
 namespace conjure::editor {
 
     class script_build;
+    class opening;
+    class startup_window;
 
     /// <summary>
     /// What a session does about the project its options name (decision D27), as
@@ -69,6 +71,7 @@ namespace conjure::editor {
         private:
             editor_options mOptions = {};
             layer_factory mUiFactory = {};
+            std::unique_ptr<opening> mOpening{};
             std::unique_ptr<engine::application> mEngine = nullptr;
             std::unique_ptr<editor_context> mContext = nullptr;
             std::unique_ptr<protocol_server> mServer = nullptr;
@@ -89,6 +92,13 @@ namespace conjure::editor {
         public:
             editor_application();
             ~editor_application() override;
+
+        public:
+            /// <summary>
+            /// Installs the windowed host's startup display before initialise(). Command and protocol
+            /// launches ignore it. The same display covers subsequent project switches.
+            /// </summary>
+            void show_startup(const editor_options &options, std::shared_ptr<startup_window> window);
 
         public:
             /// <summary>

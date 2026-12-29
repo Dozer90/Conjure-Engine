@@ -75,6 +75,8 @@ namespace conjure::scripting {
         // Where dotnet runs, and so where it starts looking for the global.json that picks its SDK; empty runs it in
         // the current directory. Must exist when set.
         std::filesystem::path workingDirectory = {};
+        // Optional host display. True during the tool call only, never while its answer waits for the main thread.
+        std::shared_ptr<std::atomic<bool>> compiling = {};
     };
 
     /// <summary>

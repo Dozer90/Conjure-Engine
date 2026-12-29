@@ -934,6 +934,31 @@ TEST_SUITE("engine/application") {
         app.shutdown();
     }
 
+    TEST_CASE("application - the startup cover sees the actual hidden window unless the cover failed") {
+        application_desc desc = engine_test::make_desc(engine_test::inline_config());
+        desc.opening = std::make_shared<startup_activity>();
+        bool failed = false;
+        SUBCASE("hidden until handoff") {}
+        SUBCASE("an unavailable cover leaves the window visible") { failed = true; }
+        desc.opening->failed = failed;
+        int placements = 0;
+        const platform::window *placed = nullptr;
+        desc.opening->placed = [&](const engine_context &context) {
+            ++placements;
+            placed = context.window;
+        };
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(placed != nullptr);
+        CHECK(placed == app.context().window);
+        CHECK(placed->is_visible() == failed);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(placements == 1);
+        app.context().window->show();
+        CHECK(placed->is_visible());
+        app.shutdown();
+    }
+
     TEST_CASE("application - an invalid configuration is refused before anything starts") {
         engine_config config = engine_test::inline_config();
         config.time.fixedDeltaSeconds = -1.0f;

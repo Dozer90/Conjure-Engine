@@ -2562,6 +2562,7 @@ core::result<void> renderer::render(const render_scene &scene) {
     ++state.framesSubmitted;
     if (swapchain != nullptr) {
         core::result<void> presented = swapchain->present();
+        state.stats.presented = presented.has_value();
         if (!presented.has_value() && presented.get_error().is(rhi::rhi_error::DEVICE_LOST)) {
             state.lost = true;
             return device_lost_error();
