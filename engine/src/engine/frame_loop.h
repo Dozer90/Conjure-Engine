@@ -87,7 +87,8 @@ namespace conjure::engine {
         private:
             [[nodiscard]] f64 measure_raw_delta(std::optional<f64> deltaOverride);
             void pump_events();
-            [[nodiscard]] bool lands_in_bar(const platform::event &event) const;
+            void route_game_event(const platform::event &event, bool sent);
+            [[nodiscard]] bool lands_in_bar(const platform::event &event, bool sent) const;
             void settle_ui_capture();
             [[nodiscard]] bool handle_close_request();
             void handle_window_event(const platform::event &event);

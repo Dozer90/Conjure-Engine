@@ -539,6 +539,13 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   game UI keeps its last layout and ignores pointer events). `shutdown()` clears the router and the flags and
   restores WINDOW. `tests/engine/test_ui_event_router.cpp` covers the seam (the real `imgui_layer` in editor builds),
   `test_application.cpp` the surface.
+- In frame step 3, `frame_loop::pump_events` routes window events first, then events sent through
+  `application::queue_game_input`, even in Pause, on a forced step, or without a window. Sent events skip the layers.
+  `route_game_event` checks the picture bars and the same UI consumption rules before forwarding unclaimed
+  sent events to `input::inject`. `input::end_frame` publishes once, then capture flags settle. The pump keeps
+  the last sent logical position separate from the window pointer, so a physical move between a tap's press
+  and release cannot redirect the click. `clear_game_input` cancels the queue and disarms the UI. A router
+  that removes itself during delivery receives no further callback.
 - `engine_error` gained `NONE` and `EXPORT_FAILED`; `project_description` carries the raw `physicsSection`
   (R53) and the scene `layers` list.
 - The renderer and audio component types are registered into the ECS whenever the libraries are compiled,

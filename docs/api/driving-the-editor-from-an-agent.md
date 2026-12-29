@@ -120,6 +120,20 @@ If placement fails, read the error before trying a new spot. The editor won't st
 
 Omit `fromHere` or set it to `false` for an ordinary start. Its reply has no `placed` field.
 
+## Press a game menu button
+
+If your game opens on a menu, choose a button before trying to walk. With the button in focus, send
+`input.inject` with `{"key":"ENTER"}` as the arguments. For a controller, use `{"gamepadButton":"A"}`.
+The default action is a tap. A successful reply means the editor accepted the input. Allow a few
+frames for the release, which is when the button clicks.
+
+To click a button centred at (640, 360), send `{"button":"LEFT","position":[640,360]}` as the arguments.
+Measure in logical units from the top left of the editor window. Include the offset of the Game panel's
+picture. If you omit the position, the tap uses the last position you sent, even if you move your mouse.
+
+The input goes to the game, so it cannot press a button in the editor. A press that the game menu takes
+won't also move your character. Use `input.clear` to cancel a pending tap and release held controls.
+
 ## Take a picture of the scene and one of the score
 
 ```text

@@ -24,6 +24,7 @@
 #include "conjure/ecs/entity.h"
 #include "conjure/modules/module_service.h"
 #include "conjure/modules/module_types.h"
+#include "conjure/platform/event.h"
 
 #include <filesystem>
 #include <functional>
@@ -125,6 +126,12 @@ namespace conjure::engine {
             game_picture mGamePicture = {};                             // where a host shows the game; no area = none
             aspect_ratio mGameAspectRatio = {};                         // an editor's, for a game it shows nowhere
             game_screen mFramedScreen = {};                             // take_framed_screen's; default without bars
+            std::vector<platform::input_event> mGameInput = {};         // game only, after the window pump
+            math::vec2 mSentPointer = math::vec2(0.0f);
+            u64 mGameInputGeneration = 0;
+            bool mSentInputActive = false;
+            bool mUsingSentPointer = false;
+            bool mInUiCallback = false;
             // While a host has the game's cursor: the mode the game asked for last.
             std::optional<platform::cursor_mode> mReleasedCursor = std::nullopt;
             bool mGameDisabledCursor = false;   // distinguish the game's lock from a host's number drag or flight
@@ -321,6 +328,24 @@ namespace conjure::engine {
             /// from inside its own route_event.
             /// </summary>
             void set_ui_event_router(ui_event_router *router) noexcept;
+
+            /// <summary>
+            /// Sends one event to the game at frame step 3, after window events. It goes through the game's bars
+            /// and UI, bypassing the editor's layers. Positions use logical window coordinates. Main thread only.
+            /// </summary>
+            void queue_game_input(const platform::input_event &event);
+
+            /// <summary>
+            /// Drops waiting events and releases controls in both the game UI and gameplay. Main thread only.
+            /// </summary>
+            void clear_game_input() noexcept;
+
+            /// <summary>
+            /// A delayed release belongs only to the generation in which its press was sent.
+            /// </summary>
+            [[nodiscard]] u64 game_input_generation() const noexcept {
+                return mGameInputGeneration;
+            }
 
             /// <summary>
             /// The router set_ui_event_router installed; nullptr without one. The game UI runtime reads it when it
@@ -559,6 +584,9 @@ namespace conjure::engine {
             /// while the window is minimised the picture's corner stays where it was.
             /// </summary>
             void take_framed_screen() noexcept;
+
+            [[nodiscard]] bool route_ui_event(const platform::event &event);
+            void cancel_ui_input() noexcept;
             [[nodiscard]] core::result<void> apply_game_cursor(platform::cursor_mode mode);
     };
 }

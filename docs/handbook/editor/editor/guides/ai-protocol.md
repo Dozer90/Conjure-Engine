@@ -819,6 +819,28 @@ decides how many fixed steps that frame runs, rounded down: at a time scale of 0
 > touch the project's **files**: what an `on_disk` command wrote or deleted during play is still there after
 > `play.stop`.
 
+### Sending input to the game
+
+`input.inject` queues events for the next frame. The reply counts the events accepted in `injected`.
+It can't tell you which control took a press. With `action:"tap"` (the default), `releasePending:true`
+means a frame task will send the releases. Use `action:"press"` and `action:"release"` in separate
+requests when you need to choose the exact frames. For example, while paused, send the press, wait for
+`play.step` to answer, then send the release and step again.
+
+The engine routes window events first, then sent events in issue order, even while paused or headless.
+Sent events skip the editor's layers. The game UI can take a press before gameplay sees it. Releases
+and changes in pointer position or stick level still reach the input snapshot. A step publishes
+unclaimed input before scripts run in that frame. The C# `Input.Inject` calls write directly to pending
+gameplay input and bypass menu routing.
+
+`position` is a pair of logical window coordinates measured from the top left. A mouse button or scroll
+uses the last sent position, initially (0, 0). The editor maps it into the game's picture. With a free
+pointer, a press or scroll in a black bar reaches neither the UI nor gameplay.
+
+`input.clear` cancels a menu press without clicking, releases held keys and buttons, and discards
+waiting events. Stop, a project switch, or removal of the game UI router also cancel pending input.
+A delayed release from the old tap cannot lift a new press on the same control.
+
 ### Edits while playing
 
 | Edit made while playing or paused | After `play.stop` |

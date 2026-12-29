@@ -3,10 +3,10 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/string_utils.h"
+#include "conjure/engine/application.h"
 #include "conjure/platform/button_action.h"
 #include "conjure/platform/event.h"
 #include "conjure/platform/gamepad.h"
-#include "conjure/platform/input.h"
 #include "conjure/platform/key.h"
 #include "conjure/platform/mouse_button.h"
 
@@ -17,9 +17,8 @@
 #include <variant>
 #include <vector>
 
-// input.* (docs/design/04_editor.md 4.4, 7): synthetic input through platform::input::inject, which runs the
-// same state machine on the null backend as on glfw. A "tap" presses now and releases holdFrames frames later
-// through a frame task, so a game sees the press for at least one UPDATE.
+// Both halves of a tap go through frame step 3. A release queued after Clear or Stop would lift a new
+// press on the same control, so a frame task checks the generation before it sends anything.
 
 namespace conjure::editor::support {
 
@@ -31,25 +30,27 @@ namespace conjure::editor::support {
             private:
                 std::vector<platform::input_event> mReleases = {};
                 u32 mFramesLeft = 0;
+                u64 mGeneration = 0;
 
             public:
-                tap_release_task(std::vector<platform::input_event> releases, u32 holdFrames) :
+                tap_release_task(std::vector<platform::input_event> releases, u32 holdFrames, u64 generation) :
                     mReleases(std::move(releases)),
-                    mFramesLeft(holdFrames) {}
+                    mFramesLeft(holdFrames),
+                    mGeneration(generation) {}
 
                 ~tap_release_task() override = default;
 
             public:
                 bool tick(editor_context &context) override {
+                    if (context.engine().game_input_generation() != mGeneration) {
+                        return true;
+                    }
                     if (mFramesLeft > 0) {
                         --mFramesLeft;
                         return false;
                     }
-                    platform::input *input = context.input();
-                    if (input != nullptr) {
-                        for (const platform::input_event &release : mReleases) {
-                            input->inject(release);
-                        }
+                    for (const platform::input_event &release : mReleases) {
+                        context.engine().queue_game_input(release);
                     }
                     return true;
                 }
@@ -96,8 +97,7 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> input_inject(command_invocation &invocation) {
             editor_context &context = invocation.context;
-            platform::input *input = context.input();
-            if (input == nullptr) {
+            if (context.input() == nullptr) {
                 return not_available("the platform input is not available");
             }
             const core::json::value &args = invocation.args;
@@ -221,11 +221,13 @@ namespace conjure::editor::support {
                 );
             }
             for (const platform::input_event &event : events) {
-                input->inject(event);
+                context.engine().queue_game_input(event);
             }
             const bool releasePending = !releases.empty();
             if (releasePending) {
-                context.add_frame_task(std::make_unique<tap_release_task>(std::move(releases), holdFrames));
+                context.add_frame_task(std::make_unique<tap_release_task>(
+                  std::move(releases), holdFrames, context.engine().game_input_generation()
+                ));
             }
             result.set("injected", static_cast<u32>(events.size()));
             result.set("action", string_or(args, "action", "tap"));
@@ -237,11 +239,10 @@ namespace conjure::editor::support {
         }
 
         core::result<command_outcome> input_clear(command_invocation &invocation) {
-            platform::input *input = invocation.context.input();
-            if (input == nullptr) {
+            if (invocation.context.input() == nullptr) {
                 return not_available("the platform input is not available");
             }
-            input->release_all();
+            invocation.context.engine().clear_game_input();
             command_outcome outcome = {};
             outcome.result = core::json::object({{"cleared", true}, {"frame", invocation.context.frame_index()}});
             return outcome;

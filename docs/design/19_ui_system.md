@@ -1564,7 +1564,7 @@ The frame is one main-thread `step_frame()` (06 3.1); the numbers in the third c
 
 | Step | Proposal phase | Frame step (06 3.1) | System or hook | Flags and order | Editor PAUSED | `timeScale == 0` |
 |---|---|---|---|---|---|---|
-| 1 | Frontend input to backend | 3 (event pump) and 5 (subsystem `begin_frame`) | `frame_loop::pump_events` calls the installed `engine::ui_event_router`'s `route_event` (`ui_subsystem` from U1, 4.2) for every event the layer stack did not consume, before `input::apply`; right after the pump the router's `settle_capture_flags` routes the events and interactions injected since the last pump (20.2) and settles the capture flags; `ui_subsystem::begin_frame` calls `ui_runtime::route_tick` for held-direction repeat | Main thread, outside the scheduler | Runs on protocol and test input; a person's input stays with the editor (4.5) | Runs |
+| 1 | Frontend input to backend | 3 (event pump) and 5 (subsystem `begin_frame`) | `frame_loop::pump_events` routes window events left by the layers, then the application's queued protocol events (4.2, 20.2). It publishes input before `settle_ui_capture` asks the router for capture flags. `ui_subsystem::begin_frame` calls `ui_runtime::route_tick` for held-direction repeat. | Main thread, outside the scheduler | Runs on protocol and test input. A person's input stays with the editor (4.5). | Runs |
 | 2a | Backend consumes interactions | 7, UPDATE | `scripting.ui_dispatch`: one batched `dispatch_ui_events` call | `EXCLUSIVE`, `before = scripting.update`; no `RUNS_WHILE_PAUSED` | Held; events stay queued | Runs (UPDATE runs at time scale 0, 06 2.1) |
 | 2b | Backend logic | 4 (main-thread posts), 6 FRAME_BEGIN, 7 FIXED_UPDATE x 0..8, UPDATE, `layers.update`, LATE_UPDATE, 12 FRAME_END | `scripting.frame_begin`, `scripting.fixed_update`, `scripting.update`, `scripting.late_update`, `scripting.frame_end` | Unchanged | Only FRAME_BEGIN and FRAME_END: `OnCreate`, `OnReload`, `OnDestroy` and the hot-reload tick still run; FIXED_UPDATE, UPDATE and LATE_UPDATE scripts do not (06 D10; `main:engine/src/engine/frame_loop.cpp:113,146-151,185`; `main:engine/src/scripting/script_system.cpp:32-39,70-74`) | No fixed steps; UPDATE and LATE_UPDATE run with `deltaTime == 0` |
 | 3 | Backend data to frontend | 9, SYNC | `engine.ui_publish` | `MAIN_THREAD \| RUNS_WHILE_PAUSED`; first in SYNC: `before = engine.render_sync, engine.audio_sync` | Runs (editor, agent and FRAME_BEGIN/FRAME_END script writes publish) | Runs |
@@ -1623,11 +1623,11 @@ without owning it (`application::set_ui_event_router`; nullptr removes it, and `
 `ui_subsystem` installs itself there; until then there is none, and input behaves as it did before U0. The seam, not
 the router, decides what may be consumed: `ui_may_consume` is true only for key presses and repeats, text, mouse
 button presses, scroll and gamepad button presses, so a release, a level event, a gamepad connection or disconnection
-and every window event reach `input::apply` whatever the router answers. After the frame's last pumped event the
-router's `settle_capture_flags` routes the events it queued for injection (protocol, replay; below) and returns the
-frame's capture flags, which `application::ui_capture()` reports. They are NONE without a router, before the first
-frame, after shutdown, and for a frame in which the router removed or replaced itself while settling (amended
-2026-12-15).
+and every window event reach `input::apply` whatever the router answers. After the last window event, the pump
+routes the application's queued `input.inject` events and calls `input::end_frame`. The router's
+`settle_capture_flags` then returns the frame's capture flags, which `application::ui_capture()` reports.
+They are NONE without a router, before the first frame, after shutdown, and for a frame in which the router
+removed or replaced itself while settling (amended 2026-12-29).
 
 `game_layer` consumes only `close_event` (`main:engine/include/conjure/engine/game_layer.h:27-29`), which the pump has
 already routed through `handle_close_request`, so being below it changes nothing for any event the UI routes. In the
@@ -1701,10 +1701,9 @@ with origin USER (5.2): step 2 sees them at once through `read_backend`, a later
 compares the final value with the last published one (D6). Its element events and UI actions go, in arrival order, to
 the context's event queue for 2a and to the step-4 reaction queue, so an element-event reaction at 4.3 can follow a
 click with any action (`push`, `play_transition`, `call`; 10.4). The queues live outside `frame_memory` because they
-must outlive the frame (`engine/include/conjure/engine/frame_memory.h`, review MAP). Events and interactions injected
-by the protocol or a replay are queued by `ui_subsystem` and routed in its `settle_capture_flags`, after the pumped
-events of the next step 1 and before the flags settle, in issue order; injected events the UI does not consume
-continue to `input::inject` there (20.2; amended 2026-12-15).
+must outlive the frame (`engine/include/conjure/engine/frame_memory.h`, review MAP). Protocol device events
+use the pump in engine frame step 3 (UI step 1). Section 20.2 describes their order and cancellation.
+Replay of declared interactions has its own rules in 23.1.
 `ui_subsystem::begin_frame` then calls `route_tick(uiDelta)` for held-direction repeat (14.4), a held track press
 and a held key step, a page slide, and auto-scroll during a drag (14.13, 11.4).
 
@@ -14060,15 +14059,18 @@ is set with the existing project-settings command.
 | `ui.screenshot` | Reads back the game view after `ui_pass`, so it shows the game UI: the Game panel's target during Play in a windowed editor; in a headless or offscreen editor a `game`-camera view the screenshot service submits at the GAME surface's size into its `RGBA8_UNORM` target (13.3, 13.4); with no camera it captures the UI alone over black (13.18, item 5). On the null device, where screenshots are `NOT_AVAILABLE` (`origin/main:engine/src/editor/core/commands/commands_view.cpp:16`), it rasterises the GAME context's draw data alone through `soft_raster`. A lit `view.screenshot` with a game or entity camera lays out the visible UI for the requested size unless `gameUi` is false. A test takes `ui.screenshot` during Play and finds the HUD. From U6, `ui.screenshot {context}` for a PANEL context returns the panel's picture: its texture's mip 0 read back (straight alpha), or `soft_raster` of its draw data on the null device. Named use: an agent checking a terminal's text without walking to it |
 | `ui.trace {frames}` | Phases, publications, reaction passes and deliveries for N frames Revision 8: each delivery's change method. |
 
-**Protocol input reaches the UI.** `input.inject` (press, release and tap) injects through `platform::input::inject`
-(`engine/src/editor/core/commands/commands_input.cpp:20,97-121`), which bypasses the pump, the layers and the seam:
-an agent clicking at the centre `ui.locate` returned would miss the button and the click would reach gameplay. So the
-`input.*` commands hand their events (the tap's later release included) to `ui_subsystem`, which routes them through
-the same `route_event` as pumped events at the next step 1; those the UI does not consume continue to
-`input::inject` there. Gameplay sees them in the same frame as before, because `input::inject` only writes the
-pending state that the next pump's `end_frame` publishes. A test taps (`input.inject` with the tap action) at
-`ui.locate`'s centre, checks that the button clicked, and checks that the press is absent from the gameplay snapshot.
-About 0.2k-0.3k lines with the on-demand record (20.3), in U3 (estimate).
+**Protocol input reaches the UI (amended 2026-12-29).** `input.inject` and the frame task that releases a tap
+use `application::queue_game_input`. At the next engine frame step 3 (UI step 1), `frame_loop::pump_events`
+routes window events first, then sent events in issue order. Sent events bypass the editor layers. Both paths
+apply the picture's black bar rule and offer events to the same game UI router, subject to `ui_may_consume`.
+Unclaimed sent events go through `platform::input::inject` before that frame's `end_frame`, including in Pause,
+on a forced step, and without a window. Script injection still writes directly to pending gameplay input.
+
+The last sent position is in logical window coordinates. A press or release uses that position even if the
+real mouse moved. `input.clear` drops the queue, releases held keys and buttons, and cancels UI presses without
+clicking. Stop, a project switch, and losing the router also cancel pending input. A delayed release belongs
+to its press's input generation. `tests/editor/test_commands_input.cpp` taps a button at its centre and checks
+for one click with no gameplay press. `tests/engine/test_ui_event_router.cpp` covers the order and router loss.
 
 **Revision 8.** `ui.invoke` gains these types (U4a, origin AGENT):
 

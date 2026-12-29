@@ -542,6 +542,9 @@ void application::shutdown() {
         return;
     }
     mState = application_state::STOPPING;
+    if (mSentInputActive) {
+        clear_game_input();
+    }
     CONJURE_LOG_INFO(LOG_ENGINE, "shutting down after {} frame(s)", mTime.frameIndex);
 
     // 1. Quiesce.
@@ -726,11 +729,33 @@ void application::set_simulation_mode(simulation_mode mode) noexcept {
 }
 
 void application::set_ui_event_router(ui_event_router *router) noexcept {
+    if (mUiRouter != nullptr && mUiRouter != router && mSentInputActive) {
+        clear_game_input();
+    }
     mUiRouter = router;
     if (router == nullptr) {
         // Flags a removed router settled describe input nobody holds any more.
         mUiCapture = ui_capture_flags::NONE;
     }
+}
+
+void application::queue_game_input(const platform::input_event &event) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "application::queue_game_input is main-thread only");
+    mGameInput.push_back(event);
+    mSentInputActive = true;
+}
+
+void application::clear_game_input() noexcept {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "application::clear_game_input is main-thread only");
+    ++mGameInputGeneration;
+    mGameInput.clear();
+    mSentInputActive = false;
+    mSentPointer = math::vec2(0.0f);
+    if (mContext.input != nullptr) {
+        mContext.input->release_all();
+    }
+    // Cancelling a press is different from clicking the control under the pointer on release.
+    cancel_ui_input();
 }
 
 void application::set_game_ui_surface(const game_ui_surface &surface) noexcept {
@@ -806,13 +831,25 @@ core::result<void> application::release_game_cursor() {
     CONJURE_TRY(apply_game_cursor(platform::cursor_mode::NORMAL));
     mReleasedCursor = asked;
     // Only the game's UI lost the pointer. Gameplay keeps its keyboard and still receives button releases.
-    if (mUiRouter != nullptr) {
-        CONJURE_UNUSED(mUiRouter->route_event(platform::focus_event{.focused = false}));
-    }
-    if (mUiRouter != nullptr) {
-        CONJURE_UNUSED(mUiRouter->route_event(platform::cursor_enter_event{.entered = false}));
-    }
+    cancel_ui_input();
     return core::result<void>::success();
+}
+
+bool application::route_ui_event(const platform::event &event) {
+    // A router can remove itself from either callback. Cancelling the queue must not reenter it.
+    if (mUiRouter == nullptr || mInUiCallback) {
+        return false;
+    }
+    mInUiCallback = true;
+    const bool claimed = mUiRouter->route_event(event);
+    mInUiCallback = false;
+    return claimed;
+}
+
+void application::cancel_ui_input() noexcept {
+    mUsingSentPointer = false;
+    CONJURE_UNUSED(route_ui_event(platform::focus_event{.focused = false}));
+    CONJURE_UNUSED(route_ui_event(platform::cursor_enter_event{.entered = false}));
 }
 
 core::result<void> application::return_game_cursor() {
@@ -832,9 +869,8 @@ core::result<void> application::return_game_cursor() {
     if (places && mFrameLoop != nullptr && mFrameLoop->pointer().has_value()) {
         // A press carries no position: without this one it would land where the pointer was at the release.
         const platform::event move = platform::mouse_move_event{.position = *mFrameLoop->pointer()};
-        if (mUiRouter != nullptr) {
-            CONJURE_UNUSED(mUiRouter->route_event(move));
-        }
+        mUsingSentPointer = false;
+        CONJURE_UNUSED(route_ui_event(move));
         if (input != nullptr) {
             input->apply(move);
             input->skip_next_mouse_delta();
@@ -878,6 +914,9 @@ core::result<void> application::start_game_ui(const ui_project_settings &setting
 
 void application::stop_game_ui() noexcept {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "application::stop_game_ui is main-thread only");
+    if (mSentInputActive) {
+        clear_game_input();
+    }
     if (ui_subsystem *ui = ui_subsystem::find(mSubsystems); ui != nullptr) {
         ui->stop_game();
     }

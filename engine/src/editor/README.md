@@ -634,6 +634,14 @@ unscaled seconds capped at 0.1 and normalises the combined direction. Its speed 
 Units: `view.set_camera` / `view.get_camera` carry `fov` in degrees; `input.inject {"text"}` is UTF-8 and
 injects one text event per code point (`INVALID_ARGS` for malformed bytes).
 
+`commands_input.cpp` validates the whole request before calling `application::queue_game_input`.
+A tap queues its presses now. After the `holdFrames` countdown, `tap_release_task` queues the corresponding
+releases through the same path. Both bypass editor controls. `input.clear` calls `clear_game_input`, which
+changes the generation the task checks before sending. Stop invalidates outstanding taps too, and
+`editor_context::rebind` discards old frame tasks on a project switch. See
+[Sending input to the game](../../../docs/handbook/editor/editor/guides/ai-protocol.md#sending-input-to-the-game)
+and `tests/editor/test_commands_input.cpp`.
+
 ## Who may connect
 
 A protocol client with the full-control token has the reach of the user running the editor, so the connection

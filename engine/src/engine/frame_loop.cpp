@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <utility>
 
 using namespace conjure;
@@ -333,10 +334,11 @@ f64 frame_loop::measure_raw_delta(std::optional<f64> deltaOverride) {
 void frame_loop::pump_events() {
     application &app = *mApp;
     mLostFocusThisFrame = false;
-    if (mServices->window == nullptr) {
-        return;
+    platform::window *window = app.mContext.window;
+    std::span<const platform::event> events = {};
+    if (window != nullptr) {
+        events = window->pump_events();
     }
-    const std::span<const platform::event> events = mServices->window->pump_events();
     app.take_framed_screen();
     bool closeHandled = false;
     for (const platform::event &event : events) {
@@ -351,25 +353,71 @@ void frame_loop::pump_events() {
         if (const platform::mouse_move_event *move = platform::event_as<platform::mouse_move_event>(event);
             move != nullptr) {
             // DISABLED reports places outside the window: a press after it counts until the window names a real one.
-            const bool real = mServices->window->current_cursor_mode() != platform::cursor_mode::DISABLED;
+            const bool real = window->current_cursor_mode() != platform::cursor_mode::DISABLED;
             mPointer = real ? std::optional<math::vec2>(move->position) : std::nullopt;
         }
-        bool consumed = app.mLayers.dispatch_event(app.mContext, event) || lands_in_bar(event);
-        if (!consumed && app.mUiRouter != nullptr) {
-            // The seam, not the router, keeps releases and level events flowing (19 D34).
-            const bool claimed = app.mUiRouter->route_event(event);
-            consumed = claimed && ui_may_consume(event);
+        if (!app.mLayers.dispatch_event(app.mContext, event)) {
+            route_game_event(event, false);
         }
-        if (!consumed && mServices->input != nullptr) {
-            mServices->input->apply(event);
+    }
+
+    // Route in issue order, even on a paused or windowless frame. Take each event by value: a router may
+    // remove itself (cancelling this batch) or enqueue more input for the next frame.
+    const usize count = app.mGameInput.size();
+    if (count != 0) {
+        const u64 generation = app.mGameInputGeneration;
+        for (usize i = 0; i < count && generation == app.mGameInputGeneration; ++i) {
+            route_game_event(platform::to_event(app.mGameInput[i]), true);
+        }
+        if (generation == app.mGameInputGeneration) {
+            app.mGameInput.erase(app.mGameInput.begin(), app.mGameInput.begin() + static_cast<isize>(count));
         }
     }
     if (mServices->input != nullptr) {
         mServices->input->end_frame();
     }
     // A close without a close_event (window::request_close) is asked about the same way, once per pump.
-    if (!closeHandled && mServices->window->should_close()) {
+    if (!closeHandled && window != nullptr && window->should_close()) {
         (void) handle_close_request();
+    }
+}
+
+void frame_loop::route_game_event(const platform::event &event, bool sent) {
+    application &app = *mApp;
+    const u64 generation = app.mGameInputGeneration;
+    if (const auto *move = platform::event_as<platform::mouse_move_event>(event); move != nullptr) {
+        if (sent) {
+            app.mSentPointer = move->position;
+        }
+        app.mUsingSentPointer = sent;
+    } else if (platform::event_as<platform::cursor_enter_event>(event) != nullptr) {
+        app.mUsingSentPointer = false;
+    } else if (app.mUsingSentPointer != sent &&
+      (platform::event_as<platform::mouse_button_event>(event) != nullptr ||
+       platform::event_as<platform::mouse_scroll_event>(event) != nullptr)) {
+        // A button carries no coordinates. Restore its own pointer before hit testing, including on a tap's
+        // delayed release. Switching sources is not a mouse delta.
+        if (mServices->input != nullptr) {
+            mServices->input->skip_next_mouse_delta();
+        }
+        const math::vec2 position = sent ? app.mSentPointer : mPointer.value_or(math::vec2(0.0f));
+        route_game_event(platform::mouse_move_event{.position = position}, sent);
+        if (generation != app.mGameInputGeneration) {
+            return;
+        }
+    }
+    if (lands_in_bar(event, sent)) {
+        return;
+    }
+    if (app.route_ui_event(event) && ui_may_consume(event)) {
+        return;
+    }
+    if (mServices->input != nullptr) {
+        if (!sent) {
+            mServices->input->apply(event);
+        } else if (generation == app.mGameInputGeneration) {
+            mServices->input->inject(event);
+        }
     }
 }
 
@@ -379,24 +427,28 @@ void frame_loop::pump_events() {
 /// UI nor its scripts. A release always goes through, so nothing stays held, and so does everything while the game
 /// holds the cursor (DISABLED, CAPTURED), whose position means nothing then.
 /// </summary>
-bool frame_loop::lands_in_bar(const platform::event &event) const {
+bool frame_loop::lands_in_bar(const platform::event &event, bool sent) const {
     const platform::mouse_button_event *button = platform::event_as<platform::mouse_button_event>(event);
     const bool pressed = button != nullptr && button->action != platform::button_action::RELEASE;
     if (!pressed && platform::event_as<platform::mouse_scroll_event>(event) == nullptr) {
         return false;
     }
-    const platform::cursor_mode mode = mServices->window->current_cursor_mode();
-    if (!mPointer.has_value() || mode == platform::cursor_mode::DISABLED || mode == platform::cursor_mode::CAPTURED) {
+    const platform::window *window = mApp->mContext.window;
+    const platform::cursor_mode mode =
+      window != nullptr ? window->current_cursor_mode() : platform::cursor_mode::NORMAL;
+    if ((!sent && !mPointer) || mode == platform::cursor_mode::DISABLED || mode == platform::cursor_mode::CAPTURED) {
         return false;
     }
     const game_screen &screen = mApp->mFramedScreen;
-    return screen.framed && !screen.contains(mPointer.value());
+    return screen.framed && !screen.contains(sent ? mApp->mSentPointer : mPointer.value());
 }
 
 void frame_loop::settle_ui_capture() {
     application &app = *mApp;
     ui_event_router *router = app.mUiRouter;
+    app.mInUiCallback = true;
     const ui_capture_flags flags = router != nullptr ? router->settle_capture_flags() : ui_capture_flags::NONE;
+    app.mInUiCallback = false;
     // A router that removed or replaced itself while settling no longer describes this frame's input.
     app.mUiCapture = app.mUiRouter == router ? flags : ui_capture_flags::NONE;
 }

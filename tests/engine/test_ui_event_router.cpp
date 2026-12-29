@@ -26,8 +26,12 @@
     #include <imgui.h>
 #endif
 
+#include <algorithm>
 #include <limits>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 // ui_event_router.h (docs/design/19_ui_system.md 4.2, D34): frame step 3 offers the router every event the layers
 // left, before the input state; the pump never lets it consume a release, a level event or a window event; the
@@ -81,6 +85,150 @@ namespace {
 }
 
 TEST_SUITE("engine/ui_event_router") {
+
+    TEST_CASE("frame_loop - sent input follows pumped events in order and bypasses consuming layers") {
+        testing::fake_ui_router router = {};
+        std::vector<std::string> calls = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        app.set_ui_event_router(&router);
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_event_router_settle_startup(app, router);
+        const auto first = ui_event_router_key(platform::key::E, platform::button_action::PRESS);
+        const auto next = ui_event_router_key(platform::key::Q, platform::button_action::PRESS);
+        const auto last = ui_event_router_key(platform::key::Q, platform::button_action::RELEASE);
+        app.queue_game_input(*platform::to_input_event(next));
+        app.queue_game_input(*platform::to_input_event(last));
+        ui_event_router_window(app).push_event(first);
+        CHECK(router.mRouted.empty());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(router.mRouted.size() == 3);
+        CHECK(router.mRouted[0] == platform::to_string(first));
+        CHECK(router.mRouted[1] == platform::to_string(next));
+        CHECK(router.mRouted[2] == platform::to_string(last));
+        REQUIRE(router.mRoutedAtSettle.size() == 1);
+        CHECK(router.mRoutedAtSettle.front() == 3);
+        const auto &input = ui_event_router_input(app);
+        CHECK(input.snapshot().is_key_pressed(platform::key::Q));
+        CHECK_FALSE(input.snapshot().is_key_down(platform::key::Q));
+
+        REQUIRE(app.layers().push_layer(std::make_unique<engine_test::probe_layer>("Menu", calls, true)) != nullptr);
+        router.clear();
+        app.queue_game_input(*platform::to_input_event(next));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(std::ranges::find(calls, "Menu.event") == calls.end());
+        CHECK(router.mRouted.size() == 1);
+        CHECK(input.snapshot().is_key_down(platform::key::Q));
+        app.shutdown();
+    }
+
+    TEST_CASE("frame_loop - sent input publishes without a window and releases bypass consumption") {
+        testing::fake_ui_router router = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        app.set_ui_event_router(&router);
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_event_router_settle_startup(app, router);
+        auto &context = app.context();
+        const auto &input = ui_event_router_input(app);
+        ui_event_router_window(app).push_event(ui_event_router_key(platform::key::Q, platform::button_action::PRESS));
+        platform::window *window = std::exchange(context.window, nullptr);
+        app.queue_game_input(platform::key_event{
+          .keyCode = platform::key::E, .action = platform::button_action::PRESS
+        });
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(input.snapshot().is_key_pressed(platform::key::E));
+        CHECK_FALSE(input.snapshot().is_key_down(platform::key::Q));
+        router.mConsumeAll = true;
+        app.queue_game_input(platform::key_event{.keyCode = platform::key::E});
+        app.queue_game_input(platform::text_event{.codepoint = 'x'});
+        app.queue_game_input(platform::mouse_move_event{.position = math::vec2(600.0f, 180.0f)});
+        CONJURE_REQUIRE_OK(app.step_frame());
+        context.window = window;
+        CHECK(router.mRouted.size() == 4);
+        CHECK(input.snapshot().is_key_released(platform::key::E));
+        CHECK_FALSE(input.snapshot().is_key_down(platform::key::E));
+        CHECK(input.snapshot().text().empty());
+        CHECK(input.snapshot().mousePosition == math::vec2(600.0f, 180.0f));
+        app.shutdown();
+    }
+
+    TEST_CASE("frame_loop - black bars use the sent pointer for presses and scroll but pass releases") {
+        testing::fake_ui_router router = {};
+        engine_config config = engine_test::inline_config();
+        config.window.aspectRatio = aspect_ratio{4, 3};
+        application app(engine_test::make_desc(config));
+        app.set_ui_event_router(&router);
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_event_router_settle_startup(app, router);
+        auto &window = ui_event_router_window(app);
+        const auto &input = ui_event_router_input(app);
+        const platform::mouse_button_event press = {.action = platform::button_action::PRESS};
+        const platform::mouse_move_event bar = {.position = math::vec2(60.0f, 200.0f)};
+        const platform::mouse_move_event middle = {.position = math::vec2(640.0f, 360.0f)};
+        app.queue_game_input(bar);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        router.clear();
+        window.push_event(middle);
+        app.queue_game_input(press);
+        app.queue_game_input(platform::mouse_scroll_event{.offset = math::vec2(0.0f, 1.0f)});
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+        CHECK(input.snapshot().scrollDelta == math::vec2(0.0f));
+        CHECK(router.mRouted.size() == 2);     // The pumped move and the return to the sent position.
+
+        window.push_event(bar);
+        app.queue_game_input(middle);
+        app.queue_game_input(press);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+        app.queue_game_input(bar);
+        app.queue_game_input(platform::mouse_button_event{});
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(input.snapshot().is_mouse_button_released(platform::mouse_button::LEFT));
+        app.shutdown();
+    }
+
+    TEST_CASE("frame_loop - removing the router inside a sent press cancels the batch without reentry") {
+        testing::fake_ui_router router = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        app.set_ui_event_router(&router);
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_event_router_settle_startup(app, router);
+        router.mRemoveFrom = &app;
+        app.queue_game_input(platform::key_event{
+          .keyCode = platform::key::E, .action = platform::button_action::PRESS
+        });
+        app.queue_game_input(platform::text_event{.codepoint = 'q'});
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.current_ui_event_router() == nullptr);
+        CHECK(router.mRouted.size() == 1);
+        const auto &input = ui_event_router_input(app);
+        CHECK_FALSE(input.snapshot().is_key_down(platform::key::E));
+        CHECK(input.snapshot().text().empty());
+        app.shutdown();
+    }
+
+    TEST_CASE("application - removing a router cancels sent holds and input still waiting") {
+        testing::fake_ui_router router = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        app.set_ui_event_router(&router);
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_event_router_settle_startup(app, router);
+        const auto &input = ui_event_router_input(app);
+        app.queue_game_input(platform::key_event{
+          .keyCode = platform::key::E, .action = platform::button_action::PRESS
+        });
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(input.snapshot().is_key_down(platform::key::E));
+        app.queue_game_input(platform::text_event{.codepoint = 'q'});
+        router.clear();
+        app.set_ui_event_router(nullptr);
+        REQUIRE(router.mRouted.size() == 2);
+        CHECK(router.mRouted.front() == platform::to_string(platform::event(platform::focus_event{.focused = false})));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(input.snapshot().is_key_released(platform::key::E));
+        CHECK(input.snapshot().text().empty());
+        app.shutdown();
+    }
 
     TEST_CASE("ui_may_consume - presses, repeats, text and scroll only") {
         using platform::button_action;
