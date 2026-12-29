@@ -971,11 +971,14 @@ Such a request ends with `STALE_STATE` when the game stops, its game UI stops pa
 waits, so it never holds the screenshots behind it.
 
 With a camera, `view.screenshot` through "game" or an entity includes the visible game UI by default.
+The request chooses the camera immediately. Extraction takes its pose from the same frame as the objects,
+including movement inherited from parents and physics interpolation, even at `waitFrames: 0`.
 Only the lit capture frame requests a `GAME_UI` display. SYNC lays out the visible screens at the camera
 viewport size, inside any black bars, without moving the live Game surface. Edit never opens registered screens.
 Set `gameUi` to false for the scene alone. That requires a camera even when a menu is visible.
 The free editor camera always omits the game UI.
-A camera removed or switched off during a wait gives `STALE_STATE` if still missing at capture.
+A camera removed during a wait gives `STALE_STATE` if still missing at capture. The game view needs an
+enabled camera. Asking for a camera by entity still lets you inspect it while it is off.
 
 The Scene panel queues the editor camera in `update()` every
 frame it is open, so it stays the renderer's

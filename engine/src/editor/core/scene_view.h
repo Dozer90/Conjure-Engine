@@ -150,9 +150,10 @@ namespace conjure::editor {
 
     /// <summary>
     /// An "editor" capture uses scene_panel_view, including the exposure preference. Other cameras use
-    /// resolve_camera_view with debugView applied. An unknown debugView counts as "lit". A "game"
-    /// view lies in the request's size as the project's aspect ratio frames it, between black bars. The
-    /// renderer screenshot backend builds every view it submits with it; errors as resolve_camera_view's.
+    /// resolve_camera with debugView applied and the pose sampled again at extraction. An unknown debugView
+    /// counts as "lit". A "game" view lies in the request's size as the project's aspect ratio frames
+    /// it, between black bars. The renderer screenshot backend builds every view it submits with this
+    /// function. Errors as for resolve_camera_view.
     /// </summary>
     [[nodiscard]] core::result<renderer::render_view> screenshot_view(
       editor_context &context,

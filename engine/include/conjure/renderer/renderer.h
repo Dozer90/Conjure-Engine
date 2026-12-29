@@ -327,12 +327,11 @@ namespace conjure::renderer {
             void end_extract();
 
             /// <summary>
-            /// Queues a view that no scene camera stands for: the editor's viewport camera, a screenshot
-            /// through a chosen camera. The next end_extract() appends the queued views to the extracted
-            /// scene, after the scene's own, and forgets them, so each call renders the view for one
-            /// frame; call it again every frame the view should be drawn, at any point before that
-            /// frame's end_extract(). The views render in submission order and before the ImGui pass, so
-            /// a panel may show a render target in the frame it was drawn into. A view normally names a
+            /// Queues an extra view, such as a second picture through a scene camera or the editor viewport.
+            /// The next end_extract() appends the queued views after the scene's own and forgets them,
+            /// so each call renders the view for one frame. Call it again every frame the view should
+            /// be drawn, before that frame's end_extract(). The views render in submission order before
+            /// the ImGui pass, so a panel can show a target in the frame it was drawn into. A view normally names a
             /// render target (an invalid one means the swapchain); one whose target was destroyed is
             /// skipped and counted in render_stats::viewsSkipped every frame, with a WARN when that
             /// starts (render). Render thread.
@@ -349,6 +348,12 @@ namespace conjure::renderer {
             /// Valid until the next submit_view or end_extract.
             /// </summary>
             [[nodiscard]] std::span<const render_view> submitted_views() const noexcept;
+
+            /// <summary>
+            /// Pending views for the engine to finish their camera poses during extraction. Leave the target
+            /// and framing used to lay out overlays intact. Same lifetime and thread as the read-only span.
+            /// </summary>
+            [[nodiscard]] std::span<render_view> submitted_views() noexcept;
 
             /// <summary>
             /// Renders the last extracted scene: render(pair.read()). Render thread only.

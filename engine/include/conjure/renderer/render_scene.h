@@ -156,6 +156,9 @@ namespace conjure::renderer {
         // A Scene preview replaces this view's particles only, leaving Game and other cameras untouched.
         std::shared_ptr<const std::vector<particle>> particlePreview = {};
         math::aabb particlePreviewBounds = {};
+        // For a view submitted before transforms run, the engine can take the pose from a scene camera
+        // at extraction (packed entity index and generation). Zero or a gone camera keeps the supplied pose.
+        u64 poseCamera = 0;
     };
 
     /// <summary>

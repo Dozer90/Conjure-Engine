@@ -834,9 +834,25 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
     target.deltaSeconds = context.frame().deltaTime;
     extract_scene_settings(context, target);
 
+    // A second view through a camera can be queued before SYNC for its HUD. Sample its pose alongside the
+    // objects it sees, including the interpolation of any ancestor. Keep the submitted lens and framing.
+    const ecs::world &world = context.world();
+    for (renderer::render_view &view : instance.submitted_views()) {
+        const ecs::entity source = ecs::entity::from_u64(view.poseCamera);
+        if (source.is_null() || !world.is_alive(source)) {
+            continue;
+        }
+        const auto *camera = world.get<renderer::camera_component>(source);
+        const auto *transform = world.get<render_transform>(source);
+        if (camera != nullptr && transform != nullptr) {
+            const auto posed = renderer::make_camera_view(*camera, transform->matrix);
+            view.viewFromWorld = posed.viewFromWorld;
+            view.cameraPosition = posed.cameraPosition;
+        }
+    }
+
     // Each camera covers the same game picture. Submitting another would paint over the view the Game panel
     // and Camera.Main chose, while the first view would still decide which lights get shadow tiles.
-    const ecs::world &world = context.world();
     const ecs::entity chosen = find_main_camera(world);
     const platform::window *window = mServices->window.get();
     const game_screen screen = mApplication != nullptr ? mApplication->current_game_screen()

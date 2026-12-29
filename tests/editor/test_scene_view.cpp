@@ -35,11 +35,13 @@
     #include "conjure/assets/asset_manager.h"
     #include "conjure/assets/asset_ref.h"
     #include "conjure/assets/asset_slot.h"
+    #include "conjure/assets/asset_types.h"
     #include "conjure/core/image.h"
     #include "conjure/core/platform_detect.h"
     #include "conjure/core/random.h"
     #include "conjure/core/string_id.h"
     #include "conjure/ecs/world.h"
+    #include "conjure/engine/engine_time.h"
     #include "conjure/engine/main_camera.h"
     #include "conjure/renderer/camera.h"
     #include "conjure/renderer/components.h"
@@ -307,6 +309,61 @@ namespace {
         model.mesh = assets::asset_ref<renderer::mesh_asset>(slot.id, &slot);
         return model;
     }
+
+    // The tile sits at z = 0, five metres in front of the new pose. It also lies beyond the old pose's
+    // kilometre limit. Drawing it needs both this frame's view matrix and this frame's distance origin.
+    struct camera_picture {
+        editor_test::headless_editor editor{editor_test::offscreen_options("")};
+        std::string camera = add_camera(editor, "Lens", core::json::object({{"isMain", true}}), math::vec3(0.0f));
+        std::string tile = editor.create_entity("Tile");
+
+        camera_picture() {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", tile}, {"position", core::json::array({2000, 0, 0})}
+            }));
+        }
+
+        void move(std::string_view guid) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", guid}, {"path", "transform.position"}, {"value", core::json::array({2000, 0, 5})}
+            }));
+        }
+
+        void check_first_frame() {
+            auto &context = editor.context();
+            auto &drawing = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+            // Supply geometry in memory, without pumping a frame to load a mesh from disk.
+            const assets::asset_id id = core::uuid::generate();
+            const auto mesh = drawing.upload_mesh(id, renderer::mesh_asset::unit_cube());
+            REQUIRE(mesh.is_valid());
+            renderer::mesh_renderer_component model = {};
+            model.mesh = assets::asset_ref<renderer::mesh_asset>(id);
+            CONJURE_REQUIRE_OK(context.world().add<renderer::mesh_renderer_component>(entity_of(editor, tile), model));
+
+            auto game = make_renderer_screenshot_backend(context, drawing);
+            auto named = make_renderer_screenshot_backend(context, drawing);
+            screenshot_request first = {};
+            first.camera = "game";
+            first.width = 64;
+            first.height = 64;
+            screenshot_request second = first;
+            second.camera = camera;
+            const u64 before = drawing.frame_count();
+            CONJURE_REQUIRE_OK(game->begin(first));
+            CONJURE_REQUIRE_OK(named->begin(second));
+            auto &app = context.engine();
+            CONJURE_REQUIRE_OK(app.step_frame(0.5 * static_cast<f64>(app.time().fixedDeltaTime)));
+            CHECK(drawing.frame_count() == before + 1);
+            REQUIRE(game->frame_rendered(first));
+            REQUIRE(named->frame_rendered(second));
+            CHECK(drawing.stats().viewsRendered == 2);
+            CHECK(drawing.stats().instancesCulled == 0);
+            CHECK(drawing.stats().instancesDrawn >= 2);
+            CONJURE_REQUIRE_OK(game->capture(first));
+            CONJURE_REQUIRE_OK(named->capture(second));
+            drawing.release_mesh(mesh);
+        }
+    };
 }
 
 TEST_SUITE("editor/scene_view") {
@@ -2241,6 +2298,52 @@ TEST_SUITE("editor/scene_view") {
             application.shutdown();
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("view.screenshot - the first frame of a reopened scene uses its saved camera pose") {
+        camera_picture picture = {};
+        picture.move(picture.camera);
+        (void) picture.editor.ok("scene.save");
+        (void) picture.editor.ok("scene.new", core::json::object({{"name", "empty"}}));
+        (void) picture.editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        picture.check_first_frame();
+    }
+
+    TEST_CASE("view.screenshot - component.set moves the camera for the very next picture") {
+        camera_picture picture = {};
+        picture.editor.pump();
+        picture.move(picture.camera);
+        picture.check_first_frame();
+    }
+
+    TEST_CASE("view.screenshot - a paused camera follows its moved parent in the first picture") {
+        camera_picture picture = {};
+        const auto dolly = picture.editor.create_entity("Dolly");
+        (void) picture.editor.ok(
+          "entity.set_parent", core::json::object({{"entity", picture.camera}, {"parent", dolly}})
+        );
+        (void) picture.editor.ok("play.start");
+        picture.editor.pump();
+        (void) picture.editor.ok("play.pause");
+        picture.move(dolly);
+        picture.check_first_frame();
+    }
+
+    TEST_CASE("view.screenshot - Play samples the camera between the body's two fixed poses") {
+        camera_picture picture = {};
+        (void) picture.editor.ok("play.start");
+        picture.editor.pump();
+        // The same endpoints physics writes. Neither endpoint nor the simulation transform sees the tile.
+        scene::interpolated_transform poses = {};
+        poses.previous.position = math::vec3(1950.0f, 0.0f, 5.0f);
+        poses.current.position = math::vec3(2050.0f, 0.0f, 5.0f);
+        const auto lens = entity_of(picture.editor, picture.camera);
+        auto &context = picture.editor.context();
+        CONJURE_REQUIRE_OK(context.world().add<scene::interpolated_transform>(lens, poses));
+        picture.check_first_frame();
+        CHECK(std::abs(context.engine().time().interpolationAlpha - 0.5f) < 0.001f);
+        CHECK(approx_equal(extracted_view(picture.editor, picture.camera, {}).cameraPosition,
+          math::vec3(2000.0f, 0.0f, 5.0f), 0.01f));
     }
 
     TEST_CASE("view.screenshot - game and named cameras lay out only the HUD shown at their own frame") {

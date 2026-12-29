@@ -914,6 +914,31 @@ TEST_SUITE("renderer/renderer") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("renderer - finishing one queued pose during extraction leaves the other view alone") {
+        headless_renderer fixture = make_headless_renderer();
+        const auto &reader = *fixture;
+        render_view feed = {};
+        feed.poseCamera = 0x1'0000'0002ull;
+        fixture->submit_view(feed);
+        static_cast<void>(fixture->begin_extract());
+        fixture->submit_view(render_view{});
+        auto pending = fixture->submitted_views();
+        REQUIRE(pending.size() == 2);
+        CHECK(pending.front().poseCamera == feed.poseCamera);
+        const auto pose = look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), {});
+        pending.front().cameraPosition = pose.cameraPosition;
+        pending.front().viewFromWorld = pose.viewFromWorld;
+        const auto views = reader.submitted_views();
+        REQUIRE(views.size() == 2);
+        CHECK(views.front().cameraPosition == pose.cameraPosition);
+        CHECK(views.front().viewFromWorld == pose.viewFromWorld);
+        CHECK(views.back().poseCamera == 0);
+        CHECK(views.back().cameraPosition == math::vec3(0.0f));
+        CHECK(views.back().viewFromWorld == math::mat4(1.0f));
+        fixture->end_extract();
+        CHECK(reader.submitted_views().empty());
+    }
+
     TEST_CASE("renderer - resize_swapchain without a swapchain is INVALID_ARGUMENT") {
         headless_renderer fixture = make_headless_renderer();
         CONJURE_CHECK_ERROR(fixture->resize_swapchain(math::uvec2(64, 64)), core::error_code::INVALID_ARGUMENT);

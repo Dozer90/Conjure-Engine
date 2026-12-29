@@ -319,7 +319,7 @@ class CONJURE_API renderer
 <div class="function-declaration" id="function-submit-view-1"><pre><code><span class="k">void</span> submit_view(
     <span class="k">const</span> <a href="../render-scene/render-view.html">render_view</a> &amp;view);</code></pre></div>
 
-<p>Queues a view that no scene camera stands for: the editor&#x27;s viewport camera, a screenshot through a chosen camera. The next <code><a href="#function-end-extract-1">end_extract</a>()</code> appends the queued views to the extracted scene, after the scene&#x27;s own, and forgets them, so each call renders the view for one frame; call it again every frame the view should be drawn, at any point before that frame&#x27;s <code><a href="#function-end-extract-1">end_extract</a>()</code>. The views render in submission order and before the ImGui pass, so a panel may show a render target in the frame it was drawn into. A view normally names a render target (an invalid one means the swapchain); one whose target was destroyed is skipped and counted in <code>render_stats::viewsSkipped</code> every frame, with a <code>WARN</code> when that starts (render). Render thread.</p>
+<p>Queues an extra view, such as a second picture through a scene camera or the editor viewport. The next <code><a href="#function-end-extract-1">end_extract</a>()</code> appends the queued views after the scene&#x27;s own and forgets them, so each call renders the view for one frame. Call it again every frame the view should be drawn, before that frame&#x27;s <code><a href="#function-end-extract-1">end_extract</a>()</code>. The views render in submission order before the ImGui pass, so a panel can show a target in the frame it was drawn into. A view normally names a render target (an invalid one means the swapchain); one whose target was destroyed is skipped and counted in <code>render_stats::viewsSkipped</code> every frame, with a <code>WARN</code> when that starts (render). Render thread.</p>
 
 #### `submitted_view_count` {#function-submitted-view-count}
 
@@ -332,6 +332,10 @@ class CONJURE_API renderer
 <div class="function-declaration" id="function-submitted-views-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../render-scene/render-view.html">render_view</a>&gt; submitted_views() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Pending views in submission order, for laying out overlays before extraction. Render thread only. Valid until the next <code>submit_view</code> or <code>end_extract</code>.</p>
+
+<div class="function-declaration" id="function-submitted-views-2"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<a href="../render-scene/render-view.html">render_view</a>&gt; submitted_views() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Pending views for the engine to finish their camera poses during extraction. Leave the target and framing used to lay out overlays intact. Same lifetime and thread as the read-only span.</p>
 
 #### `supported_msaa_sample_counts` {#function-supported-msaa-sample-counts}
 

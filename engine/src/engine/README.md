@@ -264,6 +264,9 @@ real window:
   the off-screen target below. Only the camera chosen by `find_main_camera` draws the game picture. Even without a
   destination, `render_extract_stats::views` counts all eligible main cameras, or all eligible cameras if none is
   marked main. The renderer reports the actual number of views drawn in `render_stats::viewsRendered`.
+- A submitted view with `poseCamera` set takes its position and view matrix from the live camera's
+  `render_world_transform` at extraction. Its lens, target, and framing stay as submitted. If the camera
+  has gone, the view retains its submitted pose.
 - `renderer_subsystem::default_back_buffer_clear(config)`: `EDITOR_BACK_BUFFER_CLEAR` (0.06 grey, ImGui's dark
   window background, display-referred) for the editor, `std::nullopt` for the runtime, whose main camera covers the
   window. `startup` passes it to `renderer::set_back_buffer_clear` right after creating the renderer, so no editor

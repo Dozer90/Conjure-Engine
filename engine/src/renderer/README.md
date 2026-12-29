@@ -400,6 +400,8 @@ write to the same texture.
 A view submitted with `view_flags::GAME_UI` before SYNC asks for another display of the game's HUD.
 The engine reads `submitted_views()` to lay it out for that target. The resulting list draws over the
 camera without requesting a UI-only view or changing the player's picture.
+For a live camera feed, set `render_view::poseCamera` to the camera's packed entity handle before submitting
+the view. The engine fills in the pose at extraction. A standalone renderer uses the supplied pose.
 
 ### The tonemap pass and the view's background
 

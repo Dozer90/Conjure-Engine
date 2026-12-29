@@ -564,7 +564,9 @@ namespace conjure::editor {
             fit_editor_view(context);
             return scene_panel_view(context, target, mode);
         }
-        CONJURE_TRY_ASSIGN(renderer::render_view view, resolve_camera_view(context, request.camera, target));
+        CONJURE_TRY_ASSIGN(resolved_camera chosen, resolve_camera(context, request.camera, target));
+        renderer::render_view &view = chosen.view;
+        view.poseCamera = chosen.entity.to_u64();
         apply_debug_view(view, mode);
         if (request.camera == "game") {
             const math::uvec2 size(request.width, request.height);

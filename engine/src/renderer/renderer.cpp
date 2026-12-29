@@ -791,6 +791,10 @@ std::span<const render_view> renderer::submitted_views() const noexcept {
     return mImpl->submittedViews;
 }
 
+std::span<render_view> renderer::submitted_views() noexcept {
+    return mImpl->submittedViews;
+}
+
 core::result<void> renderer::render_frame() {
     return render(mImpl->pair.read());
 }
