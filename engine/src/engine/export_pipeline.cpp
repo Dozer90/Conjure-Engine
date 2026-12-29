@@ -1031,21 +1031,21 @@ namespace {
     }
 
     /// <summary>
-    /// Waits until nothing holds a file of 'entries' in 'folder', but only about two seconds: a virus scanner, an
-    /// indexer or a backup holds a file that long at most, and a finished export is not thrown away for that. The file
-    /// that is still held then; empty when there is none. 'first' is the one just found.
+    /// Waits until nothing holds a file of 'entries' in 'folder', but only 'limitSeconds': a virus scanner, an indexer
+    /// or a backup holds a file for a moment, and an export is not thrown away for that. The file that is still held
+    /// then; empty when there is none. 'first' is the one just found.
     /// </summary>
     [[nodiscard]] std::optional<std::filesystem::path> wait_for_release(
       const std::filesystem::path &folder,
       std::span<const std::filesystem::path> entries,
-      std::filesystem::path first
+      std::filesystem::path first,
+      f64 limitSeconds
     ) {
-        constexpr f64 LIMIT_SECONDS = 2.0;
         constexpr f64 PAUSE_SECONDS = 0.05;
         CONJURE_LOG_INFO(LOG_ENGINE, "export: '{}' is in use; waiting for a moment", display_utf8(first));
         std::optional<std::filesystem::path> held = std::move(first);
         core::steady_clock clock = {};
-        const f64 end = clock.now_seconds() + LIMIT_SECONDS;
+        const f64 end = clock.now_seconds() + limitSeconds;
         while (held.has_value() && clock.now_seconds() < end) {
             clock.sleep_until(clock.now_seconds() + PAUSE_SECONDS);
             if (!core::vfs::is_file_in_use(*held).value_or(false)) {
@@ -3578,7 +3578,12 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
                 earlierBytes += size_on_disk(output / entry);
             }
             entries.emplace_back(PROJECT_FILE_NAME);
-            const std::optional<std::filesystem::path> used = find_file_in_use(output, entries);
+            std::optional<std::filesystem::path> used = find_file_in_use(output, entries);
+            if (used.has_value()) {
+                // Shorter than at the end: the editor's window waits here, and nothing is lost yet.
+                constexpr f64 START_LIMIT_SECONDS = 0.5;
+                used = wait_for_release(output, entries, *used, START_LIMIT_SECONDS);
+            }
             if (used.has_value()) {
                 return file_in_use_error("prepare", output, *used);
             }
@@ -4752,7 +4757,8 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
             break;
         }
         mayWait = false;
-        fileInUse = wait_for_release(folder, move.aside, *fileInUse);
+        constexpr f64 END_LIMIT_SECONDS = 2.0;
+        fileInUse = wait_for_release(folder, move.aside, *fileInUse, END_LIMIT_SECONDS);
     }
     if (fileInUse.has_value()) {
         if (wait == export_wait::BLOCK) {

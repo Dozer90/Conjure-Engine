@@ -187,10 +187,28 @@ namespace {
       R"({"schema": 1, "name": "native_game", "version": "1.0.0", "engine": "*", "binary": "native_game"})";
 
     /// <summary>
-    /// Exports 'loaded' into 'outputDir' with step 1 running 'cmake' and no managed code or runtime. Once the
-    /// application is up it writes the project's module.json declaring a binary and, when 'mode' is not empty, the
-    /// stub's mode file: project::module_manifests registers a root module.json as a required module, which a binary
-    /// that does not exist fails at boot, while step 1 reads the file from disk again.
+    /// Makes the project at 'root' one that was opened with a C++ add-on in its own folder: registers and loads the
+    /// module without a binary, since one that does not exist fails at boot, then writes the module.json that declares
+    /// it. Step 1 reads the file from disk again.
+    /// </summary>
+    void open_native_module(application &app, const std::filesystem::path &root) {
+        const auto write = [&root](std::string_view text) {
+            std::ofstream manifest(root / "module.json", std::ios::binary | std::ios::trunc);
+            REQUIRE(manifest.is_open());
+            manifest << text;
+        };
+        write(R"({"schema": 1, "name": "native_game", "version": "1.0.0", "engine": "*"})");
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().modules);
+        const auto added = manager.add_manifest(root / "module.json");
+        CONJURE_REQUIRE_OK(added);
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+        write(NATIVE_MODULE_MANIFEST);
+    }
+
+    /// <summary>
+    /// Exports 'loaded' into 'outputDir' with step 1 running 'cmake' and no managed code or runtime. The project's own
+    /// add-on (open_native_module) is there once the application is up and, when 'mode' is not empty, the stub's mode
+    /// file.
     /// </summary>
     [[nodiscard]] core::result<export_report> export_native(
       const project &loaded,
@@ -202,11 +220,7 @@ namespace {
         application app(project_desc(loaded, 0));
         CONJURE_REQUIRE_OK(app.initialise());
         const std::filesystem::path root = loaded.root_directory();
-        {
-            std::ofstream manifest(root / "module.json", std::ios::binary | std::ios::trunc);
-            REQUIRE(manifest.is_open());
-            manifest << NATIVE_MODULE_MANIFEST;
-        }
+        open_native_module(app, root);
         if (!mode.empty()) {
             std::ofstream modeFile(root / STUB_MODE_FILE, std::ios::binary | std::ios::trunc);
             REQUIRE(modeFile.is_open());
@@ -1187,9 +1201,7 @@ TEST_SUITE("engine/export") {
         project loaded = engine_test::write_project(root, "native", {}, R"("extensions": {"build": "dist"})");
         application app(project_desc(loaded, 0));
         CONJURE_REQUIRE_OK(app.initialise());
-        // Once the application is up, as export_native() does: a binary that does not exist fails at boot.
-        const std::string relative = root.lexically_relative(directory.path()).generic_string();
-        CONJURE_REQUIRE_OK(directory.write_text(relative + "/module.json", NATIVE_MODULE_MANIFEST));
+        open_native_module(app, root);
         export_pipeline pipeline(app.context());
         export_settings settings = {};
         settings.outputDirectory = outputDir;
@@ -6899,21 +6911,18 @@ namespace {
 #endif
 
     /// <summary>
-    /// stepwise_settings with step 1 switched on: the game module of the project at 'root' is built by 'cmake'. Writes
-    /// that module's manifest, which declares a binary, and the stub's mode when one is given. To be called after
-    /// the application has started (it would try to load the binary), on a project with an extensions.build preset.
+    /// stepwise_settings with step 1 switched on: the add-on of the project at 'root' (open_native_module) is built by
+    /// 'cmake'. Writes the stub's mode when one is given. To be called after 'app' has started, on a project with an
+    /// extensions.build preset.
     /// </summary>
     [[nodiscard]] export_settings stepwise_native_settings(
+      application &app,
       const std::filesystem::path &root,
       const std::filesystem::path &outputDir,
       const std::string &cmake,
       std::string_view mode = {}
     ) {
-        {
-            std::ofstream manifest(root / "module.json", std::ios::binary | std::ios::trunc);
-            REQUIRE(manifest.is_open());
-            manifest << NATIVE_MODULE_MANIFEST;
-        }
+        open_native_module(app, root);
         if (!mode.empty()) {
             std::ofstream modeFile(root / STUB_MODE_FILE, std::ios::binary | std::ios::trunc);
             REQUIRE(modeFile.is_open());
@@ -7968,8 +7977,9 @@ TEST_SUITE("engine/export") {
 
 #if CONJURE_PLATFORM_WINDOWS
     TEST_CASE("export_pipeline - an export that cannot wait for a person still waits out a moment's hold") {
-        // A virus scanner or a backup holds a file of the earlier game just when the new one is complete. The sink lets
-        // go as soon as the export says that it waits, so nothing here depends on the time.
+        // A virus scanner or a backup holds a file of the earlier game just when an export starts, often because the
+        // one before it has just ended, or when the new game is complete. The sink lets go as soon as the export says
+        // that it waits, so nothing here depends on the time.
         class releasing_sink final : public core::log_sink {
             private:
                 std::ifstream &mHeld;
@@ -7999,17 +8009,36 @@ TEST_SUITE("engine/export") {
         application app(std::move(desc));
         CONJURE_REQUIRE_OK(app.initialise());
         export_pipeline pipeline(app.context());
+        bool atStart = false;
+        SUBCASE("as it starts") {
+            atStart = true;
+        }
+        SUBCASE("once the new game is complete") {}
+        std::ifstream held = {};
+        const std::shared_ptr<core::log_sink> sink = std::make_shared<releasing_sink>(held);
+        const auto hold = [&]() {
+            held.open(outputDir / "cooked" / "content.cpak", std::ios::binary);
+            REQUIRE(held.is_open());
+            core::log::add_sink(sink);
+        };
+        if (atStart) {
+            hold();
+        }
         core::result<std::unique_ptr<export_run>> begun = pipeline.begin(stepwise_settings(outputDir));
+        if (atStart) {
+            core::log::remove_sink(sink);
+            CHECK_FALSE(held.is_open());
+            held.close();
+        }
         CONJURE_REQUIRE_OK(begun);
         export_run &run = *begun.value();
         while (run.current_step() != "write_project") {
             run.advance(export_wait::BLOCK);
             REQUIRE_FALSE(run.finished());
         }
-        std::ifstream held(outputDir / "cooked" / "content.cpak", std::ios::binary);
-        REQUIRE(held.is_open());
-        const std::shared_ptr<core::log_sink> sink = std::make_shared<releasing_sink>(held);
-        core::log::add_sink(sink);
+        if (!atStart) {
+            hold();
+        }
         run.advance(export_wait::BLOCK);
         core::log::remove_sink(sink);
         held.close();
@@ -8152,7 +8181,11 @@ TEST_SUITE("engine/export") {
         run.cancel();
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(manager->pending_count() == 0);
-        CHECK(manager->registry().state(extras) != modules::module_state::LOADED);
+        // Unloading ends the id: the module stays known under a new one.
+        CHECK_FALSE(manager->registry().is_valid(extras));
+        const auto unloaded = manager->registry().find(core::string_id("extras"));
+        REQUIRE(unloaded.is_valid());
+        CHECK(manager->registry().state(unloaded) != modules::module_state::LOADED);
     }
 
     TEST_CASE("export_pipeline - a module unloaded between the cook and step 4 fails the export") {
@@ -8564,7 +8597,7 @@ TEST_SUITE("engine/export") {
         application app(project_desc(loaded, 0));
         CONJURE_REQUIRE_OK(app.initialise());
         export_pipeline pipeline(app.context());
-        const export_settings settings = stepwise_native_settings(projectDir, outputDir, cmake);
+        const export_settings settings = stepwise_native_settings(app, projectDir, outputDir, cmake);
         std::vector<std::string> announced = {};
         core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings, stepwise_recorder(announced));
         CONJURE_REQUIRE_OK(begun);
@@ -8610,7 +8643,7 @@ TEST_SUITE("engine/export") {
         application app(project_desc(loaded, 0));
         CONJURE_REQUIRE_OK(app.initialise());
         export_pipeline pipeline(app.context());
-        const export_settings settings = stepwise_native_settings(projectDir, outputDir, cmake);
+        const export_settings settings = stepwise_native_settings(app, projectDir, outputDir, cmake);
         std::vector<std::string> announced = {};
         core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings, stepwise_recorder(announced));
         CONJURE_REQUIRE_OK(begun);
@@ -8653,8 +8686,9 @@ TEST_SUITE("engine/export") {
         application app(project_desc(loaded, 0));
         CONJURE_REQUIRE_OK(app.initialise());
         export_pipeline pipeline(app.context());
-        export_settings settings =
-          stepwise_native_settings(projectDir, directory.path() / "out_run", CONJURE_EXPORT_TOOL_STUB_PATH, "exit 3");
+        export_settings settings = stepwise_native_settings(
+          app, projectDir, directory.path() / "out_run", CONJURE_EXPORT_TOOL_STUB_PATH, "exit 3"
+        );
 
         const std::string expected = std::format(
           "export step 'build_game_module' failed: '{}' exited with 3: stub failed",
@@ -8704,7 +8738,7 @@ TEST_SUITE("engine/export") {
         application app(project_desc(loaded, 0));
         CONJURE_REQUIRE_OK(app.initialise());
         export_pipeline pipeline(app.context());
-        export_settings settings = stepwise_native_settings(projectDir, outputDir, cmake);
+        export_settings settings = stepwise_native_settings(app, projectDir, outputDir, cmake);
         settings.processTimeoutSeconds = 0.5;
         core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
         CONJURE_REQUIRE_OK(begun);
