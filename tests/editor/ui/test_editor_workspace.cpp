@@ -15,6 +15,7 @@
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/own_layouts.h"
 #include "editor/ui/safe_mode_bar.h"
+#include "editor/ui/splash.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 #include "kit/golden/kit_golden.h"
@@ -38,6 +39,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_ui_host.h"
@@ -68,11 +70,13 @@
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/toolbar_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
+#include "conjure/editor/ui/property_drawer.h"
 #include "conjure/editor/ui/start_screen.h"
 #include "conjure/editor/ui/status_bar.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/application_desc.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/export.h"
@@ -13959,6 +13963,128 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+namespace {
+    struct window_reference {
+        std::string name = {};
+        std::string variant = {};
+        core::image picture = {};
+    };
+
+    // Compare after drawing both scales. A warning from updating a reference must not reach a later picture.
+    void compare_windows(const std::vector<window_reference> &windows) {
+        for (const auto &[name, variant, picture] : windows) {
+            CAPTURE(name);
+            CAPTURE(variant);
+            REQUIRE_FALSE(picture.is_empty());
+            const auto folder = kit_test::golden_output_root() / name / variant;
+            std::error_code failure = {};
+            std::filesystem::create_directories(folder, failure);
+            REQUIRE_MESSAGE(!failure, failure.message());
+            CONJURE_CHECK_OK(picture.save_png(folder / "review.png"));
+            const auto check = kit_test::check_golden(name, variant, picture);
+            CHECK_MESSAGE(check.passed, check.message);
+        }
+    }
+
+    [[nodiscard]] kit::rect popup_area() {
+        const ImGuiContext &imgui = *ImGui::GetCurrentContext();
+        REQUIRE(imgui.OpenPopupStack.Size == 1);
+        const auto &window = CONJURE_REQUIRE_NOT_NULL(imgui.OpenPopupStack.back().Window);
+        REQUIRE(window.Active);
+        const auto bounds = window.Rect();
+        return {{bounds.Min.x, bounds.Min.y}, {bounds.Max.x, bounds.Max.y}};
+    }
+
+    struct window_stage {
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope;
+        kit::kit_context uiKit = {};
+        kit::current_kit_scope current{uiKit};
+        std::string variant;
+
+        window_stage(const std::filesystem::path &fonts, f32 scale, math::vec2 size = {1600.0f, 900.0f}) :
+            scope(size * scale),
+            variant(kit_test::golden_variant("midnight", scale)) {
+            scope.set_mouse(math::vec2(-FLT_MAX), false);
+            uiKit.set_canary_enabled(true);
+            kit_test::show_builtin_theme(editor, uiKit, "Midnight", scale, fonts);
+        }
+
+        void settle(editor_workspace &workspace) {
+            scope.set_mouse(math::vec2(-FLT_MAX), false);
+            for (int frame = 0; frame < 10; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        }
+
+        void click(editor_workspace &workspace, std::string_view key) {
+            CAPTURE(key);
+            const auto id = CONJURE_REQUIRE_NOT_NULL(uiKit.record().find(key)).id;
+            click_dialog_item(editor, workspace, scope, id);
+            settle(workspace);
+        }
+
+        [[nodiscard]] core::image capture(const kit::rect &area) const {
+            const auto frame = kit_test::capture_frame(uiKit.tokens().colour(kit::colour_token::PANEL));
+            CHECK(frame.stats.unknownTextures == 0);
+            CHECK(frame.stats.outOfRangeTriangles == 0);
+            CHECK(frame.stats.callbacksSkipped == 0);
+            return kit_test::crop(frame.image, area);
+        }
+
+        // One floating panel fills the display, without the time, project path or other tabs of a dock.
+        void draw_panel(editor_panel &panel) {
+            const auto size = scope.display_size();
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame frame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(size.x, size.y), ImGuiCond_Always);
+                panel.draw(editor.context());
+            }
+            scope.end_frame();
+        }
+
+        [[nodiscard]] core::image panel_picture(editor_panel &panel) {
+            for (int frame = 0; frame < 10; ++frame) {
+                draw_panel(panel);
+            }
+            return capture(kit::rect::at(math::vec2(0.0f), scope.display_size()));
+        }
+    };
+
+    // Only the source path varies with the temporary folder. Retain the label and one masked line,
+    // removing any continuation lines the same path needs on a machine with a longer folder name.
+    [[nodiscard]] core::image replace_picture(window_stage &stage, const std::filesystem::path &source) {
+        const auto path = support::native_path_text(source);
+        REQUIRE(value_beside("New File") == path);
+        const auto &label = CONJURE_REQUIRE_NOT_NULL(find_text(kit::widget_kind::LABEL, "New File"));
+        const auto &value = CONJURE_REQUIRE_NOT_NULL(find_text(kit::widget_kind::LABEL, path));
+        const auto area = popup_area();
+        auto image = stage.capture(area);
+        const auto top = value.bounds.min - area.min;
+        const auto line = label.bounds.height();
+        REQUIRE(value.bounds.height() >= line);
+        kit_test::mask_area(image, kit::rect::at(top, {value.bounds.width(), line}));
+        const auto extra = static_cast<u32>(std::round(value.bounds.height() - line));
+        if (extra == 0) {
+            return image;
+        }
+        const auto end = static_cast<u32>(std::round(top.y + line));
+        REQUIRE(end + extra <= image.height());
+        core::image cropped(image.width(), image.height() - extra);
+        for (u32 y = 0; y < cropped.height(); ++y) {
+            for (u32 x = 0; x < cropped.width(); ++x) {
+                cropped.set_pixel(x, y, image.pixel(x, y < end ? y : y + extra));
+            }
+        }
+        return cropped;
+    }
+}
+#endif
+
 TEST_SUITE("editor/ui/editor_workspace") {
     TEST_CASE("regression - phase5 real window the Save scene as hint is true with or without .scene.json") {
         // Keep the path with its suffix for saving, but show just the stem in Name.
@@ -13995,6 +14121,247 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(workspace.save_scene_as(editor.context(), "scenes/without"));
         CHECK(editor.context().scene_path() == "assets://scenes/without.scene.json");
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - Scene selection rings in Midnight at 100 and 150 % match [kit_visual]") {
+        const auto fonts = editor_test::bundled_font_folder();
+        std::vector<window_reference> windows = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            window_stage stage(fonts, scale, {960.0f, 600.0f});
+            auto &editor = stage.editor;
+            auto &context = editor.context();
+            const auto place = [&](std::string_view name, std::string_view type, core::json::document position) {
+                const auto guid = editor.create_entity(name);
+                (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", type}}));
+                (void) editor.ok("component.set", core::json::object({
+                  {"entity", guid}, {"path", "transform.position"}, {"value", std::move(position)},
+                }));
+                return guid;
+            };
+            const auto lamp = place("Sun", "light", core::json::array({-1.5, 1.2, 0.0}));
+            const auto eye = place("Main Camera", "camera", core::json::array({1.6, 0.8, 0.0}));
+            (void) place("Far Lamp", "light", core::json::array({3.0, 1.0, -14.0}));
+            context.camera().set_look_at(math::vec3(0.0f, 1.6f, 6.0f), math::vec3(0.0f, 0.6f, 0.0f));
+            viewport_panel panel = {};
+            context.debug_draw().icons = true;
+            select_only(editor, lamp);
+            windows.push_back({"panels/scene_light", stage.variant, stage.panel_picture(panel)});
+            select_only(editor, eye);
+            windows.push_back({"panels/scene_camera", stage.variant, stage.panel_picture(panel)});
+            context.debug_draw().icons = false;
+            windows.push_back({"panels/scene_icons_off", stage.variant, stage.panel_picture(panel)});
+        }
+        compare_windows(windows);
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("editor_workspace - script lists and categories in Midnight at 100 and 150 % match [kit_visual]") {
+        using kind = scripting::script_field_kind;
+        const auto fonts = editor_test::bundled_font_folder();
+        std::vector<window_reference> windows = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            window_stage stage(fonts, scale, {344.0f, 760.0f});
+            auto &editor = stage.editor;
+            scripting::script_class_info type = {};
+            type.fullName = "Game.Squad";
+            type.hash = scripting::script_name_hash(type.fullName);
+            const auto field = [&](std::string_view name, kind shape, kind element, std::string_view value,
+                                   std::string_view category) {
+                scripting::script_field_info info = {};
+                info.name = name;
+                info.hash = scripting::script_name_hash(name);
+                info.kind = shape;
+                info.elementKind = element;
+                info.defaultValue = core::json::document::parse(value).value();
+                info.meta = core::json::object({{"category", category}});
+                type.fields.push_back(std::move(info));
+            };
+            field("Speed", kind::FLOAT, kind::INT32, "6", "Movement");
+            field("Spacing", kind::FLOAT, kind::INT32, "2", "Movement");
+            field("Units", kind::LIST, kind::ENTITY, "[]", "Formation");
+            field("Delays", kind::LIST, kind::FLOAT, "[]", "Formation");
+            field("Counts", kind::LIST, kind::INT32, "[4,5,8]", "Formation");
+            field("Repeat", kind::BOOL, kind::INT32, "true", "Formation");
+            auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+            auto &classes = runtime.classes_mutable();
+            classes.begin_staging();
+            CONJURE_REQUIRE_OK(classes.stage_class(type));
+            classes.commit_staging();
+            const auto squad = editor.create_entity("Squad");
+            auto units = core::json::document::array();
+            for (const auto *name : {"Scout", "Guard", "Archer"}) {
+                const auto uuid = core::uuid::parse(editor.create_entity(name));
+                REQUIRE(uuid.has_value());
+                units.push_back(editor.scene().find_guid(*uuid).to_u64());
+            }
+            (void) editor.ok("script.attach", core::json::object({{"entity", squad}, {"className", "Game.Squad"}}));
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", squad}, {"path", "script.scripts[0].fields"},
+              {"value", core::json::object({{"Units", units}})},
+            }));
+            select_only(editor, squad);
+            property_drawer_registry drawers = {};
+            inspector_panel panel(drawers);
+            panel.set_registry_name("Inspector");
+            for (int frame = 0; frame < 5; ++frame) {
+                stage.draw_panel(panel);
+            }
+            const auto &record = stage.uiKit.record();
+            REQUIRE(record.find("/scripts/0/fields/Counts/0") != nullptr);
+            const auto &counts = CONJURE_REQUIRE_NOT_NULL(record.find("/scripts/0/fields/Counts"));
+            ImGui::ActivateItemByID(counts.id);
+            windows.push_back({"panels/script_lists", stage.variant, stage.panel_picture(panel)});
+            REQUIRE(record.find("#category/Speed") != nullptr);
+            REQUIRE(record.find("#category/Units") != nullptr);
+            REQUIRE(record.find("/scripts/0/fields/Units/2") != nullptr);
+            REQUIRE(record.find("/scripts/0/fields/Delays") != nullptr);
+            REQUIRE(record.find("/scripts/0/fields/Delays/0") == nullptr);
+            REQUIRE(record.find("/scripts/0/fields/Counts") != nullptr);
+            REQUIRE(record.find("/scripts/0/fields/Counts/0") == nullptr);
+            REQUIRE(record.find("/scripts/0/fields/Repeat") != nullptr);
+        }
+        compare_windows(windows);
+    }
+#endif
+
+    TEST_CASE("editor_workspace - the startup card at rest and with a long project name matches [kit_visual]") {
+        std::vector<window_reference> windows = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            splash_picture picture = {};
+            REQUIRE(picture.prepare(scale));
+            const auto add = [&](std::string name, const splash_frame &frame) {
+                core::image image(static_cast<u32>(frame.width), static_cast<u32>(frame.height));
+                for (u32 y = 0; y < image.height(); ++y) {
+                    for (u32 x = 0; x < image.width(); ++x) {
+                        const u32 pixel = frame.pixels[static_cast<usize>(y) * image.width() + x];
+                        image.set_pixel(x, y, core::rgba8{static_cast<u8>(pixel >> 16), static_cast<u8>(pixel >> 8),
+                          static_cast<u8>(pixel), 255});
+                    }
+                }
+                // The release number and optional preview suffix change between builds.
+                kit_test::mask_area(image, {math::vec2(238, 41) * scale, math::vec2(371, 58) * scale});
+                windows.push_back({std::move(name), kit_test::golden_variant("midnight", scale), std::move(image)});
+            };
+            add("startup/rest", picture.draw(engine::startup_stage::STARTING, "", 0));
+            add("startup/long_name", picture.draw(engine::startup_stage::SCANNING,
+              "Grid Sweeper and the Secret of the Forgotten Underground Station", 600));
+        }
+        compare_windows(windows);
+    }
+
+    TEST_CASE("editor_workspace - Replace File in Midnight at 100 and 150 % matches [kit_visual]") {
+        const auto fonts = editor_test::bundled_font_folder();
+        std::vector<window_reference> windows = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            for (const bool used : {false, true}) {
+                CAPTURE(used);
+                window_stage stage(fonts, scale);
+                auto &editor = stage.editor;
+                const std::string name = used ? "Pilot.png" : "Spare.png";
+                const auto source = editor_test::write_tiny_png(editor.project_directory() / "incoming" / name);
+                (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / name);
+                const auto image = editor.ok("asset.import", core::json::object({{"source", name}}));
+                if (used) {
+                    const auto sprite = editor.create_entity("Pilot");
+                    (void) editor.ok("component.add", core::json::object({
+                      {"entity", sprite}, {"type", "sprite"},
+                      {"value", core::json::object({{"texture", image.root()["uuid"]}})},
+                    }));
+                }
+                editor_workspace workspace = {};
+                set_up(editor, workspace);
+                stage.settle(workspace);
+                click_menu(editor, workspace, stage.scope, "Assets", "Import...");
+                constexpr const char *DIALOG = "import_asset";
+                const auto typed = support::utf8_from_path(source);
+                type_into_dialog(editor, workspace, stage.scope, DIALOG, "file", typed.c_str(), false);
+                click_dialog_button(editor, workspace, stage.scope, DIALOG, "confirm");
+                stage.settle(workspace);
+                REQUIRE(value_beside("Existing File") == name);
+                const auto *key = used ? "dialogs/replace_file_used" : "dialogs/replace_file_unused";
+                windows.push_back({key, stage.variant, replace_picture(stage, source)});
+            }
+        }
+        compare_windows(windows);
+    }
+
+    TEST_CASE("editor_workspace - New Project packs in Midnight at 100 and 150 % match [kit_visual]") {
+        const auto fonts = editor_test::bundled_font_folder();
+        std::vector<window_reference> windows = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            window_stage stage(fonts, scale);
+            auto &editor = stage.editor;
+            editor_workspace workspace = {};
+            set_up(editor, workspace);
+            stage.settle(workspace);
+            click_menu(editor, workspace, stage.scope, "File", "New project...");
+            // End in a separator so the suffix stays the same on every host. Never submit the form.
+            type_into_dialog(editor, workspace, stage.scope, "new_project", "folder", R"(C:\Games\)", false);
+            stage.click(workspace, "template_empty");
+            const auto &record = stage.uiKit.record();
+            constexpr auto CAMERA = "scripts.fly-camera";
+            REQUIRE(record.find(CAMERA) != nullptr);
+            const auto toggleScripts = [&] {
+                const auto area = CONJURE_REQUIRE_NOT_NULL(record.find("starter")).bounds;
+                for (const auto *arrow : all_recorded("expand", kit::widget_kind::ICON_BUTTON)) {
+                    if (area.contains(arrow->bounds.centre())) {
+                        // Scripts is the first pack in the shipped catalogue.
+                        click_dialog_item(editor, workspace, stage.scope, arrow->id);
+                        stage.settle(workspace);
+                        return;
+                    }
+                }
+                FAIL("No pack arrow in New Project");
+            };
+            toggleScripts();
+            REQUIRE(record.find(CAMERA) == nullptr);
+            windows.push_back({"dialogs/new_project_empty", stage.variant, stage.capture(popup_area())});
+            toggleScripts();
+            REQUIRE(record.find(CAMERA) != nullptr);
+            windows.push_back({"dialogs/new_project_open", stage.variant, stage.capture(popup_area())});
+            stage.click(workspace, CAMERA);
+            REQUIRE(find_text(kit::widget_kind::LABEL, "1 of 3") != nullptr);
+            windows.push_back({"dialogs/new_project_partial", stage.variant, stage.capture(popup_area())});
+        }
+        compare_windows(windows);
+    }
+
+    TEST_CASE("editor_workspace - Game preview choices and naming in Midnight at 100 and 150 % match [kit_visual]") {
+        const auto fonts = editor_test::bundled_font_folder();
+        std::vector<window_reference> windows = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            window_stage stage(fonts, scale);
+            auto &editor = stage.editor;
+            (void) editor.create_entity("Board");
+            editor_workspace workspace = {};
+            set_up(editor, workspace);
+            stage.settle(workspace);
+            REQUIRE(workspace.show_panel("game"));
+            stage.settle(workspace);
+            stage.click(workspace, "game_shape");
+            const auto &record = stage.uiKit.record();
+            REQUIRE(record.find("free") != nullptr);
+            REQUIRE(record.find("customise") != nullptr);
+            windows.push_back({"menus/game_shape", stage.variant, stage.capture(popup_area())});
+            stage.click(workspace, "customise");
+            stage.click(workspace, "add_preview");
+            const auto id = CONJURE_REQUIRE_NOT_NULL(record.find("##preview_name")).id;
+            type_into_field(editor, workspace, stage.scope, id, "Poster", false);
+            draw_frame(editor, workspace, stage.scope);
+            REQUIRE(ImGui::GetActiveID() == id);
+            const auto &input = CONJURE_REQUIRE_NOT_NULL(ImGui::GetInputTextState(id));
+            REQUIRE(std::string_view(input.TextA.Data, static_cast<usize>(input.TextLen)) == "Poster");
+            windows.push_back({"dialogs/customise_previews", stage.variant, stage.capture(popup_area())});
+        }
+        compare_windows(windows);
+    }
+#endif
 
     // The unsaved-changes prompt's golden (code sweep F103, the owner's 'prompt' ruling of 2026-12-10): the modal that
     // New scene, Open scene, New project, Open project, Trust and open and Quit raise over a scene with unsaved
