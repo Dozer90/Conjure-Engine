@@ -768,8 +768,8 @@ namespace conjure::editor::help {
           "the next time you press Play."},
         // assets
         {"assets", "hot_reload",
-          "Loads files you change or add in the assets folder while the project is open. Off, the editor notices "
-          "them only when the project is opened again. Applies when the project opens next."},
+          "Import changed files while the project is open. Script compilation has its own Hot reload setting. "
+          "Applies when the project opens next."},
         {"assets", "always_include",
           "Assets an export always contains, even when no scene uses them, for those only a script loads. Applies to "
           "the next export."},
@@ -783,7 +783,8 @@ namespace conjure::editor::help {
           "The built scripts the game loads, as a path in the project folder. An export points it at its own copy. "
           "The editor doesn't use it: it loads its own build of the scripts in your assets."},
         {"scripting", "hot_reload",
-          "It has no effect yet. Whatever it says, the editor compiles and loads the scripts you save by itself."},
+          "Compile saved scripts automatically while you edit. Automatic compilation waits until you stop playing. "
+          "With this off, choose Compile scripts or Play."},
         {"scripting", "export_mode",
           "Framework-dependent makes a smaller game, whose players need .NET on their PC. Self-contained puts .NET "
           "into the game, but the downloaded editor can't export it. Applies to the next export."},

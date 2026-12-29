@@ -838,7 +838,12 @@ after that.
 `scripting.assembly` setting. `script.reload` requires a current build. The runtime load check also permits
 a native module reload to reuse the bytes already loaded.
 
-A normal window builds on opening if needed and after a second without another script change while editing.
+A normal window with Scripting → Hot reload on (the default) builds on opening if needed and after a second without
+another script change while editing. Turning it on, including through Undo, checks the saved scripts immediately.
+Turning it off leaves a verified opening build available. An automatic build already in progress still reports
+diagnostics. Only loading its output waits for the switch and any open question. The script tooltip tells the
+person how to use a saved change while the switch is off. Compile scripts, the Play button and explicit protocol
+commands remain available in a trusted project.
 `request_play()` waits for a usable build. The protocol's `play.start` calls `allow_play()` instead and can return
 `BUSY` or `STALE_STATE`. See `docs/design/04_editor.md` 3.2 and `tests/editor/test_script_build.cpp`.
 

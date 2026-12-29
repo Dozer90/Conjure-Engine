@@ -376,28 +376,52 @@ hot_reload_controller::~hot_reload_controller() {}
 // Public methods
 
 void hot_reload_controller::update() {
+    update_sources({});
+}
+
+void hot_reload_controller::update_sources(std::string_view extension) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "hot_reload_controller::update is main-thread only");
+    const bool all = extension.empty();
     mLastReport = hot_reload_report();
 
-    // Assets that changed while a load was in flight reload now that (or if) they are LOADED.
-    reload_deferred();
-    // Loads that were in flight when their source came back are tried again if they missed it.
-    retry_missed();
+    if (all) {
+        // Assets that changed while a load was in flight reload now that (or if) they are LOADED.
+        reload_deferred();
+        // Loads that were in flight when their source came back are tried again if they missed it.
+        retry_missed();
+    }
 
     mChanges.clear();
     mReturned.clear();
     mTakenUp.clear();
     mWatcher->poll(mChanges);
+    if (!all) {
+        std::erase_if(mChanges, [extension](const file_change &change) {
+            std::string_view source = change.path;
+            if (core::str::ends_with(source, META_SUFFIX)) {
+                source.remove_suffix(META_SUFFIX.size());
+            }
+            return !core::str::iends_with(source, extension);
+        });
+    }
     mLastReport.changesSeen = static_cast<u32>(mChanges.size());
 
     const snapshot_hold snapshotHold(*mDatabase);   // every return below writes the snapshot at most once
     std::vector<asset_id> dirty = {};
     std::vector<asset_id> current = {};   // of dirty: moved with their meta, cached files still good
     collect_dirty(dirty, current);
+    if (!all) {
+        mReturned.clear();   // no live loads to retry when only importing sources
+        // A script may itself be a side file of a different importer. Its owner waits for a full import.
+        std::erase_if(dirty, [this, extension](const asset_id &id) {
+            const auto source = mDatabase->find(id);
+            return !source.has_value() || !core::str::iends_with(source->relativePath, extension);
+        });
+    }
 
     // IMPORT_FAILED means the import already ran for the current source state; a change to the
     // source, its meta or a side file puts the owner back into dirty through collect_dirty.
-    std::vector<asset_id> cacheMisses = mManager->failed_ids(assets_error::CACHE_MISS);
+    std::vector<asset_id> cacheMisses = all ? mManager->failed_ids(assets_error::CACHE_MISS) : std::vector<asset_id>();
     const usize missingCount = cacheMisses.size();   // what follows them in the list is there, and damaged
     // A cached file that is there but damaged is rebuilt the same way, once: its repair is spent further down,
     // where its source was imported and its slot is asked again. A slot whose load fails on the file the repair
@@ -411,9 +435,11 @@ void hot_reload_controller::update() {
         }
         return std::find(dirty.begin(), dirty.end(), source_of(*mDatabase, id)) != dirty.end();
     });
-    for (const asset_id &damaged : mManager->failed_ids(assets_error::CACHE_CORRUPT)) {
-        if (std::find(mRepaired.begin(), mRepaired.end(), damaged) == mRepaired.end()) {
-            cacheMisses.push_back(damaged);
+    if (all) {
+        for (const asset_id &damaged : mManager->failed_ids(assets_error::CACHE_CORRUPT)) {
+            if (std::find(mRepaired.begin(), mRepaired.end(), damaged) == mRepaired.end()) {
+                cacheMisses.push_back(damaged);
+            }
         }
     }
     for (const asset_id &failed : cacheMisses) {
@@ -467,6 +493,9 @@ void hot_reload_controller::update() {
         imported = std::move(result).value();
     }
     mLastReport.sourcesReimported = imported.sourcesImported;
+    if (!all) {
+        return;
+    }
 
     // Changed blobs plus, for the previously missing or damaged ones, the failed slots themselves, so
     // the repair re-queues them even when the payload hash is unchanged. Only a record that

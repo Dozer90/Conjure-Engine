@@ -111,6 +111,14 @@ namespace conjure::assets {
             void update();
 
             /// <summary>
+            /// Main thread. For an editor that watches only source files of one kind, e.g. ".cs": update their
+            /// records and imports for changes to their sources or sidecars, without reloading live assets or
+            /// repairing unrelated caches. Consumes all watcher events, ignoring other paths. An empty
+            /// extension does the full update().
+            /// </summary>
+            void update_sources(std::string_view extension);
+
+            /// <summary>
             /// Reload requests by the last update(), including retry_failed() and in-flight type switches.
             /// </summary>
             [[nodiscard]] u32 reloads_this_frame() const noexcept {

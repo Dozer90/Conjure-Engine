@@ -90,6 +90,7 @@ namespace conjure::editor {
 
             struct own_compile {
                 u32 clientId = 0;
+                bool forPlay = false;   // cancelling Play leaves its explicit build request in place
                 std::optional<protocol_response> answer = std::nullopt;
             };
 
@@ -147,6 +148,7 @@ namespace conjure::editor {
             f64 mNextLook = 0.0;
             u64 mRevision = 0;
             bool mWasPlaying = false;                       // since the last look
+            bool mWasAutomatic = false;                     // when last editing, including a settings Undo
 
             u64 mBuilding = 0;
             std::optional<u64> mTried = std::nullopt;       // the inputs of the last build, whatever came of it
@@ -191,6 +193,7 @@ namespace conjure::editor {
             std::map<u64, cached_section> mSections = {};
             bool mShowsCompile = false;
             bool mShowsRuntime = false;
+            bool mShowsHotReloadOff = false;
             std::set<u64> mToldMissing = {};     // until a declaration returns, even across a failed build
             std::optional<u64> mWarnedRevision = std::nullopt;
             u64 mWarnedScene = 0;
@@ -278,9 +281,8 @@ namespace conjure::editor {
                 return mAssetsFolder;
             }
 
-            [[nodiscard]] bool compiles_by_itself() const noexcept {
-                return mCompilesByItself;
-            }
+            /// <summary>Whether this editor and the live project both allow automatic script builds.</summary>
+            [[nodiscard]] bool compiles_by_itself() const noexcept;
 
             /// <summary>
             /// Whether the build is current and the runtime has it, by the last full check.
@@ -402,6 +404,7 @@ namespace conjure::editor {
             /// <summary>
             /// Whether the editor may compile or load now without being asked.
             /// </summary>
+            [[nodiscard]] bool allows_automatic_work() const;
             [[nodiscard]] bool is_free() const;
             [[nodiscard]] bool must_compile() const;
             [[nodiscard]] bool must_load() const;

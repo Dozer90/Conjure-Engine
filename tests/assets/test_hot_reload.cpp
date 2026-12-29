@@ -193,6 +193,46 @@ namespace {
 
 TEST_SUITE("assets/hot_reload") {
 
+    TEST_CASE("hot_reload - watching sources of one kind leaves other files and loaded assets alone") {
+        reload_fixture fixture = {};
+        const auto changed = fixture.pipeline.database->find(fixture.texture);
+        REQUIRE(changed.has_value());
+        fixture.pipeline.write_source("texture.ta", "different pixels");
+        fixture.pipeline.write_source("untouched.bytes", "not watched");
+        fixture.pipeline.write_source("new.ta", "also watched");
+        CONJURE_REQUIRE_OK(fixture.watcher.scan_now());
+        CONJURE_REQUIRE_OK(fixture.watcher.scan_now());
+        fixture.controller.update_sources(".ta");
+        fixture.pipeline.manager->flush();
+
+        CHECK(fixture.controller.last_report().changesSeen == 2);
+        CHECK(fixture.controller.last_report().sourcesReimported == 2);
+        CHECK_FALSE(fixture.pipeline.database->find_by_path("assets://untouched.bytes").has_value());
+        CHECK(fixture.pipeline.database->find_by_path("assets://new.ta").has_value());
+        const auto imported = fixture.pipeline.database->find(fixture.texture);
+        REQUIRE(imported.has_value());
+        CHECK(imported->sourceHash != changed->sourceHash);
+        CHECK(fixture.textureHandle.version() == 1);
+        CHECK(fixture.events.empty());
+    }
+
+    TEST_CASE("hot_reload - a source filter leaves a different importer that reads the file alone") {
+        reload_fixture fixture = {};
+        auto &pipeline = fixture.pipeline;
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/shared.cs", bytes_of("A")));
+        pipeline.write_source("texture.ta", "side shared.cs\npixels");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        REQUIRE(text_of(pipeline.cache().read(fixture.texture).value().payload) == "pixels|A");
+
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file("assets/shared.cs", bytes_of("BB")));
+        CONJURE_REQUIRE_OK(fixture.watcher.scan_now());
+        CONJURE_REQUIRE_OK(fixture.watcher.scan_now());
+        fixture.controller.update_sources(".cs");
+        CHECK(fixture.controller.last_report().changesSeen == 1);
+        CHECK(text_of(pipeline.cache().read(fixture.texture).value().payload) == "pixels|A");
+    }
+
     TEST_CASE("hot_reload - a modified leaf is reloaded with a new pointer and version, dependents see it") {
         reload_fixture fixture = {};
         const test_asset *oldTexture = fixture.textureHandle.get<test_asset>();

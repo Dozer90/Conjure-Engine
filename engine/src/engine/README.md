@@ -114,9 +114,11 @@ F626), not `*_settings` like the other nine sections: `physics_subsystem` and `a
 `audio_config::speedOfSound` repeats `audio::DEFAULT_SPEED_OF_SOUND` as a literal because `engine_config.h` also
 builds without the audio module; `tests/engine/test_engine_config.cpp` holds the two together.
 
-The polling file watcher and the `assets::hot_reload_controller` exist only when `assets_settings::hotReload`
-is set (`engine_config::assets`, the project's `"assets": { "hot_reload": ... }` section; always off in
-Distribution and for cooked projects). `headless_defaults()` turns it off, `application_desc::from_options`
+The polling file watcher and the `assets::hot_reload_controller` watch the project's sources when
+`assets_settings::hotReload` is set. With asset imports off, a trusted windowed editor with scripting enabled
+still uses this watcher for C# sources alone. This keeps the script list current for Play and for enabling
+automatic compilation. Distribution and cooked projects have no watcher.
+`headless_defaults()` turns off asset hot reload. `application_desc::from_options`
 copies that switch with the other headless defaults when `--headless` is given (so `conjure_runtime --headless`
 and the editor's `--headless` / `--offscreen` modes are covered, not only configurations built from
 `headless_defaults()` directly) and `project::apply_to` leaves it off under `headless`, so a headless frame never

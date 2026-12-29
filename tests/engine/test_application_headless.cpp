@@ -47,6 +47,12 @@
 #include "engine/scripting_request.h"
 #include "modules/shadow_copy.h"
 
+#if !CONJURE_DISTRIBUTION && defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_assets.h"
+    #include "engine/engine_services.h"
+    #include "engine/subsystems/assets_subsystem.h"
+#endif
+
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     #include "conjure/physics/collision_mesh_asset.h"
     #include "conjure/physics/components.h"
@@ -730,6 +736,143 @@ TEST_SUITE("engine/application_headless") {
     }
 
 #if !CONJURE_DISTRIBUTION   // a Distribution build has no hot reload (engine_config.h)
+    #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("assets_subsystem - watching only scripts follows edits and repairs to their sidecars") {
+        log_capture logs = {};
+        logs.allow_errors();   // the meta can disappear or be unreadable
+        temp_directory directory("engine_script_sidecars");
+        const project loaded = engine_test::write_project(directory.path(), "scripts");
+        engine_config config = engine_config::defaults();
+        config.assets.hotReload = false;
+        config.editor = true;
+        engine_context context = {};
+        context.config = &config;
+        context.project = &loaded;
+        engine_services services = {};
+        CONJURE_REQUIRE_OK(services.jobs.start(core::jobs::job_system_desc{}));
+        services.projectFileSystem = std::make_shared<core::vfs::memory_file_system>();
+        assets_subsystem subsystem(services);
+        CONJURE_REQUIRE_OK(subsystem.startup(context));
+        CONJURE_REQUIRE_OK(scripting::register_asset_types(services.assetManager->types(), services.importers));
+        auto &files = *services.projectFileSystem;
+        CONJURE_REQUIRE_OK(files.write_text_file("assets/Swing.cs", "// saved"));
+        CONJURE_REQUIRE_OK(subsystem.post_startup(context));
+        auto &database = *services.assetDatabase;
+        const auto swing = database.find_by_path("assets://Swing.cs");
+        REQUIRE(swing.has_value());
+        REQUIRE(database.status_of(*swing) == assets::asset_record_status::OK);
+        auto meta = database.read_meta(*swing);
+        CONJURE_REQUIRE_OK(meta);
+        constexpr std::string_view SIDECAR = "assets/Swing.cs.meta";
+        REQUIRE(services.fileWatcher != nullptr);
+        REQUIRE(services.hotReload != nullptr);
+        CONJURE_REQUIRE_OK(services.fileWatcher->snapshot());
+        const auto settle = [&]() {
+            CONJURE_REQUIRE_OK(services.fileWatcher->scan_now());
+            CONJURE_REQUIRE_OK(services.fileWatcher->scan_now());
+            subsystem.begin_frame(context);
+            subsystem.end_frame(context);
+            CHECK(services.hotReload->last_report().changesSeen == 1);
+        };
+        SUBCASE("edit the script meta beside an unrelated meta") {
+            meta.value().settings.set("edited", true);
+            CONJURE_REQUIRE_OK(files.write_text_file("assets/other.bytes.meta", "unrelated"));
+        }
+        SUBCASE("remove the script meta and put it back") {
+            CONJURE_REQUIRE_OK(files.remove(SIDECAR));
+            settle();
+            CHECK(database.status_of(*swing) == assets::asset_record_status::IMPORT_FAILED);
+            CHECK_FALSE(files.exists(SIDECAR));
+        }
+        SUBCASE("repair a damaged script meta without another scan") {
+            CONJURE_REQUIRE_OK(files.write_text_file(SIDECAR, "<<<<<<< ours\n"));
+            CONJURE_REQUIRE_OK(database.scan());
+            CONJURE_REQUIRE_OK(services.fileWatcher->snapshot());
+            const auto transient = database.find_by_path("assets://Swing.cs");
+            REQUIRE(transient.has_value());
+            REQUIRE(database.status_of(*transient) == assets::asset_record_status::META_INVALID);
+        }
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(files, SIDECAR, meta.value()));
+        settle();
+        CHECK(database.find_by_path("assets://Swing.cs") == swing);
+        REQUIRE(database.status_of(*swing) == assets::asset_record_status::OK);
+        CHECK(database.find(*swing)->settingsHash == assets::canonical_settings_hash(meta.value().settings.root()));
+        subsystem.shutdown(context);
+        services.jobs.stop();
+    }
+
+    TEST_CASE("assets_subsystem - an editor watching only scripts sees additions and removals before a build") {
+        // Start only the asset subsystem, over memory, so the window policy needs no window or clock.
+        temp_directory directory("engine_script_watch");
+        const project loaded = engine_test::write_project(directory.path(), "scripts");
+        engine_config config = engine_config::defaults();
+        config.assets.hotReload = false;
+        config.editor = true;
+        engine_context context = {};
+        context.config = &config;
+        context.project = &loaded;
+        engine_services services = {};
+        CONJURE_REQUIRE_OK(services.jobs.start(core::jobs::job_system_desc{}));
+        services.projectFileSystem = std::make_shared<core::vfs::memory_file_system>();
+        assets_subsystem subsystem(services);
+        bool watching = false;
+        SUBCASE("editor") {
+            watching = true;
+        }
+        SUBCASE("game") {
+            config.editor = false;
+        }
+        SUBCASE("headless") {
+            config.headless = true;
+        }
+        SUBCASE("Safe Mode") {
+            config.runsProjectCode = false;
+        }
+        SUBCASE("no scripting") {
+            config.scripting.enabled = false;
+        }
+        CONJURE_REQUIRE_OK(subsystem.startup(context));
+        CONJURE_REQUIRE_OK(scripting::register_asset_types(services.assetManager->types(), services.importers));
+        CONJURE_REQUIRE_OK(subsystem.post_startup(context));
+        REQUIRE((services.fileWatcher != nullptr) == watching);
+        if (watching) {
+            auto &files = *services.projectFileSystem;
+            const auto save = [&files](std::string_view file, std::string_view text) {
+                CONJURE_REQUIRE_OK(files.write_text_file(file, text));
+            };
+            const auto settle = [&]() {
+                CONJURE_REQUIRE_OK(services.fileWatcher->scan_now());
+                CONJURE_REQUIRE_OK(services.fileWatcher->scan_now());
+                subsystem.begin_frame(context);
+                subsystem.end_frame(context);
+            };
+            save("assets/Swing.cs", "// first");
+            save("assets/unrelated.bytes", "ignored");
+            settle();
+            const auto &database = *services.assetDatabase;
+            const auto swing = database.find_by_path("assets://Swing.cs");
+            REQUIRE(swing.has_value());
+            REQUIRE(database.find(*swing).has_value());
+            const auto first = database.find(*swing)->sourceHash;
+            CHECK(first != 0);
+            CHECK_FALSE(database.find_by_path("assets://unrelated.bytes").has_value());
+            CHECK_FALSE(files.exists("assets/unrelated.bytes.meta"));
+            save("assets/Swing.cs", "// second save");
+            settle();
+            REQUIRE(database.find(*swing).has_value());
+            CHECK(database.find(*swing)->sourceHash != first);
+            CONJURE_REQUIRE_OK(files.remove("assets/Swing.cs"));
+            save("assets/Door.cs", "// renamed");
+            settle();
+            REQUIRE(database.find(*swing).has_value());
+            CHECK(database.find(*swing)->status == assets::asset_record_status::MISSING_SOURCE);
+            CHECK(database.find_by_path("assets://Door.cs").has_value());
+        }
+        subsystem.shutdown(context);
+        services.jobs.stop();
+    }
+    #endif
+
     TEST_CASE("regression - code sweep F314 a source saved while the engine starts up is imported by hot reload") {
         log_capture logs = {};
         temp_directory directory("engine_startup_edit");

@@ -317,6 +317,16 @@ TEST_SUITE("editor/property_help") {
         CHECK(missing_of(texts) == "");
     }
 
+    TEST_CASE("property_help - the two Hot reload switches explain when saved scripts compile") {
+        const auto scripts = help::setting_text("scripting", "hot_reload");
+        CHECK(scripts.find("Compile saved scripts automatically") != std::string_view::npos);
+        CHECK(scripts.find("stop playing") != std::string_view::npos);
+        CHECK(scripts.find("Compile scripts or Play") != std::string_view::npos);
+        const auto imports = help::setting_text("assets", "hot_reload");
+        CHECK(imports.find("its own Hot reload setting") != std::string_view::npos);
+        CHECK(imports.find("project opens next") != std::string_view::npos);
+    }
+
     TEST_CASE("property_help - every setting the Project Settings show has a text") {
         editor_test::headless_editor editor = {};
         REQUIRE(editor.context().project() != nullptr);

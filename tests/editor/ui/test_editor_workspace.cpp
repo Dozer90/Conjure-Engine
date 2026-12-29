@@ -10655,6 +10655,51 @@ TEST_SUITE("editor/ui/editor_workspace") {
         context.scripts()->set_clock(nullptr);
     }
 
+    TEST_CASE("editor_workspace - Compile scripts keeps its answer with Hot reload off [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = &write_compiled_mover;
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor(options);
+        editor_context &context = editor.context();
+        context.scripts()->set_clock(&clock);
+        const testing::temp_directory tools("editor_workspace_hot_reload_off");
+        editor_test::use_building_dotnet(editor, tools);
+        editor_test::write_build_list(editor);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const u64 loaded = context.scripting()->stats().reloadCount;
+        editor_test::write_file_with_folders(mover_file(editor), "// saved before the build\n");
+        editor_test::write_file_with_folders(
+          engine::built_game_assembly(editor.project_directory(), "Debug"),
+          "the requested build"
+        );
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(context.script_compile_pending());
+        (void) editor.ok("project.set_settings", core::json::object({{"settings", core::json::object({
+          {"scripting", core::json::object({{"hot_reload", false}})},
+        })}}));
+        SUBCASE("the requested build still loads") {
+            pump_answer(editor, workspace, scope);
+            CHECK(context.scripting()->stats().reloadCount == loaded + 1);
+            CHECK(context.scripts()->is_loaded());
+        }
+        SUBCASE("a later save needs an answer because no automatic build follows") {
+            editor_test::write_file_with_folders(mover_file(editor), "// newer again\n");
+            pump_answer(editor, workspace, scope);
+            CHECK(popup_open(editor, workspace, scope, "message"));
+            CHECK(context.scripting()->stats().reloadCount == loaded);
+            clock.advance(2.0);
+            editor.pump(1);
+            CHECK_FALSE(context.script_compile_pending());
+        }
+        context.scripts()->set_clock(nullptr);
+    }
+
     TEST_CASE("editor_workspace - a script saved during Compile scripts is named while the game keeps its scripts "
       "[scripting]" * doctest::timeout(60)) {
         editor_test::headless_editor_options options = {};

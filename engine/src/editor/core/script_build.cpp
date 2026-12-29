@@ -276,6 +276,7 @@ namespace conjure::editor {
 
     void script_build::bind(editor_context &context) {
         mContext = &context;
+        mWasAutomatic = compiles_by_itself();
         warn_missing_scripts();
         if (mCanRun && mDatabase != nullptr) {
             tell_about_other_assembly();
@@ -326,6 +327,7 @@ namespace conjure::editor {
         mSeenAt = -QUIET_SECONDS;
         mNextLook = 0.0;
         mWasPlaying = false;
+        mWasAutomatic = false;
         mTried.reset();
         mUnused = {};
         mWritten.clear();
@@ -379,6 +381,11 @@ namespace conjure::editor {
 
     bool script_build::takes_part() const noexcept {
         return mCanRun && mDatabase != nullptr && (mIsDotnet || mGuardsNullHost);
+    }
+
+    bool script_build::compiles_by_itself() const noexcept {
+        const auto *project = mContext != nullptr ? mContext->project() : nullptr;
+        return mCompilesByItself && takes_part() && project != nullptr && project->description().scripting.hotReload;
     }
 
     f64 script_build::now() const {
@@ -471,6 +478,21 @@ namespace conjure::editor {
             return;
         }
         const bool hasStopped = std::exchange(mWasPlaying, false);
+        // A setting edit and its Undo both replace the editor's project settings. The startup configuration
+        // does not follow them. Enabling the switch also catches edits made before the next database look.
+        const bool automatic = compiles_by_itself();
+        const bool enabled = automatic && !mWasAutomatic;
+        mWasAutomatic = automatic;
+        if (enabled) {
+            mRevision = mDatabase->revision();
+            check_inputs();
+            mSeen = mListed;
+            mSeenAt = -QUIET_SECONDS;
+            mSections.clear();
+            mWarnedRevision.reset();
+            mIsBuiltElsewhere = false;
+            return;
+        }
         // The database's list is read only when it has changed, and at most twice a second: during an import it
         // changes all the time.
         const f64 time = now();
@@ -502,7 +524,7 @@ namespace conjure::editor {
         if (mIsBuiltElsewhere) {
             // The other editor's build may be just the one that is needed; without it, must_compile() tries again.
             mIsBuiltElsewhere = false;
-            if (mChanges.is_current() && !is_loaded()) {
+            if (must_load()) {
                 load_build("Compiled by another editor");
             }
         }
@@ -517,8 +539,12 @@ namespace conjure::editor {
     }
 
     bool script_build::is_free() const {
-        if (!mCompilesByItself || mOwn != nullptr || compiled_count(mScripts) == 0 ||
-            now() - mSeenAt < QUIET_SECONDS) {
+        return mOwn == nullptr && allows_automatic_work() && now() - mSeenAt >= QUIET_SECONDS &&
+          compiled_count(mScripts) != 0;
+    }
+
+    bool script_build::allows_automatic_work() const {
+        if (!compiles_by_itself()) {
             return false;
         }
         const editor_host *host = mContext->host();
@@ -738,6 +764,7 @@ namespace conjure::editor {
         mTried = mInputs;
         mNeedsSdk = false;
         mOwn = std::make_unique<own_compile>();
+        mOwn->forPlay = mPlay.has_value();
         mOwn->clientId = mContext->events().register_client({});
         mContext->register_response_sink(mOwn->clientId, [this](const protocol_response &answer) {
             if (mOwn != nullptr) {
@@ -761,12 +788,18 @@ namespace conjure::editor {
         if (mOwn == nullptr || !mOwn->answer.has_value()) {
             return;
         }
+        const bool requested = mOwn->forPlay || mPlay.has_value();
         protocol_response answer = std::move(*mOwn->answer);
         mContext->unregister_response_sink(mOwn->clientId);
         mContext->events().unregister_client(mOwn->clientId);
         mOwn.reset();
         if (answer.ok) {
             take_warnings(answer, false);
+            // Always report diagnostics. Only the automatic load waits for Hot reload or a question
+            // to be settled. must_load() checks again without starting another build.
+            if (!requested && !allows_automatic_work()) {
+                return;
+            }
             load_build(
               std::format("Scripts compiled in {:.1f} s", answer.result.root()["durationMs"].as_f64() / 1000.0)
             );
@@ -1015,9 +1048,12 @@ namespace conjure::editor {
     void script_build::refresh_sections() {
         const bool running = mContext != nullptr && mContext->can_run_scripts();
         const bool compiling = mContext != nullptr && mContext->script_compile_pending();
-        if (compiling != mShowsCompile || running != mShowsRuntime) {
+        const auto *project = mContext != nullptr ? mContext->project() : nullptr;
+        const bool hotReloadOff = project != nullptr && !project->description().scripting.hotReload;
+        if (compiling != mShowsCompile || running != mShowsRuntime || hotReloadOff != mShowsHotReloadOff) {
             mShowsCompile = compiling;
             mShowsRuntime = running;
+            mShowsHotReloadOff = hotReloadOff;
             mSections.clear();
             mWarnedRevision.reset();
         }
@@ -1170,6 +1206,10 @@ namespace conjure::editor {
             case state_type::NOT_RUNNING:    // per instance, decided in Play by the Inspector
             case state_type::LOADED:
                 break;
+        }
+        if (mShowsHotReloadOff && !mChanges.is_current() &&
+            (result.state == state_type::CHANGED || result.state == state_type::NOT_COMPILED)) {
+            result.tooltip += " Hot reload is off. Choose Compile scripts or Play to use your changes.";
         }
         return result;
     }

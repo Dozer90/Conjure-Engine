@@ -14,6 +14,10 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/text/register.h"
 
+#if !CONJURE_DISTRIBUTION && defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_assets.h"
+#endif
+
 #include <format>
 #include <optional>
 #include <span>
@@ -165,10 +169,16 @@ core::result<void> assets_subsystem::startup(engine_context &context) {
         );
 
 #if !CONJURE_DISTRIBUTION
-        // The watcher's stat pass runs on a job thread every 500 ms and allocates its file table there, so
-        // it exists only when asked for (assets_settings::hotReload, off in headless_defaults()): a headless
-        // frame, a benchmark or a server never pays for it (09 item 15a).
-        if (context.config->assets.hotReload) {
+        // A windowed editor needs the script list even when other asset imports are off. The person can
+        // enable automatic compilation or undo a setting later without reopening the project. Take the
+        // same baseline before the initial scan in both modes. Headless defaults still do no stat passes.
+        const auto &config = *context.config;
+        bool watchSources = config.assets.hotReload;
+    #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        watchSources = watchSources || (config.editor && !config.headless && config.runsProjectCode &&
+          config.scripting.enabled && context.project != nullptr);
+    #endif
+        if (watchSources) {
             mServices->fileWatcher =
               std::make_unique<assets::polling_file_watcher>(*databaseFileSystem, mServices->jobs);
             mServices->fileWatcher->add_root(mAssetsMountRoot);
@@ -182,7 +192,7 @@ core::result<void> assets_subsystem::startup(engine_context &context) {
             CONJURE_LOG_DEBUG(LOG_ENGINE, "assets: hot reload disabled by configuration");
         }
 #endif
-        if (mServices->hotReload == nullptr) {
+        if (mServices->hotReload == nullptr || !context.config->assets.hotReload) {
             mServices->assetManager->set_cache_repair_hook(
               [database = mServices->assetDatabase.get()](const assets::asset_id &id) {
                   return database->request_cache_repair(id);
@@ -285,6 +295,12 @@ void assets_subsystem::begin_frame(engine_context &context) {
     mServices->assetManager->begin_frame(frameIndex);
     mServices->assetManager->update();
     if (mServices->hotReload != nullptr) {
+#if !CONJURE_DISTRIBUTION && defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (!context.config->assets.hotReload) {
+            mServices->hotReload->update_sources(scripting::SCRIPT_SOURCE_EXTENSION);
+            return;
+        }
+#endif
         mServices->hotReload->update();
     }
 }

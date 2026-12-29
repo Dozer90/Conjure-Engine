@@ -23,6 +23,7 @@
     #include "conjure/editor/editor_error.h"
     #include "conjure/editor/play_controller.h"
     #include "conjure/editor/protocol/protocol_message.h"
+    #include "conjure/engine/application.h"
     #include "conjure/engine/engine_context.h"
     #include "conjure/engine/project_scripts.h"
     #include "conjure/scripting/script_class_registry.h"
@@ -196,6 +197,12 @@ namespace {
         /// </summary>
         void write(std::string_view name, std::string_view text) const {
             editor_test::write_file_with_folders(script_file(project(), name), text);
+        }
+
+        void set_hot_reload(bool enabled) {
+            const auto scriptSettings = core::json::object({{"hot_reload", enabled}});
+            const auto settings = core::json::object({{"scripting", scriptSettings}});
+            (void) editor.ok("project.set_settings", core::json::object({{"settings", settings}}));
         }
 
         void write_assembly(std::string_view content) const {
@@ -516,6 +523,27 @@ TEST_SUITE("editor/script_build") {
         CHECK(excluded.lines[0] == "In a bin or obj folder:");
         CHECK(excluded.lines[1] == "not compiled");
         CHECK(excluded.tooltip.find("Left.cs") != std::string::npos);
+    }
+
+    TEST_CASE("script_build - stale tooltips keep their explanation and follow Hot reload and Undo") {
+        script_editor session{};
+        session.save("Swing.cs", std::string(SWING_SOURCE) + "// saved");
+        session.save("Door.cs", "namespace Game; public class Door : ConjureScript { }\n");
+        REQUIRE_FALSE(session.scripts.require_current().has_value());
+        const auto swing = scripting::script_name_hash("Game.Swing");
+        const auto door = scripting::script_name_hash("Game.Door");
+        const auto check_plain = [&]() {
+            CHECK(session.scripts.section(swing, {}).tooltip == "Swing.cs changed.");
+            CHECK(session.scripts.section(door, {}).tooltip == "Use Assets > Compile scripts.");
+        };
+        check_plain();
+        session.set_hot_reload(false);
+        CHECK(session.scripts.section(swing, {}).tooltip ==
+          "Swing.cs changed. Hot reload is off. Choose Compile scripts or Play to use your changes.");
+        CHECK(session.scripts.section(door, {}).tooltip ==
+          "Use Assets > Compile scripts. Hot reload is off. Choose Compile scripts or Play to use your changes.");
+        (void) session.editor.ok("history.undo");
+        check_plain();
     }
 
     TEST_CASE("script_build - twenty unchanged script sections reuse their text") {
@@ -918,6 +946,329 @@ TEST_SUITE("editor/script_build") {
     /*===========================================================================*/
     /*===========================================================================*/
     // Compiling without being asked
+
+    TEST_CASE("script_build - Hot reload off accepts the current opening build but waits after an edit") {
+        auto options = window_options();
+        options.extraProjectJson = R"("scripting":{"hot_reload":false})";
+        script_editor session(options);
+        REQUIRE(session.runtime.is_assembly_loaded());
+        CHECK_FALSE(session.scripts.compiles_by_itself());
+        session.save("Swing.cs", "// changed\n");
+        session.wait_a_second();
+        session.clock.advance(10.0);
+        session.editor.pump(2);
+        CHECK_FALSE(session.compiling());
+        CHECK(session.scripts.state() == script_build_state::OUTDATED);
+        CHECK(session.runtime.stats().reloadCount == 0);
+    }
+
+    TEST_CASE("script_build - Hot reload on or Undo checks stale sources immediately") {
+        auto options = window_options(&write_outdated_project);
+        options.extraProjectJson = R"("scripting":{"hot_reload":false})";
+        script_editor session(options);
+        session.wait_a_second();
+        REQUIRE_FALSE(session.compiling());
+        REQUIRE_FALSE(session.runtime.is_assembly_loaded());
+        session.save("Swing.cs", "// even newer\n");
+        session.editor.pump(1);
+        CHECK_FALSE(session.compiling());
+        session.set_hot_reload(true);
+        SUBCASE("switch") {}
+        SUBCASE("Undo Off") {
+            session.set_hot_reload(false);
+            (void) session.editor.ok("history.undo");
+        }
+        SUBCASE("Undo twice and Redo") {
+            session.set_hot_reload(false);
+            (void) session.editor.ok("history.undo");
+            (void) session.editor.ok("history.undo");
+            session.wait_a_second();
+            REQUIRE_FALSE(session.compiling());
+            session.save("Swing.cs", "// changed again\n");
+            session.editor.pump(1);
+            (void) session.editor.ok("history.redo");
+        }
+        session.editor.pump(1);     // no more time has passed
+        REQUIRE(session.compiling());
+        session.finish_build();
+        CHECK(session.scripts.is_loaded());
+    }
+
+    TEST_CASE("script_build - enabling Hot reload rechecks a saved source before the watcher reports it") {
+        auto options = window_options();
+        options.extraProjectJson = R"("scripting":{"hot_reload":false})";
+        script_editor session(options);
+        REQUIRE(session.scripts.is_loaded());
+        session.write("Swing.cs", "// saved just now\n");
+        session.set_hot_reload(true);
+        session.editor.pump(1);
+        REQUIRE(session.compiling());
+        session.finish_build();
+        CHECK(session.scripts.is_loaded());
+    }
+
+    TEST_CASE("script_build - enabling Hot reload cannot start work behind a trust prompt") {
+        auto options = window_options(&write_outdated_project);
+        options.extraProjectJson = R"("scripting":{"hot_reload":false})";
+        script_editor session(options);
+        const auto other = session.project() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        write_compiled_project(other);
+        editor_context &context = session.editor.context();
+        context.set_trust_prompt_enabled(true);
+        session.set_hot_reload(true);
+        SUBCASE("switch") {}
+        SUBCASE("Undo Off") {
+            session.set_hot_reload(false);
+            (void) session.editor.ok("history.undo");
+        }
+        const auto path = core::json::object({{"path", other.generic_string()}});
+        REQUIRE(session.editor.fail("project.open", path) == protocol_error_code::PROJECT_NOT_TRUSTED);
+        REQUIRE(context.trust_prompt().has_value());
+        session.editor.pump(1);
+        CHECK_FALSE(session.compiling());
+        session.wait_a_second();
+        CHECK_FALSE(session.runtime.is_assembly_loaded());
+        CHECK_FALSE(std::filesystem::exists(other / ".conjure" / "scripts" / "classes.json"));
+    }
+
+    TEST_CASE("script_build - Hot reload batches the first saved scripts even at zero game speed") {
+        script_editor session(window_options([](const std::filesystem::path &folder) {
+            editor_test::write_file_with_folders(
+              engine::game_project_file(folder),
+              "<Project Sdk=\"Microsoft.NET.Sdk\" />"
+            );
+            editor_test::write_script_build(folder, R"({"classes":[]})");   // output for the fake compiler
+        }));
+        REQUIRE(session.scripts.state() == script_build_state::NO_SCRIPTS);
+        session.editor.context().engine().set_time_scale(0.0f);
+        const editor_test::info_log_scope infoLines = {};
+        for (int batch = 0; batch < 3; ++batch) {
+            for (int file = 0; file < 8; ++file) {
+                session.save(std::format("Area{}/Room{}.cs", batch, file), "// rooms\n");
+            }
+            session.editor.pump(1);
+            CHECK_FALSE(session.compiling());
+            session.clock.advance(0.5);
+        }
+        session.editor.pump(1);
+        CHECK_FALSE(session.compiling());
+        session.clock.advance(0.5);
+        session.editor.pump(1);
+        REQUIRE(session.compiling());
+        session.finish_build();
+        CHECK(session.scripts.is_loaded());
+        CHECK(session.scripts.scripts().size() == 24);
+        CHECK(session.count_lines(core::log_level::INFO, COMPILED) == 1);
+    }
+
+    TEST_CASE("script_build - turning off drops an automatic result but keeps a requested build") {
+        script_editor session(window_options(&write_outdated_project));
+        const editor_test::info_log_scope infoLines = {};
+        bool started = false;
+        bool requested = false;
+        bool cancelled = false;
+        SUBCASE("automatic") {
+            session.editor.pump(1);
+        }
+        SUBCASE("Play asked for the build") {
+            requested = true;
+            session.scripts.request_play([&started]() { started = true; });
+            SUBCASE("Play waits") {}
+            SUBCASE("Cancel drops Play only") {
+                cancelled = true;
+                session.scripts.cancel_play();
+            }
+        }
+        SUBCASE("Play joined an automatic build") {
+            requested = true;
+            session.editor.pump(1);
+            session.scripts.request_play([&started]() { started = true; });
+        }
+        REQUIRE(session.compiling());
+        session.set_hot_reload(false);
+        REQUIRE(session.compiling());
+        session.finish_build();
+        session.wait_a_second();
+        CHECK(session.scripts.state() == script_build_state::CURRENT);
+        CHECK(session.runtime.is_assembly_loaded() == requested);
+        CHECK(started == (requested && !cancelled));
+        CHECK(session.count_lines(core::log_level::INFO, COMPILED) == (requested ? 1U : 0U));
+        if (!requested) {
+            session.set_hot_reload(true);
+            session.editor.pump(1);
+            CHECK(session.scripts.is_loaded());
+            CHECK_FALSE(session.compiling());
+        }
+    }
+
+    TEST_CASE("script_build - a late automatic failure still reports its error once") {
+        script_editor session(window_options(&write_outdated_project), BUILD_FAILS);
+        session.editor.log().allow_errors();
+        const editor_test::info_log_scope infoLines = {};
+        editor_context &context = session.editor.context();
+        session.editor.pump(1);
+        REQUIRE(session.compiling());
+        SUBCASE("a trust question is open") {
+            context.set_trust_prompt_enabled(true);
+            REQUIRE(context.raise_trust_prompt(session.tools.path()));
+        }
+        SUBCASE("Hot reload was turned off") {
+            session.set_hot_reload(false);
+        }
+        session.finish_build();
+        constexpr std::string_view ERROR_LINE = "Swing.cs(3,1): CS1002: ; expected";
+        CHECK(session.count_lines(core::log_level::ERR, ERROR_LINE) == 1);
+        CHECK(session.scripts.state() == script_build_state::FAILED);
+        if (context.trust_prompt().has_value()) {
+            context.dismiss_trust_prompt();
+        } else {
+            session.set_hot_reload(true);
+        }
+        session.wait_a_second();
+        CHECK_FALSE(session.compiling());
+        CHECK(session.count_lines(core::log_level::INFO, "Compiling 1 script") == 1);
+        CHECK(session.count_lines(core::log_level::ERR, ERROR_LINE) == 1);
+    }
+
+    TEST_CASE("script_build - a late warning arrives immediately and only the load waits") {
+        script_editor session(
+          window_options(&write_outdated_project),
+          "when build build-list build_list.txt echo-exit 0 Swing.cs(3,1): warning CS0169: never used [Game.csproj]\n"
+          "echo 10.0.100\n"
+        );
+        editor_test::write_build_list(session.editor);
+        const editor_test::info_log_scope infoLines = {};
+        editor_context &context = session.editor.context();
+        session.editor.pump(1);
+        REQUIRE(session.compiling());
+        SUBCASE("a trust question is open") {
+            context.set_trust_prompt_enabled(true);
+            REQUIRE(context.raise_trust_prompt(session.tools.path()));
+        }
+        SUBCASE("Hot reload was turned off") {
+            session.set_hot_reload(false);
+        }
+        session.finish_build();
+        constexpr std::string_view WARNING_LINE = "Swing.cs(3,1): CS0169: never used";
+        CHECK(session.count_lines(core::log_level::WARN, WARNING_LINE) == 1);
+        CHECK(session.scripts.state() == script_build_state::CURRENT);
+        session.wait_a_second();
+        CHECK_FALSE(session.runtime.is_assembly_loaded());
+        if (context.trust_prompt().has_value()) {
+            context.dismiss_trust_prompt();
+        } else {
+            session.set_hot_reload(true);
+        }
+        session.editor.pump(1);
+        CHECK(session.scripts.is_loaded());
+        session.wait_a_second();
+        CHECK_FALSE(session.compiling());
+        CHECK(session.count_lines(core::log_level::INFO, "Compiling 1 script") == 1);
+        CHECK(session.count_lines(core::log_level::INFO, "Scripts loaded: 1 class") == 1);
+        CHECK(session.count_lines(core::log_level::WARN, WARNING_LINE) == 1);
+    }
+
+    TEST_CASE("script_build - a busy answer during a question still notices the other editor's build") {
+        script_editor session(window_options(&write_outdated_project));
+        auto other = core::file_lock::try_acquire(
+          session.project() / ".conjure" / "scripts" / "build.lock",
+          core::file_lock_open::CREATE
+        );
+        CONJURE_REQUIRE_OK(other);
+        REQUIRE(other.value().held());
+        session.editor.pump(1);     // the lock refused this build, the answer arrives next tick
+        editor_context &context = session.editor.context();
+        context.set_trust_prompt_enabled(true);
+        REQUIRE(context.raise_trust_prompt(session.tools.path()));
+        session.editor.pump(1);
+        editor_test::write_script_build(session.project(), SWING_CLASS);
+        other.value().release();
+        session.wait_a_second();
+        CHECK_FALSE(session.runtime.is_assembly_loaded());
+        context.dismiss_trust_prompt();
+        session.editor.pump(1);
+        CHECK_FALSE(session.compiling());
+        CHECK(session.scripts.is_loaded());
+    }
+
+    TEST_CASE("script_build - Hot reload off leaves an agent's compile and explicit reload separate") {
+        script_editor session{};
+        session.save("Swing.cs", "// changed\n");
+        session.write_assembly("the agent's build");
+        editor_test::parked_client agent(session.editor);
+        REQUIRE_FALSE(agent.dispatch("script.compile").has_value());
+        session.set_hot_reload(false);
+        REQUIRE(agent.wait().ok);
+        session.wait_a_second();
+        CHECK(session.scripts.state() == script_build_state::CURRENT);
+        CHECK(session.runtime.stats().reloadCount == 0);
+        (void) session.editor.ok("script.reload");
+        session.wait_a_second();
+        CHECK(session.runtime.stats().reloadCount == 1);
+        CHECK(session.scripts.is_loaded());
+    }
+
+    TEST_CASE("script_build - Hot reload off stops waiting for another editor's build") {
+        script_editor session(window_options(&write_outdated_project));
+        auto other = core::file_lock::try_acquire(
+          session.project() / ".conjure" / "scripts" / "build.lock",
+          core::file_lock_open::CREATE
+        );
+        CONJURE_REQUIRE_OK(other);
+        REQUIRE(other.value().held());
+        session.editor.pump(2);     // the editor has tried and the lock was held
+        session.set_hot_reload(false);
+        editor_test::write_script_build(session.project(), SWING_CLASS);
+        other.value().release();
+        session.wait_a_second();
+        CHECK_FALSE(session.runtime.is_assembly_loaded());
+        CHECK_FALSE(session.compiling());
+        session.set_hot_reload(true);
+        session.editor.pump(1);
+        CHECK(session.scripts.is_loaded());
+    }
+
+    TEST_CASE("script_build - a saved script waits through Pause and Stop when Hot reload is off") {
+        script_editor session{};
+        session.set_hot_reload(false);
+        (void) session.editor.ok("play.start");
+        session.save("Swing.cs", "// changed in Play\n");
+        session.wait_a_second();
+        (void) session.editor.ok("play.pause");
+        session.wait_a_second();
+        CHECK_FALSE(session.compiling());
+        CHECK(session.runtime.stats().reloadCount == 0);
+        (void) session.editor.ok("play.stop");
+        session.wait_a_second();
+        CHECK_FALSE(session.compiling());
+        CHECK(session.runtime.stats().reloadCount == 0);
+        bool started = false;
+        session.scripts.request_play([&started]() { started = true; });
+        REQUIRE(session.compiling());
+        session.finish_build();
+        CHECK(started);
+        CHECK(session.scripts.is_loaded());
+    }
+
+    TEST_CASE("script_build - enabling Hot reload and undoing Off in Safe Mode cannot run project code") {
+        auto options = window_options();
+        options.safeMode = true;
+        options.extraProjectJson = R"("scripting":{"hot_reload":false})";
+        script_editor session(options, LEAVES_A_TRACE);
+        REQUIRE(session.editor.context().safe_mode());
+        session.set_hot_reload(true);
+        session.wait_a_second();
+        CHECK_FALSE(session.runtime.is_assembly_loaded());
+        session.set_hot_reload(false);
+        session.save("Swing.cs", "// changed\n");
+        (void) session.editor.ok("history.undo");
+        session.wait_a_second();
+        CHECK_FALSE(session.scripts.compiles_by_itself());
+        CHECK_FALSE(session.compiling());
+        CHECK_FALSE(session.runtime.is_assembly_loaded());
+        CHECK_FALSE(std::filesystem::exists(session.project() / "dotnet_ran.txt"));
+    }
 
     TEST_CASE("script_build - only a window compiles by itself") {
         CHECK(editor_application::compiles_scripts({}));

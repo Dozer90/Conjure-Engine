@@ -75,6 +75,7 @@ source + <source>.meta --scan--> asset_record (hash, importer, settings) --impor
 cache / pack / memory source --load() job: read + load_cpu--> completion --update(): finalise--> publish
 asset_slot.object + type <-- asset_ref<T>::get()              events LOADED/RELOADED/FAILED/UNLOADED
 watcher poll -> hot_reload_controller -> database.import(dirty) -> manager.reload(changed + flagged dependents)
+watcher poll -> update_sources(".cs") -> database.import(C# sources whose file or sidecar changed), no live reload
 asset_cooker: scan -> closure -> import stale -> extendRoots -> export inspectors -> pack_writer (uuid-sorted TOC,
               dedup payloads) -> content.cpak
 ```
