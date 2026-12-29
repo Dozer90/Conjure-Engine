@@ -162,6 +162,9 @@ indices. `parse_json` / `to_json` are the `.cmat` text form, `parse_blob` / `wri
 `.cmat` key for a glTF spelling when that key exists at the same level (a top-level `baseColorFactor` is reported
 as "did you mean 'baseColourFactor'?", a `baseColor` inside `textures` as "did you mean 'baseColour'?").
 
+For a new material, `asset.create_material` starts with metallic 0 and roughness 0.5.
+A hand-written `.cmat` that omits both factors gets the glTF defaults of 1 and 1.
+
 Every factor in a `.cmat` must be a finite number within the `f32` range. `parse_json` refuses anything else with
 `INVALID_ARGUMENT` naming the factor: `null`, `"inf"` and a number such as `1e39`, also as a component of
 `baseColourFactor` or `emissiveFactor`. A missing factor keeps its default. A `material_desc` built in code can still
@@ -219,6 +222,11 @@ meshes](../../physics/guides/bodies-and-colliders.md#collision-meshes)). Skins, 
 unknown extensions are warnings; malformed files are `PARSE_FAILURE` (the document is validated first: an accessor or
 buffer view that reaches past its buffer, a `byteStride` above 252, a node cycle or a `COLOR_0` that is not `VEC3` or
 `VEC4` is malformed), missing buffers `NOT_FOUND`, points and lines `UNSUPPORTED`. Node trees of any depth import.
+
+If you construct a `gltf_asset_importer` yourself, supply a collision cooker as well as a collision
+mode. The cooker can also rebuild an existing `collision/<index>` part after collision is turned off
+so references to its UUID keep working. With `EXACT`, a warning counts lost triangles against
+distinct faces. If one mesh cannot make a shape, the warning names it and the others can still cook.
 
 The importer also refuses what would make a broken or oversized asset:
 

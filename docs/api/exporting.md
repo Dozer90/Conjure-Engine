@@ -104,6 +104,8 @@ With **Check Game Startup** on, the export runs the finished game before it take
 game runs for 60 frames, without a window or sound. What it keeps with [`Save`](csharp/Conjure/Save.md) goes into a
 temporary folder, so the check leaves your own saved games alone. The check passes when the startup scene loads, no
 script stops with an exception, and the game gets through all 60 frames.
+A script created at the very end of frame 60 can pass this check before its first update.
+Play past that point to check what it does.
 
 If an agent sends `project.export`, read `startupCheck` in the reply. A successful check has `status`
 set to `passed`. The list in `steps` can end at `write_project` even when the check ran.
@@ -215,6 +217,9 @@ Open the folder and run the program with your game's name. It finds the `project
 **Startup scene** in a window that your project's **Window** settings describe
 ([Project Settings](project-settings.md#window)). If you chose an aspect ratio there, the picture keeps that shape and
 black bars fill the rest of the window ([Aspect ratio](project-settings.md#aspect-ratio)).
+
+Two exported games with the same project name share [saved data](first-csharp-script.md#saving-data).
+If you distribute them together, give each project its own name.
 
 A game with C# scripts needs the .NET 10 Runtime on the player's computer unless you exported it **Self-contained**
 ([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)). Where it is missing, the game shows a message

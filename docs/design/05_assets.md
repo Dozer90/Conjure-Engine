@@ -538,8 +538,9 @@ imported again. An entry the importer does not produce refuses nothing.
 A scan asks for an import that the cached files alone would not in three cases: a source that had the record and loses
 it at the scan, a source that comes back from `MISSING_SOURCE` and finds its uuid taken, and a source imported before
 whose last import failed, once no uuid of its meta is contested (how the original gets its sub-asset back after the copy
-was deleted or repaired). The mark is not saved, so a scan that leaves one writes no snapshot; the import that follows
-does. Nothing else is noticed: an entry removed from the original's meta by mistake and put back after a start leaves
+was deleted or repaired). When an import still has to report a lost sub-asset, the scan leaves the snapshot to
+that import. An intervening edit or cache repair saves the outstanding request too. An entry removed from the
+original's meta by mistake and put back after a start leaves
 the original without that sub-asset, with no message, until it is imported again.
 
 Amended 2026-12-23 (#83, A9-5). An import stages every cached file of a source first and puts them in place only when
@@ -563,8 +564,9 @@ with the size its header gives, so a file that was cut short is stale at the nex
 right size is found by a full read: a load, which fails with `CACHE_CORRUPT`, or a cook. Hot reload then imports the
 source once and asks the load again; until the slot has loaded or its source changes, it does not import for it a second
 time. A cook reads the cached files of its members when the closure is complete, imports the source of each that is
-missing or damaged, once, with a WARN, and builds the closure again. Without hot reload (a headless run) the next cook
-repairs it.
+missing or damaged, once, with a WARN, and builds the closure again. Without hot reload, the load fails and the
+database saves a request to import the source again at the next start. Damaged parts share that request. If the
+save fails, the warning identifies the affected asset.
 
 Amended 2026-12-24 (#83). An import replaces the cached files at once and the snapshot is saved later. When the process
 ended in between, the next start had a cached file that matched its source beside a record with the dependency list of

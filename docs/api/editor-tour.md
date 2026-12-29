@@ -131,8 +131,10 @@ are still there after you restart the editor.
 <!-- screenshot: editor-tour/hierarchy: the Hierarchy panel alone, scene row expanded, the SphereGrid entity expanded to show its children and Helmet selected; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
 ![The Hierarchy panel, with SphereGrid expanded and Helmet selected](images/editor-tour/hierarchy.jxl)
 
-The Hierarchy lists every entity in the scene as a tree. Its top row is the scene itself, by name, with a dot while it
-has unsaved changes. An entity with children shows how many it has, and an arrow that expands or collapses it. A
+The Hierarchy lists every entity in the scene as a tree. The top row shows the scene's file name
+without `.scene.json`, or the scene's name until you first save. Rest the pointer there for the path
+from the project folder. A dot marks unsaved changes.
+An entity with children shows how many it has, and an arrow that expands or collapses it. A
 disabled entity is drawn dimmed. Small icons mark cameras, entities with a script, groups, and prefab instances. The
 footer counts the scene's entities and how many are selected.
 
@@ -167,8 +169,10 @@ What you can do here:
   **Cube**, **Sphere**, **Plane**, **Cylinder**, and **Capsule**, **Light** with **Directional**, **Point**, and
   **Spot**, **Camera**, **Sprite**, and **Sound**. A shape comes with a collider. The new entity goes under the one you
   selected last, or at the root when nothing is selected.
+  If a script removed that entity during Play, the new one goes at the root even when others are still selected.
 - **Delete.** Press Del while the tree or the Scene view has the keyboard to delete the selection. In the Assets panel
   Del deletes the selected file or folder instead; from anywhere else, use **Edit > Delete Selection**.
+  During Play the editor skips entities that have already gone. Stop restores the scene you started with.
 
 Right-click a row for its menu:
 
@@ -284,8 +288,10 @@ Object**. A mesh slot also takes a whole model: when the model has several meshe
 A number is kept within the limits its component allows. A whole drag of a field is one step to undo, and
 so is each value you type or choose. An edit the entity cannot take changes nothing: the [Console](#console) says why,
 and the field shows the value it had.
+The pointer disappears while you drag a number, so you can keep dragging past either edge of the screen.
+Release the button to bring it back where you pressed.
 
-Two components follow rules worth knowing before you set them:
+These components have rules worth knowing before you set them.
 
 - **Sprite**: a sprite whose **Space** is Screen always draws in front of one whose space is World. Of two overlapping
   sprites in the same space, the one with the higher **Layer** draws in front, and within one layer the one with the
@@ -295,6 +301,9 @@ Two components follow rules worth knowing before you set them:
   For an imported model, check the child entities for extra materials. If one mesh needs more than 32
   groups of slots, the Console names the mesh and the first material replaced by **Materials** [7].
   Split that mesh in your modelling tool and export the model again.
+  To colour just this object, change **Colour**. White leaves the materials' colours unchanged.
+- **Moving Platform** helps crates follow a starting or turning platform. Search for it in **Add Component**
+  on the platform itself. Use a kinematic or dynamic body, or a character controller.
 
 A prefab instance's root shows a **Prefab** banner with the prefab's path and, if the instance has overrides, how many.
 **Revert** puts the instance back as its prefab has it, and **Apply** writes the instance's changes back into the
@@ -314,6 +323,36 @@ and press **Apply** on that wheel, nothing is written. The reason names both pre
 
 The Inspector shows your scripts and their fields as well. [Your first C# script](first-csharp-script.md) covers
 them.
+
+#### Doors, Wheels, Lifts, and Drawers
+
+Give the moving object a solid collider and a **Rigid body** with **Motion type** set to **Dynamic**.
+In the Inspector choose **Add Component**, then **Joint**. Leave **Other (World)** as it is to fasten
+the object to the scene. To fasten it to a moving support, drag the support from the Hierarchy into
+**Other**. The support needs a solid collider too.
+
+Start with the object in its closed or resting position. **Anchor** is the pivot in local metres before
+scaling, and **Axis** gives the local direction. Try these with the object upright and its scale set to 1.
+
+- **Door.** For a door 1 m wide with its origin in the centre, set **Kind** to **Hinge**, **Anchor** to
+  `(-0.5, 0, 0)`, and **Axis** to `(0, 1, 0)`. Turn on **Limits** and set **Minimum Angle** to 0° and
+  **Maximum Angle** to 90°. Push the right edge towards the door's local −Z side to swing it a
+  quarter turn about its left edge. To open it the other way, set **Minimum Angle** to −90° and
+  **Maximum Angle** to 0°.
+- **Wheel.** Put the origin at the hub. Choose **Hinge**, leave **Anchor** at zero, and set **Axis**
+  along the axle, for example `(1, 0, 0)`. Leave **Limits** off. Set **Drive** to **Speed** and
+  **Angular Speed** to 180° per second for one turn every two seconds.
+- **Lift.** Choose **Slider**, use **Axis** `(0, 1, 0)`, turn on **Limits**, and set **Minimum Travel**
+  to 0 m and **Maximum Travel** to 3 m. Set **Drive** to **Speed** and **Speed** to 0.5 m/s.
+  The lift rises three metres in about six seconds and stops.
+- **Drawer.** Choose **Slider** with **Axis** `(0, 0, 1)` pointing out of the cabinet. Turn on **Limits**,
+  set **Minimum Travel** to 0 m and **Maximum Travel** to 0.4 m, and leave **Drive** off.
+  Pull the drawer out along the rail. It stops 40 cm from the closed position.
+
+Turn on **Physics** in the Scene view to check the pivot and axis. If **Other (Missing)** appears,
+choose a new partner or turn on **To World**. To duplicate an assembly, put both ends under one
+parent and duplicate that parent. The copied joint then connects to the copied partner. If you select
+the two ends side by side and duplicate them, the copied joint stays connected to the original partner.
 
 #### The scene's settings
 
@@ -342,6 +381,9 @@ The **Game** panel shows what the player sees: the scene through the game's main
 post-processing. It shows no editor marks, no gizmo and no grid, and you cannot select anything in it. Where the game
 draws nothing it shows black, as the finished game does. In the picture, the **FEATURE_TEST** label and the coloured
 wire shapes are the sample game's own debug drawing, not editor marks.
+
+If any camera has **Is main** on, only those cameras compete. The highest **Priority** wins.
+Give your preferred camera a higher number to avoid a tie, which goes to the first camera the game finds.
 
 The Game panel works while you edit too, so you can check the game camera's view without playing. When no enabled
 entity has a camera component, it says **No camera shows the game: give an enabled entity a camera component**.
@@ -708,6 +750,7 @@ as it is, and Properties tells you to make a new one.
 
 You can look at other files meanwhile: each keeps its changes while the project is open. Play uses the settings you
 applied last. You can also press **Apply** while the game plays. The new settings stay after you stop.
+If the file disappears before the import, restore it and press **Apply** again to use the waiting changes.
 
 To go back to a setting's default, right-click the row and choose **Use default**, then press **Apply**. For
 **Collision** that is **None**, although a model you import starts with **Exact**. **Copy setting name**, in the same
@@ -744,8 +787,9 @@ level or the category to resize that column; the message takes the rest.
   shows the levels you tick; at the start, **Info** and the ones after it. The editor remembers your choice.
 - **Filter by category** shows only the lines whose category contains what you type, in any letter case: `script` finds
   `scripting`.
-- **Group duplicates** puts equal messages on one line, with their number in brackets. Click the line to see when each
-  of them came. It is on at the start.
+- **Group duplicates** puts matching messages together at the time of the latest one. Click the row to
+  see the individual times. While you read an expanded group, another copy keeps your place. Grouping
+  is on at the start.
 - **Auto-scroll** keeps the list at its newest line while you are at the bottom.
 - **Clear** empties the Console.
 
@@ -811,6 +855,8 @@ frame (**Frame**), the time each stage of the frame took (**Phases**), the numbe
 temporary memory (**World**), and, when scripts run, the memory your scripts allocate and how often it is collected
 (**Scripts**). Tick **Pause** to hold the plot still; the numbers stay live. Each section has its own line between
 the names and the numbers, which you drag as in the Inspector.
+Widen the panel to see **Working**, the frame time left after subtracting the wait for the next frame.
+**Phases** then shows a bar for each stage. The longest bar fills the scale for that frame.
 
 The Scene panel keeps drawing behind the Game tab, so close the Scene panel when you measure your game's frame time.
 
@@ -824,10 +870,12 @@ first: **Window > AI Session**) lets you send those commands yourself, and see t
 
 Type a command in the field at the top and press Enter or **Send**. A command name alone works, such as
 `editor.state`, and so does a name followed by its arguments as JSON, such as `entity.create {"name":"Player"}`.
-The list below has a line for each request, with its time; when one fails, its line says why in the colour of errors.
-Click a line to see what was sent and what came back, each with its own **Copy** button. Right-click a line and choose
-**Copy line** to copy its answer. The footer shows whether the editor is listening, on which port, and how many agents
-are connected.
+Each request has one row with its result. Rest the pointer on a shortened row to read it in full.
+Expand a batch to find which command failed and which changes were rolled back.
+
+Expand a command to compare **Sent** and **Received**. Each **Copy** button gives you the whole message
+even when the preview cuts it short. Right-click a batch for **Copy Sent** or **Copy line** to copy
+its request or reply. The footer shows the connection status and the number of agents.
 
 Bare command names work only in this panel. For the JSON an agent sends, see
 [Driving the Editor from an Agent](driving-the-editor-from-an-agent.md).
@@ -888,6 +936,8 @@ axis, keeping the same point in view. The disc works in the 3D view only.
 
 Click an entity in the Scene view to select it. Hold Ctrl or Shift while you click to add an entity to the selection,
 or take it out. Click empty space to clear the selection. Each selected entity gets an outline in the accent colour.
+Selecting a parent outlines its visible children together. A box can stand in for an object with no
+visible surface.
 With the **Select** tool, a click selects when you let go of the button, since holding it and moving draws a box.
 
 You can click anything that draws something (a mesh or a sprite), and cameras, lights, and sounds by their icons. To
@@ -984,6 +1034,8 @@ In the 3D view, the light you selected last has dots of its own: **Range** and *
 **Range**, **Outer Cone**, and **Inner Cone** on a spot light. They show while both **Icons** and **Gizmos** are on in the
 view's strip. Drag a dot to change the value, which shows beside the pointer. Hold Ctrl to follow the Move step for a
 range, or the Rotate step for a cone ([Snapping](#snapping)). Escape puts the old value back.
+For a point light, **Attenuation** sets how it fades beyond **Inner Range**. Choose **Natural** for
+light that falls off with the square of the distance, or **Smooth** to adjust **Falloff** yourself.
 
 ### Snapping
 
@@ -1030,6 +1082,10 @@ camera, from that camera's **Post process** component if it has one. The rest of
 shows in the Game view only. Switch it off when the game is too dark or too bright to work in: the view then takes its
 brightness from a **Render settings** component in the scene, or from the project's **Post process** settings. The
 editor remembers your choice.
+
+With **Icons** on, an entity with several of these components gets one mark. The editor checks the
+light, camera, and sound source in that order and draws the first one switched on. If all are off,
+it dims the mark and shape of the first one it finds.
 
 <!-- screenshot: editor-tour/shading-menu: the Shading menu open under its icon, Lit checked; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
 ![The Shading menu, with Lit checked](images/editor-tour/shading-menu.jxl)
@@ -1418,8 +1474,9 @@ yours](make-it-yours.md) covers your layouts, themes, and the other ways to set 
 | Shift+right click, Shift+click | copy a value, paste it | Inspector |
 | Alt+click | pin or unpin a value | Inspector, while playing or paused |
 
-Shortcuts wait while a dialog is open. Q, W, E, R, F, and Ctrl+D do nothing while you are typing in a field, and F and
-Ctrl+D also leave the keys to your game while you play in the Game panel.
+A dialog keeps the keys that open and close it. Press Ctrl+S, Ctrl+Z, Ctrl+Y, F5, or Shift+F5 again
+after it closes to use the editor shortcut. Q, W, E, R, F, and Ctrl+D do nothing while you type in a
+field. F and Ctrl+D also leave the keys to your game while you play in the Game panel.
 
 Next: [Your first C# script](first-csharp-script.md) puts a script on an entity and makes it move.
 <!-- doc-content:body:end -->

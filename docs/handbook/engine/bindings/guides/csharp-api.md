@@ -286,6 +286,8 @@ hits nothing. Queries skip triggers and include static bodies by default. Pass `
 `RaycastHit.Entity` names the body,
 `Part` the entity whose collider was hit, and `IsTrigger` a trigger volume. An overlap has an overload that fills a
 second span with the parts.
+Pass the child as `ignore` to leave out just its colliders, or its owner to omit the entire body.
+A trigger on a child has a body of its own. For layer 31 use `LayerMask.FromIndex(31)` to set the high bit.
 `maxDistance` must be finite and non-negative
 (`ArgumentException` otherwise); there is no infinite ray, pass a world-sized distance. The casts and overlaps check
 their shapes before the physics world sees them: a non-finite origin, centre, half extent, half height or radius throws
@@ -296,6 +298,9 @@ outside the project's layer table throws `KeyNotFoundException` from `LayerName`
 `LinearVelocity` or `AngularVelocity`, or calling `CharacterController.Move`, changes the value the matching getter
 reads only when the physics world accepted the request: a refused one (a non-finite vector, a full command queue, a body
 of a kind the request does not apply to) throws and leaves the old value in place.
+
+A `MeshRenderer` holds its own asset reference per slot. The latest valid assignment waits for the mesh
+or material and its textures to reach the GPU, or just for publication when rendering is off.
 
 `AudioSource` plays the clip of an `audio_source` component: `Play`, `Stop`, `Pause`, `Resume`, `IsPlaying`,
 `Volume`, `Pitch`, `Loop`, `Clip`, and [`FadeTo`](../../audio/guides/playing-sounds.md#fade-a-scene-source).
@@ -335,6 +340,8 @@ thread do nothing and return the fallback.
 picture's pixels. A size set in fullscreen waits until the game leaves it. In the editor's Play the values start at the
 project's, last until Stop, and never change the editor's window. `Application.Quit()` ends an exported game after the
 script returns, and stops Play in the editor. `OnDestroy` still runs.
+Fullscreen uses the monitor containing the window centre. For example, set `GameWindow.Size = (1280, 720)`
+while fullscreen to request that window size on return, unless it already matches the current size.
 
 `Rng` is one random stream for the game: it starts afresh with each Play, continues across a hot reload, and
 `Rng.Seed(seed)` makes it repeat. `Ease` shapes a value from 0 to 1 and takes steps toward a goal.

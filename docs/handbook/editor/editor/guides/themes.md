@@ -174,6 +174,9 @@ pulled back until it passes.
   colour; `{"text": colour}` alone changes only the text, and a colour string keeps the base's text. `grid` and
   `gridMajor` are the Scene view's grid lines and may be translucent.
 - **The scene is never themed.** `viewportBackdrop` shows only where the scene draws nothing.
+- **Selection** uses the same opaque `accent` for the outline of the Scene selection box, silhouettes,
+  and fallback boxes. The selection box uses the same colour at 15 % opacity for its fill. A selected
+  parent and its children share one outline.
 - **Fonts** name the UI family (`ui`), the code family (`mono`) and the base size in pixels at 100 % (`size`, 8 to
   32). See [Fonts and code ligatures](fonts.md).
 - **Metrics** are the corner `rounding` (0 to 12 pixels) and the `density`: `"compact"`, `"comfortable"` or

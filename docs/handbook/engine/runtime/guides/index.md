@@ -67,9 +67,15 @@ file that exists is `RUNTIME_FAILURE`. The runtime writes a JSON object there as
 | `frames` | how many frames have run |
 | `scene` | `pending`, then `loaded`, or `none` for a project without a startup scene |
 | `scripts` | `pending`, `disabled`, `ready` (no script has started yet), or `started` |
-| `complete` | true only after a clean shutdown with all 60 frames, the startup scene loaded when the project names one, and no active script that threw, is missing its class, or did not start |
+| `complete` | true only after a clean shutdown with all 60 frames, the required scene loaded, and no script failure |
 
 A run that fails the check exits 2, and its last line on standard error names the first cause.
+
+A script created by the last flush of frame 60 can be live but still waiting for its first start pass.
+Once a start pass has run (`script_runtime_stats::dispatchedStart`), the report shows `scripts` as
+`started` even if the first update destroyed the last instance.
+The runtime publishes only counts and states, so it can write the report even on a volume without
+access control lists. A final write that fails with `IO_FAILURE` gets up to 40 retries, 50 ms apart.
 
 ## Exit codes
 

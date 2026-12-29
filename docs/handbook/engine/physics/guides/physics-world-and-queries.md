@@ -298,6 +298,10 @@ and `ignore` (one entity, usually the caster). Ignoring a body leaves out all of
 colliders of its children that joined it; a trigger on a child is a body of its own. Ignoring a child leaves out only
 that child's colliders. Contact exclusions set by `ignore_collision` leave queries unchanged.
 
+A child's last solid collider disappears from queries as soon as it is removed, before the next push or
+step rebuilds the remaining shape. Box overlaps and shape casts accept rounded rotations, but a
+non-finite quaternion or a squared length of `1e-12` or less gives no hits.
+
 | Query | Result |
 |---|---|
 | `raycast(ray, maxDistance, filter)` | the closest `raycast_hit {entity, point, normal, distance, fraction, layer, isTrigger, part}` |

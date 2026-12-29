@@ -740,6 +740,8 @@ maxAllocations, threshold)`) implements 3.6. Command line:
 - `TEST_CASE("<type> - <behaviour in plain English>")`, unique within the executable (D1 needs it),
   e.g. `"slot_map - erase invalidates the handle generation"`. Variants are `SUBCASE`s, never copies.
   Loops use `CAPTURE(index)`.
+  Nest dependent groups. Two groups in succession run independently and a failing `REQUIRE` between them
+  can prevent the next branch from running. The runner reports `repeated the same subcase path`.
 - Name tags, filterable with `-tce` when running an executable directly: `[slow]` (> 1 s),
   `[parallel]` (asserts on multi-worker behaviour), `[scripting]`, `[window]` (needs a real GLFW
   window; guarded by `CONJURE_TEST_REQUIRE(precondition::REAL_WINDOW)`), `[timing]` (measures real sleeps on the
@@ -902,6 +904,10 @@ on the GPU, and, for `debug_draw`, the drawing system run in every settled frame
 checks the staged project itself on the null device, with no software adapter: every committed `.meta` file (38 of
 them) gets its generated payload, and that payload imports under the uuids the `.meta` file fixes.
 
+`test_golden_selection.cpp` compares a single outlined cube with `selection_single`. It checks local edges
+between touching objects and around cutouts against frames rendered in the same run. A missing edge can
+fit inside the whole-image tolerance.
+
 `test_golden_editor.cpp` adds two cases on the same software adapter; a build without the editor compiles it to
 nothing.
 
@@ -921,7 +927,7 @@ of that size, read back with `application::read_back_offscreen()`, and `renderin
 (`--software-adapter`) puts the device on WARP or a CPU Vulkan driver. Defaults from `golden_options`; `ssao_only`
 and `shadows_*` use `channelTolerance = 8`, `maxMismatchFraction = 0.02`.
 
-References are `reference/<name>/<backend>.jxl` for the twelve cases above: `d3d12.jxl` rendered on WARP and
+References are `reference/<name>/<backend>.jxl` for the fourteen cases above: `d3d12.jxl` rendered on WARP and
 `vulkan.jxl` on Mesa's lavapipe, lossless JPEG XL tagged sRGB, committed directly (no git LFS); `actual.png` and
 `diff.png` stay PNG. A reference is regenerated only on its own backend: run the case in a tree configured with
 `CONJURE_TEST_GOLDEN_IMAGES=ON` with `--conjure-update-golden` (or `CONJURE_TEST_UPDATE_GOLDEN=1`), which rewrites a

@@ -150,6 +150,8 @@ callback and sends them in one call; the engine wires `set_collision_source` to 
 `contact_events()`. When a loaded class overrides `OnTriggerStay`, the engine appends
 [continuing trigger pairs](../../physics/guides/physics-world-and-queries.md#trigger-stays).
 The collision system consumes the previous fixed step's contacts before `OnFixedUpdate`.
+In `OnFixedUpdate`, every script sees the same key and button transitions since the last fixed step.
+Pause and a zero time scale clear them, so a tap during a pause cannot start a jump on resume.
 
 `register_script_systems(scheduler, runtime, reload)` adds seven systems, all `EXCLUSIVE`, so scripts may change the
 world directly:

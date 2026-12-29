@@ -158,6 +158,10 @@ there are some:
 - **Undo** takes back the last change, and so does Ctrl+Z while the window has the focus.
 - **Revert** drops them all.
 
+If another editor is saving the project, let it finish and press **Apply** again. If both editors
+changed the same list, Conjure refuses to save your edit. Reopen the project to see the saved list,
+then make your edit again.
+
 You cannot change the lists while the game plays. When you quit or open another project while changes still wait, the
 editor asks what to do with them.
 

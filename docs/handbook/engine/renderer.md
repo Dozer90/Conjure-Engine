@@ -132,9 +132,14 @@ shader library, then one device shader per stage). No other renderer source name
    `ui_pass` (only in the last view into the target of a game UI list, after its blit; see
    [The game UI's draw path](renderer/guides/rendering-a-frame.md#the-game-uis-draw-path)). The graph
    validates (a read before write asserts in Debug, logs an ERROR and skips the pass), culls backwards, computes
-   lifetimes and takes its transients from the pool (no aliasing, NVRHI automatic barriers). A UI-only view has no
+   lifetimes, and takes its transients from the pool (no aliasing, NVRHI automatic barriers). The texture
+   key includes the optimised clear colour. The ambient-occlusion debug view
+   (`view_debug_mode::AMBIENT_OCCLUSION`) clears HDR to white, so it needs a different texture from
+   a view clearing to black even at the same size. A UI-only view has no
    graph of 3D passes: its target is cleared to opaque black and `ui_pass` runs alone. It counts in
    `render_stats::uiOnlyViews`, not in `viewsRendered`.
+   The first outline request prepares the selection pipelines. Only views with matching visible geometry need
+   the mask and edge passes.
 4. ImGui into the swapchain (editor builds), after every view, so the panels cover the views of the back buffer.
 5. `end_frame`: close, execute (keeping the submission id), set the slot's event query, present, evict idle
    transients and binding sets, fill `render_stats`. A present that reports `DEVICE_LOST`, or a device found lost

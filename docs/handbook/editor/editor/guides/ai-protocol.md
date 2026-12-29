@@ -152,6 +152,9 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 | `SAFE_MODE` | the command would run the project's code, which is off in [Safe Mode](headless-and-commands.md#safe-mode); nothing ran. `project.trust`, then `project.open`, turns it on: a decision for the user |
 | `UNAUTHORISED`, `INTERNAL` | the handshake (a first request without a token where one is required: answered once, then the client is disconnected; a later `session.hello` with a wrong token: answered, the client stays), a command the client's token does not open (`details {required, granted}`; the client stays), an invariant |
 
+If a failed `editor.batch` reports `details.batchUnchanged: false`, inspect the scene and files before
+retrying. The editor could not confirm a complete rollback.
+
 ### Requests while a project is imported
 
 An editor window opens before every new or changed file of the project is imported, and imports the rest while it runs.
@@ -522,6 +525,14 @@ matches. Otherwise it answers `INVALID_ARGS` with `actual` and `expected` in its
 `--exec` fails at the wrong value. Numbers are compared at the precision of their field, and `tolerance` (0 by default)
 allows an absolute difference.
 
+On a loaded script field, read `scriptKind` for its script type and `elementKind` for a list's items.
+`kind` still describes the reflected value. When comparing a whole script, `component.expect` uses
+each known field's precision and keeps unknown numbers at their stored precision.
+
+For placement, request `entity.bounds` with `waitForMesh: true` to wait for the whole subtree's meshes.
+A failed load fails the request. A changed target or mesh list gives `STALE_STATE`. With no mesh the usual
+bounds apply, so check `fromRenderBounds` before treating a fallback box as measured geometry.
+
 ### Rotations and enum values
 
 `component.set` (of the whole transform, its `rotation` or one coordinate), `component.add`, `component.set_many`,
@@ -682,6 +693,7 @@ by guid instead, with `entityRefs`: an array of `{pointer, guid}`.
 
 - `pointer` is `/<field>`, or `/<field>/<index>` for one element of an array field. It is relative to `fields` and
   must name a value `fields` already holds (any placeholder, such as `0`).
+  In a field name, escape `~` as `~0` and `/` as `~1`. For example, the first item of `A/B` is `/A~1B/0`.
 - `guid` is the entity's guid, or `null` for no entity.
 - When a pointer names an element of an array field, every element of that array needs an entry of its own.
 
@@ -998,7 +1010,7 @@ renew it when it is there and nobody has changed it:
 - Instances in the scene stay as they are until `prefab.revert`.
 - When the prefab cannot be written, because its name is taken or it was edited, the command still succeeds and the
   model is imported. The Console says `Imported '<model>' but left '<prefab>' alone.` and the reason, and the answer
-  does not mention it.
+  can include the reason in `prefabProblem`. Check it before relying on an updated prefab.
 
 The model's change and the prefab's are one undo step, also for an `asset.reimport` that renewed only the prefab.
 Undo and redo compare both files first and leave both alone when one was changed outside. A model that was only
@@ -1110,6 +1122,23 @@ the asset again and answers `{uuid, path, previous}`. The path is written as com
 - A name cannot hold a dot, so the components of a scene or prefab file, whose keys do (`conjure.renderer.camera`),
   are out of reach: change those with `component.set` on the open scene.
 - A value the importer refuses puts the file and its `.meta` back byte for byte and cooks the asset again from them.
+
+**Materials.** `asset.create_material` takes either `baseColor` or `baseColourFactor` (RGB or RGBA).
+Both it and `asset.set` report the two spellings in `baseColorNames`. An existing member called
+`baseColor` takes precedence when editing.
+
+To copy a model material, send `asset.create_material` with only the new `.cmat` path beside the
+model and `copyFrom`. Set `copyFrom.uuid` to the material part's UUID, `parent` to the model's UUID,
+`model` to the model asset path, and `payload` to the part's decimal payload hash as a string.
+Read `payloadHash` from the header of the part's cooked file. No command returns it.
+Use the returned UUID in the mesh renderer's material slot. If the model changed, reimport it and
+choose the part again.
+
+When editing a material from a preview, send `asset.set` with the UUID as `asset` and include
+`materialEdit: {path, source, sidecar}`. With this guard, a known material field missing from the file
+is inserted and `previous` is null. The inner `path` names the asset and the outer `path` names the
+member. Each stamp is the file's byte count, a colon, and the 16 lower-case hexadecimal digits of
+its 64-bit FNV-1a hash. Read both files again after a refusal.
 
 On a volume that ignores letter case, a path that differs only in case from a file or folder on disk means that entry.
 The commands that write assets, `scene.save_as` among them, then use the spelling on disk, warn once in the Console and
@@ -1376,6 +1405,8 @@ restores the file with the same uuid ([Undo and changes made outside](#undo-and-
   `references`, `missingScripts`), whether the startup scene lies in it, and `permanent` with its `reason` when undo
   could not bring the folder back. `expected` in the deletion makes it refuse a folder that changed since
   (`STALE_STATE`).
+  `fileCount` excludes sidecars and `fileCountWithMeta` includes them. If `missingInUse` is true,
+  a missing file still has users. Check the current references before repeating the preview.
 - A folder with files in use needs `force: true`, or `resolutions` as above. Two more actions exist here: `keep` leaves
   a file in its place, and `move`, with a folder in `to`, moves it out first. While every answer is `keep`, `ready`
   stays false.
@@ -1501,6 +1532,7 @@ its own pipes, as `--ai-stdio` needs, may run either.
 - `--offscreen`: needs `--headless`. Render without a window. Add the engine option `--software-adapter` for a real
   software device (WARP on D3D12, a CPU driver on Vulkan), so `view.screenshot` has pixels; without it the editor
   warns and stays on the null device, and `view.screenshot` answers `NOT_AVAILABLE`.
+  With both flags, `--rhi d3d12` or `--rhi vulkan` selects the backend. Omit `--rhi` for automatic selection.
 - `--exec <file.json>`: run the requests of the file (a JSON array or NDJSON), then exit
   ([The headless runner](#the-headless-runner)). Not together with `--ai-stdio`.
 - `--out <file.ndjson>`: needs `--exec`. Write its responses and events to the file instead of standard output.

@@ -35,6 +35,8 @@ that apply to your game before updating.
 
 ### Scripts and Input
 
+- **Upgrading Conjure.** When you open the project, the editor rebuilds your scripts if its scripting
+  libraries have changed. If the build fails, fix the errors listed in the **Console**.
 - **`Timer`.** Conjure now has a type of this name. If a script also uses `System.Threading` or
   `System.Timers`, write the full name there, such as `System.Threading.Timer`.
 - **Presses in `OnFixedUpdate`.** `Input.IsKeyPressed`, `Input.IsKeyReleased`, and the same checks for mouse
@@ -76,6 +78,15 @@ alone does not rewrite its numbers.
 
 ### Collisions and Sound
 
+- **Live colliders.** Check the next physics step after you resize a collider or change its surface.
+  Clearing the last shape asset takes away collision. If the physics engine refuses a replacement and
+  the old shape stays in place, check the Console for the reason.
+- **Letting go of a body.** A static body starts at rest when you make it dynamic, but a kinematic body
+  following its transform keeps the speed of its last move. To drop a carried object straight down,
+  set its velocity to zero as you make it dynamic.
+- **Walking under a crate.** A character allowed to walk under objects can carry a crate up to its own mass
+  on its head. Try a slow walk, then a quick start. Friction can carry a low box along, but it can slide off
+  or tip over, and the character cannot climb stairs with the box on its head.
 - **Child colliders.** A solid collider on a child without its own body or character controller now
   joins the nearest active parent rigid body. A cart and its wheels can move as one. The parent's layer and
   surface apply. Move collision callbacks to a script on the parent. For a raycast, `RaycastHit.Entity`
@@ -91,6 +102,8 @@ alone does not rewrite its numbers.
   **Active** choice as its component switch. In scripts, replace `AudioListenerData.Active` with
   `entity.IsComponentEnabled<AudioListenerData>()` to read it or
   `entity.SetComponentEnabled<AudioListenerData>(true)` to turn it on.
+- **Streamed music.** Listen through a slow scene load with a long streamed track that keeps playing.
+  Conjure can now feed the sound device while the game waits for the scene.
 - **Moving sounds.** If you set **Doppler factor** above zero, a passing sound now changes pitch.
   To keep the old sound, set it to zero in **Project Settings** and reopen the project.
 

@@ -6,7 +6,7 @@
 |---|---|
 | Name | Windows and events |
 | Module | Platform |
-| `#include` | `conjure/platform/backend.h`, `conjure/platform/event.h`, `conjure/platform/monitor.h`, `conjure/platform/native_handle.h`, `conjure/platform/null_backend.h`, `conjure/platform/window.h` |
+| `#include` | `conjure/platform/backend.h`, `conjure/platform/event.h`, `conjure/platform/file_opener.h`, `conjure/platform/monitor.h`, `conjure/platform/native_handle.h`, `conjure/platform/null_backend.h`, `conjure/platform/window.h` |
 | Overview | [Platform](../../platform.md) |
 
 <!-- doc-content:purpose:start -->
@@ -217,6 +217,12 @@ the next pump, coalesced with any other resize of that frame. `is_minimised()` i
 0 x 0, which is when the engine skips rendering. `set_position(position)` and `position()` work in logical desktop
 coordinates; `set_position` returns `FEATURE_UNAVAILABLE` on Wayland, where applications cannot place their windows.
 `show()`, `hide()`, `is_visible()`, `is_focused()`, `set_title()` and `title()` do what their names say.
+
+To open a file or folder from a window, include `conjure/platform/file_opener.h` and pass the owning
+window and an absolute UTF-8 path on the main thread. Use `open_with_default_program` for a file,
+`open_folder` for a directory, or `show_in_file_manager` to reveal a file (on Linux this opens its
+folder). A relative path gives `INVALID_ARGUMENT`, a missing entry or wrong kind gives `NOT_FOUND`,
+and a valid path with a null-backend window gives `FEATURE_UNAVAILABLE`.
 
 ## Fullscreen and monitors
 

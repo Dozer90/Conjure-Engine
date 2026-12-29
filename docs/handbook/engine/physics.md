@@ -135,6 +135,11 @@ Solid colliders on a child without a `rigid_body` of its own join the body of th
 builds one `StaticCompoundShape` per owner, with one entry per object; `part_of` turns the entry a query hit back into
 its object. A trigger on a child keeps a sensor of its own, which a collision group keeps apart from the owner.
 
+Changing a grouping node can change every part below it. The push checks chunk versions and follows
+the changed nodes to their dependent colliders, so moving an intact body needs no new assembly.
+The reverse index for sensors uses the live body's ID. When a body goes away, only its own sensors
+need disconnecting.
+
 A `joint` is a Jolt constraint that `push_joints` makes, tunes, or removes at the end of the push, once every body is
 where the step will find it. It waits, with one warning, until its settings are valid and both ends have a solid body.
 The world frame of the first connection is kept, so a new shape or a tuned drive never moves the pivot. The same
@@ -344,6 +349,9 @@ nodes keep their winding (importer version 2). A render model can carry collisio
 would drop triangles that are too small, `prepare_triangles` builds the shape larger and scales it back.
 `on_asset_reloaded` marks the bodies using the asset for a rebuild; given the published version, it leaves out those
 that already use it.
+Switching importers can withdraw a mesh, then publish its replacement with `LOADED`. Forward
+`LOADED` for collision meshes as well as `RELOADED`, including the version, so a body created
+after publication but before delivery of the event keeps its new shape.
 
 ### Settings and build options
 

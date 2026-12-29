@@ -197,6 +197,10 @@ To call a method later, use a timer: `After(0.5f, Jump);` calls your method `Jum
 `unscaled: true` for real time. Both return a `Timer`, whose `Stop()` cancels the call. Start timers in `OnCreate` or
 later. Rebuilding your scripts during play ends them, so start them again in `OnReload`.
 
+For a repeatable dice roll, call `Rng.Seed(42)` once at the start of the game and `Rng.Range(1, 7)` for
+each roll. The upper limit is excluded. All scripts share the sequence, so keep the order of the calls
+the same when you replay a game.
+
 ### Moving the transform
 
 The `Transform` of a script is the transform of its entity:
@@ -211,6 +215,10 @@ The `Transform` of a script is the transform of its entity:
 | `LookAt(Vector3 target)` | turns the entity so its forward axis points at `target` |
 
 Conjure's world has Y pointing up, X to the right and -Z forward.
+
+To move a point at two metres per second, use
+`Ease.MoveTowards(current, target, 2f * deltaTime)`. It returns the target when it gets there.
+For a soft stop with `Ease.SmoothDamp`, keep the velocity in a field between updates.
 
 > [!WARNING]
 > `Transform.Position = Vector3.Zero;` does not compile (error CS1612). Copy the transform to a local variable
@@ -250,6 +258,9 @@ accepted, and Conjure scales it back to length 1 for you when its length is off 
 `Input.GamepadAxis(0, GamepadAxis.LeftX)` and `Input.IsGamepadButtonDown(0, ...)`.
 To stop a resting stick from moving your player,
 [give the stick a dead zone](csharp/Conjure/Input.md#steer-without-stick-drift).
+
+In `OnFixedUpdate`, a quick tap can give you both a press and a release in the first step after the tap.
+Check `Input.IsKeyPressed(Key.Space)` for a jump. `Input.IsKeyDown(Key.Space)` can already be false.
 
 Replace the contents of `assets/scripts/Mover.cs` with this script. W and S move the entity forwards and backwards, and A
 and D turn it left and right:
@@ -363,6 +374,10 @@ protected override void OnUpdate(float deltaTime)
 spawn uses the old version until the new one is ready, then the new one. Copies already in the scene stay as they are.
 It can be false for a moment after a plugin with native code was rebuilt, so check it before each spawn.
 
+When you replace `MeshRenderer.Mesh` or call `SetMaterial` on a mesh renderer, the object can keep showing
+its old mesh or material while the replacement loads. Use material slots 0 to 7. Switching off the renderer
+cancels a waiting replacement.
+
 > [!WARNING]
 > An exported game holds only what your startup scene and your scripts use. A whole path in your code, like the coin's
 > above, brings its prefab along. A path that your code puts together while the game runs can be missed, so list such a
@@ -396,15 +411,21 @@ if (score > best)
 ```
 
 - **A setting** is a `bool`, an `int`, a `float`, or a `string` under a name of your choice. `GetBool`, `GetInt`,
-  `GetFloat`, and `GetString` read it. `Has` says whether there is one, and `Delete` forgets it.
-- **More than that**, such as a level the player built, goes into a text file of your own:
-  `Save.WriteText("map.json", text)` writes it at once and says whether that worked, and `Save.ReadText("map.json")`
-  reads it. The name can't hold a folder, and a file can hold up to 8 MiB.
+  `GetFloat`, and `GetString` return your fallback for an absent or incompatible value. `GetFloat` also reads
+  integers, and `GetInt` accepts a whole number like `3.0f` if it fits. `Has` checks for a key and `Delete`
+  forgets it. Keep the whole settings file within 1 MiB.
+- **A level the player built** can go in its own UTF-8 text file of up to 8 MiB. Give it a plain file name
+  without a folder. Check the result of `Save.WriteText("map.json", text)` before telling the player the save
+  worked. `Save.ReadText("map.json", "{}")` returns `"{}"` if the file is missing or unreadable.
 
-You need not save the settings yourself. Conjure writes them to disk soon after a change, and once more when the game
-ends. While you play in the editor, the data lies in `.conjure/play-data` in your project's folder, apart from what your
-exported game keeps in the player's own user folder. Delete `play-data` to start as a new player. Exported games find
-their data by the project's name, so a game you rename starts without it.
+Call `Save` on the main thread, for example in `OnUpdate`. Conjure writes changed settings together and
+tries again when the game ends. It reads settings once. If two copies of the game save, the last one to
+write wins. If Conjure cannot read the settings, it uses your defaults and sets the old file aside as
+`settings.damaged.json` before replacing it.
+
+Play keeps its files in `.conjure/play-data` inside the project. To try the game as a new player, stop Play
+and move that folder aside. Exported games use the player's own folder and share saved data by project name.
+Renaming the project starts a new set of saves.
 
 ## Fields in the Inspector
 

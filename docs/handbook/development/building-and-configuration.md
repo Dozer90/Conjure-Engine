@@ -354,6 +354,8 @@ chapter documents them in full; the build-relevant facts are:
   names `..\Lib\Lib.csproj` with backslashes, next to a `Lib/` that holds an `obj/`; it passes only when the
   check reports `Lib/obj`, so it fails when the reference parser returns the path unresolved or resolves it
   against anything but the project's directory.
+  `build.managed_transitive_project_references` starts at `Sdk/Bootstrap/Bootstrap.csproj`, which
+  references `App.csproj`. It must still find `Lib/obj` two references away.
 - Also independently of Python, nine configure probes (label `build`, 60 s timeout) configure afresh a throwaway
   `LANGUAGES NONE` project that includes one real list file with a probe directory as its source directory. The six
   `build.missing_*_configure` entries (engine module, core area, test module, core test area, benchmarks,

@@ -145,7 +145,7 @@ namespace conjure::assets {
     class CONJURE_API cook_snapshot final {
         private:
             struct state;
-            std::unique_ptr<state> mState = {};
+            std::unique_ptr<state> mState{};
 
         public:
             cook_snapshot(asset_database &live, cook_control control);

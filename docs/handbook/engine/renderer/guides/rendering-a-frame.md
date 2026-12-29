@@ -183,6 +183,12 @@ part number matches, never on the key alone. Blended parts sort back to front, a
 `mesh_instance::entityId`, then to the order they were added, so the parts of one entity keep their mesh order on every
 start.
 
+Instances with different `colour` values can still batch together. On a masked material the instance
+alpha also cuts the silhouette in the depth and shadow passes, so use an alpha of 1 for a tint alone.
+
+A material preview overrides one material's numeric factors across views. Cancelling puts back the
+last uploaded factors, including changes from a reload during the preview.
+
 > [!NOTE]
 > The log tells you when a problem began, the statistics how big it is now. A WARN is written by the frame in
 > which a problem starts and not again while it lasts, even when its size changes: 70 000 sprites one frame and

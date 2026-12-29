@@ -2137,6 +2137,8 @@ date below, and since then the approved editor, not the mockup, is the reference
   (`menu_bar_height`, 27 at 100 %) above.
 - **The Hierarchy's Add (phase 2, decided):** its stock body button became the header action of the mockup
   (`action.add`, "Add an entity"), disabled without a scene; the filter takes the whole row.
+  The menu remembers the primary selection when it opens. If that entity still exists, the new entity
+  becomes its child. Otherwise it becomes a root, even if another selected entity survives in Play.
 - **The Widget gallery's popups (phase 2, decided):** a menu row's states show inside a sample popup menu, at the
   popup's width (a table cell cannot give a row its menu's width), beside the pinned list with rows and without (kept as
   the popup list's sample of pins since the pill went on 2026-12-09), a dialog, each opened from a button of the
@@ -2353,9 +2355,10 @@ date below, and since then the approved editor, not the mockup, is the reference
     2026-12-09 (owner) the label is the camera's name alone;
   - a frame the projection turns is labelled above the corner of the rectangle around it, a long name cut with an
     ellipsis; a camera whose planes or height make no box (far at or before near) draws no frame;
-  - the selection outline takes the bounds a click picks with (`pick_bounds`: `scene::world_bounds` of the
-    `local_bounds` that `engine.render_bounds` writes from the mesh asset, else the mesh's or sprite quad's own
-    bounds, else a fixed box), at most 256 outlined and 1024 selected entities looked at a frame;
+  - the outermost selected ancestor groups the drawable meshes and sprites in its subtree into one silhouette.
+    A selected entity without a silhouette gets a box only if `pick_bounds` returns bounds. An empty has none.
+    Each frame the editor visits up to 1024 selected entities and draws up to 256 fallback boxes. Both outlines
+    use the theme's accent;
   - the overlays claim the picture in order (play banner, disc, stats, cursor; disc, stats, cursor since the banner
     went on 2026-12-09); one that does not fit or meets an earlier one is left out that frame, so the panel never
     scrolls and the wheel stays the camera's;
@@ -2408,15 +2411,15 @@ date below, and since then the approved editor, not the mockup, is the reference
 
 **Script sections and Missing Script (amended 2026-12-26, #424).** The first matching row decides
 (`engine::script_section_status`, 04_editor.md 3.2). Only a missing class has the icon `asset.problem`, the title
-**Missing Script** and its full class name as the tag. The note has at most two short lines, in the error colour for
-the two rows with a build error. The tooltip has the full explanation.
+**Missing Script** and its full class name as the tag. A compilation error in the script's own file marks
+the header and puts a full-width **Open Script** button underneath. Hover over the header for the reason.
 
 | State, in priority order | Note or actions | Tooltip |
 |---|---|---|
 | Missing | **Locate** and **Remove** | No script in assets/ declares Game.Swing. |
 | No .NET runtime | Scripts can't run: / no .NET found | Install the .NET 10 SDK and start Conjure again. |
 | Compiling | Compiling scripts... | |
-| Error in this file | Swing.cs has an error | The note and the first error of the file |
+| Error in this file | **Open Script** | Script failed to compile. The tooltip includes the first error in this file. |
 | Error elsewhere and the class is not loaded, or no script declares it | Not compiled: / Door.cs has an error, or The build failed. | The note and the first error |
 | Source left out | Left out by Game.csproj, or In a bin or obj folder: / not compiled, or The name must end in .cs | File path |
 | Compiled but unusable | Can't be used as a script | Swing.cs was compiled, but Game.Swing must derive from ScriptBehaviour, not be abstract or generic, and have a public constructor without parameters. |
@@ -2442,7 +2445,7 @@ half of their space, and `hint` is the tooltip of both.
     backdrops (High contrast's black on black, the v8 images);
   - a recent project's folder is its menu row's detail (`menu_item_props::detail`, the shortcut's column), muted at rest
     and hovered, never a faint hint; the Widget gallery's cursor chip drops its zoom, as the Scene view does;
-  - the selection outline reads each selected entity's `pick_bounds`, never the whole scene;
+  - the fallback box reads `pick_bounds` for the selected entity;
   - the include rule follows a repository header named like ImGui's (`conjure/renderer/imgui_renderer.h`) as any other,
     so `scene_picture`, which includes no ImGui, joins it;
   - the structural references are `tests/editor/data/kit_mockup/layout_<theme>.json` (version 1, 68 entries from 3.16.3,

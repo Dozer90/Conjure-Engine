@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/file_opener.h` |
-| C++ guides | N/A |
+| C++ guides | [Windows and events](guides/windows-and-events.md) |
 
 <p>Hands a file to the desktop: to the program the person set for its kind, or to the file manager. Windows asks the shell, on a thread with an apartment of its own while the window keeps answering; Linux runs xdg-open and macOS open, through <code><a href="../core/process/process.html">core::process</a></code> (an argument list, never a shell). Neither waits for the program that opens. Paths are absolute and UTF-8. Main thread only.</p>
 

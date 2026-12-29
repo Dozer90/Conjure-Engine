@@ -401,6 +401,10 @@ FRAME_END       scripting.frame_end (EXCLUSIVE): flush_pending (deferred OnDestr
 Phase names are `ecs::system_phase` values (R1); the six systems are registered by
 `register_script_systems(ecs::scheduler &, script_runtime &)` from the engine's `scripting_subsystem` (R27).
 
+For keys, mouse buttons, and gamepads, every `OnFixedUpdate` in the first actual step sees the presses and
+releases since the preceding step. A tap can set both bits while `IsKeyDown` is false. Pause, zero time scale,
+and loss of focus discard waiting changes. `OnUpdate` still sees the current frame (06_engine_loop.md).
+
 Amended 2026-12-10 (doc 19 binding): U1 adds a seventh scripting system, `scripting.ui_dispatch`, which delivers the
 frame's UI events to Game scripts in one batched call and is needed with or without UI scripts; it does not run while
 the editor is PAUSED, so the events stay queued (`19_ui_system.md` 4.1, 4.3). The SYNC row is not a scripting system.
@@ -744,6 +748,8 @@ enclosing types. The editor's script commands, the Inspector and the export shar
 The editor runs the build in the project root with `--artifacts-path .conjure/scripts` and a relative
 `OutDir` of `.conjure/scripts/bin/<configuration>/`. It supplies `ConjureManagedDir` for the SDK assemblies
 and writes `.conjure/scripts/Conjure.props` for an IDE. A manual build can also pass the property explicitly.
+The editor updates a recognised `Conjure.props` wrapper if it is older or names another SDK folder. It leaves an
+up-to-date file in place and refuses to overwrite a customised one.
 
 1. Before starting dotnet, check script locations. Refuse paths the asset database cannot represent, scripts
    reached through linked folders, and file links escaping the assets.

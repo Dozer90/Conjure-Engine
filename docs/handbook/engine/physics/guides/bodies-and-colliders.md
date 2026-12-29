@@ -172,6 +172,10 @@ their own.
 
 A query names the parent as `entity` and the child whose collider was hit as `part`; a contact event names the parent.
 
+With an unsupported shear, the part keeps its transformed position but loses the scale. For rounded
+rotations such as `[0, 0, 0.707, 0.707]`, the simulation and the Physics overlay use the same turn
+and an unchanged pull preserves the stored value.
+
 ## Switching an object off and on
 
 Call `set_enabled(wall, false)` on the scene to switch off a wall. You can also switch off a group by
@@ -286,6 +290,10 @@ A `SPEED` drive keeps its bodies awake until it reaches its limit. Letting go of
 static body a load hangs on wakes the load. `physics_world::joint_pose(entity)` tells where the pivot, the far end, and
 the axis are in the world, for drawing.
 
+When several hinges drive one dynamic body, its angular speed cap allows the fastest request still
+attached. A change to a child shape can shift the centre of mass without disconnecting the joint,
+but changing the owner's scale rebuilds the anchors.
+
 ## Moving platforms
 
 Friction alone carries what stands on a platform, so a crate slides when a fast ferry or turntable starts, turns, or
@@ -301,6 +309,8 @@ slides over the edge keeps its speed. A `DYNAMIC` platform feels the opposite im
   edit of its `local_transform` that takes it clear of its own bounds in one step.
 - A body connected to the platform with a joint is no load, unless the joint lets the two collide.
 - A platform can stand on another platform (a cart on a ferry), and its load still gets each change once.
+- Moving a part on the platform keeps the ride continuous across a change of centre of mass.
+  Transferring the part to another platform resets both platforms' carry history.
 - A body that stands on two platforms goes with the one it stands on more squarely.
 
 ## One Way Colliders
@@ -503,6 +513,8 @@ that is not loaded yet waits for it: a new body stays pending (`physics_stats::b
 one keeps its current shape, both until the asset is there. When the asset reloads,
 `physics_world::on_asset_reloaded(id)` marks every body using it for a rebuild, and tries again every parked entity
 whose colliders name it. Pass the version that was published as well, and bodies that already use it are left alone.
+In a compound, a failed mesh can leave a gap beside usable parts. After the last child leaves, the owner
+can keep its working shape while pushes retry a missing mesh until it loads or you clear the reference.
 A mesh shape is not allowed on a `DYNAMIC` body, so turning a body with a `mesh_collider` `DYNAMIC` rebuilds its shape
 without the mesh before the motion type changes, and turning it back puts the mesh back.
 

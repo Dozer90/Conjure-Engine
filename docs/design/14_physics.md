@@ -1479,9 +1479,11 @@ Physics never calls scene functions; it reads `parent`/`local_transform` columns
 
 **Needs from `assets` (wave 2, `05_assets.md`):** `asset_ref<T>` with reflection kind `ASSET_REF` and the scene bind
 pass (R25); `asset_type_registry` / `importer_registry` registration for `conjure.physics.collision_mesh` with a CPU-only
-loader (`load_cpu` builds the Jolt shape on the job, `finalise` publishes); asset events `LOADED/RELOADED/UNLOADED`
-(the engine forwards `RELOADED` to `on_asset_reloaded`); `.meta` importer selection so a `.glb` that is also a render
-model can be imported a second time as collision geometry (documented in `05_assets.md` 8 as an addition: "physics
+loader (`load_cpu` builds the Jolt shape on the job, `finalise` publishes). The engine passes the ID and version
+to `on_asset_reloaded` for `RELOADED` and for a collision mesh's `LOADED` event, including when a switch of
+importer brings it back. A body already using that version keeps its shape.
+The importer in `.meta` determines whether a `.glb` supplies a render model or
+collision geometry (documented in `05_assets.md` 8 as an addition: "physics
 registers `conjure.physics.collision_mesh` + `collision_mesh_importer`"; ARCHITECTURE 5 "who registers what" gains the
 physics row).
 

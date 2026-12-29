@@ -1017,7 +1017,9 @@ std::unique_ptr<asset_importer> (*create)(); }` and `asset_type_extension_desc` 
 flags, loader factory) (R37; the `std::string`-bearing `assets::asset_type_desc` stays the registry's own type);
 the assets consumer calls the factories, registers them, mounts the first of `contentDirectories` as
 `modules://<name>/` (R24) on attach, in the VFS and in the asset database (`05_assets.md` 2.7), and unmounts on detach; a file watcher on `bin/<triplet>/` the editor turns into
-`request_reload` (editor setting, default on). Export cooks module content directories through the asset
+`request_reload` (editor setting, default on). The scan reserves a read-only external plugin's source and part IDs
+before accepting writable copies. When the plugin takes an ID back, the database imports it again even if size
+and timestamp match. Export cooks module content directories through the asset
 pipeline rather than copying them raw: the game loads the files through the asset manager, and reading them as files
 through `modules://` does not work in an exported game. A type's loader and the deleters of its payloads are the module's code, so
 the assets consumer's `can_detach` answers `IN_USE` (naming the module and how many of its types are in use) while

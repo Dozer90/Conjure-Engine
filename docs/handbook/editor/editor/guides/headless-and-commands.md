@@ -158,9 +158,9 @@ const std::optional<editor::protocol_response> response = app.context().dispatch
 > `--offscreen` needs `--headless` (without it the arguments are refused, exit code 3). It renders without a window
 > so `view.screenshot` has pixels, but only together with `--software-adapter`: the session then runs on a real
 > software device (WARP on D3D12, a CPU driver on Vulkan). Without that flag the editor logs a warning and falls
-> back to the null device, and `view.screenshot` answers `NOT_AVAILABLE`, naming `--software-adapter`. An
-> off-screen session always lets the engine pick the backend (`rhi_backend_choice::AUTO`), and `--rhi` has no
-> effect with `--headless`.
+> back to the null device, and `view.screenshot` answers `NOT_AVAILABLE`, naming `--software-adapter`.
+> With both flags, use `--rhi d3d12` or `--rhi vulkan` to choose the backend, or omit `--rhi` for automatic
+> selection. Plain `--headless` without `--offscreen` ignores `--rhi`.
 
 ### The startup order
 

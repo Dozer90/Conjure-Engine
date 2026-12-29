@@ -148,6 +148,10 @@ the voice in the next `end_frame()` and the `voice_id` goes stale. A **retained*
 yours after it finishes, in state `FINISHED` or `STOPPED`, until you call `release()`. Either way the id appears
 exactly once in `finished_voices()` during the frame it ended.
 
+A scene source with `oneShot` also gives up its entity. If a higher-priority sound takes its voice
+while the game is paused, removal waits for a frame that advances the simulation, including a single
+step. A new play request on the source cancels that removal.
+
 ```cpp
 #include "conjure/audio/audio_engine.h"
 

@@ -166,6 +166,9 @@ source it touched. So a cached file that is missing, cut short or whose header i
 start, and a damaged payload by the load or the export that reads it; neither is found by an edit of another asset. Hot
 reload and an export then import its source once. An `import()` with nothing to import changes nothing: `import_log.txt`
 keeps the last real run.
+Without hot reload, a corrupt read still fails that load. The database records a fresh import for
+the next import pass or start. If the snapshot write fails, check the warning and request another
+import before relying on a restart.
 
 Lookups take a shared lock and are safe from any thread; every mutating call is main-thread only.
 
@@ -439,6 +442,10 @@ relative to the mount. It must not call the database. `modules` uses it, with on
 | `WRITABLE` | a module folder inside the project | everything, as in `assets` |
 | `CREATE_MISSING` | a plugin linked into the project whose files lie outside it | a `.meta` that is missing, and into that `.meta` the sub-asset uuids of the first import, if nobody has changed it since. Every edit is refused with `PERMISSION_DENIED` |
 | `READ_ONLY` | any other module | nothing, as on a read-only mount. A `.meta` that is missing or does not parse is a WARN here, not an ERROR |
+
+An external plugin reserves its primary and part UUIDs ahead of writable project copies. If a repaired
+sidecar now claims a copy's UUID, restart when asked so the scan can discard the displaced cache and
+import the plugin's own bytes.
 
 > [!IMPORTANT]
 > Every file installed into a read-only mount needs a committed `.meta` with a fixed uuid naming its importer, and

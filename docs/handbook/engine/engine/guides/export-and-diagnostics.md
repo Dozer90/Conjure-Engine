@@ -237,7 +237,7 @@ also after `take_result()` returned an error.
 | `disabled` | `checkStartup` is false |
 | `passed` | the game ended cleanly after 60 frames, with the startup scene loaded when the project names one, and no script failed |
 | `failed` | `cause` names the first failure, `exitCode` the code the game ended with |
-| `timedOut` | the game made no progress for 30 seconds, or another program held its file that long |
+| `timedOut` | another program held the executable for 30 seconds, or the game went 30 seconds without progress |
 | `cancelled` | the export was cancelled while the game ran |
 | `skipped` | on Windows, the staged program's path is too long to start it; a warning says so, and the export goes on |
 | `noPlayer` | the export copied no runtime, so there is nothing to run |
@@ -245,6 +245,8 @@ also after `take_result()` returned an error.
 A check that fails or times out ends the export with `EXPORT_FAILED` naming `check_startup`, and `<out>` is as it was.
 Before the move the export also compares the staging folder with what it was before the game ran. A game that added,
 changed, or removed a file there fails the export in the same way, even when the check passed.
+The wait for a locked executable ends at launch. The game gets a fresh 30 seconds then, and
+again each time the runtime reports further progress.
 
 **Asking a person.** A host that polls can let somebody keep a game that failed. Create an `export_review`, keep it
 alive, and give it to `export_settings::review`:

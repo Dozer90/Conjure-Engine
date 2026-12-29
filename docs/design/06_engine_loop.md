@@ -1272,7 +1272,7 @@ step.
 | `engine_version.h` | `ENGINE_VERSION_MAJOR/MINOR/PATCH`, `engine_version_string()` |
 | `export.h` | `export_settings`, `export_startup_check`, `export_review`, `export_report`, `export_run`, `export_pipeline` (3.6; R21) |
 | `project_scripts.h`, `script_source.h` | the C# files of a project, their build, and the classes they declare (`03_scripting.md` 3.10) |
-| `main_camera.h` | `find_main_camera`: the one choice of the camera the game shows (`02_renderer.md`) |
+| `main_camera.h` | `find_main_camera` prefers a camera marked `isMain`, then higher priority, then the first in world order. Extraction counts eligible cameras marked `isMain`, or all eligible cameras if none is marked. The game draws only the winner (`02_renderer.md`). |
 | `game_screen.h`, `aspect_ratio.h` | `game_screen`, `game_picture`, `monitor_at` (the monitor under a window's centre), `monitor_ui_scale` / `aspect_ratio`, `framed_picture` (4.2) |
 | `model_prefab.h` | `convert_model_to_prefab`: the objects of a model file as a prefab document (`13_scene.md` 3.13) |
 | `ui_event_router.h` | `ui_event_router`, `ui_capture_flags`, `game_ui_surface`, `game_ui_surface_mode`, `make_game_ui_surface`, `ui_may_consume` (as built, U0: the game UI's seam, 3.1 step 3 and 4.2) |

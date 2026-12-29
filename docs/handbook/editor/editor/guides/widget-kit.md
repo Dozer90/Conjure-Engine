@@ -305,6 +305,14 @@ Without the call every frame of the drag becomes an undo step. A text field writ
 | `path_field` | a text field for a path (`MONO`; its placeholder a sentence in `BODY`) and a "..." button after it that asks the kit context's `path_picker` (`path_field_props`: `kind` `OPEN_FILE` or `PICK_FOLDER`, one file type as `filterName` and `extensions`, the start `folder`, `live`). The chosen path fills the field as one whole edit (`started`, `changed` and `committed` in one frame); a cancel leaves it, and only the caller acts on the path. A folder field with no `folder` opens at its own path. The button is disabled, its tooltip saying why, while the context has no picker or the marks hold `READ_ONLY`. The picker waits for the person: the frame stands still until the dialog closes |
 
 `format_number` and `parse_number` are the text rules of number fields.
+When the editor owns the pointer, the press on a draggable number starts relative motion so the user
+can drag past the edge of the screen. Escape restores the starting value. Keep the same widget key
+for the drag, and treat `cancelled` separately from `committed`.
+
+For an Inspector colour, **Show As** chooses RGBA on a 0–1 or 0–255 scale, HSVA, Hex, or Integer.
+In a field that allows colours brighter than white, **Show As** disables Hex and Integer. If either
+is the default, the row shows **RGBA (0-1)** instead. **Copy As** offers all five forms without changing
+the row.
 
 ### Asset slots with a picker
 
