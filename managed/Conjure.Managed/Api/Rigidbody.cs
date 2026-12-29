@@ -22,6 +22,9 @@ namespace Conjure;
 /// </summary>
 public readonly struct Rigidbody
 {
+    /// <summary>
+    /// The entity whose rigid body you move or read through this Rigidbody.
+    /// </summary>
     public readonly Entity Entity;
 
     public Rigidbody(Entity entity)

@@ -175,8 +175,8 @@ When you press Play, Conjure creates an instance of each script on each entity a
 Each frame runs the fixed steps first, then `OnUpdate` on every script, then `OnLateUpdate` on every script. Write
 each one as `protected override void`, with the parameters shown. Physics also calls `OnCollisionEnter`,
 `OnCollisionStay`, `OnCollisionExit`, `OnTriggerEnter`, `OnTriggerStay`,
-and `OnTriggerExit` when it has contacts to report.
-Try [charging a player on a pad](csharp/Conjure/ScriptBehaviour.md#charge-while-inside-a-trigger).
+and `OnTriggerExit` when it has contacts to report. Try [making a pickup](triggers.md) or
+[charging a player on a pad](csharp/Conjure/ScriptBehaviour.md#charge-while-inside-a-trigger).
 
 ### Reading time
 

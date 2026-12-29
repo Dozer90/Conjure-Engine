@@ -58,7 +58,8 @@ Use **Add Component** at the bottom of the Inspector. Keep the defaults except w
 
 Choose **Assets > Create > Script...**, name it `Crossing`, and replace the file's contents with the
 following script. Save it and [attach it](first-csharp-script.md#attach-the-script) to **Plate**.
-That is where the trigger receives the overlap. Leave **Lift** at 0 for the crossing.
+That is where the trigger receives the overlap. See [Triggers](triggers.md) for when `OnTriggerEnter`
+runs. Leave **Lift** at 0 for the crossing.
 
 ```csharp
 using System;

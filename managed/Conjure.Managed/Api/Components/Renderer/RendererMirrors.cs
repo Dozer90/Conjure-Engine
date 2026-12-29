@@ -33,7 +33,14 @@ public enum SpriteSpace : byte
 /// </summary>
 public enum ProjectionType : byte
 {
+    /// <summary>
+    /// Distant objects look smaller.
+    /// </summary>
     Perspective,
+
+    /// <summary>
+    /// Objects stay the same size as they move away from the camera.
+    /// </summary>
     Orthographic,
 }
 
@@ -72,9 +79,24 @@ public enum LightAttenuation : byte
 /// </summary>
 public enum ShadowFilter : byte
 {
+    /// <summary>
+    /// Use the filter set in ShadowSettings.DefaultFilter. Choosing Default for that setting itself gives Pcf.
+    /// </summary>
     Default,
+
+    /// <summary>
+    /// Keep shadow edges sharp.
+    /// </summary>
     Hard,
+
+    /// <summary>
+    /// Soften shadow edges evenly.
+    /// </summary>
     Pcf,
+
+    /// <summary>
+    /// Make a shadow softer as it gets farther from the object casting it.
+    /// </summary>
     Pcss,
 }
 
@@ -119,10 +141,30 @@ public struct Sprite : IComponent
 [StructLayout(LayoutKind.Sequential)]
 public struct CameraData
 {
+    /// <summary>
+    /// Choose perspective for a sense of depth or orthographic for a flat view.
+    /// </summary>
     public ProjectionType Projection;
+
+    /// <summary>
+    /// The angle from the bottom of the picture to the top, in radians. Applies to perspective cameras.
+    /// </summary>
     public float VerticalFovRadians;
+
+    /// <summary>
+    /// The height of the world visible to an orthographic camera, in metres. Lower it to zoom in.
+    /// </summary>
     public float OrthographicHeight;
+
+    /// <summary>
+    /// The nearest distance the camera shows, measured straight ahead in metres.
+    /// </summary>
     public float NearPlane;
+
+    /// <summary>
+    /// The far limit in metres. A perspective camera can show a whole object across that limit. An orthographic
+    /// camera cuts it there.
+    /// </summary>
     public float FarPlane;
 
     /// <summary>
@@ -149,10 +191,29 @@ public struct CameraData
 [StructLayout(LayoutKind.Sequential)]
 public struct CameraSettings : IComponent
 {
+    /// <summary>
+    /// The camera's projection, viewing angle or height, and near and far limits.
+    /// </summary>
     public CameraData CameraData;
+
+    /// <summary>
+    /// Which model layers this camera can see. Each bit selects one layer. Sprites ignore this mask.
+    /// </summary>
     public uint LayerMask;
+
+    /// <summary>
+    /// Among cameras with the same IsMain setting, the highest number wins.
+    /// </summary>
     public int Priority;
+
+    /// <summary>
+    /// Prefer this camera over cameras with IsMain switched off when choosing the game's view.
+    /// </summary>
     public NativeBool IsMain;
+
+    /// <summary>
+    /// Turn off to skip exposure, bloom, tone mapping, ambient occlusion, and FXAA in this view.
+    /// </summary>
     public NativeBool PostProcess;
 
     /// <summary>

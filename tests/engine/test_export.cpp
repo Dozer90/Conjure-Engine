@@ -22,6 +22,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/runtime_loading.h"
@@ -194,7 +195,7 @@ namespace {
     /// </summary>
     void open_native_module(application &app, const std::filesystem::path &root) {
         const auto write = [&root](std::string_view text) {
-            std::ofstream manifest(root / "module.json", std::ios::binary | std::ios::trunc);
+            std::ofstream manifest(core::native_path(root / "module.json"), std::ios::binary | std::ios::trunc);
             REQUIRE(manifest.is_open());
             manifest << text;
         };

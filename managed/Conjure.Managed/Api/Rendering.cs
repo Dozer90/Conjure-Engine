@@ -44,8 +44,19 @@ public struct AntiAliasingSettings
     /// </summary>
     public PostAntiAliasing Post;
 
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad0;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad1;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad2;
 
     /// <summary>

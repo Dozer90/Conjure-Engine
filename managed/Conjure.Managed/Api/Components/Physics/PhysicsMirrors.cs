@@ -236,8 +236,19 @@ public struct JointData : IComponent
 /// </summary>
 public enum MotionType : byte
 {
+    /// <summary>
+    /// A fixed object, such as a wall or the floor.
+    /// </summary>
     Static,
+
+    /// <summary>
+    /// A body you move by script, such as a lift that carries other objects.
+    /// </summary>
     Kinematic,
+
+    /// <summary>
+    /// A body that responds to gravity, forces, and collisions.
+    /// </summary>
     Dynamic,
 }
 
@@ -249,18 +260,69 @@ public enum MotionType : byte
 [Flags]
 public enum RigidBodyFlags : ushort
 {
+    /// <summary>
+    /// Leave all the optional body switches off.
+    /// </summary>
     None = 0,
+
+    /// <summary>
+    /// Check the path between positions to help fast bodies hit thin obstacles.
+    /// </summary>
     ContinuousCollision = 1 << 0,
+
+    /// <summary>
+    /// Move a kinematic body to its new transform over the physics step so it can push other objects.
+    /// </summary>
     KinematicMovesWithTransform = 1 << 1,
+
+    /// <summary>
+    /// Let the body sleep when it comes to rest.
+    /// </summary>
     AllowSleeping = 1 << 2,
+
+    /// <summary>
+    /// Start the body asleep until something wakes it.
+    /// </summary>
     StartAsleep = 1 << 3,
+
+    /// <summary>
+    /// Stop the body turning around any axis.
+    /// </summary>
     LockRotation = 1 << 4,
+
+    /// <summary>
+    /// Stop the body turning around the world's X axis.
+    /// </summary>
     LockRotationX = 1 << 5,
+
+    /// <summary>
+    /// Stop the body turning around the world's Y axis.
+    /// </summary>
     LockRotationY = 1 << 6,
+
+    /// <summary>
+    /// Stop the body turning around the world's Z axis.
+    /// </summary>
     LockRotationZ = 1 << 7,
+
+    /// <summary>
+    /// Prevent movement along the world's X axis.
+    /// </summary>
     LockTranslationX = 1 << 8,
+
+    /// <summary>
+    /// Prevent movement along the world's Y axis.
+    /// </summary>
     LockTranslationY = 1 << 9,
+
+    /// <summary>
+    /// Prevent movement along the world's Z axis.
+    /// </summary>
     LockTranslationZ = 1 << 10,
+
+    /// <summary>
+    /// Include the gyroscopic effect when the body spins.
+    /// </summary>
     UseGyroscopicForce = 1 << 11,
 }
 
@@ -313,19 +375,77 @@ public enum CharacterFlags : byte
 [StructLayout(LayoutKind.Sequential)]
 public struct RigidBodyData : IComponent
 {
+    /// <summary>
+    /// Choose whether the body stays fixed, follows your script, or moves under forces.
+    /// </summary>
     public MotionType MotionType;
+
+    /// <summary>
+    /// The collision layer number. Set which layers meet under Layers in Project Settings.
+    /// </summary>
     public byte Layer;
+
+    /// <summary>
+    /// Combine RigidBodyFlags to control sleeping, fast collisions, and which axes can move or turn.
+    /// Leave at least one direction of movement or rotation free or all the locks are ignored.
+    /// </summary>
     public RigidBodyFlags Flags;
+
+    /// <summary>
+    /// Mass in kilograms. Set it to zero to calculate the mass from the colliders.
+    /// </summary>
     public float Mass;
+
+    /// <summary>
+    /// How quickly the body loses speed on its own, per second. Zero turns off this drag.
+    /// </summary>
     public float LinearDamping;
+
+    /// <summary>
+    /// How quickly the body loses spin on its own, per second. Zero turns off this drag.
+    /// </summary>
     public float AngularDamping;
+
+    /// <summary>
+    /// Multiply gravity for this body. Use 1 for normal gravity or 0 for weightlessness.
+    /// </summary>
     public float GravityFactor;
+
+    /// <summary>
+    /// The speed limit in metres per second, 500 by default. Zero holds the body in place instead of removing the
+    /// limit.
+    /// </summary>
     public float MaxLinearVelocity;
+
+    /// <summary>
+    /// Velocity along the three axes in metres per second. Use Rigidbody to change it during play.
+    /// </summary>
     public Vector3 LinearVelocity;
+
+    /// <summary>
+    /// Spin around the three axes in radians per second. Use Rigidbody to change it during play.
+    /// </summary>
     public Vector3 AngularVelocity;
+
+    /// <summary>
+    /// True while a moving body rests. The running game fills it in, so writing it changes nothing. Use Rigidbody.Sleep
+    /// or Rigidbody.WakeUp instead.
+    /// </summary>
     public NativeBool IsSleeping;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad0;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad1;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad2;
 
     /// <summary>
@@ -352,13 +472,37 @@ public struct RigidBodyData : IComponent
 [StructLayout(LayoutKind.Sequential)]
 public struct BoxColliderData : IComponent
 {
+    /// <summary>
+    /// Half the size of the box along each axis, in metres before the object's scale applies.
+    /// </summary>
     public Vector3 HalfExtents;
+
+    /// <summary>
+    /// Where the centre of the box sits relative to the object, in metres before scaling.
+    /// </summary>
     public Vector3 Offset;
+
+    /// <summary>
+    /// How the box is turned relative to the object.
+    /// </summary>
     public Quaternion Rotation;
+
+    /// <summary>
+    /// Let other bodies pass through the box and report overlaps to scripts. For a separate trigger
+    /// on a solid object, put this box on a child.
+    /// </summary>
     public NativeBool IsTrigger;
     /// <summary>The side that stops bodies. Triggers detect both ways regardless of this choice.</summary>
     public OneWayFace OneWay;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad1;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad2;
 
     public static BoxColliderData Default => new BoxColliderData

@@ -26,8 +26,15 @@ namespace Conjure;
 /// </summary>
 public readonly partial struct Entity : IEquatable<Entity>
 {
+    /// <summary>
+    /// A reference to no entity. An Entity field holds this until you set it.
+    /// </summary>
     public static readonly Entity Null = default;
 
+    /// <summary>
+    /// The number that identifies this entity. A new entity never gets the number of a destroyed one. Zero means no
+    /// entity.
+    /// </summary>
     public readonly ulong Id;
 
     public Entity(ulong id)

@@ -34,8 +34,19 @@ public enum ExposureMode : byte
 /// </summary>
 public enum TonemapOperator : byte
 {
+    /// <summary>
+    /// Fit bright colours to the screen with a film-like contrast curve.
+    /// </summary>
     AcesFitted,
+
+    /// <summary>
+    /// Use ReinhardWhitePoint to choose which brightness reaches white.
+    /// </summary>
     ReinhardExtended,
+
+    /// <summary>
+    /// Use the AgX contrast curve. Choose a colour style with AgxLook.
+    /// </summary>
     AgX,
 
     /// <summary>
@@ -50,8 +61,19 @@ public enum TonemapOperator : byte
 /// </summary>
 public enum AgxLook : byte
 {
+    /// <summary>
+    /// Keep the neutral AgX colours.
+    /// </summary>
     Default,
+
+    /// <summary>
+    /// Give the picture a warmer tint.
+    /// </summary>
     Golden,
+
+    /// <summary>
+    /// Increase colour saturation and contrast.
+    /// </summary>
     Punchy,
 }
 
@@ -66,17 +88,65 @@ public enum AgxLook : byte
 [StructLayout(LayoutKind.Sequential)]
 public struct PostProcessSettings
 {
+    /// <summary>
+    /// The exposure value for manual mode. Raising it by 1 halves the brightness.
+    /// </summary>
     public float ManualEv100;
+
+    /// <summary>
+    /// Brighten or darken the picture in either mode. Use 1 to double the brightness or -1 to halve it. Automatic
+    /// exposure still stays between MinEv100 and MaxEv100.
+    /// </summary>
     public float ExposureCompensation;
+
+    /// <summary>
+    /// How quickly automatic exposure adjusts when the scene gets brighter. Zero stops that adjustment.
+    /// </summary>
     public float AdaptationSpeedUp;
+
+    /// <summary>
+    /// How quickly automatic exposure adjusts when the scene gets darker. Zero stops that adjustment.
+    /// </summary>
     public float AdaptationSpeedDown;
+
+    /// <summary>
+    /// The lowest automatic exposure value. Lower it to let the camera brighten dark scenes more.
+    /// </summary>
     public float MinEv100;
+
+    /// <summary>
+    /// The highest automatic exposure value. Raise it to let the camera darken bright scenes more.
+    /// </summary>
     public float MaxEv100;
+
+    /// <summary>
+    /// How much glow to add around bright areas. Start at 0.04 and adjust in small steps.
+    /// </summary>
     public float BloomIntensity;
+
+    /// <summary>
+    /// The brightness that reaches white with ReinhardExtended. Raise it to keep more highlight detail.
+    /// </summary>
     public float ReinhardWhitePoint;
+
+    /// <summary>
+    /// Let the camera adapt to the light or keep a fixed exposure using ManualEv100.
+    /// </summary>
     public ExposureMode Exposure;
+
+    /// <summary>
+    /// Choose how to fit the scene's range of brightness to the screen.
+    /// </summary>
     public TonemapOperator Tonemap;
+
+    /// <summary>
+    /// The colour and contrast style to use when Tonemap is set to AgX.
+    /// </summary>
     public AgxLook AgxLook;
+
+    /// <summary>
+    /// Add a glow around bright areas. The view needs a model or an environment for bloom.
+    /// </summary>
     public NativeBool BloomEnabled;
 
     /// <summary>
@@ -112,15 +182,56 @@ public struct PostProcessSettings
 [StructLayout(LayoutKind.Sequential)]
 public struct ShadowSettings
 {
+    /// <summary>
+    /// How far directional shadows reach from the camera, in metres.
+    /// </summary>
     public float Distance;
+
+    /// <summary>
+    /// Use 0 for even spacing between shadow regions or 1 to concentrate detail near the camera.
+    /// </summary>
     public float SplitLambda;
+
+    /// <summary>
+    /// Extra distance towards a directional light, in metres. Raise it if tall objects lose their shadows.
+    /// </summary>
     public float CasterPadding;
+
+    /// <summary>
+    /// How far Pcf shadows blur at their edges, from 0 to 8 pixels of the shadow map.
+    /// </summary>
     public float PcfRadiusTexels;
+
+    /// <summary>
+    /// Raise it to remove dark stripes on lit surfaces, or lower it if shadows come loose from their objects. From 0
+    /// to 8 pixels of the shadow map.
+    /// </summary>
     public float NormalOffsetTexels;
+
+    /// <summary>
+    /// How many regions share the directional shadow distance, from 1 to 4. More regions keep distant shadows sharper
+    /// and cost more.
+    /// </summary>
     public uint CascadeCount;
+
+    /// <summary>
+    /// How to soften shadow edges on lights that use the default filter.
+    /// </summary>
     public ShadowFilter DefaultFilter;
+
+    /// <summary>
+    /// Allow lights with shadows switched on to cast shadows.
+    /// </summary>
     public NativeBool Enabled;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad0;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad1;
 
     /// <summary>
@@ -149,12 +260,39 @@ public struct ShadowSettings
 [StructLayout(LayoutKind.Sequential)]
 public struct SsaoSettings
 {
+    /// <summary>
+    /// How far to look for objects that block ambient light, in metres.
+    /// </summary>
     public float Radius;
+
+    /// <summary>
+    /// How much to darken corners and contact points. Start at 1 or use 0 for no darkening.
+    /// </summary>
     public float Intensity;
+
+    /// <summary>
+    /// How much objects near the edge of the radius still darken a corner. Raise it for darker corners.
+    /// </summary>
     public float Thickness;
+
+    /// <summary>
+    /// Dim ambient light where surfaces meet.
+    /// </summary>
     public NativeBool Enabled;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad0;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad1;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad2;
 
     /// <summary>
@@ -181,14 +319,49 @@ public struct SsaoSettings
 [StructLayout(LayoutKind.Sequential)]
 public struct RenderSettingsData : IComponent
 {
+    /// <summary>
+    /// For each group this component overrides, the highest priority wins. Use different values to avoid ties.
+    /// </summary>
     public int Priority;
+
+    /// <summary>
+    /// Use this scene's exposure, bloom, and tone mapping wherever a camera leaves them to the scene.
+    /// </summary>
     public NativeBool OverridePostProcess;
+
+    /// <summary>
+    /// Use this component's shadow settings for all views of the scene.
+    /// </summary>
     public NativeBool OverrideShadows;
+
+    /// <summary>
+    /// Use this scene's ambient occlusion wherever a camera leaves it to the scene.
+    /// </summary>
     public NativeBool OverrideSsao;
+
+    /// <summary>
+    /// Use this scene's anti-aliasing settings for every view unless a script sets Rendering.AntiAliasing.
+    /// </summary>
     public NativeBool OverrideAntiAliasing;
+
+    /// <summary>
+    /// Exposure, bloom, and tone mapping to use when OverridePostProcess is on.
+    /// </summary>
     public PostProcessSettings PostProcess;
+
+    /// <summary>
+    /// How far shadows reach and how soft they look when OverrideShadows is on.
+    /// </summary>
     public ShadowSettings Shadows;
+
+    /// <summary>
+    /// How much to darken corners and where objects meet when OverrideSsao is on.
+    /// </summary>
     public SsaoSettings Ssao;
+
+    /// <summary>
+    /// How to smooth edges when OverrideAntiAliasing is on.
+    /// </summary>
     public AntiAliasingSettings AntiAliasing;
 
     /// <summary>
@@ -218,11 +391,35 @@ public struct RenderSettingsData : IComponent
 [StructLayout(LayoutKind.Sequential)]
 public struct PostProcessData : IComponent
 {
+    /// <summary>
+    /// Replace the scene's exposure, bloom, and tone mapping together for this camera. PostProcess must be on in its
+    /// CameraSettings.
+    /// </summary>
     public NativeBool OverridePostProcess;
+
+    /// <summary>
+    /// Replace the scene's ambient occlusion settings for this camera. PostProcess must be on in its CameraSettings.
+    /// </summary>
     public NativeBool OverrideSsao;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad0;
+
+    /// <summary>
+    /// Reserved. Leave at zero.
+    /// </summary>
     public byte Pad1;
+
+    /// <summary>
+    /// This camera's exposure, bloom, and tone mapping when OverridePostProcess is on.
+    /// </summary>
     public PostProcessSettings PostProcess;
+
+    /// <summary>
+    /// This camera's ambient occlusion settings when OverrideSsao is on.
+    /// </summary>
     public SsaoSettings Ssao;
 
     /// <summary>

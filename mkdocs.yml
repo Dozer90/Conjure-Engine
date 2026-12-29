@@ -81,6 +81,8 @@ nav:
       - api/editor-tour.md
       - api/first-csharp-script.md
       - api/characters-moving-platforms-and-crates.md
+      - api/triggers.md
+      - api/post-processing.md
       - api/sprite-sheets.md
       - api/make-it-yours.md
       - api/particle-emitter.md

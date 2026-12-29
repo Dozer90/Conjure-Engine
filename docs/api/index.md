@@ -18,6 +18,8 @@ the engine itself.
 - [Sprite Sheets And Clips](sprite-sheets.md) shows how to name poses and play a clip from C#.
 - [Characters, Moving Platforms, and Crates](characters-moving-platforms-and-crates.md) takes a rider across
   a gap to push a crate onto a pressure plate.
+- [Triggers](triggers.md) shows how to collect a gem when the player touches it.
+- [Post Processing](post-processing.md) shows how to brighten one camera or smooth edges across the game.
 - [Driving the Editor from an Agent](driving-the-editor-from-an-agent.md) shows how to play a scene, send
   input, and check what happened without opening a window.
 - **Make it yours**: themes, layouts and the settings you can change.

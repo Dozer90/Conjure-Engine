@@ -318,7 +318,7 @@ namespace conjure::editor::ui {
             y += header;
             if (row.max.y > view.bounds.min.y && row.min.y < view.bounds.max.y) {
                 const f32 left = std::min(row.max.x, row.min.x + kit::view_px(22.0f, tokens));
-                const f32 right = std::max(left, row.max.x - kit::view_px(52.0f, tokens));
+                const f32 right = std::max(left, row.max.x - kit::view_px(58.0f, tokens));
                 if (expand_pack({row.min, {left, row.max.y}}, open)) {
                     if (open) {
                         mOpen.erase(name);
@@ -344,7 +344,7 @@ namespace conjure::editor::ui {
                 const auto count = mixed ? std::format("{} of {}", pack.checked, total) :
                   std::format("{}{}", pack.checked == 0 ? "" : "all ", total);
                 row.min.x = right;
-                row.max.x = std::max(right, row.max.x - kit::view_px(6.0f, tokens));
+                row.max.x = std::max(right, row.max.x - kit::view_px(12.0f, tokens));   // clear of the scrollbar
                 kit::label(
                   {.text = count, .role = kit::type_role::CAPTION, .colour = kit::colour_token::MUTED,
                    .align = kit::text_align::RIGHT},
