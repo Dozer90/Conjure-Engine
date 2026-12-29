@@ -1156,7 +1156,7 @@ namespace conjure::editor::ui {
         }
         mState->preview.clear(context);
         mState = std::make_unique<state>();
-        auto &seen = mState->picture.emplace();
+        state::opened_picture &seen = mState->picture.emplace(state::opened_picture{});
         seen.project = sheet_project(context);
         seen.id = picture;
         seen.path = file->relativePath;

@@ -8495,6 +8495,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(panel.fields_marked() == 0);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("inspector_panel - an arrow key moves a value on the track of a very broad range") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
@@ -8593,4 +8594,5 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         point("single", 0.9f, false);
         CHECK(value("single") > 5.5);
     }
+#endif
 }

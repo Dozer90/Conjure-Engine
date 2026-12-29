@@ -46,7 +46,7 @@ namespace conjure::editor::ui {
         constexpr f32 SIDE_PADDING = 24.0f;         // a tab's content from the column's sides
         constexpr f32 LIST_TOP = 12.0f;             // Recent Projects' content below the tabs
         constexpr f32 FORM_TOP = 14.0f;             // New Project's
-        constexpr f32 CREATE_GAP = 14.0f;           // from the form to Create
+        constexpr f32 CREATE_GAP = 14.0f;           // from the form and from a problem to Create
         constexpr f32 CREATE_EXTRA_WIDTH = 12.0f;   // Create has 16 px at each side of its label
 
         // The version hangs under the wordmark's last letters: its line within the wordmark drawn at full size.
@@ -690,11 +690,14 @@ namespace conjure::editor::ui {
         if (create) {
             (void) create_project(context, mNewProject->location(), mNewProject->name());
         }
-        const f32 below = kit::layout_cursor().y;
+        // Why not, beside the button: whoever sees Create sees it too, also in a window that ends right below.
+        const f32 line = kit.metrics().measure(kit::type_role::BODY, std::string_view()).y;
+        const f32 first = kit::centre_in(corner.y, size.y, line);
+        const f32 right = std::max(area.min.x + 1.0f, corner.x - std::round(CREATE_GAP * tokens.scale));
         (void) draw_sentence(
           mNewProblem,
           kit::colour_token::ERR,
-          {math::vec2(area.min.x, below), math::vec2(area.max.x, below)}
+          {math::vec2(area.min.x, first), math::vec2(right, first)}
         );
     }
 }

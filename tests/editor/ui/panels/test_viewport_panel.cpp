@@ -1920,16 +1920,19 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         context.debug_draw().grid = false;
         context.debug_draw().gizmos = false;
         context.selection().clear();
-        // A frame may move components, so the light is looked up after the first one.
+        // Looked up for every edit, as a command does: a frame may move components, and the look-up is what tells the
+        // panel that the light has changed.
         editor.pump(1);
-        auto &light = CONJURE_REQUIRE_NOT_NULL(
-          context.world().get<renderer::light_component>(editor.scene().find_guid(guids_of(lamp).front()))
-        );
-        light.lightData.type = renderer::light_type::SPOT;
-        light.lightData.range = 2.0f;
-        light.lightData.innerConeRadians = 0.2f;
-        light.lightData.outerConeRadians = 0.5f;
-        light.lightData.colour = math::vec3(1.0f, 0.0f, 0.0f);
+        const auto light = [&]() -> renderer::light_component & {
+            return CONJURE_REQUIRE_NOT_NULL(
+              context.world().get<renderer::light_component>(editor.scene().find_guid(guids_of(lamp).front()))
+            );
+        };
+        light().lightData.type = renderer::light_type::SPOT;
+        light().lightData.range = 2.0f;
+        light().lightData.innerConeRadians = 0.2f;
+        light().lightData.outerConeRadians = 0.5f;
+        light().lightData.colour = math::vec3(1.0f, 0.0f, 0.0f);
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
@@ -1979,7 +1982,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             CHECK(vertices_in(panel, strong, below(0.6f, 1.2f)) > 8);
         }
         SUBCASE("a point light's sphere shows while it is selected, as wide as its range on either side") {
-            light.lightData.type = renderer::light_type::POINT;
+            light().lightData.type = renderer::light_type::POINT;
             draw();
             CHECK(panel.object_shapes_drawn() == 1);
             CHECK(vertices_in(panel, weak, picture) == 0);
@@ -1990,12 +1993,12 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             CHECK(std::abs(reach.width() - 4.0f * metre) < 0.1f * metre);
             CHECK(std::abs(reach.centre().x - picture.centre().x) < 2.0f);
             CHECK(std::abs(reach.width() - reach.height()) < 2.0f);
-            light.lightData.range = 1.0f;
+            light().lightData.range = 1.0f;
             draw();
             CHECK(std::abs(bounds_in(panel, strong, picture).width() - reach.width() * 0.5f) < 3.0f);
         }
         SUBCASE("a directional light's arrow is as long on the screen from near and from far") {
-            light.lightData.type = renderer::light_type::DIRECTIONAL;
+            light().lightData.type = renderer::light_type::DIRECTIONAL;
             for (const f32 distance : {10.0f, 25.0f}) {
                 CAPTURE(distance);
                 context.camera().set_look_at(math::vec3(0.0f, 0.0f, distance), math::vec3(0.0f));

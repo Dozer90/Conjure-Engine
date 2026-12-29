@@ -649,7 +649,7 @@ TEST_SUITE("editor/ui/start_screen") {
             draw_frame(editor, screen, scope);
         }
         CHECK(ImGui::FindWindowByName(start_screen::WINDOW_NAME) != nullptr);
-        // Each problem is a sentence in the error colour: opening's below the tabs, creating's under the form.
+        // Each problem is a sentence in the error colour: opening's below the tabs, creating's beside Create.
         const kit::record_item *open = find_text(kit::widget_kind::LABEL, screen.open_problem());
         const kit::record_item *created = find_text(kit::widget_kind::LABEL, screen.new_problem());
         REQUIRE(open != nullptr);
@@ -658,7 +658,10 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(created->text == kit::colour_token::ERR);
         CHECK(open->bounds.min.y > recorded(start_screen::NEW_TAB_KEY).bounds.max.y);
         CHECK(open->bounds.max.y < recorded(field_key(start_screen::NEW_NAME_KEY)).bounds.min.y);
-        CHECK(created->bounds.min.y > recorded(start_screen::CREATE_KEY).bounds.max.y);
+        const kit::rect create = recorded(start_screen::CREATE_KEY).bounds;
+        CHECK(created->bounds.max.x < create.min.x);
+        CHECK(created->bounds.min.y >= create.min.y);
+        CHECK(created->bounds.max.y <= create.max.y);
         // Recent Projects shows the first of them too, and what to do without a project below it.
         const std::string problem = screen.open_problem();
         click(editor, screen, scope, recorded(start_screen::RECENT_TAB_KEY).id);
