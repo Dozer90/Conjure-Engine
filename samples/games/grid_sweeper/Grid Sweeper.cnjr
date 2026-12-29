@@ -1,0 +1,85 @@
+{
+    "schema_version": 1,
+    "name": "Grid Sweeper",
+    "version": "0.1.0",
+    "engine_version": "0.1.0",
+    "assets_root": "assets",
+    "cooked_root": "cooked",
+    "startup_scene": "scenes/relay.scene.json",
+    "cooked": false,
+    "modules": {
+        "search_paths": [
+            "modules"
+        ],
+        "engine_plugins": true,
+        "required": []
+    },
+    "window": {
+        "width": 1280,
+        "height": 720,
+        "fullscreen": false,
+        "resizable": true,
+        "vsync": true,
+        "aspect_ratio": "16:9"
+    },
+    "time": {
+        "fixed_hz": 60.0,
+        "max_frame_delta_seconds": 0.1,
+        "max_fixed_steps_per_frame": 8,
+        "time_scale": 1.0,
+        "forced_frame_delta_seconds": 0.0,
+        "interpolate_physics": true
+    },
+    "physics": {
+        "enabled": true,
+        "gravity": [
+            0.0,
+            -9.81,
+            0.0
+        ],
+        "max_bodies": 65536
+    },
+    "rendering": {
+        "enabled": true,
+        "backend": "auto",
+        "gpu_validation": "off"
+    },
+    "audio": {
+        "enabled": true,
+        "backend": "auto",
+        "sample_rate": 48000,
+        "device": "",
+        "master_gain": 1.0,
+        "doppler_factor": 0.0,
+        "speed_of_sound": 343.0,
+        "groups": []
+    },
+    "assets": {
+        "hot_reload": true,
+        "always_include": []
+    },
+    "scripting": {
+        "enabled": true,
+        "required": true,
+        "assembly": "",
+        "hot_reload": true,
+        "export_mode": "framework-dependent",
+        "debug_symbols": false
+    },
+    "ui": {
+        "registry": "assets://ui/grid.uiregistry.json",
+        "default_font": "engine://fonts/inter/inter.font.json",
+        "engine_font_fallback": false,
+        "scale_policy": "match_min",
+        "reference_size": [
+            1280,
+            720
+        ],
+        "text": {
+            "dynamic_pool_pages": 16,
+            "rasterise_per_frame": 256
+        }
+    },
+    "layers": [],
+    "extensions": {}
+}

@@ -1,0 +1,124 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "MODAL",
+  "back": {"emit": "BackRequested"},
+  "defaultFocus": 7,
+  "nextNodeId": 10,
+  "nextMemberId": 3,
+  "contract": {
+    "name": "FlightSettings",
+    "properties": [{"id": 1, "name": "Volume", "kind": "FLOAT", "default": 60}],
+    "events": [{"id": 2, "name": "BackRequested"}]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "panel",
+        "colour": [0.040915, 0.052861, 0.254152, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 460, "size": {"mode": "FIXED", "value": 360}},
+          "y": {"anchor": 0, "position": 220, "size": {"mode": "FIXED", "value": 280}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 3,
+        "type": "panel",
+        "colour": [0.007499, 0.009721, 0.039546, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 462, "size": {"mode": "FIXED", "value": 356}},
+          "y": {"anchor": 0, "position": 222, "size": {"mode": "FIXED", "value": 276}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 4,
+        "type": "label",
+        "text": "Settings",
+        "size": 34,
+        "colour": [0.904661, 0.838799, 0.672443, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 640, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 263.76, "size": {"mode": "FIT"}},
+          "pivot": [0.5, 0.5]
+        }
+      },
+      {
+        "id": 5,
+        "type": "label",
+        "text": "Volume",
+        "colour": [0.904661, 0.838799, 0.672443, 1],
+        "size": 22,
+        "layout": {
+          "x": {"anchor": 0, "position": 492, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 326.08, "size": {"mode": "FIT"}},
+          "pivot": [0, 0.5]
+        }
+      },
+      {
+        "id": 6,
+        "type": "label",
+        "text": "60 %",
+        "colour": [0.904661, 0.838799, 0.672443, 1],
+        "size": 22,
+        "layout": {
+          "x": {"anchor": 0, "position": 788, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 326.08, "size": {"mode": "FIT"}},
+          "pivot": [1, 0.5]
+        }
+      },
+      {
+        "id": 7,
+        "type": "slider",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "keyStep": 5,
+        "knobWidth": 14,
+        "trackHeight": 28,
+        "trackColour": [0.025187, 0.031896, 0.162029, 1],
+        "colour": [0.104616, 0.181164, 0.672443, 1],
+        "states": {"focused": {"outline": "#ffffff"}},
+        "layout": {
+          "x": {"anchor": 0, "position": 487, "size": {"mode": "FIXED", "value": 306}},
+          "y": {"anchor": 0, "position": 345, "size": {"mode": "FIXED", "value": 50}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 8,
+        "type": "button",
+        "colour": [0.023153, 0.049707, 0.238398, 1],
+        "states": {"focused": {"fill": "#4d62a8", "outline": "#ffffff"}, "pressed": {"fill": "#1c2b60"}},
+        "layout": {
+          "x": {"anchor": 0, "position": 492, "size": {"mode": "FIXED", "value": 296}},
+          "y": {"anchor": 0, "position": 424, "size": {"mode": "FIXED", "value": 52}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 9,
+            "type": "label",
+            "text": "Back",
+            "size": 22,
+            "layout": {
+              "x": {"anchor": 0, "position": 148, "size": {"mode": "FIT"}},
+              "y": {"anchor": 0, "position": 26, "size": {"mode": "FIT"}},
+              "pivot": [0.5, 0.5]
+            }
+          }
+        ]
+      }
+    ],
+    "colour": [0.001518, 0.001821, 0.004777, 0.72]
+  },
+  "bindings": [
+    {"node": 6, "prop": "text", "source": "Volume", "convert": [{"fmt": "{0, number} %"}]},
+    {"node": 7, "prop": "value", "source": "Volume", "mode": "TWO_WAY"}
+  ],
+  "routes": [{"node": 8, "on": "clicked", "do": [{"do": "emit", "event": "BackRequested"}]}]
+}

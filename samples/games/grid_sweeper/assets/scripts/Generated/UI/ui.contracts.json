@@ -1,0 +1,42 @@
+{
+    "format": "conjure.ui_contracts",
+    "version": 1,
+    "contracts": [
+        {
+            "asset": "f8677460-6b77-44d8-8b2b-70d8845b795e",
+            "contract": "FlightHud",
+            "hash": "0x9FFBF5F016DD2B8E",
+            "file": "FlightHud.g.cs"
+        },
+        {
+            "asset": "6d06a1df-a67d-4b1d-8d5d-e01a74b9eb86",
+            "contract": "FlightLose",
+            "hash": "0xE044D3165C1465ED",
+            "file": "FlightLose.g.cs"
+        },
+        {
+            "asset": "0f9fe594-0920-4d6d-af20-9e6a15a9da3c",
+            "contract": "FlightPause",
+            "hash": "0xD4ADD5D28B7230C5",
+            "file": "FlightPause.g.cs"
+        },
+        {
+            "asset": "5e0c8687-7e1a-46a1-8eee-471c047949d0",
+            "contract": "FlightSettings",
+            "hash": "0xD46610BD92A181A4",
+            "file": "FlightSettings.g.cs"
+        },
+        {
+            "asset": "f061c80a-ccd7-46c3-907d-f5c9f9984016",
+            "contract": "FlightTitle",
+            "hash": "0xF6EE09EDF4808D27",
+            "file": "FlightTitle.g.cs"
+        },
+        {
+            "asset": "f607be50-9d90-4f46-a942-125c6c69d6b7",
+            "contract": "FlightWin",
+            "hash": "0xBAD2486889CBB7CC",
+            "file": "FlightWin.g.cs"
+        }
+    ]
+}

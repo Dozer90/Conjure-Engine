@@ -1,0 +1,150 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "MODAL",
+  "back": {"emit": "TitleRequested"},
+  "defaultFocus": 9,
+  "nextNodeId": 13,
+  "nextMemberId": 3,
+  "contract": {
+    "name": "FlightLose",
+    "events": [{"id": 1, "name": "RetryRequested"}, {"id": 2, "name": "TitleRequested"}]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "panel",
+        "colour": [0.040915, 0.052861, 0.254152, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 400, "size": {"mode": "FIXED", "value": 480}},
+          "y": {"anchor": 0, "position": 150, "size": {"mode": "FIXED", "value": 420}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 3,
+        "type": "panel",
+        "colour": [0.007499, 0.009721, 0.039546, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 402, "size": {"mode": "FIXED", "value": 476}},
+          "y": {"anchor": 0, "position": 152, "size": {"mode": "FIXED", "value": 416}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 4,
+        "type": "panel",
+        "clip": true,
+        "layout": {
+          "x": {"anchor": 0, "position": 560, "size": {"mode": "FIXED", "value": 160}},
+          "y": {"anchor": 0, "position": 152, "size": {"mode": "FIXED", "value": 160}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 5,
+            "type": "image",
+            "image": "assets://Relay.jxl",
+            "layout": {
+              "x": {"anchor": 0, "position": -1120, "size": {"mode": "FIXED", "value": 1280}},
+              "y": {"anchor": 0, "position": 0, "size": {"mode": "FIXED", "value": 1280}},
+              "pivot": [0, 0]
+            }
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "type": "label",
+        "text": "Out of Charge",
+        "size": 40,
+        "colour": [0.904661, 0.838799, 0.672443, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 640, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 315.6, "size": {"mode": "FIT"}},
+          "pivot": [0.5, 0.5]
+        }
+      },
+      {
+        "id": 7,
+        "type": "label",
+        "text": "A step back costs 1, a ping costs 3.",
+        "size": 20,
+        "colour": [0.396755, 0.42869, 0.672443, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 640, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 360.8, "size": {"mode": "FIT"}},
+          "pivot": [0.5, 0.5]
+        }
+      },
+      {
+        "id": 8,
+        "type": "label",
+        "text": "Another reading may be all you need.",
+        "size": 20,
+        "colour": [0.396755, 0.42869, 0.672443, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 640, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 386.8, "size": {"mode": "FIT"}},
+          "pivot": [0.5, 0.5]
+        }
+      },
+      {
+        "id": 9,
+        "type": "button",
+        "colour": [0.023153, 0.049707, 0.238398, 1],
+        "states": {"focused": {"fill": "#4d62a8", "outline": "#ffffff"}, "pressed": {"fill": "#1c2b60"}},
+        "layout": {
+          "x": {"anchor": 0, "position": 480, "size": {"mode": "FIXED", "value": 320}},
+          "y": {"anchor": 0, "position": 424, "size": {"mode": "FIXED", "value": 56}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 10,
+            "type": "label",
+            "text": "Retry",
+            "size": 22,
+            "layout": {
+              "x": {"anchor": 0, "position": 160, "size": {"mode": "FIT"}},
+              "y": {"anchor": 0, "position": 28, "size": {"mode": "FIT"}},
+              "pivot": [0.5, 0.5]
+            }
+          }
+        ]
+      },
+      {
+        "id": 11,
+        "type": "button",
+        "colour": [0.023153, 0.049707, 0.238398, 1],
+        "states": {"focused": {"fill": "#4d62a8", "outline": "#ffffff"}, "pressed": {"fill": "#1c2b60"}},
+        "layout": {
+          "x": {"anchor": 0, "position": 480, "size": {"mode": "FIXED", "value": 320}},
+          "y": {"anchor": 0, "position": 492, "size": {"mode": "FIXED", "value": 56}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 12,
+            "type": "label",
+            "text": "Title",
+            "size": 22,
+            "layout": {
+              "x": {"anchor": 0, "position": 160, "size": {"mode": "FIT"}},
+              "y": {"anchor": 0, "position": 28, "size": {"mode": "FIT"}},
+              "pivot": [0.5, 0.5]
+            }
+          }
+        ]
+      }
+    ],
+    "colour": [0.001518, 0.001821, 0.004777, 0.72]
+  },
+  "routes": [
+    {"node": 9, "on": "clicked", "do": [{"do": "emit", "event": "RetryRequested"}]},
+    {"node": 11, "on": "clicked", "do": [{"do": "emit", "event": "TitleRequested"}]}
+  ]
+}

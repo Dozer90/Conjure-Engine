@@ -17,12 +17,12 @@ Revised 2026-12-10 from the owner's rulings of that date:
   tutorials that run from beginner to expert (26 Create with Conjure pages in all, where G2 had one page per demo).
 - Corridor Strike, a shooter, becomes the stealth game **Corridor Stealth** (2.2). A shooter needs animation,
   particles, decals and navmeshes, which arrive with roadmap Step 3; combat waits for that step.
-- Grid Sweeper takes the drone-path variant; its rules are still to be designed (the note under 2.1).
+- Grid Sweeper takes the drone path described in 2.1.
 - The demos start after the game UI module's wave U5; section 3 gives the order and the filler rule.
 - The game UI design (`19_ui_system.md`) is binding: each demo's UI is built with the UI module (G1), so the UI items
   leave Barrage's and Colony's cut lists, Colony's gap 4 closes and section 5 brings accessibility options in.
 
-The rows of section 2, G2, the cut lists and the HUDs of 2.3 and 2.4 still describe the earlier set; they are brought to
+The other rows of section 2, G2, the cut lists and the HUDs of 2.3 and 2.4 still describe the earlier set. They move to
 the ladder in the demos' design pass, which runs before the demos start (after U5). Known changes: Rolling Course
 narrows from five courses to three, the third a yard of about 2,000 crates; Barrage moves to the intermediate rung and
 gains gamepad, music on a mix group, an F3 overlay and a replay; Colony gains an editor panel from a module, the reload
@@ -46,14 +46,27 @@ loop and an export with its module.
 
 | Demo | Mechanics | Engine features shown |
 |---|---|---|
-| **Grid Sweeper** (`samples/games/grid_sweeper`, minesweeper-style) | grid of hidden cells, numbers, flags, win/lose, timer, difficulty presets | protocol-built scene (this replaces the earlier PacMan-style walkthrough as the AI-protocol end-to-end test: an agent authors the whole project from a command file), prefab instancing per cell, sprite atlas, orthographic camera, mouse picking in 2D, UI text via sprites/fonts, game state in C#, scene reload |
+| **Grid Sweeper** (`samples/games/grid_sweeper`) | fly a drone across a damaged radio array, read clues, collect relics and dock before the battery runs out | author the whole project through editor commands, place a prefab per cell, draw a sprite sheet with an orthographic camera, pick cells in 2D, run the flight in C# and show the HUD and menus with the game UI module |
 | **Barrage** (`samples/games/barrage`, bullet hell; design in 2.3) | move, focus and fire a ship; one boss with three bullet-pattern phases (rings, spirals, weave) driven by a fixed-step state machine; up to 4,096 bullets alive with about 2,000 spawned and destroyed per second; 3 lives, win/lose, restart | gameplay written entirely in C# as data-oriented systems: `ComponentQuery` scopes with `Span<T>` writes into engine memory, `[EcsComponent]` structs and a `[NativeComponent]` sprite mirror, bullets as script-less ECS entities, spawn and destroy churn through the deferred command buffer flushed at scope end, circle collision in the iteration loop instead of physics, thousands of sprites in one batcher run, parallel transform propagation, seeded fixed-step determinism (`world_hash`), frame budget and zero native and managed steady-state allocations enforced by a benchmark scenario |
 | **Colony** (`samples/games/colony`, ant colony simulation, the flagship; design in 2.4) | start with a single queen on one 128 x 96 cross-section map; eggs become larvae (grown by nurse care) and then adults; foragers lay and climb food and home pheromone trails (flat float grids, no pathfinding) to seeded food piles; diggers excavate player-painted dig zones to raise nest capacity; soldiers repel waves of one raider type that follows the colony's own home trail; the player has two inputs only: four role-ratio sliders and painting dig zones; one food type, one threat type; target 5,000 ants at 60 FPS; restart when the queen dies | native game module as a project plugin (`module.json`, `conjure_add_game_module`, components and systems registered through `module_registrar` with declared access), role tags as archetypes with one chunk-parallel system per role, role changes, hatching and deaths as structural moves through the command buffer, pheromones as module-owned flat grids climbed by gradient, a per-row intent column merged serially with integer deposits so `world_hash` is identical for any worker count, grid checksum folded into a hashed component, C# colony director that reads and writes singleton components through `[NativeComponent]` mirrors, about 8,000 sprites through the batcher fed by direct `render_world_transform` writes, a frame-budget and zero-steady-state-allocation gate in the style of `tests/benchmarks` |
 
-**Grid Sweeper's rules (owner's choice, 2026-12-10).** The owner chose the drone-path variant over the rules in the
-row above: the player moves cell by cell, with a 4-neighbour sensor, pings, a battery and relics. Its rules design
-pass is still to be written in this section, and it replaces the row's mechanics when it lands. The design stays
-original: it takes no name, art, levels or look from any existing game.
+**Grid Sweeper rules (2026-12-29).** Collect every relic in any order, then fly to the dock. Landing on a relic
+picks it up. Visiting the dock early is safe. You can see the starting square, relics and dock before you move.
+All are safe.
+
+- **Step** to a known safe square up, down, left or right. Each step costs **1 charge**, even on the way back.
+- Each square you visit shows how many neighbours sharing a side are broken. This includes breaks you already know.
+  Once all its breaks are marked, the drone clears the other neighbours. If every unknown neighbour must be broken,
+  it marks them all. The drone checks old readings again until nothing changes. Visit a clear square to read it.
+- **Ping** spends **3 charge** to reveal every unknown neighbour without moving. A detour can cost less. Waiting,
+  blocked steps and rejected pings cost nothing. The drone rejects a ping if it would reveal nothing or cost too much.
+- Docking on the last charge wins. Otherwise you lose when you have no legal move and cannot ping.
+  Retry restores the same board and a full battery.
+
+Each flight uses a fixed 6 × 6 board. **Relay** starts with 16 charge and two relics. **Spur** puts two relics
+on separate arms. **Crossing** has three relics and brings the drone back through a junction.
+
+The sample uses `samples/games/grid_sweeper/commands/build_drone_relay.json` to author its project.
 `tests/editor/data/commands/build_grid_sweeper.json` stays unchanged as the editor benchmark input.
 
 ### 2.2 3D

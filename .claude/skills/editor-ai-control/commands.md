@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `955f832835447278`
+- schemaHash: `8147e3f680051994`
 - commands: 139
 
 ## `asset.create_folder`
@@ -1645,13 +1645,16 @@ editing. play.stop stops the game UI after OnDestroy. With the .NET script host 
 script.compile runs and STALE_STATE, naming the files, when the scripts changed since they were compiled or the
 build was not loaded. Without a .NET SDK and without loaded scripts it starts without them and says so in the log.
 requireScripts refuses with NOT_AVAILABLE before Play if any attachment lacks a working .NET host or class. The
-count is taken before callbacks run.
+count is taken before callbacks run. fromHere (default false) places the selected or only active Character
+Controller where the Scene view aims, or the game camera if there is no active controller. Returns placed on
+success. An ambiguous or unsafe start refuses Play. Stop restores the original unless you pin changes.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
 | `requireScripts` | `boolean` | no | |
+| `fromHere` | `boolean` | no | |
 
 Result:
 
@@ -1664,6 +1667,10 @@ Notes: play.start sets the session clocks to 0; while editing they keep the valu
 - `fixedStepIndex`: `integer`; fixed steps run in this play session
 - `scriptHost`: `string`
 - `nonRunningScripts`: `integer`
+- `placed`: `object`
+- `placed.guid`: `string`
+- `placed.name`: `string`
+- `placed.kind`: `string`
 
 ## `play.state`
 

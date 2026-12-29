@@ -10,6 +10,7 @@ endif()
 
 set(CONJURE_SAMPLES
     feature_test
+    games/grid_sweeper
 )
 
 foreach(sample IN LISTS CONJURE_SAMPLES)

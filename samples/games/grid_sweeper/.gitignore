@@ -1,0 +1,5 @@
+# Ignore local editor files and build output.
+/.conjure/
+/.vs/
+/bin/
+/obj/

@@ -150,6 +150,28 @@ TEST_SUITE("bindings/prefab_scene_bindings") {
         CHECK(fixture.field_i64(probe, "Updates") > before);
     }
 
+    TEST_CASE("scene - Keep in OnCreate carries the same script through replacement [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &app = fixture.app();
+        const auto root = fixture.create("traveller");
+        const auto other = fixture.create("gone");
+        const auto probe = fixture.attach(root, "Conjure.TestScripts.KeepOnCreateProbe", 3);
+        REQUIRE(fixture.field_i64(probe, "Creates") == 1);
+        const i64 before = fixture.field_i64(probe, "Updates");
+        REQUIRE(before > 0);
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file("empty.scene.json",
+          R"({"format":"conjure.scene","version":1,"name":"Empty","settings":{},"roots":[],"archive":{"entities":[]}})"
+        ));
+        CONJURE_REQUIRE_OK(app.context().scenes->load_file(files, "empty.scene.json"));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.context().world->is_alive(other));
+        REQUIRE(app.context().world->is_alive(root));
+        CHECK(fixture.field_i64(probe, "Creates") == 1);
+        CHECK(fixture.field_i64(probe, "Updates") > before);
+    }
+
     TEST_CASE("scene - keep accepts a live root and follows deferred replacement until unmarked") {
         scene_fixture_pair fixture = {};
         conjure_native_api &api = fixture.base.api();

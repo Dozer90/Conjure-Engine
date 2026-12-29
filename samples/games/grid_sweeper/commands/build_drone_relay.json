@@ -1,0 +1,729 @@
+[
+  {
+    "id": "create",
+    "cmd": "project.create",
+    "args": {
+      "path": "grid_sweeper",
+      "name": "Grid Sweeper",
+      "starter": [
+        "sounds.step",
+        "sounds.switch",
+        "sounds.pickup",
+        "sounds.win",
+        "sounds.lose"
+      ]
+    }
+  },
+  {
+    "id": "open",
+    "cmd": "project.open",
+    "args": {
+      "path": "grid_sweeper"
+    }
+  },
+  {
+    "id": "window",
+    "cmd": "project.set_settings",
+    "args": {
+      "settings": {
+        "window": {
+          "width": 1280,
+          "height": 720,
+          "aspect_ratio": "16:9"
+        }
+      }
+    }
+  },
+  {
+    "id": "import-Relay",
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/../inputs/Relay.jxl",
+      "destination": "Relay.jxl",
+      "options": {
+        "colourSpace": "srgb",
+        "wrap": "clamp",
+        "filter": "linear",
+        "pixelsPerUnit": 128,
+        "spriteSheet": {
+          "mode": "grid",
+          "x": 8,
+          "y": 8,
+          "names": [
+            "Fog",
+            "Broken",
+            "Drone",
+            "Relic",
+            "Dock",
+            "Charge",
+            "Delivered",
+            "Empty battery",
+            "Clear",
+            "Clear north",
+            "Clear east",
+            "Clear south",
+            "Clear west",
+            "Relic plate",
+            "Relic plate north",
+            "Relic plate east",
+            "Relic plate south",
+            "Relic plate west",
+            "Dock plate",
+            "Dock plate north",
+            "Dock plate east",
+            "Dock plate south",
+            "Dock plate west",
+            "Zero",
+            "Zero north",
+            "Zero east",
+            "Zero south",
+            "Zero west",
+            "One",
+            "One north",
+            "One east",
+            "One south",
+            "One west",
+            "Two",
+            "Two north",
+            "Two east",
+            "Two south",
+            "Two west",
+            "Three",
+            "Three north",
+            "Three east",
+            "Three south",
+            "Three west",
+            "Dock zero",
+            "Dock zero north",
+            "Dock zero east",
+            "Dock zero south",
+            "Dock zero west",
+            "Dock one",
+            "Dock one north",
+            "Dock one east",
+            "Dock one south",
+            "Dock one west",
+            "Dock two",
+            "Dock two north",
+            "Dock two east",
+            "Dock two south",
+            "Dock two west",
+            "Dock three",
+            "Dock three north",
+            "Dock three east",
+            "Dock three south",
+            "Dock three west",
+            "Blank"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "import-Dishes",
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/../inputs/Dishes.jxl",
+      "destination": "Dishes.jxl",
+      "options": {
+        "colourSpace": "srgb",
+        "wrap": "clamp",
+        "filter": "linear",
+        "pixelsPerUnit": 80
+      }
+    }
+  },
+  {
+    "id": "scene",
+    "cmd": "scene.new",
+    "args": {
+      "name": "Relay"
+    }
+  },
+  {
+    "id": "camera",
+    "cmd": "entity.create",
+    "args": {
+      "guid": "4c03dabb-c2da-4a29-b0d9-000000000001",
+      "name": "Camera",
+      "kind": "camera",
+      "position": [0, -0.05, 10]
+    }
+  },
+  {
+    "id": "flat",
+    "cmd": "component.set",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000001",
+      "path": "camera.cameraData.projection",
+      "value": "ORTHOGRAPHIC"
+    }
+  },
+  {
+    "id": "height",
+    "cmd": "component.set",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000001",
+      "path": "camera.cameraData.orthographicHeight",
+      "value": 9
+    }
+  },
+  {
+    "id": "unlit",
+    "cmd": "component.set",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000001",
+      "path": "camera.postProcess",
+      "value": false
+    }
+  },
+  {
+    "id": "background",
+    "cmd": "entity.create",
+    "args": {
+      "guid": "4c03dabb-c2da-4a29-b0d9-000000000002",
+      "name": "Dishes",
+      "kind": "sprite",
+      "texture": "assets://Dishes.jxl",
+      "position": [0, -0.05, -1]
+    }
+  },
+  {
+    "id": "behind",
+    "cmd": "component.set",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000002",
+      "path": "sprite.layer",
+      "value": -1
+    }
+  },
+  {
+    "id": "cell",
+    "cmd": "entity.create",
+    "args": {
+      "guid": "4c03dabb-c2da-4a29-b0d9-000000000101",
+      "name": "A1",
+      "kind": "sprite",
+      "texture": "assets://Relay.jxl",
+      "position": [-2.5, 2.5, 0]
+    }
+  },
+  {
+    "id": "static",
+    "cmd": "component.remove",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000101",
+      "type": "sprite_animation"
+    }
+  },
+  {
+    "id": "fog",
+    "cmd": "component.set",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000101",
+      "path": "sprite.uvRect",
+      "value": [0, 0, 0.125, 0.125]
+    }
+  },
+  {
+    "id": "make-cell",
+    "cmd": "prefab.create",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000101",
+      "path": "prefabs/Cell.prefab.json",
+      "uuid": "063fe054-d677-49bc-8c50-34a29f2e2c83"
+    }
+  },
+  {"id": "place-B1", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "B1", "transform": {"position": [-1.5, 2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000102"]
+  }},
+  {"id": "place-C1", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "C1", "transform": {"position": [-0.5, 2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000103"]
+  }},
+  {"id": "place-D1", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "D1", "transform": {"position": [0.5, 2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000104"]
+  }},
+  {"id": "place-E1", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "E1", "transform": {"position": [1.5, 2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000105"]
+  }},
+  {"id": "place-F1", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "F1", "transform": {"position": [2.5, 2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000106"]
+  }},
+  {"id": "place-A2", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "A2", "transform": {"position": [-2.5, 1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000107"]
+  }},
+  {"id": "place-B2", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "B2", "transform": {"position": [-1.5, 1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000108"]
+  }},
+  {"id": "place-C2", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "C2", "transform": {"position": [-0.5, 1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000109"]
+  }},
+  {"id": "place-D2", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "D2", "transform": {"position": [0.5, 1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000110"]
+  }},
+  {"id": "place-E2", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "E2", "transform": {"position": [1.5, 1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000111"]
+  }},
+  {"id": "place-F2", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "F2", "transform": {"position": [2.5, 1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000112"]
+  }},
+  {"id": "place-A3", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "A3", "transform": {"position": [-2.5, 0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000113"]
+  }},
+  {"id": "place-B3", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "B3", "transform": {"position": [-1.5, 0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000114"]
+  }},
+  {"id": "place-C3", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "C3", "transform": {"position": [-0.5, 0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000115"]
+  }},
+  {"id": "place-D3", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "D3", "transform": {"position": [0.5, 0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000116"]
+  }},
+  {"id": "place-E3", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "E3", "transform": {"position": [1.5, 0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000117"]
+  }},
+  {"id": "place-F3", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "F3", "transform": {"position": [2.5, 0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000118"]
+  }},
+  {"id": "place-A4", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "A4", "transform": {"position": [-2.5, -0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000119"]
+  }},
+  {"id": "place-B4", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "B4", "transform": {"position": [-1.5, -0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000120"]
+  }},
+  {"id": "place-C4", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "C4", "transform": {"position": [-0.5, -0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000121"]
+  }},
+  {"id": "place-D4", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "D4", "transform": {"position": [0.5, -0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000122"]
+  }},
+  {"id": "place-E4", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "E4", "transform": {"position": [1.5, -0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000123"]
+  }},
+  {"id": "place-F4", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "F4", "transform": {"position": [2.5, -0.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000124"]
+  }},
+  {"id": "place-A5", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "A5", "transform": {"position": [-2.5, -1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000125"]
+  }},
+  {"id": "place-B5", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "B5", "transform": {"position": [-1.5, -1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000126"]
+  }},
+  {"id": "place-C5", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "C5", "transform": {"position": [-0.5, -1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000127"]
+  }},
+  {"id": "place-D5", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "D5", "transform": {"position": [0.5, -1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000128"]
+  }},
+  {"id": "place-E5", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "E5", "transform": {"position": [1.5, -1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000129"]
+  }},
+  {"id": "place-F5", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "F5", "transform": {"position": [2.5, -1.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000130"]
+  }},
+  {"id": "place-A6", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "A6", "transform": {"position": [-2.5, -2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000131"]
+  }},
+  {"id": "place-B6", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "B6", "transform": {"position": [-1.5, -2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000132"]
+  }},
+  {"id": "place-C6", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "C6", "transform": {"position": [-0.5, -2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000133"]
+  }},
+  {"id": "place-D6", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "D6", "transform": {"position": [0.5, -2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000134"]
+  }},
+  {"id": "place-E6", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "E6", "transform": {"position": [1.5, -2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000135"]
+  }},
+  {"id": "place-F6", "cmd": "prefab.instantiate", "args": {
+    "prefab": "prefabs/Cell.prefab.json", "name": "F6", "transform": {"position": [2.5, -2.5, 0]},
+    "guids": ["4c03dabb-c2da-4a29-b0d9-000000000136"]
+  }},
+  {"id": "dock-F1", "cmd": "component.set", "args": {
+    "entity": "4c03dabb-c2da-4a29-b0d9-000000000106", "path": "sprite.uvRect",
+    "value": [0.25, 0.25, 0.375, 0.375]
+  }},
+  {"id": "relic-E3", "cmd": "component.set", "args": {
+    "entity": "4c03dabb-c2da-4a29-b0d9-000000000117", "path": "sprite.uvRect",
+    "value": [0.625, 0.125, 0.75, 0.25]
+  }},
+  {"id": "clear-A5", "cmd": "component.set", "args": {
+    "entity": "4c03dabb-c2da-4a29-b0d9-000000000125", "path": "sprite.uvRect",
+    "value": [0.375, 0.125, 0.5, 0.25]
+  }},
+  {"id": "relic-C5", "cmd": "component.set", "args": {
+    "entity": "4c03dabb-c2da-4a29-b0d9-000000000127", "path": "sprite.uvRect",
+    "value": [0.625, 0.125, 0.75, 0.25]
+  }},
+  {"id": "start-A6", "cmd": "component.set", "args": {
+    "entity": "4c03dabb-c2da-4a29-b0d9-000000000131", "path": "sprite.uvRect",
+    "value": [0.875, 0.25, 1, 0.375]
+  }},
+  {"id": "clear-B6", "cmd": "component.set", "args": {
+    "entity": "4c03dabb-c2da-4a29-b0d9-000000000132", "path": "sprite.uvRect",
+    "value": [0.5, 0.125, 0.625, 0.25]
+  }},
+  {
+    "id": "drone",
+    "cmd": "entity.create",
+    "args": {
+      "guid": "4c03dabb-c2da-4a29-b0d9-000000000003",
+      "name": "Drone",
+      "kind": "sprite",
+      "texture": "assets://Relay.jxl",
+      "position": [-2.45, -2.575, 0]
+    }
+  },
+  {
+    "id": "still",
+    "cmd": "component.remove",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000003",
+      "type": "sprite_animation"
+    }
+  },
+  {
+    "id": "fins",
+    "cmd": "component.set",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000003",
+      "path": "sprite.uvRect",
+      "value": [0.25, 0, 0.375, 0.125]
+    }
+  },
+  {
+    "id": "above",
+    "cmd": "component.set",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000003",
+      "path": "sprite.layer",
+      "value": 1
+    }
+  },
+  {
+    "id": "import-Title",
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/../inputs/ui/Title.ui.json",
+      "destination": "ui/Title.ui.json"
+    }
+  },
+  {
+    "id": "import-Hud",
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/../inputs/ui/Hud.ui.json",
+      "destination": "ui/Hud.ui.json"
+    }
+  },
+  {
+    "id": "import-Pause",
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/../inputs/ui/Pause.ui.json",
+      "destination": "ui/Pause.ui.json"
+    }
+  },
+  {
+    "id": "import-Settings",
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/../inputs/ui/Settings.ui.json",
+      "destination": "ui/Settings.ui.json"
+    }
+  },
+  {
+    "id": "import-Win",
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/../inputs/ui/Win.ui.json",
+      "destination": "ui/Win.ui.json"
+    }
+  },
+  {
+    "id": "import-Lose",
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/../inputs/ui/Lose.ui.json",
+      "destination": "ui/Lose.ui.json"
+    }
+  },
+  {
+    "id": "import-grid",
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/../inputs/ui/grid.uiregistry.json",
+      "destination": "ui/grid.uiregistry.json"
+    }
+  },
+  {
+    "id": "menus",
+    "cmd": "project.set_settings",
+    "args": {
+      "settings": {
+        "ui": {
+          "reference_size": [1280, 720],
+          "registry": "assets://ui/grid.uiregistry.json",
+          "default_font": "engine://fonts/inter/inter.font.json"
+        }
+      }
+    }
+  },
+  {
+    "id": "read-hud",
+    "cmd": "ui.get",
+    "args": {
+      "path": "ui/Hud.ui.json"
+    }
+  },
+  {
+    "id": "generate",
+    "cmd": "ui.generate",
+    "args": {}
+  },
+  {
+    "id": "write-Survey",
+    "cmd": "script.write",
+    "args": {
+      "path": "Survey.cs",
+      "source": "using System;\nusing System.Collections.Generic;\n\nnamespace Game;\n\ninternal enum Tile { Unknown, Broken, Clear, Relic, Dock }\ninternal enum Result { Flying, Docked, Stranded }\n\n// The map answers the drone's sensor. Movement, deductions and drawing use only what it has revealed.\ninternal sealed class Survey\n{\n    public const int Side = 6;\n    public const int Cells = Side * Side;\n    public const int PingCost = 3;\n\n    private static readonly (string Name, int Charge, string Map)[] Routes =\n    {\n        (\"Relay\", 16,\n            \".....D\" +\n            \"......\" +\n            \"....*.\" +\n            \".#.#.#\" +\n            \"..*...\" +\n            \"S.##..\"),\n        (\"Spur\", 20,\n            \".#..D#\" +\n            \"#..#..\" +\n            \".#...*\" +\n            \"*.....\" +\n            \".#.##.\" +\n            \"..S..#\"),\n        (\"Crossing\", 31,\n            \"#..*..\" +\n            \".#.##.\" +\n            \"*....#\" +\n            \"##.#.*\" +\n            \"...#..\" +\n            \"..S.#D\")\n    };\n\n    private readonly Tile[] _tiles = new Tile[Cells];\n    private readonly int[] _readings = new int[Cells];\n\n    public int Route { get; }\n    public string Name => Routes[Route].Name;\n    public int Position { get; private set; }\n    public int Charge { get; private set; }\n    public int Collected { get; private set; }\n    public int Total { get; }\n    public Result State { get; private set; }\n\n    public static int Column(int cell) => cell % Side;\n    public static int Row(int cell) => cell / Side;\n    public static string Label(int cell) => $\"{(char)('A' + Column(cell))}{Row(cell) + 1}\";\n    public Tile At(int cell) => _tiles[cell];\n    public int Reading(int cell) => _readings[cell];\n\n    // Check the column and row before flattening so walking off an edge never wraps to another row.\n    public static int Index(int column, int row) =>\n        column >= 0 && column < Side && row >= 0 && row < Side ? row * Side + column : -1;\n\n    public static bool Adjacent(int a, int b) =>\n        Math.Abs(Column(a) - Column(b)) + Math.Abs(Row(a) - Row(b)) == 1;\n\n    private static readonly int[][] Neighbours = FindNeighbours();\n\n    private static int[][] FindNeighbours()\n    {\n        var result = new int[Cells][];\n        for (int cell = 0; cell < Cells; ++cell)\n        {\n            var sides = new List<int>(4);\n            for (int other = 0; other < Cells; ++other)\n            {\n                if (Adjacent(cell, other))\n                {\n                    sides.Add(other);\n                }\n            }\n            result[cell] = sides.ToArray();\n        }\n        return result;\n    }\n\n    public Survey(int route)\n    {\n        Route = route;\n        int relics = 0;\n        Charge = Routes[route].Charge;\n        for (int cell = 0; cell < Cells; ++cell)\n        {\n            _readings[cell] = -1;\n            switch (Routes[route].Map[cell])\n            {\n                case 'S':\n                    Position = cell;\n                    _tiles[cell] = Tile.Clear;\n                    break;\n                case '*':\n                    _tiles[cell] = Tile.Relic;\n                    ++relics;\n                    break;\n                case 'D':\n                    _tiles[cell] = Tile.Dock;\n                    break;\n            }\n        }\n        Total = relics;\n        Visit();\n    }\n\n    public bool CanStep(int cell) =>\n        State == Result.Flying && Charge > 0 && cell >= 0 && cell < Cells && Adjacent(Position, cell)\n        && At(cell) != Tile.Unknown && At(cell) != Tile.Broken;\n\n    public bool CanPing => State == Result.Flying && Charge >= PingCost && Count(Position, Tile.Unknown) > 0;\n\n    public bool Step(int cell)\n    {\n        if (!CanStep(cell))\n        {\n            return false;\n        }\n        --Charge;\n        Position = cell;\n        Visit();\n        return true;\n    }\n\n    public bool Ping()\n    {\n        if (!CanPing)\n        {\n            return false;\n        }\n        Charge -= PingCost;\n        foreach (int side in Neighbours[Position])\n        {\n            if (At(side) == Tile.Unknown)\n            {\n                _tiles[side] = Routes[Route].Map[side] == '#' ? Tile.Broken : Tile.Clear;\n            }\n        }\n        Resolve();\n        return true;\n    }\n\n    private void Visit()\n    {\n        if (At(Position) == Tile.Relic)\n        {\n            _tiles[Position] = Tile.Clear;\n            ++Collected;\n        }\n\n        int broken = 0;\n        foreach (int side in Neighbours[Position])\n        {\n            if (Routes[Route].Map[side] == '#')\n            {\n                ++broken;\n            }\n        }\n        _readings[Position] = broken;\n        Resolve();\n    }\n\n    private int Count(int cell, Tile kind)\n    {\n        int count = 0;\n        foreach (int side in Neighbours[cell])\n        {\n            if (At(side) == kind)\n            {\n                ++count;\n            }\n        }\n        return count;\n    }\n\n    private void Resolve()\n    {\n        // A mark can finish a clue we visited many turns ago. Each change removes an unknown.\n        bool changed;\n        do\n        {\n            changed = false;\n            for (int cell = 0; cell < Cells; ++cell)\n            {\n                if (Reading(cell) < 0)\n                {\n                    continue;\n                }\n                int unknown = Count(cell, Tile.Unknown);\n                int missing = Reading(cell) - Count(cell, Tile.Broken);\n                if (unknown == 0 || (missing != 0 && missing != unknown))\n                {\n                    continue;\n                }\n                foreach (int side in Neighbours[cell])\n                {\n                    if (At(side) == Tile.Unknown)\n                    {\n                        _tiles[side] = missing == 0 ? Tile.Clear : Tile.Broken;\n                        changed = true;\n                    }\n                }\n            }\n        } while (changed);\n\n        // A flight can spend its last charge docking.\n        if (At(Position) == Tile.Dock && Collected == Total)\n        {\n            State = Result.Docked;\n            return;\n        }\n        if (CanPing)\n        {\n            return;\n        }\n        foreach (int side in Neighbours[Position])\n        {\n            if (CanStep(side))\n            {\n                return;\n            }\n        }\n        State = Result.Stranded;\n    }\n}\n"
+    }
+  },
+  {
+    "id": "write-BoardView",
+    "cmd": "script.write",
+    "args": {
+      "path": "BoardView.cs",
+      "source": "using System;\nusing System.Numerics;\nusing Conjure;\nusing Conjure.Components;\n\nnamespace Game;\n\ninternal sealed class BoardView\n{\n    private readonly Entity[] _cells = new Entity[Survey.Cells];\n    private readonly int[] _frames = new int[Survey.Cells];\n    private readonly Entity _drone;\n\n    public BoardView(Entity drone)\n    {\n        _drone = drone;\n        for (int cell = 0; cell < Survey.Cells; ++cell)\n        {\n            _cells[cell] = Entity.Find(Survey.Label(cell));\n            _frames[cell] = -1;\n        }\n    }\n\n    public static int Pick()\n    {\n        if (Screen.Width == 0 || Screen.Height == 0)\n        {\n            return -1;\n        }\n        Camera camera = Camera.Main;\n        if (!camera.Exists)\n        {\n            return -1;\n        }\n        Vector2 point = camera.ScreenToWorld2D(Input.MouseScreenPosition);\n        return Survey.Index((int)MathF.Floor(point.X + 3), (int)MathF.Floor(3 - point.Y));\n    }\n\n    public void Draw(Survey board)\n    {\n        for (int cell = 0; cell < Survey.Cells; ++cell)\n        {\n            int frame = Frame(board, cell);\n            if (_frames[cell] == frame)\n            {\n                continue;\n            }\n\n            int column = frame % 8;\n            int row = frame / 8;\n            Sprite sprite = _cells[cell].GetComponent<Sprite>();\n            sprite.UvRect = new Vector4(column, row, column + 1, row + 1) / 8;\n            _cells[cell].SetComponent(sprite);\n            _frames[cell] = frame;\n        }\n\n        // Leave room for the reading at the top left of the drone's square.\n        Transform drone = _drone.Transform;\n        drone.Position = new Vector3(Survey.Column(board.Position) - 2.45f, 2.425f - Survey.Row(board.Position), 0);\n    }\n\n    private static int Frame(Survey board, int cell)\n    {\n        Tile tile = board.At(cell);\n        if (tile == Tile.Unknown)\n        {\n            return 0;\n        }\n        if (tile == Tile.Broken)\n        {\n            return 1;\n        }\n\n        // After the first eight icons, each group has five frames. The tab points back to the drone.\n        int first = tile switch\n        {\n            Tile.Relic => 13,\n            Tile.Dock => 18,\n            _ => 8\n        };\n        int reading = board.Reading(cell);\n        if (reading >= 0)\n        {\n            first = (tile == Tile.Dock ? 43 : 23) + 5 * reading;\n        }\n        if (!board.CanStep(cell))\n        {\n            return first;\n        }\n        int delta = board.Position - cell;\n        return first + (delta switch { -Survey.Side => 1, 1 => 2, Survey.Side => 3, _ => 4 });\n    }\n}\n"
+    }
+  },
+  {
+    "id": "write-FlightHints",
+    "cmd": "script.write",
+    "args": {
+      "path": "FlightHints.cs",
+      "source": "using System.Collections.Generic;\n\nnamespace Game;\n\ninternal static class FlightHints\n{\n    // Name only breaks already marked on the board, even when the sensor knows there are more.\n    public static string Reading(Survey board)\n    {\n        int count = board.Reading(board.Position);\n        if (count == 0)\n        {\n            return \"No broken squares beside you. Follow the white tabs to step.\";\n        }\n\n        var known = new List<string>(4);\n        for (int cell = 0; cell < Survey.Cells; ++cell)\n        {\n            if (Survey.Adjacent(board.Position, cell) && board.At(cell) == Tile.Broken)\n            {\n                known.Add(Survey.Label(cell));\n            }\n        }\n        string reading = count == 1\n            ? \"1 of the squares beside you is broken\"\n            : $\"{count} of the squares beside you are broken\";\n        if (known.Count < count)\n        {\n            return reading + (board.CanPing\n                ? \". Ping to reveal the unknown squares beside you.\"\n                : \". A ping costs 3 charge.\");\n        }\n\n        string last = known[^1];\n        known.RemoveAt(known.Count - 1);\n        string names = known.Count switch\n        {\n            0 => last,\n            1 => known[0] + \" and \" + last,\n            _ => string.Join(\", \", known) + \", and \" + last\n        };\n        return $\"{reading}: {names}.\";\n    }\n\n    public static string Blocked(Survey board, int target)\n    {\n        if (target < 0 || !Survey.Adjacent(board.Position, target))\n        {\n            return \"Step one square up, down, left, or right. Follow a white tab.\";\n        }\n        return board.At(target) == Tile.Broken\n            ? $\"{Survey.Label(target)} is broken. Choose a square with a white tab.\"\n            : $\"{Survey.Label(target)} is unknown. Try another route or ping for 3 charge.\";\n    }\n}\n"
+    }
+  },
+  {
+    "id": "write-FlightSounds",
+    "cmd": "script.write",
+    "args": {
+      "path": "FlightSounds.cs",
+      "source": "using System;\nusing Conjure;\n\nnamespace Game;\n\n// One small clip per cue. Keep them resident across flights and scale each new sound by the session setting.\ninternal sealed class FlightSounds\n{\n    public readonly AssetRef<AudioClipAsset> Step =\n        AssetRef<AudioClipAsset>.Find(\"assets://Starter/Sounds/Step.wav\");\n    public readonly AssetRef<AudioClipAsset> Ping =\n        AssetRef<AudioClipAsset>.Find(\"assets://Starter/Sounds/Switch.wav\");\n    public readonly AssetRef<AudioClipAsset> Relic =\n        AssetRef<AudioClipAsset>.Find(\"assets://Starter/Sounds/Pickup.wav\");\n    public readonly AssetRef<AudioClipAsset> Win =\n        AssetRef<AudioClipAsset>.Find(\"assets://Starter/Sounds/Win.wav\");\n    public readonly AssetRef<AudioClipAsset> Lose =\n        AssetRef<AudioClipAsset>.Find(\"assets://Starter/Sounds/Lose.wav\");\n\n    public float Volume { get; set; }\n    private bool _silent;\n\n    public FlightSounds(float percent)\n    {\n        Volume = percent;\n        foreach (var clip in new[] { Step, Ping, Relic, Win, Lose })\n        {\n            if (clip.IsValid)\n            {\n                clip.LoadBlocking();\n            }\n            else\n            {\n                Log.Warn(\"A Grid Sweeper sound is missing. Check Starter/Sounds.\");\n            }\n        }\n    }\n\n    public void Play(AssetRef<AudioClipAsset> clip)\n    {\n        if (_silent || Volume <= 0 || !clip.IsValid || !clip.IsLoaded)\n        {\n            return;\n        }\n        try\n        {\n            Audio.PlayOneShot(clip, volume: Volume / 100f);\n        }\n        catch (NotSupportedException)\n        {\n            // Playing without audio still lets us adjust the slider and fly.\n            _silent = true;\n        }\n    }\n\n    public void Release()\n    {\n        foreach (var clip in new[] { Step, Ping, Relic, Win, Lose })\n        {\n            if (clip.IsValid)\n            {\n                clip.Release();\n            }\n        }\n    }\n}\n"
+    }
+  },
+  {
+    "id": "write-Flight",
+    "cmd": "script.write",
+    "args": {
+      "path": "Flight.cs",
+      "source": "using Conjure;\n\nnamespace Game;\n\npublic sealed class Flight : ScriptBehaviour\n{\n    private enum Page { Title, Flying, Pause, Settings, Result }\n\n    private Survey _board = null!;\n    private BoardView _view = null!;\n    private FlightSounds _sounds = null!;\n    private Page _page;\n    private Page _caller;\n    private ulong _lastAction;\n\n    protected override void OnCreate()\n    {\n        _sounds = new FlightSounds(UI.Instances.Settings.Volume);\n        Listen();\n        Title();\n    }\n\n    protected override void OnStart()\n    {\n        _view = new BoardView(Entity);\n    }\n\n    protected override void OnReload()\n    {\n        OnCreate();\n        OnStart();\n    }\n\n    protected override void OnDestroy()\n    {\n        _sounds?.Release();\n    }\n\n    private void Listen()\n    {\n        var title = UI.Instances.Title;\n        title.RelayRequested.Subscribe(this, (in FlightTitle.RelayRequestedArgs _) => StartFlight(0));\n        title.SpurRequested.Subscribe(this, (in FlightTitle.SpurRequestedArgs _) => StartFlight(1));\n        title.CrossingRequested.Subscribe(this, (in FlightTitle.CrossingRequestedArgs _) => StartFlight(2));\n        title.SettingsRequested.Subscribe(this, (in FlightTitle.SettingsRequestedArgs _) => Settings());\n\n        var hud = UI.Instances.Hud;\n        hud.PauseRequested.Subscribe(this, (in FlightHud.PauseRequestedArgs _) => Pause());\n        hud.PingRequested.Subscribe(this, (in FlightHud.PingRequestedArgs _) => Ping());\n\n        var pause = UI.Instances.Pause;\n        pause.ResumeRequested.Subscribe(this, (in FlightPause.ResumeRequestedArgs _) => Resume());\n        pause.RestartRequested.Subscribe(this, (in FlightPause.RestartRequestedArgs _) => StartFlight(_board.Route));\n        pause.SettingsRequested.Subscribe(this, (in FlightPause.SettingsRequestedArgs _) => Settings());\n        pause.TitleRequested.Subscribe(this, (in FlightPause.TitleRequestedArgs _) => Title());\n\n        var settings = UI.Instances.Settings;\n        settings.BackRequested.Subscribe(this, (in FlightSettings.BackRequestedArgs _) => Back());\n        settings.VolumeChanged.Subscribe(this, (in FlightSettings.VolumeChangedArgs change) =>\n        {\n            _sounds.Volume = change.Current;\n            Log.Info($\"Volume {change.Current} %.\");\n        });\n\n        var win = UI.Instances.Win;\n        win.NextRequested.Subscribe(this, (in FlightWin.NextRequestedArgs _) => StartFlight(_board.Route + 1));\n        win.RetryRequested.Subscribe(this, (in FlightWin.RetryRequestedArgs _) => StartFlight(_board.Route));\n        win.TitleRequested.Subscribe(this, (in FlightWin.TitleRequestedArgs _) => Title());\n\n        var lose = UI.Instances.Lose;\n        lose.RetryRequested.Subscribe(this, (in FlightLose.RetryRequestedArgs _) => StartFlight(_board.Route));\n        lose.TitleRequested.Subscribe(this, (in FlightLose.TitleRequestedArgs _) => Title());\n    }\n\n    private void Show(Page page)\n    {\n        _page = page;\n        _lastAction = Time.FrameIndex;\n        Log.Info($\"Grid Sweeper · {page}\");\n    }\n\n    private void Title()\n    {\n        while (UI.PopModal())\n        {\n            // A script reload can also return here with Settings over Pause.\n        }\n        UI.ShowScreen(UI.Instances.Title);\n        Time.TimeScale = 1f;\n        Show(Page.Title);\n    }\n\n    private void StartFlight(int route)\n    {\n        if (_page == Page.Pause || _page == Page.Result)\n        {\n            UI.PopModal();\n        }\n        _board = new Survey(route);\n        Check(\"reset\", _board.State == Result.Flying && _board.Collected == 0);\n        UI.ShowScreen(UI.Instances.Hud);\n        Time.TimeScale = 1f;\n        Show(Page.Flying);\n        Refresh();\n    }\n\n    private void Pause()\n    {\n        if (_page != Page.Flying)\n        {\n            return;\n        }\n        var pause = UI.Instances.Pause;\n        pause.Charge = _board.Charge;\n        pause.CardOpacity = 1;\n        UI.PushModal(pause);\n        Time.TimeScale = 0f;\n        Show(Page.Pause);\n    }\n\n    private void Resume()\n    {\n        if (UI.PopModal(UI.Instances.Pause))\n        {\n            Time.TimeScale = 1f;\n            Show(Page.Flying);\n        }\n    }\n\n    private void Settings()\n    {\n        _caller = _page;\n        if (_caller == Page.Pause)\n        {\n            // Leave the caller on the stack to keep its focus, with just one dim layer over the board.\n            var pause = UI.Instances.Pause;\n            pause.CardOpacity = 0;\n        }\n        UI.PushModal(UI.Instances.Settings);\n        Show(Page.Settings);\n    }\n\n    private void Back()\n    {\n        if (UI.PopModal(UI.Instances.Settings))\n        {\n            var pause = UI.Instances.Pause;\n            pause.CardOpacity = 1;\n            Show(_caller);\n        }\n    }\n\n    private static bool Pressed(Key arrow, Key letter, GamepadButton pad) =>\n        (!UI.CapturesKeyboard && (Input.IsKeyPressed(arrow) || Input.IsKeyPressed(letter)))\n        || (!UI.CapturesGamepad && Input.IsGamepadButtonPressed(0, pad));\n\n    protected override void OnUpdate(float deltaTime)\n    {\n        // UI callbacks run first. A press spent on a menu must never also move the drone.\n        if (_page != Page.Flying || Time.FrameIndex == _lastAction)\n        {\n            return;\n        }\n        if (!UI.CapturesKeyboard && Input.IsKeyPressed(Key.Escape))\n        {\n            Pause();\n            return;\n        }\n        if ((!UI.CapturesKeyboard && Input.IsKeyPressed(Key.Space))\n            || (!UI.CapturesGamepad && Input.IsGamepadButtonPressed(0, GamepadButton.X)))\n        {\n            Ping();\n            return;\n        }\n\n        int column = Survey.Column(_board.Position);\n        int row = Survey.Row(_board.Position);\n        int target;\n        if (Pressed(Key.Up, Key.W, GamepadButton.DpadUp))\n        {\n            target = Survey.Index(column, row - 1);\n        }\n        else if (Pressed(Key.Right, Key.D, GamepadButton.DpadRight))\n        {\n            target = Survey.Index(column + 1, row);\n        }\n        else if (Pressed(Key.Down, Key.S, GamepadButton.DpadDown))\n        {\n            target = Survey.Index(column, row + 1);\n        }\n        else if (Pressed(Key.Left, Key.A, GamepadButton.DpadLeft))\n        {\n            target = Survey.Index(column - 1, row);\n        }\n        else if (!UI.CapturesPointer && Input.IsMouseButtonPressed(MouseButton.Left))\n        {\n            target = BoardView.Pick();\n        }\n        else\n        {\n            return;\n        }\n\n        int before = _board.Collected;\n        if (!_board.Step(target))\n        {\n            Explain(FlightHints.Blocked(_board, target));\n            return;\n        }\n        if (_board.Collected > before)\n        {\n            Check(\"pickup\", _board.Collected == before + 1 && _board.At(target) == Tile.Clear);\n            _sounds.Play(_sounds.Relic);\n        }\n        else\n        {\n            _sounds.Play(_sounds.Step);\n        }\n        Refresh();\n    }\n\n    private void Ping()\n    {\n        if (_page != Page.Flying || Time.FrameIndex == _lastAction)\n        {\n            return;\n        }\n        _lastAction = Time.FrameIndex;\n        if (!_board.Ping())\n        {\n            Explain(_board.Charge < Survey.PingCost ? \"A ping costs 3 charge.\" : \"No unknown squares beside you.\");\n            return;\n        }\n        Check(\"clues\", !_board.CanPing, FlightHints.Reading(_board));\n        _sounds.Play(_sounds.Ping);\n        Refresh();\n    }\n\n    private static void Explain(string message)\n    {\n        var hud = UI.Instances.Hud;\n        hud.Reading = message;\n        Log.Info(message);\n    }\n\n    private void Refresh()\n    {\n        _view.Draw(_board);\n        var hud = UI.Instances.Hud;\n        hud.Board = _board.Name;\n        hud.Charge = _board.Charge;\n        hud.Cargo = $\"{_board.Collected} of {_board.Total}\";\n        hud.CanPing = _board.CanPing;\n        hud.Reading = FlightHints.Reading(_board);\n\n        int cell = _board.Position;\n        Log.Info($\"{_board.Name} {Survey.Label(cell)}. Reading {_board.Reading(cell)}. \" +\n            $\"Charge {_board.Charge}. Relics {_board.Collected}/{_board.Total}. {_board.State}.\");\n\n        if (_board.State == Result.Docked)\n        {\n            var win = UI.Instances.Win;\n            win.HasNext = _board.Route < 2;\n            string cargo = _board.Total == 2 ? \"Both relics\" : \"All three relics\";\n            string charge = _board.Charge == 0 ? \"no\" : _board.Charge.ToString();\n            string summary = $\"{cargo} aboard, {charge} charge to spare.\";\n            win.Summary = summary;\n            Check(\"win\", _board.At(cell) == Tile.Dock && _board.Collected == _board.Total, summary);\n            UI.PushModal(win);\n            Show(Page.Result);\n            _sounds.Play(_sounds.Win);\n        }\n        else if (_board.State == Result.Stranded)\n        {\n            // Every route starts with a safe step. After moving, we could always go back if we had charge.\n            Check(\"loss\", _board.Charge == 0);\n            UI.PushModal(UI.Instances.Lose);\n            Show(Page.Result);\n            _sounds.Play(_sounds.Lose);\n        }\n    }\n\n    // Only the sample check project collects flight records. Normal Play and exported games omit the calls.\n    [System.Diagnostics.Conditional(\"GRID_SWEEPER_CHECKS\")]\n    private void Check(string name, bool passed, string detail = \"\")\n    {\n        string state = $\"{_board.Name} {Survey.Label(_board.Position)} {_board.Charge} {_board.Collected}\";\n        Diagnostics.Check(\"flight.\" + name, passed, detail.Length == 0 ? state : $\"{state} {detail}\");\n    }\n}\n"
+    }
+  },
+  {
+    "id": "compile",
+    "cmd": "script.compile",
+    "args": {}
+  },
+  {
+    "id": "reload",
+    "cmd": "script.reload",
+    "args": {}
+  },
+  {
+    "id": "attach",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000003",
+      "className": "Game.Flight"
+    }
+  },
+  {
+    "id": "save",
+    "cmd": "scene.save_as",
+    "args": {
+      "path": "scenes/relay.scene.json"
+    }
+  },
+  {
+    "id": "reopen",
+    "cmd": "scene.open",
+    "args": {
+      "path": "scenes/relay.scene.json"
+    }
+  },
+  {
+    "id": "settings",
+    "cmd": "project.info",
+    "args": {}
+  },
+  {
+    "id": "objects",
+    "cmd": "scene.query",
+    "args": {}
+  },
+  {
+    "id": "cells",
+    "cmd": "scene.query",
+    "args": {
+      "with": ["prefab_instance", "sprite"],
+      "fields": ["transform.position", "sprite.uvRect", "sprite.size", "sprite.texture"],
+      "limit": 36
+    }
+  },
+  {
+    "id": "check-camera",
+    "cmd": "entity.get",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000001"
+    }
+  },
+  {
+    "id": "check-background",
+    "cmd": "entity.get",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000002"
+    }
+  },
+  {
+    "id": "check-cell",
+    "cmd": "entity.get",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000101"
+    }
+  },
+  {
+    "id": "launch",
+    "cmd": "play.start",
+    "args": {
+      "requireScripts": true
+    }
+  },
+  {
+    "id": "pause",
+    "cmd": "play.pause",
+    "args": {}
+  },
+  {
+    "id": "show-title",
+    "cmd": "play.step",
+    "args": {
+      "fixedSteps": 1
+    }
+  },
+  {
+    "id": "choose-relay",
+    "cmd": "input.inject",
+    "args": {
+      "key": "ENTER",
+      "action": "press"
+    }
+  },
+  {
+    "id": "confirm",
+    "cmd": "play.step",
+    "args": {
+      "fixedSteps": 1
+    }
+  },
+  {
+    "id": "release-enter",
+    "cmd": "input.inject",
+    "args": {
+      "key": "ENTER",
+      "action": "release"
+    }
+  },
+  {
+    "id": "show-hud",
+    "cmd": "play.step",
+    "args": {
+      "fixedSteps": 1
+    }
+  },
+  {
+    "id": "right",
+    "cmd": "input.inject",
+    "args": {
+      "key": "RIGHT",
+      "action": "press"
+    }
+  },
+  {
+    "id": "move",
+    "cmd": "play.step",
+    "args": {
+      "fixedSteps": 1
+    }
+  },
+  {
+    "id": "release",
+    "cmd": "input.inject",
+    "args": {
+      "key": "RIGHT",
+      "action": "release"
+    }
+  },
+  {
+    "id": "settle",
+    "cmd": "play.step",
+    "args": {
+      "fixedSteps": 1
+    }
+  },
+  {
+    "id": "at-B6",
+    "cmd": "entity.get",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000003"
+    }
+  },
+  {
+    "id": "stop",
+    "cmd": "play.stop",
+    "args": {}
+  },
+  {
+    "id": "back-at-A6",
+    "cmd": "entity.get",
+    "args": {
+      "entity": "4c03dabb-c2da-4a29-b0d9-000000000003"
+    }
+  }
+]

@@ -1,0 +1,12 @@
+{
+  "format": "conjure.ui_registry",
+  "version": 1,
+  "instances": [
+    {"name": "Title", "asset": "assets://ui/Title.ui.json", "create": "STARTUP"},
+    {"name": "Hud", "asset": "assets://ui/Hud.ui.json", "create": "STARTUP"},
+    {"name": "Pause", "asset": "assets://ui/Pause.ui.json", "create": "STARTUP"},
+    {"name": "Settings", "asset": "assets://ui/Settings.ui.json", "create": "STARTUP"},
+    {"name": "Win", "asset": "assets://ui/Win.ui.json", "create": "STARTUP"},
+    {"name": "Lose", "asset": "assets://ui/Lose.ui.json", "create": "STARTUP"}
+  ]
+}

@@ -112,6 +112,25 @@ public sealed class KeepRootProbe : ScriptBehaviour
     }
 }
 
+/// <summary>Keep a root at creation and expose how many updates this instance has seen.</summary>
+public sealed class KeepOnCreateProbe : ScriptBehaviour
+{
+    public int Creates;
+    public int Updates;
+    private int _updates;
+
+    protected override void OnCreate()
+    {
+        ++Creates;
+        Scene.Keep(Entity);
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Updates = ++_updates;
+    }
+}
+
 /// <summary>Change a source volume and freeze only the named group.</summary>
 public sealed class SoundCallsProbe : ScriptBehaviour
 {

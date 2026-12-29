@@ -3440,7 +3440,7 @@
         {
             "name": "play.start",
             "title": "Start Play",
-            "summary": "Snapshots the scene and runs the simulation (EDITING -> PLAYING); the undo stack is frozen until play.stop: a scene edit is executed without being recorded, an on_disk command (a file change) is kept for play.stop. Starts the game UI first (the project's ui.registry; its STARTUP instances exist before any OnCreate); a registry that names no asset answers ASSET_NOT_FOUND and one that cannot be read or is not a registry answers IO_ERROR, the editor still editing. play.stop stops the game UI after OnDestroy. With the .NET script host it answers BUSY while a script.compile runs and STALE_STATE, naming the files, when the scripts changed since they were compiled or the build was not loaded. Without a .NET SDK and without loaded scripts it starts without them and says so in the log. requireScripts refuses with NOT_AVAILABLE before Play if any attachment lacks a working .NET host or class. The count is taken before callbacks run.",
+            "summary": "Snapshots the scene and runs the simulation (EDITING -> PLAYING); the undo stack is frozen until play.stop: a scene edit is executed without being recorded, an on_disk command (a file change) is kept for play.stop. Starts the game UI first (the project's ui.registry; its STARTUP instances exist before any OnCreate); a registry that names no asset answers ASSET_NOT_FOUND and one that cannot be read or is not a registry answers IO_ERROR, the editor still editing. play.stop stops the game UI after OnDestroy. With the .NET script host it answers BUSY while a script.compile runs and STALE_STATE, naming the files, when the scripts changed since they were compiled or the build was not loaded. Without a .NET SDK and without loaded scripts it starts without them and says so in the log. requireScripts refuses with NOT_AVAILABLE before Play if any attachment lacks a working .NET host or class. The count is taken before callbacks run. fromHere (default false) places the selected or only active Character Controller where the Scene view aims, or the game camera if there is no active controller. Returns placed on success. An ambiguous or unsafe start refuses Play. Stop restores the original unless you pin changes.",
             "flags": [
                 "requires_scene",
                 "editing_only",
@@ -3452,6 +3452,9 @@
                 "type": "object",
                 "properties": {
                     "requireScripts": {
+                        "type": "boolean"
+                    },
+                    "fromHere": {
                         "type": "boolean"
                     }
                 }
@@ -3488,6 +3491,20 @@
                     },
                     "nonRunningScripts": {
                         "type": "integer"
+                    },
+                    "placed": {
+                        "type": "object",
+                        "properties": {
+                            "guid": {
+                                "type": "string"
+                            },
+                            "name": {
+                                "type": "string"
+                            },
+                            "kind": {
+                                "type": "string"
+                            }
+                        }
                     }
                 },
                 "description": "play.start sets the session clocks to 0; while editing they keep the values of the session that ended last"
@@ -6497,5 +6514,5 @@
         "SAFE_MODE",
         "INTERNAL"
     ],
-    "schemaHash": "955f832835447278"
+    "schemaHash": "8147e3f680051994"
 }

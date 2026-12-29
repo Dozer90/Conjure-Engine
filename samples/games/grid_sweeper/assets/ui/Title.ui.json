@@ -1,0 +1,174 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "navigation": "CAPTURE",
+  "blocksInput": true,
+  "defaultFocus": 7,
+  "nextNodeId": 15,
+  "nextMemberId": 5,
+  "contract": {
+    "name": "FlightTitle",
+    "events": [
+      {"id": 1, "name": "RelayRequested"},
+      {"id": 2, "name": "SpurRequested"},
+      {"id": 3, "name": "CrossingRequested"},
+      {"id": 4, "name": "SettingsRequested"}
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {"id": 2, "type": "image", "image": "assets://Dishes.jxl"},
+      {
+        "id": 3,
+        "type": "panel",
+        "clip": true,
+        "layout": {
+          "x": {"anchor": 0, "position": 548, "size": {"mode": "FIXED", "value": 184}},
+          "y": {"anchor": 0, "position": 26, "size": {"mode": "FIXED", "value": 184}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 4,
+            "type": "image",
+            "image": "assets://Relay.jxl",
+            "layout": {
+              "x": {"anchor": 0, "position": -368, "size": {"mode": "FIXED", "value": 1472}},
+              "y": {"anchor": 0, "position": 0, "size": {"mode": "FIXED", "value": 1472}},
+              "pivot": [0, 0]
+            }
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "type": "label",
+        "text": "Grid Sweeper",
+        "size": 60,
+        "colour": [0.904661, 0.838799, 0.672443, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 640, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 240.4, "size": {"mode": "FIT"}},
+          "pivot": [0.5, 0.5]
+        }
+      },
+      {
+        "id": 6,
+        "type": "label",
+        "text": "Fly across a broken relay, pick up every relic, and reach the dock.",
+        "size": 22,
+        "colour": [0.396755, 0.42869, 0.672443, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 640, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 296.08, "size": {"mode": "FIT"}},
+          "pivot": [0.5, 0.5]
+        }
+      },
+      {
+        "id": 7,
+        "type": "button",
+        "colour": [0.023153, 0.049707, 0.238398, 1],
+        "states": {"focused": {"fill": "#4d62a8", "outline": "#ffffff"}, "pressed": {"fill": "#1c2b60"}},
+        "layout": {
+          "x": {"anchor": 0, "position": 480, "size": {"mode": "FIXED", "value": 320}},
+          "y": {"anchor": 0, "position": 344, "size": {"mode": "FIXED", "value": 56}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 8,
+            "type": "label",
+            "text": "Relay",
+            "size": 22,
+            "layout": {
+              "x": {"anchor": 0, "position": 160, "size": {"mode": "FIT"}},
+              "y": {"anchor": 0, "position": 28, "size": {"mode": "FIT"}},
+              "pivot": [0.5, 0.5]
+            }
+          }
+        ]
+      },
+      {
+        "id": 9,
+        "type": "button",
+        "colour": [0.023153, 0.049707, 0.238398, 1],
+        "states": {"focused": {"fill": "#4d62a8", "outline": "#ffffff"}, "pressed": {"fill": "#1c2b60"}},
+        "layout": {
+          "x": {"anchor": 0, "position": 480, "size": {"mode": "FIXED", "value": 320}},
+          "y": {"anchor": 0, "position": 412, "size": {"mode": "FIXED", "value": 56}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 10,
+            "type": "label",
+            "text": "Spur",
+            "size": 22,
+            "layout": {
+              "x": {"anchor": 0, "position": 160, "size": {"mode": "FIT"}},
+              "y": {"anchor": 0, "position": 28, "size": {"mode": "FIT"}},
+              "pivot": [0.5, 0.5]
+            }
+          }
+        ]
+      },
+      {
+        "id": 11,
+        "type": "button",
+        "colour": [0.023153, 0.049707, 0.238398, 1],
+        "states": {"focused": {"fill": "#4d62a8", "outline": "#ffffff"}, "pressed": {"fill": "#1c2b60"}},
+        "layout": {
+          "x": {"anchor": 0, "position": 480, "size": {"mode": "FIXED", "value": 320}},
+          "y": {"anchor": 0, "position": 480, "size": {"mode": "FIXED", "value": 56}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 12,
+            "type": "label",
+            "text": "Crossing",
+            "size": 22,
+            "layout": {
+              "x": {"anchor": 0, "position": 160, "size": {"mode": "FIT"}},
+              "y": {"anchor": 0, "position": 28, "size": {"mode": "FIT"}},
+              "pivot": [0.5, 0.5]
+            }
+          }
+        ]
+      },
+      {
+        "id": 13,
+        "type": "button",
+        "colour": [0.023153, 0.049707, 0.238398, 1],
+        "states": {"focused": {"fill": "#4d62a8", "outline": "#ffffff"}, "pressed": {"fill": "#1c2b60"}},
+        "layout": {
+          "x": {"anchor": 0, "position": 480, "size": {"mode": "FIXED", "value": 320}},
+          "y": {"anchor": 0, "position": 562, "size": {"mode": "FIXED", "value": 56}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 14,
+            "type": "label",
+            "text": "Settings",
+            "size": 22,
+            "layout": {
+              "x": {"anchor": 0, "position": 160, "size": {"mode": "FIT"}},
+              "y": {"anchor": 0, "position": 28, "size": {"mode": "FIT"}},
+              "pivot": [0.5, 0.5]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "routes": [
+    {"node": 7, "on": "clicked", "do": [{"do": "emit", "event": "RelayRequested"}]},
+    {"node": 9, "on": "clicked", "do": [{"do": "emit", "event": "SpurRequested"}]},
+    {"node": 11, "on": "clicked", "do": [{"do": "emit", "event": "CrossingRequested"}]},
+    {"node": 13, "on": "clicked", "do": [{"do": "emit", "event": "SettingsRequested"}]}
+  ]
+}
