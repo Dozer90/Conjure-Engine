@@ -102,8 +102,13 @@ namespace conjure::editor::duplicating {
             work.sources.push_back(std::move(item));
             if (folder) {
                 CONJURE_TRY_ASSIGN(const auto children, vfs::list_native_directory(path));
+                // By name, not as the system lists them: the copies then import in the same order everywhere.
+                std::vector<std::string> parts = {};
                 for (const auto &child : children) {
-                    const auto part = "/" + text(child.path.filename());
+                    parts.push_back("/" + text(child.path.filename()));
+                }
+                std::sort(parts.begin(), parts.end());
+                for (const auto &part : parts) {
                     CONJURE_TRY(read_entry(work, name + part, target + part, slot + part));
                 }
             }

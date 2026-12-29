@@ -609,7 +609,10 @@ TEST_SUITE("editor/asset_duplicate") {
     }
 
     TEST_CASE("asset.duplicate - only more than five sources start background imports") {
+        // One source a frame in the background, so five of them could not be done when the command answers.
+        const editor_test::busy_clock busy = {};
         headless_editor editor(editor_test::one_worker_options());
+        editor.context().imports().set_clock(&busy);
         make_pack(editor, 5);
         const auto root = editor.project_directory() / "assets";
         write_file_with_folders(root / "Pack/extra.txt", "loose");
@@ -620,6 +623,7 @@ TEST_SUITE("editor/asset_duplicate") {
         const auto copy = database.find_by_path("assets://Pack 2/4.dat");
         REQUIRE(copy.has_value());
         CHECK_FALSE(database.is_stale(*copy));
+        editor.context().imports().set_clock(nullptr);
     }
 
     TEST_CASE("asset.duplicate - six copies import across frames and Undo takes the whole set back") {
@@ -723,8 +727,11 @@ TEST_SUITE("editor/asset_duplicate") {
     }
 
     TEST_CASE("asset.duplicate - a late failure keeps the copy its message and Undo") {
+        // One source a frame, so the picture still waits when the command answers.
+        const editor_test::busy_clock busy = {};
         headless_editor editor(editor_test::one_worker_options());
         editor.log().allow_errors();
+        editor.context().imports().set_clock(&busy);
         make_pack(editor, 5);
         const auto root = editor.project_directory() / "assets";
         (void) editor_test::write_tiny_png(root / "Pack/Stone.png");
@@ -739,6 +746,7 @@ TEST_SUITE("editor/asset_duplicate") {
         CHECK(log.find("1 failed") != std::string::npos);
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
+        editor.context().imports().set_clock(nullptr);
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
