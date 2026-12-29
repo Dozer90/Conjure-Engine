@@ -17,7 +17,7 @@
 // the accent fill is accent darkened or lightened until accentText reads on it, hovered included) or a fixed
 // constant (the axis colours, which no theme changes).
 // A metric is one of the mockup's sizes in pixels at 100 % (bar heights, control sizes, paddings, gaps and the radii,
-// which scale with the theme's metrics.rounding), a type role one of the ten text styles and a fill token one of the
+// which scale with the theme's metrics.rounding), a type role one of the twelve text styles and a fill token one of the
 // chrome fills. make_token_set() resolves all of them for one theme at one scale; nothing here includes ImGui.
 //
 // TEXT, ERROR and TRANSPARENT are Windows macros, so the text, error and transparent tokens are spelt BODY_TEXT, ERR
@@ -494,7 +494,7 @@ namespace conjure::editor::kit {
     // Type roles
 
     /// <summary>
-    /// The ten text styles (3.16.2). Colour is always a separate token.
+    /// The twelve text styles (3.16.2). Colour is always a separate token.
     /// </summary>
     enum class type_role : u8 {
         CAPTION = 0,            // UI 400, 11 px (16): status bar, footers, captions, overlay text

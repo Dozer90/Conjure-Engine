@@ -119,7 +119,7 @@ The user folder is searched first, so a file there also replaces a bundled famil
 
 ## Sizes and the UI scale
 
-The [widget kit](widget-kit.md) sets its text in ten [type roles](../../../project-reference/glossary.md), sized in CSS
+The [widget kit](widget-kit.md) sets its text in twelve [type roles](../../../project-reference/glossary.md), sized in CSS
 pixels per em at `fonts.size` 13 and a UI scale of 100 %:
 
 | Role | Size | Weight | Used for |
@@ -134,6 +134,8 @@ pixels per em at `fonts.size` 13 and a UI scale of 100 %:
 | `MONO` | 12 | Regular (code font) | values and paths |
 | `MONO_SMALL` | 11 | Regular (code font) | chips, the status bar's frame rate |
 | `LOG` | 11.5 | Regular (code font) | console lines |
+| `PAGE_TITLE` | 15 | SemiBold | the title of a page in Project Settings and Preferences |
+| `GROUP_CAPTION` | 11 | SemiBold | the caption over a group of pages there |
 
 Every text size, and every widget size measured around the text, is multiplied by the kit's scale:
 `fonts.size / 13` times the UI scale, held between 0.25 and 6 (`kit::kit_scale`). One clamp for both keeps the text

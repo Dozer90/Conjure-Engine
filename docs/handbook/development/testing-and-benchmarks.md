@@ -727,7 +727,7 @@ and no structural references, but every per-theme [conformance](#conformance) sw
   with an 8 px margin at 100 % (`OPEN_LIST_MARGIN`, times the scale), since a section golden never shows a popup open;
 - the default layout over the Grid Sweeper fixture of the structural comparison (`grid_sweeper_layout.{h,cpp}`), at
   the editor's client area times the scale;
-- everyday Latin names, stored-apart accents, signs and shapes in the ten type roles, in Midnight only, since the
+- everyday Latin names, stored-apart accents, signs and shapes in the twelve type roles, in Midnight only, since the
   glyphs do not depend on the colours.
 
 `tests/editor/ui/test_editor_workspace.cpp` compares dialogs (unsaved changes, the undo limits, a drop's progress) and

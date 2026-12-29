@@ -406,7 +406,7 @@ enum class colour_token : u8 {
 
 ### Typography
 
-Ten type roles. Colour is always a separate token.
+Twelve type roles. Colour is always a separate token.
 
 | Role | Face, weight, size (line height) | Uses |
 |---|---|---|
@@ -420,13 +420,15 @@ Ten type roles. Colour is always a separate token.
 | `MONO` | Fira Code 400, 12 px | values, paths |
 | `MONO_SMALL` | Fira Code 400, 11 px (16) | guid, stats and cursor chips, Persist paths |
 | `LOG` | Fira Code 400, 11.5 px (19) | console lines |
+| `PAGE_TITLE` | Inter 600, 15 px (20) | the title of a settings window's page |
+| `GROUP_CAPTION` | Inter 600, 11 px (16) | the caption over a group of pages |
 
 - **Families.** The theme's `fonts.ui` names the UI family (Inter by default) and `fonts.mono` the code family. Fira
   Code is the default code font because the owner wants its ligatures; JetBrains Mono stays shipped and selectable,
   and any family the font cache can load may be named (3.15's rule). The built-in theme files change `"mono"` from
   `"JetBrains Mono"` to `"Fira Code"`, and the shipped default that `resolve_theme_fonts` falls back to becomes Fira
   Code.
-- **Baking.** Ten roles are ten baked `ImFont`s in ImGui 1.91.9b, rebuilt when the scale changes, outside a frame
+- **Baking.** Twelve roles are twelve baked `ImFont`s in ImGui 1.91.9b, rebuilt when the scale changes, outside a frame
   (theme_applier's rule). Glyph ranges: U+0020 to U+00FF, plus U+2026 (…) and U+2192 (→), plus the private glyphs of
   the code ligatures in the three mono roles. (Amended 2026-12-26, #412: the other Latin letters, signs and shapes are
   added when a text first uses them, see "Characters added on demand" below.)
@@ -475,7 +477,7 @@ phase 0 memos or the build corrected this section, the build follows them:
   that frame's end, as for a theme's `fonts.size`, so one frame draws the new metrics with the old text.
 - **The atlas** holds, in order, the editor's UI font at `fonts.size` (ImGui's default font) and the font tagged
   `conjure-mono` (`ui::support::mono_font()`), both as before the kit and without the UI scale, for the panels not
-  migrated yet, then the ten roles in `type_role` order. The mono roles are baked with `OversampleH` 1 and
+  migrated yet, then the twelve roles in `type_role` order. The mono roles are baked with `OversampleH` 1 and
   `PixelSnapH`. ProggyClean is added only for a face without any usable file. An unusable `fonts.size` bakes the
   first two at 13 px (`kit_font_size`; ImGui asserts on a size that is not positive).
 - **The atlas always fits the GPU (2026-11-18, the owner's order of degradation; 3.16.12).** The atlas is one texture,
@@ -1554,8 +1556,8 @@ Each surface migrates whole, in its own commit with its tests updated, and then 
   alone inside a `stock_canary_scope`. A theme row switches between the built-ins (`editor.theme.set`; since 2026-12-09
   a dropdown of all fifteen, 3.16.12); each section is a table of state columns (rest, hovered, held, focused, disabled)
   for the buttons in their looks and tones, the icon buttons, toggles (play tone), pins, checkboxes, segmented controls,
-  dropdowns and fields; a marks table (persisted, invalid, read only, all three); the passive widgets and the ten type
-  roles; every built-in icon; and a toolbar strip of each size with the status strip. The Rest column is live, the
+  dropdowns and fields; a marks table (persisted, invalid, read only, all three); the passive widgets and the twelve
+  type roles; every built-in icon; and a toolbar strip of each size with the status strip. The Rest column is live, the
   hovered, held and focused columns are previews (`state_preview_scope`). Tests hold it to zero canary vertices and zero
   stock items in every built-in theme at 100 and 150 %. Each section is an id scope of its own for its whole body
   (review fix: the first build's scope ended with the section's header, so two sections' widgets shared ImGui ids and

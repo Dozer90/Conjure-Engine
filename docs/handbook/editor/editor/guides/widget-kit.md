@@ -173,9 +173,9 @@ A [token](../../../project-reference/glossary.md) is a name a widget draws with 
   (`metric_base_value`). Sizes scale by the kit's scale and snap to whole pixels. Radii follow the theme's
   `metrics.rounding` (`RADIUS_CONTROL` is 5 at a rounding of 5; a rounding of 0 squares every corner) and are not
   rounded to whole pixels (`is_radius`).
-- **[Type roles](../../../project-reference/glossary.md)** (`type_role`, `spec_of`) are the ten text styles: `CAPTION`, `BODY`, `CONTROL`,
-  `HEADING`, `TITLE`, `BADGE`, `AXIS`, `MONO`, `MONO_SMALL`, and `LOG`, each a face (the theme's UI or code font), a
-  weight, and a size. Colour is always a separate token. [Fonts and code ligatures](fonts.md#sizes-and-the-ui-scale)
+- **[Type roles](../../../project-reference/glossary.md)** (`type_role`, `spec_of`) are the twelve text styles: `CAPTION`, `BODY`,
+  `CONTROL`, `HEADING`, `TITLE`, `BADGE`, `AXIS`, `MONO`, `MONO_SMALL`, `LOG`, `PAGE_TITLE`, and `GROUP_CAPTION`, each a
+  face (the theme's UI or code font), a weight, and a size. Colour is always a separate token. [Fonts and code ligatures](fonts.md#sizes-and-the-ui-scale)
   lists the sizes.
 - **Fill tokens** (`fill_token`) are the chrome areas a theme may fill with a gradient: `TITLE`, `TOOLBAR`,
   `STATUS` and `VIEWPORT`.
