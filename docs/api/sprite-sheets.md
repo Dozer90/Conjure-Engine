@@ -11,8 +11,19 @@ frames as a clip. Two objects can use the same sheet and play at different speed
 <!-- doc-content:body:start -->
 ## Set Up A Four-Frame Run
 
-Start with a 128 × 32 pixel strip of four running poses in your project's **Assets**. To set up the
-sheet through an agent connected to the editor, give it the file name and a request like this.
+Start with a 128 × 32 pixel strip of four running poses in your project's **Assets**. Right-click it, choose
+**Properties**, set **Pixels per Unit** to 32, and press **Cut Sprite Sheet...**. The window shows the whole
+picture with a number on every frame that has room for one.
+
+1. Leave **Cut By** on **Grid**. Set **Columns** to 4 and **Rows** to 1. The text beside them now says that a
+   frame is 32 × 32 pixels.
+2. Click the first frame and type `Stand` in **Name**. Go on with the arrows beside the frame's number, and call
+   the others `Push`, `Reach`, and `Land`. A frame without a name of its own is called `Frame 1`, `Frame 2`, and so on.
+3. Press **Add Clip**. Name the clip `Run`, from **First Frame** 1 to **Last Frame** 4 at 8 **FPS**.
+4. Press **Apply**. The picture is imported once with the new cut and the other edits that wait in **Properties**.
+   One **Undo** takes all of it back. While something is wrong, the window says what, and **Apply** stays off.
+
+An agent connected to the editor can do the same. Give it the file name and a request like this.
 
 > Import Runner.png as a texture with 32 pixels per unit. Use a sprite sheet grid of four columns
 > and one row. Name the frames Stand, Push, Reach, and Land. Add a clip called Run from frame 1
@@ -21,7 +32,8 @@ sheet through an agent connected to the editor, give it the file name and a requ
 The editor command is `asset.import`, which you can also send yourself from the
 [AI Session](editor-tour.md#ai-session) panel. Its `options.spriteSheet` setting describes the layout, names,
 and clips, as in [this complete example](../handbook/engine/assets/guides/database-and-import.md#sprite-sheet-settings).
-If the sheet has no names yet, you can omit them to get `Frame 1`, `Frame 2`, and so on.
+
+Now put the sheet into a scene.
 
 1. Drag the imported texture from **Assets** into the **Scene** view. To make the new object a child of
    another one, drop it on that object's row in the **Hierarchy** instead.
@@ -41,9 +53,10 @@ To use a sheet on an existing Sprite, assign its texture and use **Add Component
 Frames start at 1 in the top left. Count across each row before moving down to the next.
 
 - **Grid** (mode `grid`) uses column and row counts. Both must divide the image exactly.
-- **Cell size** (mode `cell`) uses the width and height of one frame in pixels. A margin skips pixels at the left
+- **Cell Size** (mode `cell`) uses the width and height of one frame in pixels. A margin skips pixels at the left
   and top. Spacing skips pixels between cells. Both default to zero. Only complete cells count, so
-  the right and bottom strips can be left over. At least one cell must fit.
+  the right and bottom strips can be left over. The window marks them with slanting lines and says how wide they
+  are. At least one cell must fit.
 
 A sheet can hold up to 4,096 frames and 128 clips. If you supply names, give every frame one.
 Frame names must be unique within the sheet, and clip names must be unique among clips. Match case

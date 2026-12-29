@@ -1139,7 +1139,13 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         const auto field = std::ranges::find_if(record.items(), number);
         CHECK(field->bounds.min.y >= row.bounds.min.y);
         CHECK(field->bounds.max.y <= row.bounds.max.y);
-        CHECK(record.find("spriteSheet") == nullptr);
+        const auto &sheet = CONJURE_REQUIRE_NOT_NULL(record.find("spriteSheet"));
+        const auto &cut = CONJURE_REQUIRE_NOT_NULL(record.find("cut_sheet"));
+        CHECK(sheet.kind == kit::widget_kind::PROPERTY_ROW);
+        CHECK(cut.kind == kit::widget_kind::BUTTON);
+        CHECK(record.text_of(cut) == "Cut Sprite Sheet...");
+        CHECK(cut.bounds.min.y >= sheet.bounds.min.y);
+        CHECK(cut.bounds.max.y <= sheet.bounds.max.y);
         CHECK(record.find("spriteSheet_value") == nullptr);
         const auto before = view.meta();
         view.editor.clear_events();

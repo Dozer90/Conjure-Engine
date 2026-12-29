@@ -2934,6 +2934,9 @@ half of their space, and `hint` is the tooltip of both.
     stays as it is until somebody changes it, with the knob at the nearer end;
   - fields of one width start their tracks at the same place, whatever their values. Where a column has no room for the
     value and 40 px of track, the plain field stays.
+- **A dialog that grows stays on the screen.** It opens centred and keeps its place while it grows, so that nothing moves
+  from under the pointer. It is lifted only as far as its foot would leave the work area: the clips of a sprite sheet
+  took Apply and Cancel off a screen of 1920 × 1080 pixels at 150 %.
 
 ## 3.16.13 Risks
 

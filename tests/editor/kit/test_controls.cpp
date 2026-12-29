@@ -1209,6 +1209,27 @@ TEST_SUITE("editor/kit/controls") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("button - an icon alone stands in the middle of the rectangle given, narrow or wide") {
+        kit_test::kit_test_frame frame;
+        const auto drawn = [&](f32 width) {
+            const rect bounds = rect::at(math::vec2(60.0f, 60.0f), math::vec2(width, 26.0f));
+            const ImGuiWindow *window = frame.frame([&] {
+                (void) button("next", {.icon = "snap.magnet", .name = "Next"}, bounds);
+            });
+            CHECK(recorded(frame, "next").bounds == bounds);
+            const theme_colour ink = colour_of(frame, colour_token::BODY_TEXT);
+            return kit_test::vertex_bounds(kit_test::window_draw_list(window), ink);
+        };
+        // At its natural width (34) the icon stands after the padding, which is the middle too.
+        const rect natural = drawn(34.0f);
+        REQUIRE(natural.width() > 0.0f);
+        const auto moved = [&](f32 by) {
+            return rect{natural.min + math::vec2(by, 0.0f), natural.max + math::vec2(by, 0.0f)};
+        };
+        CHECK(kit_test::near(drawn(26.0f), moved(-4.0f), 0.01f));
+        CHECK(kit_test::near(drawn(80.0f), moved(23.0f), 0.01f));
+    }
+
     TEST_CASE("icon_button - SMALL is 24 x 24 at 100 and 150 %") {
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
         CHECK(size_of(icon_button_size::SMALL, tokens) == math::vec2(24.0f, 24.0f));

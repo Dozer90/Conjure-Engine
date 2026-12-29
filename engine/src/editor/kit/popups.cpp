@@ -2000,6 +2000,24 @@ namespace conjure::editor::kit {
             }
             return row;
         }
+
+        /// <summary>
+        /// Lifts a dialog that grew past the foot of the work area, as far as its buttons need to stay in reach. It
+        /// stays where it appeared otherwise, so that what grows does not move from under the pointer.
+        /// </summary>
+        void keep_dialog_on_screen(ImGuiID id, const ImGuiViewport &viewport) {
+            const std::array<char, POPUP_NAME_SIZE> name = popup_window_name(id);
+            ImGuiWindow *window = ImGui::FindWindowByName(name.data());
+            // One that has just appeared is not in its place yet.
+            if (window == nullptr || !window->WasActive || window->SetWindowPosVal.x != FLT_MAX) {
+                return;
+            }
+            const f32 edge = ImGui::GetStyle().DisplaySafeAreaPadding.y;
+            const f32 foot = viewport.WorkPos.y + viewport.WorkSize.y - edge;
+            if (window->Pos.y + ImGui::CalcWindowNextAutoFitSize(window).y > foot) {
+                ImGui::SetNextWindowPos(ImVec2(window->Pos.x, foot), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+            }
+        }
     }
 
     math::vec2 measure(const dialog_buttons &buttons, const text_metrics &metrics, const token_set &tokens) {
@@ -2049,6 +2067,7 @@ namespace conjure::editor::kit {
         } else {
             ImGui::SetNextWindowSizeConstraints(ImVec2(minimum, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
         }
+        keep_dialog_on_screen(mId, *viewport);
         // The title row is ImGui's title bar, as tall as the kit's header and the line2 rule under it: the body then
         // scrolls under it, clipped below it, with the scrollbar beside the body (a dialog taller than the work area,
         // which ImGui caps a popup at). ImGui draws nothing in it: its fills are transparent, the window's name

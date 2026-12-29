@@ -3680,7 +3680,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         };
         // From one end of the track past the other, in one press.
         const auto slide = [&](std::string_view name, f32 from, f32 to) {
-            const auto before = editor.context().undo().size();
+            const auto before = editor.context().undo().cursor();
             const math::vec2 start = place(name, from);
             const math::vec2 middle = place(name, 0.5f);
             const math::vec2 end = place(name, to);
@@ -3688,7 +3688,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             point(middle, true);
             point(end, true);
             point(end, false);
-            CHECK(editor.context().undo().size() == before + 1);
+            CHECK(editor.context().undo().cursor() == before + 1);
+            CHECK_FALSE(editor.context().undo().can_redo());
             wait();
         };
         const auto press_at = [&](std::string_view name, f32 share) {

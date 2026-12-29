@@ -167,6 +167,11 @@ namespace conjure::editor::kit::detail {
         return ImGui::IsRectVisible({area.min.x, area.min.y}, {area.max.x, area.max.y});
     }
 
+    void prompt_box::reveal(const rect &area) {
+        const ImRect whole(area.min.x, area.min.y, area.max.x, area.max.y);
+        ImGui::ScrollToRect(ImGui::GetCurrentWindow(), whole, ImGuiScrollFlags_KeepVisibleEdgeY);
+    }
+
     log_box::log_box(const rect &area, const log_content &content, i32 state) :
         mFrame("content", area, log_options(area, content.size)) {
         const auto &tokens = mFrame.tokens();

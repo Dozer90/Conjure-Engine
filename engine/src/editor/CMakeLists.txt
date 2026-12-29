@@ -738,6 +738,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/material_properties.h
     ui/panels/import_changes.cpp
     ui/panels/import_changes.h
+    ui/panels/sprite_sheet_window.cpp
+    ui/panels/sprite_sheet_window.h
     ui/panels/asset_drop.cpp
     ui/panels/asset_folders.cpp
     ui/panels/asset_parts.cpp

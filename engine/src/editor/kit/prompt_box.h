@@ -47,6 +47,11 @@ namespace conjure::editor::kit::detail {
             /// False for a line that is scrolled out of the box.
             /// </summary>
             [[nodiscard]] static bool shows(const rect &area);
+
+            /// <summary>
+            /// Scrolls the box, and the prompt around it, until all of 'area' is in view.
+            /// </summary>
+            static void reveal(const rect &area);
     };
 
     /// <summary>

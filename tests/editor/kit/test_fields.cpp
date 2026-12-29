@@ -5619,7 +5619,14 @@ TEST_SUITE("editor/kit/fields") {
             CHECK(kit_test::near(probe.painted(probe.line()), line));
             const rect part{math::vec2(80.5f, 107.5f), math::vec2(SMALL_END, 115.5f)};
             CHECK(kit_test::near(probe.painted(accent), part, SLACK));
+            // Only a real font leaves text vertices to look for.
+            const theme &midnight = kit_test::builtin("Midnight");
+            const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+            CONJURE_REQUIRE_OK(probe.frame.kit().type().try_rebuild(midnight, 1.0f, folders));
+            probe.frame.kit().set_metrics(nullptr);
+            probe.draw();
             const rect text = probe.painted(strong);
+            CHECK(text.width() > 10.0f);
             CHECK(text.min.x >= 26.0f);
             CHECK(text.max.x < 74.5f);
         }

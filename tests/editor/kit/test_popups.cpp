@@ -3242,6 +3242,63 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(*list.chosen == 0);
     }
 
+    TEST_CASE("modal_dialog - one that grows stays where it is until its buttons would leave the screen") {
+        constexpr f32 SCREEN = 480.0f;
+        kit_test::kit_test_frame frame(math::vec2(800.0f, SCREEN));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const rect opener = rect::at(math::vec2(20.0f, 20.0f), math::vec2(100.0f, 26.0f));
+        for (const bool prompt : {false, true}) {
+            CAPTURE(prompt);
+            i32 lines = 2;
+            const std::function<void()> body = [&] {
+                if (button("open", {.label = "Open"}, opener)) {
+                    open_popup("growing");
+                }
+                modal_dialog dialog("growing", {.title = "Growing", .prompt = prompt});
+                if (!dialog.open()) {
+                    return;
+                }
+                for (i32 line = 0; line < lines; ++line) {
+                    label({.text = "A line of the dialog's body"});
+                }
+                if (dialog.buttons({.confirm = "Create", .cancel = "Cancel"}) != dialog_choice::NONE) {
+                    dialog.close();
+                }
+            };
+            frames(frame, body, 2);
+            click(frame, opener.centre(), body);
+            frames(frame, body, 6);
+            const ImGuiWindow *window = popup_window(kit_id("growing"));
+            REQUIRE(window != nullptr);
+            const auto foot = [&] { return window->Pos.y + window->Size.y; };
+            const f32 top = window->Pos.y;
+            CHECK(std::abs(top - (SCREEN - foot())) <= 1.0f);
+            lines = 4;
+            frames(frame, body, 3);
+            CHECK(window->Pos.y == top);
+            CHECK(foot() < SCREEN);
+            // It is in its place in the very frame it has grown.
+            lines = 13;
+            for (int drawn = 0; drawn < 4; ++drawn) {
+                frames(frame, body, 1);
+                CHECK(foot() <= SCREEN);
+            }
+            CHECK(window->Pos.y < top);
+            CHECK(window->Pos.y >= 0.0f);
+            const record_item *cancel = find(frame, "cancel");
+            REQUIRE(cancel != nullptr);
+            CHECK(cancel->bounds.max.y < SCREEN);
+            const f32 lifted = window->Pos.y;
+            lines = 3;
+            frames(frame, body, 3);
+            CHECK(window->Pos.y == lifted);
+            press(frame, ImGuiKey_Escape, body);
+            frames(frame, body, 2);
+            REQUIRE(find(frame, "cancel") == nullptr);
+        }
+    }
+
     TEST_CASE("modal_dialog and popup_menu - an auto-sized popup narrows again when its content does, while open") {
         kit_test::kit_test_frame frame;
         const fixed_text_metrics metrics;

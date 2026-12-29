@@ -10,6 +10,7 @@
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/import_changes.h"
 #include "editor/ui/panels/material_properties.h"
+#include "editor/ui/panels/sprite_sheet_window.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -449,6 +450,7 @@ namespace conjure::editor::ui {
     struct asset_properties_panel::state {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         material_properties paint = {};
+        sprite_sheet_window cutting{};
         assets::asset_id copied = {};
         assets::asset_id listedModel = {};
         assets::asset_id shownPart = {};
@@ -618,6 +620,41 @@ namespace conjure::editor::ui {
             }
             return true;
         }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // The new cut goes out in one import with everything else that waits for the picture. When that fails, the
+        // rest waits as before. Returns what the window has to say then.
+        [[nodiscard]] std::string apply_cut(
+          editor_context &context,
+          assets::asset_id source,
+          const core::json::document &cut
+        ) {
+            const auto *database = context.asset_database();
+            const auto meta = database->read_meta(source);
+            const auto *importer = meta.has_value() ? database->importers().find(meta.value().importerId) : nullptr;
+            if (importer == nullptr) {
+                return "The picture's import settings can't be read.";
+            }
+            const auto waiting = changes;
+            const auto waitingSources = sources;
+            const auto &settings = meta.value().settings;
+            const auto fallbacks = importer->default_settings();
+            reconcile(source, meta.value().importerId, settings, fallbacks);
+            changes.edit(source, "spriteSheet", cut, settings, fallbacks);
+            if (changes.options(source).root().size() == 0) {
+                forget(source);
+                return {};
+            }
+            sources[source].importer = meta.value().importerId;
+            if (apply(context, source)) {
+                return {};
+            }
+            std::string problem = std::move(sources[source].failure);
+            changes = waiting;
+            sources = waitingSources;
+            return problem;
+        }
+#endif
 
         void refresh(
           editor_context &context,
@@ -798,10 +835,8 @@ namespace conjure::editor::ui {
             const auto &automatic = fromAuto && !thresholdChanged ? facts : unknown;
             const auto &kindFacts = !patch.root().contains("storage") && !thresholdChanged ? facts : unknown;
             for (const auto field : fields.root()) {
-                // A sheet is an object. Never send it through the generic numeric editor.
-                if (field["kind"].as_string() == "spriteSheet") {
-                    continue;
-                }
+                // A sheet is an object with a window of its own. Never send it through the generic numeric editor.
+                const bool sheet = field["kind"].as_string() == "spriteSheet";
                 const auto key = field["key"].as_string();
                 const auto label = field["label"].as_string();
                 const auto value = property_value(values.root(), defaults.root(), key);
@@ -814,7 +849,9 @@ namespace conjure::editor::ui {
                 if (!enabled && !condition["text"].as_string().empty()) {
                     hint += std::format("\n{}", condition["text"].as_string());
                 }
-                if (changed && base) {
+                if (changed && sheet) {
+                    hint += "\nNot applied yet.";
+                } else if (changed && base) {
                     const auto original = property_value(base->root(), defaults.root(), key);
                     hint += std::format("\nNot applied yet. It was {}.", property_text(field, original, choices));
                 }
@@ -831,7 +868,13 @@ namespace conjure::editor::ui {
                     kit::dot({.colour = kit::colour_token::ACCENT}, row.slots().status);
                     (void) kit::tooltip(hint);
                 }
-                if (auto edited = property_control(field, value, choices, number, row.line(0))) {
+                if (sheet) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+                    if (kit::button("cut_sheet", {.label = "Cut Sprite Sheet..."}, row.line(0))) {
+                        cutting.open(context, id, patch);
+                    }
+#endif
+                } else if (auto edited = property_control(field, value, choices, number, row.line(0))) {
                     (void) panel.stage(context, key, *edited);
                 }
                 disabled.reset();
@@ -983,6 +1026,9 @@ namespace conjure::editor::ui {
         mState->sources.clear();
         mState->clear_queue();
         mState->number.editing.clear();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        mState->cutting.discard();
+#endif
     }
 
     bool asset_properties_panel::undo_focused(editor_context &context) {
@@ -1029,6 +1075,12 @@ namespace conjure::editor::ui {
         auto &data = *mState;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         data.paint.update(context, is_open() ? shown() : assets::asset_id{});
+        if (!is_open()) {
+            data.cutting.discard();
+        }
+        data.cutting.update(context, [&](const assets::asset_id &source, const core::json::document &cut) {
+            return data.apply_cut(context, source, cut);
+        });
 #endif
         data.keep_picture(context, is_open() ? shown() : assets::asset_id{});
         if (!is_open() && !data.announced) {
@@ -1088,6 +1140,9 @@ namespace conjure::editor::ui {
         const kit::stock_canary_scope canary;
         state &data = *mState;
         data.focused = kit::window_focused();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        data.cutting.draw(context);
+#endif
         const f32 reserve = data.bar(context, shell.body());
         if (!shell.begin_content(reserve)) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER

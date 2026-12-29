@@ -203,14 +203,15 @@ namespace conjure::editor::kit {
                 paint.ring(bounds, colours.ring, radius, tokens.px(metric::LINE_WIDTH), 0.0f, corners);
             }
 
-            // The parts left to right after the padding (centred when the button fills); the label gives way first
-            // when the rectangle is narrower than the button.
+            // The parts left to right after the padding (centred when the button fills, and an icon alone in every
+            // rectangle); the label gives way first when the rectangle is narrower than the button.
             const button_parts parts = parts_of(props, metrics, tokens);
             const f32 inner = std::max(0.0f, bounds.width() - parts.padding * 2.0f);
             const f32 content = parts.content();
             const f32 label = std::clamp(parts.label - std::max(0.0f, content - inner), 0.0f, parts.label);
             f32 x = bounds.min.x + parts.padding;
-            if (props.fill && content < inner) {
+            const bool iconAlone = parts.count == 1 && parts.icon > 0.0f;
+            if (iconAlone || (props.fill && content < inner)) {
                 x = std::floor(bounds.min.x + (bounds.width() - content) * 0.5f);
             }
             const auto span = [&](f32 width) {

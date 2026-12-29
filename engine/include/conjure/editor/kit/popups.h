@@ -756,7 +756,8 @@ namespace conjure::editor::kit {
     /// <summary>
     /// A modal dialog on ImGui's popup stack: open_popup(key), then this scope each frame. It dims what is behind it
     /// (ImGui's modal dim, the PRIMITIVE ModalWindowDimBg, in SHADE), opens centred on the main viewport and sizes
-    /// itself from its content, at least props.minWidth wide; it narrows again when its content does. The kit draws
+    /// itself from its content, at least props.minWidth wide; it narrows again when its content does. One that grows
+    /// stays where it is, and is lifted only as far as its foot would leave the work area. The kit draws
     /// all of it: the `panel` surface with a POPUP_LINE edge and the shadow, the title row (HEADER tall, `head`, the
     /// title in HEADING strong, a line2 below; it is ImGui's title bar, in which ImGui draws nothing and has no button;
     /// recorded as a DIALOG under the dialog's key with its title), DIALOG_PADDING around the body, which the caller
