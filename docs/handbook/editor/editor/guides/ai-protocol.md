@@ -279,6 +279,11 @@ same pixels, usually a third to a half of the PNG's size. A `format` that contra
 [Headless mode and the command model](headless-and-commands.md#picking-screenshots-camera-console)). `debugView`
 (`"lit"` by default, or `"ambient_occlusion"`) is the picture's own shading, whatever the Scene panel shows.
 
+You can request `view.screenshot` through `"game"` or an entity camera straight after opening a scene,
+moving the camera, or moving its parent. The first capture uses the camera pose from the same frame as
+the objects it sees, including interpolation during Play. A parent move also shows up while paused.
+Leave `waitFrames` at zero for this. Use it when you actually want more frames to pass.
+
 A lit picture through `"game"` or an entity camera includes the visible game UI at the requested size.
 Set `gameUi` to false for the scene alone. The default `"editor"` camera and ambient occlusion omit the game UI.
 A camera lost during the wait gives `STALE_STATE` if it is still missing at capture.
@@ -733,6 +738,11 @@ that a script declares `to`: look it up with `script.list` first. When both name
 `script.attach` adds another entry. Use it only when the object needs an additional script.
 
 ### Play mode
+
+Pass `"fromHere": true` to `play.start` for a [temporary start from the Scene view](../../applications.md#starting-play-from-the-scene-view).
+A successful reply adds `placed` with `guid`, `name` (the GUID if unnamed), and `kind` (`"character"` or
+`"camera"`). An ambiguous or unsafe placement refuses Play. Omit the argument or pass `false` for an
+ordinary start without `placed`.
 
 `play.start`, `play.stop`, `play.pause`, `play.resume`, `play.step` and `play.state` answer, and every `play.state`
 event carries, `{state, frame, simulationFrame, simulationTime, fixedStepIndex}`; the persist commands answer their own

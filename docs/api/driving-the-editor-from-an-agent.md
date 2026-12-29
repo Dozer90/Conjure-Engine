@@ -105,6 +105,21 @@ had moved about 1.6 metres along negative Z.
 Use `fixedStepIndex` to count the steps. During request 12 it went from 1 to 21 while `simulationFrame`
 went from 1 to 2. A frame can contain many steps. These numbers use the default time scale.
 
+## Start from the Scene View
+
+To try the spot at the centre of the editor's view, send this instead of request 8.
+
+```text
+{"id":8,"cmd":"play.start","args":{"fromHere":true,"requireScripts":true}}
+```
+
+The [Play from Here](editor-tour.md#play-from-here) rules choose the character or game camera.
+Check `result.placed` for its `guid`, `name`, and `kind` (`"character"` or `"camera"`). An unnamed object
+uses its `guid` as the name. These describe the object before any script can rename or remove it.
+If placement fails, read the error before trying a new spot. The editor won't start Play elsewhere.
+
+Omit `fromHere` or set it to `false` for an ordinary start. Its reply has no `placed` field.
+
 ## Take a picture of the scene and one of the score
 
 ```text

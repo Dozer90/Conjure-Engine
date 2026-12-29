@@ -810,6 +810,12 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
             finish_export(editor, dialog);
             REQUIRE_FALSE(dialog.asks_to_replace());
             REQUIRE_FALSE(dialog.failed());
+            // The dialog moves repeated lines to the end. Also count the warnings before it combines them.
+            const auto &warnings = editor.context().last_export_status().warnings;
+            const auto reported = std::ranges::count_if(warnings, [](const export_warning &warning) {
+                return warning.text.find("the earlier export was put back") != std::string::npos;
+            });
+            CHECK(reported == (recovered ? 1 : 0));
             draw_dialog(editor, dialog, scope);
             draw_dialog(editor, dialog, scope);
             usize count = 0;

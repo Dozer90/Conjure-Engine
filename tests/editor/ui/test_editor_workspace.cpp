@@ -3113,27 +3113,47 @@ TEST_SUITE("editor/ui/editor_workspace") {
         settle();
         REQUIRE(shown_in_node("ai_session"));
         REQUIRE(shown_in_node("viewport"));
-        (void) editor.ok("play.start");
-        settle();
-        REQUIRE(shown_in_node("game"));
+        const auto play = [&] {
+            (void) editor.ok("play.start");
+            settle();
+            REQUIRE(shown_in_node("game"));
+        };
+        const char *covered = "viewport";
         const char *focused = "assets";
         SUBCASE("another group and back") {
+            play();
             REQUIRE(workspace.show_panel("history"));
             settle();
             REQUIRE(shown_in_node("history"));
             REQUIRE(workspace.show_panel("assets"));
         }
         SUBCASE("an error brings Console forward") {
+            play();
             focused = "console";
             editor.context().console().push(core::log_level::ERR, "Game", "Missing sound");
             REQUIRE(workspace.show_panel("console"));
+        }
+        SUBCASE("the changed group comes before the one Game covers") {
+            // Scene usually comes first. Put Game over AI Session so Assets is encountered before its group.
+            covered = "ai_session";
+            focused = "history";
+            const auto dock = CONJURE_REQUIRE_NOT_NULL(panel_window(covered)->DockNode).ID;
+            ImGui::DockBuilderDockWindow("###game", dock);
+            settle();
+            REQUIRE(workspace.show_panel(covered));
+            settle();
+            REQUIRE(shown_in_node(covered));
+            REQUIRE(shown_in_node("assets"));
+            play();
+            REQUIRE_FALSE(shown_in_node(covered));
+            REQUIRE(workspace.show_panel(focused));
         }
         settle();
         REQUIRE(shown_in_node(focused));
         REQUIRE(shown_in_node("game"));
         (void) editor.ok("play.stop");
         settle();
-        CHECK(shown_in_node("viewport"));
+        CHECK(shown_in_node(covered));
         CHECK(shown_in_node(focused));
         CHECK(CONJURE_REQUIRE_NOT_NULL(ImGui::GetCurrentContext()->NavWindow).RootWindow == panel_window(focused));
     }

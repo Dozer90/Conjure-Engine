@@ -343,6 +343,17 @@ byte and remaps the selection by guid. Both call `application::restore_configure
 `play.start` before the scripts' OnCreate, so a scale OnCreate sets wins, and `play.stop` after OnDestroy, so a game's
 `Time.TimeScale` ends with its session.
 
+**Set Game Camera to This View** commits the local position, rotation, projection, and lens through
+`component.set_many` as one Undo step. `view_placement::camera_from_view` checks the result against the
+renderer's camera axes before accepting it. The context menu uses the clicked camera. View Options uses
+the sole selected camera or falls back to `engine::find_main_camera`.
+
+**Play from Here** sends `play.start` with `fromHere` only for that request. If a script build or import
+delays the UI request, `ui_common.cpp` checks the scene, target, mode, and view again before dispatch.
+`play_controller::start_from_here` prepares the character or camera before autosave, applies the placement
+after capturing the scene and freezing Undo, and starts scripts afterwards. Stop uses the ordinary
+restore and pin rules. See [Starting Play from the Scene View](../../../docs/handbook/editor/applications.md#starting-play-from-the-scene-view).
+
 Undo reconnects script and reflected entity fields that still hold a former ID of an object the editor
 has restored. The history remembers each session ID and the object it named. Only restoring that object
 from history or the Play snapshot gives it a new ID. Passing a guid to another object gives it no links.
@@ -899,6 +910,10 @@ as a panel may open another), the shortcuts, the dialogs and the two questions t
 chrome, and writes `project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). A modal dialog
 blocks all five global shortcuts, including on the frames when a panel opens or closes it. Without a project the start
 screen replaces everything below the menu bar, the status bar included.
+
+On the start screen, `mRecentProblem` belongs to **Recent Projects**. Switching to **New Project** hides
+the message and leaves the form in place. Switching back shows it again. **Open Project** is available on
+both tabs, so a failure there uses the shared `mOpenProblem` and can appear on either tab.
 
 The start screen (`start_screen`) places its parts at explicit rectangles in a `kit::screen` column 558 px wide: the
 wordmark (`kit/wordmark`, drawn from the icon registry's meshes; it keeps the flame it cut and coloured until the size

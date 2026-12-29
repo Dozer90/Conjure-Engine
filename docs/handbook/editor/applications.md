@@ -200,6 +200,24 @@ keeping the context's own theme. Without a folder, or when the file cannot be wr
 list gets the project. The theme and preference commands (`editor.theme.set`, `editor.preferences.set`) save through
 the same read-modify-write.
 
+### Starting Play from the Scene View
+
+`play_controller::start_from_here(check)` starts one session at the point the Scene view aims at.
+It shares the checks in `start_session` with ordinary Play. The optional read-only callback runs after
+the script build and import checks. The command uses it to enforce `requireScripts` before placement.
+
+1. Discard cached Edit physics queries. Choose the only active character with an enabled controller,
+   or the only such character selected. If several qualify and the selection doesn't settle it, refuse
+   Play. Only when none qualify does the Play camera become the target.
+2. Find a safe placement before autosave. Record the target's GUID, name, and kind for the return value
+   while the object still has its original identity. A failed floor or clearance check ends the request.
+3. Capture the scene, start the game UI, refresh the project's lists, save the scene records and selection,
+   and freeze Undo. Check the target again and apply the local transform once, before the first script
+   callback. A camera also takes the projection and its field of view or orthographic height.
+4. If placement fails at this point, thaw Undo, discard the backups, and stop the game UI. On success,
+   scripts see the new pose in `OnCreate` and can change it. Placement adds no history entry or pin.
+   Stop restores the snapshot before applying any explicitly pinned changes.
+
 ### Play-mode persist and the play edit log
 
 While playing or paused, a user or a protocol client pins a field, a whole component or a whole entity, and

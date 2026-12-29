@@ -1024,7 +1024,9 @@ You can click another ball partway through a turn, or move the camera yourself t
 
 #### View Options
 
-Click the little triangle at the bottom right of the disc. The **Scene View** settings are dimmed in 2D.
+Click the little triangle at the bottom right of the disc to open **View Options**. In 2D, the first three
+settings are dimmed. You can still [line up a game camera](#set-game-camera-to-this-view) or
+[play from here](#play-from-here).
 
 - **Smooth View Change** eases each turn over about 0.3 seconds. Switch it off to turn instantly.
 - **Ortho on Axis Select** takes perspective out of the view when the turn finishes. Pan, zoom, focus or fly straight
@@ -1032,21 +1034,40 @@ Click the little triangle at the bottom right of the disc. The **Scene View** se
   it stays on when you turn.
 - **Field of View** sets the vertical angle of the Scene view in degrees. Increase it to see more in perspective.
 
-Under **Icons**, drag the **Icon Size** slider or type a percentage from 25 to 300. With **Same Size at Any Distance**
-on, icons start at 24 pixels at 100% editor scale. Switch it off to size them in the scene instead. At 100% an icon
-spans half a metre, so it shrinks as you back away in perspective. It stops growing at 64 pixels and disappears
-below 4 pixels. You can only click an icon while it shows.
+Under **Icons**, drag **Icon Size** or type a percentage from 25 to 300. With **Same Size at Any Distance**
+on, an icon starts at 24 pixels at 100% editor scale. Switch it off and a 100% icon spans half a metre in
+the scene. Back away in perspective and it shrinks. At 100% editor scale, it stops growing at 64 pixels
+and disappears below 4 pixels. Both limits double at 200% editor scale.
 
 All three switches start on. The editor remembers them and **Icon Size** across projects.
+
+#### Set Game Camera to This View
+
+Frame the shot in the Scene view. Right-click a camera in the **Hierarchy** or the **Scene** and choose
+**Set Game Camera to This View**. This moves the camera you clicked, even if several are selected.
+
+You can also choose the command in **View Options**. With exactly one camera in the selection, it moves
+that camera. With none or several, it moves the camera Play would use. Hover over the command to check
+which camera will move. A disabled camera stays disabled.
+
+The camera takes the view's position, direction, and vertical field of view or orthographic height. In 2D, a camera
+already looking along negative Z keeps its depth. It moves across the picture to match the centre and takes
+the view's orthographic height. Undo reverses the whole change in one step.
+
+Use this command while editing, outside Safe Mode. If it's dimmed, hover to see why. For example, a parent
+with zero scale can prevent the camera from reaching the shot.
 
 ### Selecting
 
 Click an entity in the Scene view to select it. Hold Ctrl or Shift while you click to add an entity to the selection,
-or take it out. Click empty space to clear the selection. Each selected entity gets an outline in the accent colour.
+or take it out. Click empty space to clear the selection. Selected meshes and sprites have an accent-coloured outline.
 Selecting a parent outlines its visible children together. A mesh or sprite can have a box while it loads.
-An icon gets a ring that follows its size, even close up. Switch **Icons** off and the ring stays on its own.
-The same rings show which entities a selection box would take.
 With the **Select** tool, a click selects when you let go of the button, since holding it and moving draws a box.
+
+The ring around a selected icon follows its size. If the icon shrinks out of sight, the ring stays at its
+smallest size. Switching **Icons** off also leaves just the ring. You can see the same rings while
+previewing a box selection. A ring alone gives you nothing to click or box. It disappears when its centre
+leaves the picture or, in 3D, falls outside the view's near or far limit.
 
 You can click anything that draws something (a mesh or a sprite), and cameras, lights, and sounds by their icons. To
 select an entity that shows nothing, use the Hierarchy.
@@ -1091,6 +1112,9 @@ All three choices also take a camera, light, sound source or particle emitter if
 is in the box. In 2D these icons count at any depth. An object behind another can still count. With **Icons** off,
 the ring alone doesn't count. A camera, light or particle emitter can still be selected by its bounds.
 A sound source on its own needs its icon.
+
+The `selection.box` command uses the same icon size limits as a drag in the Scene view. If you run
+the editor without a window, the command uses 100% editor scale.
 
 The Inspector keeps showing the same entity if that one stays selected. For a fresh selection, start the box near
 the origin of the entity you want to inspect.
@@ -1268,6 +1292,29 @@ Your game's sound follows these controls:
 
 <!-- screenshot: editor-tour/playing: the whole editor window while paused, the Scene tab in front with its play outline, Pause lit on the toolbar; feature_test sample project with scenes/feature_test.scene.json open, F5 pressed then Pause clicked; Midnight theme, 100 % scale, window 1920x1080 -->
 ![The whole editor window while paused, with the play outline around the Scene view](images/editor-tour/playing.jxl)
+
+### Play from Here
+
+To try a jump without replaying the whole level, aim the Scene view at the ground just before the jump. Open
+[View Options](#view-options) and choose **Play from Here**. Hover over the command to see who will move.
+
+If the scene has one active character with an enabled **Character Controller**, the editor places that
+character. If there are several, select just one of them first.
+
+- **3D.** Aim the centre of the view at a walkable floor with a collider. The character turns towards
+  the direction you are looking, around its own up axis. Looking straight down that axis keeps its heading.
+- **2D with gravity.** The editor looks straight down from the centre of the view for a floor at the
+  character's current depth. The character keeps facing the same way.
+- **2D with zero gravity.** The character starts at the centre at the same depth, still facing the same way.
+  The spot must be clear, but it needs no floor.
+
+If the character won't fit, Play stays stopped. Try a more open spot. If there is no active character
+with an enabled controller, the editor lines up the game camera instead. A Rigidbody alone doesn't
+make an entity a character.
+
+This start lasts for one Play. Scripts can move the character or camera as soon as the game starts.
+Stop restores the original start unless you [pin changes](#keeping-values-with-persist).
+The ordinary **Play** button and F5 still start from the scene as you edited it.
 
 ### What Play and Stop do to your scene
 

@@ -738,16 +738,21 @@ undo entry is made.
 (editing)    the engine runs in simulation_mode::PAUSED while EDITING: TRANSFORM/SYNC/EXTRACT still run, the
              fixed loop (physics) and UPDATE systems without RUNS_WHILE_PAUSED do not; script_runtime is in
              script_mode::EDIT (no managed instances)                                            (R13)
-play.start   require EDITING, no pending project.open (BUSY: its restart would carry the session over), and no import
-             that the start put off (BUSY; the editor's own Play waits for them first, 3.2; F732)
-             persist_list.clear(); mSnapshot = scene_serializer::capture(scene); mSelection = selection.guids()
-             mRecords = scene_manager.capture_records(); mDirtyBeforePlay = scene_dirty   (F043; D12)
-             mFileEdits.clear(); undo.set_frozen(true)
+play.start   require EDITING outside Safe Mode and no pending project.open (BUSY on a pending restart)
+             check the script build with allow_play() when available
+             require no pending import (BUSY while imports run, the editor's own Play waits first, 3.2, F732)
+             check requireScripts if requested
+             fromHere only: refresh Edit queries, choose and validate the target, and prepare the pose and reply
+             tick autosave if present, capture the scene, start the game UI, and refresh project lists and gravity
+             keep the snapshot, scene load records, selection, and primary (F043, D12)
+             freeze Undo
+             fromHere only: recheck the target and apply the pose once
              engine.restore_configured_time_scale()   (before the scripts' OnCreate, so a scale OnCreate sets wins;
              each session starts at the project's scale; 19_ui_system.md 4.6)
              remember the gain and the pause of every mix group (#386)
              script_runtime.set_mode(PLAY); engine.set_simulation_mode(RUNNING)
-             state = PLAYING; emit play.state
+             state = PLAYING, initialise session clocks, clear file edits and pins, remember the dirty flag
+             emit play.state
 play.pause   PLAYING -> PAUSED; engine.set_simulation_mode(PAUSED); audio_engine.set_paused(true)
 play.resume  PAUSED -> PLAYING; engine.set_simulation_mode(RUNNING); the mixer's pause goes back to what the game had
 play.step    {fixedSteps?=1} PAUSED only; async: engine.step_fixed(n) forces the next frame: it takes n fixed
@@ -777,6 +782,25 @@ tick()       every frame, after its fixed steps and before its TRANSFORM phase:
              audioStartsHeld = not PLAYING, but in the forced frame of a play.step; after a play.stop, once no voice
              is left, the mix groups get their gains and pauses back                                (#386)
 ```
+
+**Play from Here.** View Options submits `play.start` with `fromHere: true`. A wait for scripts or imports
+retains the scene moment, target, view mode, and camera for that request. If they no longer match, the
+editor asks for a fresh request. Ordinary Play has no pending placement to inherit.
+
+Use the only active entity with an enabled Character Controller, or the only one of those selected.
+An ambiguous choice refuses Play. Check a fresh Edit physics snapshot with the character's collision mask,
+ignoring the character itself. Its parents must have positive uniform scale. In 3D, cast through the
+centre, test the slope and padded capsule, and turn about the character's own up axis. In 2D, preserve Z
+and facing. Cast down along −Y from the centre at that Z, except at zero gravity, when a clear centre
+suffices. A failed check refuses Play. Only the absence of an active controller permits the Play camera
+instead.
+
+**Set Game Camera to This View.** A Hierarchy or Scene menu targets the clicked camera. View Options uses
+the only selected camera or falls back to the Play camera. Solve the pose through the parent matrix,
+keeping local scale. Check the rendered axes and position before applying the edit. Copy the projection
+and the matching vertical field of view or orthographic height. In 2D a camera already looking along −Z
+retains its world Z. The edit is one Undo step and leaves a disabled camera disabled. The camera fallback
+for Play from Here uses the same pose calculation but makes no Undo entry or automatic pin.
 
 **The game's sound follows the play state** (amended 2026-12-24, #386; the engine's side is `12_audio.md` 8). A pause
 fades the sound out over the audio engine's 5 ms and holds it, and resume goes on from there. A pause of the mixer that
@@ -2660,7 +2684,8 @@ Required args in **bold**. Every mutating result includes `revision`. `entity` a
 | `script.reload` / `script.gc` | P / P | `{}` -> `{assembly, reloadCount, classes}` (reloads at once, inside the command, through `script_runtime::reload_game_assembly`, or `load_game_assembly` when no assembly is loaded, and emits `script.reloaded`. It loads the output of the last `script.compile` that succeeded, or the Debug output before any; `project.open` forgets the build. `PATH_NOT_FOUND` when nothing was built yet ("run script.compile first"), `STALE_STATE` naming what changed since the build, `IO_ERROR` when what is there is not a file or the runtime cannot load it; amended 2026-12-11, code sweep L-hands-4, and 2026-12-26, #424: no `assembly` argument) / `{}` -> `{status, zombies}` (`collect_garbage`); names per R15 |
 | `script.relink` | M S E | `{from, to}` -> `{changed, entities, message}`. Gives every entry of the class `from` in the open scene the class `to`. It writes the name and its hash only, so the values stay. `changed` counts entries, `entities` counts objects. `to` need not exist. Equal names, or no entry of `from`, change nothing: no undo step, and the revision and the unsaved mark stay. `INVALID_ARGS` for an empty name. Added 2026-12-26, #424. |
 | `script.attach` | M S | `{entity, className, fields?, entityRefs?}` -> `{guid, className, entryIndex, scripts}` (sugar for `component.add script`; `entityRefs` `[{pointer, guid\|null}]`: each pointer, relative to `fields` as `component.set`'s, is `/<field>` or `/<field>/<index>` (a decimal index without leading zeros; JSON pointer escapes undone in the field name) and must name a value `fields` holds; it is replaced by the packed id of the entity carrying the guid when the command runs, the null entity for a null guid, and the top-level field it names joins the entry's marked entity fields, which a saved script entry carries as `"entityFields"` while no loaded class describes them or they hold a real id, so the scene writer and reader treat those numbers as entity references even while the class's metadata is not loaded (the null script host). Every element of an array field a pointer marks needs an entry of its own, so no number is taken for an entity id unasked. `INVALID_ARGS` for another pointer, a pointer `fields` does not hold, an element of a field that is not an array, an element left unnamed and a guid string that is malformed or all zeros; `ENTITY_NOT_FOUND` for a guid no entity carries; nothing is attached then. The guids are resolved on every run, so the redo, which replays the request, lands on the entities that exist then, as `component.set`'s do) |
-| `play.start` / `play.stop` / `play.pause` / `play.resume` | S E / S / S / S | (`play.start`: `{requireScripts?}`) -> `{state, frame, simulationFrame, simulationTime, fixedStepIndex}` (the play session's clocks, 3.7); `play.start` adds `scriptHost` and `nonRunningScripts`, as in `editor.state`, and with `requireScripts` a scene with a script that could not run is refused before Play, `NOT_AVAILABLE`; `play.stop` adds `fileChanges`, the `ON_DISK` commands of the ended session, now one undo entry (D21), and `{applied, skipped:[{entity, component, path, reason, message}], undoLabel}` for the pins (3.13); with the snapshot `play.stop` puts back the scene manager's load records of `play.start`, so scenes loaded during play are forgotten, unloaded or replaced ones come back under their ids and pending loads and unloads are dropped, and the dirty flag of `play.start` (D12; 3.7; amended 2026-12-11, code sweep F043, F473) |
+| `play.start` | S E | `{requireScripts?, fromHere?}` → `{state, frame, simulationFrame, simulationTime, fixedStepIndex, scriptHost, nonRunningScripts, placed?}` (3.7). Both options default to false. With `requireScripts`, a non-zero count of scripts that cannot run gives `NOT_AVAILABLE` before Play. Only a successful `fromHere` start adds `placed` with `guid`, `name` (GUID if unnamed), and `kind` (`character` or `camera`). |
+| `play.stop` / `play.pause` / `play.resume` | S / S / S | Return `{state, frame, simulationFrame, simulationTime, fixedStepIndex}` (3.7). Stop adds `fileChanges` for the session's file edits, grouped into one Undo entry (D21), and `{applied, skipped:[{entity, component, path, reason, message}], undoLabel}` for the pins (3.13). Stop restores the scene load records and dirty flag with the snapshot (D12, 3.7, F043, F473). Scenes loaded during Play disappear, the original scenes return under their IDs, and pending loads and unloads are dropped. |
 | `play.step` | A S | `{fixedSteps?}` -> same as `play.state` (PAUSED only: the next frame takes `fixedSteps` fixed steps of unscaled time and runs the steps the time scale makes of them: at TimeScale 0.5 four steps run two, a fraction carries to the next `play.step` of the session, and at 0 none run; it answers once that frame ran, however many steps it ran, 3.7; amended 2026-12-11, code sweep F146) |
 | `play.state` | | -> `{state, frame, simulationFrame, simulationTime, fixedStepIndex}` (the play session's clocks, 3.7) |
 | `play.persist` | S | `{**entity**, component?, path?, children?}` (no component and no path = ENTITY scope; component without path = COMPONENT; a path = FIELD) -> `{entries, entry, added, promoted, subsumed}`; PLAYING or PAUSED only |

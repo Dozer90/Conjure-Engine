@@ -1616,6 +1616,14 @@ TEST_SUITE("editor/kit/catalogue") {
             }
         }
         CHECK_MESSAGE(problems.empty(), problems);
+
+        // Checking a default only exercises ITEM. Check the names at the actual ordinals a caller can pass.
+        const auto &target = CONJURE_REQUIRE_NOT_NULL(find_owned_prop("context_menu", "target"));
+        for (const auto choice : {context_target::ITEM, context_target::WINDOW, context_target::NONE}) {
+            const auto index = static_cast<usize>(choice);
+            REQUIRE(index < target.values.size());
+            CHECK(target.values[index] == to_string(choice));
+        }
     }
 
     TEST_CASE("widget_catalogue - a member check finds a missing prop, a prop too many, a wrong kind and a default") {

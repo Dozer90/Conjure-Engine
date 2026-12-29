@@ -578,6 +578,12 @@ the selection's `on_changed` and for `play.stop`), and `selection.get` / `set` /
 `entities` and `count`. [Selection by Box](ai-protocol.md#selection-by-box) distinguishes the hits in `picked`
 from the selection after applying the requested mode.
 
+For a temporary start, call `play_controller::start_from_here(check)`. Like `start_checked(check)`, it runs
+the caller's read-only check inline after the script and import checks. Pass `{}` if you need no extra check.
+It returns a `core::result<core::json::document>` with the placed object's `guid`, `name`, and `kind` on success.
+See [Starting Play from the Scene View](../../applications.md#starting-play-from-the-scene-view) for the order
+of placement, snapshot, and callbacks.
+
 `play_controller` maps the three editor states onto the engine: `EDITING` keeps the engine `PAUSED` and the
 script runtime in `EDIT` mode; `start()` snapshots the scene, freezes undo and runs; `pause()` / `resume()`;
 `step(fixedSteps, reply)` runs exactly `n` fixed steps and answers when they ran; `stop(mode)` restores the snapshot
@@ -704,11 +710,16 @@ wins, with the last extracted sprite winning a tie. For this hit, `distance` is 
 ray origin, and `normal` is zero. An explicit ray, a physics query, or a prefab drop ignores the screen
 picture. A mesh on the same entity remains a world candidate.
 
-`editor_context::viewport_aspect()` and `viewport_height()` start at 16:9 and 720 pixels. The Scene panel calls
-`set_viewport_aspect()` with its picture's width divided by its height and `set_viewport_height()` with its
-framebuffer height. A headless `selection.box` can supply `aspect` and `viewportHeight` to reproduce the pixel scale
-of a particular Scene view without changing those defaults. Precise Intersect uses the scale for screen-space
-sprites and for sampling textures.
+For a rotated child under uneven scale, `picture_matrix` composes the live local matrices from the root down.
+It takes the published render pose at an interpolated body. This keeps shear and reflections in mesh and
+bounds picks, `view.focus`, and `entity.bounds`, including a query that waits for mesh data. A mesh hit uses
+the inverse transpose for the normal. A physics pick still casts against colliders.
+
+`editor_context::viewport_aspect()`, `viewport_height()`, and `viewport_scale()` start at 16:9, 720 pixels,
+and 1. The Scene panel reports its aspect and calls `set_viewport_height(height, scale)` with the framebuffer
+height and the UI scale converted to framebuffer pixels. `selection.box` uses the same icon size limits as
+[a drag in the panel](workspace-ui.md#selecting-with-a-box). Supplying `aspect` and `viewportHeight` changes
+the projection for that request only. A headless command still uses scale 1.
 
 `screenshot_service` parks a `screenshot_request { path, camera, format, debugView, width, height, waitFrames,
 gameUi }`, captures through a `screenshot_backend` on the main thread after the wait, and encodes the file on a job.
@@ -830,6 +841,7 @@ callback receives the raw ImGui context, still loads but is deprecated ([The wid
 | `f32 editor_camera::world_units_per_pixel(f32)` / `f32 editor_context::viewport_aspect()` | viewport scale and shape |
 | `bool editor_context::is_open_scene(const assets::asset_id &)` / `names_asset(string_view, const assets::asset_id &)` | whether an asset is the open scene's file, or the file an asset path names |
 | `result<void> play_controller::start()` / `stop(play_stop_mode = play_stop_mode::DISCARD_PINS)` / `pause()` / `resume()` / `step(u32, async_reply)` | play mode |
+| `result<core::json::document> play_controller::start_from_here(const std::function<core::result<void>()> &check)` | Start once from the Scene view and identify the character or camera placed. |
 | `u64 play_controller::simulation_frame()` / `f64 simulation_time()` / `u64 simulation_fixed_steps()` | the play session's clocks |
 | `void play_controller::keep_file_edit(string_view, command_request, command_inverse)` / `usize kept_file_edits()` / `void note_unrecorded_edit(span<const uuid> = {})` / `bool touched_in_play(const uuid &)` / `span<const uuid> touched_entities()` | edits made while playing |
 | `result<persist_pin_result> play_controller::pin(const persist_request &)` / `result<usize> unpin(const persist_unpin_request &)` / `const persist_list &persisted()` / `const persist_report &last_persist_report()` / `u64 pins_added()` | play-mode persist |

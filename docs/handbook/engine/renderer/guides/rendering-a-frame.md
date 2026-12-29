@@ -163,6 +163,16 @@ fails to load. Draws of the default material batch apart from every real materia
 aspect)` builds the reverse-Z projection, `frustum_from_clip` the culling planes and `ray_from_viewport` a picking
 ray from a pixel.
 
+**Following a Scene Camera.** For a second picture through a moving camera, set
+`view.poseCamera = entity.to_u64()` before calling `submit_view(view)` on the render thread.
+Use the camera entity's packed index and generation. Supply a fallback pose and choose the lens,
+target, and viewport when you submit the view.
+
+During extraction the engine reads the camera's `render_world_transform` alongside the objects in
+the picture. This includes parent motion and interpolation. It updates only `viewFromWorld` and
+`cameraPosition`. A zero or stale handle, a missing camera or render transform, or a standalone
+renderer without engine extraction leaves the submitted pose intact. Submit again each frame.
+
 In a perspective view `farPlane` measures distance from the camera. Turning in place preserves the range
 of meshes, world sprites, and particles. The renderer draws a mesh that reaches across the limit whole.
 Debug lines have no distance limit. An orthographic view ends at a flat plane.
@@ -850,7 +860,8 @@ because the hardware encodes everything on write.
 | `gpu_mesh_id find_mesh(const asset_id &) const` (and texture, material, environment) | id lookup |
 | `result<render_target_id> create_render_target(const render_target_desc &)`, `result<void> resize_render_target(id, uvec2)`, `void destroy_render_target(id)`, `render_target *get_render_target(id)` | targets |
 | `render_scene &begin_extract()`, `void end_extract()`, `result<void> render_frame()` | the engine's frame |
-| `void submit_view(const render_view &)`, `u32 submitted_view_count() const` | queue a view no scene camera stands for: the next `end_extract()` appends it to the extracted scene, for one frame per call; it renders after the scene's own views and before the ImGui pass, so a panel can show its target in the same frame |
+| `void submit_view(const render_view &)`, `u32 submitted_view_count() const` | Queue an extra view for one frame or count pending views. The next `end_extract()` appends them after the scene's own views in submission order. They render before the ImGui pass, so a panel can show its target in the same frame. |
+| `submitted_views()` | Inspect pending views on the render thread. The engine uses the mutable span to finish camera poses. Both spans expire at the next `submit_view()` or `end_extract()`. |
 | `result<void> render(const render_scene &)` | render one scene now |
 | `void set_anti_aliasing(const anti_aliasing_settings &)`, `void clear_anti_aliasing_override()`, `const anti_aliasing_settings &anti_aliasing() const`, `u32 supported_msaa_sample_counts() const` | the run-time override of every view's anti-aliasing, and the value in effect; render thread |
 | `string_view sanitise(anti_aliasing_settings &)`, `u32 effective_msaa_sample_count(u32 requested, u32 supportedMask)` | the value the renderer uses, and the sample count a device gives for a request |

@@ -534,9 +534,21 @@ ray and the gizmo use the same camera and rectangle, so what is clicked is what 
 the orbit pivot for either Alt drag if it projects inside the picture at the press. The eye and direction rotate
 together so a pivot away from the centre stays in place. Switching scenes forgets it.
 
-The **Scene View** rows are disabled in 2D. Changing Field of View sends `view.set_camera` immediately.
-The two axis switches and two icon settings belong to the user. On commit, `update_user_settings` reads
-the current settings and changes just that field, so another editor's unrelated choices survive.
+In 2D the two axis switches and Field of View are disabled. In 3D, changing Field of View sends
+`view.set_camera` immediately. The axis switches and two icon settings belong to the user. On commit,
+`update_user_settings` reads the current settings and changes just that field, so another editor's
+unrelated choices survive.
+
+**Set Game Camera to This View** uses the only camera in the selection, or the Play camera if there are
+none or several. In a Hierarchy or Scene context menu it always uses the camera under the right click.
+**Play from Here** is in View Options only. It follows the [temporary start rules](../../applications.md#starting-play-from-the-scene-view).
+Both actions work in 2D as well as 3D.
+
+**Picking Under a Scaled Parent.** A click, a selection box, a drop onto a mesh, and Focus use the full
+matrix that places the object in the picture. Multiplying each local matrix into its parent's matrix
+keeps the shear of a rotated child under unequal scales. At an interpolated body, use its published
+render matrix and compose the descendants from there. The gizmo still works with position, rotation,
+and scale, and physics queries use collider shapes.
 
 <a id="selecting-with-a-box"></a>
 **Selecting With a Box.** With the Select tool, a press over the picture is a click or the start of a box. Once the
@@ -579,10 +591,19 @@ With automatic Far, the Scene view adds the travel of each active, enabled emitt
 capped at 10,000 m of extra reach per emitter. It takes the largest reach, adds 1% headroom, and clamps the
 result to 1,000–65,504 m. An explicit Far overrides this fit. See [Particle Emitters](../../../engine/renderer/guides/rendering-a-frame.md#particle-emitters).
 
-Every style also accepts the centre of a shown camera, light, sound or emitter icon in the box.
-`icon_scale_for` supplies both the panel and the command with a fixed size or a world diameter projected for
-the view height. World marks below four pixels drop out before hit testing. A geometry hit and an icon hit
-for one entity give a single GUID.
+Every style also accepts the centre of a visible camera, light, sound, or emitter icon in the box.
+A geometry hit and an icon hit for the same entity give a single GUID.
+
+`icon_scale_for` uses either a fixed screen size or a world diameter projected for the view height.
+For world sizes, the panel and `selection.box` compare the projected diameter with four pixels times
+the interface scale in their respective units. At 200% on a one-to-one framebuffer, a five-pixel sound icon drops
+out and a ten-pixel one counts.
+
+`scene_view_items::placements()` keeps the visible `marks()` first. Only those marks take clicks or
+count towards ordinary and precise boxes. A smaller icon can still show a selection or preview ring
+at the minimum size, even with Icons off. The panel omits the disc and glyph. Clipping the centre
+removes the ring too. In 2D the centre must be inside the picture, but depth is ignored.
+
 In the list of hits, the one nearest the press by projected origin or icon centre comes last.
 `selection_after_box` keeps the old primary if it survives. Otherwise the last new entry becomes primary. If Ctrl
 only removes entries including the primary, the lowest remaining GUID takes over.
@@ -834,11 +855,12 @@ read only. A nested struct, a list, and a JSON object are groups of rows.
 - A float field whose attributes carry a unit is shown as an angle: a `RADIANS` field in degrees (its `min`, `max`
   and step converted with it), a `DEGREES` field as stored. Both show the degree sign after the value
   (`kit::ANGLE_UNIT`, "90°"). The value is written back in the stored unit, and only when it was changed.
-- A rotation keeps the Euler angles it shows until the quaternion changes elsewhere, so an angle can be dragged past
-  90 degrees.
-  For a new quaternion, `shortest_euler` tries zero through four decimal places and keeps the first triple that
-  reproduces the rotation within tolerance. If none does, it uses the full conversion. A stored turn of −9 degrees
-  reads and edits as `-9`. The resting readout can round further without changing the edit buffer or the rotation.
+- For a fresh quaternion, `rotation_angles` uses both sine and cosine to recover Y in double precision.
+  At either pole (Y at ±90°), only the combined turn about X and Z is known. The Inspector puts it on X
+  and starts Z at zero. Just short of the pole it retains the tilt while the components can distinguish it.
+- `short_angles` tries zero to four decimal places per axis and restores full angles where needed to
+  reproduce the rotation. A stored turn of −9° opens as `-9`. Editing X uses the unrounded values of Y
+  and Z. The field remembers angles you type, even past 90°, while the quaternion still represents that turn.
 
 A float that is infinite or NaN (`"inf"`, `"-inf"` and `null` in the component's JSON, see
 [Reflection](../../../engine/core/guides/reflection.md)) is shown as `inf`, `-inf` or `nan`, in a number field and in

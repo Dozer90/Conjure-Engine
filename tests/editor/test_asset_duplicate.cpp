@@ -8,6 +8,7 @@
 #include "conjure/testing/folder_link.h"
 #include "conjure/testing/temp_directory.h"
 
+#include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_extension_desc.h"
 #include "conjure/assets/asset_importer.h"
@@ -851,6 +852,17 @@ TEST_SUITE("editor/asset_duplicate") {
         editor.context().imports().set_clock(&busy);
         (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
         REQUIRE(editor.context().imports().running());
+        // 11.dat can already have had its turn. Remember the actual outstanding copies across the switch.
+        std::vector<assets::asset_id> waiting = {};
+        {
+            const auto &before = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            const auto &cache = CONJURE_REQUIRE_NOT_NULL(before.cache());
+            waiting = before.next_deferred({.sources = 12});
+            REQUIRE_FALSE(waiting.empty());
+            for (const auto &id : waiting) {
+                REQUIRE_FALSE(cache.contains(id));
+            }
+        }
         (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}}));
         editor.pump(1);
         REQUIRE(editor.context().project()->description().name == "second");
@@ -866,6 +878,12 @@ TEST_SUITE("editor/asset_duplicate") {
         const auto copy = database.find_by_path("assets://Pack 2/11.dat");
         REQUIRE(copy.has_value());
         CHECK_FALSE(database.is_stale(*copy));
+        const auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        for (const auto &id : waiting) {
+            REQUIRE(database.find(id).has_value());
+            CHECK_FALSE(database.is_stale(id));
+            CONJURE_REQUIRE_OK(cache.read(id));
+        }
     }
 
     TEST_CASE("asset.duplicate - the files of a folder are imported together") {

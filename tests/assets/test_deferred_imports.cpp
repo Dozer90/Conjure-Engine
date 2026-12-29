@@ -623,6 +623,7 @@ TEST_SUITE("assets/deferred_imports") {
         }
         fixture.database->defer_copies(copies, {});
         u32 changed = 0;
+        bool sourceAlone = false;
         SUBCASE("only the copies") {}
         SUBCASE("a source was edited before the poll") {
             fixture.write_source("b.ta", "now longer");
@@ -632,9 +633,22 @@ TEST_SUITE("assets/deferred_imports") {
             CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(copies[1]));
             changed = 1;
         }
+        SUBCASE("the source comes back alone while its meta stays in place") {
+            // A newly arrived meta would independently request an import for a missing source.
+            CONJURE_REQUIRE_OK(fixture.fileSystem->rename("assets/b.ta", "away.ta"));
+            CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(copies[1]));
+            CONJURE_REQUIRE_OK(watcher.snapshot());
+            CONJURE_REQUIRE_OK(fixture.fileSystem->rename("away.ta", "assets/b.ta"));
+            REQUIRE(fixture.database->is_import_deferred(copies[1]));
+            sourceAlone = true;
+            changed = 1;
+        }
         CONJURE_REQUIRE_OK(watcher.scan_now());
         CONJURE_REQUIRE_OK(watcher.scan_now());
         controller.update();
+        if (sourceAlone) {
+            CHECK(controller.last_report().changesSeen == 1);
+        }
         CHECK(controller.last_report().sourcesReimported == changed);
         check_progress(*fixture.database, 3, 3 - changed);
         CHECK(has_blob(fixture, copies[1]) == (changed == 1));
