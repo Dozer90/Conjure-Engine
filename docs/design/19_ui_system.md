@@ -10737,6 +10737,23 @@ The first active state that supplies it wins, in order `disabled`, `pressed`, `s
 a route is independent of focus. An exposed colour write changes the underlying value. It leaves the state
 rules intact. The full style and profile order below describes the wider design.
 
+**Default button feedback.** An enabled button with no bound colour or active state fill uses its base
+linear RGB. Treat it as light when `0.213R + 0.715G + 0.072B >= 0.5`. For a light button, divide RGB by its
+largest channel to get the brightest shade of the same hue. Keep alpha unchanged. Apply the first matching rule.
+
+- Pressed multiplies RGB by 0.8 for a light button or 0.67 for a darker one.
+- Selected moves a light fill 33% towards its brightest shade first. Both kinds then move 35% towards
+  `(0.15, 0.5, 1)`.
+- Hover or focus gives a light button its brightest shade and a 3-unit inside border in
+  `(0.270, 0.423, 0.591)` with the fill's alpha. A darker button moves 18% towards white on hover,
+  whether focused or unfocused. Focus alone leaves its fill unchanged.
+
+The 2-unit focus ring draws last, leaving one unit of the light border visible inside it. Unless an active
+state sets `outline`, the ring is black above a resulting fill luminance of 0.18 and white otherwise.
+Both outlines follow the button's transform and clip without changing layout or hits. A transparent fill,
+a bound colour or an active state fill removes the default border. A state that sets only opacity keeps
+the default fill and border. The opacity applies to both. Disabled buttons still default to half opacity.
+
 Lowest first:
 
 1. the element kind's default;

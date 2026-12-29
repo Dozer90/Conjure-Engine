@@ -570,10 +570,13 @@ TEST_SUITE("editor/asset_duplicate") {
     }
 
     TEST_CASE("asset.duplicate - loading a waiting copy works after a start with nothing deferred") {
+        const editor_test::busy_clock busy = {};
         headless_editor editor(editor_test::one_worker_options());
         make_pack(editor, 6);
-        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
         auto &context = editor.context();
+        context.imports().set_clock(&busy);
+        // The frame that publishes the copies imports the first two of them.
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
         const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
         const auto copy = database.find_by_path("assets://Pack 2/5.dat");
         REQUIRE(copy.has_value());
@@ -582,7 +585,8 @@ TEST_SUITE("editor/asset_duplicate") {
         const auto loaded = manager.load_blocking(*copy);
         CONJURE_REQUIRE_OK(loaded);
         CHECK_FALSE(database.is_import_deferred(*copy));
-        CHECK(context.imports().progress().remaining == 5);
+        CHECK(context.imports().progress().remaining == 3);
+        context.imports().set_clock(nullptr);
     }
 
     TEST_CASE("asset.duplicate - a command file waits between large copies") {
@@ -630,26 +634,27 @@ TEST_SUITE("editor/asset_duplicate") {
         (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
         REQUIRE(imports.running());
         CHECK(imports.progress().total == 6);
-        CHECK(imports.progress().remaining == 6);
+        // The frame that publishes the copies imports the first two of them.
+        CHECK(imports.progress().remaining == 4);
         CHECK(context.undo().cursor() == cursor + 1);
         const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
-        const auto copy = database.find_by_path("assets://Pack 2/0.dat");
+        const auto copy = database.find_by_path("assets://Pack 2/5.dat");
         REQUIRE(copy.has_value());
         CHECK(database.is_import_deferred(*copy));
         CHECK(editor.fail("asset.duplicate", duplicate_args("assets://Pack")) == protocol_error_code::BUSY);
         CHECK_FALSE(std::filesystem::exists(root / "Pack 3"));
 
-        SUBCASE("before the first import") {}
-        SUBCASE("after one frame") {
+        SUBCASE("in the frame that published them") {}
+        SUBCASE("a frame later") {
             editor.pump(1);
-            CHECK(imports.progress().remaining == 4);
+            CHECK(imports.progress().remaining == 2);
         }
         SUBCASE("a refused Undo leaves every pending source alone") {
             const auto extra = root / "Pack 2/later.txt";
             write_file_with_folders(extra, "outside");
             CHECK_FALSE(editor.send("history.undo").ok);
             CHECK(read_text_file(extra) == "outside");
-            CHECK(imports.progress().remaining == 6);
+            CHECK(imports.progress().remaining == 4);
             REQUIRE(std::filesystem::remove(extra));
         }
         (void) editor.ok("history.undo");
@@ -660,7 +665,7 @@ TEST_SUITE("editor/asset_duplicate") {
         CHECK(read_text_file(root / "Pack/0.dat") == "one");
 
         (void) editor.ok("history.redo");
-        CHECK(database.find_by_path("assets://Pack 2/0.dat") == copy);
+        CHECK(database.find_by_path("assets://Pack 2/5.dat") == copy);
         CHECK(imports.progress().remaining == 6);
         editor.pump(3);
         CHECK_FALSE(imports.running());
@@ -713,7 +718,7 @@ TEST_SUITE("editor/asset_duplicate") {
         (void) editor.ok("history.undo");
         CHECK_FALSE(database.contains(*copy));
         (void) editor.ok("history.redo");
-        CHECK(database.find_by_path("assets://Pack 2/0.dat") == copy);
+        CHECK(database.find_by_path("assets://Pack 2/5.dat") == copy);
         CHECK(database.contains(part));
     }
 
@@ -842,6 +847,8 @@ TEST_SUITE("editor/asset_duplicate") {
         editor.context().imports().set_clock(nullptr);
         editor.trust_project(root);
         (void) editor.ok("project.open", core::json::object({{"path", root.generic_string()}}));
+        editor.pump(1);
+        REQUIRE(editor.context().project()->description().name != "second");
         REQUIRE(editor_test::pump_until(editor, [&]() { return !editor.context().imports().running(); }));
         const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
         const auto copy = database.find_by_path("assets://Pack 2/11.dat");

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Step 4.8 (docs/design/19_ui_system.md 13.1, 12.1.7, 12.1.8, 11.3, 21.5): boxes, images and DYNAMIC text into
@@ -31,6 +32,29 @@ using namespace conjure::ui::testing;
 namespace {
 
     constexpr math::vec4 PAINT_TEST_RED = {1.0f, 0.0f, 0.0f, 1.0f};
+
+    detail::element_tree &paint_test_button(paint_rig &rig, std::string_view extra) {
+        auto &tree = rig.show(screen_json(fixed_node(2, "button", {10.0f, 20.0f, 100.0f, 50.0f}, extra)));
+        rig.frame();
+        return tree;
+    }
+
+    // Repaint the laid-out tree with the targets the router and navigation would supply.
+    void paint_test_controls(paint_rig &rig, const detail::control_targets &controls) {
+        const detail::paint_frame frame = {.surface = rig.context.surface(), .controls = controls};
+        const detail::paint_services services = {.layouts = &rig.layouts, .pool = &rig.pool, .fonts = &rig.fonts};
+        rig.painter.paint(rig.presented, frame, services, rig.out, rig.router.hits());
+    }
+
+    void paint_test_rgb(u32 packed, u32 rgb) {
+        const auto near_channel = [](u32 actual, u32 expected) {
+            return std::abs(static_cast<i32>(actual & 255u) - static_cast<i32>(expected & 255u)) <= 2;
+        };
+        CHECK(near_channel(packed, rgb >> 16));
+        CHECK(near_channel(packed >> 8, rgb >> 8));
+        CHECK(near_channel(packed >> 16, rgb));
+        CHECK((packed >> 24) == 255u);
+    }
 
     [[nodiscard]] std::string paint_test_label(
       u32 id,
@@ -118,6 +142,170 @@ namespace {
 }
 
 TEST_SUITE("ui/paint") {
+
+    TEST_CASE("paint - a light grey button brightens on hover and presses over selection and focus") {
+        paint_rig rig = {};
+        auto &tree = paint_test_button(rig, R"("colour":[0.7,0.7,0.7,1])");
+        const auto button = tree.handle_of(1);
+        REQUIRE(rig.out.vertices.size() == 4);
+        paint_test_rgb(rig.out.vertices[0].colour, 0xdadadau);
+
+        paint_test_controls(rig, {.hovered = button});
+        REQUIRE(rig.out.vertices.size() == 20);
+        paint_test_rgb(rig.out.vertices[0].colour, 0xffffffu);
+        paint_test_rgb(rig.out.vertices[4].colour, 0x8eaecau);
+
+        tree.elements()[1].selected = true;
+        paint_test_controls(rig, {.hovered = button, .focused = {{button}}});
+        REQUIRE(rig.out.vertices.size() == 20);       // the ring remains, the hover border does not
+        paint_test_rgb(rig.out.vertices[0].colour, 0xc8d9eeu);
+        CHECK(rig.out.vertices[4].colour == 0xff000000u);
+
+        paint_test_controls(rig, {.focused = {{button}}, .held = {{button}}});
+        REQUIRE(rig.out.vertices.size() == 20);
+        paint_test_rgb(rig.out.vertices[0].colour, 0xc6c6c6u);
+        CHECK(rig.out.vertices[4].colour == 0xff000000u);
+        tree.elements()[1].selected = false;
+        paint_test_controls(rig, {.hovered = button, .pressed = button});
+        REQUIRE(rig.out.vertices.size() == 4);
+        paint_test_rgb(rig.out.vertices[0].colour, 0xc6c6c6u);
+    }
+
+    TEST_CASE("paint - a light colour keeps its hue and alpha under an opacity-only hover") {
+        paint_rig rig = {};
+        // Green carries the most weight. The average of the channels here is below half.
+        auto &tree = paint_test_button(rig, R"("colour":[0.2,0.8,0.4,0.5],"states":{"hovered":{"opacity":0.5}})");
+        paint_test_controls(rig, {.hovered = tree.handle_of(1)});
+        REQUIRE(rig.out.vertices.size() == 20);
+        CHECK(rig.out.vertices[0].colour == pack_display_colour({0.25f, 1.0f, 0.5f, 0.25f}));
+        CHECK(rig.out.vertices[4].colour == pack_display_colour({0.270f, 0.423f, 0.591f, 0.25f}));
+
+        tree.elements()[1].selected = true;
+        paint_test_controls(rig, {});
+        REQUIRE(rig.out.vertices.size() == 4);
+        const math::vec4 brighter = {0.2165f, 0.866f, 0.433f, 0.5f};
+        const auto tint = math::vec4(0.15f, 0.5f, 1.0f, 0.5f);
+        CHECK(rig.out.vertices[0].colour == pack_display_colour(brighter + (tint - brighter) * 0.35f));
+    }
+
+    TEST_CASE("paint - half luminance is light and a button just below it keeps the darker defaults") {
+        paint_rig rig = {};
+        auto &tree = paint_test_button(rig, R"("colour":[0.5,0.5,0.5,1])");
+        const auto button = tree.handle_of(1);
+        paint_test_controls(rig, {.hovered = button});
+        REQUIRE(rig.out.vertices.size() == 20);
+        CHECK(rig.out.vertices[0].colour == 0xffffffffu);
+
+        const math::vec4 base = {0.4999f, 0.4999f, 0.4999f, 1.0f};
+        REQUIRE(tree.apply(1, detail::node_property::COLOUR, value_view::of_colour(base)).has_value());
+        paint_test_controls(rig, {.hovered = button});
+        REQUIRE(rig.out.vertices.size() == 4);
+        CHECK(rig.out.vertices[0].colour == pack_display_colour(base + (math::vec4(1.0f) - base) * 0.18f));
+        paint_test_controls(rig, {.focused = {{button}}});
+        REQUIRE(rig.out.vertices.size() == 20);
+        CHECK(rig.out.vertices[0].colour == pack_display_colour(base));
+        CHECK(rig.out.vertices[4].colour == 0xff000000u);
+        paint_test_controls(rig, {.pressed = button});
+        REQUIRE(rig.out.vertices.size() == 4);
+        CHECK(rig.out.vertices[0].colour == pack_display_colour(base * math::vec4(0.67f, 0.67f, 0.67f, 1.0f)));
+        tree.elements()[1].selected = true;
+        paint_test_controls(rig, {});
+        REQUIRE(rig.out.vertices.size() == 4);
+        const auto tint = math::vec4(0.15f, 0.5f, 1.0f, 1.0f);
+        CHECK(rig.out.vertices[0].colour == pack_display_colour(base + (tint - base) * 0.35f));
+    }
+
+    TEST_CASE("paint - focus draws the ring over the light border with the same transform and clip") {
+        paint_rig rig = {};
+        const auto child = fixed_node(
+          3, "button", {10.0f, 10.0f, 60.0f, 30.0f}, R"("colour":[0.7,0.7,0.7,1],"renderTransform":{"scale":[2,2]})"
+        );
+        const auto panel = fixed_node(2, "panel", {20.0f, 40.0f, 110.0f, 80.0f}, R"("clip":true)", child);
+        auto &tree = rig.show(screen_json(panel));
+        rig.frame();
+        REQUIRE(rig.router.hits().entries().size() == 3);
+        const auto button = tree.handle_of(2);
+        const auto hit = rig.router.hits().entries().back().rect;
+        const auto layout = tree.elements()[2].rect;
+        const detail::control_targets keys = {.focused = {{button}}};
+        paint_test_controls(rig, keys);
+        CONJURE_CHECK_NO_ALLOCATIONS(paint_test_controls(rig, keys));
+        REQUIRE(rig.out.commands.size() == 1);
+        CHECK(rig.out.commands[0].clip == math::rect{.min = {20.0f, 40.0f}, .max = {130.0f, 120.0f}});
+        REQUIRE(rig.quads_of(draw_material::SOLID) == 9);
+        CHECK(rig.out.vertices[0].colour == 0xffffffffu);
+        CHECK(rig.quad_rect(0) == math::rect{.min = {30.0f, 50.0f}, .max = {150.0f, 110.0f}});
+        // At twice the size the outer four pixels carry the ring and two more show the border.
+        CHECK(rig.quad_rect(6) == math::rect{.min = {30.0f, 50.0f}, .max = {150.0f, 56.0f}});
+        CHECK(rig.quad_rect(18) == math::rect{.min = {30.0f, 56.0f}, .max = {36.0f, 104.0f}});
+        CHECK(rig.quad_rect(30) == math::rect{.min = {30.0f, 50.0f}, .max = {150.0f, 54.0f}});
+        paint_test_rgb(rig.out.vertices[4].colour, 0x8eaecau);
+        CHECK(rig.out.vertices[20].colour == 0xff000000u);
+        CHECK(tree.elements()[2].rect == layout);
+        REQUIRE(rig.router.hits().entries().size() == 3);
+        CHECK(rig.router.hits().entries().back().rect == hit);
+
+        paint_test_controls(rig, {.hovered = button, .focused = {{button}}});
+        REQUIRE(rig.quads_of(draw_material::SOLID) == 9);
+        CHECK(rig.out.vertices[20].colour == 0xff000000u);
+    }
+
+    TEST_CASE("paint - a focused state fill beats hover without adding a default border") {
+        paint_rig rig = {};
+        auto &tree = paint_test_button(rig, R"("colour":[0.7,0.7,0.7,1],"states":{
+          "hovered":{"fill":"#ffff00"},"focused":{"fill":"#00ff00","outline":"#123456"}})");
+        const auto button = tree.handle_of(1);
+        paint_test_controls(rig, {.hovered = button});
+        REQUIRE(rig.out.vertices.size() == 4);
+        CHECK(rig.out.vertices[0].colour == 0xff00ffffu);
+        paint_test_controls(rig, {.hovered = button, .focused = {{button}}});
+        REQUIRE(rig.out.vertices.size() == 20);
+        CHECK(rig.out.vertices[0].colour == 0xff00ff00u);
+        CHECK(rig.out.vertices[4].colour == 0xff563412u);
+    }
+
+    TEST_CASE("paint - a bound light fill keeps its value and has no hover border") {
+        paint_rig rig = {};
+        std::string source = R"({"format":"conjure.ui","version":1,"kind":"SCREEN","nextNodeId":3,
+          "nextMemberId":2,"contract":{"name":"Menu","properties":[
+          {"id":1,"name":"Tint","kind":"COLOUR","default":[0.8,0.6,0.2,1]}]},
+          "root":{"id":1,"type":"panel","children":[)";
+        source += fixed_node(2, "button", {10.0f, 20.0f, 100.0f, 50.0f});
+        source += R"(]},"bindings":[{"node":2,"prop":"colour","source":"Tint"}]})";
+        auto &tree = rig.show(source);
+        const math::vec4 bound = {0.8f, 0.6f, 0.2f, 1.0f};
+        REQUIRE(tree.apply(1, detail::node_property::COLOUR, value_view::of_colour(bound)).has_value());
+        rig.frame();
+        paint_test_controls(rig, {.hovered = tree.handle_of(1)});
+        REQUIRE(rig.out.vertices.size() == 4);
+        CHECK(rig.out.vertices[0].colour == pack_display_colour(bound));
+    }
+
+    TEST_CASE("paint - transparent and disabled light buttons draw no hover border") {
+        paint_rig rig = {};
+        auto &tree = paint_test_button(rig, R"("colour":[1,1,1,0])");
+        const auto button = tree.handle_of(1);
+        paint_test_controls(rig, {.hovered = button});
+        CHECK(rig.out.vertices.empty());
+        REQUIRE(tree.apply(1, detail::node_property::COLOUR, value_view::of_colour(math::vec4(1.0f))).has_value());
+        REQUIRE(tree.apply(1, detail::node_property::ENABLED, value_view::of_bool(false)).has_value());
+        paint_test_controls(rig, {.hovered = button, .focused = {{button}}});
+        REQUIRE(rig.out.vertices.size() == 4);
+        CHECK(rig.out.vertices[0].colour == 0x80ffffffu);
+    }
+
+    TEST_CASE("paint - a slider with a light track keeps its track and thumb on hover") {
+        paint_rig rig = {};
+        const auto slider = fixed_node(
+          2, "slider", {0.0f, 0.0f, 100.0f, 20.0f}, R"("colour":[0.5,0.5,0.5,1],"value":0.5)"
+        );
+        auto &tree = rig.show(screen_json(slider));
+        rig.frame();
+        paint_test_controls(rig, {.hovered = tree.handle_of(1)});
+        REQUIRE(rig.out.vertices.size() == 12);
+        CHECK(rig.out.vertices[4].colour == pack_display_colour({0.59f, 0.59f, 0.59f, 1.0f}));
+        CHECK(rig.out.vertices[8].colour == 0xffffffffu);
+    }
 
     TEST_CASE("paint - a box's fill is one SOLID quad on whole pixels and a transparent box draws nothing") {
         paint_rig rig = {};

@@ -372,8 +372,9 @@ room for it, and at the right the Grid, Bounds, Physics, Icons, Gizmos, and Info
 `editor_context::debug_draw_flags` (`view.debug_draw`). F focuses (`view.focus`). Shaded is an icon button with a
 dropdown arrow whose menu chooses Lit or Ambient occlusion through `view.set_debug_view`; it shows `view.shading` while
 the view is lit and `view.shading.occlusion`, in the accent tone, while Ambient occlusion is on. The menu's Match game
-exposure (`matchGameExposure` in the user settings, on by default) gives the lit 3D view the game camera's exposure. The
-flags live in memory only, never on disk. Info is off by default; on, it shows the stats card (the play session's frame
+exposure (`matchGameExposure` in the user settings, on by default) gives the lit 3D view the game camera's exposure, or
+no post-processing when that camera has it switched off. The flags live in memory only, never on disk. Info is off by
+default; on, it shows the stats card (the play session's frame
 and time, the frame's CPU time, the GPU time of this view's passes where a GPU timed them and the draw calls the
 renderer recorded for it, the scene's sprites and entities) and the cursor chip (the world point under the pointer and,
 in 2D, the view's zoom). The card's line saying that Bounds or Physics left shapes out shows with Info off too, alone on

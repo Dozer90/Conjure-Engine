@@ -519,8 +519,15 @@ namespace conjure::editor {
         // Without an override both views already inherit the same project and winning scene layer.
         const auto game = game_camera(context, target);
         constexpr auto POST = renderer::view_settings_override_flags::POST_PROCESS;
-        if (!game || has_flag(game->view.flags, renderer::view_flags::NO_POST_PROCESS) ||
-          !has_flag(game->view.settingsOverride, POST)) {
+        if (!game) {
+            return view;
+        }
+        if (has_flag(game->view.flags, renderer::view_flags::NO_POST_PROCESS)) {
+            // The game shows its colours without exposure and tonemapping, and nothing but the same matches it.
+            view.flags |= renderer::view_flags::NO_POST_PROCESS;
+            return view;
+        }
+        if (!has_flag(game->view.settingsOverride, POST)) {
             return view;
         }
         const auto *defaults = context.engine_context().renderDefaults;

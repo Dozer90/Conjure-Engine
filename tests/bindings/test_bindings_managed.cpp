@@ -770,13 +770,26 @@ TEST_SUITE("bindings/bindings_managed") {
             fields = R"({"Mode":2})";
         }
         const auto owner = fixture.create("radio");
+#if !CONJURE_DISTRIBUTION
+        constexpr auto UPDATE_REFS = native_function_id::asset_update_script_refs;
+        const u32 beforeAttach = call_count(UPDATE_REFS);
+#endif
         const auto probe = fixture.attach(owner, "Conjure.TestScripts.ScriptAssetChangeProbe", 3, fields);
         CHECK(fixture.field_i64(probe, "ReadyAtAssignment") == 0);
         manager.flush();
         manager.collect();
         REQUIRE(manager.state_of(fixture.clip) == assets::asset_state::LOADED);
         const u64 revision = fixture.runtime().asset_revision();
+#if !CONJURE_DISTRIBUTION
+        // Native code also ignores equal snapshots. Count calls across the steady frame
+        // to catch a redundant managed publication even when the revision stays put.
+        const u32 afterAssignment = call_count(UPDATE_REFS);
+        CHECK(afterAssignment > beforeAttach);
+#endif
         fixture.step(1);
+#if !CONJURE_DISTRIBUTION
+        CHECK(call_count(UPDATE_REFS) == afterAssignment);
+#endif
         CHECK(fixture.runtime().asset_revision() == revision);
         auto *bindings = find_bindings(fixture.app());
         REQUIRE(bindings != nullptr);

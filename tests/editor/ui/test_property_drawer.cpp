@@ -472,6 +472,41 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(rotation.to_string() == saved);
     }
 
+    TEST_CASE("regression - #273 a stored rotation opens for editing as the angle it was made from, without noise") {
+        property_drawer_registry registry = {};
+        const auto opened = [&registry](const math::vec3 &degrees, usize axis) {
+            // A field that never held these angles, as after a restart or another selection.
+            kit_test::kit_test_frame frame;
+            const math::quat turn = glm::normalize(math::quat(glm::radians(degrees)));
+            auto rotation = core::json::array({turn.x, turn.y, turn.z, turn.w});
+            const auto original = rotation.to_string();
+            const section_body body = [&](kit::property_section &section) {
+                (void) draw_value(registry, section, "/rotation", field_kind::QUAT, labelled("Rotation"), rotation);
+            };
+            (void) frame_of(frame, body);
+            const auto id = number_in(frame, "/rotation", axis);
+            ImGui::ActivateItemByID(id);
+            ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+            (void) frame_of(frame, body);
+            (void) frame_of(frame, body);
+            const auto *state = ImGui::GetInputTextState(id);
+            REQUIRE(state != nullptr);
+            CHECK(rotation.to_string() == original);
+            return std::string(state->TextA.Data, static_cast<usize>(state->TextLen));
+        };
+        // The premise: these single floats do not come back as the whole number by themselves.
+        const math::quat nine = glm::normalize(math::quat(glm::radians(math::vec3(-9.0f, 0.0f, 0.0f))));
+        REQUIRE(glm::degrees(glm::eulerAngles(nine)).x != -9.0f);
+        CHECK(opened(math::vec3(-9.0f, 0.0f, 0.0f), 0) == "-9");
+        CHECK(opened(math::vec3(-9.0f, 0.0f, 0.0f), 1) == "0");
+        CHECK(opened(math::vec3(0.0f, 90.0f, 0.0f), 1) == "90");
+        CHECK(opened(math::vec3(33.0f, -47.5f, 12.345f), 0) == "33");
+        CHECK(opened(math::vec3(33.0f, -47.5f, 12.345f), 1) == "-47.5");
+        CHECK(opened(math::vec3(33.0f, -47.5f, 12.345f), 2) == "12.345");
+        // A small turn made on purpose is no noise.
+        CHECK(opened(math::vec3(0.0f, 0.0012f, 0.0f), 1) == "0.0012");
+    }
+
     TEST_CASE("property_drawer_registry - a rotation typed past 90 degrees keeps its Euler angles for the next edit") {
         property_drawer_registry registry = {};
         kit_test::kit_test_frame frame;

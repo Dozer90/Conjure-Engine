@@ -2283,8 +2283,9 @@ date below, and since then the approved editor, not the mockup, is the reference
     the keyboard on the enabled row nearest it (the one before it when two are as near), and is scrolled into view
     beside that row only while the two are less than half `visibleRows` apart, so Enter right after opening chooses a
     row the list shows. The enum field still shows a disabled current name as its value, in its normal look;
-  - a checkbox takes the field marks (a mixed one a faint dash) and an accessible name; a row's hint shows over its
-    values too, never over its marks; a header shows its pin only with the pin column;
+  - a checkbox takes the field marks (a mixed one a faint dash) and an accessible name; since 2026-12-29 one that
+    stands for a group of which some is chosen (`partly`, a starter pack) is filled as a ticked one, with a dash; a
+    row's hint shows over its values too, never over its marks; a header shows its pin only with the pin column;
   - the stock UI and code fonts bake the roles' characters (the ellipsis); a string value escapes its control
     characters as JSON does; the Persist panel names an entity as the pinned list does.
 

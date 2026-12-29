@@ -89,8 +89,9 @@ A label with no width, such as a `FIXED` width of 0 or a stretched axis whose `i
 }
 ```
 
-Put a label in the button's `children` to give it text. You can change its `opacity`, `fill`, or `outline` while
-the pointer is over the button. For example, add `"states":{"hovered":{"opacity":0.8}}` to the button.
+Put a label in the button's `children` to give it text. A light button shows its brightest shade and an inner
+border on hover or focus, then darkens when pressed. Use `states` to change the `fill`, focus `outline` or
+`opacity`, as in `"states":{"hovered":{"opacity":0.8}}`.
 
 `enabled` (default `true`) set to `false` makes the button, and every button inside it, ignore clicks. A route says
 what a click does ([Routes](ui-documents.md#routes)).

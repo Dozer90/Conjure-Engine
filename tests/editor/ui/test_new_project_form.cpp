@@ -26,6 +26,8 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // editor/ui/new_project_form.h (#469): the fields of a new project, which the start screen and File > New Project
 // share: what they start with and what they answer.
@@ -194,5 +196,40 @@ TEST_SUITE("editor/ui/new_project_form") {
             CHECK(simple.has(kit::item_state_flags::DISABLED));
             CHECK(shown.text(simple).find(editor::support::NEEDS_SHAPES) != std::string::npos);
         }
+    }
+
+    TEST_CASE("new_project_form - #470 the location ends in the project's own folder, and no line repeats the path") {
+        shown_form shown;
+        const auto faint_ink = [&shown] {
+            const kit::rect area = shown.field(new_project_form::LOCATION_KEY).bounds;
+            const ImGuiWindow *window = shown.frame.frame([&shown] {
+                (void) shown.form.draw(kit::layout_cursor(), 510.0f, false);
+            });
+            const theme_colour faint = shown.frame.kit().tokens().colour(kit::colour_token::FAINT);
+            const kit::rect ink = kit_test::vertex_bounds(kit_test::window_draw_list(window), faint);
+            return ink.empty() || !area.contains(ink.centre()) ? 0.0f : ink.width();
+        };
+        CHECK(faint_ink() > 0.0f);
+        std::vector<std::string> labels = {};
+        for (const kit::record_item &item : shown.frame.kit().record().items()) {
+            const std::string text = shown.text(item);
+            CHECK(text.find(".cnjr") == std::string::npos);
+            // A field's label stands at its left, in the field's own row.
+            for (const auto &[name, key] : {
+              std::pair("Project Name", new_project_form::NAME_KEY),
+              std::pair("Location", new_project_form::LOCATION_KEY)
+            }) {
+                if (text == name) {
+                    const kit::rect &field = shown.field(key).bounds;
+                    CHECK(item.bounds.max.x < field.min.x);
+                    CHECK(item.bounds.centre().y == doctest::Approx(field.centre().y));
+                    labels.push_back(text);
+                }
+            }
+        }
+        CHECK(labels == std::vector<std::string>{"Project Name", "Location"});
+        shown.type(new_project_form::NAME_KEY, " ");
+        (void) shown.enter();
+        CHECK(faint_ink() == 0.0f);
     }
 }

@@ -74,8 +74,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Draws the form 'width' pixels wide with its top-left corner at 'position'; the layout goes on below it.
             /// 'takeFocus' starts the name's edit in this frame. The name is read as it is typed, and the folder it
-            /// adds to the location appears in the full project path below. True in the frame Enter ended the
-            /// location edit. Needs a current kit context, inside an ImGui window.
+            /// adds to the location is shown after it in faint. True in the frame Enter ended the edit of the
+            /// location. Needs a current kit context, inside an ImGui window.
             /// </summary>
             bool draw(const math::vec2 &position, f32 width, bool takeFocus);
 

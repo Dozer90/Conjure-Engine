@@ -44,7 +44,7 @@ namespace conjure::editor::ui {
         constexpr f32 WORDMARK_BOTTOM = 38.0f;      // from the wordmark to the tabs
         // New Project fits a work area this high. In a lower one the spaces above and below the wordmark shrink, down
         // to the least, so that Create stays in view.
-        constexpr f32 FULL_HEIGHT = 770.0f;
+        constexpr f32 FULL_HEIGHT = 712.0f;
         constexpr f32 LEAST_WORDMARK_SPACE = 10.0f;
         constexpr f32 TAB_ROW_HEIGHT = 29.0f;       // the line under the tabs included
         constexpr f32 SIDE_PADDING = 24.0f;         // a tab's content from the column's sides

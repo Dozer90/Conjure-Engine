@@ -292,7 +292,8 @@ namespace conjure::editor::kit {
     /// the whole row (22 tall) takes the click. It takes a field's marks (a bool row of the inspector): PERSISTED a
     /// persist edge and a persistSoft ring outside, INVALID an error edge, READ_ONLY no fill and a muted tick (it never
     /// presses), MIXED a faint dash in a clear box instead of the tick (pressing it reports the press: the caller sets
-    /// every value).
+    /// every value). 'partly' is for a box that stands for a group of which some is chosen: filled as a ticked one,
+    /// with a dash in the tick's ink.
     /// </summary>
     struct checkbox_props {
         std::string_view label = {};
@@ -302,6 +303,7 @@ namespace conjure::editor::kit {
         field_mark_flags marks = field_mark_flags::NONE;
         colour_token labelColour = colour_token::BODY_TEXT;
         bool menuRow = false;                   // inset the box and extend the hit area across a popup row
+        bool partly = false;                    // some of the group it stands for is chosen, over 'checked'
     };
 
     /// <summary>

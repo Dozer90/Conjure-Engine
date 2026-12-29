@@ -18,6 +18,17 @@ namespace conjure::ui::detail {
 
         // The steepest edge SDF text is given: a steeper one looks the same, and ui_pass refuses 2^20 (13.3).
         constexpr f32 PAINT_MAX_EDGE_GAIN = 65536.0f;
+        constexpr f32 LIGHT_BUTTON_LUMINANCE = 0.5f;
+
+        f32 button_luminance(const math::vec4 &fill) noexcept {
+            return fill.x * 0.213f + fill.y * 0.715f + fill.z * 0.072f;
+        }
+
+        // A light fill always has a positive channel. Bring that channel to one without changing the hue.
+        math::vec4 bright_button_fill(const math::vec4 &fill) noexcept {
+            const f32 peak = std::max({fill.x, fill.y, fill.z});
+            return {fill.x / peak, fill.y / peak, fill.z / peak, fill.w};
+        }
 
         // A clip is a scissor, which is whole pixels. Of an upright element it is those whose centres the element
         // covers, the ones its own fill draws; of a turned one every pixel the bounds touch. None for one without an
@@ -173,6 +184,7 @@ namespace conjure::ui::detail {
         fill = box.colour;
         opacity = box.opacity;
         ring = 0;
+        lightBorder = false;
         const bool button = node.type == node_type::BUTTON;
         if (!button && node.looks.empty()) {
             return;
@@ -214,11 +226,19 @@ namespace conjure::ui::detail {
         if (!box.boundFill) {
             if (const auto *look = property(&program_look::fill)) {
                 fill = linear(*look->fill);
-            } else if (button && enabled) {
+            } else if (button && enabled && (pressed || box.selected || hovered || focused)) {
+                const bool light = !node.slider && button_luminance(fill) >= LIGHT_BUTTON_LUMINANCE;
                 if (pressed) {
-                    fill *= math::vec4(0.67f, 0.67f, 0.67f, 1.0f);
+                    const f32 factor = light ? 0.8f : 0.67f;
+                    fill *= math::vec4(factor, factor, factor, 1.0f);
                 } else if (box.selected) {
+                    if (light) {
+                        fill += (bright_button_fill(fill) - fill) * 0.33f;
+                    }
                     fill = fill + (math::vec4(0.15f, 0.5f, 1.0f, fill.w) - fill) * 0.35f;
+                } else if (light) {
+                    fill = bright_button_fill(fill);
+                    lightBorder = true;
                 } else if (hovered) {
                     fill = fill + (math::vec4(1.0f, 1.0f, 1.0f, fill.w) - fill) * 0.18f;
                 }
@@ -228,7 +248,7 @@ namespace conjure::ui::detail {
             if (const auto *look = property(&program_look::outline)) {
                 ring = pack_display_colour(linear(*look->outline));
             } else {
-                ring = fill.x * 0.213f + fill.y * 0.715f + fill.z * 0.072f > 0.18f ? 0xff000000u : 0xffffffffu;
+                ring = button_luminance(fill) > 0.18f ? 0xff000000u : 0xffffffffu;
             }
         }
     }
@@ -370,20 +390,33 @@ namespace conjure::ui::detail {
             // Draw after the button's contents. Two players on one stop share the same outline.
             for (usize index = 0; index < elements.size(); ++index) {
                 const auto &state = mNodes[index];
-                if (!state.shown || !state.ring || state.opacity <= 0.0f) {
+                if (!state.shown || (!state.ring && !state.lightBorder) || state.opacity <= 0.0f) {
                     continue;
                 }
                 const math::rect rect = state.drawn(elements[index].rect);
                 const auto a = rect.min;
                 const auto b = rect.max;
-                const auto width = std::min({2.0f * tree->laid_out_scale(), rect.width() * 0.5f, rect.height() * 0.5f});
-                const u32 colour = fade_colour(state.ring, state.opacity);
                 writer.set_transform(state.toSurface);
                 writer.set_clip(state.clip);
-                writer.solid({a, {b.x, a.y + width}}, colour);
-                writer.solid({{a.x, b.y - width}, b}, colour);
-                writer.solid({{a.x, a.y + width}, {a.x + width, b.y - width}}, colour);
-                writer.solid({{b.x - width, a.y + width}, {b.x, b.y - width}}, colour);
+                const auto outline = [&](f32 units, u32 colour) {
+                    const f32 width = std::min({
+                      units * tree->laid_out_scale(), rect.width() * 0.5f, rect.height() * 0.5f
+                    });
+                    writer.solid({a, {b.x, a.y + width}}, colour);
+                    writer.solid({{a.x, b.y - width}, b}, colour);
+                    writer.solid({{a.x, a.y + width}, {a.x + width, b.y - width}}, colour);
+                    writer.solid({{b.x - width, a.y + width}, {b.x, b.y - width}}, colour);
+                };
+                if (state.lightBorder) {
+                    const u32 border = pack_display_colour({0.270f, 0.423f, 0.591f, state.fill.w});
+                    const u32 faded = fade_colour(border, state.opacity);
+                    if ((faded >> 24) != 0) {
+                        outline(3.0f, faded);
+                    }
+                }
+                if (state.ring) {
+                    outline(2.0f, fade_colour(state.ring, state.opacity));
+                }
             }
             tree->finish_paint();
         }

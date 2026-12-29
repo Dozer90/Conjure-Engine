@@ -444,10 +444,24 @@ namespace conjure::editor::support {
 
     core::result<void> publish_created_project(
       const std::filesystem::path &root,
-      const starter::sources &files,
+      starter::sources files,
       const std::filesystem::path &project,
       std::string_view description
     ) {
+        // All templates share the same rules. Leave an occupied name alone, even a dangling link.
+        constexpr auto IGNORE_FILE = ".gitignore";
+        const auto ignore = core::vfs::native_kind_of(root / IGNORE_FILE);
+        if (!ignore.has_value()) {
+            if (!ignore.get_error().is(core::error_code::NOT_FOUND)) {
+                return io_error(std::string(ignore.get_error().message()));
+            }
+            files.emplace(
+              IGNORE_FILE,
+              "# Ignore local editor files and build output.\n"
+              "/.conjure/\n/.vs/\n/bin/\n/obj/\n"
+            );
+        }
+
         // Only this prefix of the ordered set belongs to us. A later failure unwinds it in reverse, checking
         // each identity and its bytes in case somebody already began editing their new project.
         std::vector<core::vfs::native_file_identity> owned = {};
@@ -637,7 +651,9 @@ namespace conjure::editor::support {
             if (!project.has_value()) {
                 return wrap(project.get_error());
             }
-            CONJURE_TRY(publish_created_project(root, files, fileName, project.value().to_json().to_string(true)));
+            CONJURE_TRY(publish_created_project(
+              root, std::move(files), fileName, project.value().to_json().to_string(true)
+            ));
             folders.keep();
             created.keep();
             // A project the editor wrote into a folder it made holds nothing but what the editor put there, so it

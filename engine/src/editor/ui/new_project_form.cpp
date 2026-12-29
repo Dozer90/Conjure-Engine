@@ -10,7 +10,6 @@
 
 #include "conjure/core/math.h"
 #include "conjure/core/string_utils.h"
-#include "conjure/engine/project.h"
 
 #include <algorithm>
 #include <array>
@@ -25,10 +24,11 @@ namespace conjure::editor::ui {
         using project_flow::project_template;
 
         // The form's sizes at 100 %, as its approved mockup has them.
+        constexpr f32 LABEL_WIDTH = 90.0f;
+        constexpr f32 LABEL_GAP = 14.0f;
         constexpr f32 NEW_PROJECT_FORM_COLUMN_GAP = 14.0f;
-        constexpr f32 NEW_PROJECT_FORM_ROW_GAP = 13.0f;
-        constexpr f32 PATH_GAP = 5.0f;
-        constexpr f32 TEMPLATE_GAP = 10.0f;
+        constexpr f32 NEW_PROJECT_FORM_ROW_GAP = 5.0f;
+        constexpr f32 TEMPLATE_GAP = 19.0f;         // from the last field to the words above the lists
         constexpr f32 CAPTION_LINE = 15.0f;
         constexpr f32 CAPTION_GAP = 5.0f;
         constexpr f32 LIST_HEIGHT = 214.0f;
@@ -99,6 +99,16 @@ namespace conjure::editor::ui {
 
         void caption_label(std::string_view title, const kit::rect &area) {
             kit::label({.text = title, .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED}, area);
+        }
+
+        /// <summary>
+        /// The label of a field at the left of its row; what is left of the row is the field's.
+        /// </summary>
+        [[nodiscard]] kit::rect labelled(std::string_view text, const kit::rect &row, const kit::token_set &tokens) {
+            const f32 labelRight = std::min(row.max.x, row.min.x + std::round(LABEL_WIDTH * tokens.scale));
+            caption_label(text, kit::rect{row.min, math::vec2(labelRight, row.max.y)});
+            const f32 fieldLeft = std::min(row.max.x, labelRight + std::round(LABEL_GAP * tokens.scale));
+            return {math::vec2(fieldLeft, row.min.y), row.max};
         }
 
         void draw_well(std::string_view key, const kit::rect &area) {
@@ -188,11 +198,9 @@ namespace conjure::editor::ui {
         };
         const f32 field = kit::height_of(kit::field_height::REGULAR, tokens);
         const f32 caption = px(CAPTION_LINE);
-        const f32 fieldTop = caption + px(CAPTION_GAP);
-        const f32 locationTop = fieldTop + field + px(NEW_PROJECT_FORM_ROW_GAP);
-        const f32 pathTop = locationTop + fieldTop + field + px(PATH_GAP);
-        const f32 captionTop = pathTop + px(NOTE_LINE) + px(TEMPLATE_GAP);
-        const f32 listTop = captionTop + fieldTop;
+        const f32 locationTop = field + px(NEW_PROJECT_FORM_ROW_GAP);
+        const f32 captionTop = locationTop + field + px(TEMPLATE_GAP);
+        const f32 listTop = captionTop + caption + px(CAPTION_GAP);
         const math::vec2 size(std::max(1.0f, width), listTop + px(LIST_HEIGHT));
         const kit::rect area = kit::rect::at(position, size);
         {
@@ -208,31 +216,20 @@ namespace conjure::editor::ui {
           .takeFocus = takeFocus,
           .live = true,
         };
-        caption_label("Project Name", band(area, 0.0f, caption));
-        (void) kit::text_field(NAME_KEY, mName, nameProps, band(area, fieldTop, field));
+        const kit::rect nameArea = labelled("Project Name", band(area, 0.0f, field), tokens);
+        (void) kit::text_field(NAME_KEY, mName, nameProps, nameArea);
 
+        const std::string folder = own_folder();
         const kit::path_field_props locationProps = {
           .kind = kit::path_kind::PICK_FOLDER,
           .placeholder = "Folder to create it in",
           .height = kit::field_height::REGULAR,
+          .suffix = folder,
         };
-        caption_label("Location", band(area, locationTop, caption));
-        const auto locationArea = band(area, locationTop + fieldTop, field);
+        const kit::rect locationArea = labelled("Location", band(area, locationTop, field), tokens);
         const kit::edit_result edit = kit::path_field(LOCATION_KEY, mLocation, locationProps, locationArea);
         if (edit.committed) {
             mLocation = support::native_path_text(support::path_from_utf8(support::trim_path_text(mLocation)));
-        }
-        if (!own_folder().empty()) {
-            const auto name = core::str::trim(mName);
-            const auto folder = support::path_from_utf8(support::trim_path_text(mLocation)) /
-              support::path_from_utf8(name);
-            const auto file = folder / support::path_from_utf8(engine::project_file_name(name));
-            const std::string hint = "Makes " + support::native_path_text(file);
-            kit::label(
-              {.text = hint, .role = kit::type_role::CAPTION, .colour = kit::colour_token::MUTED},
-              band(area, pathTop, px(NOTE_LINE))
-            );
-            (void) kit::tooltip(hint);
         }
 
         const auto gap = std::min(width, px(NEW_PROJECT_FORM_COLUMN_GAP));
@@ -327,12 +324,12 @@ namespace conjure::editor::ui {
                     }
                 }
                 const usize total = pack.items.size();
-                const bool mixed = pack.checked > 0 && pack.checked < total;
+                const bool partly = pack.checked > 0 && pack.checked < total;
                 const kit::checkbox_props props = {
                   .label = name,
                   .checked = pack.checked == total,
-                  .marks = mixed ? kit::field_mark_flags::MIXED : kit::field_mark_flags::NONE,
                   .labelColour = kit::colour_token::STRONG,
+                  .partly = partly,
                 };
                 {
                     const kit::disabled_scope off(!pack.canAdd && !pack.canRemove);
@@ -341,7 +338,7 @@ namespace conjure::editor::ui {
                         pack.toggle(mPicked, needs);
                     }
                 }
-                const auto count = mixed ? std::format("{} of {}", pack.checked, total) :
+                const auto count = partly ? std::format("{} of {}", pack.checked, total) :
                   std::format("{}{}", pack.checked == 0 ? "" : "all ", total);
                 row.min.x = right;
                 row.max.x = std::max(right, row.max.x - kit::view_px(12.0f, tokens));   // clear of the scrollbar

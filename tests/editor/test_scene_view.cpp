@@ -62,7 +62,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -94,6 +96,36 @@ namespace {
         desc.config.rendering.gpuValidation = engine::gpu_validation_level::OFF;
         desc.config.logLevel = core::log_level::WARN;
         return desc;
+    }
+
+    /// <summary>
+    /// How many pixels of two pictures differ, the rectangle that holds them, and the largest step of a channel.
+    /// </summary>
+    [[nodiscard]] std::string differing_pixels(const core::image &first, const core::image &second) {
+        if (first.width() != second.width() || first.height() != second.height()) {
+            return "the sizes differ";
+        }
+        u32 count = 0;
+        i32 step = 0;
+        math::uvec2 least(first.width(), first.height());
+        math::uvec2 most(0u);
+        for (u32 y = 0; y < first.height(); ++y) {
+            for (u32 x = 0; x < first.width(); ++x) {
+                const core::rgba8 one = first.pixel(x, y);
+                const core::rgba8 two = second.pixel(x, y);
+                const i32 furthest = std::max({std::abs(one.r - two.r), std::abs(one.g - two.g),
+                  std::abs(one.b - two.b), std::abs(one.a - two.a)});
+                if (furthest > 0) {
+                    ++count;
+                    step = std::max(step, furthest);
+                    least = glm::min(least, math::uvec2(x, y));
+                    most = glm::max(most, math::uvec2(x, y));
+                }
+            }
+        }
+        return std::format(
+          "{} pixels differ, from {}, {} to {}, {}, by {} at most", count, least.x, least.y, most.x, most.y, step
+        );
     }
 
     [[nodiscard]] std::string add_camera(
@@ -1492,8 +1524,21 @@ TEST_SUITE("editor/scene_view") {
         (void) editor.ok("component.set", core::json::object({
           {"entity", main}, {"path", "camera.postProcess"}, {"value", false},
         }));
-        CHECK(picture().settingsOverride == INHERIT);
+        // The game skips exposure and tonemapping now, so the Scene view does too, unless it keeps its own brightness.
+        constexpr auto RAW = renderer::view_flags::NO_POST_PROCESS;
+        const auto raw = picture();
+        CHECK(raw.settingsOverride == INHERIT);
+        CHECK(has_flag(raw.flags, RAW));
+        context.user_settings().matchGameExposure = false;
+        CHECK_FALSE(has_flag(picture().flags, RAW));
+        context.user_settings().matchGameExposure = true;
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", "ambient_occlusion"}}));
+        request.debugView = "ambient_occlusion";
+        CHECK_FALSE(has_flag(picture().flags, RAW));
+        request.debugView = "lit";
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", request.debugView}}));
         (void) editor.ok("history.undo");
+        CHECK_FALSE(has_flag(picture().flags, RAW));
         const auto layer = editor.create_entity("Layer");
         (void) editor.ok("component.add", core::json::object({
           {"entity", layer}, {"type", "render_settings"},
@@ -2441,6 +2486,8 @@ TEST_SUITE("editor/scene_view") {
         const auto gameAt512 = settle(512, 288);
         CONJURE_REQUIRE_OK(gameAt1024);
         CONJURE_REQUIRE_OK(gameAt512);
+        INFO("1024: ", differing_pixels(*big, *gameAt1024));
+        INFO("512: ", differing_pixels(*small, *gameAt512));
         CHECK(std::ranges::equal(big->pixels(), gameAt1024->pixels()));
         CHECK(std::ranges::equal(small->pixels(), gameAt512->pixels()));
         for (const auto *image : {&before.value(), &big.value(), &small.value()}) {

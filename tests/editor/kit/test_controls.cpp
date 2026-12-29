@@ -2388,6 +2388,46 @@ TEST_SUITE("editor/kit/controls") {
         CHECK(recorded(frame, "flip").line == colour_token::DISABLED_LINE);
         frame.kit().set_metrics(nullptr);
     }
+
+    TEST_CASE("checkbox - #470 one that stands for a group of which some is chosen is filled, with a dash") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const rect area = rect::at(math::vec2(30.0f, 30.0f), math::vec2(14.0f, 14.0f));
+        frame.set_mouse(math::vec2(500.0f, 500.0f), false);
+        field_mark_flags marks = field_mark_flags::NONE;
+        bool checked = false;
+        bool disabled = false;
+        const auto draw = [&]() -> const ImDrawList & {
+            return kit_test::window_draw_list(frame.frame([&] {
+                const disabled_scope off(disabled);
+                (void) checkbox("pack", {.checked = checked, .marks = marks, .partly = true}, area);
+            }));
+        };
+        SUBCASE("not all of it") {}
+        SUBCASE("over a tick") {
+            checked = true;
+        }
+        const ImDrawList &partly = draw();
+        CHECK(recorded(frame, "pack").fill == colour_token::ACCENT_FILL);
+        CHECK(recorded(frame, "pack").line == colour_token::ACCENT_FILL);
+        CHECK(recorded(frame, "pack").text == colour_token::ACCENT_FILL_TEXT);
+        const rect dash = kit_test::vertex_bounds(partly, colour_of(frame, colour_token::ACCENT_FILL_TEXT));
+        CHECK(dash.width() == doctest::Approx(10.0f));
+        CHECK(dash.height() < 3.0f);
+        CHECK(dash.centre().y == doctest::Approx(area.centre().y).epsilon(0.05));
+        // Values that differ are no choice: the mixed mark stays a clear box.
+        marks = field_mark_flags::MIXED;
+        (void) draw();
+        CHECK(recorded(frame, "pack").fill == colour_token::SUNKEN);
+        CHECK(recorded(frame, "pack").text == colour_token::FAINT);
+        marks = field_mark_flags::NONE;
+        disabled = true;
+        (void) draw();
+        CHECK(recorded(frame, "pack").fill == colour_token::CONTROL);
+        CHECK(recorded(frame, "pack").text == colour_token::DISABLED_TEXT);
+        frame.kit().set_metrics(nullptr);
+    }
 }
 
 /*---------------------------------------------------------------------------*/

@@ -952,7 +952,7 @@ TEST_SUITE("editor/ui/start_screen") {
     TEST_CASE("start_screen - #470 in a low window the spaces around the wordmark shrink and Create stays in view") {
         editor_test::headless_editor editor(without_project());
         start_screen screen = {};
-        imgui_frame_scope scope(math::vec2(1280.0f, 770.0f));
+        imgui_frame_scope scope(math::vec2(1280.0f, 712.0f));
         editor_test::ui_kit uiKit;
         const auto show = [&](f32 height) {
             scope.set_display_size(math::vec2(1280.0f, height));
@@ -963,13 +963,13 @@ TEST_SUITE("editor/ui/start_screen") {
             CHECK_FALSE(window->ScrollbarY);
             CHECK(recorded(start_screen::CREATE_KEY).bounds.max.y <= height);
         };
-        show(770.0f);
+        show(712.0f);
         const f32 full = recorded("wordmark").bounds.min.y;
         CHECK(full == doctest::Approx(80.0f));
         const f32 tabs = recorded(start_screen::NEW_TAB_KEY).bounds.min.y - recorded("wordmark").bounds.max.y;
-        show(733.0f);
+        show(675.0f);
         CHECK(recorded("wordmark").bounds.min.y == doctest::Approx(57.0f));
-        show(696.0f);
+        show(638.0f);
         CHECK(recorded("wordmark").bounds.min.y == doctest::Approx(34.0f));
         CHECK(
           recorded(start_screen::NEW_TAB_KEY).bounds.min.y - recorded("wordmark").bounds.max.y

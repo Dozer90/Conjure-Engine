@@ -1025,6 +1025,29 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// The Euler angles in degrees of a rotation that no angles are kept for: with the fewest decimals that still
+        /// give this rotation. A quaternion holds -9 degrees as single floats, which come back as -9.000001; the angle
+        /// that was typed is the shortest of all those that lead to the same numbers.
+        /// </summary>
+        [[nodiscard]] std::array<f32, 3> shortest_euler(const math::quat &rotation) {
+            // A few units in the last place of a component, about a ten-thousandth of a degree.
+            constexpr f32 SAME_NUMBERS = 5.0e-7f;
+            constexpr std::array<f64, 5> STEPS_PER_DEGREE = {1.0, 10.0, 100.0, 1000.0, 10000.0};
+            const math::vec3 exact = glm::degrees(glm::eulerAngles(rotation));
+            for (const f64 steps : STEPS_PER_DEGREE) {
+                math::vec3 brief(0.0f);
+                for (glm::length_t axis = 0; axis < 3; ++axis) {
+                    // Adding zero turns -0 into 0.
+                    brief[axis] = static_cast<f32>(std::round(static_cast<f64>(exact[axis]) * steps) / steps + 0.0);
+                }
+                if (math::same_rotation(glm::normalize(math::quat(glm::radians(brief))), rotation, SAME_NUMBERS)) {
+                    return {brief.x, brief.y, brief.z};
+                }
+            }
+            return {exact.x, exact.y, exact.z};
+        }
+
+        /// <summary>
         /// A rotation (a quaternion in JSON, x y z w) as an angle field of its Euler angles in degrees, kept in the
         /// window's state under the current id scope between frames. Returns true with 'value' rewritten when an angle
         /// was edited.
@@ -1062,8 +1085,7 @@ namespace conjure::editor::ui {
                     degrees[axis] = kit::stored_f32(EULER_DEGREE_KEYS[axis]);
                 }
             } else {
-                const math::vec3 euler = glm::degrees(glm::eulerAngles(rotation));
-                degrees = {euler.x, euler.y, euler.z};
+                degrees = shortest_euler(rotation);
                 store_euler(degrees, rotation);
             }
             const std::array<f32, 3> before = degrees;

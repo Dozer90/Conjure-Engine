@@ -144,13 +144,14 @@ namespace conjure::editor::kit {
             {"selected", "The index of the choice pressed."},
         }};
 
-        constexpr std::array<prop_desc, 6> CHECKBOX_PROPS = {{
+        constexpr std::array<prop_desc, 7> CHECKBOX_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label after the box; none when empty."},
             {"checked", BOOL, "false", {}, TWO_WAY, "The tick; a press asks to turn it over."},
             {"name", STRING, "", {}, FIXED, "The accessible name of a checkbox without a label, never drawn."},
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The field marks (mixed: a faint dash)."},
             {"labelColour", COLOUR_TOKEN, "text", {}, BOUND, "The label's colour while the checkbox is enabled."},
             {"menuRow", BOOL, "false", {}, FIXED, "Inset the box and make the whole popup row clickable."},
+            {"partly", BOOL, "false", {}, BOUND, "Some of the group it stands for is chosen: filled, with a dash."},
         }};
 
         constexpr std::array<prop_desc, 6> PIN_TOGGLE_PROPS = {{

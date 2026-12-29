@@ -762,11 +762,13 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
             editor_test::write_project(other, "Other");
             editor.trust_project(other);
             (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}}));
+            editor.pump(1);
             editor_test::write_file_with_folders(
               root / ".conjure/export.json", core::json::object({{"directory", output.generic_string()}}).to_string()
             );
             editor.trust_project(root);
             (void) editor.ok("project.open", core::json::object({{"path", root.generic_string()}}));
+            editor.pump(1);
             REQUIRE(editor_test::read_text_file(output / "cooked/content.cpak") == "earlier");
             REQUIRE_FALSE(std::filesystem::exists(root / ".conjure/export.json"));
         }

@@ -564,8 +564,9 @@ namespace conjure::editor::kit {
         // Ticked: the accent fill and edge in its states, the tick in its ink. Clear: a sunken box, the edge faint
         // under the pointer, and pressed SUNKEN_HELD, MIN_HELD_STEP away from its ink (the one state rule, 3.16.12; the
         // ghost's least press barely showed on sunken, the v12 images). Mixed: a clear box with the dash. Read-only:
-        // no fill, the tick muted. The marks' edges as a field's: error, then persist.
-        const bool ticked = props.checked && !mixed;
+        // no fill, the tick muted. Partly: a ticked box with a dash. The marks' edges as a field's: error, then
+        // persist.
+        const bool ticked = (props.checked || props.partly) && !mixed;
         colour_token fill = colour_token::SUNKEN;
         colour_token line = colour_token::CONTROL_LINE;
         colour_token tick = colour_token::ACCENT_FILL_TEXT;
@@ -599,16 +600,16 @@ namespace conjure::editor::kit {
             paint.ring(box, colour_token::PERSIST_SOFT, radius);
         }
         colour_token content = text;
-        if (ticked) {
-            paint.icon("check.tick", box.min, size, tick);
-            content = tick;
-        } else if (mixed) {
-            // The selection's values differ: the field's mixed dash, centred in the box.
+        if (mixed || (ticked && props.partly)) {
+            // The selection's values differ, or some of a group is chosen: the field's mixed dash, centred in the box.
             const f32 dash = std::min(tokens.px(metric::ICON_TINY), size);
             const f32 inset = std::round((size - dash) * 0.5f);
-            content = disabled ? colour_token::DISABLED_TEXT : colour_token::FAINT;
+            content = ticked ? tick : disabled ? colour_token::DISABLED_TEXT : colour_token::FAINT;
             const rect inner{box.min + math::vec2(inset, 0.0f), box.max - math::vec2(inset, 0.0f)};
             paint_mixed_mark(paint, inner, content);
+        } else if (ticked) {
+            paint.icon("check.tick", box.min, size, tick);
+            content = tick;
         }
         if (!props.label.empty()) {
             const f32 start = box.max.x + tokens.px(props.menuRow ? metric::GAP_HEADER : metric::GAP_CHECK);

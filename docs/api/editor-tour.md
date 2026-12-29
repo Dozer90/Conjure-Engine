@@ -58,8 +58,7 @@ Choose **File > New scene** to make one, then [save it](#saving-a-scene).
 ### New Project
 
 On the start screen choose **New Project**, or use **File > New project...** in an open project.
-Enter a **Project Name** and choose a **Location**. Check the path after **Makes** to see where
-your project file will go.
+Enter a **Project Name** and choose a **Location**. The grey end of the location is the folder your project gets there.
 
 Under **Template**, choose how to start.
 
@@ -1132,9 +1131,10 @@ normally.
 
 With **Match game exposure** on, the lit 3D view is as bright as the game: it takes the exposure of the game's main
 camera, from that camera's **Post process** component if it has one. The rest of that component, such as its bloom,
-shows in the Game view only. Switch it off when the game is too dark or too bright to work in: the view then takes its
-brightness from a **Render settings** component in the scene, or from the project's **Post process** settings. The
-editor remembers your choice.
+shows in the Game view only. When that camera's **Post process** switch is off, the game skips exposure and tone
+mapping, and the lit view skips them too. Switch **Match game exposure** off when the game is too dark or too bright to
+work in: the view then takes its brightness from a **Render settings** component in the scene, or from the project's
+**Post process** settings. The editor remembers your choice.
 
 With **Icons** on, an entity with several of these components gets one mark. The editor checks the
 light, camera, and sound source in that order and draws the first one switched on. If all are off,
@@ -1461,7 +1461,12 @@ Everything you save goes into your project's folder:
 | other assets: models, textures, materials, sounds | under `assets/`, in the folders you choose |
 | C# scripts | anywhere under `assets/`; new ones go into `assets/scripts/` |
 | the C# project your scripts are compiled with | `Game.csproj` |
+| Git rules for a new project | `.gitignore` beside the `.cnjr` file (Conjure keeps yours if you have one) |
 | what belongs to this computer: the editor's panel layout for this project, your compiled scripts, the files Undo keeps, the copies of [unsaved scenes](#saving-a-scene), and [files the editor kept for you](#files-the-editor-kept-for-you) | `.conjure/` |
+
+Conjure's default Git rules ignore `.conjure/`, `.vs/`, `bin/`, and `obj/` at the project root.
+If you use Git, commit `.gitignore`, your `.cnjr` file, `Game.csproj` if present, and the whole `assets/` folder,
+including scripts and `.meta` files.
 
 A new project starts with the `assets/scenes`, `assets/prefabs`, and `assets/scripts` folders, and with one scene,
 `assets/scenes/main.scene.json`, which opens each time the project opens. To open another one instead, choose it as

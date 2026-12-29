@@ -9,6 +9,7 @@
 #include "editor/ui/new_project_form.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/engine/application.h"
@@ -24,6 +25,9 @@ using namespace conjure;
 using namespace conjure::editor;
 
 namespace {
+    constexpr std::string_view PROJECT_IGNORE =
+      "# Ignore local editor files and build output.\n/.conjure/\n/.vs/\n/bin/\n/obj/\n";
+
     [[nodiscard]] core::json::document create_args(const std::filesystem::path &root) {
         return core::json::object({{"path", root.generic_string()}, {"name", "Adventure"}});
     }
@@ -127,6 +131,70 @@ TEST_SUITE("editor/starter_content") {
         CHECK_FALSE(fresh.value());
     }
 
+    TEST_CASE("project.create - only the new project gets root Git rules with LF endings") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto root = temporary.path() / "Game";
+        auto args = create_args(root);
+        SUBCASE("no template") {}
+        SUBCASE("empty scene in an existing folder") {
+            REQUIRE(std::filesystem::create_directory(root));
+            args.set("template", "empty");
+        }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        SUBCASE("simple scene") {
+            args.set("template", "simple");
+        }
+#endif
+        (void) editor.ok("project.create", args);
+        CHECK(editor_test::read_text_file(root / ".gitignore") == PROJECT_IGNORE);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / ".gitignore"));
+        CHECK(editor.fail("project.create", args) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor_test::read_text_file(root / ".gitignore") == PROJECT_IGNORE);
+    }
+
+    TEST_CASE("project.create - keep existing Git rules silently even in an empty file") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto root = temporary.path() / "Game";
+        const auto ignore = root / ".gitignore";
+        std::string_view original = "# mine\r\n/records/\r\n!records/example";
+        SUBCASE("custom rules") {}
+        SUBCASE("empty file") {
+            original = "";
+        }
+        editor_test::write_file_with_folders(ignore, original);
+        const auto before = core::vfs::identify_native_file(ignore);
+        CONJURE_REQUIRE_OK(before);
+        const auto created = editor.ok("project.create", create_args(root / "Chosen.cnjr"));
+        CHECK(created.root()["trust"].as_string() == "untrusted");
+        const auto after = core::vfs::identify_native_file(ignore);
+        CONJURE_REQUIRE_OK(after);
+        CHECK(after.value().same_file_and_time(before.value()));
+        CHECK(editor_test::read_text_file(ignore) == original);
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, ".gitignore"));
+    }
+
+    TEST_CASE("project.create - a dangling link occupies the Git ignore name") {
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor editor = {};
+        const auto root = temporary.path() / "Game";
+        const auto target = temporary.path() / "Outside";
+        const auto ignore = root / ".gitignore";
+        REQUIRE(std::filesystem::create_directory(root));
+        REQUIRE(std::filesystem::create_directory(target));
+        const auto reason = testing::link_folder(target, ignore);
+        REQUIRE_MESSAGE(reason.empty(), reason);
+        REQUIRE(std::filesystem::remove(target));
+        (void) editor.ok("project.create", create_args(root));
+        const auto kind = core::vfs::native_kind_of(ignore);
+        CONJURE_REQUIRE_OK(kind);
+        CHECK(kind.value() == core::vfs::native_entry_kind::LINK);
+        CHECK_FALSE(std::filesystem::exists(target));
+        REQUIRE(std::filesystem::create_directory(target));
+        CHECK(std::filesystem::equivalent(ignore, target));
+    }
+
     TEST_CASE("project.create - no selected items leaves a bare project bare") {
         testing::temp_directory temporary = {};
         editor_test::headless_editor editor = {};
@@ -187,6 +255,7 @@ TEST_SUITE("editor/starter_content") {
         const auto result = support::publish_created_project(root, files, "Adventure.cnjr", "{}");
         REQUIRE_FALSE(result.has_value());
         CHECK_FALSE(std::filesystem::exists(root / "Adventure.cnjr"));
+        CHECK_FALSE(std::filesystem::exists(root / ".gitignore"));
         CHECK_FALSE(std::filesystem::exists(root / "assets/a"));
         CHECK_FALSE(std::filesystem::exists(root / "assets/a.meta"));
         CHECK(editor_test::read_text_file(root / "assets/mine") == "original");
@@ -196,6 +265,33 @@ TEST_SUITE("editor/starter_content") {
         } else {
             CHECK(editor_test::read_text_file(root / "assets/b") == "somebody else");
         }
+    }
+
+    TEST_CASE("project.create - a late collision rolls back only our Git rules and permits retry") {
+        testing::temp_directory temporary = {};
+        const auto root = temporary.path();
+        const auto ignore = root / ".gitignore";
+        const auto occupied = root / "assets/last";
+        const starter::sources files = {{"assets/first", "first"}, {"assets/last", "last"}};
+        editor_test::write_file_with_folders(occupied, "mine");
+        SUBCASE("new rules") {}
+        SUBCASE("identical rules already belonged to the user") {
+            editor_test::write_file_with_folders(ignore, PROJECT_IGNORE);
+        }
+        const bool existing = std::filesystem::exists(ignore);
+        const auto failed = support::publish_created_project(root, files, "Game.cnjr", "{}");
+        REQUIRE_FALSE(failed.has_value());
+        CHECK(std::filesystem::exists(ignore) == existing);
+        if (existing) {
+            CHECK(editor_test::read_text_file(ignore) == PROJECT_IGNORE);
+        }
+        CHECK_FALSE(std::filesystem::exists(root / "assets/first"));
+        CHECK_FALSE(std::filesystem::exists(root / "Game.cnjr"));
+        CHECK(editor_test::read_text_file(occupied) == "mine");
+        REQUIRE(std::filesystem::remove(occupied));
+        CONJURE_REQUIRE_OK(support::publish_created_project(root, files, "Game.cnjr", "{}"));
+        CHECK(editor_test::read_text_file(ignore) == PROJECT_IGNORE);
+        CHECK(editor_test::read_text_file(root / "Game.cnjr") == "{}");
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -209,6 +305,7 @@ TEST_SUITE("editor/starter_content") {
         const std::array<std::string, 1> picked = {"materials.planks"};
         CONJURE_REQUIRE_OK(flow::create_project(editor.context(), root, "Game", flow::project_template::EMPTY, picked));
         CHECK(std::filesystem::exists(root / "Game.cnjr"));
+        CHECK(editor_test::read_text_file(root / ".gitignore") == PROJECT_IGNORE);
         CHECK(std::filesystem::exists(root / "assets/Starter/Materials/Planks.cmat"));
         CHECK(std::filesystem::exists(root / "assets/Starter/Pictures/Planks.jxl"));
         CHECK(flow::template_id(flow::project_template::GAME_2D) == "game-2d");
@@ -373,6 +470,7 @@ TEST_SUITE("editor/starter_content") {
         CONJURE_REQUIRE_OK(project);
         CHECK(project.value().description().name == "Adventure");
         CHECK(std::filesystem::exists(root / "Adventure.cnjr"));
+        CHECK(editor_test::read_text_file(root / ".gitignore") == PROJECT_IGNORE);
         CHECK(std::filesystem::exists(root / "assets/scripts/Starter/FlyCamera.cs"));
         CHECK(std::filesystem::exists(root / "assets/scripts/Starter" / (script + ".cs")));
         const auto scene = "assets/scenes/main.scene.json";

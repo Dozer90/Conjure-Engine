@@ -38,6 +38,9 @@ core/game_ui/          game_ui_codegen (private): the C# facades of the project'
 core/commands/commands_project  project.create writes an optional Simple or Empty startup scene in a private world
                        before the project file. Both New forms choose Simple by default when supported and call
                        project.open separately through the existing trust and unsaved changes flow.
+                       Every creation adds a missing root .gitignore to the same set of files published under
+                       the lock. Existing entries stay untouched. Opening a project only manages the separate
+                       .conjure/.gitignore.
                        Simple has a ground, a sky, a sun with shadows, and a camera whose picture is 1.5 stops
                        brighter than automatic exposure alone makes it. These live in the scene, so older
                        projects keep their look.

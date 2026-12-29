@@ -476,9 +476,10 @@ Speed sets how fast the camera flies. The Shading menu (its tooltip is "Shading:
 picks Lit or Ambient occlusion (the ambient-occlusion term alone as grey, for tuning SSAO) through
 `view.set_debug_view`, and the picture is drawn in that mode; its tooltip names the mode, and its icon changes and takes
 the accent colour while the mode is Ambient occlusion. Match game exposure in that menu, on by default, gives the lit 3D
-view the exposure of the camera the Game panel shows. The panel paints the theme's viewport backdrop and the Grid first
-and draws the picture over them. The picture keeps the scene's coverage as alpha
-(`renderer::view_flags::KEEP_COVERAGE_ALPHA`), so the backdrop and the Grid show only where the scene draws nothing, and
+view the exposure of the camera the Game panel shows, and `NO_POST_PROCESS` when that camera has it. The panel paints
+the theme's viewport backdrop and the Grid first and draws the picture over them. The picture keeps the scene's coverage
+as alpha (`renderer::view_flags::KEEP_COVERAGE_ALPHA`), so the backdrop and the Grid show only where the scene draws
+nothing, and
 the scene covers the Grid. A `view.screenshot` of the `"editor"` camera keeps an opaque grey there instead, so the
 screenshot and the panel differ where nothing drew. The 2D view mode keeps authored colours (no post-processing).
 
@@ -795,6 +796,8 @@ read only. A nested struct, a list, and a JSON object are groups of rows.
   (`kit::ANGLE_UNIT`, "90°"). The value is written back in the stored unit, and only when it was changed.
 - A rotation keeps the Euler angles it shows until the quaternion changes elsewhere, so an angle can be dragged past
   90 degrees.
+  The angles of any other quaternion are those with the fewest decimals (up to four) that still give the same rotation,
+  so a stored turn of -9 degrees reads and edits as `-9`, not as `-9.000001`.
 
 A float that is infinite or NaN (`"inf"`, `"-inf"` and `null` in the component's JSON, see
 [Reflection](../../../engine/core/guides/reflection.md)) is shown as `inf`, `-inf` or `nan`, in a number field and in

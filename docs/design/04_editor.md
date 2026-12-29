@@ -1762,10 +1762,11 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   Bounds, Physics, Icons, Gizmos, and Info toggles of the flags `view.debug_draw` sets and reports. F focuses
   (`view.focus`) and has no button. Grid, Icons, and Gizmos are on by default; Bounds, Physics, and Info (the stats card
   and the cursor chip) are off. The Shaded menu's **Match game exposure** (added 2026-12-26, #435) draws the lit 3D view
-  with the exposure the game's camera has, so the scene is as bright here as in the game; it is a user setting, on at
-  first. The flags are editor context state, held in memory only and never saved. One line of the card shows with Info
-  off as well: while Bounds or Physics leaves shapes out ("some bounds left out", "some colliders left out", or both),
-  that line alone, so a missing shape is never silent. The game camera's frame label is the camera's name alone (its
+  with the exposure the game's camera has, so the scene is as bright here as in the game; when that camera's post
+  processing is off, the view draws without it too. It is a user setting, on at first. The flags are editor context
+  state, held in memory only and never saved. One line of the card shows with Info off as well: while Bounds or Physics
+  leaves shapes out ("some bounds left out", "some colliders left out", or both), that line alone, so a missing shape is
+  never silent. The game camera's frame label is the camera's name alone (its
   short guid when it has no name). There is no play banner: while playing or paused the play outline (the `play` role, 2
   px at 100 %) frames the picture, drawn last, over the picture, the marks, the gizmo and every overlay; popups and
   tooltips stay above it. Q, W, E and R pick Select, Move, Rotate and Scale while the panel is focused or hovered.

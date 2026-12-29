@@ -252,7 +252,7 @@ set the pointer earlier in the frame take priority over the control underneath.
 | `icon_button` | a borderless icon button; its `label` is the accessible name, recorded and never drawn. `icon_button_size`: `REGULAR` 28 x 26 (tools), `PLAY` 34 x 26 (the play group), `HEADER` 22 x 22 (a header's action), `SMALL` 24 x 24 (the Scene view's options strip) | pressed |
 | `toggle` | an icon button with an on state, in the tone's soft fill when on | pressed |
 | `segmented` | exclusive choices on a sunken track, the `selected` one on | the index pressed |
-| `checkbox` | a 14 px box, ticked in the accent fill, with an optional label; takes field marks | pressed |
+| `checkbox` | a 14 px box, ticked in the accent fill, with an optional label; takes field marks; `partly` fills it with a dash, for a group of which some is chosen | pressed |
 | `pin_toggle` | the 20 px pin, on, partial, or covered | pressed |
 | `dropdown` | a `BUTTON` or `FIELD` dropdown with a chevron, in its own look while `open`; the menu is the caller's | pressed |
 | `badge`, `dot`, `label`, `separator` | passive: a pill, a dot, a text in a role and a colour token, a vertical or horizontal rule | nothing |

@@ -287,6 +287,10 @@ TEST_SUITE("editor/box_precision") {
         REQUIRE(repeated.has_value());
         model.mesh = publish(geometry, repeated.value(), 1);
         CHECK_FALSE(crosses(0.255f));
+        // Stay above the diagonal so only the first triangle can hit. Its first corner is
+        // outside the drag and resolves level zero (u=11.32 is clear). Inside the drag the
+        // footprint spans 2.4 texels per pixel, so the averaged mip must register the hit.
+        CHECK(crosses(0.662f));
         CHECK(crosses(0.745f));  // u=43.04, clear at level zero but covered in the coarse level.
     }
 

@@ -250,6 +250,7 @@ namespace conjure::ui::detail {
                 bool snaps = true;                      // 'composed' keeps whole pixels whole
                 bool shown = false;                     // visible and not flat, and every ancestor too
                 bool enabled = false;
+                bool lightBorder = false;
                 math::vec4 fill = {};
                 u32 ring = 0;
 

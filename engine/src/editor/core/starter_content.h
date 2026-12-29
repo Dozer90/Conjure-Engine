@@ -95,11 +95,12 @@ namespace conjure::editor::support {
     };
 
     /// <summary>
-    /// Publish ready sources under the creation lock, with the project last. Reverse only owned writes on failure.
+    /// Add root Git rules if missing and publish under the creation lock, with the project last.
+    /// Reverse only owned writes on failure.
     /// </summary>
     [[nodiscard]] core::result<void> publish_created_project(
       const std::filesystem::path &root,
-      const starter::sources &files,
+      starter::sources files,
       const std::filesystem::path &project,
       std::string_view description
     );

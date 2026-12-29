@@ -2234,7 +2234,8 @@ namespace conjure::ui {
         const state &owner = *mState;
         CONJURE_ASSERT(owner.on_thread(), "ui_runtime::paint_surface: not the owner thread");
         state::context_state *shown = owner.find_context(context);
-        if (shown == nullptr || surface.is_empty() || shown->manager.current().count == 0) {
+        // The stack always holds its base, which names no screen while none is shown.
+        if (shown == nullptr || surface.is_empty() || !shown->manager.current().top().is_valid()) {
             return std::nullopt;
         }
 

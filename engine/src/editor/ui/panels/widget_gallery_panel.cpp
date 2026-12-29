@@ -791,6 +791,10 @@ namespace conjure::editor::ui {
                 (void) kit::checkbox("checkbox", box, at_left(cell, measured(box)));
             });
         }
+        const kit::checkbox_props some = {.label = "Materials", .partly = true};
+        state_row("partly", "Checkbox, partly", [&](usize, const kit::rect &cell) {
+            (void) kit::checkbox("checkbox", some, at_left(cell, measured(some)));
+        });
         for (const bool selected : {false, true}) {
             const kit::nav_row_props page = {.label = selected ? "Graphics" : "Themes", .selected = selected};
             const std::string_view title = selected ? "Page, shown" : "Page";
