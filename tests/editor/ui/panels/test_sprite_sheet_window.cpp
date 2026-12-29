@@ -714,6 +714,22 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
         CHECK(view.text("##columns") == "1");
     }
 
+    TEST_CASE("sprite_sheet_window - closing Properties discards a cut just before import") {
+        cutting_view view = {};
+        const auto before = view.meta();
+        view.open();
+        view.grid("4", "2");
+        view.press("confirm");
+        REQUIRE(view.said("Importing fox.png...") != nullptr);
+        // The second progress frame makes the cut due on the next update, even without another draw.
+        view.frame();
+        REQUIRE(view.imports() == 0);
+        view.panel.set_open(false);
+        view.panel.update(view.editor.context());
+        CHECK(view.imports() == 0);
+        CHECK(view.meta() == before);
+    }
+
     TEST_CASE("sprite_sheet_window - Apply overwrites nothing when the picture is another one by now") {
         std::string sidecar = "fox.png.meta";
         std::string_view reason = {};

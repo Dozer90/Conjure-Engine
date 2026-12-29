@@ -714,6 +714,24 @@ TEST_CASE("access levels - the public hash holds the contract and the PUBLIC mem
     constexpr std::string_view SIDE = R"("properties": [{"id": 8, "name": "At", "kind": "ENUM", "enum": "Side",
 "access": "PUBLIC"}])";
     CHECK(hashes(SIDE).second != hashes(SIDE, "CENTRE", "MIDDLE").second);
+    // Column also uses Side. Change just that field to Other so only the public property depends on Side.
+    const auto isolated = [](std::string_view middle) {
+        std::string text = forms_document(R"({"id": 2, "type": "button"})", R"(, "members": {
+            "properties": [{"id": 8, "name": "At", "kind": "ENUM", "enum": "Side", "access": "PUBLIC"}]})");
+        text.replace(text.find("SCREEN"), 6, "WIDGET");
+        constexpr std::string_view FIELD = R"("enum": "Side")";
+        text.replace(text.find(FIELD), FIELD.size(), R"("enum": "Other")");
+        text.replace(text.find("CENTRE"), 6, middle);
+        std::vector<ui_diagnostic> problems = {};
+        const auto parsed = parse_document(text, "", problems);
+        CONJURE_REQUIRE_OK(parsed);
+        const auto &program = parsed.value().program;
+        return std::pair(program.contract.hash, program.publicHash);
+    };
+    const auto centre = isolated("CENTRE");
+    const auto middle = isolated("MIDDLE");
+    CHECK(centre.first == middle.first);
+    CHECK(centre.second != middle.second);
     const auto function = [&hashes](std::string_view more) {
         return hashes(R"("functions": [{"id": 8, "name": "Close", "body": [], "access": "PUBLIC")" +
                       std::string(more) + "}]").second;

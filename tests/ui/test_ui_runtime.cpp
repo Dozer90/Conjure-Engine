@@ -3044,6 +3044,7 @@ TEST_CASE("slider - another player can still cancel a drag in their shared menu"
     CHECK_FALSE(rig.runtime.route_event(pointer_at(130.0f, 30.0f)));
     CHECK(rig.runtime.route_event(left_button(edge::PRESS)));
     CHECK(menu_pad(rig, 1, pad::B));
+    CHECK(menu_pad(rig, 1, pad::B, edge::REPEAT));
     CHECK_FALSE(menu_pad(rig, 1, pad::B, edge::RELEASE));
     CHECK_FALSE(rig.runtime.route_event(pointer_at(400.0f, 30.0f)));
     CHECK_FALSE(rig.runtime.captures_pointer());

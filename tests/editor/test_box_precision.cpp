@@ -327,6 +327,31 @@ TEST_SUITE("editor/box_precision") {
         CHECK_FALSE(box.sprite(picture, turned));
     }
 
+    TEST_CASE("box_precision - a diagonal texel between four clear samples is picked") {
+        // The wedge starts at (16, 16) in a 64 pixel view. Each texel spans eight pixels along either
+        // axis but only four along the diagonal. (20.5, 20.5) hits (1, 1), all four corners miss it.
+        auto source = wedge();
+        source.uv0 = {{0.125f, 0.375f}, {1.125f, 1.375f}, {1.125f, -0.625f}};
+        auto mesh = renderer::mesh_asset::from_geometry(source);
+        CONJURE_REQUIRE_OK(mesh);
+        std::array<std::byte, 4 * 4 * 4> pixels = {};
+        pixels[(1 * 4 + 1) * 4 + 3] = std::byte{255};
+        auto image = renderer::texture_asset::from_rgba8(4, 4, pixels, renderer::texture_colour_space::SRGB);
+        CONJURE_REQUIRE_OK(image);
+        renderer::material_asset material = {};
+        assets::asset_slot geometry = {};
+        assets::asset_slot surface = {};
+        assets::asset_slot texture = {};
+        renderer::mesh_renderer_component model = {};
+        model.mesh = publish(geometry, mesh.value(), 1);
+        model.materials[2] = publish(surface, material, 2);
+        material.desc().alphaMode = renderer::alpha_mode::MASK;
+        material.desc().textures[0] = publish(texture, image.value(), 3);
+        auto box = region(0.2f, 0.2f, 25.0f / 64, 25.0f / 64);
+        box.viewportHeight = 64;
+        CHECK(box.mesh(model, POSE));
+    }
+
     TEST_CASE("box_precision - a magnified picture still hits a thin strip at either end of the drag") {
         std::array<std::byte, 8 * 8 * 4> pixels = {};
         pixels[(2 * 8 + 6) * 4 + 3] = std::byte{255};
@@ -343,6 +368,25 @@ TEST_SUITE("editor/box_precision") {
         picture.uvRect = math::vec4(1, 1, 0, 0);
         box.area = region(0.8f, 0.8f, 0.374f, 0.623f).area;
         CHECK(box.sprite(picture, POSE));
+    }
+
+    TEST_CASE("box_precision - a blend face can touch just the last pixel of its span") {
+        auto mesh = renderer::mesh_asset::from_geometry(wedge());
+        CONJURE_REQUIRE_OK(mesh);
+        renderer::material_asset material = {};
+        material.desc().alphaMode = renderer::alpha_mode::BLEND;
+        assets::asset_slot geometry = {};
+        assets::asset_slot surface = {};
+        renderer::mesh_renderer_component model = {};
+        model.mesh = publish(geometry, mesh.value(), 1);
+        model.materials[2] = publish(surface, material, 2);
+        // At y = 32.5 the sloping edge lies at x = 31.75. Only the centre at 31.5 is inside.
+        const auto pose = glm::translate(POSE, math::vec3(1.0f / 128, 0, 0));
+        auto box = region(31.0f / 64, 32.0f / 64, 34.0f / 64, 33.0f / 64);
+        box.viewportHeight = 64;
+        CHECK(box.mesh(model, pose));
+        box.area.from.x = 32.0f / 64;
+        CHECK_FALSE(box.mesh(model, pose));
     }
 
     TEST_CASE("box_precision - empty triangle corner and a crossing with no vertex in the box") {
@@ -426,6 +470,11 @@ TEST_SUITE("editor/box_precision") {
         CHECK_FALSE(edge.mesh(model, POSE));
         desc.alphaMode = renderer::alpha_mode::SOLID;
         CHECK(edge.mesh(model, POSE));
+        // Keep the whole material visible so only the sampled texel can rule the face out.
+        desc.alphaMode = renderer::alpha_mode::BLEND;
+        desc.baseColourFactor.a = 1.0f;
+        desc.textureUvSets[0] = 0;
+        CHECK_FALSE(edge.mesh(model, POSE));
     }
 
     TEST_CASE("box_precision - interpolates vertex opacity inside the part of a face being selected") {

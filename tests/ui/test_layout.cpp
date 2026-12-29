@@ -266,6 +266,22 @@ TEST_SUITE("ui/layout") {
         }
     }
 
+    TEST_CASE("layout - a FIT label keeps its last glyph within a sixty-fourth of a pixel") {
+        paint_rig rig = {};
+        // The text ends at 20.004. The panel is 0.013 narrower, but rounding its width to 1/64 gives
+        // 19.984375, more than 1/64 short. A second, bounded layout would lose the last glyph.
+        const f32 width = layout_test_width(rig, "a0", 20.0f);
+        REQUIRE(width > 0.0f);
+        const f32 size = 20.0f * 20.004f / width;
+        const std::string label = R"({"id": 3, "type": "label", "text": "a0", "size": )" +
+          std::to_string(size) + "}";
+        const auto &tree = rig.show(screen_json(layout_test_fit(label, R"(, "max": 19.991)")));
+        rig.frame();
+        CHECK(tree.elements()[2].content.x == doctest::Approx(20.004f));
+        CHECK(tree.elements()[2].inner.width() == doctest::Approx(19.991f));
+        CHECK(rig.quads_of(draw_material::COVERAGE_TEXT) == 2);
+    }
+
     TEST_CASE("layout - a FIT label's maximum cuts its text at the last glyph that fits") {
         paint_rig rig = {};
         const std::string text = R"({"id": 2, "type": "label", "text": "aaaaaaaa", "size": 20, "layout": {
@@ -313,6 +329,18 @@ TEST_SUITE("ui/layout") {
         rig.frame();
         CHECK(tree.elements()[1].rect.width() == doctest::Approx(70.0f));
         CHECK(tree.elements()[2].rect.min.x == doctest::Approx(500.0f + 70.0f + 10.0f - 20.0f));
+    }
+
+    TEST_CASE("layout - a FIT panel reserves a child's offset on either side of its anchor") {
+        for (const std::string_view offset : {"-10", "10"}) {
+            CAPTURE(offset);
+            paint_rig rig = {};
+            const std::string child = layout_test_panel(3, std::string(R"({"anchor": 0, "position": )") +
+              std::string(offset) + R"(, "size": {"mode": "FIXED", "value": 40}})");
+            const auto &tree = rig.show(screen_json(layout_test_fit(child)));
+            rig.frame();
+            CHECK(tree.elements()[1].rect.width() == doctest::Approx(50.0f));
+        }
     }
 
     TEST_CASE("layout - a FIT label takes its measured text and grows from its pivot when the text changes") {

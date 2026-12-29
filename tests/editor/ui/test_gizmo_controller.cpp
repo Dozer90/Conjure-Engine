@@ -23,6 +23,7 @@
 
 #include <ImGuizmo.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <array>
 #include <cmath>
@@ -110,6 +111,43 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         const auto changes = view.gizmo.manipulation_count();
         view.frame(view.centre, false);
         CHECK(view.gizmo.manipulation_count() == changes);
+    }
+
+    TEST_CASE("gizmo_controller - a Scale drag ends on release after leaving a stationary Scene window") {
+        drag_scene view = {};
+        view.gizmo.set_operation(gizmo_operation::SCALE);
+        auto &context = view.editor.context();
+        // An empty window can follow its initial press and stay hovered throughout the drag.
+        // Keep the Scene in place like a docked panel and check which window actually gets the release.
+        const auto draw = [&](math::vec2 mouse, bool down) {
+            view.scope.set_mouse(mouse, down);
+            view.scope.begin_frame();
+            ImGui::SetNextWindowPos(ImVec2(640.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(320.0f, 480.0f));
+            ImGui::Begin("Inspector");
+            ImGui::End();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f));
+            ImGui::Begin("Scene", nullptr, ImGuiWindowFlags_NoMove);
+            (void) view.gizmo.draw(context, math::vec2(0.0f), 2.0f * view.centre);
+            ImGui::End();
+            view.scope.end_frame();
+        };
+        draw(view.centre, false);
+        draw(view.centre, false);
+        REQUIRE(view.gizmo.is_over());
+        draw(view.centre, true);
+        draw(view.centre + math::vec2(22.0f, 0.0f), true);
+        const math::vec2 outside(800.0f, 160.0f);
+        draw(outside, true);
+        REQUIRE(ImGui::GetCurrentContext()->HoveredWindow == ImGui::FindWindowByName("Inspector"));
+        REQUIRE(view.gizmo.is_dragging());
+        REQUIRE(context.undo().has_transaction(0));
+        draw(outside, false);
+        CHECK(ImGui::GetCurrentContext()->HoveredWindow == ImGui::FindWindowByName("Inspector"));
+        CHECK_FALSE(view.gizmo.is_dragging());
+        CHECK_FALSE(context.undo().has_transaction(0));
+        CHECK_FALSE(ImGuizmo::IsUsing());
     }
 
     TEST_CASE("gizmo_controller - a collapsed Scene picture finishes a held drag once") {

@@ -328,6 +328,14 @@ TEST_SUITE("editor/starter_content") {
             const auto reason = testing::link_folder(occupied.parent_path(), pictures);
             REQUIRE_MESSAGE(reason.empty(), reason);
         }
+        SUBCASE("a redirected neighbour can hide a sidecar even when no starter path goes through it") {
+            std::error_code failure = {};
+            REQUIRE(std::filesystem::create_directories(root / "assets", failure));
+            occupied = temporary.path() / "Outside/Existing";
+            editor_test::write_file_with_folders(occupied, "mine");
+            const auto reason = testing::link_folder(occupied.parent_path(), root / "assets/Other");
+            REQUIRE_MESSAGE(reason.empty(), reason);
+        }
         const auto original = editor_test::read_text_file(occupied);
         auto args = create_args(root);
         args.set("starter", core::json::array({"pictures.star", "pictures.heart"}));

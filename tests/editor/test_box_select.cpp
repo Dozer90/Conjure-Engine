@@ -775,6 +775,28 @@ TEST_SUITE("editor/box_select") {
         CHECK(picked(editor.ok("selection.box", args)) == sorted({both}));
     }
 
+    TEST_CASE("selection.box - a camera mark in front of the eye still has to pass Near in 3D") {
+        editor_test::headless_editor editor = {};
+        const std::string camera = editor.create_entity("Camera");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", camera}, {"position", core::json::array({0, 0, 9})},
+        }));
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+          {"near", 2.0f}, {"far", 100.0f}, {"orthographic", false},
+        }));
+        editor.pump(2);
+        editor.context().debug_draw().icons = true;
+        auto args = corners(0.3f, 0.3f, 0.7f, 0.7f);
+        args.set("style", "intersect");
+        args.set("precise", true);
+        CHECK(picked(editor.ok("selection.box", args)).empty());
+        (void) editor.ok("view.set_camera", core::json::object({{"near", 0.5f}}));
+        CHECK(picked(editor.ok("selection.box", args)) == std::vector{camera});
+    }
+
     TEST_CASE("selection.box - precise Intersect follows fitted and fixed Far for pictures and particle marks") {
         editor_test::headless_editor editor = {};
         const auto far = add_sprite(editor, "Far", math::vec3(0, 0, -4000), math::vec2(20.0f));

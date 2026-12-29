@@ -1345,6 +1345,32 @@ TEST_SUITE("editor/ui/editor_layer") {
         rig.application.shutdown();
     }
 
+    TEST_CASE("editor_layer - a paused click cannot restore capture even for the release frame") {
+        using platform::cursor_mode;
+        played_editor rig("PausedRelease");
+        auto &engine = rig.context().engine();
+        (void) rig.press(platform::key::F5);
+        rig.move(rig.centre_of("game"));
+        REQUIRE(rig.click());
+        CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(cursor_mode::CAPTURED));
+        command_request pause = {};
+        pause.name = "play.pause";
+        CONJURE_REQUIRE_OK(rig.context().dispatcher().execute(pause));
+        pump_frames(rig.application, 3);
+        REQUIRE(engine.game_cursor_released());
+        platform::mouse_button_event button = {};
+        button.button = platform::mouse_button::LEFT;
+        button.action = platform::button_action::PRESS;
+        rig.window->push_event(button);
+        pump_frames(rig.application, 2);
+        button.action = platform::button_action::RELEASE;
+        rig.window->push_event(button);
+        // A later Game update would hand a recaptured pointer straight back to the editor.
+        pump_frames(rig.application, 1);
+        CHECK(engine.game_cursor_released());
+        CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+    }
+
     TEST_CASE("editor_layer - a paused game cannot take the mouse, by a Step either, and has it again after a click") {
         using platform::cursor_mode;
         using platform::key;

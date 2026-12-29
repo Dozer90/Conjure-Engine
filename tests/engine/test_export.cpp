@@ -4438,6 +4438,7 @@ TEST_SUITE("engine/export") {
         const auto install = file_text(folder / "INSTALL.txt");
         CHECK(install.find(id) != std::string::npos);
         CHECK(install.find("hicolor") != std::string::npos);
+        CHECK(install.find("icons/hicolor/NxN/apps/" + id + ".png") != std::string::npos);
         CHECK(install.find(directory.path().string()) == std::string::npos);
     }
 #endif
@@ -9161,6 +9162,19 @@ class Spawner : ScriptBehaviour {
         CHECK(count_warnings(result.value(), "Always Include") == 0);
     }
 
+    TEST_CASE("export_pipeline - a literal scene followed by another argument needs no path warning") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_second_argument");
+        write_unlisted_scene(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs",
+          R"(class Door { void Open() { Scene.Load("assets://scenes/unlisted.scene.json", true); } })"
+        ));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) == "scenes/start.scene.json, scenes/unlisted.scene.json");
+        CHECK(count_warnings(result.value(), "Scene.Load builds an asset path") == 0);
+    }
+
     TEST_CASE("export_pipeline - only complete scene choices avoid a computed path warning") {
         log_capture logs = {};
         const temp_directory directory("engine_export_choices");
@@ -9760,6 +9774,35 @@ class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); 
         CHECK(count_warnings(result.value(), "is no asset of this project") == 0);
         CHECK(exported_project_assets(directory) ==
               (stale ? "start.scene.json" : "data/listed.bytes, data/single.bytes, start.scene.json"));
+    }
+
+    TEST_CASE("export_pipeline - a text default cannot pull a file without an importer into the cook") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_text_unknown");
+        constexpr std::string_view CODE = "namespace Game; class Spawner : ScriptBehaviour {}";
+        const auto note = std::format(R"({{"schema_version":1,"classes":[
+          {{"name":"Game.Spawner","file":"assets://Spawn.cs","hash":"{:016x}","fields":[
+          {{"name":"Notes","kind":"STRING","default":"assets://data/notes.unknown"}},
+          {{"name":"Hint","kind":"STRING","default":"assets://data/listed.bytes"}}]}}
+        ]}})", core::hash::fnv1a64(CODE));
+        CONJURE_REQUIRE_OK(directory.write_text("project/.conjure/scripts/classes.json", note));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Spawn.cs", CODE));
+        write_script_asset(directory, "data/notes.unknown", "absent.importer", SCRIPT_ASSET_SINGLE, "notes");
+        write_script_asset(directory, "data/listed.bytes", "conjure.assets.binary", SCRIPT_ASSET_LISTED, "listed");
+        const auto archive = core::str::replace_all(
+          script_archive("Gate", R"("fields":{})"),
+          R"("hash": 7)",
+          std::format(R"("hash": {})", core::hash::fnv1a64("Game.Spawner"))
+        );
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/start.scene.json",
+          std::format(R"({{"format":"conjure.scene","version":1,"name":"start","settings":{{}},
+            "roots":["22222222-0000-4000-8000-000000000001"],{}}})", archive)
+        ));
+        const project loaded = engine_test::write_project(directory.path() / "project", "defaults", "start.scene.json");
+        const auto result = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) == "data/listed.bytes, start.scene.json");
     }
 
     TEST_CASE("export_pipeline - computed paths warn once unless Always Include covers the known prefix") {

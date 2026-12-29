@@ -730,6 +730,8 @@ TEST_SUITE("ui/containers") {
               std::string(maximum) + R"(}}}, "children": [)" + children + "]}";
             const detail::element_tree &tree = rig.show(screen_json(view));
             rig.frame();
+            // A FIT parent sees the measure before the view's own placement gets another chance to cap it.
+            CHECK(tree.elements()[1].measure.y == doctest::Approx(tree.elements()[1].rect.height()));
             return tree.elements()[1].rect.height();
         };
         CHECK(height_of("") == doctest::Approx(130.0f));

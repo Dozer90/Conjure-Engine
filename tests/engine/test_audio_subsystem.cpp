@@ -569,6 +569,31 @@ TEST_SUITE("engine/audio_subsystem") {
         CHECK(fixture.subsystem->stats().voicesStarted == 0);
     }
 
+    TEST_CASE("audio_subsystem - Pause belongs to an explicit pending Play without Play on Start") {
+        using request = audio::audio_playback_request;
+        assets::asset_slot loading = {};
+        audio_fixture fixture = {};
+        loading.id = fixture.clipId;
+        loading.state = assets::asset_state::LOADING;
+        const auto speaker = fixture.add_source("bell", [&](audio::audio_source &source) {
+            source.playOnStart = false;
+            source.loop = true;
+            source.clip = assets::asset_ref<audio::audio_clip>(fixture.clipId, &loading);
+            source.playbackRequest = request::PLAY;
+        });
+        fixture.step();
+        fixture.source(speaker).playbackRequest = request::PAUSE;
+        fixture.step();
+        fixture.source(speaker).clip = fixture.clip.ref<audio::audio_clip>();
+        fixture.step();
+        CHECK(fixture.subsystem->stats().voicesStarted == 0);
+        CHECK_FALSE(fixture.source(speaker).handle.voice.is_valid());
+        fixture.source(speaker).playbackRequest = request::RESUME;
+        fixture.step();
+        CHECK(fixture.subsystem->stats().voicesStarted == 1);
+        CHECK(fixture.source(speaker).isPlaying);
+    }
+
     TEST_CASE("regression - code sweep F144 six hundred replayed component sounds never exhaust the voice table") {
         log_capture logs = {};
         audio_fixture fixture = {};

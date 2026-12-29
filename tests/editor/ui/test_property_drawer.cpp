@@ -2,6 +2,7 @@
 
 #include "editor_test_support.h"
 
+#include "editor/kit/edit_session.h"
 #include "kit/support/kit_test_support.h"
 #include "ui/module_test_support.h"
 
@@ -606,6 +607,30 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(object.root()["wide"].as_f64() == doctest::Approx(5.0));
         type_into(frame, body, number_in(frame, "/wide"), "-5");
         CHECK(object.root()["wide"].as_f64() == doctest::Approx(0.0));
+    }
+
+    TEST_CASE("property_drawer_registry - a narrow range opens the exact number for editing") {
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        auto context = labelled("Damping");
+        context.range = property_number_range{0.12, 0.13};
+        core::json::document value = core::json::init_value(0.123456789012).to_document();
+        const section_body body = [&](kit::property_section &section) {
+            (void) draw_value(registry, section, "/damping", field_kind::F64, context, value);
+        };
+        (void) frame_of(frame, body);
+        const auto id = number_in(frame, "/damping");
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        REQUIRE(frame.kit().edits().owns(id));
+        CHECK(frame.kit().edits().buffer() == "0.123456789012");
+        kit_test::key(ImGuiKey_Escape, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Escape, false);
+        (void) frame_of(frame, body);
+        CHECK(value.root().as_f64() == 0.123456789012);
     }
 
     TEST_CASE("property_drawer_registry - editing one of two transform fields leaves the other unchanged") {
