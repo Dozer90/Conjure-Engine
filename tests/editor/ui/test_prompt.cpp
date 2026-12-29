@@ -2062,12 +2062,11 @@ TEST_SUITE("editor/ui/prompt") {
     TEST_CASE("prompt - the step that runs is bold beside a ring that shows how much of it is done") {
         usize done = 1;
         usize total = 4;
+        step_state build = step_state::RUNNING;
         const auto make = [&] {
             prompt question("Export");
             question.add_step({.name = "Prepare Assets", .state = step_state::DONE}, {});
-            question.add_step(
-              {.name = "Build Scripts", .state = step_state::RUNNING, .done = done, .total = total}, {}
-            );
+            question.add_step({.name = "Build Scripts", .state = build, .done = done, .total = total}, {});
             question.add_step({.name = "Export Files", .state = step_state::WAITING}, {});
             question.add_step({.name = "Final Checks", .state = step_state::FAILED}, {});
             question.add_button("Cancel");
@@ -2088,14 +2087,19 @@ TEST_SUITE("editor/ui/prompt") {
             CAPTURE(scale);
             done = 1;
             total = 4;
+            build = step_state::RUNNING;
             asked_prompt asked(make, {.scale = scale});
-            for (const auto &[name, colour, role] : looks) {
+            const auto width_in = [&](std::string_view name, kit::colour_token colour) {
                 CAPTURE(name);
                 const auto letters = asked.letters(colour, asked.text(name));
                 REQUIRE(letters.has_value());
-                CHECK(close_to(letters->width(), asked.width_of(name, role), 2.0f * LETTER_EDGE * scale));
+                return letters->width();
+            };
+            for (const auto &[name, colour, role] : looks) {
+                CAPTURE(name);
+                CHECK(close_to(width_in(name, colour), asked.width_of(name, role), 2.0f * LETTER_EDGE * scale));
             }
-            REQUIRE(asked.width_of("Build Scripts", kit::type_role::HEADING) > asked.width_of("Build Scripts"));
+            const f32 bold = width_in("Build Scripts", kit::colour_token::STRONG);
 
             const auto rings = asked.items("running");
             REQUIRE(rings.size() == 1);
@@ -2125,6 +2129,12 @@ TEST_SUITE("editor/ui/prompt") {
             asked.draw(10);
             const math::vec2 way = tip() - before;
             CHECK(std::max(std::abs(way.x), std::abs(way.y)) > sideways);
+
+            // Once it is over its name is as thin as the others, and so narrower.
+            build = step_state::DONE;
+            asked.draw(2);
+            CHECK(asked.items("running").empty());
+            CHECK(bold > width_in("Build Scripts", kit::colour_token::BODY_TEXT) + 1.0f);
         }
     }
 
