@@ -31,8 +31,9 @@ covers the component's C boundary and its identity check.
 |---|---|---|---|---|
 | FreeType | `2.15.0`, `freetype-2.15.0.tar.xz` from `download.savannah.gnu.org` | `93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5` | 2,716,928 B | FreeType License (`FTL`); two compiled files under MIT licences of their own ([Licences](#licences)) |
 
-The archive is pinned by URL and SHA-256, so FetchContent refuses bytes that differ. Nothing else is downloaded for
-it: no zlib, libpng, bzip2, Brotli or HarfBuzz.
+The archive is pinned by URL and SHA-256, so FetchContent refuses bytes that differ. When the server does not answer,
+the same file comes from its official mirror, `download-mirror.savannah.gnu.org`. Nothing else is downloaded for it: no
+zlib, libpng, bzip2, Brotli or HarfBuzz.
 
 ## Fetch and configuration
 

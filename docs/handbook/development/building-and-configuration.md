@@ -491,8 +491,9 @@ and the engine libraries hold none of FreeType. `conjure_text` depends on it wit
 built wherever the text module is.
 
 The pin is FreeType 2.15.0's release archive, `freetype-2.15.0.tar.xz` from `download.savannah.gnu.org`, by URL and
-SHA-256 (2,716,928 bytes). `SOURCE_SUBDIR cmake_not_used` names no folder, so FreeType's own `CMakeLists.txt` never runs
-and nothing is looked for on the machine. After the fetch the configure reads `FREETYPE_MAJOR`, `FREETYPE_MINOR` and
+SHA-256 (2,716,928 bytes). When that server does not answer, the configure asks its official mirror,
+`download-mirror.savannah.gnu.org`, for the same file. `SOURCE_SUBDIR cmake_not_used` names no folder, so FreeType's own
+`CMakeLists.txt` never runs and nothing is looked for on the machine. After the fetch the configure reads `FREETYPE_MAJOR`, `FREETYPE_MINOR` and
 `FREETYPE_PATCH` from `include/freetype/freetype.h` and stops with a `FATAL_ERROR` when they differ from the pin, and it
 caches the version as `CONJURE_FREETYPE_VERSION` for the component's identity.
 

@@ -808,6 +808,8 @@ HarfBuzz's Old MIT licence."
 )
 FetchContent_Declare(freetype
     URL      https://download.savannah.gnu.org/releases/freetype/freetype-${freetypeVersion}.tar.xz
+             # Asked only when the first fails. The hash accepts the same file from either.
+             https://download-mirror.savannah.gnu.org/releases/freetype/freetype-${freetypeVersion}.tar.xz
     URL_HASH SHA256=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
     SOURCE_SUBDIR cmake_not_used     # the static target below compiles a fixed module list
     SYSTEM
