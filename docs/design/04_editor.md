@@ -1758,7 +1758,8 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   says 2D or 3D, the view it is in (amended 2026-12-23, #350): the 2D and Orthographic toggles (`view.set_mode`;
   `view.set_camera` for the 3D camera's projection), the Shaded button with its dropdown arrow, whose menu chooses Lit
   or Ambient occlusion (`view.set_debug_view`) and which shows `view.shading.occlusion` in the accent tone while Ambient
-  occlusion is on (`view.shading` otherwise), then, in 3D and while there is room, the fly speed, and last the Grid,
+  occlusion is on (`view.shading` otherwise), then in 3D the right-aligned fly speed just before Grid. Its
+  `view.fly_speed` icon goes first as space runs out, then its number. The last controls are the Grid,
   Bounds, Physics, Icons, Gizmos, and Info toggles of the flags `view.debug_draw` sets and reports. F focuses
   (`view.focus`) and has no button. Grid, Icons, and Gizmos are on by default; Bounds, Physics, and Info (the stats card
   and the cursor chip) are off. The Shaded menu's **Match game exposure** (added 2026-12-26, #435) draws the lit 3D view
@@ -1770,6 +1771,23 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   short guid when it has no name). There is no play banner: while playing or paused the play outline (the `play` role, 2
   px at 100 %) frames the picture, drawn last, over the picture, the marks, the gizmo and every overlay; popups and
   tooltips stay above it. Q, W, E and R pick Select, Move, Rotate and Scale while the panel is focused or hovered.
+
+  **View Options** (#505) opens from the triangle outside the axis disc at bottom right. In 3D a ball turns
+  about the view target. The centre dot reverses the view about world up, or screen right at either pole.
+  **Smooth View Change** eases the turn over 0.3 s. A new click starts at the reached pose. Manual navigation,
+  a scene change and `view.set_camera` cancel it. **Ortho on Axis Select** matches the focal height at the end.
+  Only a projection changed automatically returns to perspective on manual rotation. Both switches start on.
+  They and **Field of View** (the camera's vertical angle) are dimmed in 2D.
+
+  F and `view.focus` set a persistent point. An axis click replaces it and changing scenes clears it.
+  In 3D Alt with either left or right drag orbits that point if it is in view at the press, otherwise the point
+  ahead. Releasing Alt keeps the drag. A right orbit never starts a flight or a context menu.
+
+  **Same Size at Any Distance** starts on with a 24 px mark. Off, the world diameter is 0.5 m at 100% and the
+  projected size is capped at 64 px. Below 4 px omit that mark from drawing and picking. **Icon Size** scales
+  either diameter from 25% to 300%. Both settings and the two axis switches follow the person across projects.
+  Icon hits use the drawn size. All box styles accept shown icon centres. A selection or preview rings the disc
+  in the accent. With Icons off only the ring remains. A pick-only box never supplies a selection outline.
 - **Assets** (`asset_browser_panel`; amended 2026-12-23, #183). List and Tiles in the tool strip switch how the open
   folder is shown, kept per user as `assetsView` (3.15), the list at first. Both show the same rows: selection, opening,
   menu, tooltip and filter are shared, and a switch brings the selected asset into view, or goes to the top without one.

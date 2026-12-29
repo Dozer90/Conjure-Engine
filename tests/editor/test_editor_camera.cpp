@@ -216,6 +216,138 @@ TEST_SUITE("editor/editor_camera") {
         CONJURE_CHECK_APPROX(camera.target(), math::vec3(10.0f, 0.0f, 0.0f));
     }
 
+    TEST_CASE("editor_camera - axis turns ease on a sphere by elapsed time and restart at the current pose") {
+        editor_camera camera = {};
+        const math::vec3 axisX(1.0f, 0.0f, 0.0f);
+        const math::vec3 axisY(0.0f, 1.0f, 0.0f);
+        const math::vec3 target(3.0f, 2.0f, 1.0f);
+        camera.set_look_at(target + math::vec3(0.0f, 0.0f, 0.5f), target);
+        camera.start_axis_turn(axisX, false, true, true);
+        editor_camera split = camera;
+        camera.advance_axis_turn(0.075f);
+        const auto offset = camera.position() - target;
+        CHECK(glm::length(offset) == doctest::Approx(0.5f));
+        CHECK(offset.x == doctest::Approx(0.5f * std::sin(0.15625f * math::HALF_PI)));
+        CHECK_FALSE(camera.is_orthographic());
+        split.advance_axis_turn(0.025f);
+        split.advance_axis_turn(0.05f);
+        CONJURE_CHECK_APPROX(split.position(), camera.position());
+        camera.start_axis_turn(axisY, false, true, false);
+        CONJURE_CHECK_APPROX(camera.position(), split.position());
+        camera.advance_axis_turn(0.3f);
+        CONJURE_CHECK_APPROX(camera.position(), target + axisY * 0.5f);
+        CHECK_FALSE(camera.is_orthographic());
+        split.advance_axis_turn(0.25f);
+        CONJURE_CHECK_APPROX(split.position(), target + axisX * 0.5f);
+        CHECK(split.is_orthographic());
+    }
+
+    TEST_CASE("editor_camera - the opposite view keeps world up at the side and screen right at a pole") {
+        editor_camera camera = {};
+        for (const auto axis : {math::vec3(1.0f, 0.0f, 0.0f), math::vec3(0.0f, 1.0f, 0.0f)}) {
+            camera.start_axis_turn(axis, false, false, false);
+            const auto eye = camera.position();
+            const auto fixed = axis.y == 0.0f ? 1 : 0;
+            const auto direction = glm::transpose(camera.view_matrix())[fixed];
+            camera.start_axis_turn(axis, true, true, false);
+            camera.advance_axis_turn(0.15f);
+            CHECK(std::abs(glm::dot(camera.forward(), axis)) < 0.0001f);
+            CONJURE_CHECK_APPROX(glm::transpose(camera.view_matrix())[fixed], direction);
+            camera.advance_axis_turn(0.15f);
+            CONJURE_CHECK_APPROX(camera.position(), -eye);
+            camera.start_axis_turn(axis, true, false, false);
+            CONJURE_CHECK_APPROX(camera.position(), eye);
+        }
+    }
+
+    TEST_CASE("editor_camera - manual camera changes and a new scene stop an unfinished axis turn") {
+        editor_camera camera = {};
+        camera.start_axis_turn({1.0f, 0.0f, 0.0f}, false, true, true);
+        camera.advance_axis_turn(0.1f);
+        SUBCASE("pan") {
+            camera.pan({1.0f, 0.0f});
+        }
+        SUBCASE("zoom") {
+            camera.zoom(1.2f);
+        }
+        SUBCASE("flight") {
+            camera.fly({.axes = {0.0f, 0.0f, 1.0f}, .seconds = 0.1f});
+        }
+        SUBCASE("orbit") {
+            camera.orbit(0.2f, 0.0f);
+        }
+        SUBCASE("focus") {
+            camera.focus({.min = math::vec3(-2.0f), .max = math::vec3(2.0f)});
+        }
+        SUBCASE("a settings-only view.set_camera") {
+            CONJURE_REQUIRE_OK(camera.apply_json(core::json::object({{"fov", 45.0}}).root()));
+        }
+        SUBCASE("new scene") {
+            camera.forget_scene();
+        }
+        const auto at = camera.position();
+        camera.advance_axis_turn(1.0f);
+        CHECK(camera.position() == at);
+        CHECK_FALSE(camera.is_orthographic());
+    }
+
+    TEST_CASE("editor_camera - only automatic ortho returns on rotation and both changes keep the focal size") {
+        editor_camera camera = {};
+        const math::vec3 side(1.0f, 0.0f, 0.0f);
+        const f32 before = camera.world_units_per_pixel(600.0f);
+        camera.start_axis_turn(side, false, false, true);
+        REQUIRE(camera.is_orthographic());
+        CONJURE_CHECK_APPROX(camera.world_units_per_pixel(600.0f), before);
+        camera.pan({1.0f, 0.0f});
+        camera.zoom(0.5f);
+        camera.fly({.axes = {0.0f, 0.0f, 1.0f}, .seconds = 0.1f});
+        CHECK(camera.is_orthographic());
+        camera.focus({.min = math::vec3(-2.0f), .max = math::vec3(2.0f)});
+        CHECK(camera.is_orthographic());
+        const f32 after = camera.world_units_per_pixel(600.0f);
+        auto looking = camera;
+        looking.fly({.look = {0.2f, 0.0f}});
+        CHECK_FALSE(looking.is_orthographic());
+        CONJURE_CHECK_APPROX(looking.world_units_per_pixel(600.0f), after);
+        auto manual = camera;
+        CONJURE_REQUIRE_OK(manual.apply_json(core::json::object({{"orthographic", true}}).root()));
+        manual.orbit(0.1f, 0.2f);
+        CHECK(manual.is_orthographic());
+        camera.orbit(0.1f, 0.2f);
+        CHECK_FALSE(camera.is_orthographic());
+        CONJURE_CHECK_APPROX(camera.world_units_per_pixel(600.0f), after);
+        camera.set_orthographic(true);
+        camera.start_axis_turn(side, false, false, true);
+        camera.orbit(0.1f, 0.2f);
+        CHECK(camera.is_orthographic());
+    }
+
+    TEST_CASE("editor_camera - an off-centre focus stays in place through orbit until out of view or forgotten") {
+        editor_camera camera = {};
+        camera.set_look_at({0.0f, 0.0f, 10.0f}, math::vec3(0.0f));
+        camera.focus({.min = math::vec3(-1.0f), .max = math::vec3(1.0f)});
+        const auto focus = camera.target();
+        camera.pan({0.3f, 0.2f});
+        camera.zoom(1.3f);
+        camera.fly({.look = {0.05f, 0.03f}, .axes = {1.0f, 0.0f, 0.0f}, .seconds = 0.05f});
+        REQUIRE(camera.orbit_pivot(1.0f) == focus);
+        const auto screen = [&] {
+            const auto clip = camera.projection_matrix(1.0f) * camera.view_matrix() * math::vec4(focus, 1.0f);
+            return math::vec2(clip) / clip.w;
+        };
+        const auto initial = screen();
+        REQUIRE(glm::length(initial) > 0.1f);
+        camera.orbit_around(focus, 0.001f, 0.001f);
+        CHECK(glm::length(screen() - initial) < 0.00001f);
+        camera.orbit_around(focus, 0.7f, -0.6f);
+        CHECK(glm::length(screen() - initial) < 0.00001f);
+        auto away = camera;
+        away.pan({100.0f, 0.0f});
+        CHECK(away.orbit_pivot(1.0f) == away.target());
+        camera.forget_scene();
+        CHECK(camera.orbit_pivot(1.0f) == camera.target());
+    }
+
     TEST_CASE("editor_camera - orbit, pan and zoom keep the target relationship sane") {
         editor_camera camera = {};
         camera.set_look_at(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f));

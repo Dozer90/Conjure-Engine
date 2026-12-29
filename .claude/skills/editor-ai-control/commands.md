@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `a8e961b5fff21207`
+- schemaHash: `78877ffd0a44655d`
 - commands: 139
 
 ## `asset.create_folder`
@@ -1951,10 +1951,10 @@ Result:
 Flags: `mutates`, `not_in_batch`, `no_undo`
 
 Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. Writes without
-opening. Set template to simple (a scene with ground, sun, sky, and camera) or empty (a scene with no objects) to
-write assets/scenes/main.scene.json as startup. Omit template for no scene. scene is the older name of template. A
-project created in a folder that did not exist is trusted (result.trust); one created in an existing folder, even an
-empty one, is not, see project.trust.
+opening. Set template to simple, empty, game-2d, or first-person for a main scene. Omit template for no scene. Pass
+starter item IDs such as materials.stone or sounds.jump in the starter array to copy those items and their
+dependencies. scene is the older name of template. A project created in a folder that did not exist is trusted
+(result.trust); one created in an existing folder, even an empty one, is not, see project.trust.
 
 Arguments:
 
@@ -1962,8 +1962,9 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `name` | `string` | yes | |
-| `template` | `"simple" \| "empty"` | no | |
-| `scene` | `"simple" \| "empty"` | no | |
+| `template` | `"simple" \| "empty" \| "game-2d" \| "first-person"` | no | |
+| `starter` | `array<string>` | no | |
+| `scene` | `"simple" \| "empty" \| "game-2d" \| "first-person"` | no | |
 
 Result:
 
@@ -3103,10 +3104,15 @@ Flags: `async`, `not_in_batch`
 Renders width x height pixels through the chosen camera after waitFrames frames and writes a PNG, or a lossless JPEG
 XL when format is "jxl" or the path ends in .jxl (a relative path is relative to the project root). debugView
 (default "lit") is the picture's own shading, whatever view.set_debug_view set for the Scene panel:
-"ambient_occlusion" shows the ambient-occlusion term alone as grey. Camera "game" frames the picture to the
-project's window.aspect_ratio, black bars filling the rest. "game" while a game runs in a scene with no camera is
-the game UI alone, at the game UI surface's size (not width x height; the reply gives the captured size); it answers
-STALE_STATE when the game stops, its game UI stops painting or the Game panel is hidden while it waits.
+"ambient_occlusion" shows the ambient-occlusion term alone as grey. Camera is "editor" (the default), "game", or an
+entity. "game" frames the picture to the project's window.aspect_ratio, black bars filling the rest. While a game
+runs, a "game" or entity picture also shows the game UI that is on screen, laid out for the picture's own size,
+inside any bars. Set gameUi to false for the scene alone. The "editor" camera and debug views other than "lit" never
+show the game UI over the scene. A "game" picture of a running game whose scene has no enabled camera is the game UI
+alone, at the game UI surface's size (not width x height; the reply gives the captured size). With gameUi false, or
+with no game UI on screen, that request answers COMPONENT_NOT_FOUND. A request answers STALE_STATE when its camera
+goes while it waits. The game UI alone also does so when the game stops, its UI stops painting, or the Game panel is
+hidden.
 
 Arguments:
 
@@ -3116,6 +3122,7 @@ Arguments:
 | `width` | `integer` | no | minimum 1 |
 | `height` | `integer` | no | minimum 1 |
 | `camera` | `string` | no | |
+| `gameUi` | `boolean` | no | Draw the game UI that is on screen over a "game" or entity camera's picture while a game runs. False draws the scene alone, which needs a camera. No effect with camera "editor" or a debug view other than "lit".; default `true` |
 | `format` | `"png" \| "jxl"` | no | |
 | `debugView` | `"lit" \| "ambient_occlusion"` | no | |
 | `waitFrames` | `integer` | no | minimum 0 |

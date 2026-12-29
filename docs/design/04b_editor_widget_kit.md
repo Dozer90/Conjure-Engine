@@ -2348,8 +2348,9 @@ date below, and since then the approved editor, not the mockup, is the reference
   - the cursor chip: the world point under the pointer on the 2D view's plane or the 3D view's ground, while the pointer
     is over the picture; the mockup's zoom is left out (the editor camera has no zoom level);
   - the view-axes disc: balls 14 px, 20 px out, an axis seen end on an 8 px dot, a 1 px `line` edge (High contrast's
-    black on black); a ball's click turns the 3D camera to look along its axis (`view.set_camera`), never in 2D; where
-    balls overlap, the one drawn on top takes the click;
+    black on black). A ball turns the 3D camera along an axis. The topmost ball takes the click. The dot turns
+    to the opposite side. View Options opens from the lower right triangle (9 px legs, corner 2 px inside the
+    square, at least a 16 px target). Its overlay fill has a line edge, strong on hover and accent while open.
   - the camera frame is drawn for an orthographic game camera at the project's aspect ratio, or at its window's shape
     with `"fill"` (#329), labelled with its camera's name, "Camera, orthographic 10 units" (`resolve_camera`; its short
     guid when unnamed); a perspective camera's view is a frustum and is not drawn. Since
@@ -2357,9 +2358,10 @@ date below, and since then the approved editor, not the mockup, is the reference
   - a frame the projection turns is labelled above the corner of the rectangle around it, a long name cut with an
     ellipsis; a camera whose planes or height make no box (far at or before near) draws no frame;
   - the outermost selected ancestor groups the drawable meshes and sprites in its subtree into one silhouette.
-    A selected entity without a silhouette gets a box only if `pick_bounds` returns bounds. An empty has none.
-    Each frame the editor visits up to 1024 selected entities and draws up to 256 fallback boxes. Both outlines
-    use the theme's accent;
+    A loading mesh or sprite can keep a fallback box. Never outline an icon's one-metre pick bounds.
+    Instead ring the selected disc (30 px at the default 24 px icon size) just outside its edge in the accent
+    at `OVERLINE` width. Keep the ring alone when Icons is off. The box preview uses the same rings.
+    Each frame the editor visits up to 1024 selected entities for fallback boxes and draws up to 256 boxes.
   - the overlays claim the picture in order (play banner, disc, stats, cursor; disc, stats, cursor since the banner
     went on 2026-12-09); one that does not fit or meets an earlier one is left out that frame, so the panel never
     scrolls and the wheel stays the camera's;

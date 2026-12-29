@@ -33,8 +33,9 @@
 // would make. It stops at the picture's edge and goes on when the pointer leaves the panel; Escape, another
 // application taking the keyboard, another scene or the panel being hidden give it up with the selection as it was.
 // Over a gizmo handle the left button is the gizmo's, while the wheel, F and a right or middle drag still move the
-// camera. Alt and left drag orbits. In 3D, right turns in place, WASD and E/Q fly, Shift boosts and the
-// wheel sets speed. A drag continues outside the picture. A right click without navigation opens the shared object
+// camera. In 3D, Alt with left or right drag orbits the last visible focus or the current target. Without Alt,
+// right turns in place, WASD and E/Q fly, Shift boosts and the wheel sets speed. A drag continues outside the
+// picture. A right click without navigation opens the shared object
 // menu on release, or offers creation at the asset drop point on a miss.
 //
 // The options strip holds the controls whose features exist, each an icon with its name in its tooltip, but the first,
@@ -42,8 +43,8 @@
 // view.set_camera), Shaded (an icon button with a dropdown arrow, whose menu chooses the Scene view's shading mode, Lit
 // or Ambient occlusion, through view.set_debug_view; its accessible name and tooltip name the mode, and the picture is
 // drawn in it, apply_debug_view), and the Grid, Bounds, Physics, Icons, Gizmos and Info toggles
-// (view.debug_draw). Speed sets the 3D fly speed. F focuses. Grid, Bounds, and Physics are the editor's overlays
-// (04b 3.16.12, code sweep F519), painted with the kit into this panel alone and never into the renderer's debug draw,
+// (view.debug_draw). Fly speed sits before Grid. F focuses and sets the orbit point. Grid, Bounds and Physics are
+// the editor's overlays (04b 3.16.12, code sweep F519), painted into this panel alone with the kit,
 // so the Game view, no screenshot (the editor camera's included) and no exported game show them: Grid draws the theme's
 // grid and gridMajor lines behind the scene (2D on the XY plane at the camera's scale step, 3D on the ground fading
 // with the distance from the eye, an orthographic eye's as a perspective one showing the same height would), Bounds
@@ -51,10 +52,10 @@
 // physics world builds it (in script, a trigger's dashed, a convex collider's hull, a character's capsule), each only
 // where the view may show it; while either leaves shapes out (more than a frame draws) the stats card says so in a line
 // of its own, shown with Info off too (that line alone), so a missing shape is never silent. The Scene picture alone
-// outlines the silhouettes of the selection, grouping each selected subtree. Entities without drawn geometry and a
-// selection box's preview keep their screen bounds. Over the picture: the game camera's frame when orthographic with
-// its label (the camera's name alone, placed clear of the overlays), the view-axes disc (whose balls snap the 3D camera
-// to an axis) and, with Info on, the stats card (the play session's frame and time, the frame's CPU time, the GPU time
+// outlines the silhouettes of the selection, grouping each selected subtree. Selection and box preview ring
+// each selected icon, leaving just the ring with Icons off. A loading mesh or sprite can have a fallback box.
+// Over the picture are the orthographic camera's frame and name, the view-axes disc (click a ball to turn in 3D,
+// centre dot to reverse, triangle for View Options) and, with Info on, the stats card (frame, time, CPU and GPU time
 // of this view's passes where a GPU timed them and the draw calls the renderer recorded for it, the scene's sprites and
 // entities) and the cursor chip (the world point under the pointer, and in 2D the view's zoom: 100 % at the height
 // view.set_mode 2d sets). While playing or paused the play outline frames the picture, drawn last so it is closed on
@@ -125,7 +126,7 @@ namespace conjure::editor::ui {
 
         private:
             /// <summary>
-            /// Right flies (pans in 2D), middle pans, Alt and left orbits.
+            /// Right flies (pans in 2D), middle pans, Alt with left or right orbits.
             /// </summary>
             enum class camera_drag : u8 {
                 NONE = 0,
@@ -175,7 +176,9 @@ namespace conjure::editor::ui {
             bool mCollidersPartial = false;     // the last frame's Physics left shapes out
             bool mObjectShapesPartial = false;  // the last frame left lights' or cameras' shapes out
             std::vector<usize> mSelectedMarks = {};     // the icons this frame draws over the gizmo
+            std::vector<core::uuid> mRinged = {};       // selected icon owners, sorted for bounds exclusion
             bool mExposureSaveWarned = false;
+            bool mOptionsSaveWarned = false;
             bool mWorkspaceShortcuts = false;
             bool mSceneKeys = false;           // this draw gave the workspace F2 and Del for the Scene
             std::optional<right_press> mRightPress = std::nullopt;
@@ -356,9 +359,11 @@ namespace conjure::editor::ui {
         private:
             void draw_options_strip(editor_context &context, kit::rect &strip);
             void draw_shading_menu(editor_context &context);
+            void draw_view_options(editor_context &context, const kit::rect &disc, bool twoD);
+            bool slide_icon_size(u32 &size, const kit::rect &track, f32 start, f32 end);
             void draw_grid(editor_context &context, const kit::rect &picture);
             void draw_scene_marks(editor_context &context, const kit::rect &picture);
-            void draw_scene_icon(const kit::rect &picture, usize mark, bool selected) const;
+            void draw_scene_icon(const kit::rect &picture, usize mark, bool selected, bool show) const;
             void draw_selected_icons(editor_context &context, const kit::rect &picture);
 
             /// <summary>
@@ -387,5 +392,6 @@ namespace conjure::editor::ui {
             void update_context_menu(editor_context &context, bool hovered);
             void handle_tool_shortcuts();
             void handle_camera_input(editor_context &context, bool hovered, bool surfaceActive);
+            void begin_orbit(editor_context &context, bool right);
     };
 }

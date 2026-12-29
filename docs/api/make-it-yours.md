@@ -586,7 +586,7 @@ In **Project Settings** and **Properties**, Ctrl+Z first takes back the changes 
 |---|---|---|
 | Q, W, E, R | **Scene** | choose the **Select**, **Move**, **Rotate**, or **Scale** tool |
 | W, A, S, D, E, Q while you hold the right button | **Scene**, in 3D | [fly](editor-tour.md#moving-the-camera) forward, left, back, right, up, and down; Shift makes it faster |
-| Alt+drag | **Scene**, in 3D | turn the camera around the point it looks at |
+| Alt+left or right drag | **Scene**, in 3D | [orbit](editor-tour.md#moving-the-camera) around the focus point |
 | Ctrl+click, Shift+click | **Scene** | add the entity you click to the selection, or take it out |
 | drag with the **Select** tool | **Scene** | [draw a box](editor-tour.md#selecting-with-a-box) and select what it takes |
 | Shift or Ctrl as you let go of the box | **Scene** | Shift adds what the box takes to the selection; Ctrl switches each entity in or out |

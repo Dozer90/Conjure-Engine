@@ -861,6 +861,68 @@ TEST_SUITE("editor/scene_view") {
 #endif
     }
 
+    TEST_CASE("scene_view_items - half metre marks shrink with depth and clicks follow their size") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Camera");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
+        auto &context = editor.context();
+        auto &camera = context.camera();
+        auto &settings = context.user_settings();
+        camera.set_vertical_fov(math::HALF_PI);
+        scene_view_items items = {};
+        items.collect(context);
+        const auto project = [&](f32 distance, f32 interface = 1.0f) {
+            camera.set_look_at(math::vec3(0.0f, 0.0f, distance), math::vec3(0.0f));
+            const auto clip = camera.projection_matrix(1.0f) * camera.view_matrix();
+            items.project(clip, true, false, {}, icon_scale_for(context, 800.0f, interface));
+        };
+        const auto hit = [&](f32 offset) {
+            return items.hit(math::vec2(0.5f + offset / 800.0f, 0.5f), math::vec2(800.0f)).has_value();
+        };
+        settings.sceneIconSize = 300;
+        project(100.0f);
+        REQUIRE(items.marks().size() == 1);
+        CHECK(items.marks().front().diameter == 72.0f);
+        CHECK(hit(35.0f));
+        CHECK_FALSE(hit(37.0f));
+        settings.sameSizeIcons = false;
+        project(1.0f);
+        REQUIRE(items.marks().size() == 1);
+        CHECK(items.marks().front().diameter == 64.0f);
+        CHECK_FALSE(hit(33.0f));
+        // The UI scale moves the largest size, and further down the smallest, but not the size in the world.
+        project(1.0f, 2.0f);
+        REQUIRE(items.marks().size() == 1);
+        CHECK(items.marks().front().diameter == 128.0f);
+        project(10.0f, 2.0f);
+        REQUIRE(items.marks().size() == 1);
+        CHECK(items.marks().front().diameter == 60.0f);
+        project(10.0f);
+        REQUIRE(items.marks().size() == 1);
+        CHECK(items.marks().front().diameter == 60.0f);
+        settings.sceneIconSize = 100;
+        project(10.0f);
+        REQUIRE(items.marks().size() == 1);
+        CHECK(items.marks().front().diameter == 20.0f);
+        CHECK(hit(9.0f));
+        CHECK_FALSE(hit(11.0f));
+        project(51.0f);
+        CHECK(items.marks().empty());
+        CHECK_FALSE(hit(0.0f));
+        project(40.0f);
+        CHECK(items.marks().size() == 1);
+        project(40.0f, 2.0f);
+        CHECK(items.marks().empty());
+        settings.sameSizeIcons = true;
+        context.debug_draw().icons = false;
+        items.collect(context, true, false, true, true);
+        const auto clip = camera.projection_matrix(1.0f) * camera.view_matrix();
+        items.project(clip, false, false, {}, icon_scale_for(context, 800.0f));
+        REQUIRE(items.placements().size() == 1);
+        CHECK(items.marks().empty());
+        CHECK_FALSE(hit(0.0f));
+    }
+
     TEST_CASE("scene_view_items - a nested mark projects and picks at its rendered origin") {
         editor_test::headless_editor editor = {};
         const auto tip = scene_view_scaled_tip(editor);

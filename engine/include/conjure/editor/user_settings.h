@@ -170,6 +170,10 @@ namespace conjure::editor {
         bool groupDuplicates = true;
         bool checkGameStartup = true;                             // run the staged player from the Export window
         bool showOnPlay = true;                                   // bring Game forward at the start of Play
+        bool smoothViewChange = true;                             // animate turns on the Scene view's axis disc
+        bool orthoOnAxisSelect = true;                            // return to perspective on manual rotation
+        bool sameSizeIcons = true;                                // otherwise half a metre at 100 percent
+        u32 sceneIconSize = 100;                                  // percent, 25 to 300
         bool matchGameExposure = true;                            // the lit Scene view follows the game camera
         // What the windowed editor itself draws with, from its next start or project on. A project's own choice is its
         // exported game's. AUTO, D3D12 or VULKAN; one that can't start is a preference (tryOtherBackends).

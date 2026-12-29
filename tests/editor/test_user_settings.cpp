@@ -103,6 +103,40 @@ TEST_SUITE("editor/user_settings") {
         CHECK(USER_SETTINGS_BACKUP_FILE_NAME == "editor_settings.json.bak");
     }
 
+    TEST_CASE("user settings - two editors can change separate axis options without overwriting each other") {
+        const testing::temp_directory directory = {};
+        const auto defaults = load_user_settings(directory.path()).settings;
+        CHECK(defaults.smoothViewChange);
+        CHECK(defaults.orthoOnAxisSelect);
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &state) {
+            state.smoothViewChange = false;
+        }));
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &state) {
+            state.orthoOnAxisSelect = false;
+        }));
+        const auto options = load_user_settings(directory.path()).settings;
+        CHECK_FALSE(options.smoothViewChange);
+        CHECK_FALSE(options.orthoOnAxisSelect);
+    }
+
+    TEST_CASE("user settings - Scene icon size and distance travel together across editors") {
+        const testing::temp_directory directory = {};
+        const auto defaults = load_user_settings(directory.path()).settings;
+        CHECK(defaults.sameSizeIcons);
+        CHECK(defaults.sceneIconSize == 100);
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &state) {
+            state.sameSizeIcons = false;
+        }));
+        for (const u32 percent : {25u, 300u}) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [percent](editor_user_settings &state) {
+                state.sceneIconSize = percent;
+            }));
+            const auto settings = load_user_settings(directory.path()).settings;
+            CHECK_FALSE(settings.sameSizeIcons);
+            CHECK(settings.sceneIconSize == percent);
+        }
+    }
+
     TEST_CASE("normalise_recent_root - lexically normal without a trailing separator") {
         const testing::temp_directory directory = {};
         const std::filesystem::path root = directory.path() / "Games" / "Sweeper";

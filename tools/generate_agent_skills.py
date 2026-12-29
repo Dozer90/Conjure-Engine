@@ -108,7 +108,7 @@ WRAP_COLUMNS = 116
 
 SCHEMA_KEYWORDS = frozenset({
     "type", "properties", "required", "description", "additionalProperties", "items", "enum", "minimum",
-    "maximum", "minItems", "maxItems",
+    "maximum", "minItems", "maxItems", "default",
 })
 JSON_TYPES = frozenset({"object", "array", "string", "integer", "number", "boolean", "null"})
 SPAN_FILE_SUFFIXES = (".json", ".ndjson", ".md", ".png", ".jxl", ".cs", ".csproj", ".log")
@@ -392,11 +392,13 @@ def escape_prose(text: str) -> str:
 
 
 def notes_of(node: dict) -> list[str]:
-    """The notes of a schema node itself: its description, its bounds, then what its other keys hold when it also
-    names properties (a node without properties shows that in its type, map<string,T>)."""
+    """The notes of a schema node itself: its description, its default, its bounds, then what its other keys hold
+    when it also names properties (a node without properties shows that in its type, map<string,T>)."""
     notes = []
     if node.get("description"):
         notes.append(escape_prose(one_line(node["description"])))
+    if "default" in node:
+        notes.append(f"default `{json.dumps(node['default'], ensure_ascii=False)}`")
     if "minimum" in node:
         notes.append(f"minimum {format_number(node['minimum'])}")
     if "maximum" in node:

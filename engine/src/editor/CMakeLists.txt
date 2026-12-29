@@ -614,6 +614,7 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/tool.scale.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.select.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.bounds.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.fly_speed.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.focus.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.gizmos.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.grid.svg

@@ -467,6 +467,7 @@ namespace conjure::editor {
         mScenePath.clear();
         mSceneDirty = false;
         ++mSceneGeneration;
+        mCamera.forget_scene();
         mInbound.clear();
         mResponses.clear();
         // Everything parked on the old engine answers CANCELLED now instead of TIMEOUT later; the frame tasks
@@ -735,6 +736,7 @@ namespace conjure::editor {
         mScenePath = std::move(path);
         mSceneDirty = false;
         ++mSceneGeneration;
+        mCamera.forget_scene();
         if (mAutosave) {
             mAutosave->reset_scene(*this);
         }
@@ -1412,6 +1414,7 @@ namespace conjure::editor {
                 mScenePath = std::move(path);
                 mSceneDirty = false;
                 ++mSceneGeneration;
+                mCamera.forget_scene();
             }
         }
         install_module_consumer();

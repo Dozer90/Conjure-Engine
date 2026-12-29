@@ -472,7 +472,8 @@ shown (`pictures_drawn()` stays 0).
 **Scene panel** (`viewport_panel`, registry name `viewport`). Under its options strip it shows the scene through the
 editor camera. The strip begins with a button that says 2D or 3D, the view it is in. The other controls are icons, each
 named in its tooltip: Orthographic, Shading, then the Grid, Bounds, Physics, Icons, Gizmos, and Info toggles. In 3D,
-Speed sets how fast the camera flies. The Shading menu (its tooltip is "Shading: Lit" or "Shading: Ambient occlusion")
+Fly speed sits just left of Grid. Its icon disappears before the field when space runs short.
+The Shading menu (its tooltip is "Shading: Lit" or "Shading: Ambient occlusion")
 picks Lit or Ambient occlusion (the ambient-occlusion term alone as grey, for tuning SSAO) through
 `view.set_debug_view`, and the picture is drawn in that mode; its tooltip names the mode, and its icon changes and takes
 the accent colour while the mode is Ambient occlusion. Match game exposure in that menu, on by default, gives the lit 3D
@@ -485,8 +486,10 @@ screenshot and the panel differ where nothing drew. The 2D view mode keeps autho
 
 The overlays stack in the options strip's order: the Grid under the scene, then over the picture the bounds, then the
 colliders over the bounds, so a collider as large as its entity's bounds still shows. The game camera's frame, labelled
-with the camera's name, and the selection outline go over those. Icons, on by default, marks each light, camera, and
-sound source and draws the shape of lights and cameras. A click on a mark selects its entity. With Gizmos on as well,
+with the camera's name, and the selection outline go over those. Icons, on by default, marks lights, cameras,
+sound sources and particle emitters and draws the shapes of lights and cameras. A click on a mark selects its
+entity. The selection and box preview ring its disc, even with Icons off when the ring alone remains.
+A camera's or light's pick bounds never supply the selection outline. With Gizmos on as well,
 a point or spot light that is the primary selection has dots to drag in 3D, for its range and for a spot light's cone.
 Physics also draws joints. Info, off by default,
 adds the stats card (the play session's frame and time, the frame's CPU time, the view's GPU time and draw calls, and
@@ -496,10 +499,10 @@ playing or paused the play outline frames the picture, drawn last over everythin
 are the editor's own: no Game view, screenshot, or exported game shows them.
 
 The panel's input: in 3D look and fly (hold the right button, then WASD, and E and Q for up and down; Shift is faster
-and the wheel changes the speed) and orbit (Alt and a left drag), pan (middle drag, and in 2D the right one too), zoom
+and the wheel changes the speed) and orbit (Alt with a left or right drag), pan (middle drag, or right in 2D), zoom
 (wheel), Focus (F), picking (left click, with Ctrl or Shift to add to the selection), and the gizmo, whose tools are the
-toolbar's (`gizmo()`). The fly speed is kept in the project's `.conjure/editor_camera.json`. A right click that does
-not turn the camera opens the Hierarchy's row menu for what is under it, or offers Create over empty space. F2 and Del
+toolbar's (`gizmo()`). The fly speed is kept in the project's `.conjure/editor_camera.json`. A plain right click
+without navigation opens the Hierarchy's row menu for what is under it, or offers Create over empty space. F2 and Del
 rename and delete the selection. Without a flight, Q, W, E and R pick the tool (Select, Move, Rotate, Scale) while the
 panel is focused or under the cursor, unless a text field has the keyboard or a gizmo drag or a selection box is open. A
 click picks in every tool: Select draws no handles, and a drag with it draws a box ([below](#selecting-with-a-box)).
@@ -507,6 +510,16 @@ Over a gizmo handle the left button is the gizmo's, while the wheel, F, and a ri
 camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes. When the
 panel is hidden in the middle of a gizmo drag, `update()` ends the drag and its undo transaction. The picture, the pick
 ray and the gizmo use the same camera and rectangle, so what is clicked is what is seen.
+
+**View Options.** The triangle beside the axis disc opens the camera and icon controls. A ball starts an
+`editor_camera::start_axis_turn` around the current target. The centre dot turns through 180 degrees.
+`advance_axis_turn` uses elapsed time from the kit. The last point set by F, `view.focus` or an axis click is
+the orbit pivot for either Alt drag if it projects inside the picture at the press. The eye and direction rotate
+together so a pivot away from the centre stays in place. Switching scenes forgets it.
+
+The camera rows are disabled in 2D. Changing Field of View sends `view.set_camera` immediately.
+The two axis switches and two icon settings belong to the user. On commit, `update_user_settings` reads
+the current settings and changes just that field, so another editor's unrelated choices survive.
 
 <a id="selecting-with-a-box"></a>
 **Selecting With a Box.** With the Select tool, a press over the picture is a click or the start of a box. Once the
@@ -528,9 +541,9 @@ from the box. For ordinary selection, `find_pick_box` supplies the bounds, which
 
 What lies behind the camera or nearer than its near plane does not count. In perspective Far is a distance from the
 camera, and an object that reaches across it is drawn whole: then all of it counts, and an object wholly beyond Far does
-not count at all. An orthographic view measures Far straight ahead and cuts there, except that it takes the mark of a camera,
-light, or emitter at any depth. `engine/src/editor/core/view_range.h` has the rule, for the icons, the grid, the overlays' lines,
-and a dropped asset as well.
+not count at all. An orthographic view measures Far straight ahead and cuts there. Only 2D accepts marks at
+any depth. `engine/src/editor/core/view_range.h` has the range rule for the icons, grid, overlay lines and
+a dropped asset.
 
 A screen sprite contributes a separate rectangle in target pixels. The origin test uses its
 screen position. Intersect and Encompass use its transformed corners. A world mesh on the same entity
@@ -549,8 +562,10 @@ With automatic Far, the Scene view adds the travel of each active, enabled emitt
 capped at 10,000 m of extra reach per emitter. It takes the largest reach, adds 1% headroom, and clamps the
 result to 1,000–65,504 m. An explicit Far overrides this fit. See [Particle Emitters](../../../engine/renderer/guides/rendering-a-frame.md#particle-emitters).
 
-Every style also accepts the centre of a shown camera, light, sound, or emitter icon in the
-box. In 2D these centres count at any depth. A geometry hit and an icon hit for one entity give a single GUID.
+Every style also accepts the centre of a shown camera, light, sound or emitter icon in the box.
+`icon_scale_for` supplies both the panel and the command with a fixed size or a world diameter projected for
+the view height. World marks below four pixels drop out before hit testing. A geometry hit and an icon hit
+for one entity give a single GUID.
 In the list of hits, the one nearest the press by projected origin or icon centre comes last.
 `selection_after_box` keeps the old primary if it survives. Otherwise the last new entry becomes primary. If Ctrl
 only removes entries including the primary, the lowest remaining GUID takes over.

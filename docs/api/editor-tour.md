@@ -960,8 +960,8 @@ Use the mouse over the Scene view:
 |---|---|
 | look around | hold the right button and move the mouse (in 2D this pans instead) |
 | fly | hold the right button and press W, A, S, and D to go forward, left, back, and right, E to go up, and Q to go down; Shift is three times as fast |
-| fly slower or faster | turn the mouse wheel while you hold the right button, or set **Speed** in the view's strip |
-| orbit around the point in front of the camera | hold Alt and drag with the left button |
+| fly slower or faster | turn the wheel while you hold the right button, or set **Fly Speed** beside **Grid** |
+| orbit | hold Alt, then drag with the left or right button in 3D |
 | pan | drag with the middle button |
 | zoom in and out | turn the mouse wheel |
 | frame the selection | press F |
@@ -973,15 +973,41 @@ you look around and fly, the pointer is hidden; it comes back where you pressed.
 F frames the selection, or the whole scene when nothing is selected. It works from any panel, but not while you type in
 a field, fly, or play in the Game panel. **Entity > Focus** does the same from the menu.
 
-The axis disc shows which way the world's X, Y, and Z axes point. Clicking a ball turns the camera to look along that
-axis, keeping the same point in view. The disc works in the 3D view only.
+Try focusing a door with F, then pan until the door is to one side. Hold Alt and drag with either mouse button.
+The camera turns around the door and keeps it in the same place in the picture. You can let go of Alt once you start.
+A right drag that starts without Alt still lets you look around and fly.
+
+The editor remembers the point you focused until you focus again, click an axis or change scenes. If that point
+is outside the picture when you start a drag, or you haven't set one yet, you orbit around the point straight ahead.
+
+The axis disc shows which way the world's X, Y and Z axes point. In 3D, click a ball to turn around the point
+straight ahead and look along that axis. Click the centre dot to see the opposite side. Click it again to turn back.
+You can click another ball partway through a turn, or move the camera yourself to take over.
+
+#### View Options
+
+Click the little triangle at the bottom right of the disc. The **Camera** controls are dimmed in 2D.
+
+- **Smooth View Change** eases each turn over about 0.3 seconds. Switch it off to turn instantly.
+- **Ortho on Axis Select** takes perspective out of the view when the turn finishes. Pan, zoom, focus or fly straight
+  ahead and the view stays flat. Look around or orbit and perspective returns. If you chose **Orthographic** yourself,
+  it stays on when you turn.
+- **Field of View** sets the Scene camera's vertical angle in degrees. Increase it to see more in perspective.
+
+Under **Icons**, drag the **Icon Size** slider or type a percentage from 25 to 300. With **Same Size at Any Distance**
+on, icons start at 24 pixels at 100% editor scale. Switch it off to size them in the scene instead. At 100% an icon
+spans half a metre, so it shrinks as you back away in perspective. It stops growing at 64 pixels and disappears
+below 4 pixels. You can only click an icon while it shows.
+
+All three switches start on. The editor remembers them and **Icon Size** across projects.
 
 ### Selecting
 
 Click an entity in the Scene view to select it. Hold Ctrl or Shift while you click to add an entity to the selection,
 or take it out. Click empty space to clear the selection. Each selected entity gets an outline in the accent colour.
-Selecting a parent outlines its visible children together. A box can stand in for an object with no
-visible surface.
+Selecting a parent outlines its visible children together. A mesh or sprite can have a box while it loads.
+An icon gets a ring that follows its size, even close up. Switch **Icons** off and the ring stays on its own.
+The same rings show which entities a selection box would take.
 With the **Select** tool, a click selects when you let go of the button, since holding it and moving draws a box.
 
 You can click anything that draws something (a mesh or a sprite), and cameras, lights, and sounds by their icons. To
@@ -1023,10 +1049,10 @@ For a screen sprite the box uses the sprite's position and rotated rectangle in 
 view. If the same entity also has a mesh, the box can select the entity by that mesh too. To miss clear corners
 with a box, use [Precise Intersect](#precise-intersect).
 
-While **Icons** is on in the strip across the top of the Scene view, as it is at the start, all three choices also
-take a camera, light, or sound source if the centre of its icon is in the box. In 2D these icons count at any depth.
-An object behind another can still count. A camera or light that draws nothing else also has a fixed
-box, even with **Icons** off. A sound source on its own needs its icon.
+All three choices also take a camera, light, sound source or particle emitter if the centre of its visible icon
+is in the box. In 2D these icons count at any depth. An object behind another can still count. With **Icons** off,
+the ring alone doesn't count. A camera, light or particle emitter can still be selected by its bounds.
+A sound source on its own needs its icon.
 
 The Inspector keeps showing the same entity if that one stays selected. For a fresh selection, start the box near
 the origin of the entity you want to inspect.
@@ -1110,19 +1136,19 @@ The step field is greyed while snapping is off. Snapping is off each time the ed
 <!-- screenshot: editor-tour/view-options-right: close-up of the right end of the Scene panel's strip, from Grid to Focus, Grid and Gizmos lit, the others off, pointer over Bounds with its tooltip; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
 ![The right end of the strip, from Grid to Focus, with the Bounds tooltip showing](images/editor-tour/view-options-right.jxl)
 
-The strip across the top of the Scene panel holds one button with text, which says **3D** or **2D**, the **Speed**
-field, and icons. Hover over an icon to see its name.
+Hover over an icon in the strip across the top of the Scene panel to see its name. In 3D, look just left of
+**Grid** for **Fly Speed**. As you narrow the panel, its icon disappears first, then the number.
 
 | Control | What it does | At start |
 |---|---|---|
 | **3D** or **2D** | says which view you are in; press it to switch. 2D is a flat view that looks down the Z axis, where a right drag pans | 3D |
 | **Orthographic** | draws the 3D view without perspective; always on in 2D | off |
 | **Shading** | a menu: **Lit** draws the scene as the game lights it, **Ambient occlusion** draws only the soft shadowing in corners, in grey, to help you tune it, and **Match game exposure** gives the lit view the brightness of the game | Lit, with **Match game exposure** on |
-| **Speed** | how fast the camera [flies](#moving-the-camera), in metres per second; the project remembers it. Shown in 3D, when the strip has room for it | 5 |
+| **Fly Speed** | how fast the camera [flies](#moving-the-camera), in metres per second. The project remembers it | 5 |
 | **Grid** | the ground grid, under the scene | on |
 | **Bounds** | a box around each entity | off |
 | **Physics** | the shapes of the colliders, dashed for a trigger, and the joints | off |
-| **Icons** | the icons of lights, cameras, and sounds | on |
+| **Icons** | show lights, cameras, sounds and particle emitters. Set their size in [View Options](#view-options) | on |
 | **Gizmos** | the move, rotate, and scale handles, a selected light's dots, and an orthographic game camera's frame with its name | on |
 | **Info** | a card of numbers in the top-left corner (frame, time, CPU and GPU time, draw calls, sprites, and entities) and the point under the pointer in the bottom-left corner, with the zoom in 2D | off |
 
@@ -1136,9 +1162,9 @@ mapping, and the lit view skips them too. Switch **Match game exposure** off whe
 work in: the view then takes its brightness from a **Render settings** component in the scene, or from the project's
 **Post process** settings. The editor remembers your choice.
 
-With **Icons** on, an entity with several of these components gets one mark. The editor checks the
-light, camera, and sound source in that order and draws the first one switched on. If all are off,
-it dims the mark and shape of the first one it finds.
+With **Icons** on, an entity with several of these components gets one mark. The editor checks the light,
+camera, sound source and particle emitter in that order and draws the first one switched on. If all are off,
+it dims the mark of the first one it finds.
 
 <!-- screenshot: editor-tour/shading-menu: the Shading menu open under its icon, Lit checked; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
 ![The Shading menu, with Lit checked](images/editor-tour/shading-menu.jxl)

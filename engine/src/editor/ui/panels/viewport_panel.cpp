@@ -96,6 +96,9 @@ namespace conjure::editor::ui {
         bool consumed = false;
         bool captured = false;
         bool leavingText = false;
+        bool rightOrbit = false;
+        std::optional<u32> sizeBeforeDrag = std::nullopt;
+        math::vec3 pivot = math::vec3(0.0f);
         math::vec2 press = math::vec2(0.0f);
         math::vec2 lockPosition = math::vec2(0.0f);
         scene_moment moment = {};
@@ -203,6 +206,7 @@ namespace conjure::editor::ui {
         u64 sceneGeneration = 0;
         bool drawn = false;
         bool icons = false;
+        scene_icon_scale iconScale = {};
         bool precise = false;
         bool refreshAfterUpdate = false;
         u32 height = 0;
@@ -662,10 +666,6 @@ namespace conjure::editor::ui {
             return result;
         }
 
-        [[nodiscard]] core::json::document vec3_json(const math::vec3 &value) {
-            return core::json::array({value.x, value.y, value.z});
-        }
-
         /// <summary>
         /// The CPU's share of the last frames (their frame time less the pacer's sleep, as the engine's debug overlay
         /// counts it), averaged over up to 'frames'; nullopt before the first frame was measured.
@@ -1091,7 +1091,8 @@ namespace conjure::editor::ui {
         mSceneKeys = false;
         mNavigationKeys = mNavigation->flying;
         const bool switched = !mNavigation->same_project(context);
-        if (switched || (mNavigation->flying && (context.moment() != mNavigation->moment ||
+        const bool navigating = mNavigation->flying || mCameraDrag == camera_drag::ORBIT;
+        if (switched || (navigating && (context.moment() != mNavigation->moment ||
           context.current_view_mode() == editor_context::view_mode::TWO_D))) {
             end_navigation(context);
             mRightPress.reset();
@@ -1118,9 +1119,11 @@ namespace conjure::editor::ui {
         if (!is_open()) {
             return;
         }
+        context.camera().advance_axis_turn(kit::frame_seconds());
         const auto &settings = context.user_settings();
+        const bool needRings = mBox != nullptr || !context.selection().empty();
         mItems->collect(context, true, mBox != nullptr &&
-          precise_intersect(settings.boxSelection, settings.preciseIntersect));
+          precise_intersect(settings.boxSelection, settings.preciseIntersect), true, needRings);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         // The Scene panel keeps coverage for the theme and grid where an editor capture shows opaque grey.
         auto view = scene_panel_view(context, {}, context.current_shading_mode());
@@ -1204,7 +1207,8 @@ namespace conjure::editor::ui {
           editor_clip_from_world(context.camera(), mRectSize),
           context.debug_draw().icons,
           context.current_view_mode() == editor_context::view_mode::TWO_D,
-          view_range_of(context.camera())
+          view_range_of(context.camera()),
+          icon_scale_for(context, mRectSize.y, tokens.scale)
         );
         const std::optional<math::vec2> click = update_box(context, picture);
         draw_scene_marks(context, picture);
@@ -1223,8 +1227,7 @@ namespace conjure::editor::ui {
           mouse && picture.contains(*mouse) && kit::mouse_clicked(kit::mouse_button::LEFT) &&
           context.current_view_mode() != editor_context::view_mode::TWO_D &&
           has_flag(kit::modifiers_held(), platform::key_modifier_flags::ALT)) {
-            mCameraDrag = camera_drag::ORBIT;
-            kit::claim_alt_drag();
+            begin_orbit(context, false);
             kit::focus_window();
         }
         const bool rightPress = kit::mouse_clicked(kit::mouse_button::RIGHT);
@@ -1371,8 +1374,9 @@ namespace conjure::editor::ui {
         const box_mode mode = held_box_mode();
         const selection_set &selection = context.selection();
         const u32 height = context.viewport_height();
-        if (!changed && !mBox->refreshAfterUpdate && (!precise || height == mBox->height) &&
-            mBox->icons == context.debug_draw().icons && view == mBox->view &&
+        const auto iconScale = icon_scale_for(context, mRectSize.y, kit::require_kit().tokens().scale);
+        if (!changed && mBox->iconScale == iconScale && !mBox->refreshAfterUpdate &&
+            (!precise || height == mBox->height) && mBox->icons == context.debug_draw().icons && view == mBox->view &&
             mBox->area == mBox->found && mode == mBox->mode && style == mBox->style &&
             selection.primary() == mBox->active && std::ranges::equal(selection.guids(), mBox->before)) {
             return std::nullopt;
@@ -1388,6 +1392,7 @@ namespace conjure::editor::ui {
         mBox->precise = precise;
         mBox->view = view;
         mBox->icons = context.debug_draw().icons;
+        mBox->iconScale = iconScale;
         mBox->found = mBox->area;
         mBox->mode = mode;
         mBox->style = style;
@@ -1410,12 +1415,13 @@ namespace conjure::editor::ui {
         // LateUpdate can move or remove an icon after the panel update in either mode.
         const auto &settings = context.user_settings();
         const bool precise = precise_intersect(settings.boxSelection, settings.preciseIntersect);
-        mItems->collect(context, true, precise);
+        mItems->collect(context, true, precise, true, true);
         const box_view view = box_view_of(
           context.camera(), mRectSize.x / mRectSize.y, context.viewport_height()
         );
         mItems->project(view.clipFromWorld, context.debug_draw().icons,
-          context.current_view_mode() == editor_context::view_mode::TWO_D, view.range);
+          context.current_view_mode() == editor_context::view_mode::TWO_D, view.range,
+          icon_scale_for(context, mRectSize.y, kit::require_kit().tokens().scale));
         ++mBoxGathers;
         std::vector<core::uuid> taken = {};
         if (precise) {
@@ -1475,8 +1481,6 @@ namespace conjure::editor::ui {
     }
 
     namespace {
-        constexpr f32 SCENE_ICON_SIZE = 24.0f;
-
         // How wide the disc behind a selected icon is, in icons.
         constexpr f32 SELECTED_ICON_DISC = 1.25f;
 
@@ -1493,7 +1497,7 @@ namespace conjure::editor::ui {
         [[nodiscard]] theme_colour icon_ink(
           const std::optional<math::vec3> &tint, bool active, bool selected, const kit::token_set &tokens
         ) {
-            // A light keeps its own colour when it is selected: the box around it and the handles say that it is.
+            // A light keeps its own colour when it is selected: the ring and the handles say that it is.
             theme_colour ink = tokens.colour(selected ? kit::colour_token::ACCENT : kit::colour_token::BODY_TEXT);
             if (tint) {
                 ink.r = light_channel(tint->x);
@@ -1530,7 +1534,7 @@ namespace conjure::editor::ui {
     std::optional<core::uuid> viewport_panel::pick_target(editor_context &context, const math::vec2 &uv) {
         ++mPicks;
         if (context.debug_draw().icons && kit::current() != nullptr) {
-            const auto hit = mItems->hit(uv, mRectSize, SCENE_ICON_SIZE * kit::require_kit().tokens().scale);
+            const auto hit = mItems->hit(uv, mRectSize);
             if (hit && !context.scene().find_guid(*hit).is_null()) {
                 return hit;
             }
@@ -1654,11 +1658,25 @@ namespace conjure::editor::ui {
             auto &navigation = *mNavigation;
             // A field that was active as the previous project closed cannot commit into the new project.
             const kit::id_scope project(navigation.projectVersion);
-            const kit::label_props label = {.text = "Speed", .colour = kit::colour_token::MUTED};
-            const math::vec2 size = kit::measure(label, metrics, tokens);
-            if (space >= size.x + gap + fieldWidth) {
-                kit::label(label, take(size.x, size.y));
+            const f32 beforeGrid = std::min(std::round(20.0f * tokens.scale), rightGroup - cursor - fieldWidth);
+            const f32 fieldLeft = rightGroup - beforeGrid - fieldWidth;
+            if (fieldLeft >= cursor + side + gap) {
+                cursor = fieldLeft - side - gap;
+                {
+                    kit::widget_scope mark("fly.icon", take(side, side), {.interactive = false, .focusable = false});
+                    kit::require_kit().record().append_text(mark.record_index(), "Fly Speed");
+                    mark.describe(kit::colour_token::CLEAR, kit::colour_token::CLEAR, kit::colour_token::MUTED,
+                      kit::type_role::CONTROL);
+                    if (mark.visible()) {
+                        // The registry fits the longer edge in a square. The owner's 16 by 14 drawing is 16 high.
+                        const f32 pixels = 16.0f * tokens.scale * (16.0f / 14.0f);
+                        const math::vec2 origin = mark.bounds().centre() - math::vec2(pixels * 0.5f);
+                        mark.paint().icon("view.fly_speed", origin, pixels, kit::colour_token::MUTED);
+                    }
+                }
+                (void) kit::tooltip("Fly Speed");
             }
+            cursor = fieldLeft;
             const kit::number_field_props props = {
               .speed = 0.05,
               .minimum = static_cast<f64>(editor_camera::MIN_SPEED),
@@ -1773,6 +1791,7 @@ namespace conjure::editor::ui {
         mObjectShapesDrawn = 0;
         mObjectShapesPartial = false;
         mSelectedMarks.clear();
+        mRinged.clear();
         mCameraFrame = false;
         mCameraLabelLength = 0;
         if (!context.has_scene()) {
@@ -1787,20 +1806,23 @@ namespace conjure::editor::ui {
         const kit::clip_scope clip(paint, picture.inset(border));
         draw_editor_overlays(context, picture);
         draw_object_shapes(context, picture);
-        for (usize mark = 0; mark < mItems->marks().size(); ++mark) {
-            if (shows_selected(context, mItems->icons()[mItems->marks()[mark].index].guid)) {
+        const auto placements = mItems->placements();
+        for (usize mark = 0; mark < placements.size(); ++mark) {
+            const auto &place = placements[mark];
+            if (shows_selected(context, place.guid)) {
                 mSelectedMarks.push_back(mark);
-            } else {
-                draw_scene_icon(picture, mark, false);
+                mRinged.push_back(place.guid);
+            } else if (context.debug_draw().icons) {
+                draw_scene_icon(picture, mark, false, true);
             }
         }
+        std::sort(mRinged.begin(), mRinged.end());
         if (context.debug_draw().gizmos) {
             draw_camera_frame(context, picture);
         }
 
-        // The preview and any selected entity with no silhouette keep the picker's outline (3.16.3). That
-        // includes a light, camera or mesh still loading, and the whole selection without a picture to show.
-        // As before, the gizmo alone marks an empty with nothing to frame.
+        // A ring follows the icon, including during a box preview. Mesh and sprite silhouettes still draw.
+        // The metre-wide pick targets are never outlines. Undrawn meshes and sprites keep their box.
         const std::span<const core::uuid> outlined =
           is_drawing_box() ? std::span<const core::uuid>(mBox->selection) : context.selection().guids();
         if (outlined.empty()) {
@@ -1818,17 +1840,20 @@ namespace conjure::editor::ui {
                 break;
             }
             ++mOutlineVisits;
+            if (std::binary_search(mRinged.begin(), mRinged.end(), guid)) {
+                continue;
+            }
             const ecs::entity entity = scene.find_guid(guid);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             if (silhouettes && mSelection->marked(entity)) {
                 continue;
             }
 #endif
-            const std::optional<math::aabb> bounds = pick_bounds(scene, pickable, entity);
-            if (!bounds.has_value()) {
+            const auto box = find_pick_box(scene, pickable, entity);
+            if (!box || !box->drawn) {
                 continue;
             }
-            const std::optional<kit::rect> covered = screen_bounds(*bounds, clipFromWorld, picture);
+            const std::optional<kit::rect> covered = screen_bounds(world_box(*box), clipFromWorld, picture);
             if (!covered.has_value()) {
                 continue;
             }
@@ -1865,15 +1890,21 @@ namespace conjure::editor::ui {
         }
     }
 
-    void viewport_panel::draw_scene_icon(const kit::rect &picture, usize mark, bool selected) const {
+    void viewport_panel::draw_scene_icon(const kit::rect &picture, usize mark, bool selected, bool show) const {
         const kit::painter paint = kit::painter::window();
-        const scene_mark &place = mItems->marks()[mark];
+        const scene_mark &place = mItems->placements()[mark];
         const scene_icon &icon = mItems->icons()[place.index];
-        const f32 size = SCENE_ICON_SIZE * paint.tokens().scale;
+        const f32 size = place.diameter;
         const math::vec2 centre = picture.min + place.uv * mRectSize;
         if (selected) {
             // The middle of the gizmo lies under it and would show between the icon's lines.
-            paint.dot(centre, size * SELECTED_ICON_DISC, kit::colour_token::OVERLAY);
+            const f32 disc = size * SELECTED_ICON_DISC;
+            const f32 width = paint.tokens().px(kit::metric::OVERLINE);
+            paint.circle(centre, disc + 2.0f * width, kit::colour_token::ACCENT, width);
+            if (!show) {
+                return;
+            }
+            paint.dot(centre, disc, kit::colour_token::OVERLAY);
         }
         (void) kit::require_kit().icons().draw(
           *paint.draw_list(), icon.name, centre - math::vec2(size * 0.5f), size,
@@ -1887,7 +1918,7 @@ namespace conjure::editor::ui {
         const f32 border = context.play().is_editing() ? 0.0f : paint.tokens().px(kit::metric::OVERLINE);
         const kit::clip_scope clip(paint, picture.inset(border));
         for (const usize mark : mSelectedMarks) {
-            draw_scene_icon(picture, mark, true);
+            draw_scene_icon(picture, mark, true, context.debug_draw().icons);
         }
     }
 
@@ -2213,6 +2244,162 @@ namespace conjure::editor::ui {
         }
     }
 
+    void viewport_panel::draw_view_options(editor_context &context, const kit::rect &disc, bool twoD) {
+        auto &uiKit = kit::require_kit();
+        const auto &tokens = uiKit.tokens();
+        const auto px = [&](f32 logical) { return std::round(logical * tokens.scale); };
+        constexpr std::string_view MENU = "axis.options.menu";
+        constexpr std::string_view NAME = "View Options";
+        // The diagonal is the closest a ball can come to this corner. Keep its whole hit square free.
+        const f32 reach = VIEW_AXES_REACH * (disc.width() / VIEW_AXES_DIAMETER);
+        const f32 away = std::ceil(reach / std::sqrt(2.0f) + px(VIEW_AXES_BALL) * 0.5f);
+        const auto target = kit::rect::at(disc.centre() + math::vec2(away), math::vec2(std::max(16.0f, px(16.0f))));
+        {
+            kit::widget_scope arrow("axis.options", target, {.kind = kit::widget_kind::BUTTON, .focusable = false});
+            kit::detail::pointer_cursor(arrow);
+            uiKit.record().append_text(arrow.record_index(), NAME);
+            if (arrow.pressed()) {
+                kit::open_popup(MENU);
+            }
+            const auto edge = kit::is_popup_open(MENU) ? kit::colour_token::ACCENT :
+              arrow.hovered() || arrow.held() ? kit::colour_token::STRONG : kit::colour_token::LINE;
+            arrow.describe(kit::colour_token::OVERLAY, edge, kit::colour_token::CLEAR, kit::type_role::BODY);
+            if (arrow.visible()) {
+                const auto corner = disc.max - math::vec2(px(2.0f));
+                const std::array<math::vec2, 3> points = {
+                    corner - math::vec2(0.0f, px(9.0f)), corner, corner - math::vec2(px(9.0f), 0.0f),
+                };
+                arrow.paint().polygon(points, kit::colour_token::OVERLAY, edge);
+            }
+        }
+        (void) kit::tooltip(NAME);
+        const auto right = disc.max + math::vec2(0.0f, px(5.0f));
+        const kit::rect anchor{math::vec2(right.x - px(260.0f), disc.min.y), right};
+        const kit::popup_menu popup(MENU, {.anchor = anchor, .alignRight = true});
+        auto &settings = context.user_settings();
+        if (!popup.open()) {
+            if (mNavigation->sizeBeforeDrag) {
+                settings.sceneIconSize = *mNavigation->sizeBeforeDrag;
+                mNavigation->sizeBeforeDrag.reset();
+            }
+            return;
+        }
+        const auto save = [&](auto field) {
+            if (!context.keeps_column_widths()) {
+                return;
+            }
+            const auto &folder = context.user_config_directory();
+            const auto written = update_user_settings(folder, [&](editor_user_settings &state) {
+                state.*field = settings.*field;
+            });
+            if (!written.has_value() && !folder.empty() && !std::exchange(mOptionsSaveWarned, true)) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", support::failure_text(
+                  "Couldn't save View Options.", written.get_error().message(), support::SESSION_CHOICE
+                ));
+            }
+        };
+        const auto toggle = [&](std::string_view key, std::string_view label, bool editor_user_settings::*field) {
+            if (kit::menu_item(key, {.label = label, .checked = settings.*field})) {
+                settings.*field = !(settings.*field);
+                save(field);
+            }
+        };
+        // Use the menu items' inset for the headings, labels and right edges of both fields.
+        const auto row = [&](f32 height) {
+            const f32 inset = tokens.px(kit::metric::PAD_CONTROL);
+            return kit::rect::at(kit::layout_cursor(), math::vec2(px(252.0f), px(height))).inset(inset, 0.0f);
+        };
+        const auto caption = [&](std::string_view title, kit::rect area) {
+            area.max.x = area.min.x + px(100.0f);
+            kit::label({.text = title, .role = kit::type_role::CONTROL}, area);
+        };
+        const auto heading = [&](std::string_view title) {
+            kit::label({.text = title, .role = kit::type_role::CAPTION, .colour = kit::colour_token::MUTED},
+              row(20.0f));
+        };
+        const auto field = [&](const kit::rect &area, f32 width) {
+            const f32 height = tokens.px(kit::metric::CONTROL_TINY);
+            const f32 y = kit::centre_in(area.min.y, area.height(), height);
+            return kit::rect::at(math::vec2(area.max.x - px(width), y), math::vec2(px(width), height));
+        };
+        heading("Camera");
+        {
+            const kit::disabled_scope locked(twoD);
+            toggle("axis.smooth", "Smooth View Change", &editor_user_settings::smoothViewChange);
+            toggle("axis.ortho", "Ortho on Axis Select", &editor_user_settings::orthoOnAxisSelect);
+            const auto area = row(28.0f);
+            caption("Field of View", area);
+            const kit::layout_guard keep;
+            f32 angle = math::degrees(context.camera().vertical_fov());
+            const auto edit = kit::number_field("axis.fov", angle, {
+                .speed = 0.25, .minimum = 1.0, .maximum = 179.0, .unit = "°", .rounded = true,
+              }, field(area, 62.0f));
+            if (!twoD && (edit.changed || edit.cancelled)) {
+                support::fire_command(context, "view.set_camera", core::json::object({{"fov", angle}}));
+            }
+        }
+        kit::menu_separator();
+        heading("Icons");
+        toggle("axis.fixed", "Same Size at Any Distance", &editor_user_settings::sameSizeIcons);
+        const auto area = row(28.0f);
+        caption("Icon Size", area);
+        const kit::layout_guard keep;
+        const auto number = field(area, 58.0f);
+        const auto end = number.min.x - px(12.0f);
+        const auto start = end - px(54.0f);
+        const kit::rect track{math::vec2(start - px(6.0f), number.min.y), math::vec2(end + px(6.0f), number.max.y)};
+        if (slide_icon_size(settings.sceneIconSize, track, start, end)) {
+            save(&editor_user_settings::sceneIconSize);
+        }
+        i32 size = static_cast<i32>(settings.sceneIconSize);
+        const auto edit = kit::number_field("axis.size", size, {
+            .speed = 1.0, .minimum = 25.0, .maximum = 300.0, .unit = "%",
+          }, number);
+        if (edit.changed || edit.cancelled || edit.committed) {
+            settings.sceneIconSize = static_cast<u32>(size);
+            if (edit.committed) {
+                save(&editor_user_settings::sceneIconSize);
+            }
+        }
+    }
+
+    bool viewport_panel::slide_icon_size(u32 &size, const kit::rect &track, f32 start, f32 end) {
+        kit::widget_scope slider("axis.slider", track, {.focusable = false});
+        kit::detail::pointer_cursor(slider);
+        kit::require_kit().record().append_text(slider.record_index(), "Icon Size");
+        auto &original = mNavigation->sizeBeforeDrag;
+        bool commit = false;
+        if (kit::application_focus_lost() || kit::key_pressed(platform::key::ESCAPE)) {
+            if (original) {
+                size = *original;
+                original.reset();
+            }
+        } else if (original || (slider.held() && kit::mouse_clicked(kit::mouse_button::LEFT))) {
+            if (!original) {
+                original = size;
+            }
+            if (const auto mouse = kit::mouse_position()) {
+                const f32 ratio = std::clamp((mouse->x - start) / (end - start), 0.0f, 1.0f);
+                size = static_cast<u32>(std::round(25.0f + 275.0f * ratio));
+            }
+            if (!slider.held()) {
+                commit = *original != size;
+                original.reset();
+            }
+        }
+        if (slider.visible()) {
+            const auto paint = slider.paint();
+            const f32 scale = paint.tokens().scale;
+            const f32 y = track.centre().y;
+            const f32 fraction = (static_cast<f32>(size) - 25.0f) / 275.0f;
+            const math::vec2 knob(start + (end - start) * fraction, y);
+            paint.line({start, y}, {end, y}, kit::colour_token::CONTROL_LINE, 4.0f * scale);
+            paint.line({start, y}, knob, kit::colour_token::ACCENT, 4.0f * scale);
+            paint.dot(knob, 12.0f * scale, kit::colour_token::STRONG);
+        }
+        return commit;
+    }
+
     void viewport_panel::draw_view_axes(editor_context &context, const kit::rect &picture) {
         kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
@@ -2257,6 +2444,7 @@ namespace conjure::editor::ui {
                 }
             }
         }
+        draw_view_options(context, layout.disc, !snaps);
         if (!snaps) {
             return;
         }
@@ -2264,18 +2452,17 @@ namespace conjure::editor::ui {
         // must be the ball drawn on top (drawOrder is farthest first).
         for (auto order = layout.drawOrder.rbegin(); order != layout.drawOrder.rend(); ++order) {
             const view_axis &axis = layout.axes[*order];
-            if (axis.endOn) {
-                continue;
-            }
+            const std::string_view key = axis.endOn ? "axis.flip" : axis_key(axis.axis);
+            const std::string_view name = axis.endOn ? "View from the opposite side" : axis_name(axis.axis);
             const kit::rect ball = ball_area(axis, layout);
             kit::widget_options options = {};
             options.kind = kit::widget_kind::BUTTON;
             options.focusable = false;
             bool pressed = false;
             {
-                kit::widget_scope scope(axis_key(axis.axis), ball, options);
+                kit::widget_scope scope(key, ball, options);
                 kit::detail::pointer_cursor(scope);
-                kit.record().append_text(scope.record_index(), axis_name(axis.axis));
+                kit.record().append_text(scope.record_index(), name);
                 scope.describe(
                   axis_token(axis.axis),
                   scope.held() ? kit::colour_token::STRONG : kit::colour_token::CLEAR,
@@ -2286,17 +2473,17 @@ namespace conjure::editor::ui {
                 if (scope.visible() && (scope.shows(kit::item_state_flags::HOVERED) || scope.held())) {
                     const kit::metric width = scope.held() ? kit::metric::OVERLINE : kit::metric::LINE_WIDTH;
                     const f32 ring = tokens.px(width);
-                    scope.paint().circle(axis.tip, layout.ball, kit::colour_token::STRONG, ring);
+                    scope.paint().circle(
+                      axis.tip, axis.endOn ? layout.endDot : layout.ball, kit::colour_token::STRONG, ring
+                    );
                 }
                 pressed = scope.pressed();
             }
-            (void) kit::tooltip(axis_name(axis.axis));
+            (void) kit::tooltip(name);
             if (pressed) {
-                const math::vec3 position = axis_view_position(camera.position(), camera.target(), axis.axis);
-                support::fire_command(
-                  context,
-                  "view.set_camera",
-                  core::json::object({{"position", vec3_json(position)}, {"target", vec3_json(camera.target())}})
+                const auto &settings = context.user_settings();
+                context.camera().start_axis_turn(
+                  axis_direction(axis.axis), axis.endOn, settings.smoothViewChange, settings.orthoOnAxisSelect
                 );
             }
         }
@@ -2305,7 +2492,8 @@ namespace conjure::editor::ui {
     std::optional<math::vec2> viewport_panel::context_click(editor_context &context, bool hovered) {
         constexpr auto RIGHT = kit::mouse_button::RIGHT;
         const auto mouse = kit::mouse_position();
-        if ((mNavigation->flying && (mNavigation->moved || mNavigation->consumed)) || !mouse || !context.has_scene() ||
+        if (mCameraDrag == camera_drag::ORBIT || !mouse || !context.has_scene() ||
+          (mNavigation->flying && (mNavigation->moved || mNavigation->consumed)) ||
           kit::application_focus_lost() || kit::any_modal_open() ||
           kit::key_pressed(platform::key::ESCAPE) || mBox != nullptr || mGizmo.is_dragging()) {
             mRightPress.reset();
@@ -2417,6 +2605,16 @@ namespace conjure::editor::ui {
         }
     }
 
+    void viewport_panel::begin_orbit(editor_context &context, bool right) {
+        mCameraDrag = camera_drag::ORBIT;
+        mNavigation->moment = context.moment();
+        mNavigation->rightOrbit = right;
+        context.camera().cancel_axis_turn();
+        mNavigation->pivot = context.camera().orbit_pivot(context.viewport_aspect());
+        mRightPress.reset();
+        kit::claim_alt_drag();
+    }
+
     void viewport_panel::end_navigation(editor_context &context) {
         // Also called when a hidden panel or a closing workspace will no longer see a release.
         if (mLightHandles != nullptr) {
@@ -2448,10 +2646,13 @@ namespace conjure::editor::ui {
         const auto modifiers = kit::modifiers_held();
         nav.chipSeconds = std::max(nav.chipSeconds - kit::frame_seconds(), 0.0f);
         if (mCameraDrag == camera_drag::ORBIT) {
-            if (cancel || twoD || !kit::mouse_down(mouse_button::LEFT)) {
+            const auto button = nav.rightOrbit ? mouse_button::RIGHT : mouse_button::LEFT;
+            if (cancel || twoD || !kit::mouse_down(button)) {
                 end_navigation(context);
-            } else if (kit::mouse_dragging(mouse_button::LEFT)) {
-                camera.orbit(-delta.x * ORBIT_RADIANS_PER_PIXEL, delta.y * ORBIT_RADIANS_PER_PIXEL);
+            } else if (kit::mouse_dragging(button)) {
+                camera.orbit_around(
+                  nav.pivot, -delta.x * ORBIT_RADIANS_PER_PIXEL, delta.y * ORBIT_RADIANS_PER_PIXEL
+                );
             }
             return;
         }
@@ -2480,6 +2681,11 @@ namespace conjure::editor::ui {
                 } else if ((window == nullptr || window->current_cursor_mode() == platform::cursor_mode::NORMAL) &&
                   (context.play().is_editing() || kit::window_focused())) {
                     kit::focus_window();
+                    if (has_flag(modifiers, key_modifier_flags::ALT)) {
+                        begin_orbit(context, true);
+                        return;
+                    }
+                    camera.cancel_axis_turn();
                     mCameraDrag = camera_drag::RIGHT_BUTTON;
                     nav.flying = true;
                     nav.leavingText = text;
@@ -2493,6 +2699,7 @@ namespace conjure::editor::ui {
                     }
                 }
             } else if (hovered && kit::mouse_clicked(mouse_button::MIDDLE)) {
+                camera.cancel_axis_turn();
                 mCameraDrag = camera_drag::MIDDLE_BUTTON;
             }
         }

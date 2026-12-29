@@ -125,7 +125,8 @@ namespace conjure::editor::support {
             items.collect(context, false, precise);
             const box_view view = box_view_of(context.camera(), aspect, height);
             items.project(view.clipFromWorld, context.debug_draw().icons,
-              context.current_view_mode() == editor_context::view_mode::TWO_D, view.range);
+              context.current_view_mode() == editor_context::view_mode::TWO_D, view.range,
+              icon_scale_for(context, static_cast<f32>(height)));
             if (precise) {
                 candidates = items.candidates(items.targets().size());
                 box_frame_cache frames = {};

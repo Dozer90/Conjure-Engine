@@ -2249,6 +2249,62 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(vertices_in(panel, dim, area) == 0);
     }
 
+    TEST_CASE("viewport_panel - a light one metre away gets only its ring with Icons off") {
+        editor_test::headless_editor editor = {};
+        const auto lamp = editor.create_entity("Fill");
+        (void) editor.ok("component.add", core::json::object({{"entity", lamp}, {"type", "light"}}));
+        place_level_camera(editor);
+        use_theme(editor, "Autumn");
+        auto &context = editor.context();
+        context.camera().set_look_at(math::vec3(0.0f, 0.0f, 1.0f), math::vec3(0.0f));
+        context.selection().set(guids_of(lamp));
+        context.debug_draw().gizmos = false;
+        context.debug_draw().grid = false;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        for (const bool show : {true, false}) {
+            CAPTURE(show);
+            context.debug_draw().icons = show;
+            draw_pinned(editor, panel, scope);
+            const auto picture = picture_of(panel);
+            const auto centre = picture.centre();
+            const kit::rect area{centre - math::vec2(16.0f), centre + math::vec2(16.0f)};
+            const kit::rect ring{centre - math::vec2(17.0f), centre + math::vec2(17.0f)};
+            CHECK(panel.outline_count() == 0);
+            const auto mark = bounds_in(panel, token(kit::colour_token::ACCENT), picture.inset(90.0f));
+            CHECK(kit_test::near(mark, ring, 1.5f));
+            CHECK((vertices_in(panel, token(kit::colour_token::OVERLAY), area) > 0) == show);
+        }
+    }
+
+    TEST_CASE("viewport_panel - a resized selected icon wears its ring until the mark disappears") {
+        editor_test::headless_editor editor = {};
+        const auto lamp = editor.create_entity("Key");
+        (void) editor.ok("component.add", core::json::object({{"entity", lamp}, {"type", "light"}}));
+        place_level_camera(editor);
+        auto &context = editor.context();
+        context.selection().set(guids_of(lamp));
+        context.debug_draw().gizmos = false;
+        context.user_settings().sceneIconSize = 200;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const auto centre = picture_of(panel).centre();
+        const auto accent = token(kit::colour_token::ACCENT);
+        const kit::rect area{centre - math::vec2(35.0f), centre + math::vec2(35.0f)};
+        const kit::rect ring{centre - math::vec2(32.0f), centre + math::vec2(32.0f)};
+        CHECK(kit_test::near(bounds_in(panel, accent, area), ring, 1.5f));
+        CHECK(panel.outline_count() == 0);
+        context.user_settings().sameSizeIcons = false;
+        context.camera().set_look_at(math::vec3(0.0f, 0.0f, 500.0f), math::vec3(0.0f));
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.outline_count() == 0);
+        CHECK(vertices_in(panel, token(kit::colour_token::OVERLAY), area) == 0);
+        CHECK(vertices_in(panel, accent, area) == 0);
+    }
+
     TEST_CASE("viewport_panel - the nearest visible mark wins over the picture for selection and context") {
         editor_test::headless_editor editor = {};
         const auto back = add_centred_sprite(editor);
@@ -3889,6 +3945,59 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK_FALSE(has_recorded("create_empty"));
     }
 
+    TEST_CASE("viewport_panel - Alt and right keeps orbit after Alt release without flight or menu") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        scope.set_mouse(centre, false);
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Alt, true);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        CHECK_FALSE(editor.context().scene_flying());
+        io.AddKeyEvent(ImGuiMod_Alt, false);
+        draw();
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
+        draw();
+        const auto &camera = editor.context().camera();
+        CHECK(camera.position().x < -0.1f);
+        CHECK(camera.target() == math::vec3(0.0f));
+        CHECK_FALSE(editor.context().scene_flying());
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        CHECK_FALSE(has_recorded("create_empty"));
+
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        REQUIRE(editor.context().scene_flying());
+        io.AddKeyEvent(ImGuiMod_Alt, true);
+        draw();
+        CHECK(editor.context().scene_flying());
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        io.AddKeyEvent(ImGuiMod_Alt, false);
+        draw();
+    }
+
+    TEST_CASE("viewport_panel - view.focus supplies the orbit pivot until the scene changes") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        place_level_camera(editor);
+        (void) editor.ok("view.focus");
+        auto &camera = editor.context().camera();
+        const auto target = camera.target();
+        camera.pan({0.05f, 0.0f});
+        REQUIRE(camera.orbit_pivot(1.0f) == target);
+        (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+        CHECK(camera.orbit_pivot(1.0f) == camera.target());
+    }
+
     TEST_CASE("viewport_panel - Alt and left orbits about the target even over the selected handle") {
         editor_test::headless_editor editor = {};
         place_level_camera(editor);
@@ -4417,9 +4526,11 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(recorded_text(viewport_panel::GIZMOS_KEY) == "Gizmos");
         CHECK(recorded_text(viewport_panel::INFO_KEY) == "Info");
         CHECK_FALSE(has_recorded("focus"));
-        CHECK(find_text(kit::widget_kind::LABEL, "Speed") != nullptr);
+        CHECK(recorded_text("fly.icon") == "Fly Speed");
+        CHECK(recorded("fly.icon").bounds.max.x < recorded(FIELD).bounds.min.x);
+        CHECK(recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(FIELD).bounds.max.x == 20.0f);
         CHECK(viewport_panel::INFO_KEY == "info");
-        const f32 spacer = recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(FIELD).bounds.max.x;
+        const f32 spacer = recorded("fly.icon").bounds.min.x - recorded(viewport_panel::SHADED_KEY).bounds.max.x;
         CHECK(spacer > 100.0f);
         // Gizmos on by default, lit as Grid is (also on by default); Info off by default (item 8), clear.
         CHECK(recorded(viewport_panel::GIZMOS_KEY).fill == recorded(viewport_panel::GRID_KEY).fill);
@@ -4428,7 +4539,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK_FALSE(editor.context().debug_draw().info);
     }
 
-    TEST_CASE("viewport_panel - narrowing drops Speed text then its field before crowding any button") {
+    TEST_CASE("viewport_panel - narrowing drops the fly icon then its field before crowding any button") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(1000.0f, 600.0f));
@@ -4462,21 +4573,21 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
                 }
             };
             at(1000.0f);
-            REQUIRE(find_text(kit::widget_kind::LABEL, "Speed") != nullptr);
-            // Remove the unused middle space and the label's width, keeping the field and its gaps.
-            const f32 slack = recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(FIELD).bounds.max.x;
-            const f32 label = find_text(kit::widget_kind::LABEL, "Speed")->bounds.width();
-            at(1000.0f - slack - label + 12.0f * scale);
-            CHECK(find_text(kit::widget_kind::LABEL, "Speed") == nullptr);
+            REQUIRE(has_recorded("fly.icon"));
+            // Remove the unused middle space and the icon's width, keeping the field and its gaps.
+            const f32 slack = recorded("fly.icon").bounds.min.x - recorded(viewport_panel::SHADED_KEY).bounds.max.x;
+            const f32 icon = recorded("fly.icon").bounds.width();
+            at(1000.0f - slack - icon + 12.0f * scale);
+            CHECK_FALSE(has_recorded("fly.icon"));
             CHECK(has_recorded(FIELD));
             for (const f32 width : {338.0f * scale, 260.0f}) {
                 at(width);
-                CHECK(find_text(kit::widget_kind::LABEL, "Speed") == nullptr);
+                CHECK_FALSE(has_recorded("fly.icon"));
                 CHECK_FALSE(has_recorded(FIELD));
             }
             at(1000.0f);
             CHECK(has_recorded(FIELD));
-            CHECK(find_text(kit::widget_kind::LABEL, "Speed") != nullptr);
+            CHECK(has_recorded("fly.icon"));
         }
     }
 
@@ -4494,9 +4605,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             std::string_view icon;
             std::string_view tooltip;
         };
-        const std::array<strip_control, 8> controls = {{
+        const std::array<strip_control, 9> controls = {{
             {viewport_panel::ORTHOGRAPHIC_KEY, "view.orthographic", "Orthographic"},
             {viewport_panel::SHADED_KEY, "view.shading", "Shading: Lit"},
+            {"fly.icon", "view.fly_speed", "Fly Speed"},
             {viewport_panel::GRID_KEY, "view.grid", "Grid"},
             {viewport_panel::BOUNDS_KEY, "view.bounds", "Bounds"},
             {viewport_panel::PHYSICS_KEY, "view.physics", "Physics"},
@@ -4512,7 +4624,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             scratch._ResetForNewFrame();
             scratch.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(4096.0f, 4096.0f));
             const kit::painter paint(scratch, uiKit.kit());
-            paint.icon(icon, math::vec2(100.0f), paint.tokens().px(size), kit::colour_token::BODY_TEXT);
+            const f32 pixels = icon == "view.fly_speed" ? 16.0f * 16.0f / 14.0f : paint.tokens().px(size);
+            paint.icon(icon, math::vec2(100.0f), pixels, kit::colour_token::BODY_TEXT);
             return std::pair<usize, kit::rect>(
               kit_test::count_vertices(scratch, token(kit::colour_token::BODY_TEXT)),
               kit_test::vertex_bounds(scratch, token(kit::colour_token::BODY_TEXT))
@@ -4560,9 +4673,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         for (const kit::record_item &item : record().items()) {
             const bool inStrip = item.bounds.min.y >= strip.min.y && item.bounds.max.y <= strip.max.y;
             CAPTURE(record().text_of(item));
-            // The fly speed is a number, so its field has its name beside it (#489).
-            const bool speed = record().text_of(item) == "Speed";
-            CHECK_FALSE((item.kind == kit::widget_kind::LABEL && inStrip && !speed));
+            CHECK_FALSE((item.kind == kit::widget_kind::LABEL && inStrip));
         }
         CHECK(logs.count(core::log_level::WARN) == 0);
         // In 2D Orthographic is disabled, always on: its tooltip says so.
@@ -5110,7 +5221,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         test.move(0.25f, 1.75f);
         REQUIRE(test.panel.is_drawing_box());
         CHECK(context.selection().empty());
-        CHECK(test.panel.outline_count() == 1);
+        CHECK(test.panel.outline_count() == 0);
+        const auto centre = test.at(0.0f, 2.0f);
+        CHECK(vertices_in(test.panel, token(kit::colour_token::OVERLAY),
+          {centre - math::vec2(16.0f), centre + math::vec2(16.0f)}) > 0);
         const auto start = (test.at(-0.25f, 2.25f) - test.panel.rect_min()) / test.panel.rect_size();
         const auto end = (test.pointer - test.panel.rect_min()) / test.panel.rect_size();
         test.release();
@@ -5170,7 +5284,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         test.press(-0.25f, 2.25f);
         test.move(0.25f, 1.75f);
         REQUIRE(test.panel.is_drawing_box());
-        REQUIRE(test.panel.outline_count() == 1);
+        REQUIRE(test.panel.outline_count() == 0);
+        const auto centre = test.at(0.0f, 2.0f);
+        CHECK(vertices_in(test.panel, token(kit::colour_token::OVERLAY),
+          {centre - math::vec2(16.0f), centre + math::vec2(16.0f)}) > 0);
         test.scope.set_mouse(test.pointer, false);
         test.panel.update(context);
         move(leaving, 3.0f);
@@ -6239,6 +6356,146 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK_FALSE(has_recorded("axis.y"));
     }
 
+    TEST_CASE("viewport_panel - View Options changes only the chosen setting across two editors") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        context.set_keeps_column_widths(true);
+        const auto &folder = context.user_config_directory();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const usize history = context.undo().size();
+        const auto open = [&] {
+            const auto target = recorded("axis.options").bounds;
+            CHECK(recorded_text("axis.options") == "View Options");
+            CHECK(target.width() >= 16.0f);
+            CHECK(target.height() >= 16.0f);
+            scope.set_mouse(target.centre(), false);
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+            scope.set_mouse(target.centre(), true);
+            draw_pinned(editor, panel, scope);
+            scope.set_mouse(target.centre(), false);
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+            REQUIRE(has_recorded("axis.smooth"));
+            CHECK(panel.pick_count() == 0);
+        };
+        open();
+        CONJURE_REQUIRE_OK(update_user_settings(folder, [](editor_user_settings &settings) {
+            settings.matchGameExposure = false;
+        }));
+        click(editor, panel, scope, "axis.smooth");
+        CHECK_FALSE(context.user_settings().smoothViewChange);
+        open();
+        click(editor, panel, scope, "axis.ortho");
+        CHECK_FALSE(context.user_settings().orthoOnAxisSelect);
+        open();
+        click(editor, panel, scope, "axis.fixed");
+        CHECK_FALSE(context.user_settings().sameSizeIcons);
+        const auto saved = load_user_settings(folder).settings;
+        CHECK_FALSE(saved.smoothViewChange);
+        CHECK_FALSE(saved.orthoOnAxisSelect);
+        CHECK_FALSE(saved.sameSizeIcons);
+        CHECK_FALSE(saved.matchGameExposure);
+        CHECK(context.undo().size() == history);
+    }
+
+    TEST_CASE("viewport_panel - 2D locks the three camera choices and leaves icon sizing active") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        click(editor, panel, scope, "axis.options");
+        for (const auto key : {"axis.smooth", "axis.ortho", "##axis.fov"}) {
+            CAPTURE(key);
+            CHECK(recorded(key).has(kit::item_state_flags::DISABLED));
+        }
+        for (const auto key : {"axis.fixed", "axis.slider", "##axis.size"}) {
+            CAPTURE(key);
+            CHECK_FALSE(recorded(key).has(kit::item_state_flags::DISABLED));
+        }
+        click(editor, panel, scope, "axis.smooth");
+        CHECK(editor.context().user_settings().smoothViewChange);
+        click(editor, panel, scope, "axis.fixed");
+        CHECK_FALSE(editor.context().user_settings().sameSizeIcons);
+    }
+
+    TEST_CASE("viewport_panel - View Options edits the Scene angle and limits the percent drag") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        context.set_keeps_column_widths(true);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        draw();
+        click(editor, panel, scope, "axis.options");
+        draw();
+        const auto enter = [&](std::string_view key, const char *value) {
+            ImGui::ActivateItemByID(recorded(key).id);
+            ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+            draw();
+            draw();
+            ImGuiIO &io = ImGui::GetIO();
+            io.AddInputCharactersUTF8(value);
+            draw();
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            draw();
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            draw();
+        };
+        enter("##axis.fov", "84");
+        CHECK(math::degrees(context.camera().vertical_fov()) == doctest::Approx(84.0f));
+        enter("##axis.size", "125");
+        CHECK(context.user_settings().sceneIconSize == 125);
+        const auto track = recorded("axis.slider").bounds;
+        const auto move = [&](f32 x, bool held) {
+            scope.set_mouse(math::vec2(x, track.centre().y), held);
+            draw();
+        };
+        move(track.centre().x, false);
+        move(track.centre().x, true);
+        move(track.min.x - 1.0f, true);
+        CHECK(context.user_settings().sceneIconSize == 25);
+        move(track.max.x + 1.0f, true);
+        CHECK(context.user_settings().sceneIconSize == 300);
+        const auto &folder = context.user_config_directory();
+        CHECK(load_user_settings(folder).settings.sceneIconSize == 125);
+        move(track.max.x + 1.0f, false);
+        CHECK(load_user_settings(folder).settings.sceneIconSize == 300);
+    }
+
+    TEST_CASE("viewport_panel - the centre dot flips the axis immediately when smoothing is off") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        editor.context().user_settings().smoothViewChange = false;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        draw();
+        const auto centre = recorded("axis.flip").bounds.centre();
+        for (const f32 z : {-10.0f, 10.0f}) {
+            scope.set_mouse(centre, false);
+            draw();
+            draw();
+            scope.set_mouse(centre, true);
+            draw();
+            scope.set_mouse(centre, false);
+            draw();
+            CHECK(editor.context().camera().position().z == doctest::Approx(z));
+            CHECK(editor.context().camera().is_orthographic());
+            CHECK(panel.pick_count() == 0);
+        }
+    }
+
     TEST_CASE("viewport_panel - a click on a ball of the view-axes disc turns the 3D camera to look along its axis") {
         editor_test::headless_editor editor = {};
         (void) add_centred_sprite(editor);
@@ -6273,15 +6530,18 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         scope.set_mouse(at, false);
         draw_pinned(editor, panel, scope);
-        draw_pinned(editor, panel, scope);
+        for (int frame = 0; frame < 24; ++frame) {
+            draw_pinned(editor, panel, scope);
+        }
         const math::vec3 position = editor.context().camera().position();
         CHECK(position.x == doctest::Approx(0.0f).epsilon(1.0e-4));
         CHECK(position.y == doctest::Approx(distance).epsilon(1.0e-4));
         CHECK(position.z == doctest::Approx(0.0f).epsilon(1.0e-4));
         CHECK(glm::length(editor.context().camera().target()) < 1.0e-4f);
         CHECK(panel.pick_count() == 0);
-        // Seen from +Y the Y axis is end on: a dot, no ball to click.
+        // Seen from +Y the Y letter gives way to the opposite-side button.
         CHECK_FALSE(has_recorded("axis.y"));
+        CHECK(has_recorded("axis.flip"));
         CHECK(has_recorded("axis.x"));
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
@@ -6384,7 +6644,9 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         scope.set_mouse(at, false);
         draw_pinned(editor, panel, scope);
-        draw_pinned(editor, panel, scope);
+        for (int frame = 0; frame < 24; ++frame) {
+            draw_pinned(editor, panel, scope);
+        }
         // Looking along Z, from its positive side.
         const math::vec3 position = editor.context().camera().position();
         CHECK(std::abs(position.x) < 1.0e-3f);
@@ -7095,7 +7357,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(group_of(leaf) == rig);
         CHECK(std::min(rig, separate) == 1);
         CHECK(std::max(rig, separate) == 2);
-        CHECK(test.panel.outline_count() == 1);      // only the lamp has no drawn children
+        CHECK(test.panel.outline_count() == 0);      // both lights have icon rings
         CHECK(outline->width == doctest::Approx(2.0f));
         const theme_colour &tone = token(kit::colour_token::ACCENT);
         const core::rgba8 expected{tone.r, tone.g, tone.b, 255};
@@ -7119,11 +7381,18 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(changed->members.front().entityId == test.entity_of(other).index);
         CHECK(changed->members.front().group == 1);
         CHECK(outline->members.size() == 3);
-        CHECK(test.panel.outline_count() == 2);      // the rig now has no drawn children
+        CHECK(test.panel.outline_count() == 0);      // the rig keeps its ring without drawn children
+        context.debug_draw().icons = false;
+        test.frame();
+        CHECK(test.panel.outline_count() == 0);
+        context.debug_draw().icons = true;
         context.selection().set(guids_of(parent));
         test.frame();
         CHECK(test.request() == nullptr);
-        CHECK(test.panel.outline_count() == 1);
+        CHECK(test.panel.outline_count() == 0);
+        context.debug_draw().icons = false;
+        test.frame();
+        CHECK(test.panel.outline_count() == 0);
     }
 
     TEST_CASE("viewport_panel - the silhouette reaches past the box visit limit for a parent and individual picks") {
@@ -7219,7 +7488,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(test.panel.outline_count() == 0);
     }
 
-    TEST_CASE("viewport_panel - a selected sprite has only a silhouette and a light only a box in the same accent") {
+    TEST_CASE("viewport_panel - a selected sprite has a silhouette and a light a ring in the same accent") {
         selection_pictures test = {};
         const std::string sprite = test.add("Decal", "sprite");
         const std::string lamp = test.add("Lamp", "light");
@@ -7256,8 +7525,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             const core::rgba8 opaque{shown.r, shown.g, shown.b, 255};
             CHECK(outline->colour == opaque);
 
-            // Locate the one box at the lamp's pick bounds, away from the sprite.
-            CHECK(test.panel.outline_count() == 1);
+            CHECK(test.panel.outline_count() == 0);
             const auto bounds = pick_bounds(context.scene(), test.entity_of(lamp));
             REQUIRE(bounds.has_value());
             const kit::rect picture = picture_of(test.panel);
@@ -7265,8 +7533,9 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             const math::mat4 clip = camera.projection_matrix(picture.width() / picture.height()) * camera.view_matrix();
             const auto covered = screen_bounds(*bounds, clip, picture);
             REQUIRE(covered.has_value());
-            const kit::rect box = outline_around(*covered, kit::current()->tokens()).area;
-            CHECK(kit_test::near(bounds_in(test.panel, shown, box.inset(-6.0f)), box, 1.0f));
+            const auto centre = covered->centre();
+            const kit::rect ring{centre - math::vec2(17.0f), centre + math::vec2(17.0f)};
+            CHECK(kit_test::near(bounds_in(test.panel, shown, covered->inset(-20.0f)), ring, 1.5f));
         };
         test.frame();
         checkMixed(accent);
@@ -7297,10 +7566,17 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         REQUIRE(context.themes().active().name == "Autumn");
         test.frame();
         checkMixed(autumn.colours.accent);
+        context.debug_draw().icons = false;
+        test.frame();
+        checkMixed(autumn.colours.accent);
+        context.debug_draw().icons = true;
         context.selection().set(guids_of(lamp));
         test.frame();
         CHECK(test.request() == nullptr);
-        CHECK(test.panel.outline_count() == 1);
+        CHECK(test.panel.outline_count() == 0);
+        context.debug_draw().icons = false;
+        test.frame();
+        CHECK(test.panel.outline_count() == 0);
     }
 
     TEST_CASE("viewport_panel - a sprite whose packed alpha is zero keeps its pick box") {

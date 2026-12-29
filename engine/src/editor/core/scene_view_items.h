@@ -50,6 +50,17 @@ namespace conjure::editor {
       const math::mat4 &pose
     );
 
+    // Fixed pixels or the projected diameter of a world icon before perspective division.
+    struct scene_icon_scale {
+        f32 pixels = 0.0f;
+        bool world = false;
+        f32 interface = 1.0f;       // the UI scale, which a world icon's smallest and largest size follow
+
+        [[nodiscard]] bool operator==(const scene_icon_scale &) const = default;
+    };
+
+    [[nodiscard]] scene_icon_scale icon_scale_for(editor_context &context, f32 height, f32 scale = 1.0f);
+
     struct scene_icon {
         core::uuid guid = {};
         math::vec3 position = math::vec3(0.0f);
@@ -129,6 +140,7 @@ namespace conjure::editor {
             std::vector<scene_icon> mIcons = {};
             std::vector<object_shape> mShapes = {};
             std::vector<scene_mark> mMarks = {};
+            bool mShowIcons = false;
             std::optional<shape_target> mTarget = {};
 
         public:
@@ -137,7 +149,8 @@ namespace conjure::editor {
             }
 
             void collect(
-              editor_context &context, bool overlays = true, bool precise = false, bool includeIcons = true
+              editor_context &context, bool overlays = true, bool precise = false, bool includeIcons = true,
+              bool keepRings = false
             );
 
             [[nodiscard]] std::span<const box_target> targets() const noexcept {
@@ -149,7 +162,8 @@ namespace conjure::editor {
 
             // An icon shows while its object's position is in 'range', whichever way the camera looks.
             void project(
-              const math::mat4 &clipFromWorld, bool show, bool twoD = false, const view_range &range = {}
+              const math::mat4 &clipFromWorld, bool show, bool twoD = false, const view_range &range = {},
+              scene_icon_scale scale = {}
             );
 
             [[nodiscard]] std::span<const scene_icon> icons() const noexcept {
@@ -161,12 +175,17 @@ namespace conjure::editor {
                 return mShapes;
             }
 
-            [[nodiscard]] std::span<const scene_mark> marks() const noexcept {
+            // A ring can stay visible without exposing an invisible icon to clicks or selection boxes.
+            [[nodiscard]] std::span<const scene_mark> placements() const noexcept {
                 return mMarks;
             }
 
+            [[nodiscard]] std::span<const scene_mark> marks() const noexcept {
+                return mShowIcons ? placements() : std::span<const scene_mark>{};
+            }
+
             [[nodiscard]] std::optional<core::uuid> hit(
-              const math::vec2 &uv, const math::vec2 &size, f32 diameter
+              const math::vec2 &uv, const math::vec2 &size, f32 diameter = 24.0f
             ) const;
             // The boxes of the objects in 'range', which are the drawn ones.
             [[nodiscard]] overlay_walk draw_bounds(

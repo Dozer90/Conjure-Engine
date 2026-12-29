@@ -234,6 +234,14 @@ namespace conjure::editor {
             settings.groupDuplicates = root["groupDuplicates"].as_bool(true);
             settings.checkGameStartup = root["checkGameStartup"].as_bool(true);
             settings.showOnPlay = root["showOnPlay"].as_bool(true);
+            settings.smoothViewChange = root["smoothViewChange"].as_bool(true);
+            settings.orthoOnAxisSelect = root["orthoOnAxisSelect"].as_bool(true);
+            settings.sameSizeIcons = root["sameSizeIcons"].as_bool(true);
+            const auto iconSize = root["sceneIconSize"];
+            const i64 percent = iconSize.as_i64(100);
+            if (iconSize.is_integer() && percent >= 25 && percent <= 300) {
+                settings.sceneIconSize = static_cast<u32>(percent);
+            }
             settings.matchGameExposure = root["matchGameExposure"].as_bool(true);
             settings.graphicsBackend =
               parse_graphics_backend(root["graphicsBackend"].as_string()).value_or(settings.graphicsBackend);
@@ -357,6 +365,18 @@ namespace conjure::editor {
             }
             if (!settings.showOnPlay || document.root().contains("showOnPlay")) {
                 document.set("showOnPlay", settings.showOnPlay);
+            }
+            if (!settings.smoothViewChange || document.root().contains("smoothViewChange")) {
+                document.set("smoothViewChange", settings.smoothViewChange);
+            }
+            if (!settings.orthoOnAxisSelect || document.root().contains("orthoOnAxisSelect")) {
+                document.set("orthoOnAxisSelect", settings.orthoOnAxisSelect);
+            }
+            if (!settings.sameSizeIcons || document.root().contains("sameSizeIcons")) {
+                document.set("sameSizeIcons", settings.sameSizeIcons);
+            }
+            if (settings.sceneIconSize != 100 || document.root().contains("sceneIconSize")) {
+                document.set("sceneIconSize", settings.sceneIconSize);
             }
             if (!settings.matchGameExposure || document.root().contains("matchGameExposure")) {
                 document.set("matchGameExposure", settings.matchGameExposure);

@@ -179,12 +179,14 @@ namespace conjure::editor {
         camera.fit_far(mReach);
     }
 
-    void scene_view_items::collect(editor_context &context, bool overlays, bool precise, bool includeIcons) {
+    void scene_view_items::collect(
+      editor_context &context, bool overlays, bool precise, bool includeIcons, bool keepRings
+    ) {
         mMarks.clear();
         auto &camera = context.camera();
         const bool fit = context.current_view_mode() != editor_context::view_mode::TWO_D;
         const bool bounds = overlays && context.debug_draw().bounds;
-        const bool icons = includeIcons && context.debug_draw().icons;
+        const bool icons = includeIcons && (context.debug_draw().icons || keepRings);
         const core::uuid primary = icons && fit && context.debug_draw().gizmos ?
           context.selection().primary() : core::uuid{};
         const bool needed = context.has_scene() && (fit || bounds || icons || precise);
@@ -198,7 +200,7 @@ namespace conjure::editor {
           .fit = fit,
           .bounds = bounds,
           .icons = icons,
-          .shapes = icons && overlays,
+          .shapes = icons && overlays && context.debug_draw().icons,
           .precise = precise,
         };
         if (needed && request == mInputs && current(*request.source)) {
@@ -313,7 +315,7 @@ namespace conjure::editor {
                                 icon.position = math::vec3(pose[3]);
                                 icon.active = source.enabled && scene.is_active(entity);
                                 mIcons.push_back(icon);
-                                if (overlays) {
+                                if (request.shapes) {
                                     ecs::component_mask selected = {};
                                     selected.set(source.id);
                                     if (auto shape = object_shape_of(world, entity, selected, ids, pose)) {
@@ -412,13 +414,22 @@ namespace conjure::editor {
         fit_view(camera, true);
     }
 
+    scene_icon_scale icon_scale_for(editor_context &context, f32 height, f32 scale) {
+        const auto &settings = context.user_settings();
+        const f32 factor = static_cast<f32>(settings.sceneIconSize) / 100.0f;
+        if (settings.sameSizeIcons) {
+            return {24.0f * scale * factor, false};
+        }
+        // Half a metre, projected onto half the image height per clip unit. Only perspective divides by depth.
+        const f32 vertical = std::abs(context.camera().projection_matrix(1.0f)[1][1]);
+        return {0.5f * factor * vertical * (height * 0.5f), true, scale};
+    }
+
     void scene_view_items::project(
-      const math::mat4 &clipFromWorld, bool show, bool twoD, const view_range &range
+      const math::mat4 &clipFromWorld, bool show, bool twoD, const view_range &range, scene_icon_scale scale
     ) {
         mMarks.clear();
-        if (!show) {
-            return;
-        }
+        mShowIcons = show;
         const bool clipDepth = !twoD;
         for (usize index = 0; index < mIcons.size(); ++index) {
             const scene_icon &icon = mIcons[index];
@@ -435,7 +446,16 @@ namespace conjure::editor {
                 continue;
             }
             const math::vec2 uv = math::vec2(clip.x, -clip.y) * (0.5f / clip.w) + math::vec2(0.5f);
-            mMarks.push_back({icon.guid, uv, depth, index});
+            f32 diameter = scale.pixels;
+            if (scale.world) {
+                const f32 projected = diameter / clip.w;
+                if (!(projected >= 4.0f * scale.interface)) {
+                    continue;
+                }
+                // Whole pixels bound the number of tessellations cached during a dolly.
+                diameter = std::round(std::min(projected, 64.0f * scale.interface));
+            }
+            mMarks.push_back({icon.guid, uv, depth, index, diameter});
         }
         // Paint back to front in reverse Z. The hit test reads the same order backwards.
         std::sort(mMarks.begin(), mMarks.end(), [](const scene_mark &a, const scene_mark &b) {
@@ -444,7 +464,7 @@ namespace conjure::editor {
     }
 
     usize scene_view_items::candidates(usize boxes) const noexcept {
-        for (const auto &mark : mMarks) {
+        for (const auto &mark : marks()) {
             if (!mIcons[mark.index].hasBox) {
                 ++boxes;
             }
@@ -455,9 +475,11 @@ namespace conjure::editor {
     std::optional<core::uuid> scene_view_items::hit(
       const math::vec2 &uv, const math::vec2 &size, f32 diameter
     ) const {
-        for (auto it = mMarks.rbegin(); it != mMarks.rend(); ++it) {
+        const auto visible = marks();
+        for (auto it = visible.rbegin(); it != visible.rend(); ++it) {
             const auto offset = glm::abs((uv - it->uv) * size);
-            if (std::max(offset.x, offset.y) <= diameter * 0.5f) {
+            const f32 pixels = it->diameter > 0.0f ? it->diameter : diameter;
+            if (std::max(offset.x, offset.y) <= pixels * 0.5f) {
                 return it->guid;
             }
         }

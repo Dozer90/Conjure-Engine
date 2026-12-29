@@ -12,6 +12,7 @@ namespace conjure::editor {
         constexpr f32 MIN_DISTANCE = 0.01f;
         constexpr f32 MAX_PITCH = 1.5533f;      // 89 degrees
         constexpr f32 MAX_FOV_DEGREES = 180.0f;
+        constexpr f32 AXIS_TURN_SECONDS = 0.3f;
 
         /// <summary>
         /// An orthographic height held to the camera's range (a finite zoom at either end).
@@ -81,6 +82,7 @@ namespace conjure::editor {
     }
 
     void editor_camera::set_look_at(const math::vec3 &position, const math::vec3 &target) {
+        cancel_axis_turn();
         const math::vec3 offset = target - position;
         if (glm::dot(offset, offset) < MIN_DISTANCE * MIN_DISTANCE) {
             const math::vec3 direction = forward();
@@ -120,6 +122,8 @@ namespace conjure::editor {
             mOrthographicHeight = held_height(radius * 2.2f);
         }
         reset_flight();
+        cancel_axis_turn();
+        mOrbitPoint = center;
         mTarget = center;
         mPlaneDepth = center.z;
         mPosition = position;
@@ -137,15 +141,115 @@ namespace conjure::editor {
         }
     }
 
-    void editor_camera::orbit(f32 yawRadians, f32 pitchRadians) {
+    void editor_camera::start_axis_turn(const math::vec3 &axis, bool flip, bool smooth, bool orthographic) {
+        const f32 distance = glm::length(mPosition - mTarget);
+        if (!(distance > 0.0f) || !std::isfinite(distance)) {
+            return;
+        }
+        const math::mat3 basis = glm::transpose(math::mat3(view_matrix()));
+        const math::vec3 up(0.0f, 1.0f, 0.0f);
+        axis_turn turn = {};
+        turn.from = glm::normalize(glm::quat_cast(basis));
+        turn.distance = distance;
+        turn.orthographic = orthographic;
+        if (flip) {
+            // A half turn reflects each vector through the rotation axis. At a pole keep screen right.
+            const math::vec3 around = axis.y != 0.0f ? basis[0] : up;
+            for (glm::length_t i = 0; i < 3; ++i) {
+                turn.to[i] = 2.0f * glm::dot(around, basis[i]) * around - basis[i];
+            }
+        } else {
+            const math::vec3 right = axis.y != 0.0f ? math::vec3(1.0f, 0.0f, 0.0f) : glm::cross(up, axis);
+            turn.to = math::mat3(right, glm::cross(axis, right), axis);
+        }
+        mOrbitPoint = mTarget;
+        mTurn = turn;
+        if (!smooth) {
+            advance_axis_turn(AXIS_TURN_SECONDS);
+        }
+    }
+
+    void editor_camera::advance_axis_turn(f32 seconds) {
+        if (!mTurn || !(seconds > 0.0f)) {
+            return;
+        }
+        auto &turn = *mTurn;
+        turn.elapsed += seconds;
+        math::mat3 basis = turn.to;
+        const bool finished = turn.elapsed >= AXIS_TURN_SECONDS;
+        if (!finished) {
+            const f32 t = turn.elapsed / AXIS_TURN_SECONDS;
+            const f32 eased = t * t * (3.0f - 2.0f * t);
+            const math::quat to = glm::normalize(glm::quat_cast(turn.to));
+            basis = glm::mat3_cast(glm::normalize(glm::slerp(turn.from, to, eased)));
+        }
         reset_flight();
-        mPosition = mTarget + orbit_offset(mPosition - mTarget, yawRadians, pitchRadians);
-        mUp = math::vec3(0.0f, 1.0f, 0.0f);
+        mPosition = mTarget + basis[2] * turn.distance;
+        mUp = basis[1];
+        if (finished) {
+            if (turn.orthographic && !mOrthographic) {
+                set_orthographic_height(world_units_per_pixel(1.0f));
+                mOrthographic = true;
+                mAxisProjection = true;
+            }
+            mTurn.reset();
+        }
+    }
+
+    void editor_camera::resume_perspective(math::vec3 pivot) noexcept {
+        if (!mAxisProjection) {
+            return;
+        }
+        // Match the orthographic height at the pivot's depth, even if panning moved it off centre.
+        const math::vec3 heading = forward();
+        const f32 distance = mOrthographicHeight / (2.0f * std::tan(mVerticalFovRadians * 0.5f));
+        if (std::isfinite(distance) && distance > 0.0f) {
+            mPosition += heading * (glm::dot(pivot - mPosition, heading) - distance);
+            mTarget = mPosition + heading * distance;
+            reset_flight();
+        }
+        mOrthographic = false;
+        mAxisProjection = false;
+    }
+
+    math::vec3 editor_camera::orbit_pivot(f32 aspect) const noexcept {
+        if (mOrbitPoint) {
+            const auto clip = projection_matrix(aspect) * view_matrix() * math::vec4(*mOrbitPoint, 1.0f);
+            if (clip.w > 0.0f && std::abs(clip.x) <= clip.w && std::abs(clip.y) <= clip.w &&
+              clip.z >= 0.0f && clip.z <= clip.w) {
+                return *mOrbitPoint;
+            }
+        }
+        return mTarget;
+    }
+
+    void editor_camera::orbit(f32 yawRadians, f32 pitchRadians) {
+        orbit_around(mTarget, yawRadians, pitchRadians);
+    }
+
+    void editor_camera::orbit_around(math::vec3 pivot, f32 yawRadians, f32 pitchRadians) {
+        cancel_axis_turn();
+        if (yawRadians == 0.0f && pitchRadians == 0.0f) {
+            return;
+        }
+        resume_perspective(pivot);
+        const math::mat3 basis = glm::transpose(math::mat3(view_matrix()));
+        const f32 pitch = std::asin(std::clamp(basis[2].y, -1.0f, 1.0f));
+        // A top/bottom axis view starts outside the normal pitch limits. Let it leave the pole gradually.
+        const f32 next = std::clamp(pitch + pitchRadians, std::min(-MAX_PITCH, pitch), std::max(MAX_PITCH, pitch));
+        const math::quat spin = glm::angleAxis(yawRadians, math::vec3(0.0f, 1.0f, 0.0f)) *
+          glm::angleAxis(pitch - next, basis[0]);
+        reset_flight();
+        mPosition = pivot + spin * (mPosition - pivot);
+        mTarget = pivot + spin * (mTarget - pivot);
+        mUp = spin * basis[1];
     }
 
     void editor_camera::fly(const flight &motion) {
+        cancel_axis_turn();
         const math::vec3 up(0.0f, 1.0f, 0.0f);
         if (motion.look != math::vec2(0.0f) && std::isfinite(motion.look.x) && std::isfinite(motion.look.y)) {
+            resume_perspective(mTarget);
             const auto offset = mFlightAim == math::vec3(0.0f) ? mPosition - mTarget : -mFlightAim;
             mFlightAim = -orbit_offset(offset, -motion.look.x, -motion.look.y);
             mUp = up;
@@ -190,6 +294,7 @@ namespace conjure::editor {
     }
 
     void editor_camera::pan(const math::vec2 &viewOffset) {
+        cancel_axis_turn();
         const math::mat4 worldFromView = world_from_view();
         const math::vec3 right = math::vec3(worldFromView[0]);
         const math::vec3 up = math::vec3(worldFromView[1]);
@@ -208,6 +313,7 @@ namespace conjure::editor {
         if (!(factor > 0.0f) || !std::isfinite(factor)) {
             return;
         }
+        cancel_axis_turn();
         if (mOrthographic) {
             mOrthographicHeight = held_height(mOrthographicHeight * factor);
             return;
@@ -220,11 +326,14 @@ namespace conjure::editor {
 
     void editor_camera::set_vertical_fov(f32 radians) noexcept {
         if (std::isfinite(radians)) {
+            cancel_axis_turn();
             mVerticalFovRadians = std::clamp(radians, 0.01f, 3.1f);
         }
     }
 
     void editor_camera::set_orthographic(bool orthographic) noexcept {
+        cancel_axis_turn();
+        mAxisProjection = false;
         mOrthographic = orthographic;
     }
 
@@ -397,6 +506,10 @@ namespace conjure::editor {
             }
         }
 
+        cancel_axis_turn();
+        if (value.contains("orthographic")) {
+            mAxisProjection = false;
+        }
         mVerticalFovRadians = fovRadians;
         mOrthographic = orthographic;
         mOrthographicHeight = orthographicHeight;

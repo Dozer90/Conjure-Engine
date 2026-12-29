@@ -7,6 +7,8 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <optional>
+
 // The editor viewport camera (docs/design/04_editor.md 4.1, 7): lives in core so view.pick, view.set_camera and
 // view.focus work headless. An orbit camera (position, target, up) with perspective or orthographic projection;
 // the reverse-Z convention of the renderer is used for the projection matrix so gizmos and picking agree with
@@ -63,6 +65,19 @@ namespace conjure::editor {
             f32 mFittedFar = 1000.0f;
             bool mExplicitFar = false;
             bool mOrthographic = false;
+            bool mAxisProjection = false;
+            std::optional<math::vec3> mOrbitPoint = {};
+
+            struct axis_turn {
+                math::quat from = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                math::mat3 to = math::mat3(1.0f);
+                f32 distance = 0.0f;
+                f32 elapsed = 0.0f;
+                bool orthographic = false;
+            };
+            std::optional<axis_turn> mTurn = {};
+
+            void resume_perspective(math::vec3 pivot) noexcept;
 
             void reset_flight() noexcept;
             void update_flight_target() noexcept;
@@ -91,6 +106,29 @@ namespace conjure::editor {
             /// Rotates around the target by yaw and pitch (radians); pitch is clamped short of the poles.
             /// </summary>
             void orbit(f32 yawRadians, f32 pitchRadians);
+
+            /// <summary>Latch the last focus point for a drag if it is in the picture, else the view centre.</summary>
+            [[nodiscard]] math::vec3 orbit_pivot(f32 aspect) const noexcept;
+
+            /// <summary>Rotate both eye and direction around a fixed point, keeping it in place on screen.</summary>
+            void orbit_around(math::vec3 pivot, f32 yawRadians, f32 pitchRadians);
+
+            /// <summary>Turn to a positive unit axis, or flip the current end-on view to its opposite.</summary>
+            void start_axis_turn(const math::vec3 &axis, bool flip, bool smooth, bool orthographic);
+
+            /// <summary>Advance a pending Scene view turn by this frame's elapsed seconds.</summary>
+            void advance_axis_turn(f32 seconds);
+
+            /// <summary>Give control back to the user at the pose reached so far.</summary>
+            void cancel_axis_turn() noexcept {
+                mTurn.reset();
+            }
+
+            /// <summary>Release the old scene's focus and any unfinished turn without moving the view.</summary>
+            void forget_scene() noexcept {
+                cancel_axis_turn();
+                mOrbitPoint.reset();
+            }
 
             /// <summary>
             /// Turns in place and moves the eye and target together, taking at most a tenth of a second.

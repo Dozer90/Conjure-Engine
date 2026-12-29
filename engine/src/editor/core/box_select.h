@@ -136,6 +136,7 @@ namespace conjure::editor {
         math::vec2 uv = math::vec2(0.0f);
         f32 depth = 0.0f;
         usize index = 0;
+        f32 diameter = 0.0f;
     };
 
     /// <summary>

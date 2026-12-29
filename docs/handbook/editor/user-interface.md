@@ -367,8 +367,8 @@ alone and never into the renderer's debug draw, so the Game view, screenshots an
 **The options strip.** The 32 px strip above the picture (`draw_options_strip`) holds controls 24 px tall: a button with
 text, then icons, whose accessible names are their tooltips (in 2D, Orthographic's adds that it is always on). From the
 left: the button that says 2D or 3D, the view it is in (`view.set_mode`; its accessible name is that text, its tooltip
-"2D view" or "3D view"), Orthographic (`view.set_camera`, locked on in 2D), Shaded, in 3D the fly speed where there is
-room for it, and at the right the Grid, Bounds, Physics, Icons, Gizmos, and Info toggles of
+"2D view" or "3D view"), Orthographic (`view.set_camera`, locked on in 2D), Shaded, then on the right the
+3D fly speed (icon first to go, then the field), and the Grid, Bounds, Physics, Icons, Gizmos and Info toggles of
 `editor_context::debug_draw_flags` (`view.debug_draw`). F focuses (`view.focus`). Shaded is an icon button with a
 dropdown arrow whose menu chooses Lit or Ambient occlusion through `view.set_debug_view`; it shows `view.shading` while
 the view is lit and `view.shading.occlusion`, in the accent tone, while Ambient occlusion is on. The menu's Match game
@@ -392,7 +392,14 @@ drag keeps the operation it began with. `update()` ends a gizmo drag whose windo
 a switched tab cannot leave the undo transaction open. The view-axes disc, the stats card and the cursor chip claim
 the picture's room in that order (`scene_overlay`). While playing or paused, the play outline, 2 px of the play
 colour around the picture, is stroked last in the picture's own clip, so it stays closed on all four sides over the
-marks, the gizmo's handles and every overlay. No banner marks play: the outline does.
+marks, the gizmo's handles and every overlay. The outline alone marks play.
+
+**The axis disc.** In 3D a ball turns the camera about the view target and the centre dot reverses the view.
+The triangle opens View Options. The camera switches set whether the turn takes 0.3 s or happens at once
+and whether it ends in orthographic projection. Field of View edits the camera directly. The icon rows
+also work in 2D. The panel and `selection.box` use the same projected marks. The selection and box preview
+ring the selected icon's disc. Hiding the icons leaves the ring alone, without outlining the pick bounds.
+See [the Scene panel](editor/guides/workspace-ui.md) for input and selection.
 
 **The Game picture** is drawn over black with the play border while playing or paused. When the project has an aspect
 ratio, the picture is the largest of that shape in the panel, between black bars, and the play border stays at the

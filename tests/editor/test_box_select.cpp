@@ -598,6 +598,28 @@ TEST_SUITE("editor/box_select") {
         }
     }
 
+    TEST_CASE("selection.box - a world icon joins a tiny box only from four pixels up") {
+        editor_test::headless_editor editor = {};
+        const auto camera = editor.create_entity("Camera");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.context().camera().set_orthographic_height(16.0f);
+        editor.context().user_settings().sameSizeIcons = false;
+        editor.pump(2);
+        auto args = corners(0.495f, 0.495f, 0.505f, 0.505f);
+        args.set("style", "intersect");
+        args.set("aspect", 1.0f);
+        args.set("viewportHeight", 128);
+        for (const bool precise : {false, true}) {
+            CAPTURE(precise);
+            args.set("precise", precise);
+            editor.context().user_settings().sceneIconSize = 99;
+            CHECK(picked(editor.ok("selection.box", args)).empty());
+            editor.context().user_settings().sceneIconSize = 100;
+            CHECK(picked(editor.ok("selection.box", args)) == sorted({camera}));
+        }
+    }
+
     TEST_CASE("selection.box - ordinary styles count the centre of a shown camera icon") {
         editor_test::headless_editor editor = {};
         const auto camera = editor.create_entity("Camera");

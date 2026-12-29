@@ -925,13 +925,11 @@ A file that is damaged or was changed by another editor turns saving off instead
 Only the Scene panel supplies a `selection_outline` with its picture. Each outermost selected entity and
 its active descendants share a group. The panel resolves their membership again on every update and reuses
 the request when it is unchanged. Consecutive meshes sharing an asset need one lookup per picture. A
-selected entity without drawable geometry in its subtree retains its box or icon. A sprite whose alpha
-rounds to zero contributes no silhouette. A click takes effect after the marks of the queued picture
-have been drawn. Dragging a selection box uses the existing preview through the release frame.
-The silhouette and the selection box both use the theme's opaque accent. A selected sprite beside a
-selected light gets a silhouette with a dark outer edge, while the light gets a box. The silhouette uses
-the previous draw's editor and framebuffer scales. If the outline pipeline fails, the panel draws boxes
-while the renderer retries.
+selected mesh or sprite awaiting a silhouette can use its box. A sprite whose alpha rounds to zero
+contributes no silhouette. A click takes effect after the queued picture's marks. Dragging a selection box
+uses the preview through the release frame. Selected icons and previews get an accent ring immediately
+outside the disc. With Icons off the ring stays alone. No camera, light or sound gets an outline from its
+pick bounds. Mesh and sprite silhouettes still draw and use the previous draw's editor and framebuffer scales.
 
 Show on Play remembers the front tab in each group for one Play session. Stop can restore the tab that Game
 covered while another panel keeps the keyboard. A change of tab in Game's group, a move or close of either
@@ -1081,7 +1079,13 @@ The shell after editor UX round 2 (2026-12-09):
 - Scene right clicks share the Hierarchy row menu and the left button's pick. Releasing over empty space
   offers Create empty at the asset drop point. Hold right in 3D to look around and fly with WASD and E/Q.
   Shift triples speed. The wheel scales it by 1.2 per notch, with the speed saved on release under
-  `.conjure/editor_camera.json`. Hold Alt and drag with the left button to orbit.
+  `.conjure/editor_camera.json`. Alt with left or right drag in 3D latches an orbit through release.
+  F or `view.focus` sets a point that survives camera motion. The orbit uses it if visible at the press,
+  otherwise the current view target. A scene change clears the point. An axis click sets it to the target.
+  The disc's centre dot reverses the view. Axis turns ease over 0.3 s with Smooth View Change. Ortho on Axis
+  Select matches the focal height on completion. Only automatic ortho returns on manual rotation.
+  Both settings start on. View Options edits them and the two icon preferences per user, one field per
+  update. Field of View goes directly to the camera. Fly speed sits just before Grid in 3D.
   The automatic 3D far follows the furthest object's distance from the camera, from 1,000 to 65,504 m. An explicit far
   plane takes priority. In perspective a far is a distance, so drops, the selection box, icons, the grid and overlay
   lines ask core/view_range what the picture still shows. `view.get_camera` reports `autoFar`. Sending a numeric far fixes it, and null restores fitting.
@@ -1094,12 +1098,14 @@ The shell after editor UX round 2 (2026-12-09):
   their local poses even outside the hierarchy. Game cameras keep their own planes. Flying leaves
   the editing depth for 2D unchanged. The perspective grid scales with height as well as range.
   The kit provides the Scene light marks (sun, bulb and cone) and the Icons switch as original SVG paths.
-  Icons starts on each session. Each object gets one 24 px mark for its first enabled light, camera,
-  or audio source, in that order. If all are off, the first present component supplies the mark.
+  Icons starts on each session. Each object gets one mark for its first enabled light, camera, audio
+  source or particle emitter, in that order. If all are off, the first present component supplies the mark.
+  Same Size at Any Distance starts on (24 px). Off, the mark spans half a metre, capped at 64 px and
+  omitted below 4 px. Icon Size scales the fixed or world diameter from 25% to 300%.
   The mark and its matching shape share one half-strength state when the component or object is off.
   Handles have first choice, then the nearest mark, then the ordinary picker.
   Both 3D projections clip marks against the camera planes. Only 2D takes marks by XY alone.
-  A Scene box also takes visible icon centres. The protocol's picking and box commands stay geometric.
+  A Scene box and `selection.box` also take visible icon centres. `view.pick` remains geometric.
 - For a click or `view.pick` at a position in the view, Screen sprites come before world geometry. The
   front rectangle wins in sprite draw order. The hit is at distance zero, with no surface normal.
   Ordinary boxes use the same pixel projection as Precise Intersect. An object with a mesh can also
