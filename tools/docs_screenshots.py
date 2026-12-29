@@ -37,8 +37,9 @@ after "waitFrames" frames (default DEFAULT_WAIT_FRAMES). "crop" keeps one rectan
 window pixels: the editor cannot say where a panel is, so the rectangle is measured on a whole-window picture. "ignore"
 lists rectangles, in window pixels too, whose pixels may change from run to run (the console's times). In any text,
 ${work} is the run root, where a page's project.create makes its project. The tool then opens that project as a game
-maker opens a project they made: it trusts it for this editor's session alone (project.trust, remember false: nothing
-is kept on the machine) and sends project.open, which restarts the editor's engine in a new window. Once the new
+maker opens a project they made: it trusts it (project.trust, remember false; the editor may already have remembered
+the project it made, in the run's own trust store: nothing is kept in the user's) and sends project.open, which
+restarts the editor's engine in a new window. Once the new
 engine answers with the project open, the tool follows the new window of the same editor process: placed, parked on
 and let settle as at the start. The run stops if the old window stays or a second one shows. view.screenshot,
 editor.quit, project.trust and project.open are refused in a command file: the pictures, the session and opening the
@@ -208,9 +209,12 @@ DOWNLOADED_ROOT_VARIABLE = "CONJURE_TEST_DOWNLOADED_ASSET_ROOT"
 REFUSED_COMMANDS = {
     "view.screenshot": 'write a shot ({"shot": "<id>"}) instead',
     "editor.quit": 'write a shot ({"shot": "<id>"}) instead',
-    "project.trust": "the tool trusts the project project.create makes, for the editor's session alone",
+    "project.trust": "the tool trusts the project project.create makes, for the run alone",
     "project.open": "the tool opens the project project.create makes, and follows the editor's new window",
 }
+# How project.trust may answer for the project the run made. project.create remembers one made in a new folder, and that
+# goes into the trust store of the run, never the user's.
+TRUSTED_STATES = ("session", "remembered")
 # After project.create the tool asks project.info this many frames apart until the restarted engine names the project
 # open, for at most EDITOR_START_SECONDS.
 OPEN_POLL_FRAMES = 5
@@ -1199,7 +1203,7 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
 
 def open_created(session: EditorSession, path, check) -> str:
     """Opens the project a page's project.create made at 'path', as a game maker opens a project they made: trusted
-    for this editor's session alone, then project.open, which restarts the editor's engine at the next frame boundary
+    for this run alone, then project.open, which restarts the editor's engine at the next frame boundary
     (an open that fails there falls back, so project.open's answer alone proves nothing). Returns once the restarted
     engine answers that the project is open (project.info names it): the problem, or "" when it opened. 'check' (the
     run's input watch) is called before every look."""
@@ -1208,9 +1212,9 @@ def open_created(session: EditorSession, path, check) -> str:
     if not trust["ok"]:
         return f"project.trust of the created project failed: {failure(trust)}"
     state = (trust.get("result") or {}).get("state")
-    if state != "session":
-        return f"project.trust answered state {state!r}, not 'session': the run trusts its project for the editor's " \
-               "session alone"
+    if state not in TRUSTED_STATES:
+        return f"project.trust answered state {state!r}, not one of {', '.join(TRUSTED_STATES)}: the project the run " \
+               "made is not trusted"
     opened = session.request({"id": "docs-screenshots:open", "cmd": "project.open", "args": {"path": path}})
     if not opened["ok"]:
         return f"project.open of the created project failed: {failure(opened)}"

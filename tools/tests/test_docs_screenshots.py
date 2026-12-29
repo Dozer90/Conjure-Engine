@@ -554,7 +554,7 @@ class CommandFileTests(TestCase):
         self.assertIsNone(commands)
         self.assertEqual(problems, [
             f"{shots.COMMAND_FILE_NAME}: request 1: project.trust is refused here; the tool trusts the project "
-            "project.create makes, for the editor's session alone",
+            "project.create makes, for the run alone",
             f"{shots.COMMAND_FILE_NAME}: request 2: project.open is refused here; the tool opens the project "
             "project.create makes, and follows the editor's new window"])
 
@@ -1230,12 +1230,19 @@ class RunTests(TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(len(capture.reattached), 1)
 
+    def test_a_project_the_editor_already_remembers_opens_too(self) -> None:
+        capture = FakeCapture()
+        summary, problems, _ = self.created(capture, FAKE_EDITOR_TRUST_STATE="remembered")
+        self.assertEqual(problems, [])
+        self.assertEqual(len(capture.reattached), 1)
+        self.assertIn(("project.open", {"path": self.root.as_posix()}), self.sent())
+
     def test_a_trust_or_open_that_fails_stops_the_page_before_the_window_changes(self) -> None:
         cases = (({"FAKE_EDITOR_FAIL": "project.trust"},
                   "project.trust of the created project failed: INVALID_ARGS: args.x: bad", "project.trust"),
-                 ({"FAKE_EDITOR_TRUST_STATE": "remembered"},
-                  "project.trust answered state 'remembered', not 'session': the run trusts its project for the "
-                  "editor's session alone", "project.trust"),
+                 ({"FAKE_EDITOR_TRUST_STATE": "untrusted"},
+                  "project.trust answered state 'untrusted', not one of session, remembered: the project the run "
+                  "made is not trusted", "project.trust"),
                  ({"FAKE_EDITOR_FAIL": "project.open"},
                   "project.open of the created project failed: INVALID_ARGS: args.x: bad", "project.open"))
         for environment, expected, last in cases:
