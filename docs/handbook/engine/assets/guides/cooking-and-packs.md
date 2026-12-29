@@ -168,6 +168,11 @@ at most once per cook), asks `extendRoots` for more roots, drops types flagged `
 blob, runs each member's export inspector and writes `content.cpak` (and `manifest.json` unless `writeManifest` is
 false) into `outputDirectory`.
 
+If you use a scan to choose roots, pass its report to `cook_scanned()` to avoid a second scan.
+For a [windowed export](database-and-import.md#windowed-export), scan and cook the same
+`cook_snapshot` on one worker. Its `cook_control::main` callback must finish or stop the indexed
+operations on the host thread before returning. A false return from `progress` asks the cook to stop.
+
 It is **all or nothing**. If any member of the final closure fails, or an export inspector refuses one, the call fails
 with `IMPORT_FAILED`, nothing is written and `last_report().failures` lists every failing asset with its path and
 message. The message is the importer's or the inspector's, or a sentence that says what is wrong with the record and what
@@ -369,10 +374,10 @@ bumping a version; the cache counts the old blobs as stale, so the cook re-impor
 
 ### What a pack costs
 
-An export holds the blobs it adds and one copy of the pack: `pack_writer::build()` decides the whole layout from sizes
-and writes the pack once, into a buffer of its final size. Adding blobs and finding repeated payloads go through hashes,
-so a cook of many assets grows with their number and not with its square. The pack is built in memory before it is
-written: writing it piece by piece needs a streaming write in the virtual file system, which does not exist yet.
+Allow memory for the input blobs and a complete pack buffer even with `pack_writer::write_in_pieces()`.
+Its callback counts bytes twice, once for assembly and once for writing. With a callback, native output
+writes the temporary file in pieces of at most 1 MiB. Other file systems report the write in one go.
+Return false to cancel before the temporary replaces the earlier pack.
 
 A game that opens its pack reads every byte once, because the content hash covers all of it, but keeps only the tables:
 `pack_reader::open()` reads them whole and passes the payloads through the hash `pack_reader::HASH_CHUNK_SIZE` (256 KiB)

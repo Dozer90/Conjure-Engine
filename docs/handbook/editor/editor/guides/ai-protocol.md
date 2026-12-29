@@ -1344,6 +1344,21 @@ Four commands author the game's UI documents (`.ui.json`) and the C# scripts rea
 The rules behind each command, and the generator, are in
 [Game UI authoring and generated C#](game-ui-authoring.md).
 
+### Creating a Project
+
+`project.create` writes a project without opening it. Choose a folder for `path` or supply the
+`.cnjr` file name. For example, these arguments create an empty scene with a material and its picture.
+
+```json
+{"path":"Stone Yard","name":"Stone Yard","template":"empty","starter":["materials.stone"]}
+```
+
+Choose `simple`, `empty`, `game-2d`, or `first-person` for `template`. The old `scene` argument still works. If
+both appear they must agree. Omit both to create no scene. Put item IDs in `starter`. You find them in
+`starter/catalogue.json` beside the editor's program (`editor/starter/catalogue.json` in the source). A game ID
+isn't a starter item. Stop Play before requesting a game or copying starter items. Pass the returned
+`projectFile` to `project.open` to open it.
+
 ### Deleting scenes and exporting
 
 `asset.delete {asset}` answers `{uuid, path, closedScene, startupScene}` and is undone by `history.undo`, which
@@ -1399,6 +1414,12 @@ restores the file with the same uuid ([Undo and changes made outside](#undo-and-
 
   This form is refused with `INVALID_ARGS` while playing, in a batch, and in a transaction.
 
+In a `dryRun` for `asset.delete` or `asset.delete_folder`, a reference row with `skipped` lists the
+documents the editor could not check and the reasons. Keep `users` and `reason` for the full list and
+explanation. Show `confirmedUsers` and `confirmedReason` separately from the skipped messages. An empty
+`confirmedUsers` means no confirmed use. The same skipped message can occur on several rows, so show it once.
+Do not offer replacement for that row. Fix the file and preview again.
+
 `asset.delete_folder {path}` deletes a folder with everything in it, files no importer reads included, as one undo step.
 
 - With `dryRun: true` it answers what the folder holds (`assets`, `fileCount`, `bytes`), what is still used (`used`,
@@ -1437,6 +1458,10 @@ add-ons](../../../engine/engine/guides/export-and-diagnostics.md#building-the-c-
 `buildNativeModule: false` to copy the last Distribution build instead; `warnings` then names each add-on that was not
 built. The preset, `extensions.build`, is read from the project file on disk, so a change there needs no reopen.
 
+Even with `buildNativeModule: false`, reopen the project after adding a native add-on that should ship.
+Export checks its name and folder against the open registry before it builds or writes anything.
+On a failed build, `module.build` and export use the same [toolchain advice](../../../engine/engine/guides/export-and-diagnostics.md#building-the-c-add-ons).
+
 One build of a project's C++ add-ons runs at a time, also with a second editor on the project. `module.build` answers
 `BUSY` while another one runs, and from the start of an export until it has copied the add-ons into the game, also with
 `buildNativeModule: false`. `project.export` answers `IO_ERROR` before it writes anything while a `module.build` runs.
@@ -1457,14 +1482,14 @@ code. When the game fails, or makes no progress for 30 seconds, the export fails
 `cause` of a failure. `checkStartup: false` leaves the run out, and without a copied runtime there is none.
 
 The export runs over many frames, one step or part of a step in each, and answers when it ends, without a time limit.
-Each step has a `progress` event (`operation` `project.export`, `message` the step, `fraction`), which from the second
-step on comes in the frame before the step's work. The editor goes on drawing and answering while cmake or dotnet builds. It stands still while the
-assets are cooked, while files are copied, and for a moment before the scripts are built, while it asks dotnet for its
-version; a headless `--exec` or `--export` run stands still through the builds too. On Windows, a game that was started
-from the folder meanwhile holds the finished export up: a `progress` event with `waitingFor`, a sentence that names the
-file, says what to close, and the export ends by itself after that. With `--exec` or `--export`, or once the client of a
-headless session has left or its standard input has ended (also when it sent the export in an `editor.exec_file`),
-nobody would close it: the export then fails after about two seconds with `IO_ERROR`.
+Use the `progress` events for the export steps (`operation` is `project.export`, with `message` and
+`fraction`). The editor window polls the cook and file copies between frames. The finer counts in its
+note are local to that window. A headless session does that work inline. In unattended headless
+`--exec` and `--export` runs it also waits for the build tools.
+
+If Windows holds a file open at publication, a `progress` event names it in `waitingFor`. Release the file
+to let the export finish. Without a watching client or window, the wait ends after about two seconds
+with `IO_ERROR`.
 
 The scripts are built after the assets were packed. When a script file was saved, added or deleted in between,
 `warnings` says to export again.
@@ -1514,8 +1539,7 @@ game ([Exporting into the same folder
 again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)).
 
 > [!NOTE]
-> `project.export` no longer takes `config` and `project.create` no longer takes `template`: neither ever selected
-> anything. A request that still sends one is refused with `INVALID_ARGS`, like any unknown argument.
+> `project.export` refuses the old `config` argument with `INVALID_ARGS`.
 
 ## The command line
 

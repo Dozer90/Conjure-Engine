@@ -552,6 +552,10 @@ AI agents share some of these preferences. The
 [`selection.box`](../handbook/editor/editor/guides/ai-protocol.md#selection-by-box) command follows **Box selection**
 and **Precise Intersect** as a drag does, unless it is given different choices.
 
+For a [screen sprite](editor-tour.md#selecting), the box uses the rectangle the sprite covers in the view, or
+its position when **Box selection** is **Origin**. **Precise Intersect** changes box selection only. A click
+still tests the rectangle.
+
 ## Keyboard shortcuts
 
 The shortcuts are fixed: the editor has no setting to change them.

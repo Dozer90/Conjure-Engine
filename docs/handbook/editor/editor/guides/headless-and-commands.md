@@ -236,6 +236,11 @@ move it, and `editor_application::can_ask_about_trust(options)` says whether a s
 The question in the window, and what it does to the open flows of the start screen and the File menu, is on
 [The workspace UI](workspace-ui.md#the-start-screen).
 
+For [starter content](ai-protocol.md#creating-a-project), `project.create` prepares the files before
+creating the project folder. It checks for conflicting paths and asset IDs, then checks again under
+the project lock. It writes the project file last. On failure it tries to remove the files it added,
+checking identity and contents first so it can leave someone else's changes alone.
+
 ### Safe Mode
 
 Safe Mode opens a project without running anything of it, so it needs no answer and records none. The project can be
@@ -381,6 +386,12 @@ undo or redo step, a batch rollback). `entity.bounds` and the prefab commands th
 `SYNC_IN_BATCH`
 needs `ASYNC` and excludes `NOT_IN_BATCH` (`command_registry::add` answers `INVALID_ARGS` otherwise), and a module
 command loses it.
+
+For example, the windowed `project.export` task calls `export_run::advance_frame` once per turn.
+`export_frame_budget` allows about 6 ms for main-thread work with recent input or a drag in the focused
+window, and 25 ms after half a second of quiet or in the background. It checks between operations
+and yields after at most 4,096 records. One operation can overrun the allowance. After a cancellation
+request, the task calls `cancel_frame()` until the run finishes. Headless sessions use `advance()`.
 
 Entity names must be addressable by a hierarchy path: `entity.create` (`args.name`), `entity.create_many`
 (`args.nameFormat`), `entity.rename`, `prefab.instantiate` (`args.name`) and a write of the `name` component
@@ -686,6 +697,12 @@ both the bounds entry and the triangle hit. The result is `pick_result { guid, p
 follows the cursor at any zoom), `to_json()` / `apply_json()` (what `view.get_camera` / `view.set_camera`
 exchange, `fov` in degrees). The viewport keeps orbiting or panning while a drag that started on it continues
 outside the panel.
+
+With screen coordinates, `view.pick` in `mesh` or `bounds` mode tries `pick_screen` before the world ray.
+It tests transformed rectangles in pixels, including transparent areas. The highest sprite batch key
+wins, with the last extracted sprite winning a tie. For this hit, `distance` is zero, `point` is the
+ray origin, and `normal` is zero. An explicit ray, a physics query, or a prefab drop ignores the screen
+picture. A mesh on the same entity remains a world candidate.
 
 `editor_context::viewport_aspect()` and `viewport_height()` start at 16:9 and 720 pixels. The Scene panel calls
 `set_viewport_aspect()` with its picture's width divided by its height and `set_viewport_height()` with its

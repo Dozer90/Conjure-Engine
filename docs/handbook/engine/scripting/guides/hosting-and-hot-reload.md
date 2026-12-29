@@ -129,17 +129,12 @@ wrong function. The managed table holds 14 functions, in this order:
 | `dispatch_ui_events(records, count, payload, payloadSize)` | deliver the game UI's events to their C# handlers ([below](#game-ui-events)) |
 | `game_event(event)` | tell the SDK where the game is, as a `script_game_event`: `BEGIN_PLAY` and `END_PLAY` clear the saved settings it holds and the window values Play set (`BEGIN_PLAY` also restarts the random stream), `END_FRAME` lets it write changed settings, and `FORCE_SAVE` makes it write them now |
 
-The native table is at version 9 (`CONJURE_NATIVE_API_VERSION`), so an SDK built for version 8 fails the handshake.
-Version 8 added the four switch entries, `component_set_enabled`, `component_is_enabled`, `script_set_enabled`, and
-`script_is_enabled`, and version 9 the collider's entity in each query hit and overlap. The entry
-list is the X-macro table `native_api.inl`: 171 entries, the 25 core entries the scripting module implements, then
-the 146 of the bindings' eighteen groups ([the native
-table](../../bindings/guides/native-table.md)). `native_api_hash.h` is generated
-from it (`CONJURE_NATIVE_API_HASH`, `CONJURE_NATIVE_API_ENTRY_COUNT`, `CONJURE_NATIVE_API_CORE_ENTRY_COUNT`) and
-`tools/generate_native_api.py` regenerates it together with the C# `NativeApi.g.cs`, the manifest under
-`docs/generated/`, `UiNativeApi.g.cs`, and the two status files, `BindingStatus.g.cs` and `BindingStatusNames.g.cs`.
-`native_entry_descriptors()`, `find_native_entry(fullName)`, `validate_native_api(api)` and
-`validate_managed_api(api)` let tools check a table.
+The native table uses version 9. The handshake checks the version, size, and layout hash. In `native_api.inl`,
+scripting owns the first 25 entries and [bindings](../../bindings/guides/native-table.md) the remaining 159. Use
+`native_entry_descriptors()` and `find_native_entry(fullName)` to look up a slot. `tools/generate_native_api.py`
+derives the counts and hash in `native_api_hash.h`, the manifest, and the C# copies of the native table
+(`NativeApi.g.cs` and `UiNativeApi.g.cs`) from the same declarations. The C# side of the managed table,
+`Interop/ManagedApi.cs`, is written by hand.
 
 `Conjure.Ui.dll` is the restricted SDK: the types game code and UI code share (`Color`, `ConjureNativeException`,
 `BindingStatus`, `UiReadOnlyException`), and `UiNativeApi`, its own table of the entries it may call (`log_write`,
@@ -217,18 +212,19 @@ Steady dispatch allocates nothing on either side. When and in what order the run
 
 ## Hot reload
 
-`hot_reload_controller(runtime, assemblyPath)` coalesces `request()`s inside a debounce window
-(`set_debounce_seconds`, 0.2 s by default), reloads on the next `tick(nowSeconds)` (`request(true)` bypasses the
-window) and can poll the write time of the assembly and of the `.pdb` next to it itself
-(`set_watch_interval_seconds`; the newer of the two stamps counts). No program in this repository sets an interval, and
-the project's `scripting.hot_reload` is not read yet; the editor and its `script.reload` don't use the controller, they
-call `script_runtime::reload_game_assembly`. A reload the watch requested that fails with
-`ASSEMBLY_LOAD_FAILED` (the build may still be writing or locking the files) is retried up to three times, one
-debounce window apart, with a WARN each; a reload asked for with `request()` is not retried. The interval is 0, which
-watches nothing, until you set it, and the controller the engine makes for `scripting.hot_reload` leaves it there, so
-that project setting has no effect yet. `state()` is `IDLE`,
-`PENDING` or `RELOADING`; `reload_count()` (every attempt, retries included), `request_count()` and `last_result()`
-report what happened.
+In a trusted editor window, `script_build` reads the live project setting `scripting.hot_reload` (on by default).
+It can load a verified, current build on opening with either setting. When enabled, it builds changed inputs
+in Edit after a second of quiet. Enabling it, including by Undo, rechecks the inputs immediately. Play and
+Pause defer automatic work until Stop. **Compile scripts** and starting Play can request work with the switch off.
+An automatic build finishing after the switch goes off still reports diagnostics. Loading a successful result
+waits until allowed and checks that it is still current. For automation, issue `script.compile` and
+`script.reload` separately.
+
+The editor's `script.reload` calls the runtime directly. The separate `hot_reload_controller` watches an
+assembly and its neighbouring `.pdb` only if you set a positive interval with `set_watch_interval_seconds`.
+Polling is off by default. Call `tick(nowSeconds)` to process requests. The default debounce is 0.2 seconds,
+which `request(true)` bypasses. Only a watched load that fails with `ASSEMBLY_LOAD_FAILED` gets up to three
+retries. Inspect `state()`, `reload_count()`, `request_count()`, and `last_result()` for progress.
 
 The reload itself (`script_runtime::reload_game_assembly`) loads the new assembly into a fresh collectible
 context, collects every live instance's fields, destroys the instances, unloads the old context, swaps the class

@@ -845,9 +845,10 @@ stb_image read correctly decodes to the same floats on every platform:
 - `decode_rgba8` reduces the floats as stb_image reduces HDR: each channel to the power 1/2.2, times 255,
   rounded half up and clamped, alpha opaque.
 
-stb_image still decodes the other formats here, and `core::image::load_png` (golden images, editor icons) decodes
-through it too, but that function refuses data without the PNG signature, so no engine path hands a Radiance file
-to stb_image. Its HDR loader is still compiled (`third_party/src/stb_impl.c` does not define `STBI_NO_HDR`).
+The build defines `STBI_NO_HDR` in `third_party/src/stb_impl.c`. Both renderer decode paths dispatch
+Radiance to the engine reader before reaching stb_image. The floating-point conversion of other
+formats through `stbi_loadf_from_memory` remains available. `core::image::load_png` checks the PNG
+signature before calling stb_image.
 
 The JPEG XL path (`conjure/renderer/jpeg_xl.h` for the public encoder and signature check):
 

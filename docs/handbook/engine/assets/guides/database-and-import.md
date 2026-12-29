@@ -370,6 +370,12 @@ uuid and `.meta`.
   the model's menu makes one, and so does dragging the model into the scene.
 - **Undo** takes the import and the prefab back together.
 
+A direct model import combines the warnings for that attempt in one Console line. If there is no prefab
+to renew, the editor checks for a live second mesh part before recommending **Create prefab**. An old
+entry in the sidecar alone is insufficient. Read `asset_database::last_import` for the warnings that
+Properties displays. `add_import_warning` checks the attempt number so a late warning cannot attach
+to a newer import.
+
 C++ guides: [A model's prefab](../../../editor/editor/guides/ai-protocol.md#a-models-prefab) has the rules of a
 renewal, [Prefabs](../../scene/guides/scene-files-and-prefabs.md#prefabs) what the prefab holds.
 
@@ -450,6 +456,21 @@ import the plugin's own bytes.
 > [!IMPORTANT]
 > Every file installed into a read-only mount needs a committed `.meta` with a fixed uuid naming its importer, and
 > no file that no importer reads belongs there: the database can neither create the meta nor cook such a record.
+
+### Windowed Export
+
+Construct `cook_snapshot` on the main thread and keep the project open for its lifetime. The worker
+scans its own database. A cached asset can still ship as scanned after a save or deletion. When the
+worker needs source bytes for import, it compares them with the known hash, or checks size and write
+time if it has no hash. Use `changed_input()` to name the source if it changed.
+
+Imports use private storage, so exporting again with asset hot reload off can repeat an import.
+After a successful cook, `publish_metadata()` can save new part IDs on the main thread. It checks
+the source size and date and the old sidecar contents or absence before writing.
+
+Cache blobs up to 64 KiB are copied. For larger ones each file system keeps open at most half the
+smaller of `cook_control::openFileLimit` and `core::open_file_limit()`. Beyond that budget the worker
+reopens blobs, checking size and date. Those checks can miss a replacement that preserves both.
 
 ## The `.meta` sidecar
 
@@ -703,6 +724,12 @@ bytes; }`, imported verbatim from `.dat`, `.bytes` and `.raw` by `binary_importe
 also the simplest complete example of the three pieces above.
 
 ## Hot reload
+
+With asset hot reload off, a windowed editor allowed to run project code with scripting enabled still
+calls `update_sources(".cs")`. It filters watcher events by source extension, so `.cs.meta` changes reach
+the same sidecar handling as in a full update. This pass updates the database without reloading live assets.
+Cache repair still goes through the asset manager's repair hook. The [script build](../../scripting/guides/hosting-and-hot-reload.md#hot-reload)
+has its own switch.
 
 `polling_file_watcher` (`conjure/assets/file_watcher.h`) stats every file under its roots on a job once per
 interval and reports a change only after it has stayed the same for one whole interval, so a file written in

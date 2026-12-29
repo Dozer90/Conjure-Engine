@@ -2655,6 +2655,14 @@ Required args in **bold**. Every mutating result includes `revision`. `entity` a
 | `module.build` | P A E | `{name, target?, config?, reload?}` -> `{succeeded, diagnostics, exitCode}` (runs the project's CMake build, by default for the editor's config, through `core::process`, then `request_reload` if requested. `BUSY` while another `module.build`, also of a second editor, runs, and from the start of an export until it has copied the project's add-ons, `engine::lock_addon_builds`; `extensions.build` is read from the project file on disk, as in `project.export`; amended 2026-12-29) |
 | `profiler.frame_stats` | | `{frames?}` -> `{cpuMs, gpuMs, systems:[{name, phase, ms}], phases, drawCalls, entityCount, managedAllocatedBytes, managedHeapBytes, managedCollections, managedFullCollections, renderer?, simulationTime, fixedStepIndex, ...}` (`cpuMs`, `averageCpuMs` and `history` are a frame's time less the frame pacer's sleep, which `pacerSleepMs` gives for the latest frame, as the Scene panel and the debug overlay count it: in a paced session the sleep is most of a frame (amended 2026-12-23, code sweep F726); `simulationTime` and `fixedStepIndex` are the engine's clocks since the engine started (`project.open` restarts them), not the play session's, 3.7; `renderer`, in a session with a renderer, holds the last frame's counters, among them `msaaSampleCount`, the MSAA sample count the frame's views rendered with after the device's fallback, 1 when no view rendered; `editor.schema` lists every field) |
 
+**Script builds in a window.** The editor reads `scripting.hot_reload` live. With it on (the default),
+a trusted project builds changed scripts in Edit after one quiet second. Enabling it or undoing Off
+rechecks saved inputs immediately. During Play or Pause automatic work waits until Stop. With it off,
+a current build can still load at open, **Compile scripts** still requests compile and reload, and
+Play checks the build before starting. An automatic build reports diagnostics even if a question or
+the switch now blocks loading. The editor checks the inputs again before it loads the result. Headless clients
+request compilation and loading separately.
+
 **Project Settings Checks.** `project.set_settings` parses the result before saving it. A merge
 fails with `INVALID_ARGS` if it breaks a startup check the project passed on disk. The checks cover
 the engine configuration and, when enabled, physics and audio. A replacement skips that check so

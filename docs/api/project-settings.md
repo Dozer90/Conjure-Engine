@@ -78,7 +78,7 @@ holds a `project.json`, which belongs to the game.
 | **Name** | the project's name | yes |
 | **Version** | your game's version, `0.1.0` in a new project | yes |
 | **Startup scene** | the scene that opens with the project and starts your exported game, as a path under the assets folder, such as `scenes/main.scene.json`. Choose it from the list, drop a scene on the row, or type its path | yes |
-| **Icon** | the picture of the project on the start screen; an exported game doesn't use it yet | yes |
+| **Icon** | the picture on the start screen and in your [exported game](exporting.md#your-games-icon) | yes |
 | **Folder** | the project's folder on disk | no |
 | **Made with** | the version of Conjure that first saved the file; later versions leave it as it is | no |
 | **Assets root** | the folder of your assets, `assets` | no |
@@ -86,9 +86,12 @@ holds a `project.json`, which belongs to the game.
 
 ### The icon
 
-A project starts with Conjure's own icon. **Choose Picture...** offers the picture files in your assets, but not the
-pictures inside a model, and **Use Conjure Icon** goes back to Conjure's own. **Preview** shows the picture with sharp,
-rounded, and circular corners, as different systems cut it.
+Use **Choose Picture...** to pick a picture file from your assets. Pictures inside a model
+aren't offered. A square picture at least 256 pixels across works best. **Use Conjure Icon**
+restores the default.
+
+**Preview** lets you compare **Sharp**, **Rounded**, and **Circular** corners. The shape only
+changes the preview. Conjure exports the square picture.
 
 The icon follows its picture. Rename or move the file in the Assets panel, and the setting names the new place. When you
 delete the picture, the question lists **Project Settings** among what uses it, and you can choose another picture or
@@ -307,7 +310,7 @@ left, the game goes on without sound, and the sound returns within a few seconds
 
 | Row | What it is | At first |
 |---|---|---|
-| **Hot reload** | imports a file again when it changes on disk, while the project is open | on |
+| **Hot reload** | imports changed assets while the project is open. Reopen the project after changing this switch. Scripts have their own [Hot reload](#scripting) switch. | on |
 | **Always include** | the assets that every export packs, because the export cannot find them by itself ([Exporting](exporting.md#what-goes-into-the-pack)) | none |
 
 **Always include** has one row for each asset, **Asset 1**, **Asset 2**, and so on. To add one, choose it in the empty
@@ -324,7 +327,7 @@ note that the project does not open when an entry is written in any other way; t
 |---|---|---|
 | **Required** | with it on, a game that finds no .NET runtime does not start; with it off, it starts without its scripts | on |
 | **Assembly** | the compiled scripts that a game loads when it runs straight from the project folder, without an export; a path in that folder. The editor doesn't use it: it loads its own build of the scripts in your assets. An export points it at its own copy | |
-| **Hot reload** | nothing reads this setting yet: whatever it says, the editor compiles and loads the scripts you save by itself | on |
+| **Hot reload** | compiles and loads saved scripts while you edit. Turn it off to choose when to [compile your scripts](first-csharp-script.md#compile-your-scripts). **Compile scripts** and **Play** still work. | on |
 | **Export mode** | **Framework-dependent**: the exported game uses the .NET runtime installed on the player's computer. **Self-contained**: it would carry its own, which the installed editor cannot export ([Exporting](exporting.md#when-an-export-fails)) | **Framework-dependent** |
 | **Debug symbols** | ships your scripts' `.pdb` files with an export | off |
 

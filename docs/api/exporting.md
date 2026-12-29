@@ -42,11 +42,17 @@ or modules.
 
 <!-- screenshot: exporting/export-panel: the Export window before an export, showing the Folder, Name and Graphics fields, the Append Current Timecode and Check Game Startup boxes, and the Export button; feature_test sample project open, editing; Midnight theme, 100 % scale -->
 
-While the export runs, the window lists its steps, each with a log you can open, and you can go on working in the
-editor. The editor stands still for a moment while the export prepares your assets and copies files, longer in a large
-project. Changes you make meanwhile may miss this export, so export again to be sure they are in it. The export packs
-your assets first and builds your scripts after that, so a script you change in between can end up in a game with the
-older scenes. The window then says "Scripts changed while the export ran. Export again to be sure they match."
+You can keep working and saving while Conjure exports. While it prepares your assets and copies files, a note
+below the steps tells you what it's doing. When it knows the total, you'll see a count such as **Packing assets
+(12 of 42)**, or how much of the current file is copied. Open a step to read its output.
+
+To include your latest edits, save before you start. Once Conjure has scanned the assets, it can pack an
+earlier version even if you save a new one. If a file changes before Conjure can import it, the export
+can stop and name the file. Finish saving, then export again.
+
+Conjure packs the assets before it builds the scripts. If you edit a script in between, the game can
+have a new script and an older scene. Look for **Scripts changed while the export ran. Export again to
+be sure they match.**
 
 If you export just after you opened the project, the editor may still be [importing your
 files](editor-tour.md#while-your-files-are-imported). **Prepare Assets** waits for them and counts them. A C++ add-on
@@ -56,9 +62,10 @@ To find the export log, choose **Go to Log File** when available. The editor wri
 in your project. When it can rename the last log, it keeps that one beside it as `export_previous.log`.
 A failed step leaves its output open in the window. Use **Back** to change the export settings.
 
-**Cancel** stops the export and leaves the folder as it was before. The editor asks first: **Cancel Export** stops it,
-**Keep Going** leaves it alone. The same question comes when you open another project or close the editor while an
-export runs.
+To stop, choose **Cancel**, then **Cancel Export**. Choose **Keep Going** to carry on.
+You may see **Stopping export** while the current operation finishes. Cancelling leaves your
+previously exported game in place. You'll also be asked whether to cancel if you try to close
+the editor or open another project during an export.
 
 An AI agent that works in your editor can export too. The window shows its steps and whether it finished, and
 **Cancel** stops it. The agent gets the result and the warnings.
@@ -192,6 +199,7 @@ Game Startup** on, the game fails the check when an active entity of the startup
 | `nethost.dll`, and the Visual C++ runtime DLLs | on Windows: what starts .NET, and what the program needs to run |
 | `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) | the FreeType component, only when your game has a `DYNAMIC` font ([Runtime components](#runtime-components)) |
 | `cooked/content.cpak` | your game's assets in one pack |
+| `cooked/icons/` | the game's window icons and, on Linux, the [launcher files](#your-games-icon) |
 | `cooked/manifest.json` | the list of what the pack holds |
 | `cooked/program.json` | which program the export wrote, so that the next export into the folder can replace it, also after you renamed the game |
 | `managed/` | your scripts' assembly and Conjure's: `Conjure.Managed.dll`, `Conjure.Ui.dll`, and the rest |
@@ -210,6 +218,25 @@ The game's log is not in this folder. It is `conjure_runtime.log`, in a folder o
 
 `<game>` is your game's name, and `<code>`, 16 letters and digits, keeps games with similar names apart. Each start of
 the game begins the log anew. When the game fails on a player's computer, ask for this file.
+
+### Your Game's Icon
+
+Choose the [icon in Project Settings](project-settings.md#the-icon) before you export.
+If Conjure can't use the picture, the export warns you and uses Conjure's own icon.
+If it can't save the icons, the export can still finish. Look for a warning and check the free space
+in the export folder.
+
+**Windows.** Conjure also sets the icon on the game's program. If the program is already signed or Windows won't
+let Conjure change it, the export warns you. The file keeps its old icon, but the game window can still use your
+picture. If you sign your game, copy the folder after exporting and sign only the program in the copy. Don't
+sign the FreeType component, C++ add-ons, or the files in `managed`: the game refuses parts that changed after
+the export. Keep the original export folder for your next export.
+
+**Linux.** To add your game to the applications menu, follow `cooked/icons/INSTALL.txt`.
+Put the game folder in its final location first. The instructions give you the name to use for
+a link to the program, where to copy the pictures, and where to put the `.desktop` file.
+Keep the folder together and update the link if you move it. On Wayland, the desktop entry
+supplies the icon.
 
 ## Running the exported game
 
@@ -336,9 +363,11 @@ not read the `module.json`, the agent first sends `module.discover` for the fold
 
 ### C++ Add-Ons
 
-A module with a compiled part is a C++ add-on. Every export builds the ones that belong to your project, so the game
-never ships an old build: the one in the project's folder, and those in its `modules` folder. That takes
-[CMake](https://cmake.org/download/) on your computer. A game without a C++ add-on skips this step and needs no CMake.
+A module with a compiled part is a C++ add-on. If you add one while the project is open, open the
+project again before you export. Conjure names the add-on and stops if it finds one it hasn't picked up yet.
+
+Conjure uses [CMake](https://cmake.org/download/) to build your project's add-ons for export.
+A game without a C++ add-on skips this step.
 
 How an add-on is built depends on what the project holds:
 
@@ -355,8 +384,9 @@ know only one configuration, and the export stops when that is not Distribution.
 so an export never touches those the editor uses. When a build fails, the export stops, its output shows why, and the
 add-on's last build stays.
 
-On Windows, a build with Ninja finds Microsoft's compiler only when you start the editor from a Developer Command
-Prompt. A build with the Visual Studio generator needs no such prompt.
+On Windows, if the build can't find the Visual Studio headers or libraries, close the editor and
+start it from a Developer Command Prompt. This gives Ninja the paths it needs. Alternatively, set up
+the add-on with the Visual Studio generator, which finds the tools itself.
 
 `"binary"` in the add-on's `module.json` has to name the file that the CMake build writes, because an old file under that
 name would go into the game otherwise.

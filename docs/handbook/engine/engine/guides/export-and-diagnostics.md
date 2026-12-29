@@ -28,7 +28,7 @@ Usage and complete examples are described in the reference sections below.
 | You want to... | Use |
 |---|---|
 | Export a project from code | `export_pipeline pipeline(app.context()); pipeline.run(settings)` |
-| Export while the host keeps drawing | `pipeline.begin(settings)`, then `run->advance(export_wait::POLL)` each frame until `run->finished()` ([Exporting over several frames](#exporting-over-several-frames)) |
+| Export while the host keeps drawing | `pipeline.begin(settings)`, then `run->advance_frame(export_wait::POLL, more)` each frame until `run->finished()` ([Exporting over several frames](#exporting-over-several-frames)) |
 | Export from the editor | `conjure_editor --headless --project <dir> --trust-project --export <out>` (on Windows `conjure_editor_cli`, the console twin a shell waits for; `--trust-project` answers for a project the editor has not been told to trust, C++ guide: [Project trust](../../../editor/editor/guides/headless-and-commands.md#project-trust)) or the `project.export` command |
 | Choose what goes into the folder | `export_settings`: `alwaysInclude`, `copyRuntime`, `copyShaders`, `publishManaged`, `buildNativeModule`; the project's own `assets.always_include` ([What scripts name](#what-scripts-name)) |
 | Run the finished game before it replaces anything | `export_settings::checkStartup` ([The startup check](#the-startup-check)) |
@@ -70,9 +70,9 @@ skipped. The editor's `project.export` answers with the `steps` list alone: its 
 | Step | What happens | Skipped when |
 |---|---|---|
 | `build_game_module` | builds the game's C++ add-ons in Distribution through CMake ([Building the C++ add-ons](#building-the-c-add-ons)) | the project has no C++ add-on to build, or `buildNativeModule` is false (a warning names each add-on whose last build was copied) |
-| `cook_assets` | runs `asset_cooker::cook` from the startup scene, the project's `assets.always_include` and `alwaysInclude` into `<out>/cooked/content.cpak` + `manifest.json`; a project without a startup scene, or whose startup scene is not a known asset, cooks every asset (`includeAll`): stray files no importer handles and deleted sources are skipped with an export warning (`'<path>' skipped: record is NO_IMPORTER`) unless a cooked asset depends on them or one of the two lists names a file no importer handles. The cook skips `never_packed()` types in this sweep. Other unloadable assets still fail the step. The assets that script fields name join the cook ([What scripts name](#what-scripts-name)). The game's UI registry is always cooked, and its fonts only when text uses them ([The game UI in an export](#the-game-ui-in-an-export)); the licences the cooked content asks to credit go into `<out>/CONTENT_NOTICES.txt` | never |
+| `cook_assets` | uses one scan to choose the startup scene and both always-include lists and to run `asset_cooker::cook_scanned`. With no known startup scene it uses `includeAll`. The sweep skips `never_packed()` types and warns about stray files with no importer or missing sources. Any other asset in the sweep that cannot cook fails the step, and so does a stray or missing file that a packed asset needs. See [What scripts name](#what-scripts-name) and [The game UI in an export](#the-game-ui-in-an-export) for extra roots. Writes `cooked/content.cpak`, `cooked/manifest.json`, and `CONTENT_NOTICES.txt` when licences require notices | never |
 | `publish_managed` | publishes the bootstrap or stages the prebuilt SDK, then builds the [game assembly](#the-game-assembly) against it in Release if a scripts project was selected. The export omits assembly XML documentation and keeps symbols only when `scripting.debug_symbols` is true. | `publishManaged` is false, scripting is off, or neither `bootstrapProject` nor `prebuiltManagedDirectory` is supplied (a warning in the last case) |
-| `export_modules` | `module_manager::export_layout(<out>, DISTRIBUTION)` ships the loaded modules. Before the first step the pipeline refuses to start, naming each module, when one failed to load, did not come back from a reload or is faulted, when its manifest was rejected (`module_manager::rejected_manifests()`), when one the project requires is not loaded, or when one that ships requires an editor-only module; an unloaded module that is not required is a warning | the context has no module manager; with one, the step runs even when the project ships no module |
+| `export_modules` | checks the shipping list and writes `capture_export_layout()`'s result for `DISTRIBUTION`. Before step 1 the pipeline checks for failed loads or reloads, faults, rejected manifests, missing required modules, and dependencies on editor-only modules. It warns about unloaded optional project modules. | the context has no module manager |
 | `copy_runtime` | copies `conjure_runtime` under the game's own name (`game_file_stem()`, C++ guide: [The project file](running-the-engine.md#the-project-file)) and `conjure_shared` from `distributionDirectory`, with them what an MSVC build placed there (`nethost.dll` and the Visual C++ runtime DLLs: every `vcruntime140*.dll` and `msvcp140*.dll` except the debug runtime) and the licence notices `THIRD_PARTY_NOTICES.txt`, plus `shaders/` unless `copyShaders` is false (every `index.json` and `.dxil` / `.spv` blob, subfolders included; the build's `.d` depfiles are left out; a `distributionDirectory` without `shaders/index.json` refuses the export before it writes anything), and the library of each runtime component the cooked content needs, with its notices ([Runtime components in an export](#runtime-components-in-an-export)). `cooked/program.json` records the program's file name and identity, and `export_report::runtimeFile` its file name | `copyRuntime` is false, or `distributionDirectory` is empty (a warning says so) |
 | `write_project` | writes `<out>/project.json` with `"cooked": true`, `cooked_root = "cooked"` and `runtime_components` ([The project file](running-the-engine.md#the-project-file)): each module binary shipped, with its file identity, the C# runtime when managed code was published, the system's Vulkan loader when the project renders with `AUTO` or `VULKAN`, the window system, the audio backends when audio is on, and each runtime component `copy_runtime` copied; once `publish_managed` published managed code, `scripting.assembly` names the game assembly in `managed/` ([The game assembly](#the-game-assembly)); `ui.default_font` is kept only when the pack holds that family; `modules.search_paths` is `["modules"]`, and `modules.required` loses the editor-only modules, with a warning for each | never |
 
@@ -105,6 +105,20 @@ game with its scripts running, on a machine with .NET.
 > several frames](#exporting-over-several-frames)). The output must be a folder of its own: the project directory itself
 > or a folder inside the assets root or a loaded module's content folder is `BAD_ARGUMENTS` (`<project>/export` is
 > fine).
+
+### Game Icons
+
+When copying a player for Windows or Linux, `copy_runtime` stages the PNGs in `cooked/icons/`
+before recording the program's identity in `cooked/program.json`. The shipped project omits the
+source `icon` path. If space is tight, the export can skip the icons with a warning.
+
+On Windows, `game_icon::embed` updates a private copy, verifies the `GLFW_ICON` group and each
+image, and then replaces the staged player. It leaves a signed program alone. Sign a separate
+copy after export, since a later export checks the previous program against the recorded identity.
+
+On Linux, `game_icon::launcher_id` derives a name from the game name. The desktop entry uses
+that name for `Exec`, `Icon`, and `StartupWMClass`. `INSTALL.txt` explains how to link the program
+on the desktop session's `PATH` and install the icons and entry under `XDG_DATA_HOME`.
 
 ### Building the C++ Add-Ons
 
@@ -147,59 +161,58 @@ takes `.conjure/addon_build.lock` in the project's folder. An export of a game w
 writes anything until step 4 has copied them, also with `buildNativeModule` false, and `module.build` while its cmake
 runs. The other one, also in a second editor, is refused meanwhile.
 
-What a failed cmake printed is in the log line by line and at the end of the error. When the preset is unknown, the
-build was never configured, it has no Distribution configuration, or Microsoft's compiler finds no headers and libraries
-because the editor was not started from a Developer Command Prompt, the error says that instead.
+On a failed CMake build, export and `module.build` call `addon_toolchain_advice`. With no `INCLUDE`
+in the environment, a C1083, LNK1104, LNK1158, LNK1181, or RC Pass 1 diagnostic suggests starting the
+editor from a Developer Command Prompt or using the Visual Studio generator. Output mentioning
+`.vcxproj` suppresses that hint because MSBuild sets up the environment itself.
+
+Before building or creating the output folder, export checks each project add-on with a binary for
+this platform, excluding editor-only and engine modules. Its name and folder must match a registered
+module. Reopen the project to discover a new one, even when skipping the build.
 
 With `buildNativeModule` false nothing is built: the last Distribution build ships, and the report warns about each
 add-on that has sources.
 
 ### Exporting over several frames
 
-`run()` does all six steps before it returns. A host that must keep drawing, such as an editor whose window should stay
-live while cmake or `dotnet` builds, calls `export_pipeline::begin(settings, progress)` instead and then
-`export_run::advance(wait)` between its frames until `finished()`. `begin()` makes every check `run()` makes before step
-1, with the same errors in the same order and nothing written on a refusal, creates the output directory, tells the
-callback the first step's name and returns a run that has done no step's work yet. `run()` is `begin()` followed by
-`advance(BLOCK)` until the run has finished, so the two write and report the same.
+`run()` calls `begin()` and advances with `BLOCK` until the run finishes. To keep a window responsive,
+start with `begin()` and use `advance_frame()` throughout the run. Supply a function that returns
+false when the frame has spent its allowance for main-thread work.
 
 ```cpp
 core::result<std::unique_ptr<engine::export_run>> started = pipeline.begin(settings, progress);
 CONJURE_TRY(started);
 std::unique_ptr<engine::export_run> exportRun = std::move(*started);
-// once a frame, on the main thread:
+// On the main thread each frame, with a fresh allowance:
 if (!exportRun->finished()) {
-    exportRun->advance(engine::export_wait::POLL);  // returns at once while cmake or dotnet runs
+    unsigned remaining = 64;
+    exportRun->advance_frame(engine::export_wait::POLL, [&] { return --remaining != 0; });
 }
 // once finished() is true:
 core::result<engine::export_report> report = exportRun->take_result();  // the report, or CANCELLED / EXPORT_FAILED
 ```
 
-- **What a call does.** `advance()` goes on with `current_step()`. A step without a tool is done in one call, which
-  blocks for as long as the work takes: the cook above all, and the copies of `export_modules` and `copy_runtime`. A
-  step that runs a tool (cmake in `build_game_module`, each `dotnet` command of `publish_managed`) starts it and
-  returns; the calls after that return at once while it runs with `export_wait::POLL`, or wait for it to exit with
-  `BLOCK`, and the call that sees it end goes on with the step. Two waits remain inside a call with `POLL` too:
-  `publish_managed` asks `dotnet --version` before its first command, and a tool that has exited while a process it
-  started still holds its output open is waited for until the output closes or the timeout passes.
+- **Work between frames.** `advance_frame()` polls a worker for the captured cook and for file copies
+  such as the player. The worker can ask the main thread to inspect members or publish metadata.
+  The allowance is checked between those operations. `advance()` does the cook and copies inline.
+  With either entry point, `POLL` lets the host draw while a build tool runs. The SDK probe
+  (`dotnet --version`) can still block. So can collecting output if a child holds the pipe open after the tool exits.
 
 - **The startup check.** With `checkStartup`, `write_project` starts the finished game on a thread of its own. The calls
   with `POLL` return at once until the game has ended, and `current_step()` is `check_startup` meanwhile
   ([The startup check](#the-startup-check)).
 
-- **Progress.** A call that ends a step tells the callback the next step's name, or `"done"`, before it returns, so a
-  host that draws between two calls shows a step before the call that works on it. The callback is called from inside
-  `begin()` and `advance()`: it must not call into the run, nor destroy it.
+- **Progress.** The callback reports steps. Never call into the run or destroy it from that callback.
+  Read `piece()` between frames for the current action. With a non-zero `total`, show `done` out of
+  `total` in bytes when `bytes` is set, or as a count otherwise.
 
 - **Failure and timeout.** A step or a tool that fails ends the run with the words `run()` has always used, and so does
   a tool that outlives `processTimeoutSeconds`: it is killed, with `POLL` as with `BLOCK`. `take_result()` then gives
   the error; it gives the report or the error once, and `INVALID_STATE` before `finished()` and after the first call.
 
-- **Cancelling.** `cancel()`, or destroying an unfinished run, ends it with `CANCELLED` naming the step that was next or
-  under way. A running tool is killed, and the call returns once the tool and whatever holds its output are gone; the
-  other processes it started are told to end and are not waited for, so the staging directory of `publish_managed` can
-  still be in use: it then stays, with a warning. The output directory is as it was before the export, as after one that
-  failed: nothing the finished steps wrote stays, and an earlier export there is whole.
+- **Cancelling.** To stop a windowed export, call `cancel_frame()` each frame until `finished()` is true.
+  This lets the worker stop between operations. `cancel()` and destruction of an unfinished run wait
+  for it. A cancelled run reports `CANCELLED` through `take_result()`.
 
 - **Modules.** The modules that ship are the ones loaded when `begin()` is called. A host that advances over several
   frames can unload or load a module in between, which `run()` never allows. `cook_assets` asks before it cooks, and
@@ -637,7 +650,8 @@ for (const engine::diagnostics::check_record &record : checks.records()) {
 | `explicit export_pipeline(engine_context &)` | bind to a running application |
 | `result<export_report> run(const export_settings &, const progress_fn & = {})` | the six steps |
 | `result<unique_ptr<export_run>> begin(const export_settings &, const progress_fn & = {})` | the checks `run()` makes before step 1, then a run that has done no step yet |
-| `void export_run::advance(export_wait)` | go on with `current_step()`: `POLL` returns while a tool runs, `BLOCK` waits for it |
+| `void export_run::advance(export_wait)` | advance inline, polling or waiting for a build tool |
+| `advance_frame(wait, more)`, `piece()`, `cancel_frame()` | advance, read progress, or stop a windowed export |
 | `bool export_run::finished() const`, `string_view export_run::current_step() const` | the run's place |
 | `const export_startup_check &export_run::startup_check() const` | the startup check so far, also after an error |
 | `string_view export_run::waiting_for() const` | with `POLL`, what a person has to close before the finished export can move into place; empty otherwise |

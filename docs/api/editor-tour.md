@@ -52,9 +52,35 @@ Some panels start closed. When you choose them from the **Window** menu, **Histo
 open in the bottom row, and **Properties** opens beside the Inspector. **Themes** and **Widget gallery** open as
 floating panels, and [Project Settings](#project-settings) and **Export** each open in a separate window.
 
-A new project opens with the scene you chose for it: **Simple** has a ground, a sun, a sky, and a camera, and **Empty**
-has no objects. While no scene is open, the panels say so: the Scene panel shows **No scene is open** and the Hierarchy
-shows **No scene open**. Choose **File > New scene** to make one, then save it ([Saving a scene](#saving-a-scene)).
+With no scene open, the Scene panel says **No scene is open** and the Hierarchy says **No scene open**.
+Choose **File > New scene** to make one, then [save it](#saving-a-scene).
+
+### New Project
+
+On the start screen choose **New Project**, or use **File > New project...** in an open project.
+Enter a **Project Name** and choose a **Location**. Check the path after **Makes** to see where
+your project file will go.
+
+Under **Template**, choose how to start.
+
+| Template | What you get |
+|---|---|
+| **Simple** | Ground, a sun, a sky, and a camera |
+| **Empty** | A scene with no objects |
+| **2D Game** | Use the arrow keys to collect three stars. |
+| **First Person** | Walk with W, A, S, and D, look around with the mouse, and press Space to jump to the glowing block. |
+
+**Starter Content** is optional. Tick a whole pack or expand **Scripts**, **Materials**, **Skies**,
+**Sounds**, or **Pictures** to choose individual items. For example, tick **Stone** in **Materials**
+and Conjure includes its picture too. Hover over a locked tick to see what needs it.
+Choose **Empty** and leave all the packs unticked to start from scratch.
+
+Choose **Create** to open the new project. Look for any starter items you chose in `assets/Starter`
+and starter scripts in `assets/scripts/Starter`. You can edit these copies without changing the originals.
+
+The two games use [C# scripts](first-csharp-script.md#install-the-net-sdk). Once you have the .NET SDK,
+press **Play**, then click inside the **Game** panel so that the game gets the keyboard. Press R during
+either game to start it again.
 
 ### While your files are imported
 
@@ -487,9 +513,16 @@ moving, and copying wait until the game has stopped. Each is one step to undo.
   or moves the file. It names the scripts and the lines, and can write the new path into them for you. What it cannot
   change stands under **Change by Hand**.
 
-A file that nothing uses is deleted at once, and Undo brings it back. When something still uses it, the editor asks what
-should become of each file in use: put another asset in its place with **Replace with...**, or empty the slots that hold
-it with **None (Clear References)**. You can answer that only while the game is stopped.
+An unused file normally goes straight away. **Undo** brings it back unless the change was
+[too large to undo](#changes-too-large-to-undo).
+
+If a file is still in use, check **Used by** before deleting it. Stop the game to choose **Replace with...**
+or **None (Clear References)** where available.
+
+**Check** means the editor could not confirm any of the uses it lists. Read each **Skipped** message below the list,
+even when the rows show confirmed uses. The editor cannot clear or replace a link in a file it could not check.
+If a message says a file *may* use the asset, its text mentions the path or ID, but the editor could not
+read it properly. Choose **Don't Delete** where offered, fix the named file, and try again.
 
 Deleting a folder takes everything in it along. An empty folder goes at once. For any other the editor lists the files
 first, and you can also keep a file that is in use (**Don't Delete**) or send it to another folder (**Move to...**).
@@ -540,6 +573,10 @@ in the Assets panel and choose **Reimport** to add the new children. Once the ed
 object of each copy and press **Revert** in the Inspector. This keeps the top object's name, position, rotation, and
 scale but discards other edits to that copy, including changes to its children. Without a prefab, Reimport adds none:
 drag the model into the scene again, and replace the old copies with the new one.
+
+If **Properties** warns that a mesh needs more than eight material slots, using just the mesh can show
+the wrong material. Right-click the model in **Assets**, choose **Create prefab**, and place the prefab
+so that you get all the parts.
 
 - **A model without a prefab,** for example one you copied into the folder with your file manager, gets one when you
   drag it into the scene. Or right-click it and choose **Create prefab**. That item is greyed while the game plays, and
@@ -724,6 +761,7 @@ These settings decide what the import makes of your file. The file itself stays 
 | **Filter** | **Linear** smooths the texture when it is enlarged. **Point** keeps hard pixels, for pixel art |
 | **Wrap** | what is drawn past the edge: the texture again (**Repeat**), its last pixels (**Clamp**), or the texture mirrored (**Mirror**) |
 | **Mipmaps** | makes smaller copies for when the texture is far away. Without them it shimmers there. They take a third more memory |
+| **Cut Sprite Sheet...** | divides a picture into [frames and clips](sprite-sheets.md#set-up-a-four-frame-run) |
 
 | Model | What it does |
 |---|---|
@@ -744,6 +782,9 @@ the panel counts your changes:
 - **Revert** drops the changes to this file.
 - **Ctrl+Z** takes back your last waiting change while the panel has the focus. When none is left for this file, it
   undoes your last step in the editor as usual.
+
+If **Apply** cannot save the settings, look for the named `.meta` file beside the asset. For example,
+if `assets://fox.png.meta` is read-only, make it writable and press **Apply** again. Your edits are still there.
 
 Applying a model's settings also renews [its prefab](#models-and-their-prefabs). If you had changed the prefab, it stays
 as it is, and Properties tells you to make a new one.
@@ -943,6 +984,10 @@ With the **Select** tool, a click selects when you let go of the button, since h
 You can click anything that draws something (a mesh or a sprite), and cameras, lights, and sounds by their icons. To
 select an entity that shows nothing, use the Hierarchy.
 
+For a screen sprite, click the rectangle it occupies in the Scene view. A transparent corner still
+counts. Where screen sprites overlap, the one drawn on top wins, ahead of objects in the world.
+A tool handle or a visible Scene icon can take the click first.
+
 Right-click an object in the Scene view, without moving the mouse, for the same menu as in the
 [Hierarchy](#hierarchy). Here **Create** puts a new shape, light, camera, sprite, or sound at the point you clicked, as a
 root entity. Over empty space the menu adds an entity at that point: **Create empty**, **Shape**, **Light**, **Camera**,
@@ -970,6 +1015,10 @@ Imagine a box around each entity that turns with it. Its edges mark the entity's
 | **Intersect** | Objects whose bounds the box touches or encloses. A backdrop surrounding the box stays out. |
 | **Origin** | Objects whose origin, the point given by their position, lies inside the box. |
 | **Encompass** (default) | Only objects whose bounds fit entirely inside the box. |
+
+For a screen sprite the box uses the sprite's position and rotated rectangle in pixels from the top left of the
+view. If the same entity also has a mesh, the box can select the entity by that mesh too. To miss clear corners
+with a box, use [Precise Intersect](#precise-intersect).
 
 While **Icons** is on in the strip across the top of the Scene view, as it is at the start, all three choices also
 take a camera, light, or sound source if the centre of its icon is in the box. In 2D these icons count at any depth.

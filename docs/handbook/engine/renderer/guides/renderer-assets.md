@@ -205,6 +205,10 @@ a thumbnail: its +Z face, tone-mapped to sRGB, from the smallest mip that is at 
 for a scene without an environment are both `uniform(FALLBACK_ENVIRONMENT_RADIANCE)` (0.25). `evaluate_sh9_irradiance`
 and `cubemap_texel_direction` are the helpers the shaders mirror.
 
+Both the HDR and the eight-bit decode paths recognise Radiance by its signature and use the renderer's
+RGBE reader. The eight-bit path then reduces the decoded image. The build disables stb_image's Radiance
+reader with `STBI_NO_HDR` but still uses `stbi_loadf_from_memory` for other formats.
+
 > [!NOTE]
 > Baking is CPU work at import time (seconds per HDRI), cached like every other import; it is job-parallel per
 > face when `register_asset_types` is given a job system.

@@ -91,7 +91,7 @@ combination once (`INVALID_CONFIG` names the field). The merge order is fixed: d
 | `rendering` | `enabled`, `backend` (`AUTO`, `D3D12`, `VULKAN`, `NULL_DEVICE`), `gpuValidation`, `shaderDirectory`, `preferSoftwareAdapter` (`--software-adapter` or code; no project file key), `offscreenWidth` / `offscreenHeight` (headless runtime only, set in code; 0 x 0 = no target), `offscreenDebugView` (`NONE` or `AMBIENT_OCCLUSION`; needs an off-screen size) |
 | `physics` | `enabled`, `gravity`, `maxBodies`; the rest of the physics settings come from the project's `"physics"` section |
 | `audio` | `enabled`, `backend` (`AUTO`, `MINIAUDIO`, `NULL_DEVICE`), `sampleRate`, `deviceName` (the project file key `device`), `masterGain`, `dopplerFactor`, `speedOfSound`, `groups` |
-| `assets` | `hotReload`: the file watcher that re-imports changed sources while a development project runs (on by default, off in `headless_defaults()`, ignored in Distribution and by cooked projects) |
+| `assets` | `hotReload` enables automatic reimport in development projects. A windowed editor running project scripts still [watches script sources](../../assets/guides/database-and-import.md#hot-reload) with this off. |
 | `runsProjectCode` | `false` is the editor's Safe Mode: only the built-in modules start, no script assembly loads, and .NET does not start. Code sets it, for an editor only; no project file key and no flag does |
 | `scripting` | `enabled`, `required`, `gameAssembly`, `managedDirectory`, `hotReload`, `exportMode`, `exportDebugSymbols`, `useNullHost` |
 | `modules` | `searchPaths`, `enginePlugins`, `required` |

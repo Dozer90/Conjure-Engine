@@ -1145,10 +1145,11 @@ When comparing physics timings, keep the job count and build configuration the s
 
 ### Editor frame budgets
 
-`bench_editor.cpp` holds the widget kit's frame budgets. It is compiled and its scenarios registered only when the
-build has the editor's UI (`conjure::editor_ui`), so never in Distribution. Each scenario measures a headless editor
-(null platform, RHI and audio; scripting on the null host) over a scratch project, drawn by the editor's own UI code
-in an ImGui frame without a renderer backend, with the bundled fonts the build installs, in Midnight at 100 %.
+`bench_editor.cpp` holds the widget kit's frame budgets. It is compiled and its scenarios registered only when
+the build has the editor's UI (`conjure::editor_ui`), so never in Distribution. Each scenario measures a
+headless editor (null platform, RHI, and audio; scripting on the null host) over a scratch project. Except for
+the two `editor.scene_reach` rows, which draw nothing, the editor's own UI code draws it in an ImGui frame
+without a renderer backend, with the bundled fonts the build installs, in Midnight at 100 %.
 
 | Scenario | What one iteration is | Desktop / ci p50 | Allocations | Fails when a measured frame |
 |---|---|---|---|---|
@@ -1157,6 +1158,11 @@ in an ImGui frame without a renderer backend, with the bundled fonts the build i
 | `REBUILD`, a phase of `editor.hierarchy_frame_100k` | the same tree with one structural change a frame, so every frame rebuilds the rows; timed after the row's measured loop | none: a reported phase, never gated | not gated | did not rebuild once, or drew no row (the row fails) |
 | `editor.console_frame` | one steady frame of the Console in its 653 x 236 dock over 10,000 lines of code text, whose shaped runs are cached | 0.15 / 0.45 ms | 0 | drew no line or more than the dock holds, or Fira Code's ligatures are off |
 | `editor.console_scroll_ligatures` | the same console scrolled by one view a frame, so every line it shows runs the ligature pass | 0.50 / 1.50 ms | not gated | as the console above, or shaped no run |
+| `editor.scene_reach_flat_10k` | collect Scene reach for 10,000 root boxes with a still camera | no time limit | 0 | changes Far or places the boxes again |
+| `editor.scene_reach_deep_10k` | the same collection with the boxes in chains | no time limit | 0 | changes Far or places the boxes again |
+
+Both Scene rows time collection alone. `MOVE` changes the eye and refits the kept boxes. `REBUILD` moves the first
+root before collection. Both phases require a change in Far, and `MOVE` also checks that placement did not run.
 
 The items of `editor.default_layout_frame` are the most vertices a measured frame drew. The checks of what a frame drew
 apply to the measured frames, not the warm-up's. `tests/benchmarks/README.md` records the measured figures and the

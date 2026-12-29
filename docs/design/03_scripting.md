@@ -139,7 +139,7 @@ struct conjure_managed_api {
 };
 ```
 
-As built, `CONJURE_NATIVE_API_VERSION` is 9: the table holds 171 entries, 25 of them core, and the managed table 14
+As built, `CONJURE_NATIVE_API_VERSION` is 9: the table holds 184 entries, 25 of them core, and the managed table 14
 functions. A `Conjure.Managed.dll` of another version fails the handshake with `ABI_MISMATCH`. What the versions since
 4 changed:
 

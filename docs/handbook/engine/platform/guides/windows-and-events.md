@@ -324,6 +324,12 @@ else `INVALID_ARGUMENT` and the icon is unchanged. Windows and X11 then show the
 `FEATURE_UNAVAILABLE`, without a log line: there the window shows the icon of the application bundle or of the
 desktop file instead.
 
+Set `window_desc::applicationId` before creating the window to match a Linux desktop entry
+without its `.desktop` suffix. GLFW uses it for the X11 class and instance and the Wayland app ID.
+For an interactive cooked game on Windows or Linux, the engine sets this field and calls
+`set_icon` with the [exported images](../../../project-reference/branding-and-application-icons.md#exported-games).
+If it cannot load the complete set it falls back to the upright Conjure mark.
+
 > [!TIP]
 > On Windows, an executable that carries an icon resource named `GLFW_ICON` shows it from the first frame,
 > before any code runs, and Explorer uses it for the file. The editor does both; see

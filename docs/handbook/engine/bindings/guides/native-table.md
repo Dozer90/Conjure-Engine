@@ -10,11 +10,10 @@
 | Overview | [Bindings](../../bindings.md) |
 
 <!-- doc-content:purpose:start -->
-The native half of the bindings: how the 146 bindings-owned entries of the scripting table are filled, counted
-and marshalled. Headers: `conjure/bindings/bindings.h` (umbrella), `conjure/bindings/bindings_subsystem.h`,
-`conjure/bindings/native_api_entries.h`, `conjure/bindings/call_counters.h`, `conjure/bindings/marshal.h` and
-`conjure/bindings/bindings_error.h` with its `conjure/bindings/bindings_error.inl` status list. A game never
-includes these; executables, plugins and tests do.
+The bindings module fills 159 entries across 19 groups. This guide covers the table, call counters,
+marshalling, and errors in `conjure/bindings/bindings.h`, `conjure/bindings/bindings_subsystem.h`,
+`conjure/bindings/native_api_entries.h`, `conjure/bindings/call_counters.h`, `conjure/bindings/marshal.h`,
+and `conjure/bindings/bindings_error.h` with its `conjure/bindings/bindings_error.inl` status list.
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -172,9 +171,10 @@ protocol: a capacity of 0 asks for the count, a larger capacity fills the caller
 
 Outside Distribution each slot is a `counting_thunk<Id, Ret(Args...)>::invoke` that increments
 `call_counters()[Id]` and forwards. `native_function_id` has one enumerator per line of the native table
-(`NATIVE_FUNCTION_COUNT` of them), `native_entry_descriptors()` lists `{ id, group, name, signature, ownedByBindings }`,
-`function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the eighteen
-bindings groups from scripting's 25 core entries. `Diagnostics.CallCount` reads the same span from C#.
+(`NATIVE_FUNCTION_COUNT` in total). `native_entry_descriptors()` lists the group, name, signature, ID, and ownership.
+Use `function_name(id)` and `find_function("transform_set_local")` to translate between IDs and names.
+`is_bindings_owned(id)` distinguishes the bindings entries from scripting's 25 core entries.
+C# scripts can read a counter with `Diagnostics.CallCount`.
 
 One counter is shared across threads: `log_write`, the core logging entry, which a script may call from a worker while
 the main thread logs too. Its increment, read and reset are atomic, so its count is never lost, but read it through
@@ -205,8 +205,8 @@ command buffer because a query scope holds the world locked.
 
 ## The save, application, window, and mesh entries
 
-These 14 entries are the last of the table, 157 to 170. All but the seven of `render` are in `entries_game.cpp`; the
-mesh ones are in `entries_mesh.cpp`:
+Slots 157 to 170 cover the seven save, application, and window calls in `entries_game.cpp` and the
+seven mesh calls in `entries_mesh.cpp`.
 
 | Entries | What they do |
 |---|---|
@@ -226,8 +226,8 @@ replaces the waiting one. Switching the component off or removing it cancels wha
 
 ## The ui group
 
-Entries 139 to 156 of the table, counted from 0, reach the game UI runtime's `GAME` context. Its 18 entries run on
-the main thread only, like the rest, and a handle is the `uint64_t` of a `ui::instance_handle`:
+The game UI uses slots 139 to 156 and slot 171, counting from zero. Call these on the main thread.
+The instance argument carries a `ui::instance_handle` as a `uint64_t`.
 
 | Entries | What they do |
 |---|---|
@@ -237,6 +237,7 @@ the main thread only, like the rest, and a handle is the `uint64_t` of a `ui::in
 | `ui_get_string(instance, contractHash, member, utf8, capacity)`, `ui_set_string(..., utf8, length)` | the same for a `STRING` member, reading with the needed-length protocol of `write_utf8` |
 | `ui_subscribe(instance, contractHash, member, managedSlot, managedGeneration, outSubscription)`, `ui_unsubscribe(subscription)` | start or end a subscription to an event or property member |
 | `ui_show_screen(instance)` | make the instance the shown screen at the next publication |
+| `ui_present(instance, operation)` | 0 pushes a modal, 1 pops the top modal, 2 pops only a matching top modal, and 3 hides the instance |
 
 - The contract hash rule: every value entry and `ui_subscribe` pass the contract hash of the C# facade that was
   generated for the document, and the entry compares it with the instance's before it reads the member index. A

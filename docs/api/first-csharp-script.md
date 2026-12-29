@@ -506,9 +506,10 @@ line such as `Game.Mover.Pose has an unsupported field type Matrix4x4; not seria
 A field marked `[HideInInspector]` is saved but never listed. Hover over a field's name to read its
 `[Tooltip("...")]`.
 
-A valid `[Range(min, max)]` limits edits to numbers, including numbers in a list, and puts a slider beside the value.
-Drag the slider, or press Left or Right while the field has the keyboard. Click the value to type one. In a narrow
-Inspector only the value stays.
+Use `[Range(min, max)]` on an `int`, `long`, `float`, or `double` to limit edits in the Inspector. It also works on
+the numbers in a list. Drag the slider beside the value, or press Left or Right with the field selected.
+Press Escape during a drag to put the old value back. Click the number to type, even when the Inspector is
+too narrow for the slider.
 
 A value outside the range stays as it is until you edit it. Your script can still assign one.
 
@@ -557,25 +558,25 @@ entity then has its own value, which happens to be the same.
 
 ### Compile your scripts
 
-The editor compiles your scripts by itself while you edit: about a second after you save a `.cs` file, and when you open
-a project whose scripts changed since their last build. It runs while you keep working and usually takes a few seconds.
-The Console names what changed, and what came of it:
+With **Project Settings** > **Scripting** > **Hot reload** on (the default), the editor checks your scripts
+when you open the project and compiles changes in the background. While you edit, it waits about a second
+after your last save. Look in the Console for the changed files and the result.
 
 ```text
 Compiling 1 script in assets/. Changed: Mover.cs.
 Scripts compiled in 2.4 s: 1 class loaded.
 ```
 
-Now the Inspector shows the fields as they are in your code. When nothing changed since the last build, opening the
-project only loads it: `Scripts loaded: 1 class from 1 script in assets/.`
-
-- **While the game plays,** nothing is compiled by itself. Choose **Assets** > **Compile scripts** to give the running
-  game your new code ([Change it while it runs](#change-it-while-it-runs)). Otherwise what you saved is compiled after
-  you stop.
-- **When a script has an error,** the Console lists the errors, and the scripts of your last good build stay loaded. The
-  editor tries again after your next save.
-- **To see the errors as a list,** choose **Assets** > **Compile scripts**. The **Script Errors** dialog opens
-  ([Compile errors](#compile-errors)).
+- **With Hot reload off**, the editor can still load a current build when you open the project. After a change,
+  choose **Assets** > **Compile scripts** to compile and load your saved code. Or press **Play** to bring the
+  scripts up to date before the game starts. Hover over **Changed since it was compiled** in the
+  Inspector for a reminder. Turning **Hot reload** back on checks for changes straight away.
+- **During Play or Pause**, automatic compilation waits. To update the running game, choose **Assets** >
+  **Compile scripts** ([Change it while it runs](#change-it-while-it-runs)). With **Hot reload** on, stopping
+  the game picks up any changes you saved.
+- **If compilation fails**, an automatic build lists the errors in the Console. **Compile scripts** and **Play** open
+  [Script Errors](#compile-errors) instead. Fix the files and save. With **Hot reload** on, the editor tries again by
+  itself. With it off, choose **Compile scripts**.
 
 <!-- screenshot: first-csharp-script/console-compile-success: the Console panel after a build that succeeded, its lines Compiling 1 script in assets/., then the scripting line game assembly ... loaded: 1 class(es), then Scripts compiled in ... s: 1 class loaded.; assets/scripts/Mover.cs holding the steering example of this page, the Console cleared, Assets > Compile scripts clicked and the build finished; level Info, no category filter, Auto-scroll on; Midnight theme, 100 % scale -->
 ![The Console after a successful build, saying how long it took and that 1 class is loaded](images/first-csharp-script/console-compile-success.jxl)
@@ -700,12 +701,10 @@ pinned becomes this entity's own value. [The editor tour](editor-tour.md) covers
 
 ### Compile errors
 
-When a build fails, the **Script Errors** dialog says how many errors your scripts have and lists them. Each row shows
-the file with the line, and the message, for example `Mover.cs:19` and `; expected`. Rest the pointer on a row to read
-all of it, with the error code and the column: `CS1002 assets/scripts/Mover.cs(19,40): ; expected`. Click a row to open
-its file, or choose **Open Script** for the row that is marked. Fix the line in your code editor and save: the editor
-compiles again. The file opens at its top, not at the line. The dialog opens after **Compile scripts** and when Play
-finds an error. After a build that the editor started by itself, the same errors are in the Console.
+If **Compile scripts** or **Play** finds errors, **Script Errors** lists them by file and line. Rest the pointer
+on a row to see the code and column too. Click the row or choose **Open Script** to open the file, then go to
+the line shown. Save your correction. With **Hot reload** on, the editor compiles again by itself. With it off,
+choose **Compile scripts**. An automatic build reports errors in the Console.
 
 <!-- screenshot: first-csharp-script/script-errors: the Script Errors dialog listing one error, Mover.cs:19 with ; expected; assets/scripts/Mover.cs holding the steering example of this page with the semicolon removed from the end of its line float move = Axis(Key.W, Key.S);, Assets > Compile scripts clicked and the build finished; Midnight theme, 100 % scale -->
 ![The Script Errors dialog listing one error, ; expected, in Mover.cs](images/first-csharp-script/script-errors.jxl)
@@ -801,7 +800,7 @@ section shows your script again.
 | The script's section says **Can't be used as a script** | The class does not derive from `ScriptBehaviour`, is abstract or generic, or has no public constructor without parameters. | Change the class so that it fits. |
 | The script's section says **Scripts can't run: no .NET found** | The .NET runtime is not installed. | [Install the .NET SDK](#install-the-net-sdk) and start Conjure again. |
 | The script's section says **Not running.** while the game plays | The script has no running copy, so only this entity's own values are listed. | Check the Console, then stop and press Play again. |
-| Your change to the code makes no difference | The file is not saved, it has an error, or the game was already playing when you saved. | Save the file and look for errors in the Console. While the game plays, choose **Assets** > **Compile scripts**. |
+| Your change to the code makes no difference | The file is unsaved, compilation failed, **Hot reload** is off, or the game was already playing. | Save the file, then choose **Assets** > **Compile scripts**. If compilation fails, **Script Errors** lists the errors. If it succeeds, the Console says how many classes were loaded. |
 | Pressing Play opens **Script Errors** | A script does not compile, and Play never starts with older code. | Fix the errors in the list, then press Play again. |
 | The Console says a file `is outside assets, so it isn't compiled` | Only the scripts under `assets/` are part of your game. | Move the file into `assets/`. |
 | The Console says `Not compiled:` and names a script | The brackets say why: the script lies in a folder named `bin` or `obj`, `Game.csproj` leaves it out, or, on Linux, its name ends in `.CS` instead of `.cs`. | Move or rename the file, or take that line out of `Game.csproj`. |

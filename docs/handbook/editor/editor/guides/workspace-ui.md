@@ -212,9 +212,12 @@ check it before anything is sent, so a typo gets a sentence that says what to do
 Sound... refuse a file that is not `.wav`, `.ogg`, `.mp3` or `.flac`. The start screen, the Assets panel's import field,
 the Export dialog and the Theme editor also have "..." beside their path fields (`kit::path_field`), which opens the
 system's file or folder picker and fills the field with the path chosen. Open project takes the project's folder or its
-`.cnjr` file, with or without the quotes a file manager adds when it copies a path. New project takes a name, which
-becomes the project's own folder and its `<name>.cnjr` file, the folder to create it in, and what the first scene holds:
-Simple (a ground, a sun, a sky, and a camera) or Empty. A folder of that name may exist only when it is empty.
+`.cnjr` file, with or without the quotes a file manager adds when it copies a path.
+
+New project uses the name for a folder under the chosen location. An existing folder must be empty.
+The form shows the proposed project file. The File menu keeps the template and selected starter IDs
+in the pending action through the save questions.
+
 The dialogs that make a file (a scene, a prefab, a material, a script, an import) show the project's folders and take
 the one the file goes into.
 Import copies a file from outside the project into the chosen folder under its own name.
@@ -341,8 +344,11 @@ Project... beside them.
   opened. A click or Enter opens one; its context menu has Open, Show in Folder, and Remove from List. A folder that no
   longer holds a project file is marked "Missing". One with several is marked "More than one project file": pick the
   file with Open Project... instead.
-- **New Project** holds the form of File > New project...: a name, the location to create the project in, and a
-  template, Simple or Empty. The screen starts on this tab while there is no recent project.
+- **New Project** shares `new_project_form` with File > New project... and opens first if the recent
+  list is empty. Reset selects Simple when available, otherwise Empty, and clears optional choices.
+  The two game templates also use the installed starter catalogue. `catalogue::required_by` tells the
+  form which items to lock and which names to show on hover. Ticking a partly selected pack adds the
+  remaining available items.
 - **Open Project...** asks for the project file in the system's file window. Without one it is disabled, and its
   tooltip names File > Open project..., which takes a typed path.
 
@@ -524,6 +530,19 @@ camera, and an object that reaches across it is drawn whole: then all of it coun
 not count at all. An orthographic view measures Far straight ahead and cuts there, except that it takes the mark of a camera,
 light, or emitter at any depth. `engine/src/editor/core/view_range.h` has the rule, for the icons, the grid, the overlays' lines,
 and a dropped asset as well.
+
+A screen sprite contributes a separate rectangle in target pixels. The origin test uses its
+screen position. Intersect and Encompass use its transformed corners. A world mesh on the same entity
+can also qualify it, but the result contains its GUID only once.
+
+**Reusing Scene Bounds.** `scene_view_items` keeps placed boxes between collections. Moving or turning
+the editor camera, or changing between perspective and orthographic projection, refits the view when the
+collection inputs still match. A different scene or Play session, a structural change, a changed request
+for overlays, a write to a watched chunk column, or a different mesh slot version can require fresh placement.
+
+Reacquire mutable component access for each edit. The access stamps the column, so writing later through
+an old pointer can leave the view stale. Use const access for inspection. Placement advances the world's
+change version, while a camera refit alone leaves it untouched.
 
 With automatic Far, the Scene view adds the travel of each active, enabled emitter to its own distance,
 capped at 10,000 m of extra reach per emitter. It takes the largest reach, adds 1% headroom, and clamps the

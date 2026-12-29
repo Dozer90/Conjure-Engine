@@ -23,8 +23,8 @@ that apply to your game before updating.
 - **C# files in `assets`.** Every C# file in the `assets` folder is now part of your game. Move out any that
   you only stored there. `Game.csproj` can no longer refer to another C# project. Put that project's scripts
   into `assets`, or refer to its DLL.
-- **A longer first start.** Conjure imports your `.gltf` and `.glb` models and your fonts again, and rebuilds
-  your C# scripts. To compile the scripts yourself, choose **Assets** > **Compile scripts**.
+- **A longer first start.** Conjure imports your `.gltf` and `.glb` models and your fonts again, because the way it
+  imports them has changed. With [**Hot reload**](#scripts-and-input) on, it also rebuilds your C# scripts.
 - **UI names.** If you get `UI_CONTRACT_NAME_TAKEN`, check the document's `contract.name`. A contract
   can no longer take `Conjure`, `System`, or the name of a public, non-generic Conjure type such as
   `Log`, `Time`, `Camera`, or `Timer`. Change it to a name such as `GameTimer`, run `ui.generate` again,
@@ -35,8 +35,9 @@ that apply to your game before updating.
 
 ### Scripts and Input
 
-- **Upgrading Conjure.** When you open the project, the editor rebuilds your scripts if its scripting
-  libraries have changed. If the build fails, fix the errors listed in the **Console**.
+- **Scripting** > **Hot reload** now takes effect. If you turned it off, saved edits and changes to
+  Conjure's scripting libraries can leave your scripts waiting for a build. Choose **Assets** >
+  **Compile scripts**, press **Play**, or [turn Hot reload on](project-settings.md#scripting).
 - **`Timer`.** Conjure now has a type of this name. If a script also uses `System.Threading` or
   `System.Timers`, write the full name there, such as `System.Threading.Timer`.
 - **Presses in `OnFixedUpdate`.** `Input.IsKeyPressed`, `Input.IsKeyReleased`, and the same checks for mouse
@@ -124,6 +125,8 @@ alone does not rewrite its numbers.
 
 ### Exporting An Existing Game
 
+- **Game icon.** If you picked a picture for the start screen, check it before you export.
+  The [exported game](exporting.md#your-games-icon) now uses it too.
 - If an export stops at a font, check its licence type and supply the licence text it asks for.
   [Fonts](fonts.md) explains what each type lets you include.
 - **Automated exports into the same folder.** The editor's `--export` option and `project.export` now refuse

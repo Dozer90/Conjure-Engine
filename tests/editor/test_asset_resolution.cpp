@@ -317,8 +317,8 @@ namespace {
             {"to", replace ? other->to_string() : ""}
           })})}
         });
-        // If a source stops being readable, the importer's edge alone never licenses a change.
-        editor_test::write_file_with_folders(folder / "row.ui.json", "{");
+        // A base that can no longer be read but still names the asset stops every change.
+        editor_test::write_file_with_folders(folder / "row.ui.json", base.substr(0, base.size() - 1));
         CHECK_FALSE(editor.send("asset.delete", args).ok);
         CHECK(editor_test::read_text_file(folder / "fancy.ui.json") == derived);
         editor_test::write_file_with_folders(folder / "row.ui.json", base);

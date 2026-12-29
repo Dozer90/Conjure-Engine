@@ -23,7 +23,12 @@ picture with a number on every frame that has room for one.
 4. Press **Apply**. The picture is imported once with the new cut and the other edits that wait in **Properties**.
    One **Undo** takes all of it back. While something is wrong, the window says what, and **Apply** stays off.
 
-An agent connected to the editor can do the same. Give it the file name and a request like this.
+If you cannot see the preview, you can still enter the numbers. **Cancel** or Escape discards the cut
+you were working on and leaves your earlier edits in **Properties**. If the window says the picture
+or its settings changed, reopen **Cut Sprite Sheet...** to work from the latest file. If the settings
+file is read-only, [fix its permissions](editor-tour.md#import-settings) and try **Apply** again.
+
+An agent connected to the editor can also cut the sheet. Give it the file name and a request like this.
 
 > Import Runner.png as a texture with 32 pixels per unit. Use a sprite sheet grid of four columns
 > and one row. Name the frames Stand, Push, Reach, and Land. Add a clip called Run from frame 1

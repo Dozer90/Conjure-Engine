@@ -324,6 +324,11 @@ A module that requires an editor-only one could not load in the game, so `export
 writes anything; `check_export()` asks the same without exporting. A module that is registered and not loaded is left
 out without a word, so the host compares `registry().all()` with `load_order()` itself, as the engine's export does.
 
+To copy on a worker, call `capture_export_layout()` first. It keeps the roots and manifests in load
+order, including the registered managed assemblies. It still reads the files at `write()` time.
+Write to a staging directory. The callback receives bytes copied and total bytes for the current file.
+Returning false stops the copy and can leave a partial file.
+
 ## Failure modes
 
 Every failure is a `core::error` in the `"modules"` category; `module_load_failed_event` carries the same error

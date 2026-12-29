@@ -269,6 +269,12 @@ On Linux and macOS:
 > Do not start a terminal program with `start_detached()` on Windows when a person should see it: it runs, but in
 > no window. Start a program that opens a window of its own.
 
+### Open File Limit
+
+Use `core::open_file_limit()` to budget retained handles. On Linux the first call tries to raise the
+soft limit to the hard limit. On POSIX each call reads the current soft limit, returning zero if the
+read fails. Windows returns the largest `u64`. The value does not subtract files already open.
+
 ## Shared libraries
 
 `dynamic_library` is an RAII handle over `LoadLibrary` / `dlopen`. `load()` takes a path or a bare file

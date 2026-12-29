@@ -42,6 +42,10 @@ namespace conjure::editor::ui {
         constexpr f32 WORDMARK_TOP = 56.0f;         // below that margin
         constexpr f32 WORDMARK_WIDTH = 512.0f;
         constexpr f32 WORDMARK_BOTTOM = 38.0f;      // from the wordmark to the tabs
+        // New Project fits a work area this high. In a lower one the spaces above and below the wordmark shrink, down
+        // to the least, so that Create stays in view.
+        constexpr f32 FULL_HEIGHT = 770.0f;
+        constexpr f32 LEAST_WORDMARK_SPACE = 10.0f;
         constexpr f32 TAB_ROW_HEIGHT = 29.0f;       // the line under the tabs included
         constexpr f32 SIDE_PADDING = 24.0f;         // a tab's content from the column's sides
         constexpr f32 LIST_TOP = 12.0f;             // Recent Projects' content below the tabs
@@ -94,18 +98,23 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The wordmark in the middle of the column with the version under its last letters. Returns where the tabs
-        /// start.
+        /// The wordmark in the middle of the column with the version under its last letters, in a work area 'height'
+        /// pixels high. Returns where the tabs start.
         /// </summary>
-        [[nodiscard]] f32 draw_title(kit::wordmark &title, const kit::rect &column) {
+        [[nodiscard]] f32 draw_title(kit::wordmark &title, const kit::rect &column, f32 height) {
             const kit::token_set &tokens = kit::require_kit().tokens();
             const auto px = [&tokens](f32 size) {
                 return std::round(size * tokens.scale);
             };
+            constexpr f32 GIVES = WORDMARK_TOP + WORDMARK_BOTTOM - 2.0f * LEAST_WORDMARK_SPACE;
+            const f32 share = std::clamp((height / tokens.scale - (FULL_HEIGHT - GIVES)) / GIVES, 0.0f, 1.0f);
+            const auto space = [&px, share](f32 full) {
+                return px(std::lerp(LEAST_WORDMARK_SPACE, full, share));
+            };
             const math::vec2 size = kit::wordmark_size(std::min(px(WORDMARK_WIDTH), column.width()));
             const math::vec2 corner(
               kit::centre_in(column.min.x, column.width(), size.x),
-              column.min.y + px(WORDMARK_TOP)
+              column.min.y + space(WORDMARK_TOP)
             );
             const kit::rect area = kit::rect::at(corner, size);
             {
@@ -126,7 +135,7 @@ namespace conjure::editor::ui {
               },
               kit::rect{math::vec2(area.min.x, top), math::vec2(right, top + px(VERSION_LINE))}
             );
-            return area.max.y + px(WORDMARK_BOTTOM);
+            return area.max.y + space(WORDMARK_BOTTOM);
         }
 
         /// <summary>
@@ -352,7 +361,7 @@ namespace conjure::editor::ui {
         };
         const math::vec2 width(std::max(1.0f, screen.column_width()), 0.0f);
         const kit::rect column = kit::rect::at(kit::layout_cursor(), width);
-        const f32 tabsTop = draw_title(*mWordmark, column);
+        const f32 tabsTop = draw_title(*mWordmark, column, screen.height());
         const f32 tabsBottom = tabsTop + px(TAB_ROW_HEIGHT);
         {
             const kit::disabled_scope off(busy);

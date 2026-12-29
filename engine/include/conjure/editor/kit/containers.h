@@ -208,6 +208,7 @@ namespace conjure::editor::kit {
         private:
             std::array<char, MAX_BAR_NAME + 1> mName = {};
             f32 mColumnWidth = 0.0f;
+            f32 mHeight = 0.0f;
             bool mVisible = false;
 
         public:
@@ -243,6 +244,13 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] f32 column_width() const noexcept {
                 return mColumnWidth;
+            }
+
+            /// <summary>
+            /// The work area's height in pixels: what is taller scrolls.
+            /// </summary>
+            [[nodiscard]] f32 height() const noexcept {
+                return mHeight;
             }
 
             /// <summary>

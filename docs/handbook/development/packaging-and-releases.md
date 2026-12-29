@@ -39,13 +39,19 @@ folders lie in `bin/`.
 
 | Component | Tree | Installs | In a package |
 |---|---|---|---|
-| `editor` | Development: any tree with `conjure_editor` | `conjure_editor` (on Windows with its console twin `conjure_editor_cli`), `conjure_shared`, the runtime component `conjure_freetype`, `nethost.dll` (MSVC with scripting), `fonts/`, `shaders/`, the engine content as `engine/`, the export-flavoured managed SDK as `managed/`, `THIRD_PARTY_NOTICES.txt`, the component's notices `THIRD_PARTY_NOTICES.freetype.txt`, `LICENSE`, `NOTICE`, and the Visual C++ runtime DLLs the binaries import | the package's top folder |
+| `editor` | Development: any tree with `conjure_editor` | `conjure_editor` (on Windows with its console twin `conjure_editor_cli`), `conjure_shared`, the runtime component `conjure_freetype`, `nethost.dll` (MSVC with scripting), `fonts/`, `shaders/`, the engine content as `engine/`, the starter content as `starter/`, the export-flavoured managed SDK as `managed/`, `THIRD_PARTY_NOTICES.txt`, the component's notices `THIRD_PARTY_NOTICES.freetype.txt`, `LICENSE`, `NOTICE`, and the Visual C++ runtime DLLs the binaries import | the package's top folder |
 | `player` | Distribution, with `conjure_runtime` | `conjure_runtime`, `conjure_shared`, `conjure_freetype`, `nethost.dll` (MSVC with scripting), `shaders/`, `THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.freetype.txt`, and the Visual C++ runtime DLLs they import: what an export copies into a game | `player/`, through [`CONJURE_PACKAGE_PLAYER_BUILD_DIR`](#the-player-folder) |
 | `symbols` | Development, MSVC | `conjure_editor.pdb`, `conjure_editor_cli.pdb`, `conjure_shared.pdb` and `conjure_freetype.pdb` | none: excluded from the default install; `tools/package_editor.py` zips it as a download of its own |
 | `sdk` | both | the import libraries of `conjure_shared` and `conjure_freetype`, into `lib/` | none: excluded from the default install |
 
 What the rules take, and what they leave out:
 
+- The editor component installs `editor/starter/` as `starter/`, including the catalogue, packs, and two
+  game templates. Keep the same asset ID for an item wherever it appears so a scene or material can
+  refer to the same picture as a separate selection. After editing a script, run
+  `python tools/make_starter.py` as described in `editor/starter/README.md` to update the fingerprints.
+  `starter_problems()` checks the unpacked archives and the Windows installer sources against the
+  checkout, including missing, changed, or extra files. It also rejects `player/starter/`.
 - `shaders/` gets only `index.json`, `*.dxil` and `*.spv`. The build's depfiles beside them name the source paths of
   the machine that built them.
 - The runtime components, today `conjure_freetype`, install into both components, each with its notices fragment
@@ -109,7 +115,7 @@ Each archive holds one top folder named after the package:
 | the runtime component | `conjure_freetype.dll` | `libconjure_freetype.so` |
 | the .NET host library | `nethost.dll` | none: linked statically |
 | the Visual C++ runtime | the `vcruntime140*.dll` and `msvcp140*.dll` files the binaries import | none |
-| folders | `engine/`, `fonts/`, `shaders/`, `managed/` | the same |
+| folders | `engine/`, `fonts/`, `shaders/`, `managed/`, `starter/` | the same |
 | notices | `THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.freetype.txt`, `LICENSE`, `NOTICE` | the same |
 | the player | `player/`: `conjure_runtime.exe`, `conjure_shared.dll`, `conjure_freetype.dll`, `nethost.dll`, the Visual C++ runtime DLLs, `shaders/`, `THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.freetype.txt` | `player/`: `conjure_runtime`, `libconjure_shared.so`, `libconjure_freetype.so`, `shaders/`, `THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.freetype.txt` |
 

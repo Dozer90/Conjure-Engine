@@ -127,10 +127,23 @@ failure never fails the attach:
 | X11 | the window manager shows the icon (it picks a size from the seven) |
 | macOS, Wayland | `FEATURE_UNAVAILABLE`, one INFO line: windows there take their icon from the application bundle or the desktop file |
 
-`window::set_icon` is the platform call underneath; its contract (validation by `validate_window_icon`, an empty
-span restoring the default icon) is on the wiki page C++ guide: [Windows and events](../engine/platform/guides/windows-and-events.md).
-The editor ships no macOS application bundle or Linux desktop file yet, so those platforms show the system
-default until it does. `conjure_runtime` sets no icon: a game's icon is the game's.
+See [Windows and events](../engine/platform/guides/windows-and-events.md#window-icon) for the
+`window::set_icon` contract.
+
+### Exported Games
+
+The default game icon is not the tilted master above. It uses the separate upright drawing that the start
+screen shows for a project without a picture, `engine/src/editor/kit/icons/brand.mark.svg`, in the Midnight
+theme's accent colour (`#4C8DFF`).
+The contours in `game_icon.cpp` let the player draw it without the editor resources.
+Window PNGs come in 16, 20, 24, 32, 40, 48, 64, 128, and 256 px. The Windows executable uses the
+same set except for 128 px. Its largest image is a PNG and the smaller ones are bitmaps.
+
+For a custom icon, the start screen and export read the project's picture file. Export takes the
+central square. If that is completely transparent, it tries a square at the top left. It filters in
+linear light with alpha as a weight and leaves the corners unmasked. A missing, unreadable, or
+fully transparent choice produces a warning and the default mark. See
+[Export and diagnostics](../engine/engine/guides/export-and-diagnostics.md#game-icons) for staging.
 
 <a id="5-changing-a-drawing"></a>
 
