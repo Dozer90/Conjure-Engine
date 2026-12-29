@@ -76,7 +76,8 @@ namespace conjure::editor::ui {
     }
 
     bool is_transparent(const renderer::texture_asset &picture) noexcept {
-        const std::vector<std::byte> &texels = picture.mips().front().pixels;
+        const std::span<const renderer::texture_mip> levels = picture.mips();
+        const std::vector<std::byte> &texels = levels.front().pixels;
         for (usize alpha = 3; alpha < texels.size(); alpha += 4) {
             if (texels[alpha] != std::byte{0}) {
                 return false;
