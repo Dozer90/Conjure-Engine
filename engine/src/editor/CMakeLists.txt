@@ -142,6 +142,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/persist_list.cpp
     core/picker.cpp
     core/play_controller.cpp
+    core/play_placement.cpp
+    core/play_placement.h
     core/project_lists.cpp
     core/project_lists.h
     core/starter_content.cpp
@@ -159,6 +161,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/scene_view.h
     core/scene_view_items.cpp
     core/scene_view_items.h
+    core/view_placement.cpp
+    core/view_placement.h
     core/schema_validator.cpp
     core/screenshot_service.cpp
     core/script_build.cpp

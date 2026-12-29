@@ -3,8 +3,10 @@
 #include "editor/core/box_precision.h"
 #include "editor/core/box_select.h"
 #include "editor/core/overlay_shapes.h"
+#include "editor/core/play_placement.h"
 #include "editor/core/scene_view.h"
 #include "editor/core/scene_view_items.h"
+#include "editor/core/view_placement.h"
 #include "editor/core/view_range.h"
 #include "editor/kit/shaded_line.h"
 #include "editor/kit/widget_look.h"
@@ -71,6 +73,7 @@
 #include <charconv>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -98,6 +101,10 @@ namespace conjure::editor::ui {
         bool leavingText = false;
         bool rightOrbit = false;
         std::optional<u32> sizeBeforeDrag = std::nullopt;
+        scene_moment optionsMoment = {};
+        ecs::entity optionsCamera = {};
+        play_placement::target optionsStart = {};
+        ecs::entity menuCamera = {};
         math::vec3 pivot = math::vec3(0.0f);
         math::vec2 press = math::vec2(0.0f);
         math::vec2 lockPosition = math::vec2(0.0f);
@@ -2261,6 +2268,10 @@ namespace conjure::editor::ui {
             kit::detail::pointer_cursor(arrow);
             uiKit.record().append_text(arrow.record_index(), NAME);
             if (arrow.pressed()) {
+                mNavigation->optionsMoment = context.moment();
+                mNavigation->optionsCamera = view_placement::alignment_target(context);
+                const auto choice = play_placement::choose(context);
+                mNavigation->optionsStart = choice.has_value() ? choice.value() : play_placement::target{};
                 kit::open_popup(MENU);
             }
             const auto edge = kit::is_popup_open(MENU) ? kit::colour_token::ACCENT :
@@ -2339,6 +2350,26 @@ namespace conjure::editor::ui {
             if (!twoD && (edit.changed || edit.cancelled || edit.committed)) {
                 support::fire_command(context, "view.set_camera", core::json::object({{"fov", angle}}));
             }
+        }
+        if (context.moment() == mNavigation->optionsMoment) {
+            entity_menu::draw_camera_action(context, mNavigation->optionsCamera,
+              view_placement::alignment_target(context));
+            const auto choice = play_placement::choose(context);
+            const bool same = choice.has_value() && choice.value() == mNavigation->optionsStart;
+            const bool play = kit::menu_item("play_from_here", {.label = "Play from Here", .enabled = same});
+            if (!choice.has_value()) {
+                (void) kit::tooltip(choice.get_error().message());
+            } else if (!same) {
+                (void) kit::tooltip("The start object changed. Open the menu again.");
+            } else {
+                (void) kit::tooltip(std::format("Places {} for this Play. Scripts can move it.",
+                  play_placement::name_of(context, choice.value())));
+                if (play) {
+                    support::start_play_from_here(context);
+                }
+            }
+        } else {
+            kit::close_current_popup();
         }
         kit::menu_separator();
         heading("Icons");
@@ -2554,6 +2585,7 @@ namespace conjure::editor::ui {
                     context.selection().set(std::array{*hit});
                     context.selection().rebuild(context.scene());
                 }
+                mNavigation->menuCamera = hit->is_null() ? ecs::entity{} : context.scene().find_guid(*hit);
                 mMenuAnchor = kit::rect{*click, *click};
                 // The press may have closed a menu of another panel, which left the keyboard there. The Scene keeps it
                 // after this menu, never Assets.
@@ -2576,7 +2608,8 @@ namespace conjure::editor::ui {
                 mRequestReveal = true;
             }
         } else {
-            const auto result = entity_menu::draw(context, mMenuTarget, mMenuPosition, mMenuSupported);
+            const auto result =
+              entity_menu::draw(context, mMenuTarget, mNavigation->menuCamera, mMenuPosition, mMenuSupported);
             mRequestRename = result.rename;
             mRequestReveal = result.created;
         }

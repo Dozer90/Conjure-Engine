@@ -25,6 +25,7 @@
 #include "editor/core/scene_view_items.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/scene_overlays.h"
+#include "editor/ui/ui_common.h"
 
 #include "conjure/core/image.h"
 #include "conjure/core/json/document.h"
@@ -6434,6 +6435,377 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK_FALSE(has_recorded("axis.x"));
         CHECK_FALSE(has_recorded("axis.y"));
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - the selected camera matches the rendered view under mirrored uneven ancestors") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto root = editor.create_entity("Rig");
+        const auto pivot = editor.create_entity("Pivot", root);
+        const auto lens = editor.create_entity("Lens", pivot);
+        const auto entity = [&](const std::string &guid) { return editor.scene().find_guid(*core::uuid::parse(guid)); };
+        (void) editor.ok("component.add", core::json::object({{"entity", lens}, {"type", "camera"}}));
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", lens}, {"type", "camera"}, {"enabled", false},
+        }));
+        add_game_camera(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({lens, root})}}));
+        math::transform rig = {};
+        rig.position = math::vec3(1.0f, -2.0f, 5.0f);
+        rig.rotation = glm::angleAxis(0.6f, math::vec3(0.0f, 1.0f, 0.0f));
+        rig.scale = math::vec3(-2.0f, 1.5f, 0.75f);
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity(root), rig));
+        math::transform joint = {};
+        joint.rotation = glm::angleAxis(-0.5f, math::vec3(1.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity(pivot), joint));
+        math::transform original = {};
+        original.scale = math::vec3(1.0f, -1.0f, -2.0f);
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity(lens), original));
+        auto &view = context.camera();
+        view.set_look_at(math::vec3(-3.0f, 4.0f, 9.0f), math::vec3(2.0f, 1.0f, 0.0f));
+        view.set_vertical_fov(0.71f);
+        const auto firstView = view.view_matrix();
+        const auto before = resolve_camera(context, lens, {});
+        CONJURE_REQUIRE_OK(before);
+        const auto prior = before->view.cameraData;
+        const auto history = context.undo().size();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const auto place = [&] {
+            click(editor, panel, scope, "axis.options");
+            click(editor, panel, scope, "camera_to_view");
+            editor.pump(2);
+        };
+        place();
+        REQUIRE(context.undo().size() == history + 1);
+        const auto first = resolve_camera(context, lens, {});
+        CONJURE_REQUIRE_OK(first);
+        const auto &picture = first->view;
+        CHECK(glm::length(picture.cameraPosition - view.position()) < 1.0e-4f);
+        for (int column = 0; column < 4; ++column) {
+            CHECK(glm::length(picture.viewFromWorld[column] - firstView[column]) < 1.0e-4f);
+        }
+        CHECK(picture.cameraData.verticalFovRadians == 0.71f);
+        CHECK(picture.cameraData.nearPlane == prior.nearPlane);
+        CHECK(picture.cameraData.farPlane == prior.farPlane);
+        CHECK(picture.cameraData.orthographicHeight == prior.orthographicHeight);
+        CHECK(editor.scene().local_transform_of(entity(lens))->scale == original.scale);
+        const auto camera = editor.ok("component.get", core::json::object({{"entity", lens}, {"path", "camera"}}));
+        CHECK_FALSE(camera.root()["enabled"].as_bool(true));
+        CHECK(context.selection().size() == 2);
+        const auto game = game_camera(context, {});
+        REQUIRE(game.has_value());
+        CHECK(game->view.cameraPosition == math::vec3(0.0f, 0.0f, 10.0f));
+        place();
+        CHECK(context.undo().size() == history + 1);
+        const auto previous = editor.scene().local_transform_of(entity(lens));
+        view.set_look_at(math::vec3(7.0f, 4.0f, -1.0f), math::vec3(0.0f));
+        view.set_orthographic(true);
+        view.set_orthographic_height(13.0f);
+        place();
+        REQUIRE(context.undo().size() == history + 2);
+        const auto second = editor.scene().local_transform_of(entity(lens));
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().local_transform_of(entity(lens)) == previous);
+        const auto restored = resolve_camera(context, lens, {});
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored->view.cameraData == picture.cameraData);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().local_transform_of(entity(lens)) == original);
+        const auto initial = resolve_camera(context, lens, {});
+        CONJURE_REQUIRE_OK(initial);
+        CHECK(initial->view.cameraData == prior);
+        view.set_look_at(math::vec3(12.0f), math::vec3(0.0f));
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().local_transform_of(entity(lens)) == previous);
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().local_transform_of(entity(lens)) == second);
+        const auto redone = resolve_camera(context, lens, {});
+        CONJURE_REQUIRE_OK(redone);
+        CHECK(redone->view.cameraData.projection == renderer::projection_type::ORTHOGRAPHIC);
+        CHECK(redone->view.cameraData.orthographicHeight == 13.0f);
+        CHECK(redone->view.cameraData.verticalFovRadians == 0.71f);
+    }
+
+    TEST_CASE("viewport_panel - two selected cameras use the Play winner and keep its 2D depth") {
+        editor_test::headless_editor editor = {};
+        const auto other = editor.create_entity("Other");
+        (void) editor.ok("component.add", core::json::object({{"entity", other}, {"type", "camera"}}));
+        const auto main = editor.create_entity("Winner");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", main}, {"type", "camera"}, {"value", core::json::object({{"isMain", true}, {"priority", 9}})},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", main}, {"position", core::json::array({1, 2, 42})},
+        }));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other, main})}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        auto &view = editor.context().camera();
+        view.set_look_at(math::vec3(3.0f, 4.0f, 10.0f), math::vec3(3.0f, 4.0f, 0.0f));
+        view.set_orthographic_height(27.0f);
+        editor.pump(2);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        click(editor, panel, scope, "axis.options");
+        click(editor, panel, scope, "camera_to_view");
+        editor.pump(2);
+        const auto chosen = game_camera(editor.context(), {});
+        REQUIRE(chosen.has_value());
+        CHECK(chosen->entity == editor.scene().find_guid(*core::uuid::parse(main)));
+        CHECK(chosen->view.cameraPosition == math::vec3(3.0f, 4.0f, 42.0f));
+        CHECK(chosen->view.cameraData.projection == renderer::projection_type::ORTHOGRAPHIC);
+        CHECK(chosen->view.cameraData.orthographicHeight == 27.0f);
+        CHECK(position_x(editor, other) == 0.0f);
+    }
+
+    TEST_CASE("viewport_panel - camera menus name and move their own target among selected cameras") {
+        editor_test::headless_editor editor = {};
+        const auto lens = editor.create_entity("Lens");
+        const auto main = editor.create_entity("Winner");
+        (void) editor.ok("component.add", core::json::object({{"entity", lens}, {"type", "camera"}}));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", main}, {"type", "camera"}, {"value", core::json::object({{"isMain", true}, {"priority", 9}})},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", main}, {"position", core::json::array({25, 0, 0})},
+        }));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({lens, main})}}));
+        place_level_camera(editor);
+        editor.pump(2);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        draw();
+        bool options = false;
+        SUBCASE("View Options uses the Play camera") {
+            options = true;
+            click(editor, panel, scope, "axis.options");
+        }
+        SUBCASE("the Scene menu uses the picked camera") {
+            scope.set_mouse(picture_of(panel).centre(), false);
+            draw();
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            draw();
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            draw();
+            draw();
+        }
+        REQUIRE(editor.context().selection().size() == 2);
+        scope.set_mouse(recorded("camera_to_view").bounds.centre(), false);
+        for (i32 frame = 0; frame < 41; ++frame) {
+            draw();
+        }
+        CHECK(find_text(kit::widget_kind::LABEL, options ? "Moves Winner" : "Moves Lens") != nullptr);
+        click(editor, panel, scope, "camera_to_view");
+        const auto pose = editor.scene().local_transform_of(editor.scene().find_guid(*core::uuid::parse(lens)));
+        REQUIRE(pose.has_value());
+        CHECK(pose->position.z == (options ? 0.0f : 10.0f));
+        CHECK(position_x(editor, main) == (options ? 0.0f : 25.0f));
+        CHECK(editor.context().selection().size() == 2);
+    }
+
+    TEST_CASE("play.start - a waiting Play from Here cannot move a new target or leak into ordinary Play") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        const auto lens = editor.create_entity("Lens");
+        (void) editor.ok("component.add", core::json::object({{"entity", lens}, {"type", "camera"}}));
+        auto &context = editor.context();
+        auto &imports = context.imports();
+        imports.set_clock(&busy);
+        editor_test::put_off_pictures(editor, 4);
+        REQUIRE(imports.running());
+        CHECK(editor.fail("play.start", core::json::object({{"fromHere", true}})) == protocol_error_code::BUSY);
+        editor::ui::support::start_play_from_here(context);
+        REQUIRE(imports.has_waiting_action());
+        bool valid = false;
+        SUBCASE("unchanged") {
+            valid = true;
+        }
+        SUBCASE("aim changed") {
+            context.camera().set_look_at(math::vec3(9.0f, 2.0f, 3.0f), math::vec3(0.0f));
+        }
+        SUBCASE("new main camera") {
+            const auto other = editor.create_entity("New");
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", other}, {"type", "camera"}, {"value", core::json::object({{"isMain", true}, {"priority", 7}})},
+            }));
+        }
+        SUBCASE("cancel") {
+            imports.cancel_wait();
+        }
+        REQUIRE(editor_test::pump_until(editor, [&] { return !imports.running() && !imports.has_waiting_action(); }));
+        imports.set_clock(nullptr);
+        if (valid) {
+            REQUIRE(context.play().state() == play_state::PLAYING);
+            const auto placed = editor.scene().find_guid(core::uuid::parse(lens).value());
+            CHECK(editor.scene().local_transform_of(placed)->position == context.camera().position());
+            (void) editor.ok("play.stop");
+        }
+        REQUIRE(context.play().is_editing());
+        editor::ui::support::start_play(context);
+        CHECK(context.play().state() == play_state::PLAYING);
+        const auto entity = editor.scene().find_guid(core::uuid::parse(lens).value());
+        CHECK(editor.scene().local_transform_of(entity)->position == math::vec3(0.0f));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("viewport_panel - Play from Here identifies its camera and refuses a stale menu") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        add_game_camera(editor);
+        context.camera().set_look_at(math::vec3(4.0f, 1.0f, 5.0f), math::vec3(0.0f));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        click(editor, panel, scope, "axis.options");
+        REQUIRE_FALSE(recorded("play_from_here").has(kit::item_state_flags::DISABLED));
+        scope.set_mouse(recorded("play_from_here").bounds.centre(), false);
+        for (i32 frame = 0; frame < 41; ++frame) {
+            draw_pinned(editor, panel, scope);
+        }
+        const auto &items = record();
+        CHECK(std::ranges::any_of(items.items(), [&](const auto &item) {
+            return item.kind == kit::widget_kind::LABEL && items.text_of(item).starts_with("Places Main");
+        }));
+        SUBCASE("click and stop") {
+            click(editor, panel, scope, "play_from_here");
+            REQUIRE(context.play().state() == play_state::PLAYING);
+            const auto lens = editor.scene().find_path("Main");
+            CHECK(editor.scene().local_transform_of(lens)->position == math::vec3(4, 1, 5));
+            (void) editor.ok("play.stop");
+            const auto restored = editor.scene().find_path("Main");
+            CHECK(editor.scene().local_transform_of(restored)->position == math::vec3(0, 0, 10));
+        }
+        SUBCASE("another camera wins before the click") {
+            const auto other = editor.create_entity("New");
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", other}, {"type", "camera"}, {"value", core::json::object({{"isMain", true}, {"priority", 9}})},
+            }));
+            draw_pinned(editor, panel, scope);
+            CHECK(recorded("play_from_here").has(kit::item_state_flags::DISABLED));
+            click(editor, panel, scope, "play_from_here");
+            CHECK(context.play().is_editing());
+            CHECK(position_x(editor, other) == 0.0f);
+        }
+    }
+
+    TEST_CASE("viewport_panel - a Scene right click aligns the camera that was picked") {
+        editor_test::headless_editor editor = {};
+        const auto camera = editor.create_entity("Lens");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        place_level_camera(editor);
+        editor.pump(2);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        draw();
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw();
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        REQUIRE(editor.context().selection().primary().to_string() == camera);
+        click(editor, panel, scope, "camera_to_view");
+        const auto pose = editor.scene().local_transform_of(editor.scene().find_guid(*core::uuid::parse(camera)));
+        REQUIRE(pose.has_value());
+        CHECK(pose->position == math::vec3(0.0f, 0.0f, 10.0f));
+    }
+
+    TEST_CASE("viewport_panel - camera alignment refuses a missing or stale target, locked edit or collapsed rig") {
+        editor_test::headless_editor_options options = {};
+        bool missing = false;
+        bool singular = false;
+        bool playing = false;
+        bool paused = false;
+        bool stale = false;
+        bool oversized = false;
+        SUBCASE("Safe Mode") {
+            options.safeMode = true;
+        }
+        SUBCASE("no camera") {
+            missing = true;
+        }
+        SUBCASE("singular parent") {
+            singular = true;
+        }
+        SUBCASE("Play") {
+            playing = true;
+        }
+        SUBCASE("paused") {
+            paused = true;
+        }
+        SUBCASE("selection changed") {
+            stale = true;
+        }
+        SUBCASE("too large for Undo even with warnings off") {
+            oversized = true;
+        }
+        editor_test::headless_editor editor(options);
+        auto &context = editor.context();
+        const auto rig = editor.create_entity("Rig");
+        const auto lens = editor.create_entity("Lens", rig);
+        if (!missing) {
+            (void) editor.ok("component.add", core::json::object({{"entity", lens}, {"type", "camera"}}));
+        }
+        if (singular) {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", rig}, {"scale", core::json::array({1, 0, 1})},
+            }));
+        }
+        if (stale) {
+            add_game_camera(editor);
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({lens})}}));
+        }
+        if (playing || paused) {
+            (void) editor.ok("play.start");
+            if (paused) {
+                (void) editor.ok("play.pause");
+            }
+        }
+        if (oversized) {
+            context.set_unrecorded_prompt_enabled(true);
+            context.user_settings().warnUnrecorded = false;
+            context.undo().set_size_limit(64);
+        }
+        context.camera().set_look_at(math::vec3(5.0f, 0.0f, 4.0f), math::vec3(0.0f));
+        editor.pump(2);
+        const usize history = context.undo().size();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        click(editor, panel, scope, "axis.options");
+        if (stale) {
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({"Main"})}}));
+            draw_pinned(editor, panel, scope);
+        }
+        CHECK(recorded("camera_to_view").has(kit::item_state_flags::DISABLED) == !oversized);
+        click(editor, panel, scope, "camera_to_view");
+        CHECK(position_x(editor, lens) == 0.0f);
+        CHECK(context.undo().size() == history);
+        if (stale) {
+            CHECK(position_x(editor, editor.context().selection().primary().to_string()) == 0.0f);
+        }
+        if (playing || paused) {
+            (void) editor.ok("play.stop");
+        }
+    }
+#endif
 
     TEST_CASE("viewport_panel - View Options changes only the chosen setting across two editors") {
         editor_test::headless_editor editor = {};

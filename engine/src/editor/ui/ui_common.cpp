@@ -1,9 +1,11 @@
 #include "editor/ui/ui_common.h"
 
+#include "editor/core/play_placement.h"
 #include "editor/core/script_build.h"
 #include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/editor_camera.h"
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/widget.h"
 #include "conjure/editor/log_category.h"
@@ -26,6 +28,7 @@
 #endif
 
 #include <format>
+#include <memory>
 #include <utility>
 
 namespace conjure::editor::ui::support {
@@ -111,25 +114,66 @@ namespace conjure::editor::ui::support {
         (void) run_command(context, name, std::move(args), 0);
     }
 
-    void start_play(editor_context &context) {
-        const auto import = [&context]() {
-            background_imports &imports = context.imports();
-            if (!imports.running()) {
-                fire_command(context, "play.start", core::json::document::object());
+    namespace {
+        struct play_origin {
+            scene_moment scene = {};
+            play_placement::target subject = {};
+            editor_context::view_mode mode = {};
+            core::json::document view = {};
+            math::mat4 basis = math::mat4(1.0f);
+
+            [[nodiscard]] bool current(editor_context &context) const {
+                const auto choice = play_placement::choose(context);
+                return scene == context.moment() && choice && choice.value() == subject &&
+                  mode == context.current_view_mode() && view == context.camera().to_json() &&
+                  basis == context.camera().view_matrix();
+            }
+        };
+
+        void start_when_ready(editor_context &context, const std::shared_ptr<const play_origin> &origin) {
+            const auto import = [&context, origin]() {
+                if (origin && !origin->current(context)) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "The view or start object changed. Choose Play from Here again.");
+                    return;
+                }
+                background_imports &imports = context.imports();
+                if (!imports.running()) {
+                    auto args = core::json::document::object();
+                    if (origin) {
+                        args.set("fromHere", true);
+                    }
+                    fire_command(context, "play.start", std::move(args));
+                    return;
+                }
+                // Check scripts again after import. Only this request owns the temporary start.
+                (void) imports.wait_for("Importing assets before Play", {}, [&context, origin]() {
+                    start_when_ready(context, origin);
+                });
+            };
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (script_build *scripts = context.scripts(); scripts != nullptr) {
+                scripts->request_play(import);
                 return;
             }
-            // From the top once they are there: a script may have been saved during the wait.
-            (void) imports.wait_for("Importing assets before Play", {}, [&context]() {
-                start_play(context);
-            });
-        };
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        if (script_build *scripts = context.scripts(); scripts != nullptr) {
-            scripts->request_play(import);
+#endif
+            import();
+        }
+    }
+
+    void start_play(editor_context &context) {
+        start_when_ready(context, {});
+    }
+
+    void start_play_from_here(editor_context &context) {
+        const auto choice = play_placement::choose(context);
+        if (!choice.has_value()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "{}", choice.get_error().message());
             return;
         }
-#endif
-        import();
+        start_when_ready(context, std::make_shared<play_origin>(play_origin{
+          context.moment(), choice.value(), context.current_view_mode(), context.camera().to_json(),
+          context.camera().view_matrix(),
+        }));
     }
 
     bool game_holds_cursor(const editor_context &context) noexcept {

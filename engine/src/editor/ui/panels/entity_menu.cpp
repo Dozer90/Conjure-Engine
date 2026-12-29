@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/starting_objects.h"
+#include "editor/core/view_placement.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/command_dispatcher.h"
@@ -11,6 +12,7 @@
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
 
@@ -84,31 +86,6 @@ namespace conjure::editor::ui::entity_menu {
             context.selection().rebuild(context.scene());
         }
 
-        // The propagated matrices can still describe the previous frame. Multiplying TRS values instead of
-        // matrices would lose shear introduced by a rotated child under unequal scales.
-        [[nodiscard]] std::optional<math::mat4> world_matrix(const scene::scene &scene, ecs::entity entity) {
-            // Use the same evaluation order as transform propagation. Summing a small offset into a large
-            // parent translation first can erase it before the next ancestor cancels that translation.
-            std::array<ecs::entity, scene::MAX_HIERARCHY_DEPTH> chain = {};
-            usize count = 0;
-            while (!entity.is_null()) {
-                if (count == chain.size()) {
-                    return std::nullopt;
-                }
-                chain[count++] = entity;
-                entity = scene.tree().parent_of(entity);
-            }
-            math::mat4 result(1.0f);
-            for (usize index = 0; index < count; ++index) {
-                const auto local = scene.local_transform_of(chain[count - 1 - index]);
-                if (!local.has_value()) {
-                    return std::nullopt;
-                }
-                result = result * local->to_matrix();
-            }
-            return result;
-        }
-
         [[nodiscard]] bool same_pose(
           const math::mat4 &basis,
           const math::mat4 &local,
@@ -154,7 +131,7 @@ namespace conjure::editor::ui::entity_menu {
             const auto first = selected.front();
             const auto parent = tree.parent_of(first);
             const auto parentGuid = parent.is_null() ? core::uuid{} : scene.guid_of(parent).value_or(core::uuid{});
-            const auto basis = world_matrix(scene, parent);
+            const auto basis = view_placement::world_matrix(scene, parent);
             if (!basis.has_value() || (!parent.is_null() && parentGuid.is_null())) {
                 return editor::support::invalid_args("The parent is missing its transform or identity.");
             }
@@ -167,7 +144,7 @@ namespace conjure::editor::ui::entity_menu {
                 }
                 const auto guid = scene.guid_of(entity);
                 const auto local = scene.local_transform_of(entity);
-                const auto world = world_matrix(scene, entity);
+                const auto world = view_placement::world_matrix(scene, entity);
                 if (!guid || !local || !world) {
                     return editor::support::invalid_args("A selected object is missing its transform or identity.");
                 }
@@ -282,7 +259,9 @@ namespace conjure::editor::ui::entity_menu {
                 return false;
             }
             context.dispatcher().commit_steps(std::move(batch));
-            select_created(context, created);
+            if (!created.empty()) {
+                select_created(context, created);
+            }
             return true;
         }
 
@@ -430,7 +409,76 @@ namespace conjure::editor::ui::entity_menu {
         support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
     }
 
-    menu_result draw(editor_context &context, core::uuid target, std::optional<math::vec3> position, bool lift) {
+    void draw_camera_action(editor_context &context, ecs::entity openedFor, ecs::entity current) {
+        std::string_view reason = {};
+        if (!context.has_scene()) {
+            reason = "Open a scene first.";
+        } else if (context.safe_mode()) {
+            reason = "Leave Safe Mode to move a camera.";
+        } else if (!context.play().is_editing()) {
+            reason = "Stop Play to move a camera.";
+        } else if (current != openedFor) {
+            reason = "The camera changed. Open the menu again.";
+        }
+        std::optional<view_placement::camera_pose> pose = {};
+        std::string problem = {};
+        if (reason.empty()) {
+            const auto placement = view_placement::camera_from_view(context, openedFor);
+            if (placement.has_value()) {
+                pose = placement.value();
+            } else {
+                problem = placement.get_error().message();
+                reason = problem;
+            }
+        }
+        const bool pressed = kit::menu_item("camera_to_view", {
+          .label = "Set Game Camera to This View", .enabled = reason.empty(),
+        });
+        if (!reason.empty()) {
+            (void) kit::tooltip(reason);
+            return;
+        }
+        const auto guid = context.scene().guid_of(openedFor);
+        if (!guid) {
+            return;
+        }
+        const auto name = context.scene().name_of(openedFor).view();
+        (void) kit::tooltip(std::format("Moves {}", name.empty() ? guid->to_string() : name));
+        if (!pressed || pose->unchanged) {
+            return;
+        }
+        const auto id = guid->to_string();
+        auto sets = core::json::document::array();
+        const auto add = [&](std::string_view path, const core::json::init_value &value) {
+            sets.push_back(core::json::object({{"entity", id}, {"path", path}, {"value", value}}));
+        };
+        add("transform.position", editor::support::vec3_json(pose->local.position));
+        add("transform.rotation", editor::support::quat_json(pose->local.rotation));
+        add("camera.cameraData.projection", pose->orthographic ? "ORTHOGRAPHIC" : "PERSPECTIVE");
+        add(pose->orthographic ? "camera.cameraData.orthographicHeight" : "camera.cameraData.verticalFovRadians",
+          pose->lens);
+        // This placement promises one Undo, even if the user switched off the unrecorded-edit question.
+        const editor_context::editing_work work(context);
+        const scene_start before(context);
+        command_dispatcher::batch_state batch = {};
+        batch.entry.label = "Set Game Camera to This View";
+        const auto result = context.dispatcher().run_step(
+          {"component.set_many", core::json::object({{"sets", sets}})}, batch
+        );
+        if (!result.has_value()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "Cannot set the game camera. {}", result.get_error().message());
+            return;
+        }
+        (void) finish(context, batch, before, {});
+    }
+
+    menu_result draw(
+      editor_context &context,
+      core::uuid target,
+      ecs::entity camera,
+      std::optional<math::vec3> position,
+      bool lift
+    ) {
         const auto &scene = context.scene();
         const ecs::entity entity = scene.find_guid(target);
         if (entity.is_null() || !scene.contains(entity)) {
@@ -459,6 +507,9 @@ namespace conjure::editor::ui::entity_menu {
         result.rename = kit::menu_item("rename", {.label = "Rename", .shortcut = "F2"});
         if (kit::menu_item("focus", {.label = "Focus", .shortcut = "F"})) {
             support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
+        }
+        if (view_placement::has_camera(context, entity)) {
+            draw_camera_action(context, camera, entity);
         }
         if (!scene.tree().parent_of(entity).is_null() && kit::menu_item("move_to_root", {.label = "Move to root"})) {
             support::fire_command(

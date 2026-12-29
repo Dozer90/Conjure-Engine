@@ -1,6 +1,7 @@
 #include "conjure/editor/play_controller.h"
 
 #include "editor/core/component_access.h"
+#include "editor/core/play_placement.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
 
@@ -131,6 +132,20 @@ namespace conjure::editor {
     }
 
     core::result<void> play_controller::start_checked(const std::function<core::result<void>()> &check) {
+        return start_session(check, nullptr);
+    }
+
+    core::result<core::json::document> play_controller::start_from_here(
+      const std::function<core::result<void>()> &check
+    ) {
+        core::json::document placed = {};
+        CONJURE_TRY(start_session(check, &placed));
+        return placed;
+    }
+
+    core::result<void> play_controller::start_session(
+      const std::function<core::result<void>()> &check, core::json::document *placed
+    ) {
         // play.start is refused before it gets here; this holds for whoever starts Play without the command.
         if (mContext->safe_mode()) {
             return core::make_error(
@@ -171,6 +186,21 @@ namespace conjure::editor {
         // allow_play() can unload the assembly when the last source was just deleted.
         if (check) {
             CONJURE_TRY(check());
+        }
+        std::optional<play_placement::placement> startPose = {};
+        if (placed != nullptr) {
+            mContext->discard_edit_queries();
+            CONJURE_TRY_ASSIGN(startPose, play_placement::prepare(*mContext));
+            const auto subject = startPose->subject;
+            const auto guid = mContext->scene().guid_of(subject.entity);
+            if (!guid) {
+                return core::make_error(protocol_error_code::ENTITY_NOT_FOUND, "The start object has no scene id.");
+            }
+            // A game's first callback can rename or remove this object.
+            *placed = core::json::object({
+              {"guid", guid->to_string()}, {"name", play_placement::name_of(*mContext, subject)},
+              {"kind", subject.character ? "character" : "camera"},
+            });
         }
         if (auto *autosave = scene_autosave::get(*mContext)) {
             autosave->tick(*mContext, true);
@@ -225,6 +255,19 @@ namespace conjure::editor {
         }
         mSceneSelected = mContext->selection().scene_selected();
         mContext->undo().set_frozen(true);
+        if (startPose) {
+            // Last fallible step. No object is touched on failure. Normal transform propagation and the
+            // first physics push read the same local transform as the game's OnCreate.
+            const auto applied = play_placement::apply(*mContext, *startPose);
+            if (!applied.has_value()) {
+                mContext->undo().set_frozen(false);
+                mSelectionBackup.clear();
+                mSceneRecords = {};
+                mSnapshot.reset();
+                mContext->engine().stop_game_ui();
+                return applied.get_error();
+            }
+        }
         // Before the scripts start, so a time scale their OnCreate sets wins: each session starts at the project's
         // scale whatever the last one left (19_ui_system.md 4.6).
         mContext->engine().restore_configured_time_scale();

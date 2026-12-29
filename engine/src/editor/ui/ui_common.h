@@ -64,6 +64,9 @@ namespace conjure::editor::ui::support {
     /// </summary>
     void start_play(editor_context &context);
 
+    // Same waits as ordinary Play. A different view, start object or scene cancels this request.
+    void start_play_from_here(editor_context &context);
+
     /// <summary>
     /// True while a game that plays holds the mouse: it disabled or captured the cursor of the editor's window
     /// (Input.CursorMode), and release_game_cursor() did not take it back.

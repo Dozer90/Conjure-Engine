@@ -13,11 +13,13 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
+#include "conjure/editor/editor_camera.h"
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_time.h"
@@ -41,9 +43,13 @@
     #include "conjure/audio/voice.h"
 #endif
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/character_controller.h"
+    #include "conjure/physics/physics_world.h"
+#endif
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/core/string_id.h"
-    #include "conjure/ecs/world.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/render_scene.h"
     #include "engine/subsystems/renderer_components.h"
@@ -53,6 +59,7 @@
 #endif
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <limits>
@@ -299,6 +306,74 @@ namespace {
         REQUIRE(sound != nullptr);
         return *sound;
     }
+}
+#endif
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+namespace {
+    struct play_site {
+        editor_test::headless_editor editor;
+        std::string player = {};
+
+        explicit play_site(const editor_test::headless_editor_options &options = {}) :
+            editor(options),
+            player(editor.create_entity("Courier")) {
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", player}, {"type", "character_controller"},
+            }));
+            put(player, math::vec3(-8.0f, 1.0f, 3.0f));
+            editor.context().camera().set_look_at(math::vec3(-4.0f, 4.0f, 0.0f), math::vec3(0.0f));
+        }
+
+        [[nodiscard]] ecs::entity handle(const std::string &id) {
+            return editor.scene().find_guid(core::uuid::parse(id).value());
+        }
+
+        [[nodiscard]] math::transform pose(const std::string &id) {
+            const auto value = editor.scene().world_transform_of(handle(id));
+            REQUIRE(value.has_value());
+            return value.value();
+        }
+
+        void put(const std::string &id, math::vec3 position, math::quat rotation = math::quat(1, 0, 0, 0)) {
+            math::transform value = {};
+            value.position = position;
+            value.rotation = rotation;
+            CONJURE_REQUIRE_OK(editor.scene().set_local_transform(handle(id), value));
+        }
+
+        std::string box(math::vec3 position, math::vec3 half, bool trigger = false) {
+            const auto id = editor.create_entity("Surface");
+            const auto value = core::json::object({
+              {"halfExtents", core::json::array({half.x, half.y, half.z})}, {"isTrigger", trigger},
+            });
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", id}, {"type", "box_collider"}, {"value", value},
+            }));
+            put(id, position);
+            return id;
+        }
+
+        void floor() {
+            box(math::vec3(0.0f, -0.5f, 0.0f), math::vec3(8.0f, 0.5f, 8.0f));
+        }
+
+        [[nodiscard]] core::json::document here() {
+            return editor.ok("play.start", core::json::object({{"fromHere", true}}));
+        }
+
+        void refused(std::string_view reason) {
+            const auto before = pose(player);
+            const auto count = editor.context().undo().size();
+            const auto reply = editor.send("play.start", core::json::object({{"fromHere", true}}));
+            REQUIRE_FALSE(reply.ok);
+            CHECK_MESSAGE(reply.errorMessage.find(reason) != std::string::npos, reply.errorMessage);
+            CHECK(editor.context().play().is_editing());
+            CHECK_FALSE(editor.context().undo().frozen());
+            CHECK(editor.context().undo().size() == count);
+            CHECK(pose(player) == before);
+        }
+    };
 }
 #endif
 
@@ -748,6 +823,369 @@ TEST_SUITE("editor/play_controller") {
 
         CHECK_FALSE(manager.is_loaded(added.value()));
         CHECK(assetManager->state_of(*prefab) == assets::asset_state::LOADED);
+    }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("play.start - fromHere turns a selected character on a rig once and Stop restores the edit") {
+        play_site game;
+        auto &editor = game.editor;
+        const auto rig = editor.create_entity("Rig");
+        game.put(rig, math::vec3(2.0f, 1.0f, 0.0f), glm::angleAxis(0.6f, math::vec3(0.0f, 1.0f, 0.0f)));
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", game.player}, {"parent", rig}}));
+        const auto child = editor.create_entity("Eyes", game.player);
+        game.put(child, math::vec3(0.0f, 1.0f, -0.2f));
+        const auto other = editor.create_entity("Other");
+        (void) editor.ok("component.add", core::json::object({{"entity", other}, {"type", "character_controller"}}));
+        game.put(other, math::vec3(4.0f, 1.0f, 0.0f));
+        game.floor();
+        (void) editor.ok("selection.clear");
+        game.refused("Select one character");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other, game.player})}}));
+        game.refused("Select one character");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({game.player, child})}}));
+        const auto original = editor.scene().local_transform_of(game.handle(game.player));
+        const auto follower = editor.scene().local_transform_of(game.handle(child));
+        const auto history = editor.context().undo().size();
+        const auto selection = editor.ok("selection.get");
+        REQUIRE(editor.context().scene_dirty());
+        const auto result = game.here();
+        const auto placed = result.root()["placed"];
+        CHECK(placed["name"].as_string() == "Courier");
+        CHECK(placed["kind"].as_string() == "character");
+        CHECK(placed["guid"].as_string() == game.player);
+        CHECK(editor.context().play().persisted().empty());
+        CHECK(editor.context().undo().frozen());
+        CHECK(game.pose(other).position == math::vec3(4.0f, 1.0f, 0.0f));
+        const auto pose = game.pose(game.player);
+        CHECK(glm::length(pose.position - math::vec3(0.0f, 0.02f, 0.0f)) < 0.001f);
+        CHECK(glm::length(pose.rotation * math::vec3(0, 0, -1) - math::vec3(1, 0, 0)) < 0.0001f);
+        CHECK(glm::length(pose.rotation * math::vec3(0, 1, 0) - math::vec3(0, 1, 0)) < 0.0001f);
+        CHECK(editor.scene().local_transform_of(game.handle(child)) == follower);
+        CHECK(glm::length(game.pose(child).position - math::vec3(0.2f, 1.02f, 0.0f)) < 0.001f);
+
+        auto *body = editor.context().world().get<physics::character_controller>(game.handle(game.player));
+        REQUIRE(body != nullptr);
+        body->velocity = math::vec3(2.0f, 0.0f, 0.0f);
+        (void) editor.ok("play.pause");
+        (void) editor.ok("play.step", core::json::object({{"fixedSteps", 3}}));
+        CHECK(game.pose(game.player).position.x > 0.01f);
+        (void) editor.ok("play.resume");
+        CHECK(game.pose(game.player).position.x > 0.01f);
+        (void) editor.ok("play.stop");
+        CHECK(editor.scene().local_transform_of(game.handle(game.player)) == original);
+        CHECK(editor.ok("selection.get") == selection);
+        CHECK(editor.context().scene_dirty());
+        CHECK(editor.context().undo().size() == history);
+        const auto ordinary = editor.ok("play.start");
+        CHECK_FALSE(ordinary.root().contains("placed"));
+        CHECK(editor.scene().local_transform_of(game.handle(game.player)) == original);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play.start - fromHere filters the floor ray and honours the padded feet pivot") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"(
+          "extensions":{"physics_layers":{"names":["Floor","Hero","Props"],"ignore":[["Hero","Props"]]}}
+        )";
+        play_site game(options);
+        auto &editor = game.editor;
+        game.floor();
+        game.put(game.player, math::vec3(-2.0f, 1.5f, 0.0f));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", game.player}, {"path", "character_controller.layer"}, {"value", 1},
+        }));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", game.player}, {"path", "character_controller.padding"}, {"value", 0.08f},
+        }));
+        game.box(math::vec3(-1.0f, 1.0f, 0.0f), math::vec3(0.25f), true);
+        const auto sign = game.box(math::vec3(-3.0f, 3.0f, 0.0f), math::vec3(0.9f, 0.25f, 1.0f));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sign}, {"type", "rigid_body"},
+          {"value", core::json::object({{"motionType", "STATIC"}, {"layer", 2}})},
+        }));
+        (void) game.here();
+        CHECK(glm::length(game.pose(game.player).position - math::vec3(0.0f, 0.08f, 0.0f)) < 0.001f);
+        (void) editor.ok("play.stop");
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", game.player}, {"path", "character_controller.layer"}, {"value", 0},
+        }));
+        (void) game.here();
+        CHECK(game.pose(game.player).position.y > 3.0f);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play.start - fromHere accounts for the capsule on a slope and obeys its slope limit") {
+        play_site game;
+        const auto tilt = glm::angleAxis(0.4f, math::vec3(0, 0, 1));
+        const auto normal = tilt * math::vec3(0, 1, 0);
+        const auto ramp = game.box(math::vec3(0.0f), math::vec3(6.0f, 0.5f, 5.0f));
+        game.put(ramp, -0.5f * normal, tilt);
+        (void) game.here();
+        const physics::character_controller controller = {};
+        const auto centre = game.pose(game.player).position + math::vec3(0.0f, controller.radius, 0.0f);
+        CHECK(std::abs(glm::dot(normal, centre) - (controller.radius + controller.padding)) < 0.001f);
+        (void) game.editor.ok("play.stop");
+        (void) game.editor.ok("component.set", core::json::object({
+          {"entity", game.player}, {"path", "character_controller.maxSlopeAngleRadians"}, {"value", 0.1f},
+        }));
+        game.refused("too steep");
+    }
+
+    TEST_CASE("play.start - fromHere refuses when outside edits changed the collision layers") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("extensions":{"physics_layers":{"names":["Floor","Player"]}})";
+        play_site game(options);
+        game.floor();
+        auto &context = game.editor.context();
+        const auto file = context.project()->file_path();
+        const auto original = editor_test::read_text_file(file);
+        auto outside = original;
+        const auto index = outside.find("\"Player\"");
+        REQUIRE(index != std::string::npos);
+        outside.replace(index, 8, "\"Bullet\"");
+        editor_test::write_file_with_folders(file, outside);
+        game.refused("Collision layers changed");
+        CHECK(editor_test::read_text_file(file) == outside);
+        editor_test::write_file_with_folders(file, original);
+        (void) game.here();
+        (void) game.editor.ok("play.stop");
+    }
+
+    TEST_CASE("play.start - fromHere refuses missing or steep ground and blocked or invalid starts") {
+        play_site game;
+        auto &editor = game.editor;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const auto lens = editor.create_entity("Unrelated");
+        (void) editor.ok("component.add", core::json::object({{"entity", lens}, {"type", "camera"}}));
+#endif
+        SUBCASE("no floor even when an unrelated camera is available") {
+            game.refused("Aim at a floor with a collider");
+        }
+        SUBCASE("a wall before the floor") {
+            game.floor();
+            game.box(math::vec3(-2.0f, 2.0f, 0.0f), math::vec3(0.1f, 2.0f, 2.0f));
+            game.refused("too steep");
+        }
+        SUBCASE("a low beam out of the ray but through the head") {
+            game.floor();
+            game.box(math::vec3(0.0f, 1.6f, 0.0f), math::vec3(0.5f, 0.1f, 0.5f));
+            game.refused("room");
+        }
+        SUBCASE("a parent with collapsed scale") {
+            const auto parent = editor.create_entity("Bad");
+            (void) editor.ok("entity.set_parent", core::json::object({{"entity", game.player}, {"parent", parent}}));
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", parent}, {"scale", core::json::array({1, 0, 1})},
+            }));
+            game.floor();
+            game.refused("scale");
+        }
+    }
+
+    TEST_CASE("play.start - fromHere places a 2D character on a platform at its own depth and keeps facing") {
+        play_site game;
+        auto &editor = game.editor;
+        const auto facing = glm::angleAxis(-1.0f, math::vec3(0.0f, 1.0f, 0.0f));
+        game.put(game.player, math::vec3(-5.0f, 1.0f, 3.0f), facing);
+        game.box(math::vec3(2.0f, 0.5f, 3.0f), math::vec3(3.0f, 0.5f, 1.0f));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.context().camera().set_look_at(math::vec3(2.0f, 5.0f, 10.0f), math::vec3(2.0f, 5.0f, 0.0f));
+        (void) game.here();
+        CHECK(glm::length(game.pose(game.player).position - math::vec3(2.0f, 1.02f, 3.0f)) < 0.001f);
+        CHECK(game.pose(game.player).rotation == facing);
+        (void) editor.ok("play.stop");
+        CHECK(game.pose(game.player).position == math::vec3(-5.0f, 1.0f, 3.0f));
+    }
+
+    TEST_CASE("play.start - fromHere in zero gravity 2D needs a free centre but no floor") {
+        play_site game;
+        auto &editor = game.editor;
+        const auto settings = core::json::object({{"conjure.physics.gravity", core::json::array({0, 0, 0})}});
+        (void) editor.ok("scene.set_settings", core::json::object({{"settings", settings}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.context().camera().set_look_at(math::vec3(2.0f, 5.0f, 10.0f), math::vec3(2.0f, 5.0f, 0.0f));
+        SUBCASE("the capsule fits") {
+            (void) game.here();
+            CHECK(game.pose(game.player).position == math::vec3(2.0f, 5.0f, 3.0f));
+            (void) editor.ok("play.stop");
+        }
+        SUBCASE("a thin obstacle crosses only the middle of the capsule") {
+            game.box(math::vec3(2.0f, 5.9f, 3.0f), math::vec3(0.1f));
+            game.refused("blocked");
+        }
+    }
+
+    TEST_CASE("play.start - fromHere preserves a tilted character's up axis and vertical aim keeps its heading") {
+        play_site game;
+        auto &editor = game.editor;
+        game.floor();
+        const auto pose = glm::angleAxis(0.2f, math::vec3(0.0f, 0.0f, 1.0f));
+        game.put(game.player, math::vec3(4.0f, 1.0f, 0.0f), pose);
+        const auto up = pose * math::vec3(0, 1, 0);
+        editor.context().camera().set_look_at(up * 5.0f, math::vec3(0.0f));
+        (void) game.here();
+        const auto facing = game.pose(game.player).rotation;
+        CHECK(glm::length(facing * math::vec3(0, 1, 0) - up) < 0.0001f);
+        CHECK(glm::length(facing * math::vec3(0, 0, -1) - pose * math::vec3(0, 0, -1)) < 0.0001f);
+        (void) editor.ok("play.stop");
+    }
+
+    #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("play.start - fromHere respects requireScripts and OnCreate sees the temporary pose") {
+        play_site game;
+        auto &editor = game.editor;
+        game.floor();
+        auto *runtime = editor.context().scripting();
+        REQUIRE(runtime != nullptr);
+        REQUIRE(runtime->host().backend() == scripting::script_backend::NULL_HOST);
+        auto &host = static_cast<scripting::null_script_host &>(runtime->host());
+        scripting::script_class_info follow = {};
+        follow.fullName = "Game.Follow";
+        follow.hash = scripting::script_name_hash(follow.fullName);
+        follow.callbackMask = static_cast<u16>(scripting::callback_bit(scripting::script_callback::CREATE));
+        host.add_fake_class(follow);
+        CONJURE_REQUIRE_OK(runtime->load_game_assembly({}));
+        const auto eye = editor.create_entity("Eye");
+        REQUIRE(runtime->add_script(game.handle(eye), follow.hash, {}).is_valid());
+        const auto before = game.pose(game.player);
+        const auto strict = editor.send("play.start", core::json::object({
+          {"fromHere", true}, {"requireScripts", true},
+        }));
+        CHECK(strict.errorCode == protocol_error_code::NOT_AVAILABLE);
+        CHECK(strict.errorDetails.root()["nonRunningScripts"].as_i64() == 1);
+        CHECK(game.pose(game.player) == before);
+        CHECK(editor.context().play().is_editing());
+        math::vec3 seen = before.position;
+        host.set_create_hook([&](const conjure_create_request &, i32) {
+            seen = game.pose(game.player).position;
+        });
+        (void) game.here();
+        host.set_create_hook({});
+        CHECK(glm::length(seen - math::vec3(0.0f, 0.02f, 0.0f)) < 0.001f);
+        (void) editor.ok("play.stop");
+        CHECK(game.pose(game.player) == before);
+    }
+    #endif
+#endif
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("play.start - fromHere uses the Play camera in 2D and restores the level except for explicit pins") {
+        editor_test::headless_editor editor = {};
+        const auto rig = editor.create_entity("Rig");
+        const auto lens = editor.create_entity("Game Lens", rig);
+        const auto other = editor.create_entity("Selected");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", lens}, {"type", "camera"}, {"value", core::json::object({{"isMain", true}, {"priority", 7}})},
+        }));
+        (void) editor.ok("component.add", core::json::object({{"entity", other}, {"type", "camera"}}));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other})}}));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", rig}, {"position", core::json::array({1, 2, 7})},
+        }));
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        const auto player = editor.create_entity("Sleeping");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", player}, {"type", "character_controller"},
+        }));
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", player}, {"type", "character_controller"}, {"enabled", false},
+        }));
+#endif
+        (void) editor.ok("scene.save");
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        auto &context = editor.context();
+        auto &view = context.camera();
+        view.set_look_at(math::vec3(4.0f, 8.0f, 10.0f), math::vec3(4.0f, 8.0f, 0.0f));
+        view.set_orthographic_height(14.0f);
+        const auto history = context.undo().size();
+        const auto entity = [&] { return editor.scene().find_guid(core::uuid::parse(lens).value()); };
+        const auto data = [&] {
+            const ecs::world &world = context.world();
+            return CONJURE_REQUIRE_NOT_NULL(world.get<renderer::camera_component>(entity())).cameraData;
+        };
+        const auto before = data();
+        const auto started = editor.ok("play.start", core::json::object({{"fromHere", true}}));
+        CHECK(started.root()["placed"]["name"].as_string() == "Game Lens");
+        CHECK(started.root()["placed"]["kind"].as_string() == "camera");
+        CHECK(started.root()["placed"]["guid"].as_string() == lens);
+        CHECK(editor.scene().world_transform_of(entity())->position == math::vec3(4, 8, 7));
+        CHECK(data().projection == renderer::projection_type::ORTHOGRAPHIC);
+        CHECK(data().orthographicHeight == 14.0f);
+        CHECK(data().verticalFovRadians == before.verticalFovRadians);
+        CHECK(context.play().persisted().empty());
+        CHECK_FALSE(context.scene_dirty());
+        bool pin = false;
+        SUBCASE("Stop without pins") {}
+        SUBCASE("pin only the position") {
+            pin = true;
+            (void) editor.ok("play.persist", core::json::object({{"entity", lens}, {"path", "transform.position"}}));
+        }
+        (void) editor.ok("play.stop");
+        CHECK(data() == before);
+        CHECK(context.undo().size() == history + (pin ? 1u : 0u));
+        CHECK(context.scene_dirty() == pin);
+        if (pin) {
+            CHECK(editor.scene().world_transform_of(entity())->position == math::vec3(4, 8, 7));
+            (void) editor.ok("history.undo");
+        }
+        CHECK(editor.scene().world_transform_of(entity())->position == math::vec3(1, 2, 7));
+        const auto ordinary = editor.ok("play.start", core::json::object({{"fromHere", false}}));
+        CHECK_FALSE(ordinary.root().contains("placed"));
+        CHECK(editor.scene().world_transform_of(entity())->position == math::vec3(1, 2, 7));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play.start - fromHere leaves the original camera alone after a failed start or a scene replacement") {
+        editor_test::headless_editor_options options = {};
+        bool broken = false;
+        SUBCASE("startup failure") {
+            broken = true;
+            options.extraProjectJson = std::string(editor_test::HUD_PROJECT_JSON);
+        }
+        SUBCASE("game replaces the scene") {}
+        editor_test::headless_editor editor(options);
+        (void) editor.create_entity("Other");
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
+        (void) editor.ok("scene.new", core::json::object({{"name", "First"}, {"path", "scenes/test.scene.json"}}));
+        const auto lens = editor.create_entity("Lens");
+        (void) editor.ok("component.add", core::json::object({{"entity", lens}, {"type", "camera"}}));
+        editor.context().camera().set_look_at(math::vec3(1, 2, 9), math::vec3(0.0f));
+        const auto camera = [&] { return editor.scene().find_guid(core::uuid::parse(lens).value()); };
+        const auto history = editor.context().undo().size();
+        const auto reply = editor.send("play.start", core::json::object({{"fromHere", true}}));
+        if (broken) {
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::ASSET_NOT_FOUND);
+        } else {
+            REQUIRE(reply.ok);
+            CHECK(editor.scene().local_transform_of(camera())->position == math::vec3(1, 2, 9));
+            CONJURE_REQUIRE_OK(editor.context().scene_manager().load_file(
+              editor.context().filesystem(), "assets://scenes/other.scene.json", scene::load_mode::REPLACE
+            ));
+            CHECK(camera().is_null());
+            (void) editor.ok("play.stop");
+        }
+        REQUIRE_FALSE(camera().is_null());
+        CHECK(editor.scene().local_transform_of(camera())->position == math::vec3(0.0f));
+        CHECK(editor.context().play().is_editing());
+        CHECK_FALSE(editor.context().undo().frozen());
+        CHECK(editor.context().undo().size() == history);
+    }
+#endif
+
+    TEST_CASE("play.start - fromHere explains missing targets and observes Safe Mode without starting") {
+        editor_test::headless_editor_options options = {};
+        SUBCASE("Safe Mode") {
+            options.safeMode = true;
+        }
+        SUBCASE("empty level") {}
+        editor_test::headless_editor editor(options);
+        const auto reply = editor.send("play.start", core::json::object({{"fromHere", true}}));
+        REQUIRE_FALSE(reply.ok);
+        CHECK(reply.errorCode == (options.safeMode ? protocol_error_code::SAFE_MODE :
+          protocol_error_code::COMPONENT_NOT_FOUND));
+        CHECK_FALSE(reply.errorMessage.empty());
+        CHECK(editor.context().play().is_editing());
     }
 
     TEST_CASE("play_state - names") {

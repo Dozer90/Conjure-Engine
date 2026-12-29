@@ -1814,6 +1814,53 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.scene().tree().parent_of(entity_of(editor, leaf)) == entity_of(editor, mid));
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("hierarchy_panel - among selected cameras the clicked row alone moves") {
+        editor_test::headless_editor editor = {};
+        const auto lens = editor.create_entity("Lens");
+        const auto game = editor.create_entity("Main");
+        (void) editor.ok("component.add", core::json::object({{"entity", lens}, {"type", "camera"}}));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", game}, {"type", "camera"}, {"value", core::json::object({{"isMain", true}, {"priority", 9}})},
+        }));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({lens, game})}}));
+        const auto eye = math::vec3(7.0f, 1.0f, 3.0f);
+        editor.context().camera().set_look_at(eye, math::vec3(0.0f));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        right_click(editor, panel, scope, row_point("Lens"));
+        REQUIRE(editor.context().selection().size() == 2);
+        choose(editor, panel, scope, "camera_to_view");
+        CHECK(editor.scene().local_transform_of(entity_of(editor, lens))->position == eye);
+        CHECK(editor.scene().local_transform_of(entity_of(editor, game))->position == math::vec3(0.0f));
+        CHECK(editor.context().selection().size() == 2);
+    }
+
+    TEST_CASE("hierarchy_panel - a camera row sets the view in one reversible edit") {
+        editor_test::headless_editor editor = {};
+        const auto camera = editor.create_entity("Lens");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        const auto eye = math::vec3(7.0f, 1.0f, 3.0f);
+        editor.context().camera().set_look_at(eye, math::vec3(0.0f));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto history = editor.context().undo().size();
+        right_click(editor, panel, scope, row_point("Lens"));
+        choose(editor, panel, scope, "camera_to_view");
+        const auto position = [&] { return editor.scene().local_transform_of(entity_of(editor, camera))->position; };
+        CHECK(position() == eye);
+        CHECK(editor.context().undo().size() == history + 1);
+        (void) editor.ok("history.undo");
+        CHECK(position() == math::vec3(0.0f));
+        (void) editor.ok("history.redo");
+        CHECK(position() == eye);
+    }
+#endif
+
     TEST_CASE("hierarchy_panel - Focus, a double click and Enter on a row frame its entity, never on the scene's row") {
         editor_test::headless_editor editor = {};
         const std::string nearby = editor.create_entity("Near");

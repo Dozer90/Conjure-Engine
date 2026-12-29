@@ -131,9 +131,18 @@ namespace conjure::editor::support {
                 return core::result<void>::success();
             };
             release_unreferenced_assets(invocation.context);
-            CONJURE_TRY(invocation.context.play().start_checked(preflight));
+            auto &play = invocation.context.play();
+            std::optional<core::json::document> placed = {};
+            if (bool_or(invocation.args, "fromHere", false)) {
+                CONJURE_TRY_ASSIGN(placed, play.start_from_here(preflight));
+            } else {
+                CONJURE_TRY(play.start_checked(preflight));
+            }
             command_outcome outcome = {};
-            outcome.result = invocation.context.play().describe();
+            outcome.result = play.describe();
+            if (placed) {
+                outcome.result.set("placed", *placed);
+            }
             scripts.describe(outcome.result);
             return outcome;
         }
@@ -370,11 +379,14 @@ namespace conjure::editor::support {
             "when the scripts changed since they were compiled or the build was not loaded. Without a .NET SDK and "
             "without loaded scripts it starts without them and says so in the log. requireScripts refuses with "
             "NOT_AVAILABLE before Play if any attachment lacks a working .NET host or class. The count is taken "
-            "before callbacks run.",
-            R"({"type":"object","properties":{"requireScripts":{"type":"boolean"}}})",
+            "before callbacks run. fromHere (default false) places the selected or only active Character Controller "
+            "where the Scene view aims, or the game camera if there is no active controller. Returns placed on "
+            "success. An ambiguous or unsafe start refuses Play. Stop restores the original unless you pin changes.",
+            R"({"type":"object","properties":{"requireScripts":{"type":"boolean"},"fromHere":{"type":"boolean"}}})",
             std::format(
               R"({{"type":"object","properties":{{{},"scriptHost":{{"type":"string"}},)"
-              R"("nonRunningScripts":{{"type":"integer"}}}},{}}})",
+              R"("nonRunningScripts":{{"type":"integer"}},"placed":{{"type":"object","properties":{{)"
+              R"("guid":{{"type":"string"}},"name":{{"type":"string"}},"kind":{{"type":"string"}}}}}}}},{}}})",
               stateProperties,
               stateDescription
             ),

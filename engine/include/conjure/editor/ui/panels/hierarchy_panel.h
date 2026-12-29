@@ -43,7 +43,8 @@
 //   last child, before or after a row its sibling there, on the scene's row or below the rows the last root; an
 //   entity's own descendants take no drop.
 // - The row menu offers Create > Parent or Child, Duplicate (Ctrl+D), Rename (F2), Focus (F), Move to root (for
-//   an entity with a parent) and Delete (Del, the selection). The scene's row offers Create empty (a root).
+//   an entity with a parent) and Delete (Del, the selection). Cameras also offer Set Game Camera to This View.
+//   The scene's row offers Create empty (a root).
 // - Inline rename (F2 or the menu): Enter or a click elsewhere commits (entity.rename, when the name changed), Escape
 //   cancels; Delete, the selection's, destroys it (entity.destroy_many) while the tree has the keyboard.
 
@@ -109,6 +110,7 @@ namespace conjure::editor::ui {
             core::uuid mScrollTarget = {};              // scroll this entity's row into view: asked each draw until
                                                         // the tree has drawn the row in REVEAL_FRAMES frames
             core::uuid mMenuGuid = {};                  // the entity the context menu acts on
+            ecs::entity mMenuCamera = {};
             scene_moment mMenuMoment = {};
             scene_moment mAddMoment = {};
             core::uuid mAddParent = {};

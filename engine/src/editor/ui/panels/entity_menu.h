@@ -3,6 +3,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/entity.h"
 
 #include <optional>
 
@@ -18,6 +19,7 @@ namespace conjure::editor::ui::entity_menu {
     [[nodiscard]] bool duplicate(editor_context &context);
     [[nodiscard]] bool select_copy(editor_context &context, const core::json::document &answer);
     void destroy_selection(editor_context &context, core::uuid menuTarget = {});
+    void draw_camera_action(editor_context &context, ecs::entity openedFor, ecs::entity current);
 
     // The caller owns the popup and passes the request on to the Hierarchy.
     struct menu_result {
@@ -36,6 +38,7 @@ namespace conjure::editor::ui::entity_menu {
     [[nodiscard]] menu_result draw(
       editor_context &context,
       core::uuid target,
+      ecs::entity camera,
       std::optional<math::vec3> position = std::nullopt,
       bool lift = true
     );

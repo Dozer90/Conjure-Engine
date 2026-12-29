@@ -133,6 +133,14 @@ namespace conjure::editor {
             [[nodiscard]] core::result<void> start_checked(const std::function<core::result<void>()> &check);
 
             /// <summary>
+            /// Like start_checked(), placing a character or the game camera once, between the scene snapshot and
+            /// the first script callback. Returns the object's guid, name and kind. No automatic persist pin.
+            /// </summary>
+            [[nodiscard]] core::result<core::json::document> start_from_here(
+              const std::function<core::result<void>()> &check
+            );
+
+            /// <summary>
             /// PLAYING or PAUSED -> EDITING: PAUSED engine, a forced step not run yet cancelled (its play.step
             /// answers CANCELLED) and the fraction of a step a scaled play.step carried dropped
             /// (application::cancel_fixed_steps); with APPLY_PINS the pinned values read (before the script
@@ -399,6 +407,10 @@ namespace conjure::editor {
             [[nodiscard]] core::json::document describe() const;
 
         private:
+            [[nodiscard]] core::result<void> start_session(
+              const std::function<core::result<void>()> &check, core::json::document *placed
+            );
+
             void emit_state();
             void emit_persist_changed();
             void set_script_mode(bool playing);

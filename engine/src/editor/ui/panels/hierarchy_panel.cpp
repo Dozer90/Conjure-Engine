@@ -643,7 +643,7 @@ namespace conjure::editor::ui {
             }
             return;
         }
-        const auto result = entity_menu::draw(context, mMenuGuid);
+        const auto result = entity_menu::draw(context, mMenuGuid, mMenuCamera);
         if (result.created) {
             reveal_created(context);
         } else if (result.rename) {
@@ -791,6 +791,7 @@ namespace conjure::editor::ui {
             if (!context.selection().contains(*guid)) {
                 select_row(context, entity, false);
             }
+            mMenuCamera = entity;
         }
         kit::open_popup(MENU_KEY);
     }
