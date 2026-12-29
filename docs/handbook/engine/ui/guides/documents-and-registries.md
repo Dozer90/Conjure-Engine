@@ -111,6 +111,12 @@ The default key step is the larger of the step and 5% of the span, with a positi
 The reader clamps the initial value. Bind `value` to a `FLOAT`. The default `ONE_WAY` makes it display-only.
 `TWO_WAY` requires an unconverted `shared` or `out` float. See [Slider Writes](store-and-values.md#slider-writes).
 
+A slider also accepts `knobWidth` and `trackHeight` in reference units. Each must be finite and positive
+when read as an `f32`. The optional `trackColour` uses the same four linear RGBA numbers as `colour`.
+All three belong on the node. An invalid value gives `UI_SCHEMA`, naming the slider and the property.
+The `set` operation of `ui.edit` can write each property or clear it with `null`. These edits leave the
+contract hash unchanged. See [Dragging A Slider](layout-and-paint.md#dragging-a-slider).
+
 `states` maps state names to property objects. For example, this button can keep an outline as its opacity changes.
 
 ```json
@@ -242,11 +248,17 @@ A document compiles to a `ui_program`. Its bindings and actions use indices into
 `encode_program` in `model/program.cpp` writes the following groups in little-endian order.
 
 ```text
-CUIP magic, PROGRAM_VERSION (3)
+CUIP magic, PROGRAM_VERSION (4)
 contract name, enums, records, hash, properties, events, exposed elements
 public hash, ancestors, widget and modal flags, input and Back settings, default focus, aspect limits
 nodes, bindings, routes, text nodes, dependencies
 ```
+
+The UI document importer is at version 3. In the version 4 program, the slider tag is 0 for another
+kind of node, 1 for a slider with the default grey track, or 2 for one with `trackColour`. Both slider
+forms store the range, steps, and value, then a presence byte and optional `f32` for each of `knobWidth`
+and `trackHeight`, in that order. Tag 2 adds four `f32` channels. The decoder checks the sizes and
+rejects non-finite channels before the runtime can use them.
 
 Strings and lists carry a `u32` byte or item count. The reverse index is rebuilt on decode. The decoder
 checks the version, bounds, relationships, and binding and route targets before accepting the program.

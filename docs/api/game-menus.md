@@ -211,9 +211,12 @@ close just this menu. From Pause the player returns to Pause, with the clock sti
             "min": 0,
             "max": 1,
             "step": 0.05,
+            "knobWidth": 14,
+            "trackHeight": 28,
+            "trackColour": [0.025187, 0.031896, 0.162029, 1],
             "layout": {
-              "x": {"size": {"mode": "FIXED", "value": 320}},
-              "y": {"size": {"mode": "FIXED", "value": 48}}
+              "x": {"size": {"mode": "FIXED", "value": 306}},
+              "y": {"size": {"mode": "FIXED", "value": 50}}
             }
           },
           {
@@ -234,6 +237,14 @@ close just this menu. From Pause the player returns to Pause, with the clock sti
   "routes": [{"node": 4, "on": "clicked", "do": [{"do": "back"}]}]
 }
 ```
+
+The slider is 306 units wide and 50 high. Five units of space on each side leave a 296-unit bar.
+`knobWidth` gives the player a narrow handle, 14 units wide and 40 high, while `trackHeight` makes
+the bar 28 units high. The whole control still takes clicks.
+
+The dark blue to the right of the knob comes from `trackColour`. Try removing just that line to see
+the default grey. To change the filled part instead, set `colour` on the slider.
+See [Slider Appearance](ui-documents.md#slider-appearance) for the defaults and limits.
 
 ## Offer Another Round
 

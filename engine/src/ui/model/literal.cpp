@@ -430,6 +430,11 @@ namespace conjure::ui::detail {
         /*---------------------------------------------------------------------------*/
         // One literal
 
+        [[nodiscard]] bool literal_is_float(yyjson_val *number) noexcept {
+            return yyjson_is_num(number) &&
+              std::fabs(yyjson_get_num(number)) <= static_cast<f64>(std::numeric_limits<f32>::max());
+        }
+
         std::optional<program_value> literal_read(
           const literal_source &source,
           yyjson_val *value,
@@ -448,10 +453,6 @@ namespace conjure::ui::detail {
                   std::format("a value of kind {} is {}", program_kind_name(type.kind), form)
                 );
                 return std::nullopt;
-            };
-            const auto is_float = [](yyjson_val *number) {
-                return yyjson_is_num(number) &&
-                  std::fabs(yyjson_get_num(number)) <= static_cast<f64>(std::numeric_limits<f32>::max());
             };
             // A whole number from -limit - extra to limit.
             const auto in_range = [value](i64 limit, i64 extra) {
@@ -472,7 +473,7 @@ namespace conjure::ui::detail {
                     literal.integer = static_cast<i32>(yyjson_get_sint(value));
                     return literal;
                 case program_kind::FLOAT:
-                    if (!is_float(value)) {
+                    if (!literal_is_float(value)) {
                         return wrong("a number");
                     }
                     literal.numbers[0] = static_cast<f32>(yyjson_get_num(value));
@@ -495,18 +496,14 @@ namespace conjure::ui::detail {
                     literal.integer = static_cast<i32>(found - declared.values.begin());
                     return literal;
                 }
-                case program_kind::COLOUR:
-                    if (!yyjson_is_arr(value) || yyjson_arr_size(value) != 4) {
+                case program_kind::COLOUR: {
+                    const auto colour = read_colour_literal(value);
+                    if (!colour) {
                         return wrong("[r, g, b, a], linear");
                     }
-                    for (usize channel = 0; channel < 4; ++channel) {
-                        yyjson_val *item = yyjson_arr_get(value, channel);
-                        if (!is_float(item)) {
-                            return wrong("[r, g, b, a], linear");
-                        }
-                        literal.numbers[channel] = static_cast<f32>(yyjson_get_num(item));
-                    }
+                    literal.numbers = *colour;
                     return literal;
+                }
                 case program_kind::STRING:
                     if (!yyjson_is_str(value)) {
                         return wrong("a string");
@@ -594,6 +591,21 @@ namespace conjure::ui::detail {
             }
             return std::nullopt;
         }
+    }
+
+    std::optional<std::array<f32, 4>> read_colour_literal(yyjson_val *value) noexcept {
+        std::array<f32, 4> rgba = {};
+        if (!yyjson_is_arr(value) || yyjson_arr_size(value) != rgba.size()) {
+            return std::nullopt;
+        }
+        for (usize channel = 0; channel < rgba.size(); ++channel) {
+            yyjson_val *item = yyjson_arr_get(value, channel);
+            if (!literal_is_float(item)) {
+                return std::nullopt;
+            }
+            rgba[channel] = static_cast<f32>(yyjson_get_num(item));
+        }
+        return rgba;
     }
 
     std::string_view program_kind_name(program_kind kind) noexcept {

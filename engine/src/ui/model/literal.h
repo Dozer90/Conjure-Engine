@@ -5,6 +5,7 @@
 
 #include "conjure/core/types.h"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +15,11 @@
 // program_value. Defaults, a converter's results and a node's typed members all read their values here.
 
 namespace conjure::ui::detail {
+
+    /// <summary>
+    /// Four linear RGBA channels. The caller supplies the diagnostic for the property that takes the colour.
+    /// </summary>
+    [[nodiscard]] std::optional<std::array<f32, 4>> read_colour_literal(yyjson_val *value) noexcept;
 
     /// <summary>
     /// An ASSET literal of the document: its path and its place in the text, for resolution and its diagnostic.

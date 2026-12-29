@@ -254,13 +254,29 @@ The `root` element can hold others in its `children` list. Here are the types us
 | `label` | text | `text`, `font`, `size` |
 | `button` | a control the player can click or confirm | `children`, `enabled`, `states` |
 | `stack` | a row or column of children | `axis`, `gap`, `alignItems`, `justify`, `children` |
-| `slider` | a horizontal value control | `min`, `max`, `step`, `keyStep`, `value`, `enabled`, `states` |
+| `slider` | a horizontal value control | `min`, `max`, `step`, `keyStep`, `value`, `enabled`, `states`, `knobWidth`, `trackHeight`, `trackColour` |
 
 Give each element an `id` and a `type`. Use `name`, `notes`, `layout`, and `visible` as needed. Every
 type here except `stack` can have a `colour`. A member on the wrong type can give `UI_SCHEMA`. A document holds at most
 65,534 elements, nested at most 64 deep.
 
 [UI elements](ui-elements.md) describes each type, its defaults, the layout and the clicks.
+
+### Slider Appearance
+
+The knob divides the track into a filled part on the left and an unfilled part on the right.
+Use `colour` for the filled part. These three optional settings let you change the rest.
+
+| Setting | What to give it | Effect |
+|---|---|---|
+| `knobWidth` | A positive, finite number in reference units | Sets the width of the white knob, up to one fifth of the control's width. The knob fills the inner height. |
+| `trackHeight` | A positive, finite number in reference units | Sets the thickness of the bar, up to the inner height. On its own it keeps the original knob and travel. |
+| `trackColour` | Four linear colour values `[r, g, b, a]` | Replaces the grey on the right. The colour fades with the slider's opacity and stays independent of state fills. |
+
+With either size set, the bar runs across the control with five units of space on each side.
+The same space above and below leaves room for the focus ring. With only `knobWidth`, the bar keeps
+its original thickness. Leave out both sizes to keep the square knob and thin bar. A control too small
+for the inset also uses those defaults. See the [volume slider](game-menus.md#share-the-volume-setting).
 
 ## Bindings
 

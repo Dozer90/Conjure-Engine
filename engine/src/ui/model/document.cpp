@@ -1500,6 +1500,7 @@ namespace conjure::ui::detail {
             }
             if (typeName == "slider") {
                 known.insert(known.end(), {"min", "max", "step", "keyStep", "value", "knobWidth", "trackHeight"});
+                known.emplace_back("trackColour");
                 later.insert(later.end(), {"axis", "wheelStep", "trackPress", "range"});
             }
             if (shape->type == node_type::BUTTON) {
@@ -1584,6 +1585,9 @@ namespace conjure::ui::detail {
                 }
             }
             if (node.slider) {
+                const auto slider_label = [&node] {
+                    return node.name.empty() ? std::to_string(node.id) : node.name;
+                };
                 const auto dimension = [&](std::string_view prop) -> std::optional<f32> {
                     const auto *member = find_member(members, prop);
                     if (!member) {
@@ -1594,17 +1598,27 @@ namespace conjure::ui::detail {
                         value <= static_cast<f64>(std::numeric_limits<f32>::max()) && static_cast<f32>(value) > 0.0f) {
                         return static_cast<f32>(value);
                     }
-                    const auto label = node.name.empty() ? std::to_string(node.id) : node.name;
                     mReader.fail(
                       "UI_SCHEMA",
                       pointer + "/" + std::string(prop),
                       mReader.line_of(member->key, line),
-                      std::format("Slider '{}' needs a finite {} greater than zero", label, prop)
+                      std::format("Slider '{}' needs a finite {} greater than zero", slider_label(), prop)
                     );
                     return std::nullopt;
                 };
                 node.slider->knobWidth = dimension("knobWidth");
                 node.slider->trackHeight = dimension("trackHeight");
+                if (const auto *track = find_member(members, "trackColour")) {
+                    node.slider->trackColour = read_colour_literal(track->value);
+                    if (!node.slider->trackColour) {
+                        mReader.fail(
+                          "UI_SCHEMA",
+                          pointer + "/trackColour",
+                          mReader.line_of(track->key, line),
+                          std::format("Slider '{}' needs trackColour as a linear [r, g, b, a] array", slider_label())
+                        );
+                    }
+                }
             }
             if (shape->container != nullptr) {
                 node.container.kind = shape->container->kind;

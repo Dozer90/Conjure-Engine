@@ -11,6 +11,7 @@
 #include "conjure/ui/register.h"
 #include "conjure/ui/ui_registry.h"
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <format>
@@ -582,6 +583,60 @@ TEST_CASE("importer - invalid track heights name an unnamed slider by its id") {
         CHECK(problem.pointer == "/root/children/0/trackHeight");
         CHECK(problem.message.find("3") != std::string::npos);
         CHECK(problem.message.find("trackHeight") != std::string::npos);
+    }
+}
+
+TEST_CASE("importer - the unfilled track keeps its own linear channels through cooking") {
+    const auto program = importer_program(importer_document({}, R"(, "children":[
+{"id":2,"type":"slider","colour":[1,0,0,1],"trackColour":[0.25,0.5,1.25,0.75],"trackHeight":28},
+{"id":3,"type":"slider"}])"));
+    const auto bytes = encode_program(program);
+    const auto decoded = decode_program(bytes);
+    CONJURE_REQUIRE_OK(decoded);
+    CHECK(decoded.value() == program);
+    REQUIRE(decoded.value().nodes.size() == 3);
+    const auto &music = decoded.value().nodes[1];
+    REQUIRE(music.slider.has_value());
+    REQUIRE(music.slider->trackColour.has_value());
+    const std::array<f32, 4> channels = {0.25f, 0.5f, 1.25f, 0.75f};
+    CHECK(*music.slider->trackColour == channels);
+    CHECK(music.colour[0] == 1.0f);
+    REQUIRE(decoded.value().nodes[2].slider.has_value());
+    CHECK_FALSE(decoded.value().nodes[2].slider->trackColour.has_value());
+    auto grey = program;
+    grey.nodes[1].slider->trackColour.reset();
+    CHECK(bytes.size() == encode_program(grey).size() + 4 * sizeof(f32));
+}
+
+TEST_CASE("importer - a bad track colour names the slider and accepts only the colour array form") {
+    for (const auto *value : {R"("#2c3270")", "[1,0,0]", "[1,0,0,1,1]", "[1,0,true,1]", "[0,0,1,1e100]"}) {
+        const auto source = importer_document({}, std::format(
+          R"(, "children":[{{"id":2,"type":"slider","name":"Music","trackColour":{}}}])", value
+        ));
+        const auto problem = importer_problem(source);
+        CHECK(problem.code == "UI_SCHEMA");
+        CHECK(problem.pointer == "/root/children/0/trackColour");
+        CHECK(problem.message.find("Music") != std::string::npos);
+        CHECK(problem.message.find("trackColour") != std::string::npos);
+    }
+    const auto button = importer_document({}, R"(, "children":[{"id":2,"type":"button","trackColour":[0,0,1,1]}])");
+    CHECK(importer_problem(button).pointer == "/root/children/0/trackColour");
+}
+
+TEST_CASE("importer - a nonfinite cooked slider track channel refuses the document") {
+    auto program = importer_program(importer_document(
+      {}, R"(, "children":[{"id":2,"type":"slider","trackColour":[0,0,0,1]}])"
+    ));
+    REQUIRE(program.nodes.size() == 2);
+    REQUIRE(program.nodes[1].slider.has_value());
+    auto &colour = program.nodes[1].slider->trackColour;
+    REQUIRE(colour.has_value());
+    for (auto &channel : *colour) {
+        channel = std::numeric_limits<f32>::quiet_NaN();
+        CONJURE_CHECK_ERROR(decode_program(encode_program(program)), ui_error::DOCUMENT_INVALID);
+        channel = std::numeric_limits<f32>::infinity();
+        CONJURE_CHECK_ERROR(decode_program(encode_program(program)), ui_error::DOCUMENT_INVALID);
+        channel = 0.0f;
     }
 }
 

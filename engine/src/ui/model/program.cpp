@@ -38,6 +38,13 @@ namespace conjure::ui::detail {
         // 15 for ids and links, 196 for layout, 64 for flags, focus, colour, looks and text, and two values.
         constexpr usize PROGRAM_NODE_MIN_BYTES = 15 + 196 + 64 + 2 * PROGRAM_VALUE_MIN_BYTES;
 
+        // Keep the original 0 and 1 tags. Only a coloured track adds four channels after the dimensions.
+        enum class slider_encoding : u8 {
+            NONE,
+            STANDARD,
+            TRACK_COLOUR
+        };
+
         class program_writer {
             private:
                 std::vector<std::byte> mBytes = {};
@@ -402,6 +409,12 @@ namespace conjure::ui::detail {
                         return false;
                     }
                 }
+                if (spec.trackColour) {
+                    const auto &rgba = *spec.trackColour;
+                    if (!program_all_within({rgba[0], rgba[1], rgba[2], rgba[3]}, -MOST, MOST)) {
+                        return false;
+                    }
+                }
             }
             u32 seen = 0;
             for (const auto &look : node.looks) {
@@ -722,8 +735,9 @@ namespace conjure::ui::detail {
             for (const f32 channel : node.colour) {
                 writer.write_f32(channel);
             }
-            writer.write_u8(node.slider ? 1 : 0);
             if (node.slider) {
+                const auto tag = node.slider->trackColour ? slider_encoding::TRACK_COLOUR : slider_encoding::STANDARD;
+                writer.write_u8(static_cast<u8>(tag));
                 writer.write_f32(node.slider->minimum);
                 writer.write_f32(node.slider->maximum);
                 writer.write_f32(node.slider->step);
@@ -735,6 +749,13 @@ namespace conjure::ui::detail {
                         writer.write_f32(*size);
                     }
                 }
+                if (node.slider->trackColour) {
+                    for (const f32 channel : *node.slider->trackColour) {
+                        writer.write_f32(channel);
+                    }
+                }
+            } else {
+                writer.write_u8(static_cast<u8>(slider_encoding::NONE));
             }
             writer.write_list(node.looks, [&writer](const program_look &look) {
                 writer.write_u8(static_cast<u8>(look.state));
@@ -919,7 +940,8 @@ namespace conjure::ui::detail {
             for (f32 &channel : node.colour) {
                 channel = reader.read_f32();
             }
-            if (reader.read_bool()) {
+            const auto tag = reader.read_enum<slider_encoding>(3);
+            if (tag != slider_encoding::NONE) {
                 auto &slider = node.slider.emplace();
                 slider.minimum = reader.read_f32();
                 slider.maximum = reader.read_f32();
@@ -929,6 +951,11 @@ namespace conjure::ui::detail {
                 for (auto *size : {&slider.knobWidth, &slider.trackHeight}) {
                     if (reader.read_bool()) {
                         *size = reader.read_f32();
+                    }
+                }
+                if (tag == slider_encoding::TRACK_COLOUR) {
+                    for (f32 &channel : slider.trackColour.emplace()) {
+                        channel = reader.read_f32();
                     }
                 }
             }

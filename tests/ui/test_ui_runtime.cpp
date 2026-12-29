@@ -28,6 +28,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -2378,15 +2379,50 @@ namespace {
     constexpr std::string_view MIXER_SIZES = R"("knobWidth":14,"trackHeight":28)";
 
     // Match a painted rectangle regardless of focus or the order of solid draws.
-    bool slider_quad(runtime_rig &rig, math::vec2 topLeft, math::vec2 bottomRight) {
+    std::optional<u32> slider_quad_colour(runtime_rig &rig, math::vec2 topLeft, math::vec2 bottomRight) {
         const auto &vertices = CONJURE_REQUIRE_NOT_NULL(rig.runtime.draw_data_of(GAME_CONTEXT)).vertices;
         for (usize i = 0; i + 3 < vertices.size(); i += 4) {
             if (vertices[i].position == topLeft && vertices[i + 2].position == bottomRight) {
-                return true;
+                return vertices[i].colour;
             }
         }
-        return false;
+        return std::nullopt;
     }
+
+    bool slider_quad(runtime_rig &rig, math::vec2 topLeft, math::vec2 bottomRight) {
+        return slider_quad_colour(rig, topLeft, bottomRight).has_value();
+    }
+}
+
+TEST_CASE("slider - without a track colour the unfilled bar keeps its grey") {
+    runtime_rig rig = {};
+    (void) volume_control(rig, MIXER_SIZES, "TWO_WAY", "shared", MIXER_RECT);
+    CHECK(slider_quad_colour(rig, {640, 356}, {788, 384}) == 0xff50483fu);
+}
+
+TEST_CASE("slider - only the unfilled side takes the track colour even when pressed") {
+    runtime_rig rig = {};
+    const auto menu = volume_control(
+      rig, R"("knobWidth":14,"trackHeight":28,"trackColour":[0.025187,0.031896,0.162029,1],
+        "colour":[1,0,0,1],"states":{"pressed":{"fill":"#00ff00"}})", "TWO_WAY", "shared", MIXER_RECT
+    );
+    CHECK(slider_quad_colour(rig, {492, 356}, {640, 384}) == 0xff0000ffu);
+    CHECK(slider_quad_colour(rig, {640, 356}, {788, 384}) == 0xff70322cu);
+    CHECK(slider_quad_colour(rig, {633, 350}, {647, 390}) == 0xffffffffu);
+    (void) rig.runtime.route_event(pointer_at(640, 370));
+    CHECK(rig.runtime.route_event(left_button(edge::PRESS)));
+    rig.frame();
+    CHECK(slider_quad_colour(rig, {492, 356}, {640, 384}) == 0xff00ff00u);
+    CHECK(slider_quad_colour(rig, {640, 356}, {788, 384}) == 0xff70322cu);
+    CHECK(volume_of(rig, menu) == 0.5f);
+    CHECK_FALSE(rig.runtime.route_event(left_button(edge::RELEASE)));
+}
+
+TEST_CASE("slider - track alpha fades with opacity without opting into new dimensions") {
+    runtime_rig rig = {};
+    (void) volume_control(rig, R"("trackColour":[0,0,1,0.5],"opacity":0.5)");
+    CHECK(slider_quad_colour(rig, {130, 27.5f}, {230, 32.5f}) == 0x40ff0000u);
+    CHECK(slider_quad_colour(rig, {120, 20}, {140, 40}) == 0x80ffffffu);
 }
 
 TEST_CASE("slider - omitted dimensions keep the square knob and original bar and travel") {

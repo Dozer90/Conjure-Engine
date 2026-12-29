@@ -749,6 +749,47 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(remaining["trackHeight"].as_i64() == 28);
     }
 
+    TEST_CASE("ui.edit - set and clear the unfilled track colour without changing the filled side") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        constexpr std::string_view PATH = "assets://ui/mixer.ui.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", PATH}, {"kind", "SCREEN"}}));
+        const auto args = [&](std::string_view text) {
+            return edit_args(PATH, revision_of(editor, PATH), core::json::document::parse(text).value());
+        };
+        const auto reply = editor.ok("ui.edit", args(R"([
+          {"op":"add_node","parent":"Root","node":{"type":"slider","name":"Music","colour":[1,0,0,1]}},
+          {"op":"set","node":"Music","prop":"trackColour","value":[0,0.25,1,0.5]}
+        ])"));
+        CHECK_FALSE(reply.root()["contractChanged"].as_bool(true));
+        const auto tree = tree_of(editor, PATH);
+        const auto node = tree.root()["root"]["children"][0];
+        CHECK(node["colour"][0].as_i64() == 1);
+        CHECK(node["trackColour"][1].as_f64() == 0.25);
+        CHECK(node["trackColour"][3].as_f64() == 0.5);
+        const auto revision = revision_of(editor, PATH);
+        const auto entries = editor.context().undo().size();
+        const auto bad = editor.send("ui.edit", args(
+          R"([{"op":"set","node":"Music","prop":"trackColour","value":[0,1,0]}])"
+        ));
+        CHECK_FALSE(bad.ok);
+        CHECK(bad.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(contains(bad.errorMessage, "Music"));
+        CHECK(contains(bad.errorMessage, "trackColour"));
+        CHECK(revision_of(editor, PATH) == revision);
+        CHECK(editor.context().undo().size() == entries);
+        (void) editor.ok("ui.edit", args(R"([{"op":"set","node":2,"prop":"trackColour","value":null}])"));
+        const auto cleared = tree_of(editor, PATH);
+        const auto slider = cleared.root()["root"]["children"][0];
+        CHECK_FALSE(slider["trackColour"].is_valid());
+        CHECK(slider["colour"][0].as_i64() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(revision_of(editor, PATH) == revision);
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(tree_of(editor, PATH).root()["root"]["children"][0]["trackColour"].is_valid());
+    }
+
     TEST_CASE("regression - #342 ui.edit, undo and redo refresh a loaded document without a watcher pass") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;

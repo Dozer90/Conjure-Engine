@@ -62,7 +62,9 @@ Sliders accept optional positive `knobWidth` and `trackHeight` in reference unit
 inside the control on each side for the track. Setting the width moves the knob inside that same area and
 uses its full height. Setting only the track height keeps the old square knob and travel. Without sizes or
 without room for the inset, both keep their original geometry. Paint and pointer input use `slider_track`
-with the tree's layout scale. The source stays at version 1. Cooked UI version 4 carries the two optional sizes.
+with the tree's layout scale. A slider's optional `trackColour` uses the same linear RGBA as `colour`.
+It replaces the grey on the unfilled side and follows opacity independently of the state fill. The source
+stays at version 1. Cooked UI version 4 carries the optional sizes and track colour.
 
 `runtime_parts.h` declares the parts. `interpreter.cpp` runs routes and manages event subscriptions.
 `exposed.cpp` handles element lookup and queued writes outside the store. The control path includes sliders.

@@ -181,6 +181,10 @@ namespace conjure::ui::detail {
     }
 
     namespace {
+        math::vec4 paint_linear_colour(const std::array<f32, 4> &value) noexcept {
+            return {value[0], value[1], value[2], value[3]};
+        }
+
         void paint_slider(
           const slider_spec &spec,
           f32 value,
@@ -196,7 +200,9 @@ namespace conjure::ui::detail {
             // With just a track height, the old knob travel can reach beyond a short inset bar.
             const f32 split = std::clamp(x, track.left, track.right);
             const f32 half = track.trackHalfHeight;
-            writer.solid({{split, y - half}, {track.right, y + half}}, fade_colour(0xff50483fu, opacity));
+            const u32 unfilled = spec.trackColour ? pack_display_colour(paint_linear_colour(*spec.trackColour)) :
+              0xff50483fu;
+            writer.solid({{split, y - half}, {track.right, y + half}}, fade_colour(unfilled, opacity));
             writer.solid({{track.left, y - half}, {split, y + half}}, fade_colour(pack_display_colour(fill), opacity));
             writer.solid(
               {{x - track.radius, y - track.knobHalfHeight}, {x + track.radius, y + track.knobHalfHeight}},
@@ -240,9 +246,6 @@ namespace conjure::ui::detail {
             }
             return best;
         };
-        const auto linear = [](const std::array<f32, 4> &value) {
-            return math::vec4(value[0], value[1], value[2], value[3]);
-        };
         if (!box.boundOpacity) {
             if (const auto *look = property(&program_look::opacity)) {
                 opacity = *look->opacity;
@@ -252,7 +255,7 @@ namespace conjure::ui::detail {
         }
         if (!box.boundFill) {
             if (const auto *look = property(&program_look::fill)) {
-                fill = linear(*look->fill);
+                fill = paint_linear_colour(*look->fill);
             } else if (button && enabled && (pressed || box.selected || hovered || focused)) {
                 const bool light = !node.slider && button_luminance(fill) >= LIGHT_BUTTON_LUMINANCE;
                 if (pressed) {
@@ -273,7 +276,7 @@ namespace conjure::ui::detail {
         }
         if (focused) {
             if (const auto *look = property(&program_look::outline)) {
-                ring = pack_display_colour(linear(*look->outline));
+                ring = pack_display_colour(paint_linear_colour(*look->outline));
             } else {
                 ring = button_luminance(fill) > 0.18f ? 0xff000000u : 0xffffffffu;
             }

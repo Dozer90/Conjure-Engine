@@ -207,9 +207,27 @@ the target, losing focus, or changing the stack top cancels the press. Empty sur
 
 ### Dragging A Slider
 
-`slide_pointer` uses the hit's inverse transform. Pressing on the thumb preserves the grab offset. Pressing
-elsewhere on the track sets the value from that position. Movement continues to edit the pressed thumb beyond
-its bounds, clamping to the ends. Hover stays with that thumb. Releasing over a neighbour cannot click it.
+`paint_slider` and `edit_slider` use the same `slider_track` with the tree's layout scale. By default the
+square knob has the control's height, capped at a fifth of its width. The bar is a quarter as thick as
+that square and runs between the knob's two extreme centre positions.
+
+Either size property insets the bar by five reference units on each side, leaving two for the focus
+ring and three clear. If the inset leaves no width or height, the default geometry applies.
+
+- `knobWidth` gives the knob the inner height. Its width is capped at a fifth of the control's width
+  and must fit inside the inset. The centre travels from half a knob width inside the left edge of
+  the bar to the same distance inside the right edge. The bar keeps its original thickness unless
+  `trackHeight` is set.
+- `trackHeight` sets the bar's thickness up to the inner height. On its own it leaves the knob and
+  travel unchanged. A centre outside the inset still splits the bar at the nearest end.
+- `trackColour` supplies the unfilled side's linear RGBA. The painter packs the colour for display,
+  or uses the default grey (`#3f4850`), then applies the resolved opacity. A state fill changes
+  only the filled side. The white knob follows the same opacity.
+
+`slide_pointer` calls `edit_slider`, which converts the pointer through the hit's inverse transform.
+Pressing within the knob's horizontal span preserves the grab offset. Pressing elsewhere in the control
+sets the value from that position. Movement continues to edit the pressed knob beyond its bounds,
+clamping to the ends. Hover stays with that knob. Releasing over a neighbour cannot click it.
 
 Back cancels the drag and keeps the edit. Player zero can also cancel a drag on a passive HUD. Another player
 with the same navigation owner can cancel a drag there through Back. A new non-left mouse press during a drag

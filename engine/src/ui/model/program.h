@@ -448,6 +448,7 @@ namespace conjure::ui::detail {
         f32 value = 0.0f;
         std::optional<f32> knobWidth = {};
         std::optional<f32> trackHeight = {};
+        std::optional<std::array<f32, 4>> trackColour = {}; // unfilled track, linear RGBA
 
         [[nodiscard]] f32 clamp(f32 level) const noexcept {
             return std::isnan(level) ? minimum : std::clamp(level, minimum, maximum);
