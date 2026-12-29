@@ -265,6 +265,8 @@ TEST_SUITE("engine/engine_time") {
         engine_config config = engine_test::inline_config();
         config.time = sixty_hz();
         config.time.maxFrameDeltaSeconds = 10800.0f;
+        // The null device would render all thirty hours of silence, five billion frames.
+        config.audio.enabled = false;
         core::manual_clock clock(108000.0);
         application_desc desc = engine_test::make_desc(config);
         desc.clockOverride = &clock;

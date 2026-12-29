@@ -116,11 +116,15 @@ TEST_SUITE("engine/ui_event_router") {
         CHECK_FALSE(input.snapshot().is_key_down(platform::key::Q));
 
         REQUIRE(app.layers().push_layer(std::make_unique<engine_test::probe_layer>("Menu", calls, true)) != nullptr);
+        CONJURE_REQUIRE_OK(app.step_frame());   // A pushed layer joins between frames.
         router.clear();
+        calls.clear();
+        ui_event_router_window(app).push_event(first);
         app.queue_game_input(*platform::to_input_event(next));
         CONJURE_REQUIRE_OK(app.step_frame());
-        CHECK(std::ranges::find(calls, "Menu.event") == calls.end());
-        CHECK(router.mRouted.size() == 1);
+        CHECK(std::ranges::count(calls, "Menu.event") == 1);   // The window's key alone.
+        REQUIRE(router.mRouted.size() == 1);
+        CHECK(router.mRouted.front() == platform::to_string(next));
         CHECK(input.snapshot().is_key_down(platform::key::Q));
         app.shutdown();
     }

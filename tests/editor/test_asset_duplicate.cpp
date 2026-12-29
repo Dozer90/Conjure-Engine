@@ -783,6 +783,7 @@ TEST_SUITE("editor/asset_duplicate") {
         const auto prefab = database.find_by_path("assets://Pack 2/tree.prefab.json");
         REQUIRE(model.has_value());
         REQUIRE(prefab.has_value());
+        CHECK(database.is_import_deferred(*prefab));   // Not imported ahead of the model either.
         const auto first = database.next_deferred({.sources = 100});
         CHECK(std::find(first.begin(), first.end(), *model) != first.end());
         CHECK(std::find(first.begin(), first.end(), *prefab) == first.end());
