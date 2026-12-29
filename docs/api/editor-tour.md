@@ -58,7 +58,7 @@ Choose **File > New scene** to make one, then [save it](#saving-a-scene).
 ### New Project
 
 On the start screen choose **New Project**, or use **File > New project...** in an open project.
-Enter a **Project Name** and choose a **Location**. The grey end of the location is the folder your project gets there.
+Enter a **Project name** and choose a **Location**. The grey end of the location is the folder your project gets there.
 
 Under **Template**, choose how to start.
 
@@ -76,6 +76,8 @@ Choose **Empty** and leave all the packs unticked to start from scratch.
 
 Choose **Create** to open the new project. Look for any starter items you chose in `assets/Starter`
 and starter scripts in `assets/scripts/Starter`. You can edit these copies without changing the originals.
+If creation fails, Conjure also tries to remove the folders it created, working back up the path. It leaves
+existing folders alone and keeps any new folder that now contains other files.
 
 The two games use [C# scripts](first-csharp-script.md#install-the-net-sdk). Once you have the .NET SDK,
 press **Play**, then click inside the **Game** panel so that the game gets the keyboard. Press R during
@@ -290,7 +292,7 @@ Each value has a field that suits it:
 |---|---|
 | a number | drag across the field to change it, or click it (without dragging), double-click it or press Enter on it to type a value; Escape cancels a drag |
 | a position, a scale, or another vector | one number per axis, each tagged X, Y, Z (and W) |
-| a rotation | three angles in degrees, or a quaternion with **Show As** |
+| a rotation | three angles in degrees, or a quaternion with **Show As**. The angles normally show up to three decimal places. Open the number for editing to see any extra digits |
 | a colour | its numbers, and a swatch at the end; click the swatch for a colour picker |
 | on or off | a checkbox |
 | a choice | a dropdown |
@@ -337,6 +339,11 @@ banner then shows no count, and both buttons are greyed until the prefab has loa
 If it does not happen, repair or rebuild the module, as the buttons' tooltip says. If **Redo** would apply such a
 prefab, it changes nothing, and you can redo again once the prefab is whole. When it is still not whole at the second
 try, Redo skips that step.
+
+Check the path in the banner before you apply changes. Suppose you place a wheel, then use **Create Prefab...**
+on that wheel to make a racing wheel. **Apply** on that instance now changes the racing wheel. New copies you place
+from the racing wheel file also belong to it, even if you made the file in an older editor. Opening an existing
+scene leaves each copy linked to the prefab recorded in the scene.
 
 When **Apply** cannot write the prefab, the reason appears in the error colour below the two buttons, until you change
 the scene, press **Apply** again or select something else. One reason is a prefab inside another prefab, such as a wheel
@@ -536,6 +543,10 @@ moving, and copying wait until the game has stopped. Each is one step to undo.
 - **To copy them,** press Ctrl+D. The copy lies beside the original, with a number after its name, and it is an asset
   of its own. A script cannot be copied like this, and neither can a folder with a script in it: two scripts with the
   same class do not compile.
+  If more than five source files need importing, you can carry on while the status bar counts them, for example
+  **Importing 2 of 6**. Wait for that count to finish before you duplicate again. **Undo** can already remove
+  the whole group, and **Redo** brings it back and starts the imports again. If a later import fails, check the
+  Console. You still have the copies and can undo the step.
 - **When a script loads a file by its path,** as `"assets://textures/grass.png"` does, the editor asks before it renames
   or moves the file. It names the scripts and the lines, and can write the new path into them for you. What it cannot
   change stands under **Change by Hand**.
@@ -1188,7 +1199,7 @@ work in: the view then takes its brightness from a **Render settings** component
 
 With **Icons** on, an entity with several of these components gets one mark. The editor checks the light,
 camera, sound source and particle emitter in that order and draws the first one switched on. If all are off,
-it dims the mark of the first one it finds.
+it dims the mark of the first one it finds, and its shape if it has one.
 
 <!-- screenshot: editor-tour/shading-menu: the Shading menu open under its icon, Lit checked; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
 ![The Shading menu, with Lit checked](images/editor-tour/shading-menu.jxl)
@@ -1345,6 +1356,12 @@ typing in the field, except in the Export window and the Themes panel. You can s
 
 Where something new goes into your project, the dialog asks for a **Location**: a folder under `assets`. Click it to
 choose from your folders, with a field to search them and **New Folder** to make one.
+
+If **Assets > Import...** would copy a file over another one, **Replace File** shows the existing asset
+and the path of the new file. Choose **Cancel** to go back and pick another folder. Before **Replace** copies
+anything, the editor checks both files and the existing asset's `.meta` file again. If something changed or
+couldn't be checked, check the paths and try again. If the import is too large to undo, the editor repeats
+the checks when you choose **Continue Without Undo**.
 
 > [!NOTE]
 > While the system's dialog is open, the editor stands still until you close it: a game in Play mode does not move, and
@@ -1545,7 +1562,7 @@ Tabs have no close button. Right-click a tab, or the header of a panel that is a
 |---|---|
 | **Close** | hides the panel |
 | **Close others** | hides the other tabs in the same place |
-| **Undock** | takes the panel out and floats it |
+| **Undock** | floats the panel in the centre of the workspace and gives it focus |
 | **Show on Play** | brings the panel forward when you press Play (Game only) |
 | **Reset layout** | puts every panel back as it started |
 

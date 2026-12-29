@@ -532,6 +532,9 @@ something that can wait a moment. The one door for the former is `asset_manager:
 every load and before the loads of an asset's dependencies, and which hears at once about the loads that were queued
 before it was set, so native code that loads need not know about the list. A script has to: `AssetRef.Load()` refuses an
 asset that has no type yet before the manager hears of it, so no script may run while sources are listed.
+The subsystem installs the hook even after a clean scan. A later `defer_copies()` starts a queue in copy order,
+with a batch boundary before the prefabs. A requested copy can then be imported before its normal turn.
+
 `import_deferred_closure()` imports an asset and all it uses side by side, round by round, for a scene that is about to
 open; `deferred_used_by()` names one round of it, for a host that imports them itself between its frames. Both find the
 source of a sub-asset that only the pulled `.meta` knows by the claim the scan noted.

@@ -209,6 +209,9 @@ For cancellable native output, use a temporary destination. `native_file_system:
 reports cumulative bytes after each piece. `copy_native_file_in_pieces` reports progress before copying
 and after each MiB or last fraction. Returning false gives `CANCELLED` and can leave a partial file.
 For copies larger than 1 MiB the copy sets permissions but does not preserve the source write time.
+For a staged copy, check the result even after the last progress update. The stream can still fail on close.
+Write, flush, and close errors name the destination and give the system reason when available. On Windows the device error
+takes precedence over the C runtime's more general explanation.
 
 > [!NOTE]
 > To turn text into bytes for `write_file()`, use `std::as_bytes(std::span<const char>(text))`; or call

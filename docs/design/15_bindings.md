@@ -778,11 +778,35 @@ are copied out. Stick helpers read the existing snapshot. Trigger stays use coll
 
 ### 3.7 Asset residency from scripts (B9)
 
-`asset_load(id, typeId, priority)`: `type_of(id)` must equal `typeId` (else `ASSET_TYPE_MISMATCH`); the handle from
-`assets.load(id, priority)` goes into `script_residency` (repeat calls are no-ops); `asset_release` erases it (slots
-are never freed, 05). `asset_ref_get` never loads. `Prefab.Instantiate` on an unloaded prefab -> `ASSET_NOT_LOADED`;
-the recommended pattern is a serialised `AssetRef<PrefabAsset>` field (resident because scene load gates on
-`asset_load_batch::is_complete()`) or `Load()` in `OnCreate`.
+Amended 2026-12-29 (#393). A serialised `AssetRef<PrefabAsset>` field requests the prefab before
+`OnCreate`, but completion of the scene's `asset_load_batch` does not guarantee that the prefab is ready.
+Check `IsLoaded` before calling `Prefab.Instantiate`. Spawning an unloaded prefab fails with
+`ASSET_NOT_LOADED`. Reading the reference (`asset_ref_get`) never starts a load.
+
+**Field holds.** Before creating managed instances, `script_asset_holds::prepare` collects asset IDs
+from the new scripts' fields and lists. It dispatches one level of the prefab graph at a time, including
+references in the prefabs' scripts. It queues each ID once per pass, so a cycle terminates. Scene IDs
+remain export references, but this walk never requests the scene or its dependencies. `Scene.Load`
+requests the level when the game needs it.
+
+The creation batches in one `script_runtime::flush_pending` share the asset manager's blocking deadline
+(30 seconds by default). With an application progress callback the wait budget is at most 25 seconds.
+Work already running on the caller can take longer. A timeout warns with the script or prefab name,
+field, and asset ID, leaves the request on the asynchronous queue, and lets creation proceed.
+
+The scripting subsystem updates field holds at the beginning and end of a frame. Managed `EndFrame`
+publishes changed references through `asset_update_script_refs`, including edits inside a list. An empty
+snapshot supersedes the saved values too. New assignments load asynchronously. Rebuilding from live
+owners drops unreachable graphs, even cycles. During scene replacement the holds cover the outgoing
+`OnDestroy` calls. The refresh accounts for writes to kept roots before collecting unused assets.
+To defer a large asset, leave it out of the initial fields, lists, and reachable prefabs and assign
+it when needed.
+
+**Explicit holds.** `asset_load(id, typeId, priority)` checks a nonzero type ID against the known type
+(`ASSET_TYPE_MISMATCH` on disagreement). `Load()` requests the asset asynchronously. `LoadBlocking()`
+waits on the caller. Both use one `script_residency` handle per UUID, shared by all scripts. Repeating
+`Load()` on a held asset does nothing. One `Release()` removes that explicit hold. It leaves the field
+holds and the permanent slot intact.
 
 A reload keeps the published payload usable (amended 2026-12-23, code sweep F661): `IsLoaded` answers true while the
 slot is `LOADED` or `RELOADING`, and a spawn takes the payload published at the call, so a reload that ends between the
@@ -795,19 +819,17 @@ incomplete payload for a retry at the next module change, and `LoadBlocking` ref
 loads from the asset, placing, comparing and reverting a prefab, and the editor's Apply refuse such a payload too (#376,
 `13_scene.md` 3.12).
 
-A hold cannot be tied to a scene: `asset_load` takes no entity, and holds are keyed by uuid and shared (a second
-`asset_load` of a held uuid, from any scene's script, is a no-op). The `on_before_unload` subscription therefore
-clears `script_residency` only when `scene_manager::unload_leaves_nothing_alive` answers true: in the final
-`SCENE_ID_AUTHORED` pass of `unload_all` or of a replacing load, or when the unloading subtrees are every entity.
+**Lifetime of explicit holds** (amended 2026-12-29, #461). `asset_load` takes no entity. The bindings
+subsystem cannot attribute a request to a scene, so its `on_before_unload` subscription clears
+`script_residency` only when `scene_manager::unload_leaves_nothing_alive` returns true. That happens
+when the departing subtrees cover the world or in the final `SCENE_ID_AUTHORED` pass with no kept roots.
+Another scene, an unsaved entity, or a root spawned by a script can keep the explicit holds through an
+individual unload. A kept root does the same across replacement.
 
-Amended 2026-12-29 (#461). A kept root outlives a replacing load, so that load's final pass keeps every hold.
-Use explicit `Release()` when a survivor finishes using an asset. An unload that leaves other
-entities alive (another scene's, an unsaved scene's authored ones, roots scripts spawned) keeps every hold, because
-the scripts on those entities may still use it. The subsystem's `shutdown` also clears it. The editor's play stop
-restores the scene snapshot without an unload, so it clears nothing. A game that streams levels additively
-therefore keeps an unloaded level's script-requested assets resident until one of those points, unless its scripts
-call `Release()`. Per-scene holds are backlog ticket #241. `scene_manager`'s `asset_manager::collect()` frees what
-nothing else holds after each unload.
+Stopping Play restores a snapshot without an unload, so the explicit holds survive. The bindings
+subsystem clears them at shutdown. A game that streams levels additively should call `Release()`
+when the last user finishes with an asset. Collection can free the payload once all owners let go.
+Per-scene explicit holds remain backlog ticket #241.
 
 ### 3.8 Audio commands through component fields (B8)
 

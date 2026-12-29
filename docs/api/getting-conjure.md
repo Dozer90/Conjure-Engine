@@ -225,6 +225,9 @@ If the editor closes or the power goes while the export runs, open the project i
 already begun to replace the earlier game, that puts the earlier game back, and the Console says so. Until then the
 exported game may not start. If the folder is on a drive that is not connected, connect it before you open the project.
 Exporting into the folder again repairs it too.
+The next successful export while the project stays open reports the folders Conjure restored. If it asks to replace
+the game and you cancel, the warning carries over to the next attempt. For an interruption while building
+an add-on, follow the [add-on recovery instructions](exporting.md#c-add-ons).
 
 While it works, the export keeps its files in a folder named `.conjure_export` inside the output folder. If you find one
 there after such an accident, leave it: it can hold your earlier game. When the editor cannot put a file back because

@@ -748,7 +748,9 @@ renderer's codec (`conjure/renderer/jpeg_xl.h`) reads and writes them. The cases
 compile with the renderer module only; the harness and the Grid Sweeper fixture, which `ui/test_default_layout.cpp`
 shares, build without it.
 
-The comparison uses the kit's own limits, `kit_test::KIT_LIMITS` (`kit/golden/kit_golden.h`):
+The kit's `kit_test::KIT_LIMITS` names the shared `UI_GOLDEN_LIMITS` in `conjure/testing/ui_golden.h`.
+`compare_ui_images` counts a pixel once if any channel, including alpha, is over the tolerance.
+It counts diagonal neighbours in a cluster.
 
 | Limit | Value |
 |---|---|
@@ -876,9 +878,9 @@ lossless JPEG XL file `tests/ui/data/ui_golden/<kind>_<width>x<height>.jxl`. Bef
 have drawn commands with no unknown texture, no out-of-range triangle, no refused command and no tofu from a full
 pool; the label and button pictures must have drawn text, and the image pictures an image.
 
-The comparison uses the widget kit's limits ([References](#references)), fixed in the test: a channel may differ by 3,
-at most 64 pixels may mismatch, no 8-connected cluster of them may be larger than 8 pixels, and the mean absolute
-error may be at most 0.25. One case checks the limits themselves at each bound and one past it, and another that
+The game UI shares the [widget kit's limits](#references) and JPEG XL reference reader and writer.
+Both measure mean absolute error across RGB alone, so an unchanged alpha channel cannot hide a slight
+change across a large fill. One case checks the limits themselves at each bound and one past it, and another that
 `tests/ui/data/ui_golden/` holds exactly the four screens and their twelve references.
 
 ```bash
@@ -936,21 +938,22 @@ Where the renderer is built, each case boots the exported folder in process at 9
 null device. A cooked game reads its assets from its pack alone, so the label's text can come only from the pack's
 font programs. The case shows the registered HUD, steps until a frame paints nothing new, draws the GAME context's
 draw data with `soft_raster` and the glyph pool's pages, and compares the picture of "Score 120" with
-`tests/engine/data/ui_export/score_120.jxl` through the shared `golden_image` harness, with the channel tolerance,
-mismatch count and mean error of the game UI goldens, then checks their cluster limit itself. Two things differ from
-[the game UI goldens](#the-game-ui-goldens): `golden_image` averages the error over all four channels, alpha included,
-where the UI goldens average the three colour channels; and a picture that fails only the cluster limit writes no
-`actual.png` or `diff.png`, and `--conjure-update-golden` does not rewrite its reference, since `golden_image` passed
-it.
+`tests/engine/data/ui_export/score_120.jxl` through `golden_image::compare`. The cases set
+`golden_options::requireUiLimits`. Alongside the harness's RGBA mean, the comparison checks the
+[game UI limits](#the-game-ui-goldens), including the largest cluster and the RGB mean, and limits the
+mean absolute error in alpha alone to 0.25. It makes all these checks before deciding whether to write
+failure pictures or update the reference.
 
 | Case | Where `Score` becomes 120 |
 |---|---|
 | `export_pipeline - the HUD fixture exports a game that draws Score 120 from its pack` | the case's copy of the document gives `Score` the default 120, so no script runs |
 | `export_pipeline - the HUD fixture's script writes Score = 120 and the exported game draws it [dotnet][slow]` | the export builds the fixture's scripts with the real dotnet, and `ScoreProbe` writes `Score = 120` in `OnCreate` when the exported game boots on the real CLR from its own `managed/` folder |
 
-The comparison goes through `golden_image::compare` with `tests/engine/data` as its reference root, so a failure
-writes `actual.png` and `diff.png` under `build/<preset>/test_output/conjure_engine_tests/golden/ui_export/score_120/`.
-A change to what the HUD draws moves the reference: record it again and view it at full size.
+A difference as small as nine mismatched pixels touching in a line fails the cluster check. A failure
+writes `actual.png` under `build/<preset>/test_output/conjure_engine_tests/golden/ui_export/score_120/`
+and, with a readable reference of the same size, `diff.png` too. With `--conjure-update-golden` the
+harness replaces a missing, unreadable, or failing reference. It keeps a passing reference even if
+some pixels differ. Inspect each replacement at full size.
 
 ```bash
 build/<preset>/bin/conjure_engine_tests -tc="*HUD fixture exports*" --conjure-update-golden

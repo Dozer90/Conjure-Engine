@@ -289,6 +289,11 @@ as it is until the class loads. If the class first loads later in the same sessi
 numbers once, before it creates instances. It clears old ids in entity fields and lists, keeping ordinary numbers
 and values edited since the file opened. This changes the in-memory copy. Only a save changes the file.
 
+When comparing a prefab instance with its asset, a script reference to a live entity outside the instance counts
+as an override. Apply writes null for that reference in the prefab file. A dead target compares as null. If a
+missing class left a mark on a null reference or a non-empty list of null references, the comparison ignores
+that mark. The script and the file keep their marks.
+
 The JSON form names fields as `"entityFields"`, sorted, only when there is at least one: a field with references that no
 loaded class describes, and a described one that holds a real id (not null, not archive-local). Undo, a restore or a
 copy may read a live entry's text back after a reload took the class away, and then nothing else tells such an id from a

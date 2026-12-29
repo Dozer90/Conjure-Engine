@@ -169,6 +169,9 @@ layout survives a title change and two panels with the same title stay two windo
 dockspace's ImGui id. Tabs have no close button: a right click on a tab opens its menu, with Close, Close others,
 Undock, and Reset layout, and on the Game panel's tab Show on Play and Game Preview. The Window menu shows and
 hides panels too.
+Undock centres the panel in the work area on the next frame. It requests focus without taking it from a modal
+dialog. Each dimension is capped at the smaller of its docked size and the normal floating size (480 × 560
+at 100% scale), subject to the work area margins.
 
 The layout lives in the project, in `.conjure/editor_layout.ini` (`LAYOUT_FILE`,
 `"project://.conjure/editor_layout.ini"`), read and written through the project's file system, never by ImGui itself. It
@@ -222,6 +225,12 @@ in the pending action through the save questions.
 The dialogs that make a file (a scene, a prefab, a material, a script, an import) show the project's folders and take
 the one the file goes into.
 Import copies a file from outside the project into the chosen folder under its own name.
+For a collision, `import_replacement` records the project path, scene generation, Play state change count,
+and the file identities and content hashes of the source, destination, and destination sidecar. It also records
+an absent sidecar. **Replace File** offers **Replace** or **Cancel**. Cancel returns to the form. Replace checks that
+the request is still a copy in Edit mode and that the recorded state still matches before it sends
+`asset.import` with `overwrite`. If the same request needs **Continue Without Undo**, `recheck_import`
+checks it again before dispatch. These checks do not lock the files.
 
 Create > Script takes a class name, a template (`Behaviour` or `Empty`), and a folder below `assets://`, `scripts` to
 begin with. It creates `<name>.cs` there in the `Game` namespace. The dialog checks the spelling of the identifier.
@@ -436,9 +445,14 @@ class counter_panel final : public conjure::editor::ui::editor_panel {
 
 The Assets panel renames (F2, in place), moves (a drag onto a folder, or Cut and Paste), and copies (Ctrl+D) what is
 selected, files and folders alike, through [`asset.move` and `asset.duplicate`](ai-protocol.md#moving-and-duplicating).
-Only a script cannot be copied, since the copy would declare the same class again. Each is one undo step. When scripts
-name a moved file, a prompt lists the places first and offers to change those it can. None of this works while the game
-plays.
+A script or a folder containing one cannot be copied, since the copy would declare the same class again.
+Each operation is one undo step. When scripts name a moved file, a prompt lists the places first and offers to
+change those it can. None of this works while the game plays.
+
+For more than five importable sources, Duplicate publishes the whole step before `background_imports` starts
+on the copies. The status bar shows the completed and total counts, with the name of a large source when known.
+Undo takes the copies out of the queue as well as the project. Redo queues the full set again, including files
+that had finished before Undo.
 
 Delete (Del) sends `asset.delete`, or `asset.delete_folder` for a folder:
 
@@ -822,8 +836,9 @@ read only. A nested struct, a list, and a JSON object are groups of rows.
   (`kit::ANGLE_UNIT`, "90°"). The value is written back in the stored unit, and only when it was changed.
 - A rotation keeps the Euler angles it shows until the quaternion changes elsewhere, so an angle can be dragged past
   90 degrees.
-  The angles of any other quaternion are those with the fewest decimals (up to four) that still give the same rotation,
-  so a stored turn of -9 degrees reads and edits as `-9`, not as `-9.000001`.
+  For a new quaternion, `shortest_euler` tries zero through four decimal places and keeps the first triple that
+  reproduces the rotation within tolerance. If none does, it uses the full conversion. A stored turn of −9 degrees
+  reads and edits as `-9`. The resting readout can round further without changing the edit buffer or the rotation.
 
 A float that is infinite or NaN (`"inf"`, `"-inf"` and `null` in the component's JSON, see
 [Reflection](../../../engine/core/guides/reflection.md)) is shown as `inf`, `-inf` or `nan`, in a number field and in
@@ -980,7 +995,9 @@ any panel or client, brings the Persist panel forward without taking the focus (
   `0.20000000298023224` (`value_summary`). Colours and angles are computed from the stored f32, so both spellings show
   the same, and the two count as the same value: a pin whose spelling alone differs changes nothing at Stop. While
   editing the panel says how pins are made and shows what the last stop did: how many pins it applied, and a table of
-  the skipped pins with their reasons, until the next play.
+  the skipped pins with their reasons, until the next play. For example, the panel says “The entity was destroyed
+  during play.” A client can use the corresponding `reason` code, `ENTITY_DESTROYED`, in the `skipped` list
+  returned by `play.stop`.
 - **Going to a pin.** A row's click, double click or Enter selects its entity (`selection.set`). The workspace then
   brings the Inspector forward and sends it to the pin (`inspector_panel::reveal_pin`), which scrolls to what the pin
   keeps and lights it in the persist colour for a moment. A pin whose entity was destroyed in play goes nowhere. The

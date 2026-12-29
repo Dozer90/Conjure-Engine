@@ -216,7 +216,7 @@ namespace conjure::editor::ui {
           .takeFocus = takeFocus,
           .live = true,
         };
-        const kit::rect nameArea = labelled("Project Name", band(area, 0.0f, field), tokens);
+        const kit::rect nameArea = labelled("Project name", band(area, 0.0f, field), tokens);
         (void) kit::text_field(NAME_KEY, mName, nameProps, nameArea);
 
         const std::string folder = own_folder();

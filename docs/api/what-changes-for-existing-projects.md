@@ -11,11 +11,27 @@ after an update. Keep a copy of your project before you open it in a newer edito
 <!-- doc-content:body:start -->
 ## Since the 16 December 2026 Package
 
-These changes are on the main branch. If you still use the 16 December package, check the sections
-that apply to your game before updating.
+If you still use the 16 December package, check the sections that apply to your game before updating.
+
+### Project Files Ending in .cnjr
+
+When you open an older project, the editor asks before renaming `project.json` to a file such as
+`MyGame.cnjr`. The contents stay the same, but older editors cannot open the project after that. Cancelling
+leaves the file alone and the project closed. Keep the [project file](project-settings.md#the-project-file)
+beside `assets`. If a folder holds several `.cnjr` files, choose the one to open.
+
+A command-line export cannot ask. Open the project in the editor once to rename the file, or rename it
+yourself first. Update tools that refer to `project.json` by name. An exported game still needs its own
+`project.json`. Leave that file as it is.
 
 ### Opening The Project
 
+- **While a project opens.** On Windows and Linux with X11, a [small startup window](getting-conjure.md#your-first-start)
+  can appear between projects. If Conjure needs your answer to a question, the question appears in the editor after
+  the startup window closes.
+- **File Recovery.** After an interruption you may see unsaved changes when you reopen the project.
+  Check the scene before saving. If the original file has changed or disappeared, the recovered scene
+  opens without a file name. Use [Save As](editor-tour.md#saving-a-scene) to keep a separate copy.
 - **A `scripts` folder beside `assets`.** Let the editor move your scripts when it offers to. It puts them in
   `assets/scripts` and moves `Game.csproj` up to the project folder. Check relative paths to libraries in that
   file. Until you move them, those scripts stay out of the game and block export.
@@ -35,6 +51,10 @@ that apply to your game before updating.
 
 ### Scripts and Input
 
+- **Loading time.** Before `OnCreate`, Conjure can now wait for assets in script fields, including lists
+  and assets reached through prefabs. Scene references wait for a scene load request. To defer a large
+  asset, [leave the field empty](first-csharp-script.md#when-an-asset-loads), assign it when you need it,
+  and check `IsLoaded` before use.
 - **Scripting** > **Hot reload** now takes effect. If you turned it off, saved edits and changes to
   Conjure's scripting libraries can leave your scripts waiting for a build. Choose **Assets** >
   **Compile scripts**, press **Play**, or [turn Hot reload on](project-settings.md#scripting).
@@ -46,6 +66,9 @@ that apply to your game before updating.
   describe the picture in the Game view, not the editor window. Remove any correction your scripts made for that.
 
 ### Rotations and Saved Files
+
+If you made a prefab from an instance of another prefab, new copies now belong to the file you place.
+Copies already saved in a scene keep their old links. Check the path in the Inspector before using **Apply**.
 
 A script that sets an unusable rotation, such as four zeroes or a value containing `NaN`, now gets an
 error and leaves the object unchanged. Start a new transform with `TransformData.Identity`.
@@ -79,6 +102,11 @@ alone does not rewrite its numbers.
 
 ### Collisions and Sound
 
+- **Changing a solid collider to a trigger.** If the objects stay in contact, `OnCollisionExit` now comes
+  before `OnTriggerEnter`. Check scripts that count objects inside a zone. If you already have a method
+  named `OnTriggerStay(Entity other)`, use `override` to receive continuing overlaps.
+- **Playing a clip that is loading.** A manual `Play()` can now wait for the clip and keep a fade you
+  requested with it. If the sound is no longer wanted when the player leaves an area, call `Stop()`.
 - **Live colliders.** Check the next physics step after you resize a collider or change its surface.
   Clearing the last shape asset takes away collision. If the physics engine refuses a replacement and
   the old shape stays in place, check the Console for the reason.
@@ -110,6 +138,13 @@ alone does not rewrite its numbers.
 
 ### The Camera Picture
 
+- **Scene brightness.** With **Match game exposure** on, the lit 3D Scene view now skips exposure and
+  tone mapping when the game camera skips post-processing. Try turning the option off before changing
+  your lights to compensate.
+- **Menus.** By default, light buttons now brighten and gain an inner border on hover or focus.
+  Check any [button states](ui-elements.md) you set to make that feedback clearer. A child that fills
+  a grid cell can also move by a pixel at the edge. Check whether you still need any overlap you added
+  to cover a seam.
 - **Far plane** on a perspective camera now measures distance from the camera. An object near the edge of the
   picture can disappear sooner than before. Raise **Far plane** to see it again. Turning in place no longer
   changes the distance limit. Orthographic cameras keep their flat limit.
@@ -125,6 +160,12 @@ alone does not rewrite its numbers.
 
 ### Exporting An Existing Game
 
+- **Assets used by scripts.** A script field or a complete asset path in a C# string can bring more
+  files into the game. Review [what goes into the pack](exporting.md#what-goes-into-the-pack).
+  For paths assembled while the game runs, list the possible files in **Always include**.
+- **Add-ons.** If you added an add-on while the editor was open, reopen the project before exporting.
+  If a preset build was interrupted and there is no finished backup,
+  [rebuild the named add-on](exporting.md#c-add-ons) before shipping.
 - **Game icon.** If you picked a picture for the start screen, check it before you export.
   The [exported game](exporting.md#your-games-icon) now uses it too.
 - If an export stops at a font, check its licence type and supply the licence text it asks for.
@@ -142,6 +183,9 @@ alone does not rewrite its numbers.
 
 ### Plugins and Tools
 
+- **Camera pictures.** While the game runs, `view.screenshot` now includes visible game UI by default
+  in a lit picture from the game camera or a camera you name. Pass `"gameUi": false` for the scene
+  alone. That requires a camera.
 - **Native plugins** need rebuilding against this version. Ask the publisher for a matching build if
   you did not write the plugin. A plugin that adds an engine subsystem is refused. If your game requires
   it, the project cannot start until the plugin changes. Use components and systems instead.
@@ -155,21 +199,4 @@ alone does not rewrite its numbers.
   folders with absolute paths on `PATH`. For a tool in the working folder, give its path, for example
   `./tool.exe`.
 
-## Coming in a Later Update
-
-### While a Project Opens
-
-On Windows and Linux with X11, a [small startup window](getting-conjure.md#your-first-start) can appear
-between projects. If Conjure needs your answer to a question, the question appears in the editor after
-the startup window closes.
-
-### Project Files Ending In .cnjr
-
-When you open an older project, the editor will ask before renaming `project.json` to a file such as
-`MyGame.cnjr`. The contents stay the same, but older editors cannot open the project after that. Cancelling
-leaves the file alone, and the project stays closed. Keep the file beside `assets`. If a folder has more than
-one `.cnjr` file, choose the one to open.
-
-An export from the command line cannot ask, so open the project in the editor once before you run it. Update any
-tools that refer to `project.json` by name. Leave the `project.json` in an exported game as it is.
 <!-- doc-content:body:end -->

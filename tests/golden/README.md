@@ -108,6 +108,17 @@ The default limits are those of `golden_options`: a pixel mismatches when a chan
 to 0.5 % of the pixels may mismatch, and the mean absolute error may be at most 1.0. The loose limits allow a channel
 difference of 8 and 2 % mismatching pixels.
 
+The widget kit, game UI, and exported "Score 120" HUD share stricter limits (`UI_GOLDEN_LIMITS`).
+Any RGBA channel more than 3 out of 255 away marks a pixel. At most 64 pixels may mismatch, at most
+8 may touch in one cluster (diagonals count), and mean absolute error across RGB must stay at or below
+0.25. The exported HUD also checks the alpha mean separately against 0.25. These limits leave the GPU
+cases above, including `framed_hud`, on their listed settings.
+
+For that exported HUD, `golden_image::compare` checks all the limits before it writes a difference or
+updates `tests/engine/data/ui_export/score_120.jxl`. Even a cluster failure alone produces `actual.png`
+and `diff.png` on a normal run. In update mode it replaces a failing, missing, or unreadable reference
+and keeps a passing one. The kit and game UI update even a passing reference if any pixel differs.
+
 One more case renders `ssao_only` after three and after four frames and requires the two pictures to be equal byte for
 byte (#260): GTAO's 4x4 rotation pattern is fixed, so an unchanged scene draws the same ambient occlusion every
 frame. Consecutive frames are compared because a rotation that turned with the frame index would differ between

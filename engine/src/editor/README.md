@@ -176,7 +176,10 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    as one history step. `STALE_STATE` means that files or users changed since the preview. Applying needs the editing
    state. The Assets panel always sends the preview first. It asks when something uses the file, for the open scene, and
    for a folder that holds files. `asset.duplicate` copies files and folders to free sibling names in frames of its own;
-   each copy gets new ids.
+   each copy gets new ids. Above five importable sources, the command publishes one undo step and
+   queues the imports. An import failure leaves the group intact. Undo can take the group back while
+   imports are pending. Redo queues it again. A second Duplicate waits in `--exec` and returns `BUSY`
+   to a connected client while the first group's imports are pending.
 
    If its source is gone, `asset.delete` can forget a record and any surviving sidecar. References in
    scenes or prefabs require `force`. A refusal reports the full count with up to 20 sorted paths.
@@ -479,8 +482,9 @@ dispatcher sorts what a handler returned by the command's flags while the stack 
 
 `ON_DISK` promises that the inverse and the replay touch no scene state (they run after the restore); the registry
 refuses it without `MUTATES` or with `NO_UNDO`, and `editor_module_consumer` drops it from module commands.
-`prefab.apply` keeps the promise by replaying as an `asset.restore` of the bytes it wrote when it ran while
-playing. After `play.stop`, those history steps never reinstall links on the restored scene.
+`prefab.apply` records both versions of the file. Undo and Redo use `asset.restore`, so Redo writes the same
+GUIDs instead of capturing the instance again. A rollback during Play can still restore links in the running
+scene. After `play.stop`, Undo and Redo of an Apply made during Play leave the restored scene's links alone.
 
 After a code module change, a failed reread can leave a prefab resident without some component values
 (#376). The Inspector hides the override count even if it cached one at the same version. Revert and Apply

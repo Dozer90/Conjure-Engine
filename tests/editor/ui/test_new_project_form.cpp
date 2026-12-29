@@ -216,7 +216,7 @@ TEST_SUITE("editor/ui/new_project_form") {
             CHECK(text.find(".cnjr") == std::string::npos);
             // A field's label stands at its left, in the field's own row.
             for (const auto &[name, key] : {
-              std::pair("Project Name", new_project_form::NAME_KEY),
+              std::pair("Project name", new_project_form::NAME_KEY),
               std::pair("Location", new_project_form::LOCATION_KEY)
             }) {
                 if (text == name) {
@@ -227,7 +227,7 @@ TEST_SUITE("editor/ui/new_project_form") {
                 }
             }
         }
-        CHECK(labels == std::vector<std::string>{"Project Name", "Location"});
+        CHECK(labels == std::vector<std::string>{"Project name", "Location"});
         shown.type(new_project_form::NAME_KEY, " ");
         (void) shown.enter();
         CHECK(faint_ink() == 0.0f);

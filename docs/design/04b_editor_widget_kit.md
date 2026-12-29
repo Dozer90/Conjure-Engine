@@ -2128,8 +2128,9 @@ date below, and since then the approved editor, not the mockup, is the reference
   - Close others closes the other panels of the panel's dock node; it is disabled for a panel alone in its node, Undock
     for a panel alone in a floating node (or loose), and Reset layout without a project (the start screen's Themes
     panel), where a reset would rebuild the next project's layout;
-  - Undock floats the panel at its docked size, moved one bar height (`TAB_BAR`) right and down from where it was
-    docked as far as the work area holds it, so the node it left shows behind it (ImGui leaves it in place);
+  - **Undock (amended 2026-12-29).** An offset from a corner could obscure the tab left behind. On the next
+    frame centre the panel in the work area and request focus without overriding a modal. Keep each docked
+    dimension up to the scaled floating limit (480 × 560 at 100%) and apply the usual work area margins.
   - no key opens it (ImGui 1.91.9b has none for context menus); the Window menu shows and hides panels from the
     keyboard.
 - **The default layout (phase 2, decided):** its regions (262, 340, 236) scale with the kit's scale (`fonts.size` / 13

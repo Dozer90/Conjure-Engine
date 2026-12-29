@@ -1206,8 +1206,15 @@ prefab made from it along, and that copy uses the copied model. A prefab that wa
 copy of a UI document gets a contract name of its own. A script cannot be copied, since the copy would declare the same
 class again. Undo removes the copies, unless one of them was changed or is the open scene.
 
-Both commands answer `INVALID_ARGS` while playing, `BUSY` while files are imported, and `INVALID_ARGS` for a file with
-import settings waiting in Properties. A scene with unsaved changes cannot be moved.
+Both commands answer `INVALID_ARGS` while playing or for a file with import settings waiting in Properties.
+Both handlers can refuse with `BUSY` if imports are pending. A scene with unsaved changes cannot be moved.
+
+Duplicate imports up to five source files before it replies. For more than five, success means the copies are
+in place and the Undo step is available. The editor imports the files over subsequent frames. A failed import
+is logged and leaves the copy in place. While copies are waiting, a second `asset.duplicate` from a connected
+client gets `BUSY`. Retry after the imports finish. A command file run with `--exec` waits before that second
+Duplicate. A client can send `history.undo` while the copy step is on top. Requests from the same client still
+respect the order of earlier held requests.
 
 ```
 -> {"id":80,"cmd":"asset.move","args":{"moves":[{"from":"assets://door.png","to":"assets://textures/door.png"}],"dryRun":true}}

@@ -217,9 +217,17 @@ characters in strings are escaped and read back.
 
 ## Kerning
 
-**Kerning** is the space a font adds or removes between two particular glyphs ("AV" sits closer than "AH"). Neither
-stb_truetype nor FreeType reads it fully, so `opentype_font` does, and `parse()` checks every structure a kerning
-query reads: a query never leaves the data.
+**Kerning** is the space a font adds or removes between two particular glyphs ("AV" sits closer than "AH").
+The third argument to `opentype_font::parse` controls whether the font supplies pair adjustments.
+
+- `kerning_tables::READ` is the default and the font importer's choice. The parser checks the structures
+  a kerning query will read.
+- `kerning_tables::SKIP` suits text drawn without kerning. The editor uses it when adding glyphs to the
+  kit's fonts. A damaged pair lookup can then leave the glyphs usable. The parser still checks the table
+  bounds and character map. `has_kerning()` returns false, `kerning()` returns zero, and `kerning_pairs()`
+  returns an empty list.
+
+With `READ`, the parser chooses the source of the adjustments as follows.
 
 | Source | When |
 |---|---|
@@ -254,7 +262,7 @@ i16 kerning_of_av(const opentype_font &font) {
 }
 ```
 
-`parse()` refuses a font whose kerning tables do not fit with `INVALID_ARGUMENT`, the message naming `'GPOS'` or
+With `READ`, `parse()` refuses a malformed kerning structure with `INVALID_ARGUMENT`, the message naming `'GPOS'` or
 `'kern'`. A file may name the same feature, lookup or subtable over and over, so the reader reads each feature once and
 notes each lookup once, skips a subtable its lookup has already named, and refuses:
 
@@ -474,7 +482,8 @@ Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 | `string_view to_string(font_render_mode \| font_hinting \| font_glyph_set \| font_licence_type \| font_face_style \| font_prewarm \| font_origin_source)` | the names the document uses |
 | `string_view display_name(font_licence_type)` | the name the notices print |
 | `span<const code_point_range> glyph_set_ranges(font_glyph_set)` | a set's code points, ascending and disjoint |
-| `bool opentype_font::has_kerning() const` | the font kerns through GPOS or `kern` |
+| `result<opentype_font> opentype_font::parse(vector<byte> data, character_map_rule rule = character_map_rule::STB_TRUETYPE, kerning_tables kerning = kerning_tables::READ)` | read a face, optionally skipping kerning |
+| `bool opentype_font::has_kerning() const` | the parser found kerning through GPOS or `kern` |
 | `i16 opentype_font::kerning(u16 left, u16 right) const` | one pair, in font units |
 | `result<vector<glyph_kerning>> opentype_font::kerning_pairs(span<const u16> glyphs) const` | every kerned pair of a list, or `OUT_OF_RANGE` past `MAX_KERNING_READS` |
 | `result<void> register_asset_types(asset_type_registry &, importer_registry &, core::jobs::job_system *jobs = nullptr)` | the three types and importers |

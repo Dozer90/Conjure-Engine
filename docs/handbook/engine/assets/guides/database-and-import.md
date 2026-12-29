@@ -831,12 +831,17 @@ editor sets it when a person starts it. All of these are main-thread only:
 | `import_deferred_for(ids, jobs)` | imports those of `ids` that wait, now, for something that needs them |
 | `import_deferred_closure(root, jobs)` | the same for an asset and everything it uses, round by round |
 | `advance_deferred(ids)` | puts sources at the head of the list |
+| `defer_copies(sources, boundary)` | starts a fresh queue in the supplied order. The first prefab id, if supplied, starts a new batch so the models go first |
 | `next_deferred(limits)` / `deferred_used_by(root)` | which sources the next batch takes, and which ones an asset still needs |
 | `deferred_imports()` / `is_import_deferred(id)` | how many there were and how many wait, and whether one does |
 | `stop_deferring_imports()` | ends the list early; what is left stays stale for the next start |
 
 A source leaves the list when its import has been tried, also when it failed. The import log is written once, at the
 end.
+
+The assets subsystem installs `asset_manager::set_load_hook` after the project scan even when nothing needs
+importing at startup. Duplicate can add work later. Before a load, the hook calls `import_deferred_for` for the
+requested ids. This also covers dependencies discovered during loading.
 <!-- doc-content:body:end -->
 
 ## Functions

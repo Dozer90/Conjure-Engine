@@ -144,11 +144,20 @@ must not ship as the new one. How step 1 notices that depends on who builds:
   is, so one that is up to date is not linked again. It has to be there after the build. When `CMAKE_BUILD_TYPE` is
   empty or missing, the `CMakeLists.txt` may choose Distribution itself: step 1 moves that add-on's binary aside, as
   with a preset, and only a new one passes.
-- **With a preset** nobody knows the folder. Step 1 moves the last Distribution binary of every add-on to
-  `<module>/bin/last_<file>`. An add-on with sources that gets no new binary fails the step. One without sources gets
-  its own back, and a line in the log says so. When the step fails or is cancelled, the old binaries are back in their
-  places. A warning names one that could not be put back. The next export puts it back before it does anything else,
-  unless the add-on has no sources and a finished binary lies in its place again.
+- **With a preset** step 1 moves each existing Distribution binary to `<module>/bin/last_<file>`. Before CMake
+  starts it writes an empty `.conjure-building-<file>` beside the backup, even for a first build. These files sit
+  outside the folder that ships. An add-on with sources that gets no new binary fails the step. One without
+  sources can use its finished backup, with a line in the log.
+
+On success the exporter tries to clear the marker before deleting the backup. A failure to clear it warns
+but still allows backup removal. On rollback or recovery, restoring a backup removes the partial output,
+clears any marker, then moves `last_<file>` back. This also applies to a marked pair on a copy-only export.
+Only for an **unmarked** pair without sources does an existing binary take precedence over the backup.
+
+A marker without a backup requires a preset rebuild. The exporter moves any suspect output to
+`.conjure-unfinished-<file>` before running CMake. The preset must supply a new file. On failure the marker
+stays and the spare goes back only if the output is missing. A successful retry removes the spare. For a manual
+repair, install a finished binary first, then delete the named marker.
 
 A project that was copied or moved with its `build/` folders still has caches that name the first one. Step 1 compares
 `CMAKE_CACHEFILE_DIR` with the folder the cache lies in, and fails before any cmake runs when they differ.
@@ -349,6 +358,10 @@ begins with it. It also removes what an export left that died before the move. A
 export made is refused with `ALREADY_EXISTS` and kept. You can delete `.conjure_export/new` to free the drive; keep
 `.conjure_export/previous` and `state.json`, which hold the earlier game until the repair. When something keeps the
 earlier files from going back, the error names it and that folder, and the next repair goes on from there.
+
+The editor tracks restored folders per open project, including repairs made on opening. Each folder appears
+once in the export warnings. A Replace question, cancellation, or failed export leaves the list intact. A
+successful export with a reply clears the reported list.
 
 The repair removes a file from `<out>` only when it has the size and the write time that `state.json` lists for the one
 the export put there, or when it is a copy of the one in `.conjure_export/previous`, byte for byte: copying that folder

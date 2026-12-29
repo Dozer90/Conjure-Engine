@@ -303,6 +303,8 @@ repaired and a project is opened again.
 **The tab's context menu.** Panel tabs have no close button. A right click on a panel's tab (its header when it is
 alone in its node, its title bar while it floats) opens a kit menu with Close, Close others, Undock, and Reset layout,
 each disabled where it cannot act. The Game panel's also has Show on Play.
+Undock centres the panel in the work area and requests focus on the next frame. A wide or tall panel shrinks
+to fit the usual floating size and margins.
 
 **The start screen.** Without a project, `draw()` shows the menu bar and the `start_screen` in place of the two bars,
 the dockspace, and the panels; Preferences and the Theme editor can still be opened, since both belong to the user. The

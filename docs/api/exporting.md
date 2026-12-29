@@ -381,8 +381,13 @@ How an add-on is built depends on what the project holds:
 The export builds the **Distribution** configuration, and the editor builds **Development** with the same preset or
 `build` folder. So it must offer both: use the generator Ninja Multi-Config or Visual Studio. Plain Ninja and Makefiles
 know only one configuration, and the export stops when that is not Distribution. Each configuration has its own files,
-so an export never touches those the editor uses. When a build fails, the export stops, its output shows why, and the
-add-on's last build stays.
+so an export never touches those the editor uses. When a build fails, the export stops and its output shows why.
+
+If a preset build was interrupted, Conjure puts back the last finished add-on it set aside, even when you only
+ask it to copy the game files. If there is no backup, export again with a preset that builds the named add-on.
+An agent must also set `buildNativeModule` to `true`. Alternatively, build the add-on yourself, put the finished
+file at the path in the message, and **only then** delete the `.conjure-building-` file the message names.
+Deleting that marker alone risks shipping an incomplete add-on.
 
 On Windows, if the build can't find the Visual Studio headers or libraries, close the editor and
 start it from a Developer Command Prompt. This gives Ninja the paths it needs. Alternatively, set up

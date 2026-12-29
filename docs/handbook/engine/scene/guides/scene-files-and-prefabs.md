@@ -204,6 +204,11 @@ entity, and binds the asset references. `instantiate_many(scene, asset, count, o
 batch. `instantiate_options` places the copies (`parent`, `index`, `owner`), may rename the root or override its
 transform, and can skip the bind pass.
 
+When the source is itself an instance, `build_document` removes the root's `prefab_instance` from the capture.
+On placement, the root takes its asset id from the prefab being placed and its `prefab_link` from that prefab's
+first entry. This also handles older files that carry the previous prefab's identity. Existing links below the
+root and markers on nested instances survive. Loading a saved scene keeps the owners recorded in that scene.
+
 | Function | Purpose |
 |---|---|
 | `prefab::instance_root_of(scene, entity)` | the nearest ancestor (itself included) carrying `prefab_instance` |
