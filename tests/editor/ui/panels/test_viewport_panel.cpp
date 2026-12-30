@@ -12,6 +12,8 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "box_test_support.h"
     #include "gltf_test_builder.h"
+    #include "kit/golden/kit_golden.h"
+    #include "kit/text/bundled_font_support.h"
 #endif
 
 #include "kit/support/kit_test_support.h"
@@ -500,6 +502,107 @@ namespace {
         );
         editor.pump(2);
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // Use the actual pointer targets, including in a narrow window where the popup can move away from its anchor.
+    struct view_options_frame {
+        editor_test::headless_editor &editor;
+        viewport_panel panel = {};
+        imgui_frame_scope scope{math::vec2(800.0f, 600.0f)};
+        editor_test::ui_kit uiKit = {};
+
+        void draw(i32 frames = 1) {
+            for (i32 frame = 0; frame < frames; ++frame) {
+                draw_at(editor, panel, scope, scope.display_size());
+            }
+        }
+
+        void press(std::string_view key) {
+            const auto at = recorded(key).bounds.centre();
+            scope.set_mouse(at, false);
+            draw(2);
+            scope.set_mouse(at, true);
+            draw();
+            scope.set_mouse(at, false);
+            draw(3);
+        }
+
+        void open() {
+            scope.set_mouse(math::vec2(-1000.0f), false);
+            draw(3);
+            press("axis.options");
+            scope.set_mouse(math::vec2(-1000.0f), false);
+            draw(4);
+            for (const auto key : {"camera_to_view", "play_from_here"}) {
+                CAPTURE(key);
+                const auto &item = recorded(key);
+                CHECK(item.kind == kit::widget_kind::MENU_ITEM);
+                CHECK(item.has(kit::item_state_flags::VISIBLE));
+                CHECK(item.bounds.min.x >= 0.0f);
+                CHECK(item.bounds.min.y >= 0.0f);
+                CHECK(item.bounds.max.x <= scope.display_size().x);
+                CHECK(item.bounds.max.y <= scope.display_size().y);
+            }
+            CHECK(recorded_text("camera_to_view") == "Set Game Camera to This View");
+            CHECK(recorded_text("play_from_here") == "Play from Here");
+            const auto camera = recorded("camera_to_view").bounds;
+            const auto play = recorded("play_from_here").bounds;
+            CHECK(recorded("##axis.fov").bounds.max.y <= camera.min.y);
+            CHECK(camera.max.y <= play.min.y);
+            const auto *icons = find_text(kit::widget_kind::LABEL, "Icons");
+            REQUIRE(icons != nullptr);
+            CHECK(play.max.y <= icons->bounds.min.y);
+        }
+
+        void hover(std::string_view key, std::string_view explanation) {
+            scope.set_mouse(recorded(key).bounds.centre(), false);
+            draw(41);
+            REQUIRE_MESSAGE(find_text(kit::widget_kind::LABEL, explanation) != nullptr, explanation);
+        }
+    };
+
+    struct view_options_picture {
+        std::string_view name = {};
+        bool camera = true;
+        bool twoD = false;
+        bool narrow = false;
+        std::string_view hover = {};
+        std::string_view explanation = {};
+    };
+
+    void compare_view_options(const view_options_picture &picture) {
+        // bundled_font_folder opens an editor of its own. Each scale needs a fresh popup and hover timer.
+        const auto fonts = editor_test::bundled_font_folder();
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            editor_test::headless_editor editor = {};
+            if (picture.camera) {
+                add_game_camera(editor);
+            }
+            if (picture.twoD) {
+                (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+            }
+            view_options_frame menu{editor};
+            menu.scope.set_display_size(math::vec2(picture.narrow ? 360.0f : 800.0f, 600.0f) * scale);
+            kit_test::show_builtin_theme(editor, menu.uiKit.kit(), "Midnight", scale, fonts);
+            menu.open();
+            for (const auto key : {"camera_to_view", "play_from_here"}) {
+                CHECK(recorded(key).has(kit::item_state_flags::DISABLED) == !picture.camera);
+            }
+            if (!picture.hover.empty()) {
+                menu.hover(picture.hover, picture.explanation);
+            }
+            // Keep the whole window. Cropping to the popup would miss a clipped tooltip or an unreachable corner.
+            const auto capture = kit_test::capture_frame(token(kit::colour_token::PANEL));
+            CHECK(capture.stats.unknownTextures == 0);
+            CHECK(capture.stats.outOfRangeTriangles == 0);
+            CHECK(capture.stats.callbacksSkipped == 0);
+            const auto variant = kit_test::golden_variant("midnight", scale);
+            const auto result = kit_test::check_golden(picture.name, variant, capture.image);
+            CHECK_MESSAGE(result.passed, result.message);
+        }
+    }
+#endif
 
     /// <summary>
     /// The last frame's draw data rasterised over opaque black (soft_raster, as the renderer's ImGui backend draws it,
@@ -6531,6 +6634,166 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(redone->view.cameraData.projection == renderer::projection_type::ORTHOGRAPHIC);
         CHECK(redone->view.cameraData.orthographicHeight == 13.0f);
         CHECK(redone->view.cameraData.verticalFovRadians == 0.71f);
+    }
+
+    TEST_CASE("viewport_panel - View Options puts both actions in reach in 3D and 2D [kit_visual]") {
+        SUBCASE("Scene View") {
+            compare_view_options({.name = "menus/view_options"});
+        }
+        SUBCASE("narrow window") {
+            compare_view_options({.name = "menus/view_options_narrow", .narrow = true});
+        }
+        SUBCASE("2D locks the lens controls above them") {
+            compare_view_options({.name = "menus/view_options_2d", .twoD = true});
+        }
+    }
+
+    TEST_CASE("viewport_panel - View Options names the object under each action on hover [kit_visual]") {
+        SUBCASE("align") {
+            compare_view_options({
+              .name = "menus/view_options_move", .hover = "camera_to_view", .explanation = "Moves Main",
+            });
+        }
+        SUBCASE("Play") {
+            compare_view_options({
+              .name = "menus/view_options_play", .hover = "play_from_here",
+              .explanation = "Places Main for this Play. Scripts can move it.",
+            });
+        }
+    }
+
+    TEST_CASE("viewport_panel - View Options dims unavailable actions and gives each reason [kit_visual]") {
+        SUBCASE("align") {
+            compare_view_options({
+              .name = "menus/view_options_no_camera", .camera = false, .hover = "camera_to_view",
+              .explanation = "Select a camera or enable one.",
+            });
+        }
+        SUBCASE("Play") {
+            compare_view_options({
+              .name = "menus/view_options_no_start", .camera = false, .hover = "play_from_here",
+              .explanation = "Enable a Character Controller or a game camera to play from here.",
+            });
+        }
+    }
+
+    TEST_CASE("viewport_panel - pointer clicks reach the two distinct View Options actions in narrow 2D") {
+        editor_test::headless_editor editor = {};
+        add_game_camera(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        auto &context = editor.context();
+        context.camera().set_look_at(math::vec3(3.0f, 4.0f, 15.0f), math::vec3(3.0f, 4.0f, 0.0f));
+        const auto position = [&] {
+            const auto pose = editor.scene().local_transform_of(editor.scene().find_path("Main"));
+            REQUIRE(pose.has_value());
+            return pose->position;
+        };
+        const auto before = position();
+        const auto depth = context.undo().cursor();
+        view_options_frame menu{editor};
+        menu.scope.set_display_size(math::vec2(360.0f, 600.0f));
+        menu.open();
+        CHECK(recorded("##axis.fov").has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(recorded("camera_to_view").has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(recorded("play_from_here").has(kit::item_state_flags::DISABLED));
+        SUBCASE("align makes a single undoable edit") {
+            menu.press("camera_to_view");
+            CHECK(context.play().is_editing());
+            CHECK(position() == math::vec3(3.0f, 4.0f, before.z));
+            CHECK(context.undo().cursor() == depth + 1);
+            (void) editor.ok("history.undo");
+            CHECK(position() == before);
+        }
+        SUBCASE("Play uses that view only for the session") {
+            menu.press("play_from_here");
+            REQUIRE(context.play().state() == play_state::PLAYING);
+            CHECK(position() == math::vec3(3.0f, 4.0f, before.z));
+            (void) editor.ok("play.stop");
+            CHECK(position() == before);
+        }
+        CHECK(menu.panel.pick_count() == 0);
+        CHECK(context.undo().cursor() == depth);
+    }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("viewport_panel - View Options distinguishes the camera from a character start") {
+        editor_test::headless_editor editor = {};
+        add_game_camera(editor);
+        const auto player = editor.create_entity("Scout");
+        const auto other = editor.create_entity("Guard");
+        for (const auto &id : {player, other}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", id}, {"type", "character_controller"}}));
+        }
+        bool selected = false;
+        SUBCASE("one selected") {
+            selected = true;
+            editor.context().selection().set(guids_of(player));
+        }
+        SUBCASE("ambiguous") {
+            editor.context().selection().clear();
+        }
+        view_options_frame menu{editor};
+        menu.open();
+        CHECK_FALSE(recorded("camera_to_view").has(kit::item_state_flags::DISABLED));
+        menu.hover("camera_to_view", "Moves Main");
+        CHECK(recorded("play_from_here").has(kit::item_state_flags::DISABLED) == !selected);
+        menu.hover("play_from_here", selected ? "Places Scout for this Play. Scripts can move it." :
+          "Select one character with an enabled Character Controller to play from here.");
+    }
+#endif
+
+    TEST_CASE("viewport_panel - each locked View Options action explains itself without acting") {
+        editor_test::headless_editor_options options = {};
+        bool playing = false;
+        bool pause = false;
+        std::string_view moveHint = "Select a camera or enable one.";
+        std::string_view playHint = "Enable a Character Controller or a game camera to play from here.";
+        SUBCASE("no camera or controller") {}
+        SUBCASE("Safe Mode") {
+            options.safeMode = true;
+            moveHint = "Leave Safe Mode to move a camera.";
+            playHint = "Leave Safe Mode to play.";
+        }
+        SUBCASE("in a Play session") {
+            playing = true;
+            moveHint = "Stop Play to move a camera.";
+            playHint = "Stop Play first.";
+            SUBCASE("running") {}
+            SUBCASE("paused") {
+                pause = true;
+            }
+        }
+        editor_test::headless_editor editor(options);
+        auto &context = editor.context();
+        if (options.safeMode || playing) {
+            add_game_camera(editor);
+        }
+        if (playing) {
+            (void) editor.ok("play.start");
+            if (pause) {
+                (void) editor.ok("play.pause");
+            }
+        }
+        const auto state = context.play().state();
+        const auto depth = context.undo().cursor();
+        const auto before = editor.serialised_scene();
+        view_options_frame menu{editor};
+        menu.open();
+        const auto refuse = [&](std::string_view key, std::string_view reason) {
+            CAPTURE(key);
+            CHECK(recorded(key).has(kit::item_state_flags::DISABLED));
+            CHECK(recorded(key).text == kit::colour_token::DISABLED_TEXT);
+            menu.hover(key, reason);
+            menu.press(key);
+            CHECK(context.play().state() == state);
+            CHECK(context.undo().cursor() == depth);
+            CHECK(editor.serialised_scene() == before);
+        };
+        refuse("camera_to_view", moveHint);
+        refuse("play_from_here", playHint);
+        if (playing) {
+            (void) editor.ok("play.stop");
+        }
     }
 
     TEST_CASE("viewport_panel - two selected cameras use the Play winner and keep its 2D depth") {
