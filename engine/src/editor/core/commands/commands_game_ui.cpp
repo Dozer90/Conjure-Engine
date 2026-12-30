@@ -459,7 +459,7 @@ namespace conjure::editor::support {
             return registry;
         }
 
-        // A document import can notify a writer between preparing the registration and publishing it.
+        // Another writer can change the destination while the document is being imported.
         [[nodiscard]] core::result<void> check_registry_destination(
           editor_context &context,
           const open_project &session,
@@ -510,12 +510,12 @@ namespace conjure::editor::support {
             std::vector<command_inverse> redo = {};
             assets::asset_id documentId = {};
             const auto fail_after = [&](const core::error &failure, bool intact = true) -> core::error {
-                const auto failures = context.dispatcher().dispatch_independent_inverses(undo, invocation.clientId);
-                const bool kept = std::ranges::any_of(undo, [](const command_inverse &request) {
-                    return was_left_alone(request.fileEdit);
-                });
-                tell_history(invocation, intact && failures.empty() && !kept);
-                if (!failures.empty() || kept) {
+                bool skipped = false;
+                const auto failures = context.dispatcher().dispatch_independent_inverses(
+                  undo, invocation.clientId, &skipped
+                );
+                tell_history(invocation, intact && failures.empty() && !skipped);
+                if (!failures.empty() || skipped) {
                     return internal(std::format(
                       "{} Recovery could not restore every file. {}", failure.message(),
                       failures.empty() ? "A file changed outside Conjure." : failures.front()
@@ -534,7 +534,7 @@ namespace conjure::editor::support {
                   command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})});
                 guard_asset_write(context, undo.back(), id, path, text, previousText);
                 if (entry) {
-                    // Import listeners run before control returns here. Never link an outside replacement.
+                    // Never register an outside replacement that appeared during import.
                     CONJURE_TRY_ASSIGN(const auto current, ui_source_bytes(context, path));
                     if (current != text || session.database->find_by_path(path) != id) {
                         return io_error(std::format("Kept '{}'. It changed during import.", path));

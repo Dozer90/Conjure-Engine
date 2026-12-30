@@ -20,6 +20,7 @@
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene.h"
 #include "conjure/ui/ui_document.h"
@@ -32,8 +33,12 @@
     #include <AclAPI.h>
 #endif
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -128,6 +133,88 @@ namespace {
         REQUIRE(output.is_open());
         output << text;
     }
+
+    // A direct write has no asset.imported event. Have a second writer act on disk as the editor
+    // reads the new sidecar for its history guard, after the database finished importing the file.
+    class after_ui_import final : public core::vfs::file_system {
+        private:
+            core::vfs::file_system *&mSlot;
+            core::vfs::file_system &mFiles;
+            std::string mSource = {};
+            std::string mSidecar = {};
+            std::function<void()> mChange = {};
+            bool mWritten = false;
+
+        public:
+            after_ui_import(editor_context &context, std::string_view path, std::function<void()> change) :
+                mSlot(context.engine_context().filesystem),
+                mFiles(context.filesystem()),
+                mSource(path),
+                mSidecar(mSource + ".meta"),
+                mChange(std::move(change)) {
+                mSlot = this;
+            }
+
+            ~after_ui_import() override {
+                mSlot = &mFiles;
+            }
+
+        public:
+            [[nodiscard]] core::result<std::vector<std::byte>> read_file(std::string_view path) override {
+                auto bytes = mFiles.read_file(path);
+                if (mWritten && path == mSidecar && bytes.has_value()) {
+                    mWritten = false;
+                    mChange();
+                }
+                return bytes;
+            }
+
+            [[nodiscard]] core::result<void> write_file_atomic(
+              std::string_view path,
+              std::span<const std::byte> data
+            ) override {
+                auto written = mFiles.write_file_atomic(path, data);
+                if (path == mSource && written.has_value()) {
+                    mWritten = true;
+                }
+                return written;
+            }
+
+            [[nodiscard]] core::result<void> write_file(
+              std::string_view path,
+              std::span<const std::byte> data
+            ) override {
+                return mFiles.write_file(path, data);
+            }
+
+            [[nodiscard]] core::result<core::vfs::file_stat> stat(std::string_view path) override {
+                return mFiles.stat(path);
+            }
+
+            [[nodiscard]] core::result<void> enumerate(
+              std::string_view directory,
+              core::vfs::enumerate_flags flags,
+              const core::vfs::enumerate_callback &callback
+            ) override {
+                return mFiles.enumerate(directory, flags, callback);
+            }
+
+            [[nodiscard]] core::result<void> rename(std::string_view from, std::string_view to) override {
+                return mFiles.rename(from, to);
+            }
+
+            [[nodiscard]] core::result<void> remove(std::string_view path) override {
+                return mFiles.remove(path);
+            }
+
+            [[nodiscard]] core::result<void> create_directories(std::string_view path) override {
+                return mFiles.create_directories(path);
+            }
+
+            [[nodiscard]] core::result<std::unique_ptr<core::vfs::file>> open_read(std::string_view path) override {
+                return mFiles.open_read(path);
+            }
+    };
 
     void write_registration_screen(const std::filesystem::path &project) {
         write_file(
@@ -346,16 +433,26 @@ TEST_SUITE("editor/game_ui/commands") {
             (void) editor.ok("history.undo");
             redo = true;
         }
-        auto &events = editor.context().events();
         bool wrote = false;
-        const u32 listener = events.register_client([&](const protocol_event &event) {
-            if (!wrote && event.name == "asset.imported" && event.data.root()["path"].as_string() == FIRST_REGISTRY) {
-                wrote = true;
-                write_file(project, outside.to_string());
-            }
-        });
-        const auto response = redo ? editor.send("history.redo") : editor.send("ui.registry.edit", args);
-        events.unregister_client(listener);
+        const auto change = [&]() {
+            wrote = true;
+            write_file(project, outside.to_string());
+        };
+        protocol_response response = {};
+        if (redo) {
+            auto &events = editor.context().events();
+            const u32 listener = events.register_client([&](const protocol_event &event) {
+                if (!wrote && event.name == "asset.imported" &&
+                  event.data.root()["path"].as_string() == FIRST_REGISTRY) {
+                    change();
+                }
+            });
+            response = editor.send("history.redo");
+            events.unregister_client(listener);
+        } else {
+            after_ui_import files(editor.context(), FIRST_REGISTRY, change);
+            response = editor.send("ui.registry.edit", args);
+        }
         REQUIRE(wrote);
         CHECK_FALSE(response.ok);
         CHECK(contains(response.errorMessage, "project.cnjr"));
@@ -507,20 +604,43 @@ TEST_SUITE("editor/game_ui/commands") {
         const auto root = editor.project_directory();
         const auto screen = root / "assets/ui/map.ui.json";
         const auto count = editor.context().undo().size();
-        auto &events = editor.context().events();
-        const u32 listener = events.register_client([&](const protocol_event &event) {
-            if (event.name == "asset.imported" && event.data.root()["path"].as_string() == "assets://ui/map.ui.json") {
-                write_file(screen, "outside");
-            }
+        after_ui_import files(editor.context(), "assets://ui/map.ui.json", [&]() {
+            write_file(screen, "outside");
         });
         const auto args = core::json::object({{"path", "ui/map"}, {"kind", "SCREEN"}, {"register", true}});
         const auto failed = editor.send("ui.create", args);
-        events.unregister_client(listener);
         REQUIRE_FALSE(failed.ok);
         CHECK(editor_test::read_text_file(screen) == "outside");
         CHECK_FALSE(std::filesystem::exists(root / "assets/ui/project.uiregistry.json"));
         CHECK(editor.context().project()->description().ui.registry.empty());
         CHECK(editor.context().undo().size() == count);
+    }
+
+    TEST_CASE("ui.create - a skipped cleanup never promises an unchanged batch") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view SCREEN = "assets://ui/map.ui.json";
+        bool removed = false;
+        after_ui_import files(editor.context(), SCREEN, [&]() {
+            // A second client removed both the file and its record. The history guard declines the
+            // delete without setting the flags for a file kept because of an outside replacement.
+            const auto id = database.find_by_path(SCREEN);
+            REQUIRE(id.has_value());
+            CONJURE_REQUIRE_OK(database.delete_asset(*id));
+            removed = true;
+        });
+        const auto args = core::json::object({{"path", "ui/map"}, {"kind", "SCREEN"}, {"register", true}});
+        const auto create = core::json::object({{"cmd", "ui.create"}, {"args", args}});
+        const auto failed = editor.send("editor.batch", core::json::object({
+          {"commands", core::json::array({create})}
+        }));
+        REQUIRE(removed);
+        REQUIRE_FALSE(failed.ok);
+        CHECK_FALSE(failed.errorDetails.root()["batchUnchanged"].as_bool(true));
+        CHECK(contains(failed.errorMessage, "Recovery could not restore every file"));
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor.context().project()->description().ui.registry.empty());
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets/ui/project.uiregistry.json"));
     }
 
     TEST_CASE("ui.create - registration protects both files when another writer changes the registry") {
@@ -531,15 +651,10 @@ TEST_SUITE("editor/game_ui/commands") {
         const auto args = core::json::object({{"path", "ui/map"}, {"kind", "SCREEN"}, {"register", true}});
         const auto count = editor.context().undo().size();
         SUBCASE("between document import and registry publication") {
-            auto &events = editor.context().events();
-            const u32 listener = events.register_client([&](const protocol_event &event) {
-                if (event.name == "asset.imported" &&
-                  event.data.root()["path"].as_string() == "assets://ui/map.ui.json") {
-                    write_file(file, "outside");
-                }
+            after_ui_import files(editor.context(), "assets://ui/map.ui.json", [&]() {
+                write_file(file, "outside");
             });
             const auto failed = editor.send("ui.create", args);
-            events.unregister_client(listener);
             REQUIRE_FALSE(failed.ok);
             CHECK_FALSE(std::filesystem::exists(root / "assets/ui/map.ui.json"));
             CHECK_FALSE(std::filesystem::exists(root / "assets/ui/map.ui.json.meta"));

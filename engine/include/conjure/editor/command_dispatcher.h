@@ -279,11 +279,13 @@ namespace conjure::editor {
             /// Dispatches, newest first, the inverses of an entry whose steps do not depend on each other
             /// (undo_entry::independent): one that fails does not stop the rest. Returns the message of each that left
             /// something behind; an asset that is gone already (ASSET_NOT_FOUND) leaves nothing. Recording and revision
-            /// follow dispatch_inverses.
+            /// follow dispatch_inverses. For a handler recovering a failed write, outSkipped reports whether
+            /// a guard declined any inverse, even if the file and its record had already disappeared.
             /// </summary>
             [[nodiscard]] std::vector<std::string> dispatch_independent_inverses(
               std::span<const command_inverse> inverses,
-              u32 clientId
+              u32 clientId,
+              bool *outSkipped = nullptr
             );
 
             /// <summary>

@@ -1718,8 +1718,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         });
         asset_browser_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
-        capture_clipboard();
         editor_test::ui_kit uiKit;
+        // Install this case's capture after the kit has installed its private clipboard.
+        capture_clipboard();
         frames(scope, panel, editor, 2);
         const auto first = row_of(editor, panel, scope, "a.png");
         const auto second = row_of(editor, panel, scope, "b.png");

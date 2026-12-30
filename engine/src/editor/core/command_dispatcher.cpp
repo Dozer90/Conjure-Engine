@@ -911,8 +911,12 @@ namespace conjure::editor {
 
     std::vector<std::string> command_dispatcher::dispatch_independent_inverses(
       std::span<const command_inverse> inverses,
-      u32 clientId
+      u32 clientId,
+      bool *outSkipped
     ) {
+        // As in dispatch_inverses, recording this recovery in the caller's batch would undo it again.
+        batch_state *const batch = std::exchange(mBatch, nullptr);
+        bool skipped = false;
         support::history_step step = {.isProjectLocked = mProjectLocked};
         std::vector<std::string> stayed = {};
         ++mSuppressRecording;
@@ -932,6 +936,7 @@ namespace conjure::editor {
                 continue;
             }
             if (!prepared.value()) {
+                skipped = true;
                 continue;
             }
             const auto response = dispatch_internal(request, {inverse.fileEdit.get(), true});
@@ -946,6 +951,10 @@ namespace conjure::editor {
         support::repair_links(*mContext);
         --mSuppressRevision;
         --mSuppressRecording;
+        mBatch = batch;
+        if (outSkipped != nullptr) {
+            *outSkipped = skipped;
+        }
         return stayed;
     }
 

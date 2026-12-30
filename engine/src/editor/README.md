@@ -1307,7 +1307,9 @@ made while `ui.registry` is empty also writes `assets://ui/project.uiregistry.js
 with a loaded document refreshed on edit, undo and redo),
 `ui.registry.edit` (set or remove one registration by name, with a guarded file Undo that includes any new
 registry and project settings). With `register: true`, `ui.create` also adds the screen under its contract name
-in the same step. `ui.generate` runs the generator above and adds a `Conjure.Ui` reference in an existing
+in the same step. Failed publication takes its own writes back outside the enclosing batch. A guard that skips
+a file prevents the batch from claiming an unchanged result, even if another writer already removed its record.
+`ui.generate` runs the generator above and adds a `Conjure.Ui` reference in an existing
 `Game.csproj`. Its undo and redo use its own `restore` form. `script.compile` adds the same reference, outside the undo
 history, to a `Game.csproj` written before Conjure.Ui existed, as export step 3 does
 (`engine::add_ui_reference_to_game_project`, `conjure/engine/export.h`): `Conjure.Managed` names types that moved to
