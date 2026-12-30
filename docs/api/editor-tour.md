@@ -863,6 +863,7 @@ From top to bottom you see:
   facts above it and choose **Copy value** to copy it.
 - **Used By** lists the scenes, prefabs, materials, and other files that use this asset. Each appears
   once. Keep working while **Searching...** is shown. The list includes unsaved changes to the open scene.
+  During Play, it shows the open scene as it was when Play started, even if the game loads another level.
   During a drag you may see the previous result until the scene settles. Hover over a file name for its
   path, or click a project file to reveal it in [Assets](#assets). An unsaved scene with no file shows
   just its name.
