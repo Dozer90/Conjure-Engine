@@ -124,6 +124,34 @@ TEST_SUITE("editor/asset_move") {
         CHECK(read_text_file(editor.project_directory() / "assets/Doors.cs") == keep + calls("Wall"));
     }
 
+    TEST_CASE("asset.move - named path arguments are users and move with their files") {
+        const auto source = [](std::string_view folder) {
+            return std::format(
+              "Scene.Load(path /* keep */ : \"assets://{0}/Stone.png\", additive: true);\n"
+              "Conjure.Prefab.Find(path: @\"assets://{0}/Stone.png\");\n"
+              "global::Conjure.AssetRef<Texture>.Find(path: \"\"\"assets://{0}/Stone.png\"\"\");\n"
+              "Scene.Load(additive: Check(1, 2), path: \"assets://{0}/Stone.png\");\n"
+              "Other.Scene.Load(path: \"assets://Art/Stone.png\");\n"
+              "Scene.Load(flag ? path : \"assets://Art/Stone.png\");\n",
+              folder
+            );
+        };
+        headless_editor editor(with_scripts(source("Art")));
+        const auto file = editor.project_directory() / "assets/Doors.cs";
+        const auto preview = editor.ok("asset.delete", core::json::object({
+          {"asset", "assets://Art/Stone.png"}, {"dryRun", true}, {"resolutions", core::json::document::array()}
+        }));
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0]["reason"].as_string() == "A source file needs this path. Keep it or move it safely.");
+        CHECK_FALSE(rows[0]["canReplace"].as_bool(true));
+        const auto moved = update_paths(editor, move_args("assets://Art", "assets://Wall"));
+        CHECK(moved.root()["scriptPaths"].as_u64() == 4);
+        CHECK(read_text_file(file) == source("Wall"));
+        (void) editor.ok("history.undo");
+        CHECK(read_text_file(file) == source("Art"));
+    }
+
     TEST_CASE("asset.move - replay ignores a read-only bystander and a new script at the recorded path") {
         const std::string before = "Scene.Load(\"assets://Art/Stone.png\");\n";
         const std::string after = "Scene.Load(\"assets://Wall/Stone.png\");\n";

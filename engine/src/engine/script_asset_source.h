@@ -15,6 +15,8 @@
 namespace conjure::engine::csharp {
     enum class source_use : u8 {
         LITERAL,
+        PATH_LITERAL,
+        UNREADABLE_PATH,
         FIELD_DEFAULT,
         SCENE_LOAD,
         PREFAB_FIND,

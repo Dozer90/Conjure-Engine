@@ -408,6 +408,8 @@ packed (`unpacked_type_warning`). The content of every module step 4 ships is a 
 since a module loads its files by paths the cook cannot see; the content of any other module is not.
 For calls in C# source, a local constant stays in its own block. If an unqualified class constant can
 name several folders, the exporter keeps every match for a fixed file name.
+Named and positional path arguments count alike. Unreadable arguments and missing files in recognised
+calls name the script and line. A path in unrelated text can add an asset but raises no warning.
 
 Missing scripts (#424). The source reader and `script_section_status` in `script_source.h` serve both the editor and
 the export. Once the cook has its final closure, `script_asset_use` checks every script entry in the shipped scenes

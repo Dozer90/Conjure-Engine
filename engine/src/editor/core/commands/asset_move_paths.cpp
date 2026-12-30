@@ -293,6 +293,34 @@ namespace conjure::editor::moving {
                 tokens = tokens.first(tokens.size() - 1);
                 return true;
             };
+            bool reordered = false;
+            if (take(":")) {
+                if (!take("path") && !take("@path")) {
+                    return false;
+                }
+                if (take(",")) {
+                    // Scene.Load(additive: Check(a, b), path: ...). Only the outer argument list counts.
+                    usize depth = 0;
+                    const auto before = tokens;
+                    while (!tokens.empty()) {
+                        const auto next = tokens.back();
+                        if (next == ")") {
+                            ++depth;
+                        } else if (next == "(") {
+                            if (depth == 0) {
+                                break;
+                            }
+                            --depth;
+                        }
+                        tokens = tokens.first(tokens.size() - 1);
+                    }
+                    const auto first = before.subspan(tokens.size());
+                    if (first.size() < 3 || (first[0] != "additive" && first[0] != "@additive") || first[1] != ":") {
+                        return false;
+                    }
+                    reordered = true;
+                }
+            }
             if (!take("(")) {
                 return false;
             }
@@ -300,7 +328,7 @@ namespace conjure::editor::moving {
                 if (!take(".") || !take("Scene")) {
                     return false;
                 }
-            } else if (take("Find") && take(".")) {
+            } else if (!reordered && take("Find") && take(".")) {
                 if (!take("Prefab")) {
                     if (!take(">")) {
                         return false;
@@ -463,7 +491,8 @@ namespace conjure::editor::moving {
                         ));
                     }
                 }
-                prefix.clear();
+                // The next named argument can follow a call containing a literal of its own.
+                prefix.push_back(source.substr(start, i - start));
             }
             if (copied != 0) {
                 rewritten += source.substr(copied);

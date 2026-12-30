@@ -577,7 +577,15 @@ engine::detail::script_asset_use::script_asset_use(
         }
         names.collect(code);
         for (auto &site : code.sites) {
-            if (site.use != csharp::source_use::LITERAL) {
+            if (site.use == csharp::source_use::UNREADABLE_PATH) {
+                mSourceWarnings.push_back(std::format(
+                  "{}, line {}, {} cannot read the path {}. Add the file to Always Include.",
+                  script.assetPath, site.line, site.name, site.path
+                ));
+                continue;
+            }
+            const bool called = site.use == csharp::source_use::PATH_LITERAL;
+            if (!called && site.use != csharp::source_use::LITERAL) {
                 if (!includeAll || site.use != csharp::source_use::FIELD_DEFAULT) {
                     pending.emplace_back(script.assetPath, std::move(site));
                 }
@@ -587,8 +595,11 @@ engine::detail::script_asset_use::script_asset_use(
                 continue;
             }
             const auto id = site.id.is_null() ? database.find_by_path(site.path) : std::optional(site.id);
-            if (id) {
-                (void) keep(script.assetPath, site, *id);
+            if ((!id || !keep(script.assetPath, site, *id)) && called) {
+                mSourceWarnings.push_back(std::format(
+                  "{}, line {}, {} cannot find a packable asset at '{}'. Check the path and import.",
+                  script.assetPath, site.line, site.name, site.path
+                ));
             }
         }
     }

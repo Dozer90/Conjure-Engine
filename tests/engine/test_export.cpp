@@ -9176,6 +9176,41 @@ class Spawner : ScriptBehaviour {
         CHECK(count_warnings(result.value(), "Scene.Load builds an asset path") == 0);
     }
 
+    TEST_CASE("export_pipeline - named path calls keep their files and identify missing or unreadable paths") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_named_paths");
+        write_unlisted_scene(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", R"cs(class Door {
+    void Open() {
+        Scene.Load(additive: true, path: "assets://scenes/unlisted.scene.json");
+        AssetRef<Sound>.Find(path: @"assets://data/single.bytes");
+        Prefab.Find(path: "assets://prefabs/chest.prefab.json");
+        Scene.Load(path: "assets://levels/gone.scene.json");
+        Prefab.Find(path: "assets://gone.prefab.json");
+        AssetRef<Sound>.Find(path: "assets://data/gone.bytes");
+        Scene.Load(additive: Check(1, 2), path: "assets://levels/lost.scene.json");
+        Scene.Load("assets://levels/also-lost.scene.json");
+        Scene.Load(path: "assets://levels/\u0061.scene.json");
+        Log("assets://ignore.bytes");
+    }
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) ==
+          "data/nested.bytes, data/single.bytes, prefabs/chest.prefab.json, "
+          "scenes/start.scene.json, scenes/unlisted.scene.json");
+        CHECK(count_warnings(result.value(), "Door.cs, line 6, Scene.Load") == 1);
+        CHECK(count_warnings(result.value(), "Door.cs, line 7, Prefab.Find") == 1);
+        CHECK(count_warnings(result.value(), "Door.cs, line 8, AssetRef.Find") == 1);
+        CHECK(count_warnings(result.value(), "Door.cs, line 9, Scene.Load") == 1);
+        CHECK(count_warnings(result.value(), "Door.cs, line 10, Scene.Load") == 1);
+        CHECK(count_warnings(result.value(), "Door.cs, line 11, Scene.Load") == 1);
+        CHECK(count_warnings(result.value(), "cannot read the path") == 1);
+        CHECK(count_warnings(result.value(), "cannot find a packable asset") == 5);
+        CHECK(count_warnings(result.value(), "gone.scene.json") == 1);
+        CHECK(count_warnings(result.value(), "ignore.bytes") == 0);
+    }
+
     TEST_CASE("export_pipeline - only complete scene choices avoid a computed path warning") {
         log_capture logs = {};
         const temp_directory directory("engine_export_choices");

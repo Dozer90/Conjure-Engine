@@ -4,6 +4,7 @@
 #include "conjure/core/vfs/mount_table.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <utility>
 
@@ -227,7 +228,37 @@ namespace {
         return nullptr;
     }
 
-    void collect_call(tokens words, usize arg, const std::string &owner, const scopes &locals, source_assets &assets) {
+    // Scene.Load can name additive before path. Skip its expression, including any nested calls.
+    [[nodiscard]] usize path_value(tokens words, usize arg) {
+        if ((at(words, arg) == "additive" || at(words, arg) == "@additive") && at(words, arg + 1) == ":") {
+            usize depth = 0;
+            for (arg += 2; arg < words.size(); ++arg) {
+                const auto text = words[arg].text;
+                if (depth == 0 && text == "," && at(words, arg + 2) == ":") {
+                    return arg + 3;
+                }
+                if (text == "(" || text == "[") {
+                    ++depth;
+                } else if (text == ")" || text == "]") {
+                    if (depth == 0) {
+                        break;
+                    }
+                    --depth;
+                }
+            }
+            return words.size();
+        }
+        return at(words, arg + 1) == ":" ? arg + 2 : arg;
+    }
+
+    void collect_call(
+      tokens words,
+      usize arg,
+      const std::string &owner,
+      const scopes &locals,
+      source_assets &assets,
+      std::map<usize, asset_site> &literals
+    ) {
         const auto use = words[arg - 2].text == "Load" ? source_use::SCENE_LOAD :
           at(words, arg - 4) == "Prefab" ? source_use::PREFAB_FIND : source_use::ASSET_FIND;
         asset_site site = {
@@ -236,12 +267,22 @@ namespace {
             use == source_use::PREFAB_FIND ? "Prefab.Find" : "AssetRef.Find",
           .use = use, .owner = owner
         };
-        if (at(words, arg + 1) == ":") {
-            arg += 2;
-        }
-        bool computed = !ends_argument(at(words, arg + 1));
+        arg = path_value(words, arg);
+        const bool whole = ends_argument(at(words, arg + 1));
+        bool computed = !whole;
         site.path = literal(at(words, arg), computed);
         if (!computed) {
+            if (core::vfs::mount_table::split(site.path)) {
+                site.use = source_use::PATH_LITERAL;
+                literals.emplace(arg, std::move(site));
+            }
+            return;
+        }
+        const auto token = at(words, arg);
+        if (whole && token.starts_with('"') && !token.starts_with("\"\"\"")) {
+            site.use = source_use::UNREADABLE_PATH;
+            site.path = token;
+            assets.sites.push_back(std::move(site));
             return;
         }
         if (const auto choice = outer_choice(words, arg); choice != 0) {
@@ -429,12 +470,19 @@ void conjure::engine::csharp::collect_source_assets(
     const body top = {};
     std::vector<body> bodies = {};
     scopes locals = {};
+    // A whole literal in a path call needs a diagnostic on a miss. Log text stays quiet.
+    std::map<usize, asset_site> literals = {};
     for (usize i = 0; i < words.size(); ++i) {
         const auto text = words[i].text;
         const auto &current = bodies.empty() ? top : bodies.back();
-        collect_literal(words, i, assets);
+        if (!literals.empty() && literals.begin()->first == i) {
+            assets.sites.push_back(std::move(literals.begin()->second));
+            literals.erase(literals.begin());
+        } else {
+            collect_literal(words, i, assets);
+        }
         if (const usize arg = path_argument(words, i); arg != 0) {
-            collect_call(words, arg, current.owner, locals, assets);
+            collect_call(words, arg, current.owner, locals, assets, literals);
         }
         if (text == "AssetRef" && at(words, i + 1) == "<") {
             usize next = after_type_arguments(words, i + 1);
