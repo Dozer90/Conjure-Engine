@@ -7,6 +7,7 @@
 #include "conjure/bindings/bindings_error.h"
 #include "conjure/bindings/marshal.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/core/vfs/mount_table.h"
 #include "conjure/engine/application.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
@@ -15,6 +16,7 @@
 #include "engine/subsystems/script_asset_holds.h"
 
 #include <array>
+#include <memory>
 #include <string>
 
 // scene_* and prefab_* (docs/design/15_bindings.md 10): deferred scene loads, additive loads, the path and
@@ -233,6 +235,51 @@ TEST_SUITE("bindings/prefab_scene_bindings") {
         CONJURE_REQUIRE_OK(fixture.base.assets.load_blocking(fixture.sceneB));
         CHECK(logs.count(core::log_level::WARN) == 1);
         fixture.base.assets.end_frame();
+    }
+
+    TEST_CASE("scene - a registered level opened as a file can be queried and unloaded after Keep") {
+        scene_fixture_pair fixture = {};
+        auto &base = fixture.base;
+        auto &api = base.api();
+        const auto path = utf8(SCENE_A);
+        const auto next = utf8(SCENE_B);
+        core::vfs::mount_table files = {};
+        CONJURE_REQUIRE_OK(files.mount("assets", std::make_shared<core::vfs::memory_file_system>()));
+        CONJURE_REQUIRE_OK(files.create_directories("assets://scenes"));
+        CONJURE_REQUIRE_OK(files.write_text_file(SCENE_A, R"({
+          "format":"conjure.scene","version":1,"name":"Home","settings":{},
+          "roots":["22222222-0000-4000-8000-000000000001","22222222-0000-4000-8000-000000000002"],
+          "archive":{"entities":[
+            {"components":{"conjure.scene.guid":{"value":"22222222-0000-4000-8000-000000000001"}}},
+            {"components":{"conjure.scene.guid":{"value":"22222222-0000-4000-8000-000000000002"}}}
+          ]}
+        })"));
+        const auto opened = base.scenes.load_file(files, SCENE_A);
+        CONJURE_REQUIRE_OK(opened);
+        const auto info = base.scenes.info(opened.value());
+        REQUIRE(info.has_value());
+        REQUIRE(info->asset.is_null());
+        REQUIRE(info->roots.size() == 2);
+        const auto player = info->roots[0];
+        const auto enemy = info->roots[1];
+        REQUIRE(api.scene_keep(player.to_u64(), 1) == 0);
+        REQUIRE(api.scene_request_load(next.data, next.length, 1) == 0);
+        base.assets.flush();
+        base.step();
+        REQUIRE(api.scene_loaded_count() == 2);
+        const auto active = read_string([&](char *buffer, int32_t capacity) {
+            return api.scene_active_path(buffer, capacity);
+        });
+        CHECK(active == SCENE_A);
+        CHECK(api.scene_is_loaded(path.data, path.length) == 1);
+        REQUIRE(api.scene_request_unload(path.data, path.length) == 0);
+        CHECK(base.world.is_alive(enemy));
+        base.step();
+        CHECK_FALSE(base.world.is_alive(enemy));
+        CHECK(base.world.is_alive(player));
+        CHECK(api.scene_loaded_count() == 1);
+        CHECK(api.scene_is_loaded(path.data, path.length) == 0);
+        CHECK(api.scene_is_loaded(next.data, next.length) == 1);
     }
 
     TEST_CASE("scene - additive load keeps the existing entities") {

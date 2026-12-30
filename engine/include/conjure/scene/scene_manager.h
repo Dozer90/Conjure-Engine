@@ -310,7 +310,7 @@ namespace conjure::scene {
             [[nodiscard]] bool is_loaded(scene_id id) const noexcept;
 
             /// <summary>
-            /// The loaded scene created from an asset, or nullopt.
+            /// The oldest loaded scene with this asset id or a file path registered to it, or nullopt.
             /// </summary>
             [[nodiscard]] std::optional<scene_id> find_loaded(const assets::asset_id &asset) const noexcept;
 

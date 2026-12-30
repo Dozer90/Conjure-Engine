@@ -254,6 +254,8 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   regenerate incoming collisions with one WARN. `info()`
   and `loaded_scenes()` gather a record's roots from the scene on every call (a `restore()` or a reparent
   changes them), so `loaded_scene_info::roots` is never stale.
+  `find_loaded` checks file paths against the current asset registrations in load order. Scripts can query
+  and unload a scene opened in Edit by the same path as `Scene.ActivePath`.
 - **Kept Roots.** `Scene.Keep` preserves a live root, its subtree at unload, scripts, and referenced assets.
   A retired root becomes authored. Reloading a level can create a second copy of a kept object.
   Unmarking or parenting clears the mark. Stop, project close, and shutdown clear the session.

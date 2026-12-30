@@ -476,7 +476,10 @@ std::optional<scene_id> scene_manager::find_loaded(const assets::asset_id &asset
     }
     for (const u32 slot : mLoadOrder) {
         const loaded_record &record = mRecords[slot];
-        if (record.alive && record.info.asset == asset) {
+        // Edit opens the file directly. It may be registered after opening, so resolve its path now.
+        const auto &info = record.info;
+        if (record.alive && (info.asset == asset ||
+          (info.asset.is_null() && !info.path.empty() && mAssets->find(info.path) == asset))) {
             return record.info.id;
         }
     }
