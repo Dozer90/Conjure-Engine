@@ -557,15 +557,21 @@ editor has no UI host, and tests register a fake one.
 goes on past a file it cannot remove). It holds up to 1024 entries, 256 MiB of memory (`byteSize`, estimated from the
 arguments without writing them out) and 4 GiB together with the files on disk (`diskBytes`); `set_limits(steps, bytes)`
 changes the first and the last and drops the oldest entries at once. `fits(size)` says whether an empty history could
-hold a record. `record(...)` and `push(entry)`, `begin_transaction(label, clientId)` /
-`end_transaction` group a client's commands, `has_transaction(clientId)` / `has_open_transaction()` (any client)
-report them, `pop_for_undo()` / `pop_for_redo()` hand the inverses and replays to the dispatcher,
-`set_frozen(true)` while playing, `can_undo()`, `can_redo()`, `cursor()`, `size()`, `clear()`. Consecutive
-single-command entries with the same coalesce key and client merge (the inspector's drags); two that changed files
-merge only when the same command changed the same file, with nothing changed outside in between. `history.undo`,
-`history.redo` and `history.clear` answer `INVALID_REQUEST` while any transaction is open: ending it would push
-its entry at the cursor and drop the redo tail. `scene.new`, `scene.open` and `scene.close`, which clear the history,
-answer the same.
+hold a record. `begin_replay(undo)` moves the cursor and holds the entry through dispatch.
+`pop_for_undo()` and `pop_for_redo()` move the cursor and return a copy. Play freezes the stack
+with `set_frozen(true)`.
+
+Between `begin_transaction(label, clientId)` and `end_transaction(clientId)`, the editor's `record(...)`
+commits the preceding client's edits before recording a different writer's step. `push(entry)` interrupts
+client groups even for a complete step from the same client. The interrupted client keeps its label, so
+`has_transaction(clientId)` stays true. `has_open_transaction()` ignores interrupted groups until their next
+recorded edit. See [Grouped edits](ai-protocol.md#grouped-edits) for the command replies and an example.
+
+Use `can_undo_locally()` and `can_redo_locally()` for the window. A client's pending edits can be undone
+immediately and will replace the redo steps when committed. `can_undo()`, `can_redo()`, `cursor()`, and
+`size()` describe the committed entries. Consecutive single-command entries from the same client can merge
+under the same non-zero coalesce key, as in an Inspector drag. File edits also require the same command
+and file with no outside change between them.
 
 `discard_restored_step(clientId, coalesceKey)` empties an open transaction whose only step put everything back, such as a
 drag that ends where it began. Ending the transaction then adds no entry and keeps the redo tail. It accepts one number of

@@ -14,6 +14,7 @@
 #include "editor/core/commands/command_support.h"
 
 #include <array>
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <span>
@@ -36,6 +37,30 @@ namespace {
           {"cmd", "entity.rename"},
           {"args", core::json::object({{"entity", "Nobody/Here"}, {"name", "x"}})},
         });
+    }
+
+    // Client zero takes the same route as a command from a panel, including the local drag and history rules.
+    protocol_response group_local_request(
+      editor_test::headless_editor &editor,
+      std::string_view command,
+      core::json::document args
+    ) {
+        protocol_request request = {};
+        request.clientId = 0;
+        request.command = command;
+        request.args = std::move(args);
+        auto response = editor.context().dispatcher().dispatch(request);
+        REQUIRE(response.has_value());
+        return std::move(*response);
+    }
+
+    void check_group_step(editor_test::headless_editor &editor, std::string_view command, std::string_view label) {
+        const auto result = editor.ok(command);
+        CHECK(result.root()["applied"].as_u64() == 1);
+        REQUIRE(result.root()["labels"].size() == 1);
+        CHECK(result.root()["labels"][0].as_string() == label);
+        REQUIRE(result.root()["skipped"].is_array());
+        CHECK(result.root()["skipped"].size() == 0);
     }
 }
 
@@ -329,6 +354,246 @@ TEST_SUITE("editor/batch_command") {
         CHECK(editor.scene().world().entity_count() == 0);
         (void) editor.ok("history.redo");
         CHECK(editor.scene().world().entity_count() == 1);
+    }
+
+    TEST_CASE("regression - #398 a local edit separates two parts of a group on the same object") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("A");
+        (void) editor.ok("history.clear");
+        const auto checkObject = [&](std::string_view name, bool enabled) {
+            const auto object = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            CHECK(object.root()["name"].as_string() == name);
+            REQUIRE(object.root()["enabled"].is_bool());
+            CHECK(object.root()["enabled"].as_bool() == enabled);
+        };
+        const auto renameTo = [&](std::string_view name) {
+            (void) editor.ok("entity.rename", core::json::object({{"entity", guid}, {"name", name}}));
+        };
+        const auto begin = editor.ok("editor.begin_transaction", core::json::object({{"label", "Names"}}));
+        CHECK(begin.root()["label"].as_string() == "Names");
+        renameTo("B");
+        checkObject("B", true);
+
+        bool disable = false;
+        SUBCASE("a different field must never leave A disabled") {
+            disable = true;
+            const auto args = core::json::object({{"entity", guid}, {"enabled", false}});
+            REQUIRE(group_local_request(editor, "entity.set_enabled", args).ok);
+        }
+        SUBCASE("the same field takes back each writer's value in order") {
+            const auto args = core::json::object({{"entity", guid}, {"name", "C"}});
+            REQUIRE(group_local_request(editor, "entity.rename", args).ok);
+        }
+        const std::string_view middle = disable ? "B" : "C";
+        const std::string_view last = disable ? "C" : "D";
+        const std::string_view action = disable ? "Disable 'B'" : "Rename 'B'";
+        checkObject(middle, !disable);
+        renameTo(last);
+        checkObject(last, !disable);
+
+        const auto checkHistory = [&](usize count, usize cursor) {
+            const auto history = editor.ok("history.list");
+            const auto rows = history.root()["entries"];
+            REQUIRE(rows.size() == count);
+            CHECK(history.root()["total"].as_u64() == count);
+            REQUIRE(history.root()["cursor"].is_number());
+            CHECK(history.root()["cursor"].as_u64() == cursor);
+            REQUIRE(history.root()["canUndo"].is_bool());
+            REQUIRE(history.root()["canRedo"].is_bool());
+            CHECK(history.root()["canUndo"].as_bool() == (cursor > 0));
+            CHECK(history.root()["canRedo"].as_bool() == (cursor < count));
+            for (usize i = 0; i < count; ++i) {
+                CAPTURE(i);
+                CHECK(rows[i]["label"].as_string() == (i == 1 ? action : "Names"));
+                REQUIRE(rows[i]["clientId"].is_number());
+                CHECK(rows[i]["clientId"].as_u64() == (i == 1 ? 0u : editor.client_id()));
+                CHECK(rows[i]["commands"].as_u64() == 1);
+                CHECK(rows[i]["bytes"].as_u64() > 0);
+                CHECK(rows[i]["diskBytes"].as_u64(1) == 0);
+            }
+        };
+        // The resumed part is still open. Reading the list must not finish it.
+        checkHistory(2, 2);
+        const auto end = editor.ok("editor.end_transaction");
+        CHECK(end.root()["entries"].as_u64() == 3);
+        checkHistory(3, 3);
+
+        check_group_step(editor, "history.undo", "Names");
+        checkObject(middle, !disable);
+        checkHistory(3, 2);
+        check_group_step(editor, "history.undo", action);
+        checkObject("B", true);
+        checkHistory(3, 1);
+        check_group_step(editor, "history.undo", "Names");
+        checkObject("A", true);
+        checkHistory(3, 0);
+        check_group_step(editor, "history.redo", "Names");
+        checkObject("B", true);
+        checkHistory(3, 1);
+        check_group_step(editor, "history.redo", action);
+        checkObject(middle, !disable);
+        checkHistory(3, 2);
+        check_group_step(editor, "history.redo", "Names");
+        checkObject(last, !disable);
+        checkHistory(3, 3);
+    }
+
+    TEST_CASE("regression - #398 local Undo interrupts a resumed group and ending it keeps Redo") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("A");
+        const auto entity = core::json::object({{"entity", guid}});
+        (void) editor.ok("history.clear");
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Names"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", guid}, {"name", "B"}}));
+        const auto args = core::json::object({{"entity", guid}, {"name", "C"}});
+        REQUIRE(group_local_request(editor, "entity.rename", args).ok);
+
+        // The client still owns the label, but there is no pending edit to block these commands.
+        check_group_step(editor, "history.undo", "Rename 'B'");
+        CHECK(editor.ok("entity.get", entity).root()["name"].as_string() == "B");
+        check_group_step(editor, "history.redo", "Rename 'B'");
+        (void) editor.ok("entity.rename", core::json::object({{"entity", guid}, {"name", "D"}}));
+        CHECK(editor.fail("history.undo") == protocol_error_code::INVALID_REQUEST);
+        const auto undo = group_local_request(editor, "history.undo", core::json::document::object());
+        REQUIRE(undo.ok);
+        REQUIRE(undo.result.root()["labels"].size() == 1);
+        CHECK(undo.result.root()["labels"][0].as_string() == "Names");
+        CHECK(editor.ok("entity.get", entity).root()["name"].as_string() == "C");
+        CHECK(editor.ok("editor.end_transaction").root()["entries"].as_u64() == 3);
+        CHECK(editor.ok("history.list").root()["cursor"].as_u64() == 2);
+        check_group_step(editor, "history.redo", "Names");
+        CHECK(editor.ok("entity.get", entity).root()["name"].as_string() == "D");
+    }
+
+    TEST_CASE("regression - #398 disconnect commits only the remaining part after a local rename") {
+        editor_test::headless_editor editor = {};
+        editor_test::parked_client client(editor);
+        const auto guid = editor.create_entity("A");
+        (void) editor.ok("history.clear");
+        const auto args = [&](std::string_view name) {
+            return core::json::object({{"entity", guid}, {"name", name}});
+        };
+        const auto checkName = [&](std::string_view expected) {
+            const auto object = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            CHECK(object.root()["name"].as_string() == expected);
+        };
+        const auto sendAsClient = [&](std::string_view command, core::json::document parameters) {
+            const auto reply = client.dispatch(command, std::move(parameters));
+            REQUIRE(reply.has_value());
+            REQUIRE(reply->ok);
+        };
+        sendAsClient("editor.begin_transaction", core::json::object({{"label", "Names"}}));
+        sendAsClient("entity.rename", args("B"));
+        REQUIRE(group_local_request(editor, "entity.rename", args("C")).ok);
+        checkName("C");
+        bool resumed = false;
+        SUBCASE("the client left the rest empty") {
+        }
+        SUBCASE("the client made one more edit") {
+            resumed = true;
+            sendAsClient("entity.rename", args("D"));
+        }
+        auto &context = editor.context();
+        REQUIRE(context.undo().has_transaction(client.client_id()));
+        context.dispatcher().cancel_client(client.client_id());
+        CHECK_FALSE(context.undo().has_transaction(client.client_id()));
+        CHECK(context.undo().size() == (resumed ? 3u : 2u));
+        if (resumed) {
+            checkName("D");
+            check_group_step(editor, "history.undo", "Names");
+        }
+        checkName("C");
+        check_group_step(editor, "history.undo", "Rename 'B'");
+        checkName("B");
+        check_group_step(editor, "history.undo", "Names");
+        checkName("A");
+        check_group_step(editor, "history.redo", "Names");
+        checkName("B");
+        check_group_step(editor, "history.redo", "Rename 'B'");
+        checkName("C");
+        if (resumed) {
+            check_group_step(editor, "history.redo", "Names");
+            checkName("D");
+        }
+        CHECK_FALSE(context.undo().can_redo());
+    }
+
+    TEST_CASE("regression - #398 a competing batch that rolls back leaves one uninterrupted group") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("A");
+        (void) editor.ok("history.clear");
+        const auto renameArgs = [&](std::string_view name) {
+            return core::json::object({{"entity", guid}, {"name", name}});
+        };
+        const auto entity = core::json::object({{"entity", guid}});
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Names"}}));
+        (void) editor.ok("entity.rename", renameArgs("B"));
+        const auto first = core::json::object({{"cmd", "entity.rename"}, {"args", renameArgs("Temporary")}});
+        const auto failed = group_local_request(
+          editor,
+          "editor.batch",
+          core::json::object({{"commands", core::json::array({first, rename_missing()})}})
+        );
+        REQUIRE_FALSE(failed.ok);
+        CHECK(failed.errorDetails.root()["failedIndex"].as_u64() == 1);
+        CHECK(failed.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor.ok("entity.get", entity).root()["name"].as_string() == "B");
+        CHECK(editor.context().undo().size() == 0);
+        (void) editor.ok("entity.rename", renameArgs("C"));
+        CHECK(editor.ok("editor.end_transaction").root()["entries"].as_u64() == 1);
+        const auto history = editor.ok("history.list");
+        REQUIRE(history.root()["entries"].size() == 1);
+        CHECK(history.root()["entries"][0]["commands"].as_u64() == 2);
+        check_group_step(editor, "history.undo", "Names");
+        CHECK(editor.ok("entity.get", entity).root()["name"].as_string() == "A");
+        check_group_step(editor, "history.redo", "Names");
+        CHECK(editor.ok("entity.get", entity).root()["name"].as_string() == "C");
+    }
+
+    TEST_CASE("regression - #398 a local file write splits the group and an outside edit survives both ways") {
+        editor_test::headless_editor editor = {};
+        const auto scripts = editor.project_directory() / "assets" / "scripts";
+        const auto flight = scripts / "Flight.cs";
+        const auto fuel = scripts / "Fuel.cs";
+        const auto writeScript = [&](std::string_view path, std::string_view source) {
+            (void) editor.ok("script.write", editor_test::script_write_args(path, source));
+        };
+        writeScript("Flight.cs", "// A");
+        writeScript("Fuel.cs", "// first");
+        (void) editor.ok("history.clear");
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Scripts"}}));
+        writeScript("Flight.cs", "// B");
+        const auto args = editor_test::script_write_args("Flight.cs", "// C");
+        const auto local = group_local_request(editor, "script.write", args);
+        REQUIRE(local.ok);
+        const auto action = std::format("Write '{}'", local.result.root()["path"].as_string());
+        CHECK(editor_test::read_text_file(flight) == "// C");
+        writeScript("Flight.cs", "// D");
+        writeScript("Fuel.cs", "// second");
+        CHECK(editor.ok("editor.end_transaction").root()["entries"].as_u64() == 3);
+        const auto history = editor.ok("history.list");
+        REQUIRE(history.root()["entries"].size() == 3);
+        CHECK(history.root()["entries"][1]["clientId"].as_u64(1) == 0);
+        CHECK(history.root()["entries"][2]["commands"].as_u64() == 2);
+        REQUIRE(editor_test::read_text_file(fuel) == "// second");
+        editor_test::write_file_with_folders(fuel, "// outside");
+        const auto checkFiles = [&](std::string_view expected) {
+            CHECK(editor_test::read_text_file(flight) == expected);
+            CHECK(editor_test::read_text_file(fuel) == "// outside");
+        };
+        checkFiles("// D");
+        check_group_step(editor, "history.undo", "Scripts");
+        checkFiles("// C");
+        check_group_step(editor, "history.undo", action);
+        checkFiles("// B");
+        check_group_step(editor, "history.undo", "Scripts");
+        checkFiles("// A");
+        check_group_step(editor, "history.redo", "Scripts");
+        checkFiles("// B");
+        check_group_step(editor, "history.redo", action);
+        checkFiles("// C");
+        check_group_step(editor, "history.redo", "Scripts");
+        checkFiles("// D");
     }
 
     TEST_CASE("editor.begin_transaction - a local drag takes priority and other clients can read and retry") {

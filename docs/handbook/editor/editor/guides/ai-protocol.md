@@ -138,7 +138,7 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 
 | Error code | When |
 |---|---|
-| `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE` | the line is not JSON (or not valid UTF-8), not a request, or too long; `id` is null, except that `INVALID_REQUEST` echoes an integer or string `id` the object carried. A line that is too long ends the client's input: nothing behind it is read, the requests before it are run and answered first, and `MESSAGE_TOO_LARGE` is the client's last line before it is disconnected (over TCP it can be cut). The first two keep the client connected, unless the line is the client's first: then it is disconnected at once. `INVALID_REQUEST` also answers `history.undo`, `history.redo`, `history.clear`, `scene.new`, `scene.open` and `scene.close` while any client has a transaction open (`editor.begin_transaction`), the sender included: end it first |
+| `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE` | the line is not JSON (or not valid UTF-8), not a request, or too long; `id` is null, except that `INVALID_REQUEST` echoes an integer or string `id` the object carried. A line that is too long ends the client's input: nothing behind it is read, the requests before it are run and answered first, and `MESSAGE_TOO_LARGE` is the client's last line before it is disconnected (over TCP it can be cut). The first two keep the client connected, unless the line is the client's first: then it is disconnected at once. `INVALID_REQUEST` also answers `history.undo`, `history.redo`, `history.clear`, `scene.new`, `scene.open`, and `scene.close` while any client has an [active group](#grouped-edits), including the sender |
 | `UNKNOWN_COMMAND` (`details.didYouMean`, empty for a name over 128 bytes; the message quotes at most 128 bytes of it), `INVALID_ARGS` (names `args.<path>`) | the request |
 | `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND`, `TYPE_NOT_FOUND`, `ASSET_NOT_FOUND` | a reference did not resolve; `ASSET_NOT_FOUND` is an asset reference (uuid or asset path) that names no asset in the database |
 | `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` folder or its project file, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`, and `asset.restore` with `metaBase64` alone, the undo of an importer change) |
@@ -1253,6 +1253,26 @@ respect the order of earlier held requests.
 <- {"id":80,"ok":true,"result":{"moves":[...],"dryRun":true,"expected":"5f1c...","scripts":[],"scriptPaths":0,"uses":[],"documents":0,"files":1,"revision":31}}
 ```
 
+### Grouped edits
+
+Send `editor.begin_transaction {"label":"Names"}` to group your edits for Undo. The reply gives the label,
+which defaults to `Transaction` if omitted. Other people and clients can keep editing. Each time another
+writer records a step, your edits so far become a step of their own. Your next edit starts another step
+with the same label. Reads and failed atomic batches leave the group together.
+
+For example, rename A to B, let the person disable B, then rename B to C. After `editor.end_transaction`,
+History shows **Names**, **Disable 'B'**, and **Names**. Undo once to get B disabled, again to get B enabled,
+and once more to get A enabled. Disconnecting also commits any remaining edits. Use an atomic
+`editor.batch` if a failed command should roll back earlier commands in the same request.
+
+The end reply's `entries` counts **all** retained steps, including other writers' steps and those available
+for Redo. `history.list` shows committed steps only, newest last. An unfinished part appears when committed.
+The person can already undo that part from the editor.
+
+While any group is active, even one you just opened, clients cannot undo, redo, clear history, or replace
+the scene. An interrupted group keeps its label without blocking those commands until its next recorded edit.
+During a drag in the editor, reads still work. If a write returns `BUSY` because of the drag, retry after release.
+
 ### Undo and changes made outside
 
 A file can change between a step and its undo: in a text editor, in a file manager or through git. The history does not
@@ -1442,7 +1462,7 @@ restores the file with the same uuid ([Undo and changes made outside](#undo-and-
   `scene.save` writes the file back. With `closeOpenScene: true` the scene is lost: undo restores its record alone.
 - The open scene is recognised by its file, not by how its path was spelled: a scene opened as `Scenes/Main` on
   a volume that ignores case is still the asset `assets://scenes/main.scene.json`.
-- `closeOpenScene` is refused inside `editor.batch`, an open transaction and an undo or redo step
+- `closeOpenScene` is refused inside `editor.batch`, an [active group](#grouped-edits), and an undo or redo step
   (`INVALID_ARGS`) and while playing (`WRONG_PLAY_STATE`). For an asset that is not the open scene it changes
   nothing.
 - Deleting the project's startup scene succeeds; the project file keeps naming it, and the `warning` event above is
@@ -1459,7 +1479,7 @@ restores the file with the same uuid ([Undo and changes made outside](#undo-and-
      and the deletion change together and are one undo step. When a file or a choice changed since the preview, the
      answer is `STALE_STATE`.
 
-  This form is refused with `INVALID_ARGS` while playing, in a batch, and in a transaction.
+  This form is refused with `INVALID_ARGS` while playing, in a batch, and in an [active group](#grouped-edits).
 
 In a `dryRun` for `asset.delete` or `asset.delete_folder`, a reference row with `skipped` lists the
 documents the editor could not check and the reasons. Keep `users` and `reason` for the full list and
