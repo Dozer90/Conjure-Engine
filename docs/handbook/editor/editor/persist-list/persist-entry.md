@@ -37,12 +37,23 @@ struct persist_entry
 <tr><td>public</td><td><code class="signature">entity</code></td><td><code class="signature"><a href="../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pinned<wbr>At<wbr>Frame</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">playIndex</code></td><td><code class="signature">std::optional&lt;<a href="../../../engine/core/types.html#symbol-u8">u8</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">scope</code></td><td><code class="signature"><a href="../persist-list.html#symbol-persist-scope">persist_scope</a></code></td><td><code class="signature">persist_<wbr>scope::<wbr>FIELD</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">scriptName</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">scriptOwner</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
+## Functions
 
+### Public
+
+#### `at_start` {#function-at-start}
+
+<div class="function-declaration" id="function-at-start-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="persist-entry.html">persist_entry</a> at_start() <span class="k">const</span>;</code></pre></div>
+
+<p>The path in the snapshot, before Play moved or removed neighbouring scripts.</p>
 
 ## Operator Overloads
 

@@ -1603,6 +1603,7 @@ TEST_SUITE("editor/persist_list") {
         auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
         const auto entity = entity_of(editor, guid);
         std::string_view reason = "PATH_NOT_FOUND";
+        bool destroyed = false;
         SUBCASE("the first script goes away and its twin moves up") {
             runtime.remove_script(entity, runtime.scripts_of(entity).front());
         }
@@ -1613,8 +1614,16 @@ TEST_SUITE("editor/persist_list") {
         SUBCASE("the entire object goes away") {
             (void) editor.ok("entity.destroy", args({{"entity", guid}}));
             reason = "ENTITY_DESTROYED";
+            destroyed = true;
         }
-        CHECK(editor.ok("play.persisted").root()["entries"].size() == 0);
+        SUBCASE("the script goes away, and its object after it") {
+            runtime.remove_script(entity, runtime.scripts_of(entity).front());
+            CHECK(editor.ok("play.persisted").root()["entries"].size() == 0);
+            (void) editor.ok("entity.destroy", args({{"entity", guid}}));
+            reason = "ENTITY_DESTROYED";
+        }
+        // As for every other pin, the list keeps showing the pins of an object that is gone.
+        CHECK(editor.ok("play.persisted").root()["entries"].size() == (destroyed ? 2 : 0));
         const auto stopped = editor.ok("play.stop");
         CHECK(stopped.root()["applied"].as_u64() == 0);
         REQUIRE(stopped.root()["skipped"].size() == 2);
@@ -1629,7 +1638,7 @@ TEST_SUITE("editor/persist_list") {
                 ++notices;
             }
         }
-        CHECK(notices == 1);
+        CHECK(notices == (destroyed ? 0 : 1));
     }
 
     TEST_CASE("persist_list - a neighbour removed in OnDestroy shifts the dying script but keeps the last pin") {

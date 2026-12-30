@@ -797,7 +797,8 @@ class CONJURE_API script_runtime
 #### `adopt_world_sets` {#function-adopt-world-sets}
 
 <div class="function-declaration" id="function-adopt-world-sets-1"><pre><code><span class="k">void</span> adopt_world_sets(
-    <span class="k">bool</span> queueCreates);</code></pre></div>
+    <span class="k">bool</span> queueCreates,
+    <span class="k">bool</span> beginningPlay = false);</code></pre></div>
 
 #### `apply_entry_fields` {#function-apply-entry-fields}
 
@@ -822,7 +823,8 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-destroy-slots-1"><pre><code><span class="k">void</span> destroy_slots(
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-i32">i32</a>&gt; slots,
-    <span class="k">bool</span> callOnDestroy);</code></pre></div>
+    <span class="k">bool</span> callOnDestroy,
+    <a href="../script-component/script-entry-id.html">script_entry_id</a> *lastPlace = nullptr);</code></pre></div>
 
 #### `drop_deferred_reservations` {#function-drop-deferred-reservations}
 

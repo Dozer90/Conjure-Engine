@@ -2261,7 +2261,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.context().selection().primary().to_string() == guid);
         CHECK(editor.context().undo().size() == history);
         if (budget) {
-            CHECK(logs.contains(core::log_level::WARN, "too large to undo"));
+            CHECK(logs.contains(core::log_level::WARN, "exceeds the Undo budget"));
         } else {
             CHECK(editor.context().revision() == revision);
             CHECK(logs.contains(core::log_level::WARN, "world pose"));

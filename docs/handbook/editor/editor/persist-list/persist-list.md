@@ -50,6 +50,8 @@ class CONJURE_API persist_list
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="persist-entry.html">persist_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Removed<wbr>Scripts</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="persist-entry.html">persist_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Revision</code></td><td><code class="signature">std::optional&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mVersion</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">UNDO_<wbr>LABEL_<wbr>FORMAT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Persist from play ({})"</span></code></td><td>The undo label of the applied pins; {} is their number.</td></tr>
 </tbody>
@@ -130,6 +132,13 @@ class CONJURE_API persist_list
 <div class="function-declaration" id="function-version-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> version() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Moves on every change of the list, so a UI cache (hierarchy markers, the Persist panel) can tell when to rebuild without comparing the entries.</p>
+
+### Private
+
+#### `follow_scripts` {#function-follow-scripts}
+
+<div class="function-declaration" id="function-follow-scripts-1"><pre><code><span class="k">void</span> follow_scripts(
+    <a href="../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 ## Operator Overloads
 

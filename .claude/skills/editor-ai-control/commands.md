@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `4d0b44dc51ecba9f`
+- schemaHash: `93f73783283a1cc8`
 - commands: 139
 
 ## `asset.create_folder`
@@ -1645,8 +1645,9 @@ script.compile runs and STALE_STATE, naming the files, when the scripts changed 
 build was not loaded. Without a .NET SDK and without loaded scripts it starts without them and says so in the log.
 requireScripts refuses with NOT_AVAILABLE before Play if any attachment lacks a working .NET host or class. The
 count is taken before callbacks run. fromHere (default false) places the selected or only active Character
-Controller where the Scene view aims, or the game camera if there is no active controller. Returns placed on
-success. An ambiguous or unsafe start refuses Play. Stop restores the original unless you pin changes.
+Controller where the Scene view aims. Without one, select one dynamic Rigid Body with a solid collider and no joints
+to start it there in its own rotation. Otherwise the game camera starts there. Returns placed with kind character,
+rigid_body or camera. An ambiguous or unsafe start refuses Play. Stop restores the original unless you pin changes.
 
 Arguments:
 

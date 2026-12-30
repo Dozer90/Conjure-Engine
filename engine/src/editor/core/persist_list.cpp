@@ -1982,7 +1982,12 @@ namespace conjure::editor {
                 continue;
             }
             const auto entity = scene.find_guid(pin.entity);
-            const auto *component = entity.is_null() ? nullptr : scene.world().get<scripting::script_component>(entity);
+            if (entity.is_null()) {
+                // The list keeps showing a pin whose object is gone, whatever it pins. Stop skips it.
+                ++it;
+                continue;
+            }
+            const auto *component = scene.world().get<scripting::script_component>(entity);
             const auto *set = component != nullptr ? runtime->store().find(component->setHandle) : nullptr;
             std::optional<u32> found = {};
             if (set != nullptr) {

@@ -142,6 +142,14 @@ class CONJURE_API physics_world
 
 <div class="function-declaration" id="function-body-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> body_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `body_placement` {#function-body-placement}
+
+<div class="function-declaration" id="function-body-placement-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>&gt; body_placement(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
+    <span class="k">const</span> std::variant&lt;math::vec3, <a href="../queries/raycast-hit.html">raycast_hit</a>&gt; &amp;destination) <span class="k">const</span>;</code></pre></div>
+
+<p>A clear spawn position for a solid dynamic body in its current orientation. Pass a world position to check it as given, or a floor ray hit to stand the body 2 mm above that surface along +Y. Uses the whole installed shape, including child colliders, and the body&#x27;s collision mask. Returns no position if the body is unavailable, obstructed or lacks the requested support. Does not move or wake the body.</p>
+
 #### `body_pose` {#function-body-pose}
 
 <div class="function-declaration" id="function-body-pose-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../core/math/transform/transform.html">math::transform</a>&gt; body_pose(

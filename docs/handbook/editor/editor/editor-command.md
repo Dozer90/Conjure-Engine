@@ -82,6 +82,14 @@ struct entity_links;
 
 Object identities in a private history archive.
 
+### `script_removal` {#symbol-script-removal}
+
+```cpp
+struct script_removal;
+```
+
+One Inspector removal by class and occurrence, local to a Play batch.
+
 ### `undo_payload` {#symbol-undo-payload}
 
 ```cpp
