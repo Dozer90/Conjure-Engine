@@ -1101,19 +1101,20 @@
             }
         },
         {
-            "name": "Console: the category filter",
+            "name": "Console: the search button",
             "select": {
-                "kind": "text_field",
-                "key": "##category"
+                "kind": "icon_button",
+                "key": "search",
+                "within": "console"
             },
             "rect": {
-                "h": 22
+                "w": 24,
+                "h": 24
             },
             "tokens": {
-                "fill": "sunken",
-                "line": "controlLine"
+                "fill": "clear"
             },
-            "note": "the console filter is 22 tall, without an icon"
+            "note": "at this width the message and category filters slide open from the icon"
         },
         {
             "name": "Console: Auto-scroll",

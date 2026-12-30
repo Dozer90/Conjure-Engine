@@ -5777,7 +5777,14 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CAPTURE(scripting::to_string(element));
             const bool wide = element == kind::INT64;
             script_list_rig rig = {};
-            rig.start(declared_class("Game.Squad", {{"Items", kind::LIST, "[1,2]", false, element}}));
+            auto type = declared_class("Game.Squad", {{"Items", kind::LIST, "[1,2]", false, element}});
+            if (element == kind::ENUM) {
+                // Without its values an enum's row is read-only, and no paste would reach the width check.
+                type.fields[0].meta = core::json::object({
+                  {"enumNames", core::json::array({"One", "Two"})}, {"enumValues", core::json::array({1, 2})},
+                });
+            }
+            rig.start(type);
             const auto other = rig.pair_with_squad();
             capture_clipboard();
             const auto depth = rig.editor.context().undo().cursor();

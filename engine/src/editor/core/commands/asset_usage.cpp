@@ -829,9 +829,9 @@ namespace conjure::editor::resolving {
         // The edit path belongs to this archive for the whole Play session. The game may already
         // have replaced every root. Walk the flat entries in slices and keep only the index between polls.
         void visit_snapshot(const scene::scene_snapshot &snapshot) {
-            const auto &registry = snapshot.archive.registry();
-            const auto script = registry.find(core::string_id(SCRIPT_TYPE));
-            const auto unresolved = registry.find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
+            const auto &types = snapshot.archive.registry();
+            const auto script = types.find(core::string_id(SCRIPT_TYPE));
+            const auto unresolved = types.find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
             const auto entries = snapshot.archive.entries();
             auto &next = stack.front().next;
             const usize end = std::min(entries.size(), next + OBJECTS_PER_POLL);
@@ -849,10 +849,10 @@ namespace conjure::editor::resolving {
                     scan.here.entity = guid.value_or(core::uuid::null()).to_string();
                 }
                 for (const auto &column : entry.components) {
-                    if (!registry.is_registered(column.id)) {
+                    if (!types.is_registered(column.id)) {
                         continue;
                     }
-                    const auto &info = registry.info(column.id);
+                    const auto &info = types.info(column.id);
                     if (column.id == script) {
                         // Read the copied set directly. Asset references need no entity remap into the game.
                         core::json::writer out = {};

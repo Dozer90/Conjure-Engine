@@ -583,7 +583,8 @@ TEST_SUITE("renderer/shader_asset") {
         CHECK(scan.storageImages.at(UAV_BINDING_BASE) == IMAGE_FORMAT_R16F);
     }
 
-    TEST_CASE("regression - #248 Vulkan storage images match the views used for SSAO, bloom and HDR resolve") {
+    TEST_CASE("regression - #248 Vulkan storage images match the views used for SSAO, bloom, HDR resolve, and the "
+      "sky") {
         if (!rhi::is_backend_compiled(rhi::graphics_backend::VULKAN)) {
             MESSAGE("the Vulkan backend is not compiled (CONJURE_RHI_VULKAN off): the build writes no SPIR-V to scan");
             return;
@@ -595,7 +596,7 @@ TEST_SUITE("renderer/shader_asset") {
         for (const scanned_blob &blob : scans) {
             storageImageCount += blob.scan.storageImageCount;
         }
-        CHECK(storageImageCount == 7);
+        CHECK(storageImageCount == 11);
         const auto checkImage = [&scans](std::string_view name, u32 slot, u32 format) {
             CAPTURE(name);
             CAPTURE(slot);
@@ -616,6 +617,10 @@ TEST_SUITE("renderer/shader_asset") {
         checkImage("bloom_down.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
         checkImage("bloom_up.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
         checkImage("msaa_hdr_resolve.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
+        checkImage("skylight_transmission.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
+        checkImage("skylight_multiple.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
+        checkImage("skylight_table.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
+        checkImage("skylight_specular.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
     }
 
     TEST_CASE("regression - code sweep W5-VULKAN-MESHES the SPIR-V of every blob reads matrices row by row, binds no "

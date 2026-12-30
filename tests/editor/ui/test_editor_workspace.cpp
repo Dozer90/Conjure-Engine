@@ -63,6 +63,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
+#include "conjure/editor/ui/panels/console_panel.h"
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
@@ -3807,9 +3808,17 @@ TEST_SUITE("editor/ui/editor_workspace") {
         SUBCASE("the Console filter") {
             REQUIRE(workspace.show_panel("console"));
             settle();
-            id = CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find("##category")).id;
-            ImGui::ActivateItemByID(id);
+            // At this width the Console shows the icon, and pressing it opens the search with the caret in it.
+            const auto &record = uiKit.kit().record();
+            const auto &search = CONJURE_REQUIRE_NOT_NULL(record.find(console_panel::SEARCH_KEY));
+            REQUIRE(search.kind == kit::widget_kind::ICON_BUTTON);
+            scope.set_mouse(search.bounds.centre(), false);
             settle();
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            settle();
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            settle();
+            id = CONJURE_REQUIRE_NOT_NULL(record.find("##message")).id;
             ImGui::GetIO().AddInputCharactersUTF8("render");
             settle();
         }

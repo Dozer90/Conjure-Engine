@@ -25,6 +25,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
@@ -136,7 +137,7 @@ namespace {
     [[nodiscard]] bool lists_disk_folders(editor_test::headless_editor &editor) {
         const engine::project *project = editor.context().project();
         if (kit::current() == nullptr || project == nullptr ||
-            !std::filesystem::exists(project->assets_directory() / "prefabs")) {
+            !std::filesystem::exists(core::native_path(project->assets_directory() / "prefabs"))) {
             return true;
         }
         const kit::frame_record &drawn = kit::current()->record();

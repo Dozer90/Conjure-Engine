@@ -140,6 +140,7 @@ TEST_SUITE("scripting/script_collisions") {
               * doctest::timeout(60)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         log_capture logs = {};
+        logs.allow_errors();                                            // the exit callback throws on purpose
         dotnet_fixture fixture = {};
         const auto a = fixture.create_entity();
         const auto b = fixture.create_entity();

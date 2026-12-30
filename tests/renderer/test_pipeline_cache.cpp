@@ -654,12 +654,13 @@ TEST_SUITE("renderer/pipeline_cache") {
     }
 
     TEST_CASE(
-      "pipeline_cache - the variants, the blits, the clear, the ImGui backend and the game UI use every built-in "
-      "program"
+      "pipeline_cache - the variants, the blits, the clear, the ImGui backend, the game UI, and the sky use every "
+      "built-in program"
     ) {
         // The table lists what the renderer loads: every entry is the program of a variant, one of the two blits,
-        // the back-buffer clear, the game UI's (the cache resolves it by name for its ui pipelines) or the one
-        // program imgui_renderer.cpp resolves by name in editor builds. The
+        // the back-buffer clear, the game UI's (the cache resolves it by name for its ui pipelines), the one
+        // program imgui_renderer.cpp resolves by name in editor builds, or one of the six that skylight.cpp
+        // resolves by name for the sky and the light it gives. The
         // anti-aliasing programs are the programs of the DEPTH_RESOLVE and FXAA graphics variants and of the
         // LIGHT_CULL_MSAA and MSAA_HDR_RESOLVE compute variants.
         std::vector<shader_program_desc> used = {};
@@ -684,7 +685,17 @@ TEST_SUITE("renderer/pipeline_cache") {
             CONJURE_REQUIRE_OK(program);
             used.push_back(program.value().desc());
         }
-        for (const char *name : {"imgui", "ui"}) {
+        const std::array<const char *, 8> byName = {
+          "imgui",
+          "ui",
+          "skylight",
+          "skylight_transmission",
+          "skylight_multiple",
+          "skylight_table",
+          "skylight_diffuse",
+          "skylight_specular",
+        };
+        for (const char *name : byName) {
             CAPTURE(name);
             const core::result<shader_asset> program = shader_asset::find_built_in(name);
             CONJURE_REQUIRE_OK(program);

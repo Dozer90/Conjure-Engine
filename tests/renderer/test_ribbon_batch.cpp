@@ -156,6 +156,10 @@ TEST_SUITE("renderer/ribbon_batch") {
         picture.frame.farLimit = radial_far_limit{.distance = 4.0f};
         picture.draw();
         REQUIRE(picture.batch.indices().size() == 6);
+        // The limit counts from the sphere round a span, so only a short one lies beyond it here.
+        picture.scene.ribbonPoints = {{{-1, 0, -4}, 0.0f}, {{1, 0, -4}, 1.0f}};
+        picture.draw();
+        REQUIRE(picture.batch.indices().size() == 6);
         picture.frame.farLimit->distance = 2.0f;
         picture.draw();
         CHECK(picture.batch.indices().empty());
