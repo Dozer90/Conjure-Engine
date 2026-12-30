@@ -1068,6 +1068,48 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
         (void) view.editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector_scripts - unfinished Speed stays off the other twin at every comparison phase") {
+        constexpr auto PERIOD = static_cast<u32>(inspector_panel::OVERRIDE_RECOUNT_FRAMES);
+        const auto check = [](u32 phase, bool spare) {
+            CAPTURE(phase);
+            CAPTURE(spare);
+            rig view = {};
+            view.load({mover()});
+            const auto [a, b] = view.create_pair({
+              {"Game.Mover", R"({"Speed":1})"}, {"Game.Mover", R"({"Speed":9})"},
+            });
+            if (spare) {
+                view.attach(a, {"Game.Mover", R"({"Speed":13})"});
+            }
+            view.play({a, b});
+            REQUIRE(view.titles() == names{"Mover", "Mover"});
+            view.editor.pump(phase);
+            const auto speed = view.number("Speed").id;
+            editor_ui_test::activate_text_field(speed);
+            view.refresh();
+            kit_test::type_text("17");
+            view.draw();
+            REQUIRE(view.own(b).root()["Speed"].as_i64() == 1);
+            view.runtime().remove_script(view.editor.scene().find_guid(uuid_of(a)), view.entry_of(a, 0));
+            view.editor.pump(1);
+            view.key(ImGuiKey_Enter);
+            CHECK(view.own(a).root()["Speed"].as_i64() == 9);
+            CHECK(view.own(b).root()["Speed"].as_i64() == 1);
+            CHECK(view.own(b, 1).root()["Speed"].as_i64() == 9);
+            if (spare) {
+                CHECK(view.own(a, 1).root()["Speed"].as_i64() == 13);
+                CHECK(view.number("Speed").id != speed);
+            }
+            (void) view.editor.ok("play.stop");
+        };
+        for (u32 phase = 0; phase < PERIOD; ++phase) {
+            check(phase, false);
+        }
+        // With another twin only on A, both common rows remain. Losing a common row cannot
+        // incidentally retire the text on the frame when the replacement is first compared.
+        check(PERIOD - 1, true);
+    }
+
     TEST_CASE("inspector_scripts - a script the game removed takes no edit and its neighbour gets none") {
         rig view = {};
         view.load({mover(), lamp()});

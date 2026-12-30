@@ -6,6 +6,7 @@
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/entity.h"
+#include "conjure/scene/scene.h"
 
 #include <optional>
 #include <span>
@@ -27,6 +28,7 @@
 // play to COMPONENT, for the same reason.
 
 namespace conjure::scene {
+    struct scene_records;
     struct scene_snapshot;
 }
 
@@ -65,6 +67,8 @@ namespace conjure::editor {
         std::string scriptOwner = {};                   // fallback for a destroyed object
 
         u64 scriptIdentity = 0;                         // nonzero also for a Play-only attachment
+        ecs::entity pinnedObject = {};                  // a kept object survives a change of root owner
+        scene::scene_id level = {};                     // transient, compared by file or asset on a reload
 
         /// <summary>A script field with no counterpart at Play start, even if the slot held the same class.</summary>
         [[nodiscard]] bool play_only_script() const noexcept {
@@ -229,13 +233,26 @@ namespace conjure::editor {
             static constexpr std::string_view UNDO_LABEL_FORMAT = "Persist from play ({})";
 
         private:
+            struct level_source {
+                scene::scene_id id = {};
+                core::uuid asset = {};
+                std::string path = {};
+            };
+
             std::vector<persist_entry> mEntries = {};
             std::vector<persist_entry> mRemovedScripts = {};
+            std::vector<persist_entry> mDisplaced = {};
+            std::vector<level_source> mLevels = {};
+            std::optional<u64> mStructure = {};
             std::optional<u64> mScriptRevision = {};
             u64 mVersion = 0;
 
             friend class play_controller;
-            void follow_scripts(editor_context &context);
+            void remember_levels(editor_context &context, const scene::scene_records &records);
+            [[nodiscard]] scene::scene_id level_of(editor_context &context, ecs::entity target);
+            [[nodiscard]] bool same_level(editor_context &context, scene::scene_id a, scene::scene_id b) const;
+            void check_destinations(editor_context &context, const scene::scene_snapshot &snapshot);
+            void follow_pins(editor_context &context);
 
         public:
             persist_list();

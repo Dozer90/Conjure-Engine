@@ -763,6 +763,9 @@ the trust store is a different one (`core/user_paths*`, "Which projects are open
 undo entry, "Persist from play (N)", from existing commands only (`command_dispatcher::run_step`, rolled back per pin
 with `rollback_steps`). Pinning a coordinate of the local rotation pins the whole quaternion. The reply names the
 stored path. Pins of other coordinates share that entry, so Stop applies and counts the rotation once.
+A live object keeps its original level for pins even after reparenting or Keep. Reloading the same scene
+can restore a pin by object id. A different level can contain a copy with the same id after Save As. That copy neither inherits
+the pin nor sends its own pin back to the original object at Stop. Stop reports the displaced pin as destroyed.
 If a captured entity reference cannot be retargeted at its recorded JSON path, that pin fails
 before the component is written. The other pins can still apply.
 A running script's `started` and `created` flags are runtime state

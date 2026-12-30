@@ -28,6 +28,7 @@
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/scene_snapshot.h"
 #include "conjure/scripting/native_api.h"
@@ -1283,6 +1284,141 @@ TEST_SUITE("editor/persist_list") {
         (void) editor.ok("history.redo");
         const editor_test::editor_snapshot redone = editor_test::capture_snapshot(editor);
         CHECK_MESSAGE(persisted == redone, editor_test::describe_difference(persisted, redone));
+    }
+
+    TEST_CASE("persist_list - a pin after a change of owner remembers the original Play object") {
+        editor_test::headless_editor editor = {};
+        const auto player = editor.create_entity("Player");
+        const std::string home = "assets://scenes/test.scene.json";
+        const std::string away = "assets://scenes/away.scene.json";
+        const std::string third = "assets://scenes/third.scene.json";
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.save_as", args({{"path", away}}));
+        const auto platform = editor.create_entity("Platform");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", args({{"name", "Third"}, {"discard", true}}));
+        (void) editor.ok("scene.save_as", args({{"path", third}}));
+        (void) editor.ok("scene.open", args({{"path", home}}));
+        auto &context = editor.context();
+        auto &levels = context.scene_manager();
+        (void) editor.ok("play.start");
+        const auto original = entity_of(editor, player);
+        bool replacement = false;
+        SUBCASE("the Player is now a child of a platform from the second level") {
+            const auto added = levels.load_file(context.filesystem(), away, scene::load_mode::ADDITIVE);
+            CONJURE_REQUIRE_OK(added);
+            CONJURE_REQUIRE_OK(context.scene().set_parent(
+              original, entity_of(editor, platform), scene::reparent_mode::KEEP_LOCAL
+            ));
+            CHECK(context.scene().root_owner(entity_of(editor, platform)) == added.value());
+        }
+        SUBCASE("keep the original and pin only after loading the second level") {
+            REQUIRE(levels.keep(original));
+            CONJURE_REQUIRE_OK(levels.load_file(context.filesystem(), away, scene::load_mode::REPLACE));
+            REQUIRE(entity_of(editor, player) == original);
+            CHECK(context.scene().root_owner(original) == scene::SCENE_ID_AUTHORED);
+        }
+        SUBCASE("keep the second level's replacement and pin it in a third level") {
+            CONJURE_REQUIRE_OK(levels.load_file(context.filesystem(), away, scene::load_mode::REPLACE));
+            const auto copy = entity_of(editor, player);
+            REQUIRE(copy != original);
+            REQUIRE(levels.keep(copy));
+            CONJURE_REQUIRE_OK(levels.load_file(context.filesystem(), third, scene::load_mode::REPLACE));
+            REQUIRE(entity_of(editor, player) == copy);
+            CHECK(context.scene().root_owner(copy) == scene::SCENE_ID_AUTHORED);
+            replacement = true;
+        }
+        move(editor, player, 5.0f, 0.0f, 0.0f);
+        (void) pin(editor, args({{"entity", player}, {"path", "transform.position"}}));
+        REQUIRE(editor.ok("play.persisted").root()["entries"].size() == 1);
+        const auto stopped = editor.ok("play.stop");
+        if (replacement) {
+            CHECK(stopped.root()["applied"].as_u64() == 0);
+            REQUIRE(stopped.root()["skipped"].size() == 1);
+            CHECK(stopped.root()["skipped"][0]["reason"].as_string() == "ENTITY_DESTROYED");
+        } else {
+            CHECK(stopped.root()["applied"].as_u64() == 1);
+            CHECK(stopped.root()["skipped"].size() == 0);
+            CHECK(position_of(editor, player) == position(5.0f, 0.0f, 0.0f));
+            (void) editor.ok("history.undo");
+        }
+        CHECK(position_of(editor, player) == position(0.0f, 0.0f, 0.0f));
+    }
+
+    TEST_CASE("persist_list - a pin belongs to its level even when Save As copied the object ids") {
+        editor_test::headless_editor editor = {};
+        const auto box = editor.create_entity("Box");
+        const auto player = editor.create_entity("Player");
+        const std::string home = "assets://scenes/test.scene.json";
+        const std::string away = "assets://scenes/away.scene.json";
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.save_as", args({{"path", away}}));
+        move(editor, box, 30.0f, 0.0f, 0.0f);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", args({{"path", home}}));
+        REQUIRE(position_of(editor, box) == position(0.0f, 0.0f, 0.0f));
+
+        auto &context = editor.context();
+        auto &levels = context.scene_manager();
+        const auto change = [&](const std::string &path) {
+            CONJURE_REQUIRE_OK(levels.load_file(context.filesystem(), path, scene::load_mode::REPLACE));
+        };
+        const auto pinBox = [&] {
+            move(editor, box, 5.0f, 0.0f, 0.0f);
+            (void) pin(editor, args({{"entity", box}, {"path", "transform.position"}}));
+            REQUIRE(editor.ok("play.persisted").root()["entries"].size() == 1);
+        };
+        (void) editor.ok("play.start");
+        const auto before = entity_of(editor, box);
+        bool survives = false;
+        SUBCASE("the other level must not acquire the pin") {
+            pinBox();
+            REQUIRE(levels.keep(entity_of(editor, player)));
+            change(away);
+            REQUIRE(entity_of(editor, box) != before);
+            REQUIRE(position_of(editor, box) == position(30.0f, 0.0f, 0.0f));
+            CHECK(editor.ok("play.persisted").root()["entries"].size() == 0);
+        }
+        SUBCASE("a new pin in the other level must not edit home") {
+            change(away);
+            REQUIRE(entity_of(editor, box) != before);
+            pinBox();
+        }
+        SUBCASE("reload the same level through its registered asset") {
+            pinBox();
+            const auto info = editor.ok("asset.info", args({{"asset", home}}));
+            const auto asset = core::uuid::parse(info.root()["uuid"].as_string());
+            REQUIRE(asset.has_value());
+            CONJURE_REQUIRE_OK(levels.load(*asset));
+            REQUIRE(entity_of(editor, box) != before);
+            survives = true;
+        }
+        SUBCASE("Scene.Keep carries the live object and its pin to another level") {
+            pinBox();
+            REQUIRE(levels.keep(before));
+            change(away);
+            REQUIRE(entity_of(editor, box) == before);
+            survives = true;
+        }
+        if (survives) {
+            CHECK(editor.ok("play.persisted").root()["entries"].size() == 1);
+            move(editor, box, 7.0f, 0.0f, 0.0f);
+        }
+        const auto stopped = editor.ok("play.stop");
+        if (!survives) {
+            CHECK(stopped.root()["applied"].as_u64() == 0);
+            REQUIRE(stopped.root()["skipped"].size() == 1);
+            const auto skipped = stopped.root()["skipped"][0];
+            CHECK(skipped["entity"].as_string() == box);
+            CHECK(skipped["reason"].as_string() == "ENTITY_DESTROYED");
+            CHECK(skipped["message"].as_string() == "the entity was destroyed during play");
+        } else {
+            CHECK(stopped.root()["applied"].as_u64() == 1);
+            CHECK(stopped.root()["skipped"].size() == 0);
+            CHECK(position_of(editor, box) == position(7.0f, 0.0f, 0.0f));
+            (void) editor.ok("history.undo");
+        }
+        CHECK(position_of(editor, box) == position(0.0f, 0.0f, 0.0f));
     }
 
     TEST_CASE("persist_list - a destroyed entity is skipped and reported") {

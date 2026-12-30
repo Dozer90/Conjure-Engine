@@ -211,7 +211,9 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   order, owners, settings, name and the structure version at capture (informational: `restore` cannot
   rewind the counter, its clear and instantiate bump it like any structural change); `restore` clears the
   scene and instantiates with `KEEP` guids (an empty scene stays empty on failure), and `capture` refuses a
-  layer of 32 or more so a captured snapshot never fails that way. `capture` ends with `index_guids()`: one
+  layer of 32 or more so a captured snapshot never fails that way. It keeps the collection vector as
+  `originals` in archive order. Before restore, Play can tell a reparented object from a replacement with
+  the same guid by comparing the handle and generation. `capture` ends with `index_guids()`: one
   pass reading every entry's `guid` into `guidIndex` (`snapshot_guid_entry {guid, entry}`) and a
   `std::stable_sort` by guid, O(n log n) per capture, so the by-guid queries the editor's play-mode persist
   asks (04_editor.md 3.13) are binary searches: `contains` / `find_entry` (did the entity exist before play),

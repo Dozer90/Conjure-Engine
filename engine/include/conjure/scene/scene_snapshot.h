@@ -9,6 +9,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/entity.h"
 #include "conjure/ecs/entity_archive.h"
 
 #include <optional>
@@ -39,6 +40,9 @@ namespace conjure::scene {
         ecs::entity_archive archive;                   // no default: bound to the registry in the constructor
         std::vector<u32> rootEntries = {};             // archive indices of the roots, in root order
         std::vector<scene_id> rootOwners = {};         // parallel to rootEntries
+        // Capture order, including generations. Compare only in the source world before restore.
+        // A hand-built snapshot has no source handles.
+        std::vector<ecs::entity> originals = {};
         core::json::document settings = core::json::document::object();
         std::string name = {};
         // source.structure_version() at capture; informational: restore() does not rewind the counter (its

@@ -22,7 +22,9 @@
 #include "conjure/ecs/serialization.h"
 #include "conjure/ecs/world.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/hierarchy.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/scene_snapshot.h"
 
@@ -57,6 +59,17 @@ namespace conjure::editor {
         constexpr std::string_view REASON_REFERENCE_NOT_PERSISTED = "REFERENCE_NOT_PERSISTED";
         constexpr std::string_view REASON_RESTORE_FAILED = "RESTORE_FAILED";
         constexpr usize NOT_COVERED = std::numeric_limits<usize>::max();
+
+        // Capture appends each root followed by its entire subtree.
+        [[nodiscard]] scene::scene_id captured_level(const scene::scene_snapshot &snapshot, u32 entry) {
+            const auto &roots = snapshot.rootEntries;
+            const auto end = std::upper_bound(roots.begin(), roots.end(), entry);
+            if (end == roots.begin()) {
+                return {};
+            }
+            const usize slot = static_cast<usize>(end - roots.begin() - 1);
+            return slot < snapshot.rootOwners.size() ? snapshot.rootOwners[slot] : scene::scene_id();
+        }
 
         /*-------------------------------------------------------------------*/
         // Pins
@@ -1984,7 +1997,85 @@ namespace conjure::editor {
 
     persist_list::~persist_list() = default;
 
-    void persist_list::follow_scripts(editor_context &context) {
+    void persist_list::remember_levels(editor_context &context, const scene::scene_records &records) {
+        mLevels.push_back({scene::SCENE_ID_AUTHORED, {}, context.scene_path()});
+        for (const auto &record : records.scenes) {
+            mLevels.push_back({record.info.id, record.info.asset, record.info.path});
+        }
+    }
+
+    scene::scene_id persist_list::level_of(editor_context &context, ecs::entity target) {
+        const auto &scene = context.scene();
+        const auto id = scene.root_owner(scene.tree().root_of(target)).value_or(scene::SCENE_ID_AUTHORED);
+        // A kept replacement loses its load record. Authored ownership alone cannot prove it came from home.
+        if (id == scene::SCENE_ID_AUTHORED) {
+            return {};
+        }
+        // A scene id is local to one load. Remember the source before the next load retires the record.
+        if (std::ranges::find(mLevels, id, &level_source::id) == mLevels.end()) {
+            if (auto info = context.scene_manager().info(id)) {
+                mLevels.push_back({id, info->asset, std::move(info->path)});
+            }
+        }
+        return id;
+    }
+
+    bool persist_list::same_level(editor_context &context, scene::scene_id a, scene::scene_id b) const {
+        if (!a.is_valid() || !b.is_valid()) {
+            return false;
+        }
+        if (a == b) {
+            return true;
+        }
+        const auto first = std::ranges::find(mLevels, a, &level_source::id);
+        const auto second = std::ranges::find(mLevels, b, &level_source::id);
+        if (first == mLevels.end() || second == mLevels.end()) {
+            return false;
+        }
+        // The editor opens a file. Scene.Load can reload the very same level by asset id.
+        if (!first->asset.is_null()) {
+            return second->asset.is_null() ? context.names_asset(second->path, first->asset) :
+              first->asset == second->asset;
+        }
+        return second->asset.is_null() ? !first->path.empty() && first->path == second->path :
+          context.names_asset(first->path, second->asset);
+    }
+
+    void persist_list::check_destinations(editor_context &context, const scene::scene_snapshot &snapshot) {
+        // A pin made in the second level can still be live at Stop. Never write it into an unrelated
+        // object in the Edit snapshot. New objects without a counterpart still follow the creation path.
+        std::erase_if(mEntries, [&](const persist_entry &pin) {
+            const auto entry = snapshot.find_entry(pin.entity);
+            if (!entry) {
+                return false;
+            }
+            const auto owner = captured_level(snapshot, *entry);
+            if (!owner.is_valid() || same_level(context, pin.level, owner)) {
+                return false;
+            }
+            mDisplaced.push_back(pin);
+            return true;
+        });
+    }
+
+    void persist_list::follow_pins(editor_context &context) {
+        // Check before following script identities. A missing object stays listed until Stop as usual,
+        // but its pin cannot appear on a different level's object with the same copied guid.
+        if (context.has_scene() && mStructure != context.scene().structure_version()) {
+            mStructure = context.scene().structure_version();
+            const usize removed = std::erase_if(mEntries, [&](const persist_entry &pin) {
+                const auto current = context.scene().find_guid(pin.entity);
+                if (current.is_null() || current == pin.pinnedObject ||
+                  same_level(context, pin.level, level_of(context, current))) {
+                    return false;
+                }
+                mDisplaced.push_back(pin);
+                return true;
+            });
+            if (removed != 0) {
+                ++mVersion;
+            }
+        }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         const auto *runtime = context.scripting();
         if (runtime == nullptr || mScriptRevision == runtime->asset_revision() || !context.has_scene()) {
@@ -2028,8 +2119,6 @@ namespace conjure::editor {
             }
             ++it;
         }
-#else
-        (void) context;
 #endif
     }
 
@@ -2108,7 +2197,7 @@ namespace conjure::editor {
             }
         }
 
-        follow_scripts(context);
+        follow_pins(context);
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         if (const auto index = script_place(entry)) {
             const auto *runtime = context.scripting();
@@ -2134,6 +2223,12 @@ namespace conjure::editor {
         result.subsumed = std::erase_if(mEntries, [&](const persist_entry &existing) {
             return covers(scene, entry, existing);
         });
+        entry.pinnedObject = request.entity;
+        // A live original can have changed levels by reparenting or Keep before the first pin.
+        const auto original = snapshot != nullptr ? snapshot->find_entry(entry.entity) : std::nullopt;
+        const bool atStart = original && *original < snapshot->originals.size() &&
+          snapshot->originals[*original] == request.entity;
+        entry.level = atStart ? captured_level(*snapshot, *original) : level_of(context, request.entity);
         mEntries.push_back(entry);
         ++mVersion;
         result.entry = std::move(entry);
@@ -2142,7 +2237,7 @@ namespace conjure::editor {
     }
 
     core::result<usize> persist_list::unpin(editor_context &context, const persist_unpin_request &request) {
-        follow_scripts(context);
+        follow_pins(context);
         usize removed = 0;
         if (request.all) {
             if (!request.component.empty() || !request.path.empty()) {
@@ -2154,7 +2249,11 @@ namespace conjure::editor {
                 removed = mEntries.size();
                 mEntries.clear();
                 mRemovedScripts.clear();
+                mDisplaced.clear();
             } else {
+                std::erase_if(mDisplaced, [&request](const persist_entry &entry) {
+                    return entry.entity == *request.entity;
+                });
                 std::erase_if(mRemovedScripts, [&request](const persist_entry &entry) {
                     return entry.entity == *request.entity;
                 });
@@ -2184,11 +2283,14 @@ namespace conjure::editor {
 
     bool persist_list::clear() noexcept {
         mScriptRevision.reset();
-        if (mEntries.empty() && mRemovedScripts.empty()) {
+        mStructure.reset();
+        mLevels.clear();
+        if (mEntries.empty() && mRemovedScripts.empty() && mDisplaced.empty()) {
             return false;
         }
         mEntries.clear();
         mRemovedScripts.clear();
+        mDisplaced.clear();
         ++mVersion;
         return true;
     }
@@ -2201,6 +2303,9 @@ namespace conjure::editor {
 
     persist_capture persist_list::capture(editor_context &context, const scene::scene_snapshot &snapshot) const {
         persist_capture captured = {};
+        for (const auto &pin : mDisplaced) {
+            captured.skipped.push_back(skip_of(pin, REASON_ENTITY_DESTROYED, "the entity was destroyed during play"));
+        }
         std::unordered_set<u64> reported = {};
         for (const auto &pin : mRemovedScripts) {
             const auto &scene = context.scene();

@@ -296,6 +296,7 @@ namespace conjure::editor {
         // The list is cleared after every stop already; clearing it here as well means a session that ended without
         // one (a crash, a test that stops the controller by hand) cannot hand stale pins to this one (D16).
         const bool hadPins = mPersist.clear();
+        mPersist.remember_levels(*mContext, mSceneRecords);
         mLastPersist = {};
         mTouched.clear();
         mEdits.clear();
@@ -329,10 +330,11 @@ namespace conjure::editor {
         mEndedSimulationTime = simulation_time();
         // The pins are read now, while the scripts still run in play mode: leaving it runs OnDestroy, which may change
         // the scene, and the restore below replaces it (3.7, 3.13).
-        const bool hadPins = !persisted().empty() || !mPersist.mRemovedScripts.empty();
+        const bool hadPins = !persisted().empty() || !mPersist.mRemovedScripts.empty() || !mPersist.mDisplaced.empty();
         const bool applyPins = mode == play_stop_mode::APPLY_PINS && hadPins && mSnapshot.has_value();
         persist_capture captured = {};
         if (applyPins) {
+            mPersist.check_destinations(*mContext, *mSnapshot);
             captured = mPersist.capture(*mContext, *mSnapshot);
         }
         set_script_mode(false);

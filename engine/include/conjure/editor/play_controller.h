@@ -343,7 +343,7 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] const persist_list &persisted() const noexcept {
                 if (mContext != nullptr && !mPersist.empty()) {
-                    mPersist.follow_scripts(*mContext);
+                    mPersist.follow_pins(*mContext);
                 }
                 return mPersist;
             }
