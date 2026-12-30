@@ -9961,6 +9961,145 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("inspector_panel - Skylight time edits the rotation in one Undo and stores no second clock") {
+        constexpr std::string_view TYPE = "conjure.renderer.skylight";
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Sun");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", TYPE}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(row_in(TYPE, "/dayClock") != nullptr);
+        type_into(editor, panel, scope, number_in(TYPE, "/glow", 0).id, "3");
+        type_into(editor, panel, scope, number_in(TYPE, "/dayLength", 0).id, "15");
+        const auto settings = value_of(editor, guid, TYPE);
+        CHECK(settings.root()["glow"].as_f32() == 3.0f);
+        CHECK(settings.root()["dayLength"].as_f32() == 15.0f);
+        CHECK_FALSE(settings.root().contains("timeOfDay"));
+        const auto depth = editor.context().undo().cursor();
+        const auto position = [&]() {
+            const auto pose = editor.scene().world_transform_of(editor.scene().find_guid(uuid_of(guid)));
+            REQUIRE(pose.has_value());
+            return pose->up();
+        };
+        const auto set = [&](const char *text) {
+            type_into(editor, panel, scope, number_in(TYPE, "/timeOfDay", 0).id, text);
+        };
+        set("6");
+        CHECK(editor.context().undo().cursor() == depth + 1);
+        CHECK(position().z == doctest::Approx(-1.0f));
+        CHECK(value_of(editor, guid, TYPE) == settings);
+        (void) editor.ok("history.undo");
+        CHECK(position().y == doctest::Approx(1.0f));
+        (void) editor.ok("history.redo");
+        CHECK(position().z == doctest::Approx(-1.0f));
+        draw(editor, panel, scope);
+        set("18");
+        CHECK(position().z == doctest::Approx(1.0f));
+        set("24");
+        CHECK(position().y == doctest::Approx(-1.0f));
+
+        // Local X points straight up. Noon now lies on world +Z.
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "transform.rotation"},
+          {"value", core::json::array({0.0f, 0.0f, 0.70710677f, 0.70710677f})},
+        }));
+        draw(editor, panel, scope);
+        set("12");
+        CHECK(position().z == doctest::Approx(1.0f));
+        (void) editor.ok("play.start");
+        select(editor, guid);
+        draw(editor, panel, scope);
+        set("0");
+        CHECK(position().z == doctest::Approx(-1.0f));
+        (void) editor.ok("play.stop");
+        CHECK(position().z == doctest::Approx(1.0f));
+    }
+
+    TEST_CASE("inspector_panel - Skylight sums use each hour and a drag commits the primary hour on release") {
+        constexpr std::string_view TYPE = "conjure.renderer.skylight";
+        editor_test::headless_editor editor = {};
+        std::array suns = {editor.create_entity("Sun A"), editor.create_entity("Sun B")};
+        // Keep the primary distinct from the first guid in the sorted selection.
+        if (uuid_of(suns[1]) < uuid_of(suns[0])) {
+            std::swap(suns[0], suns[1]);
+        }
+        for (const auto &sun : suns) {
+            (void) editor.ok("component.add", core::json::object({{"entity", sun}, {"type", TYPE}}));
+        }
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto field = [&]() -> const kit::record_item & { return number_in(TYPE, "/timeOfDay", 0); };
+        const auto type = [&](const char *text) { type_into(editor, panel, scope, field().id, text); };
+        const auto hour = [&](usize index) {
+            const auto pose = editor.scene().world_transform_of(editor.scene().find_guid(uuid_of(suns[index])));
+            REQUIRE(pose.has_value());
+            const auto up = pose->up();
+            return 12.0f + std::atan2(up.z, up.y) * (12.0f / math::PI);
+        };
+        const auto check = [&](f32 morning, f32 evening) {
+            CHECK(std::abs(hour(0) - morning) < 0.0001f);
+            CHECK(std::abs(hour(1) - evening) < 0.0001f);
+        };
+        for (usize index = 0; index < suns.size(); ++index) {
+            select(editor, suns[index]);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            type(index == 0 ? "6" : "18");
+        }
+        select_all(editor, suns);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        check(6.0f, 18.0f);
+        const auto &undo = editor.context().undo();
+        const auto depth = undo.cursor();
+        SUBCASE("each hour has its own result and limit") {
+            type("— + 2");
+            check(8.0f, 20.0f);
+            CHECK(undo.cursor() == depth + 1);
+            (void) editor.ok("history.undo");
+            check(6.0f, 18.0f);
+            (void) editor.ok("history.redo");
+            check(8.0f, 20.0f);
+            draw(editor, panel, scope);
+            type("— + 3");
+            check(11.0f, 23.0f);
+            type("— + 2");
+            CHECK(std::abs(hour(0) - 13.0f) < 0.0001f);
+            const auto midnight = hour(1);
+            CHECK(std::min(std::abs(midnight), std::abs(midnight - 24.0f)) < 0.0001f);
+        }
+        SUBCASE("a drag previews the last selected sun and commits both together") {
+            const auto start = centre_of(field());
+            ImGuiIO &io = ImGui::GetIO();
+            io.AddMousePosEvent(start.x, start.y);
+            draw(editor, panel, scope);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            draw(editor, panel, scope);
+            for (const f32 moved : {20.0f, 40.0f, 60.0f}) {
+                io.AddMousePosEvent(start.x + moved, start.y);
+                draw(editor, panel, scope);
+                check(6.0f, 18.0f);
+                CHECK(undo.cursor() == depth);
+            }
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            draw(editor, panel, scope);
+            const auto dragged = hour(1);
+            CHECK(dragged > 18.0f);
+            CHECK(dragged < 20.0f);
+            check(dragged, dragged);
+            CHECK(undo.cursor() == depth + 1);
+            (void) editor.ok("history.undo");
+            check(6.0f, 18.0f);
+        }
+    }
+
     TEST_CASE("inspector_panel - a local volume has its own switch and edits the selected shape") {
         constexpr std::string_view TYPE = "conjure.renderer.post_process_volume";
         editor_test::headless_editor editor = {};

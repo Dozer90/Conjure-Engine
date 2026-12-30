@@ -16,6 +16,7 @@
 #include "engine/subsystems/trail_system.h"
 
 #include "conjure/assets/asset_manager.h"
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/image.h"
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
@@ -114,6 +115,14 @@ namespace conjure::engine {
             std::vector<ecs::observer_id> mObservers = {};
             u32 mVolumeCount = 0;                  // switched on, including under inactive parents
             u32 mSkylightCount = 0;
+            // The transform is authoritative. Retain only the fraction a single cannot represent
+            // between turns of a running clock. A new entity generation always starts fresh.
+            struct day_turn {
+                glm::dquat precise = glm::dquat(1.0, 0.0, 0.0, 0.0);
+                math::quat written = math::quat(0.0f, 0.0f, 0.0f, 0.0f);
+                bool active = false;
+            };
+            core::flat_hash_map<ecs::entity, day_turn> mDayTurns = {};
             struct sky_source {
                 ecs::entity entity = {};
                 core::uuid guid = {};

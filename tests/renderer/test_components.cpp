@@ -832,7 +832,7 @@ TEST_SUITE("renderer/components") {
         CHECK(ownAo.ssao == view.ssao);
     }
 
-    TEST_CASE("register_components - registers the enums, the nested structs and the ten components once") {
+    TEST_CASE("register_components - registers the enums, the nested structs and the thirteen components once") {
         core::reflect::type_registry registry = {};
         CONJURE_REQUIRE_OK(register_components(registry));
         CHECK(registry.find(MESH_RENDERER_COMPONENT_TYPE_NAME) != nullptr);
@@ -851,17 +851,46 @@ TEST_SUITE("renderer/components") {
         CHECK(registry.find(POST_PROCESS_COMPONENT_TYPE_NAME) != nullptr);
         CHECK(registry.find(POST_PROCESS_VOLUME_TYPE_NAME) != nullptr);
         CHECK(registry.find_enum("conjure.renderer.volume_shape") != nullptr);
-        // Two nested camera and light structs, five settings structs, ten components and ten enums.
+        // Two nested camera and light structs, five settings structs, thirteen components and ten enums.
         const usize types = registry.type_count();
         const usize enums = registry.enum_count();
         CHECK(registry.find(SPRITE_ANIMATION_COMPONENT_TYPE_NAME) != nullptr);
         CHECK(registry.find(PARTICLE_EMITTER_COMPONENT_TYPE_NAME) != nullptr);
-        CHECK(types == 17);
+        CHECK(registry.find(SKYLIGHT_COMPONENT_TYPE_NAME) != nullptr);
+        CHECK(registry.find("conjure.renderer.line") != nullptr);
+        CHECK(registry.find("conjure.renderer.trail") != nullptr);
+        CHECK(types == 20);
         CHECK(enums == 10);
         // Registering again is harmless and adds nothing.
         CONJURE_REQUIRE_OK(register_components(registry));
         CHECK(registry.type_count() == types);
         CHECK(registry.enum_count() == enums);
+    }
+
+    TEST_CASE("skylight_component - a day stores its length and switch but the hour belongs to the transform") {
+        skylight_component sky = {};
+        CHECK(sky.glow == 0.0f);
+        CHECK_FALSE(sky.dayClock);
+        CHECK(sky.dayLength == 10.0f);
+        CHECK(sizeof(sky) == 84);
+        sky.dayClock = true;
+        sky.dayLength = 0.1f;
+        sky.glow = 10.0f;
+        CHECK(from_json_text<skylight_component>(to_json_text(sky)) == sky);
+        core::reflect::type_registry registry = {};
+        CONJURE_REQUIRE_OK(register_components(registry));
+        const auto *type = registry.find(SKYLIGHT_COMPONENT_TYPE_NAME);
+        REQUIRE(type != nullptr);
+        CHECK(type->fields.size() == 15);
+        CHECK(type->find_field("timeOfDay") == nullptr);
+        const auto *glow = type->find_field("glow");
+        REQUIRE(glow != nullptr);
+        CHECK(glow->attributes.min == 0.0);
+        CHECK(glow->attributes.max == 10.0);
+        const auto *length = type->find_field("dayLength");
+        REQUIRE(length != nullptr);
+        CHECK(length->attributes.min == 0.1);
+        CHECK(length->attributes.max == 1440.0);
     }
 
     TEST_CASE("register_components - the component descriptions list every field with its limits") {
@@ -1095,6 +1124,9 @@ TEST_SUITE("renderer/components") {
           {POST_PROCESS_COMPONENT_TYPE_NAME, sizeof(post_process_component)},
           {PARTICLE_EMITTER_COMPONENT_TYPE_NAME, sizeof(particle_emitter_component)},
           {POST_PROCESS_VOLUME_TYPE_NAME, sizeof(post_process_volume_component)},
+          {SKYLIGHT_COMPONENT_TYPE_NAME, sizeof(skylight_component)},
+          {"conjure.renderer.line", sizeof(line_component)},
+          {"conjure.renderer.trail", sizeof(trail_component)},
         };
         for (const named_size &entry : structs) {
             CAPTURE(entry.name);

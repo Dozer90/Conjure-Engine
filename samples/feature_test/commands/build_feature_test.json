@@ -3001,6 +3001,9 @@
             "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
           ]
         },
+        "conjure.renderer.skylight": {},
+        "conjure.renderer.line": {},
+        "conjure.renderer.trail": {},
         "conjure.scene.disabled": {}
       }
     }

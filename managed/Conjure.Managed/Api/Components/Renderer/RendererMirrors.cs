@@ -328,6 +328,7 @@ public struct Skylight : IComponent
     // LayoutHash reads these fields by name in declaration order. Keep the checks on the properties
     // so edits through writable queries have the same limits as edits made on a copy.
     private float sunSize;
+    private float glow;
     private Vector3 colour;
     private float strength;
     private NativeBool shadows;
@@ -339,10 +340,13 @@ public struct Skylight : IComponent
     private float planetRadius;
     private Vector3 nightColour;
     private float nightStrength;
+    private NativeBool dayClock;
+    private float dayLength;
 
     private static readonly Skylight Initial = new Skylight
     {
         sunSize = 0.53f,
+        glow = 0.0f,
         colour = Vector3.One,
         strength = 3.0f,
         shadows = true,
@@ -354,6 +358,8 @@ public struct Skylight : IComponent
         planetRadius = 6371.0f,
         nightColour = new Vector3(0.12f, 0.24f, 0.60f),
         nightStrength = 0.04f,
+        dayClock = false,
+        dayLength = 10.0f,
     };
 
     /// <summary>Start here for the same settings as a new Skylight in the editor.</summary>
@@ -364,6 +370,13 @@ public struct Skylight : IComponent
     {
         readonly get => sunSize;
         set => sunSize = Limit(value, 0.01f, 90.0f, Initial.sunSize);
+    }
+
+    /// <summary>Sun halo from 0 (off) to 10. Leaves lighting and reflections alone.</summary>
+    public float Glow
+    {
+        readonly get => glow;
+        set => glow = Limit(value, 0.0f, 10.0f, Initial.glow);
     }
 
     /// <summary>Tint of the sunlight and sky in linear red, green and blue, each from 0 to 1.</summary>
@@ -441,6 +454,57 @@ public struct Skylight : IComponent
     {
         readonly get => nightStrength;
         set => nightStrength = Limit(value, 0.0f, 1000.0f, Initial.nightStrength);
+    }
+
+    /// <summary>Rotate about local X in game time, even when another Skylight lights the scene.</summary>
+    public bool DayClock
+    {
+        readonly get => dayClock;
+        set => dayClock = value;
+    }
+
+    /// <summary>Game minutes per day, from 0.1 to 1440. The default is 10 minutes.</summary>
+    public float DayLength
+    {
+        readonly get => dayLength;
+        set => dayLength = Limit(value, 0.1f, 1440.0f, Initial.dayLength);
+    }
+
+    /// <summary>
+    /// Read the hour from the object's rotation. Noon is the highest point of its circle, or the point
+    /// towards world +Z if the axis is vertical. An invalid rotation reads as noon.
+    /// </summary>
+    public static float GetTimeOfDay(Transform sun) => Hour(sun.World.Rotation) ?? 12f;
+
+    /// <summary>
+    /// Turn the object to an hour from 0 to 24. Both ends mean midnight. The clock continues from there.
+    /// A non-finite hour or invalid rotation leaves the object alone.
+    /// </summary>
+    public static void SetTimeOfDay(Transform sun, float hour)
+    {
+        if (!float.IsFinite(hour) || Hour(sun.World.Rotation) is not float current)
+        {
+            return;
+        }
+        float angle = (System.Math.Clamp(hour, 0f, 24f) - current) * (System.MathF.PI / 12f);
+        Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, angle);
+        sun.Rotation = Quaternion.Normalize(sun.Rotation * turn);
+    }
+
+    private static float? Hour(Quaternion rotation)
+    {
+        float length = rotation.Length();
+        if (!float.IsFinite(length) || length <= 1e-6f)
+        {
+            return null;
+        }
+        rotation = Quaternion.Normalize(rotation);
+        Vector3 up = Vector3.Transform(Vector3.UnitY, rotation);
+        Vector3 forward = Vector3.Transform(Vector3.UnitZ, rotation);
+        float phase = up.Y * up.Y + forward.Y * forward.Y < 1e-12f
+            ? System.MathF.Atan2(-forward.Z, up.Z)
+            : System.MathF.Atan2(-forward.Y, up.Y);
+        return (12f + phase * (12f / System.MathF.PI)) % 24f;
     }
 
     private static float Limit(float value, float low, float high, float initial) =>

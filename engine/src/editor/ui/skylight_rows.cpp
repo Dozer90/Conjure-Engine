@@ -1,29 +1,43 @@
 #include "editor/ui/skylight_rows.h"
 
+#include "editor/core/commands/command_support.h"
 #include "editor/core/property_help.h"
+#include "editor/kit/edit_session.h"
+#include "editor/kit/number_math.h"
+#include "editor/ui/panels/inspector_selection.h"
+#include "editor/ui/ui_common.h"
 #include "editor/ui/volume_rows.h"
 
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
+#include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/property_drawer.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/type_info.h"
+#include "conjure/core/uuid.h"
+
+#include "conjure/ecs/world.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    #include "conjure/ecs/world.h"
-    #include "conjure/scene/components.h"
-    #include "conjure/scene/scene.h"
     #include "engine/subsystems/renderer_components.h"
 #endif
 
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::ui {
     namespace {
@@ -35,6 +49,7 @@ namespace conjure::editor::ui {
 
         constexpr sky_row SKY_ROWS[] = {
             {"sunSize", "Size", "Sun"},
+            {"glow", "Glow"},
             {"colour", "Colour"},
             {"strength", "Strength"},
             {"shadows", "Shadows"},
@@ -46,7 +61,183 @@ namespace conjure::editor::ui {
             {"planetRadius", "Planet radius"},
             {"nightColour", "Colour", "Night"},
             {"nightStrength", "Strength"},
+            {"dayClock", "Day clock", "Day"},
+            {"dayLength", "Day length"},
         };
+
+        // The sun is local +Y. Along its orbit its height is up.y * cos(t) + along.y * sin(t).
+        // At a vertical axis the height is constant, so use world +Z as the noon direction.
+        [[nodiscard]] std::optional<f32> sky_hour(math::quat rotation) {
+            const f32 length = glm::length(rotation);
+            if (!std::isfinite(length) || length <= 1.0e-6f) {
+                return std::nullopt;
+            }
+            rotation /= length;
+            const auto up = rotation * math::vec3(0.0f, 1.0f, 0.0f);
+            const auto along = rotation * math::vec3(0.0f, 0.0f, 1.0f);
+            const f32 phase = up.y * up.y + along.y * along.y < 1.0e-12f ?
+              std::atan2(-along.z, up.z) : std::atan2(-along.y, up.y);
+            return std::fmod(12.0f + phase * (12.0f / math::PI), 24.0f);
+        }
+
+        struct sky_target {
+            ecs::entity entity = {};
+            f32 desired = 0.0f;
+        };
+
+        // This hour is derived from a world pose, so there is no stored field for property_edit
+        // to patch. Resolve every expression before turning even the first selected parent.
+        class sky_hours final : public kit::typed_text_reader {
+            private:
+                const scene::scene &mScene;
+                const inspector_values &mSelection;
+                const kit::number_field_props &mProps;
+                std::vector<sky_target> &mTargets;
+
+            public:
+                sky_hours(
+                  const scene::scene &scene,
+                  const inspector_values &selection,
+                  const kit::number_field_props &props,
+                  std::vector<sky_target> &targets
+                ) : mScene(scene), mSelection(selection), mProps(props), mTargets(targets) {}
+
+                [[nodiscard]] bool read(const kit::typed_text &typed) override {
+                    for (const auto &guid : mSelection.objects) {
+                        const auto entity = mScene.find_guid(guid);
+                        const auto pose = mScene.world_transform_of(entity);
+                        const auto own = pose ? sky_hour(pose->rotation) : std::nullopt;
+                        const auto next = own ? kit::detail::typed_number(typed.text, *own, mProps) : std::nullopt;
+                        if (!next || !std::isfinite(*next)) {
+                            return false;
+                        }
+                        mTargets.push_back({entity, *next});
+                    }
+                    return true;
+                }
+        };
+    }
+
+    void skylight_rows::draw_time(
+      editor_context &context,
+      kit::property_section &section,
+      std::string_view scope,
+      inspector_values *selection
+    ) {
+        const auto &scene = context.scene();
+        const auto selected = selection ? std::span<const core::uuid>(selection->objects) : context.selection().guids();
+        std::optional<f32> primary = std::nullopt;
+        bool mixed = false;
+        for (const auto &guid : selected) {
+            const auto world = scene.world_transform_of(scene.find_guid(guid));
+            const auto hour = world ? sky_hour(world->rotation) : std::nullopt;
+            if (!hour) {
+                section.note("Repair the rotation to set the time of day.");
+                return;
+            }
+            mixed = mixed || (primary && std::abs(*primary - *hour) > 0.0001f);
+            if (!primary || guid == context.selection().primary()) {
+                primary = hour;
+            }
+        }
+        if (!primary) {
+            return;
+        }
+        const kit::property_row row(section, "/timeOfDay", {
+          .label = "Time of day",
+          .hint = "Turns the object. Noon is the highest point, or towards +Z if the axis is vertical.",
+        });
+        const kit::id_scope target(scope);
+        const kit::number_field_props props = {
+          .minimum = 0.0, .maximum = 24.0,
+          .marks = mixed ? kit::field_mark_flags::MIXED : kit::field_mark_flags::NONE,
+          .unit = "h", .rounded = true,
+        };
+        f32 shown = *primary;
+        std::vector<sky_target> targets = {};
+        if (selection != nullptr) {
+            // Like a stored number, show a multi-drag as a draft and write once on release.
+            auto &draft = selection->draft;
+            auto &kitContext = kit::require_kit();
+            constexpr std::string_view PATH = "/timeOfDay";
+            if (draft.path == PATH) {
+                if (draft.frame + 1 == kitContext.frame()) {
+                    shown = draft.value.root().as_f32();
+                } else {
+                    draft = {};
+                }
+            }
+            sky_hours reader(scene, *selection, props, targets);
+            kitContext.edits().read_typed(&reader);
+            const auto edit = kit::number_field("value", shown, props, row.line(0));
+            kitContext.edits().read_typed(nullptr);
+            if (edit.cancelled || !std::isfinite(shown)) {
+                if (draft.path == PATH) {
+                    draft = {};
+                }
+                return;
+            }
+            if (!edit.committed) {
+                if (edit.changed || draft.path == PATH) {
+                    draft = {std::string(PATH), {}, kitContext.frame(), {}};
+                    (void) draft.value.set_pointer("", shown);
+                }
+                return;
+            }
+            draft = {};
+            if (!mixed && shown == *primary) {
+                return;
+            }
+        } else {
+            (void) kit::number_field("value", shown, props, row.line(0));
+            if (!std::isfinite(shown) || shown == *primary) {
+                return;
+            }
+        }
+        if (targets.empty()) {
+            for (const auto &guid : selected) {
+                targets.push_back({scene.find_guid(guid), shown});
+            }
+        }
+
+        // Resolve parents first. If a selected ancestor turns, use its proposed pose when
+        // finding the child's noon. Send only local rotations, together in one Undo entry.
+        const auto &tree = scene.tree();
+        std::stable_sort(targets.begin(), targets.end(), [&](const sky_target &a, const sky_target &b) {
+            return tree.depth_of(a.entity) < tree.depth_of(b.entity);
+        });
+        std::map<u64, math::quat> turns = {};
+        auto sets = core::json::document::array();
+        for (const auto &[entity, desired] : targets) {
+            const auto local = scene.world().get<const scene::local_transform>(entity)->rotation;
+            auto world = local;
+            auto parent = tree.parent_of(entity);
+            for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH && !parent.is_null(); ++depth) {
+                const auto turn = turns.find(parent.to_u64());
+                const auto *pose = scene.world().get<const scene::local_transform>(parent);
+                if (pose == nullptr) {
+                    return;
+                }
+                world = (turn == turns.end() ? pose->rotation : turn->second) * world;
+                parent = tree.parent_of(parent);
+            }
+            if (!parent.is_null()) {
+                return;
+            }
+            const auto hour = sky_hour(world);
+            if (!hour) {
+                return;
+            }
+            const auto turn = glm::angleAxis((desired - *hour) * (math::PI / 12.0f), math::vec3(1.0f, 0.0f, 0.0f));
+            const auto rotation = glm::normalize(local * turn);
+            turns.emplace(entity.to_u64(), rotation);
+            sets.push_back(core::json::object({
+              {"entity", scene.guid_of(entity)->to_string()}, {"path", "transform.rotation"},
+              {"value", editor::support::quat_json(rotation)},
+            }));
+        }
+        (void) support::run_command(context, "component.set_many", core::json::object({{"sets", sets}}),
+          support::coalesce_key(scope, "transform.rotation"));
     }
 
     f32 skylight_rows::label_width() {
@@ -112,6 +303,8 @@ namespace conjure::editor::ui {
             context.label = row.label;
             if (row.field == "planetRadius") {
                 context.numberUnit = "km";
+            } else if (row.field == "dayLength") {
+                context.numberUnit = "min";
             }
             context.help = help::field_text(type, *field);
             context.readOnly = readOnly || field->attributes.readOnly;

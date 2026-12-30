@@ -1483,6 +1483,78 @@ TEST_SUITE("renderer/gpu") {
     }
 #endif
 
+    TEST_CASE("gpu - Skylight glow follows the transmitted beam above the horizon without baking again [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        render_scene scene = {};
+        const math::vec3 towards = glm::normalize(math::vec3(0.0f, 0.035f, -1.0f));
+        auto view = look_at_view(math::vec3(0.0f), towards, target, 0.6f);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.shadows.enabled = false;
+        scene.ssao.enabled = false;
+        auto &sky = scene.skylight.emplace();
+        CHECK(sky.glow == 0.0f);
+        sky.sunSize = 1.6f;
+        sky.strength = 0.2f;
+        auto &sun = scene.lights.emplace_back();
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = -towards;
+        sun.sourceRadius = math::radians(sky.sunSize * 0.5f);
+        // A red transmitted beam against white incident sunlight distinguishes the shader inputs.
+        sun.colour = math::vec3(1.0f, 0.0f, 0.0f);
+        const auto plain = render_and_read(*fixture, scene, target);
+        const u32 steady = fixture->stats().dispatches;
+        const auto draw = [&]() {
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            auto pixels = fixture->read_back(target);
+            CONJURE_REQUIRE_OK(pixels);
+            return std::move(pixels).value();
+        };
+        sky.glow = 4.0f;
+        const auto halo = draw();
+        CHECK(fixture->stats().dispatches == steady);
+        // At this field of view the radius spans three pixels and the horizon is seven pixels below centre.
+        CHECK(halo.pixel(71, 64).r > halo.pixel(78, 64).r);
+        CHECK(halo.pixel(78, 64).r > plain.pixel(78, 64).r);
+        CHECK(halo.pixel(71, 64).g == plain.pixel(71, 64).g);
+        CHECK(halo.pixel(71, 64).b == plain.pixel(71, 64).b);
+        CHECK(halo.pixel(64, 75) == plain.pixel(64, 75));
+        CHECK(halo.pixel(78, 64).r > halo.pixel(94, 64).r);
+        CHECK(halo.pixel(94, 64).r > plain.pixel(94, 64).r);
+        // The halo ends a quarter turn from the sun, so the sky behind the camera keeps its colours.
+        auto behind = look_at_view(math::vec3(0.0f), math::vec3(0.0f, 0.2f, 1.0f), target, 0.6f);
+        behind.flags = view.flags;
+        scene.views.front() = behind;
+        const auto away = draw();
+        sky.glow = 0.0f;
+        const auto awayPlain = draw();
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                CHECK(away.pixel(x, y) == awayPlain.pixel(x, y));
+            }
+        }
+        scene.views.front() = view;
+        const auto restored = draw();
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                CHECK(restored.pixel(x, y) == plain.pixel(x, y));
+            }
+        }
+        // Turning refreshes one sky, one diffuse and six reflection levels even with two views.
+        scene.views.push_back(view);
+        scene.views.back().target = make_target(*fixture, TARGET_SIZE);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const u32 pair = fixture->stats().dispatches;
+        sun.direction = glm::normalize(math::vec3(0.1f, -0.5f, 1.0f));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().dispatches == pair + 8);
+        sky.haze += 0.25f;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().dispatches == pair + 10);
+    }
+
     TEST_CASE("gpu - a lit sphere shades brightest at the centre, dark at the rim and black outside [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         log_capture logs = {};

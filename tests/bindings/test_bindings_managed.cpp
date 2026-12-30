@@ -73,6 +73,7 @@
     #include "conjure/renderer/sprite_sheet.h"
     #include "conjure/renderer/texture_asset.h"
     #include "engine/subsystems/renderer_components.h"
+    #include "engine/subsystems/renderer_subsystem.h"
 #endif
 
 #include <array>
@@ -1584,8 +1585,8 @@ TEST_SUITE("bindings/bindings_managed") {
         const ecs::entity entity = fixture.create("probe");
         const scripting::script_entry_id probe = fixture.attach(entity, MIRROR_PROBE);
         const i64 total = fixture.field_i64(probe, "Total");
-        // 23 scene, physics, and audio mirrors, then Inactive and eight renderer mirrors.
-        CHECK(total == 32);
+        // 23 scene, physics, and audio mirrors, then Inactive and eleven renderer mirrors.
+        CHECK(total == 35);
         CHECK(fixture.field_i64(probe, "LocalTransformRead") == 1);
         CHECK(fixture.field_i64(probe, "RigidBodyAdded") == 1);
         CHECK(fixture.field_i64(probe, "PlatformDefaults") == 1);
@@ -1593,13 +1594,14 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "CameraExists") == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
 #if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
-        // Without the renderer its components are never registered: the eight mirrors resolve to 0, the Sprite
+        // Without the renderer its components are never registered: the eleven mirrors resolve to 0, the Sprite
         // round trip throws, Camera.Exists stays false instead of throwing and the camera entries are stubs.
         MESSAGE("this build has no renderer: its mirrors must stay unresolved; the Sprite round trip is skipped");
-        CHECK(fixture.field_i64(probe, "Resolved") == total - 8);
+        CHECK(fixture.field_i64(probe, "Resolved") == total - 11);
         CHECK(
           fixture.field_string(probe, "Unresolved") ==
-          "Sprite CameraSettings Light RenderSettingsData PostProcessData PostProcessVolumeData "
+          "Sprite CameraSettings Light Skylight LineData TrailData "
+          "RenderSettingsData PostProcessData PostProcessVolumeData "
           "SpriteAnimationData ParticleEmitter "
         );
         CHECK(fixture.field_string(probe, "Errors").starts_with("InvalidOperationException"));
@@ -2018,6 +2020,70 @@ TEST_SUITE("bindings/bindings_managed") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("bindings_managed - Skylight field limits and warmed frame edits [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        const auto sun = fixture.create("Sun");
+        auto &world = *fixture.app().context().world;
+        CONJURE_REQUIRE_OK(world.add<renderer::skylight_component>(sun));
+        const auto probe = fixture.attach(sun, "Conjure.TestScripts.SkylightProbe", 8);
+        for (const auto field : {"Defaults", "OffWrite", "Bounded", "Clock"}) {
+            CAPTURE(field);
+            CHECK(fixture.field_i64(probe, field) == 1);
+        }
+        CHECK(fixture.field_i64(probe, "Frames") == 8);
+        CHECK(fixture.field_i64(probe, "Bytes") == 0);
+        const auto &sky = CONJURE_REQUIRE_NOT_NULL(world.get<const renderer::skylight_component>(sun));
+        CHECK(sky.glow == 0.75f);
+        CHECK(sky.colour == math::vec3(0.75f));
+        CHECK_FALSE(sky.dayClock);
+        CHECK(sky.dayLength == 0.1f);
+    }
+
+    TEST_CASE("bindings_managed - switching Skylights in Update changes that frame [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        const auto assembly = test_scripts_assembly();
+        headless_engine_options options = {};
+        options.jobThreadCount = 0;
+        options.enablePhysics = false;
+        options.enableAudio = false;
+        options.enableScripting = true;
+        options.gameAssembly = &assembly;
+        options.addSubsystems = &add_bindings;
+        headless_engine game(options);
+        REQUIRE(game.renderer_enabled());
+        auto &context = game.context();
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.scripting);
+        REQUIRE(runtime.is_assembly_loaded());
+        const auto day = game.active_scene().create_entity(core::string_id("Day"));
+        const auto night = game.active_scene().create_entity(core::string_id("Night"));
+        CONJURE_REQUIRE_OK(day);
+        CONJURE_REQUIRE_OK(night);
+        using sky = renderer::skylight_component;
+        CONJURE_REQUIRE_OK(context.world->add<sky>(day.value()));
+        CONJURE_REQUIRE_OK(context.world->add<sky>(night.value()));
+        const auto type = context.components->id_of<sky>();
+        CONJURE_REQUIRE_OK(context.world->set_component_enabled(night.value(), type, false));
+        const auto probe = runtime.add_script(day.value(), scripting::script_name_hash(
+          "Conjure.TestScripts.SkylightSwitchProbe"), core::json::document::object().root());
+        REQUIRE(probe.is_valid());
+        auto *subsystem = engine::renderer_subsystem::find(game.application().subsystems());
+        REQUIRE(subsystem != nullptr);
+        engine::render_extract_runner extract(context, *subsystem);
+        for (const auto expected : {night.value(), day.value()}) {
+            game.step_frames(1);
+            renderer::render_scene frame = {};
+            extract.run(frame);
+            REQUIRE(frame.lights.size() == 1);
+            CHECK(frame.lights.front().entityId == expected.index);
+        }
+        const auto collected = runtime.collect_entry_fields(probe);
+        CONJURE_REQUIRE_OK(collected);
+        CHECK(collected.value().root()["Both"].as_i64() == 1);
+        CHECK(collected.value().root()["Deferred"].as_i64() == 1);
+        CHECK(collected.value().root()["Restored"].as_i64() == 1);
+    }
+
     TEST_CASE(
       "bindings_managed - Particles.Emit waits for a reserved emitter and preserves both bursts [dotnet]" *
       doctest::timeout(120)

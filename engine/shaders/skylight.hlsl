@@ -34,6 +34,15 @@ float4 ps_main(fullscreen_output input) : SV_Target0 {
     float limit = exp2(log2(MAX_DISC_RADIANCE_PER_LUX) * rise);
     float factor = min(1.0 / (SKY_PI * projected * projected), limit);
     sky += gSky[2].rgb * (disc * factor);
+    float glow = gView.environmentParams.w;
+    if (glow > 0.0) {
+        // The halo fades with the square of the distance, so a stronger one also reaches further instead of
+        // growing a hard edge. It ends a quarter turn from the sun. Chord distances keep even a tiny sun soft.
+        float ratio = separation / max(0.02, 3.0 * radius);
+        float halo = 0.2 / (1.0 + ratio * ratio) * saturate(1.0 - 0.5 * separation * separation);
+        float intensity = glow * halo * smoothstep(-limb, limb, height);
+        sky += min(gSky[2].rgb, 65504.0) * intensity;
+    }
     // Stable, approximately one display code of noise in dark gradients. Leave true black alone.
     float noise = frac(52.982 * frac(dot(input.position.xy, float2(0.06711, 0.00584)))) - 0.5;
     sky += noise * min(sky * 0.04, 0.007 * sqrt(sky));

@@ -71,11 +71,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <format>
 #include <initializer_list>
+#include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -455,6 +458,9 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(registry.find(core::string_id(renderer::POST_PROCESS_COMPONENT_TYPE_NAME)).is_valid());
         CHECK(registry.find(core::string_id(renderer::PARTICLE_EMITTER_COMPONENT_TYPE_NAME)).is_valid());
         CHECK(registry.find(core::string_id(renderer::POST_PROCESS_VOLUME_TYPE_NAME)).is_valid());
+        CHECK(registry.find(core::string_id(renderer::SKYLIGHT_COMPONENT_TYPE_NAME)).is_valid());
+        CHECK(registry.find(core::string_id("conjure.renderer.line")).is_valid());
+        CHECK(registry.find(core::string_id("conjure.renderer.trail")).is_valid());
         CHECK(app.context().assets->types().find(renderer::MESH_ASSET_TYPE_NAME) != nullptr);
         CHECK(app.context().renderer == nullptr);
         app.shutdown();
@@ -464,7 +470,7 @@ TEST_SUITE("engine/renderer_subsystem") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());
         const ecs::component_registry &registry = *app.context().components;
-        constexpr std::array<std::string_view, 10> TYPES = {
+        constexpr std::array<std::string_view, 13> TYPES = {
             renderer::MESH_RENDERER_COMPONENT_TYPE_NAME,
             renderer::SPRITE_COMPONENT_TYPE_NAME,
             renderer::CAMERA_COMPONENT_TYPE_NAME,
@@ -474,7 +480,10 @@ TEST_SUITE("engine/renderer_subsystem") {
             renderer::POST_PROCESS_COMPONENT_TYPE_NAME,
             renderer::SPRITE_ANIMATION_COMPONENT_TYPE_NAME,
             renderer::PARTICLE_EMITTER_COMPONENT_TYPE_NAME,
-            renderer::POST_PROCESS_VOLUME_TYPE_NAME
+            renderer::POST_PROCESS_VOLUME_TYPE_NAME,
+            renderer::SKYLIGHT_COMPONENT_TYPE_NAME,
+            "conjure.renderer.line",
+            "conjure.renderer.trail"
         };
         for (const std::string_view type : TYPES) {
             CAPTURE(type);
@@ -1913,6 +1922,146 @@ TEST_SUITE("engine/renderer_subsystem") {
         const auto &box = extracted.particleGroups.front().bounds;
         CHECK(box.is_valid());
         CHECK(box.extents().x >= effect.startSize * 0.707f);
+    }
+
+    TEST_CASE("renderer_subsystem - every active Skylight clock continues local turns in scaled Play time") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        bounds_fixture fixture(true);
+        auto &app = fixture.app;
+        auto &world = *app.context().world;
+        auto &active = app.context().scenes->active();
+        using sky = renderer::skylight_component;
+        const auto parent = active.create_entity(core::string_id("Orbit"));
+        CONJURE_REQUIRE_OK(parent);
+        const auto sun = active.create_entity(core::string_id("Sun"), parent.value());
+        const auto other = active.create_entity(core::string_id("Other"));
+        CONJURE_REQUIRE_OK(sun);
+        CONJURE_REQUIRE_OK(other);
+        const auto tilted = glm::angleAxis(0.7f, math::vec3(0.0f, 0.0f, 1.0f));
+        const auto facing = glm::angleAxis(0.4f, math::vec3(0.0f, 1.0f, 0.0f));
+        world.get<scene::local_transform>(parent.value())->rotation = tilted;
+        world.get<scene::local_transform>(sun.value())->rotation = facing;
+        sky settings = {};
+        CHECK_FALSE(settings.dayClock);
+        CHECK(settings.dayLength == 10.0f);
+        CONJURE_REQUIRE_OK(world.add<sky>(sun.value(), settings));
+        settings.dayClock = true;
+        settings.dayLength = 0.1f;
+        CONJURE_REQUIRE_OK(world.add<sky>(other.value(), settings));
+        const auto rotation = [&](ecs::entity entity) {
+            return world.get<const scene::local_transform>(entity)->rotation;
+        };
+        const auto turn = glm::angleAxis(math::PI / 60.0f, math::vec3(1.0f, 0.0f, 0.0f));
+        const auto tick = [&] { CONJURE_REQUIRE_OK(app.step_frame(0.1)); };
+        app.set_time_scale(0.5f);
+        app.set_simulation_mode(simulation_mode::RUNNING);
+        tick();
+        CHECK(rotation(sun.value()) == facing);
+        CHECK(glm::length(rotation(other.value()) - turn) < 1.0e-5f);
+        *world.get<sky>(sun.value()) = settings;
+        tick();
+        const auto after = rotation(sun.value());
+        CHECK(glm::length(after - facing * turn) < 1.0e-5f);
+        CHECK(glm::length(rotation(other.value()) - turn * turn) < 1.0e-5f);
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        tick();
+        CHECK(rotation(sun.value()) == after);
+        app.set_simulation_mode(simulation_mode::RUNNING);
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+        enable_component<sky>(world, other.value(), false);
+        tick();
+        CHECK(rotation(sun.value()) == after);
+        CHECK(glm::length(rotation(other.value()) - turn * turn) < 1.0e-5f);
+
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), true));
+        world.get<scene::local_transform>(sun.value())->rotation = turn;
+        tick();
+        CHECK(glm::length(rotation(sun.value()) - turn * turn) < 1.0e-5f);
+        auto *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene frame = {};
+        extraction.run(frame);
+        REQUIRE(frame.lights.size() == 1);
+        const auto expected = tilted * turn * turn * math::vec3(0.0f, -1.0f, 0.0f);
+        CHECK(glm::length(frame.lights.front().direction - expected) < 1.0e-5f);
+    }
+
+    TEST_CASE("renderer_subsystem - a 1440 minute day advances at 1000 Hz from each sun's actual rotation") {
+        bounds_fixture fixture(false);
+        auto &context = fixture.app.context();
+        auto &world = *context.world;
+        auto &scheduler = CONJURE_REQUIRE_NOT_NULL(context.scheduler);
+        using sky = renderer::skylight_component;
+        sky settings = {};
+        settings.dayClock = true;
+        settings.dayLength = 1440.0f;
+        std::array<ecs::entity, 3> suns = {};
+        for (auto &sun : suns) {
+            const auto made = context.scenes->active().create_entity(core::string_id("Sun"));
+            CONJURE_REQUIRE_OK(made);
+            sun = made.value();
+            CONJURE_REQUIRE_OK(world.add<sky>(sun, settings));
+        }
+
+        ecs::frame_info frame = {};
+        frame.deltaTime = 0.001f;
+        const auto update = [&] {
+            ++frame.frameIndex;
+            scheduler.run_phase(ecs::system_phase::UPDATE, frame);
+        };
+        const auto check_turns = [&](const std::array<f32, 3> &angles) {
+            std::array<math::quat, 3> start = {};
+            for (usize index = 0; index < suns.size(); ++index) {
+                start[index] = glm::angleAxis(angles[index], math::vec3(1.0f, 0.0f, 0.0f));
+                world.get<scene::local_transform>(suns[index])->rotation = start[index];
+            }
+            // Measure the small relative angle directly. acos of the dot in singles can report zero.
+            constexpr u32 STEPS = 4000;
+            update();
+            CONJURE_CHECK_NO_ALLOCATIONS(update());
+            for (u32 tick = 2; tick < STEPS; ++tick) {
+                update();
+            }
+            constexpr f64 EXPECTED = 2.0 * std::numbers::pi * 4.0 / 86400.0;
+            for (usize index = 0; index < suns.size(); ++index) {
+                CAPTURE(angles[index]);
+                const auto end = world.get<const scene::local_transform>(suns[index])->rotation;
+                const auto turn = glm::conjugate(glm::dquat(start[index])) * glm::dquat(end);
+                const f64 angle = 2.0 * std::atan2(turn.x, turn.w);
+                CHECK(std::abs(angle - EXPECTED) <= EXPECTED * 0.001);
+            }
+        };
+        check_turns({0.0f, math::PI * 0.5f, 2.4f});
+        // An external turn between frames replaces the old high-precision starting point.
+        check_turns({1.2f, -0.8f, 0.3f});
+    }
+
+    TEST_CASE("renderer_subsystem - a Skylight without locals rejects a non-finite pose and bounds its inputs") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d);
+        CONJURE_REQUIRE_OK(fixture.started);
+        ecs::world world(*fixture.services.components);
+        add_world_camera(world, true);
+        const auto sun = world.create_entity();
+        CONJURE_REQUIRE_OK(sun);
+        const auto invalid = std::numeric_limits<f32>::quiet_NaN();
+        auto pose = scene::render_world_transform{};
+        pose.matrix[1][1] = invalid;
+        CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(sun.value(), pose));
+        renderer::skylight_component sky = {};
+        sky.glow = 100.0f;
+        sky.colour = math::vec3(-0.5f, invalid, 0.25f);
+        sky.dayLength = invalid;
+        CONJURE_REQUIRE_OK(world.add<renderer::skylight_component>(sun.value(), sky));
+        renderer::render_scene frame = {};
+        fixture.extract(world, frame);
+        REQUIRE(frame.skylight.has_value());
+        CHECK(frame.skylight->glow == 10.0f);
+        CHECK(frame.skylight->colour == math::vec3(0.0f, 1.0f, 0.25f));
+        CHECK(frame.skylight->dayLength == 10.0f);
+        REQUIRE(frame.lights.size() == 1);
+        CHECK(frame.lights.front().direction == math::vec3(0.0f, -1.0f, 0.0f));
     }
 
     TEST_CASE("renderer_subsystem - particles respect Pause Step component removal and an off parent") {

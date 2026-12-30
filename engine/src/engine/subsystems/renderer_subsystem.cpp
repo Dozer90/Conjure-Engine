@@ -58,6 +58,7 @@
 #include <format>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -556,7 +557,10 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
         ));
         mObservers.push_back(world.observe(
           skyId, ecs::component_event::REMOVED,
-          [this](ecs::world &, ecs::entity, ecs::component_id, ecs::command_buffer &) { --mSkylightCount; }
+          [this](ecs::world &, ecs::entity entity, ecs::component_id, ecs::command_buffer &) {
+              --mSkylightCount;
+              mDayTurns.erase(entity);
+          }
         ));
         // Removing and re-adding the camera component need not change the entity generation.
         if (mServices->renderer != nullptr) {
@@ -593,6 +597,63 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
             ));
         }
     }
+
+    // Turn even the secondary suns, so switching one on screen never resets the day. UPDATE uses
+    // scaled game seconds. Script edits change the same transform and become the next starting point.
+    ecs::system_desc daylight = ecs::make_system<const renderer::skylight_component, scene::local_transform>(
+      core::string_id::intern("engine.day_clock"),
+      ecs::system_phase::UPDATE,
+      [this](ecs::system_context &step) {
+          const f64 delta = static_cast<f64>(step.delta_time());
+          if (mSkylightCount == 0) {
+              return;
+          }
+          step.view<const renderer::skylight_component, const scene::local_transform>()
+            .without<scene::disabled>()
+            .without<scene::inactive>()
+            .for_each([&](ecs::entity entity, const renderer::skylight_component &sun,
+                          const scene::local_transform &local) {
+                if (!sun.dayClock) {
+                    return;
+                }
+                const f32 length = glm::length(local.rotation);
+                if (!std::isfinite(length) || length <= 1.0e-6f) {
+                    return;
+                }
+                const f32 minutes = std::isfinite(sun.dayLength) ? std::clamp(sun.dayLength, 0.1f, 1440.0f) :
+                  renderer::skylight_component{}.dayLength;
+                auto &clock = mDayTurns[entity];
+                clock.active = true;
+                if (!std::isfinite(delta) || delta <= 0.0) {
+                    return;
+                }
+                // At 1,000 Hz a turn can be smaller than the gap between adjacent f32 values.
+                // Continue at full precision unless a script or the Inspector moved the sun.
+                if (local.rotation != clock.written) {
+                    clock.precise = glm::normalize(glm::dquat(local.rotation));
+                }
+                const f64 cycle = static_cast<f64>(minutes) * 60.0;
+                const f64 angle = (std::fmod(delta, cycle) / cycle) * (2.0 * std::numbers::pi);
+                const auto turn = glm::angleAxis(angle, glm::dvec3(1.0, 0.0, 0.0));
+                clock.precise = glm::normalize(clock.precise * turn);
+                clock.written = math::quat(clock.precise);
+                step.world().get<scene::local_transform>(entity)->rotation = clock.written;
+            });
+
+          // The component observer covers removal. Unticking the clock or disabling a parent
+          // needs no structural change to the Skylight, so forget those entries here.
+          for (auto it = mDayTurns.begin(); it != mDayTurns.end();) {
+              if (!it->second.active) {
+                  it = mDayTurns.erase(it);
+              } else {
+                  it->second.active = false;
+                  ++it;
+              }
+          }
+      }
+    );
+    daylight.flags = ecs::system_flags::MAIN_THREAD;
+    CONJURE_TRY(scheduler.add_system(std::move(daylight)));
 
     // Resolve stills even in Edit and headless games. Every view shares the one simulated advance.
     ecs::system_desc sprites = ecs::make_system<
@@ -713,6 +774,7 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mTrails.reset();
     mVolumeCount = 0;
     mSkylightCount = 0;
+    mDayTurns.clear();
     mSkies.clear();
     mWarnedSkies.clear();
     mExtraSun = {};
@@ -1186,6 +1248,8 @@ namespace {
             );
         };
         value.sunSize = limit(value.sunSize, 0.01f, 90.0f, fallback.sunSize);
+        value.glow = limit(value.glow, 0.0f, 10.0f, fallback.glow);
+        value.dayLength = limit(value.dayLength, 0.1f, 1440.0f, fallback.dayLength);
         value.colour = colour(value.colour, fallback.colour);
         value.strength = limit(value.strength, 0.0f, 100000.0f, fallback.strength);
         value.air = limit(value.air, 0.0f, 16.0f, fallback.air);

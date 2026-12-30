@@ -17,6 +17,7 @@ namespace conjure::renderer {
     /// </summary>
     struct skylight_component {
         f32 sunSize = 0.53f;
+        f32 glow = 0.0f;   // Disc halo only, independent of sunlight and reflections.
         math::vec3 colour = math::vec3(1.0f);
         f32 strength = 3.0f;
         bool shadows = true;
@@ -28,6 +29,8 @@ namespace conjure::renderer {
         f32 planetRadius = 6371.0f;
         math::vec3 nightColour = math::vec3(0.12f, 0.24f, 0.60f);
         f32 nightStrength = 0.04f;
+        bool dayClock = false;
+        f32 dayLength = 10.0f;   // Game minutes per turn about local X. The rotation is the clock.
 
         [[nodiscard]] bool operator==(const skylight_component &) const noexcept = default;
     };

@@ -98,6 +98,34 @@ public sealed class ComponentApi : FeatureScript
         Light light = Light.Default;
         light.LightData.Intensity = 20.0f;
         RoundTrip("Light", Light.Default, light);
+        Skylight sky = Skylight.Default;
+        sky.Glow = 2f;
+        sky.DayClock = true;
+        sky.DayLength = 8f;
+        RoundTrip("Skylight", Skylight.Default, sky);
+        LineData line = LineData.Default;
+        line.Points[1] = Vector3.UnitY;
+        RoundTrip("LineData", LineData.Default, line);
+        TrailData trail = TrailData.Default;
+        trail.Lifetime = 2f;
+        RoundTrip("TrailData", TrailData.Default, trail);
+        FeatureCheck.Run("ComponentApi.LineAndTrail", () =>
+        {
+            Entity scratch = Entity.Create();
+            try
+            {
+                scratch.AddComponent(line);
+                scratch.AddComponent(trail);
+                scratch.Line.SetPoints(new[] { Vector3.Zero, Vector3.UnitZ });
+                scratch.Trail.Clear();
+                LineData saved = scratch.GetComponent<LineData>();
+                return FeatureCheck.Equal("The runtime path leaves saved points alone", saved.Points[1], Vector3.UnitY);
+            }
+            finally
+            {
+                scratch.Destroy();
+            }
+        });
         RenderSettingsData settings = RenderSettingsData.Default;
         settings.Priority = 3;
         RoundTrip("RenderSettingsData", RenderSettingsData.Default, settings);

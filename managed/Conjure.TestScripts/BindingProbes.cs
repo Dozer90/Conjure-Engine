@@ -474,6 +474,126 @@ public sealed class BindingHelperProbe : ScriptBehaviour
     private static string Parse(string text) => AssetId.TryParse(text, out AssetId id) ? id.ToString() : "";
 }
 
+/// <summary>Drive the same sun through a copy, a writable query and repeated frame updates.</summary>
+public sealed class SkylightProbe : ScriptBehaviour
+{
+    public int Defaults;
+    public int OffWrite;
+    public int Bounded;
+    public int Clock;
+    public int Frames;
+    public long Bytes;
+
+    protected override void OnStart()
+    {
+        Skylight sky = Skylight.Default;
+        Defaults = GetComponent<Skylight>().Equals(sky) ? 1 : 0;
+        SetComponentEnabled<Skylight>(false);
+        sky.SunSize = 2f;
+        sky.Glow = 5f;
+        sky.Colour = new Vector3(0.5f);
+        sky.Strength = 1.25f;
+        sky.Shadows = false;
+        sky.Air = 2f;
+        sky.Haze = 3f;
+        sky.Ozone = 4f;
+        sky.GroundColour = new Vector3(0.4f);
+        sky.HorizonOffset = -2f;
+        sky.PlanetRadius = 3000f;
+        sky.NightColour = new Vector3(0.8f);
+        sky.NightStrength = 0.5f;
+        sky.DayClock = true;
+        sky.DayLength = 15f;
+        SetComponent(sky);
+        OffWrite = !IsComponentEnabled<Skylight>() && GetComponent<Skylight>().Equals(sky) ? 1 : 0;
+        SetComponentEnabled<Skylight>(true);
+        using (ComponentQuery query = ComponentQuery.Begin<Skylight>())
+        {
+            while (query.NextChunk(out ChunkView chunk))
+            {
+                Span<Skylight> skies = chunk.Get<Skylight>(0);
+                for (int index = 0; index < chunk.Count; ++index)
+                {
+                    skies[index].Colour = new Vector3(-1f, float.NaN, 0.25f);
+                    skies[index].DayLength = 0f;
+                    skies[index].Glow = 20f;
+                    skies[index].Strength = float.PositiveInfinity;
+                }
+            }
+        }
+        sky = GetComponent<Skylight>();
+        Bounded = sky.Colour == new Vector3(0f, 1f, 0.25f) && sky.DayLength == 0.1f && sky.Glow == 10f
+            && sky.Strength == Skylight.Default.Strength ? 1 : 0;
+        sky.DayClock = false;
+        SetComponent(sky);
+        Skylight.SetTimeOfDay(Transform, 9f);
+        Skylight.SetTimeOfDay(Transform, float.NaN);
+        Clock = MathF.Abs(Skylight.GetTimeOfDay(Transform) - 9f) < 0.0001f && Transform.Up.Z < -0.7f ? 1 : 0;
+        Paint(0.5f);
+        _ = GC.GetAllocatedBytesForCurrentThread();
+    }
+
+    private void Paint(float value)
+    {
+        Transform sun = Transform;
+        sun.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, value);
+        Skylight sky = GetComponent<Skylight>();
+        sky.Glow = value;
+        sky.Air = value;
+        sky.Haze = value;
+        sky.Strength = value;
+        sky.DayClock = Frames is >= 1 and <= 6;
+        sky.Colour = new Vector3(value);
+        SetComponent(sky);
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        ++Frames;
+        // One scaled tick between adjacent script calls, starting from the last script write.
+        if (Frames is >= 3 and <= 7)
+        {
+            float previous = (Frames & 1) == 0 ? 0.25f : 0.75f;
+            float expected = 12f + previous * (12f / MathF.PI) + deltaTime * 4f;
+            Clock &= MathF.Abs(Skylight.GetTimeOfDay(Transform) - expected) < 0.0001f ? 1 : 0;
+        }
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Paint((Frames & 1) == 1 ? 0.25f : 0.75f);
+        Bytes += GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+}
+
+/// <summary>Switch skies in Update, first immediately and then inside a query.</summary>
+public sealed class SkylightSwitchProbe : ScriptBehaviour
+{
+    public int Frames;
+    public int Both;
+    public int Deferred;
+    public int Restored;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Entity night = Conjure.Entity.Find("Night");
+        ++Frames;
+        if (Frames == 1)
+        {
+            night.SetComponentEnabled<Skylight>(true);
+            Both = IsComponentEnabled<Skylight>() && night.IsComponentEnabled<Skylight>() ? 1 : 0;
+            SetComponentEnabled<Skylight>(false);
+        }
+        else if (Frames == 2)
+        {
+            using (ComponentQuery query = ComponentQuery.Begin<Skylight>())
+            {
+                SetComponentEnabled<Skylight>(true);
+                night.SetComponentEnabled<Skylight>(false);
+                Deferred = !IsComponentEnabled<Skylight>() && night.IsComponentEnabled<Skylight>() ? 1 : 0;
+            }
+            Restored = IsComponentEnabled<Skylight>() && !night.IsComponentEnabled<Skylight>() ? 1 : 0;
+        }
+    }
+}
+
 /// <summary>
 /// Resolves every [NativeComponent] mirror against the native registry (layout hash included), reads the
 /// entity's LocalTransform, adds a RigidBodyData and round-trips a Sprite: AddComponent writes the bytes the native
@@ -530,6 +650,9 @@ public sealed class BindingMirrorProbe : ScriptBehaviour
         Check<Sprite>();
         Check<CameraSettings>();
         Check<Light>();
+        Check<Skylight>();
+        Check<LineData>();
+        Check<TrailData>();
         Check<RenderSettingsData>();
         Check<PostProcessData>();
         Check<PostProcessVolumeData>();

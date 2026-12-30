@@ -1438,7 +1438,8 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(glm::dot(pose->forward(), glm::normalize(-pose->position)) > 0.9999f);
         const auto look = camera.root()["components"]["conjure.renderer.post_process"];
         CHECK(look["overridePostProcess"].as_bool());
-        CHECK(look["postProcess"]["exposureCompensation"].as_f32() == doctest::Approx(1.5f));
+        CHECK(look["postProcess"]["exposureCompensation"].as_f32() == doctest::Approx(1.0f));
+        CHECK(look["postProcess"]["minEv100"].as_f32() == doctest::Approx(-3.0f));
         const auto sun = get("Sun");
         const auto light = sun.root()["components"]["conjure.renderer.light"]["lightData"];
         CHECK(light["type"].as_string() == "DIRECTIONAL");

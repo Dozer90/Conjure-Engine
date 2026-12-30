@@ -1795,8 +1795,27 @@ TEST_SUITE("editor/ui/volume_handles") {
                 CHECK(cave.shows(cave.side(axis)) == select);
             }
             CHECK(cave.shows(cave.fade()) == select);
-            // The Move tool's blue plane has the accent's colour and the same strength as the three hidden edges.
-            CHECK(cave.lines(97) == (tool == gizmo_operation::TRANSLATE ? 4 : 3));
+
+            // Move's blue XY plane uses the same ink. Count the actual rear edges at their
+            // projected endpoints. Each has two opaque vertices at each end of its stroke.
+            const auto box = cave.shape();
+            const auto back = box.centre - box.halfSize;
+            auto ink = token(kit::colour_token::ACCENT);
+            ink.a = 97;
+            const auto at_corner = [&](const math::vec3 &corner) {
+                const auto point = cave.view.at(corner);
+                return vertices_in(cave.view.panel, ink, kit::rect::at(point - 2.0f, math::vec2(4.0f)));
+            };
+            CHECK(at_corner(back) == 6);
+            usize rearEdges = 0;
+            for (glm::length_t axis = 0; axis < 3; ++axis) {
+                auto end = back;
+                end[axis] += 2.0f * box.halfSize[axis];
+                if (at_corner(end) == 2) {
+                    ++rearEdges;
+                }
+            }
+            CHECK(rearEdges == 3);
         }
     }
 

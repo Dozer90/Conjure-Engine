@@ -2545,6 +2545,9 @@ namespace conjure::editor::ui {
         // recording them (play.stop restores the snapshot) and warns once with UNRECORDED_PLAY_EDIT.
         if (info.reflection != nullptr) {
             changed = mDrawers->draw_object(*info.reflection, edited, false, section, walk);
+            if (typeName == skylight_rows::TYPE) {
+                skylight_rows::draw_time(context, section, valueScope, values.selection);
+            }
         } else if (edited.root().is_object() && edited.root().size() > 0) {
             changed = mDrawers->draw_json(title, edited, false, section, walk);
         } else {

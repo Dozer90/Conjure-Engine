@@ -35,7 +35,10 @@ with static_asserted sizes; the tests re-read the HLSL defines to keep the two i
 
 ### Skylight
 
-The first light in a scene with a Skylight supplies the disc direction and the transmitted sunlight.
+The optional day clock advances each active Skylight's local rotation about X in UPDATE using scaled
+seconds. Noon is the highest point of the orbit, or the +Z point for a vertical axis. Only the
+rotation is stored. The first light in a scene with a Skylight supplies the disc direction and the
+transmitted sunlight.
 `skylight.cpp` uses the program table and shader loader below on first use. Before any camera draws,
 it integrates 24 steps per direction in a shared 128 by 128 linear HDR sky table. Air, haze, ozone,
 planet radius and ground colour determine two cached textures, 256 by 128 for transmission and 32 by
@@ -43,7 +46,9 @@ planet radius and ground colour determine two cached textures, 256 by 128 for tr
 on Sébastien Hillaire, *A Scalable and Production Ready Sky and Atmosphere Rendering Technique* (2020).
 The sun and the sky use a common white balance for default air at 40 degrees elevation.
 
-The sky pass adds the disc at screen resolution. A switch between this sky and a picture starts a
+The sky pass adds the disc and its optional halo at screen resolution. Glow travels in the view
+constants, so changing it reuses every table and leaves reflections and lighting alone.
+A switch between this sky and a picture starts a
 fresh automatic exposure measurement in each affected view. Manual exposure still comes from that
 view's settings.
 

@@ -269,7 +269,7 @@ TEST_SUITE("renderer/shader_asset") {
 
     TEST_CASE("shader_asset - built_in_programs lists every pass program once") {
         const std::span<const shader_program_desc> programs = shader_asset::built_in_programs();
-        CHECK(programs.size() == 31);
+        CHECK(programs.size() == 37);
         std::set<std::string> keys = {};
         for (const shader_program_desc &program : programs) {
             CHECK_FALSE(program.name.empty());
@@ -300,6 +300,12 @@ TEST_SUITE("renderer/shader_asset") {
         CHECK(keys.contains("clear||"));
         CHECK(keys.contains("imgui||"));
         CHECK(keys.contains("ibl_brdf_lut||"));
+        CHECK(keys.contains("skylight||"));
+        CHECK(keys.contains("skylight_transmission||"));
+        CHECK(keys.contains("skylight_multiple||"));
+        CHECK(keys.contains("skylight_table||"));
+        CHECK(keys.contains("skylight_diffuse||"));
+        CHECK(keys.contains("skylight_specular||"));
     }
 
     TEST_CASE("shader_asset - the Scene outline reuses the sprite vertex stage with a separate mask pixel stage") {

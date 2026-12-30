@@ -96,7 +96,7 @@ struct gpu_view_constants {
     uint4 counts;                       // 368: tileCountX, tileCountY, lightCount, directionalLightCount
     uint4 flags;                        // 384: view flags, cascadeCount, frameIndex, shadow light index
     float4 ssaoParams;                  // 400: radius, intensity, thickness, unused
-    float4 environmentParams;           // 416: ibl intensity, sky rotation, prefiltered mip count - 1, unused
+    float4 environmentParams;           // 416: ibl intensity, sky rotation, prefiltered mip count - 1, sun glow
     float4 shadowParams;                // 432: cascade texel size, pcf radius texels, normal offset texels, atlas texel size
     float4 postProcess;                 // 448: bloom intensity, operator, white point, agx look
     float4 cascadeSplits;               // 464: far view depth of each cascade

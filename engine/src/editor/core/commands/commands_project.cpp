@@ -206,14 +206,14 @@ namespace conjure::editor::support {
                 CONJURE_TRY_ASSIGN(const auto cameraId, access::resolve_component_type(context.components(), "camera"));
                 const auto mainCamera = core::json::object({{"isMain", true}});
                 CONJURE_TRY(access::add_component(scene, camera, cameraId, mainCamera.root()));
-                // Automatic exposure alone aims for a picture that looks like dusk.
+                // Brighten daylight by one stop and limit adaptation so night stays dark.
                 CONJURE_TRY_ASSIGN(
                   const auto lookId,
                   access::resolve_component_type(context.components(), "post_process")
                 );
                 const auto brighter = core::json::object({
                   {"overridePostProcess", true},
-                  {"postProcess", core::json::object({{"exposureCompensation", 1.5f}})},
+                  {"postProcess", core::json::object({{"exposureCompensation", 1.0f}, {"minEv100", -3.0f}})},
                 });
                 CONJURE_TRY(access::add_component(scene, camera, lookId, brighter.root()));
                 const auto pose = math::transform::look_at(

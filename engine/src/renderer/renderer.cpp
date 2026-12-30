@@ -2046,7 +2046,11 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
       0.0f
     );
     if (stateOfView.sky) {
-        constants.environmentParams = math::vec4(1.0f, 0.0f, skylight_resources::last_level(), 0.0f);
+        // Keep the camera-only halo out of the shared sky and reflection table keys.
+        const f32 glow = scene.skylight->glow;
+        constants.environmentParams = math::vec4(
+          1.0f, 0.0f, skylight_resources::last_level(), std::isfinite(glow) ? std::clamp(glow, 0.0f, 10.0f) : 0.0f
+        );
     }
     constants.shadowParams = math::vec4(
       1.0f / static_cast<f32>(state.frame.cascade_resolution()),
