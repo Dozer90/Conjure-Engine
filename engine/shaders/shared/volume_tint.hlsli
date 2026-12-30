@@ -32,11 +32,13 @@ float closest_to_box(float3 origin, float3 ray, float3 halfSize) {
         return 0.5 * (lastIn + firstOut);
     }
     float3 weights = speed * speed;
-    float3 entering = weights * step(lastIn, enter);
-    float3 exiting = weights * step(leave, firstOut);
+    float3 entering = step(lastIn, enter);
+    float3 exiting = step(leave, firstOut);
     float3 active = entering + exiting;
-    float t = (dot(entering, enter) + dot(exiting, leave)) / (active.x + active.y + active.z);
-    float3 outside = weights * max(step(t, enter), step(leave, t));
+    float t = (dot(weights * entering, enter) + dot(weights * exiting, leave)) / dot(weights, active);
+    // The first two always count. Rounding can put t just inside one of them, and without it a ray almost
+    // parallel to the other slab would follow that slab's far entry out of the picture.
+    float3 outside = weights * max(active, max(step(t, enter), step(leave, t)));
     return dot(outside, clamp(t, enter, leave)) / (outside.x + outside.y + outside.z);
 }
 

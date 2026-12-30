@@ -1795,7 +1795,8 @@ TEST_SUITE("editor/ui/volume_handles") {
                 CHECK(cave.shows(cave.side(axis)) == select);
             }
             CHECK(cave.shows(cave.fade()) == select);
-            CHECK(cave.lines(97) == 3);
+            // The Move tool's blue plane has the accent's colour and the same strength as the three hidden edges.
+            CHECK(cave.lines(97) == (tool == gizmo_operation::TRANSLATE ? 4 : 3));
         }
     }
 
@@ -2087,6 +2088,8 @@ TEST_SUITE("editor/ui/volume_handles") {
         const auto grip = cave.radius();
         cave.drag(grip, -1.2f, false);
         REQUIRE(cave.data().radius < 0.5f);
+        // A frame draws the volume before the pointer changes it.
+        cave.view.draw();
         CHECK_FALSE(cave.has_handles());
         CHECK(cave.context.undo().has_transaction(0));
         cave.view.mouse(cave.at(grip, 0.5f), true, 2);
@@ -2382,6 +2385,7 @@ TEST_SUITE("editor/ui/volume_handles") {
     TEST_CASE("volume_handles - the 2D Scene view asks for the tint around its own camera") {
         selection_pictures test = {};
         auto &context = test.editor.context();
+        (void) test.editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
         context.selection().set(guids_of(test.add("Cave", VOLUME_TYPE)));
         test.frame();
         REQUIRE(test.request() != nullptr);

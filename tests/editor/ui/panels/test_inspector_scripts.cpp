@@ -912,6 +912,9 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
             CHECK(same_json_value(view.own(a).root(), view.own(aloneA).root()));
             CHECK(same_json_value(view.own(b).root(), view.own(aloneB).root()));
         }
+        // As a double, a long this large would end on the number before it.
+        CHECK(view.own(a).root()["Far"] == parsed("9007199254740993").root());
+        CHECK(view.own(b).root()["Far"] == parsed("9007199254740993").root());
     }
 
     TEST_CASE("inspector_scripts - a field that follows the code keeps doing so until an edit gives it another value") {

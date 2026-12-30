@@ -67,7 +67,8 @@ float4 volume_tint(float2 uv) {
     if (gDrawParam1 > 0.0) {
         depth = gSelection.Load(int3(uint2(uv * gView.viewportSize.xy), 0));
     }
-    float stop = length(origin) + length(size.xyz) + centre.w + size.w;
+    // A little past the whole shape. A ray through the centre would otherwise end on the far outline itself.
+    float stop = 1.01 * (length(origin) + length(size.xyz) + centre.w + size.w);
     if (farPoint.w > 0.0) {
         stop = min(stop, length(farPoint.xyz / farPoint.w - start));
     }

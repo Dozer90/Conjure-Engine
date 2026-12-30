@@ -19,6 +19,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
@@ -32,6 +33,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -243,6 +245,24 @@ namespace conjure::editor::ui::entity_menu {
             );
         }
 
+        constexpr std::string_view TOO_LARGE = "The change exceeds the Undo budget.";
+
+        // The label names the step in the Undo history ("Edit selected objects"). In a sentence it goes on in
+        // small letters.
+        void warn_refused(std::string_view label, std::string_view reason) {
+            std::string action(label);
+            if (!action.empty()) {
+                action.front() = core::str::to_lower(action.front());
+            }
+            CONJURE_LOG_WARN(LOG_EDITOR, "Cannot {}. {}", action, reason);
+        }
+
+        // A command that is too large to undo tells its client to send it by itself, which nobody at the editor can do.
+        void warn_refused(std::string_view label, const core::error &reason) {
+            const bool large = classify_error(reason) == protocol_error_code::UNDO_TOO_LARGE;
+            warn_refused(label, large ? TOO_LARGE : std::string_view(reason.message()));
+        }
+
         [[nodiscard]] bool finish(
           editor_context &context,
           command_dispatcher::batch_state &batch,
@@ -254,7 +274,7 @@ namespace conjure::editor::ui::entity_menu {
                 if (created.size() > 1) {
                     CONJURE_LOG_WARN(LOG_EDITOR, "These copies exceed the Undo budget. Duplicate fewer at a time.");
                 } else {
-                    CONJURE_LOG_WARN(LOG_EDITOR, "Cannot {}. The change exceeds the Undo budget.", batch.entry.label);
+                    warn_refused(batch.entry.label, TOO_LARGE);
                 }
                 return false;
             }
@@ -277,7 +297,7 @@ namespace conjure::editor::ui::entity_menu {
             const auto result = group(context, selected, batch);
             if (!result.has_value()) {
                 roll_back(context, batch.entry, before);
-                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot create parent. {}", result.get_error().message());
+                warn_refused(batch.entry.label, result.get_error());
                 return false;
             }
             return finish(context, batch, before, std::array{result.value()});
@@ -296,7 +316,7 @@ namespace conjure::editor::ui::entity_menu {
             const auto result = context.dispatcher().run_step(step, batch);
             if (!result.has_value()) {
                 roll_back(context, batch.entry, before);
-                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot {}. {}", label, result.get_error().message());
+                warn_refused(label, result.get_error());
                 return false;
             }
         }
