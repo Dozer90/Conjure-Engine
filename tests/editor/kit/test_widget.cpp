@@ -321,6 +321,21 @@ TEST_SUITE("editor/kit/widget") {
         CHECK(sum == 3u * 136u);
     }
 
+    TEST_CASE("field_id - the id of the hidden label, and asking for it allocates nothing") {
+        // The Console asks for its two fields' ids in every frame. The key is longer than a string holds inline.
+        kit_test::kit_test_frame frame;
+        constexpr std::string_view KEY = "a_field_key_longer_than_a_string_holds_inline";
+        u32 id = 0;
+        u32 expected = 0;
+        const auto body = [&] {
+            CONJURE_CHECK_NO_ALLOCATIONS(id = field_id(KEY));
+            expected = widget_id("##a_field_key_longer_than_a_string_holds_inline");
+        };
+        (void) frame.frame(body);
+        CHECK(id != 0);
+        CHECK(id == expected);
+    }
+
     TEST_CASE("submit - measures with the kit's metrics, takes the slot, draws and returns the widget's reply") {
         // The pure half: the size from fixed metrics, no ImGui.
         const fixed_text_metrics metrics;

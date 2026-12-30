@@ -96,8 +96,7 @@ namespace conjure::editor::kit {
     }
 
     u32 field_id(std::string_view key) {
-        const std::string label = std::format("##{}", key);
-        return widget_id(label);
+        return widget_id(detail::hidden_label(key).view());
     }
 
     math::vec2 layout_cursor() {
