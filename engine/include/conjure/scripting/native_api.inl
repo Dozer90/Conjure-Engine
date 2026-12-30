@@ -316,3 +316,7 @@ CONJURE_NATIVE_FN(render, trail_clear, int32_t, (uint64_t entity))
 CONJURE_NATIVE_FN(scene, request_tracked, int32_t,
   (const char *path, int32_t length, const conjure_uuid *scene, int32_t additive, uint32_t *request))
 CONJURE_NATIVE_FN(scene, load_result, int32_t, (uint32_t request, int32_t *done, char *utf8, int32_t capacity))
+// Camera at the drawn pose. The optional viewport is x, y, width, height in game pixels.
+CONJURE_NATIVE_FN(camera, drawn_ray, int32_t,
+  (uint64_t camera, const conjure_vec2 *screenPixels, const conjure_vec4 *viewport,
+   conjure_vec3 *outOrigin, conjure_vec3 *outDirection))

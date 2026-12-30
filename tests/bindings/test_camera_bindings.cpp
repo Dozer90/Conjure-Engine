@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/approx.h"
 #include "bindings_test_support.h"
 
@@ -16,6 +17,7 @@
 #include "conjure/renderer/components.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/transform_system.h"
 #include "engine/subsystems/renderer_components.h"
 
 #include <array>
@@ -181,6 +183,197 @@ TEST_SUITE("bindings/camera_bindings") {
         CHECK(std::abs(glm::length(to_math(direction)) - 1.0f) < ROUND_TRIP_TOLERANCE);
     }
 
+    TEST_CASE("camera - a stationary key under a moving rig stays on the drawn ray between steps") {
+        camera_fixture fixture = {};
+        auto &base = fixture.base;
+        const ecs::entity body = base.create("body");
+        const ecs::entity eye = base.create("camera", body);
+        CONJURE_REQUIRE_OK(base.world.add<renderer::camera_component>(eye));
+        scene::interpolated_transform poses = {};
+        poses.previous.position.x = -2.0f;
+        poses.current.position.x = 6.0f;
+        const auto local = scene::local_transform::from_transform(poses.current);
+        CONJURE_REQUIRE_OK(base.active().set_local_transform(body, local));
+        CONJURE_REQUIRE_OK(base.world.add<scene::interpolated_transform>(body, poses));
+        base.time.interpolationAlpha = 0.25f;
+        const u64 id = eye.to_u64();
+        const conjure_vec2 centre = {640.0f, 360.0f};
+        conjure_vec3 origin = {};
+        conjure_vec3 direction = {};
+        // The key is at (0, 0, -1). The old simulation ray is six metres to its right.
+        REQUIRE(fixture.api().camera_screen_ray(id, &centre, &origin, &direction) == 1);
+        CHECK(origin.x == 6.0f);
+        REQUIRE(fixture.api().camera_drawn_ray(id, &centre, nullptr, &origin, &direction) == 1);
+        CONJURE_CHECK_APPROX(to_math(origin) + 0.9f * to_math(direction), math::vec3(0.0f, 0.0f, -1.0f));
+
+        // A second frame with no physics tick. The new fraction alone has changed.
+        base.time.interpolationAlpha = 0.5f;
+        auto &api = fixture.api();
+        allocation_scope scope = {};
+        const int32_t status = api.camera_drawn_ray(id, &centre, nullptr, &origin, &direction);
+        CHECK(scope.allocation_count() == 0);
+        CHECK(status == 1);
+        CHECK(origin.x == 2.0f);
+    }
+
+    TEST_CASE("camera - drawn picking before propagation matches a rotated rig with uneven scale") {
+        camera_fixture fixture = {};
+        auto &base = fixture.base;
+        const auto body = base.create("body");
+        const auto arm = base.create("arm", body);
+        const auto eye = base.create("camera", arm);
+        const renderer::camera_component lens = {};
+        CONJURE_REQUIRE_OK(base.world.add<renderer::camera_component>(eye, lens));
+        scene::interpolated_transform poses = {};
+        poses.current.position.x = 4.0f;
+        poses.current.rotation = turn_about_y(0.8f);
+        poses.current.scale = math::vec3(3.0f, 1.0f, 0.5f);
+        poses.previous.scale = poses.current.scale;
+        const auto local = scene::local_transform::from_transform(poses.current);
+        CONJURE_REQUIRE_OK(base.active().set_local_transform(body, local));
+        CONJURE_REQUIRE_OK(base.world.add<scene::interpolated_transform>(body, poses));
+        base.step();
+        SUBCASE("interpolated parent") {
+            base.time.interpolationAlpha = 0.25f;
+            base.frame.interpolationAlpha = base.time.interpolationAlpha;
+        }
+        SUBCASE("interpolation off still keeps shear") {
+            base.scenes.transforms().set_interpolation_enabled(false);
+        }
+        scene::local_transform pivot = {};
+        pivot.rotation = turn_about_y(0.65f);
+        CONJURE_REQUIRE_OK(base.active().set_local_transform(arm, pivot));
+        scene::local_transform offset = {};
+        offset.position.z = 1.0f;
+        CONJURE_REQUIRE_OK(base.active().set_local_transform(eye, offset));
+
+        const conjure_vec2 pixel = {320.0f, 540.0f};
+        conjure_vec3 origin = {};
+        conjure_vec3 direction = {};
+        REQUIRE(fixture.api().camera_drawn_ray(eye.to_u64(), &pixel, nullptr, &origin, &direction) == 1);
+        base.step();
+        const auto &render = CONJURE_REQUIRE_NOT_NULL(base.world.get<const scene::render_world_transform>(eye));
+        const auto view = renderer::make_camera_view(lens, render.matrix);
+        const auto expected = renderer::ray_from_viewport(
+          view.cameraData, glm::inverse(view.viewFromWorld), math::vec2(0.25f, 0.75f), SCREEN_WIDTH / SCREEN_HEIGHT
+        );
+        CHECK(testing::approx_equal(to_math(origin), expected.origin, ROUND_TRIP_TOLERANCE));
+        CHECK(testing::approx_equal(to_math(direction), expected.direction, ROUND_TRIP_TOLERANCE));
+    }
+
+    TEST_CASE("camera - the nearest driven pose wins and a teleport resets both endpoints") {
+        camera_fixture fixture = {};
+        auto &base = fixture.base;
+        const auto rig = base.create("rig");
+        const auto eye = base.create("camera", rig);
+        CONJURE_REQUIRE_OK(base.world.add<renderer::camera_component>(eye));
+        scene::interpolated_transform poses = {};
+        poses.current.position.x = 40.0f;
+        CONJURE_REQUIRE_OK(base.world.add<scene::interpolated_transform>(rig, poses));
+        poses.current.position.x = 8.0f;
+        CONJURE_REQUIRE_OK(base.world.add<scene::interpolated_transform>(eye, poses));
+        base.time.interpolationAlpha = 0.25f;
+        const conjure_vec2 centre = {640.0f, 360.0f};
+        conjure_vec3 origin = {};
+        conjure_vec3 direction = {};
+        REQUIRE(fixture.api().camera_drawn_ray(eye.to_u64(), &centre, nullptr, &origin, &direction) == 1);
+        CHECK(origin.x == 2.0f);
+
+        // Same pair the physics pull supplies after a teleport. No blend from the old camera position.
+        auto &reset = CONJURE_REQUIRE_NOT_NULL(base.world.get<scene::interpolated_transform>(eye));
+        reset.current.position.x = 17.0f;
+        reset.previous = reset.current;
+        REQUIRE(fixture.api().camera_drawn_ray(eye.to_u64(), &centre, nullptr, &origin, &direction) == 1);
+        CHECK(origin.x == 17.0f);
+    }
+
+    TEST_CASE("camera - drawn picking tracks the editor resume gate and the fixed step") {
+        camera_fixture fixture = {};
+        auto &base = fixture.base;
+        const auto eye = fixture.add_camera("eye", {}, math::vec3(8.0f, 0.0f, 0.0f));
+        const conjure_vec2 centre = {640.0f, 360.0f};
+        conjure_vec3 origin = {};
+        conjure_vec3 direction = {};
+        const auto check = [&](f32 expected) {
+            REQUIRE(fixture.api().camera_drawn_ray(eye.to_u64(), &centre, nullptr, &origin, &direction) == 1);
+            CHECK(origin.x == expected);
+        };
+        check(8.0f); // no picture or physics poses yet
+        scene::interpolated_transform poses = {};
+        poses.current.position.x = 8.0f;
+        CONJURE_REQUIRE_OK(base.world.add<scene::interpolated_transform>(eye, poses));
+        base.time.interpolationAlpha = 0.25f;
+        base.time.inFixedStep = true;
+        check(8.0f);
+        base.time.inFixedStep = false;
+        base.scenes.transforms().set_interpolation_enabled(false);
+        check(8.0f);
+        base.scenes.transforms().enable_interpolation_after(base.time.fixedStepIndex);
+        check(8.0f);
+        ++base.time.fixedStepIndex;
+        check(2.0f);
+        base.time.timeScale = 0.0f;
+        check(2.0f);
+        base.context.time = nullptr;
+        base.fill();
+        check(8.0f);
+    }
+
+    TEST_CASE("camera - a drawn ray uses the split origin and aspect for both lenses") {
+        camera_fixture fixture = {};
+        const conjure_vec4 view = {640.0f, 120.0f, 240.0f, 480.0f};
+        const conjure_vec2 topRight = {880.0f, 120.0f};
+        const math::vec3 eye = math::vec3(0.0f, 0.0f, 5.0f);
+        conjure_vec3 origin = {};
+        conjure_vec3 direction = {};
+        SUBCASE("orthographic") {
+            const auto id = fixture.add_camera("map", orthographic(8.0f), eye).to_u64();
+            REQUIRE(fixture.api().camera_drawn_ray(id, &topRight, &view, &origin, &direction) == 1);
+            CONJURE_CHECK_APPROX(to_math(origin), math::vec3(2.0f, 4.0f, 4.9f));
+            CONJURE_CHECK_APPROX(to_math(direction), math::vec3(0.0f, 0.0f, -1.0f));
+        }
+        SUBCASE("perspective") {
+            renderer::camera_component camera = {};
+            camera.cameraData.verticalFovRadians = math::PI * 0.5f;
+            camera.cameraData.nearPlane = 1.0f;
+            const auto id = fixture.add_camera("player", camera, eye).to_u64();
+            REQUIRE(fixture.api().camera_drawn_ray(id, &topRight, &view, &origin, &direction) == 1);
+            const math::vec3 offset = math::vec3(0.5f, 1.0f, -1.0f);
+            CONJURE_CHECK_APPROX(to_math(origin), eye + offset);
+            CONJURE_CHECK_APPROX(to_math(direction), glm::normalize(offset));
+        }
+    }
+
+    TEST_CASE("camera - drawn picking distinguishes a missing area from an invalid viewport") {
+        camera_fixture fixture = {};
+        const auto id = fixture.add_camera("map", orthographic(8.0f), math::vec3(0.0f, 1.0f, 3.0f)).to_u64();
+        const conjure_vec2 pixel = {320.0f, 100.0f};
+        conjure_vec3 origin = {};
+        conjure_vec3 direction = {};
+        const conjure_vec4 empty = {0.0f, 0.0f, 100.0f, 0.0f};
+        auto &api = fixture.api();
+        CHECK(api.camera_drawn_ray(id, &pixel, &empty, &origin, &direction) == 0);
+        CONJURE_CHECK_APPROX(to_math(origin), math::vec3(0.0f, 1.0f, 3.0f));
+        CONJURE_CHECK_APPROX(to_math(direction), math::vec3(0.0f, 0.0f, -1.0f));
+
+        constexpr int32_t INVALID = to_status(bindings_error::INVALID_ARGUMENT);
+        constexpr f32 BAD = std::numeric_limits<f32>::infinity();
+        const conjure_vec2 badPixel = {0.0f, BAD};
+        CHECK(api.camera_drawn_ray(id, &badPixel, nullptr, &origin, &direction) == INVALID);
+        CHECK(api.camera_drawn_ray(id, nullptr, nullptr, &origin, &direction) == INVALID);
+        CHECK(api.camera_drawn_ray(id, &pixel, nullptr, nullptr, &direction) == INVALID);
+        CHECK(api.camera_drawn_ray(id, &pixel, nullptr, &origin, nullptr) == INVALID);
+        const std::array<conjure_vec4, 4> invalid = {{
+          {BAD, 0.0f, 1.0f, 1.0f}, {0.0f, 0.0f, BAD, 5.0f},
+          {0.0f, 0.0f, -1.0f, 5.0f}, {0.0f, 0.0f, 1.0f, -1.0f}
+        }};
+        for (const auto &area : invalid) {
+            CHECK(api.camera_drawn_ray(id, &pixel, &area, &origin, &direction) == INVALID);
+        }
+        CONJURE_CHECK_APPROX(to_math(origin), math::vec3(0.0f, 1.0f, 3.0f));
+        CONJURE_CHECK_APPROX(to_math(direction), math::vec3(0.0f, 0.0f, -1.0f));
+    }
+
     TEST_CASE("camera - orthographic corners span the orthographic height times the aspect ratio") {
         camera_fixture fixture = {};
         conjure_native_api &api = fixture.api();
@@ -329,6 +522,9 @@ TEST_SUITE("bindings/camera_bindings") {
         CHECK(api.camera_screen_ray(camera.to_u64(), &pixel, &origin, &direction) == 0);
         CONJURE_CHECK_APPROX(to_math(origin), eye);
         CONJURE_CHECK_APPROX(to_math(direction), forward);
+        CHECK(api.camera_drawn_ray(camera.to_u64(), &pixel, nullptr, &origin, &direction) == 0);
+        CONJURE_CHECK_APPROX(to_math(origin), eye);
+        CONJURE_CHECK_APPROX(to_math(direction), forward);
         CONJURE_CHECK_APPROX(screen_to_world(api, camera, 100.0f, 100.0f, 3.0f, 0), eye + forward * 3.0f);
         const math::vec3 projected = world_to_screen(api, camera, math::vec3(-4.0f, 0.0f, 0.0f), 0);
         CONJURE_CHECK_APPROX(projected, math::vec3(0.0f, 0.0f, 6.0f));
@@ -367,6 +563,9 @@ TEST_SUITE("bindings/camera_bindings") {
             CONJURE_REQUIRE_OK(fixture.base.world.add<scene::render_world_transform>(created.value(), rendered));
             CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::camera_component>(created.value()));
             CHECK(api.camera_screen_ray(created.value().to_u64(), &centre, &origin, &direction) == 1);
+            CONJURE_CHECK_APPROX(to_math(origin), math::vec3(0.0f, 7.0f, -0.1f));
+            CONJURE_CHECK_APPROX(to_math(direction), math::vec3(0.0f, 0.0f, -1.0f));
+            CHECK(api.camera_drawn_ray(created.value().to_u64(), &centre, nullptr, &origin, &direction) == 1);
             CONJURE_CHECK_APPROX(to_math(origin), math::vec3(0.0f, 7.0f, -0.1f));
             CONJURE_CHECK_APPROX(to_math(direction), math::vec3(0.0f, 0.0f, -1.0f));
         }
@@ -466,6 +665,7 @@ TEST_SUITE("bindings/camera_bindings") {
         CHECK(api.camera_main() == 0);
         CHECK(last_error_code() == bindings_error::NOT_SUPPORTED);
         CHECK(api.camera_screen_ray(camera.to_u64(), &pixel, &out, &out) == UNSUPPORTED);
+        CHECK(api.camera_drawn_ray(camera.to_u64(), &pixel, nullptr, &out, &out) == UNSUPPORTED);
         CHECK(api.camera_screen_to_world(camera.to_u64(), &point, &out) == UNSUPPORTED);
         CHECK(api.camera_world_to_screen(camera.to_u64(), &point, &out) == UNSUPPORTED);
         CHECK(last_error_message() == "camera_world_to_screen: subsystem unavailable");

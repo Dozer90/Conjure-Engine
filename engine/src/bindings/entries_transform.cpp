@@ -22,50 +22,77 @@ namespace {
 
     constexpr std::string_view LOCAL_TRANSFORM = "local_transform";
 
-    // UPDATE runs before TRANSFORM, so render_world_transform still describes the previous frame.
-    // Stop at the nearest driven pose (already in world space). Carry it down in the same order as
-    // transform_system::process_chunk so position follows the picture even when the matrix contains shear.
-    [[nodiscard]] std::optional<math::transform> drawn_pose(const scene::scene &target, ecs::entity entity, f32 alpha) {
-        const ecs::world &world = target.world();
+    struct draw_path {
         std::array<const scene::local_transform *, scene::MAX_HIERARCHY_DEPTH> locals = {};
         usize count = 0;
-        const scene::interpolated_transform *poses = nullptr;
+        std::optional<math::transform> driven = {};
+    };
+
+    [[nodiscard]] const engine::engine_time *blend_time(const binding_context &context) noexcept {
+        const engine::engine_time *time = context.time;
+        if (time != nullptr && !time->inFixedStep && context.scenes != nullptr &&
+          context.scenes->transforms().interpolation_enabled(time->fixedStepIndex)) {
+            return time;
+        }
+        return nullptr;
+    }
+
+    // UPDATE runs before TRANSFORM. Stop at the nearest driven pose, already in world space.
+    [[nodiscard]] bool collect_draw_path(
+      const scene::scene &target,
+      ecs::entity entity,
+      const engine::engine_time *blend,
+      draw_path &path
+    ) noexcept {
+        const ecs::world &world = target.world();
         ecs::entity current = entity;
         for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH && !current.is_null(); ++depth) {
-            const scene::local_transform *local = world.get<scene::local_transform>(current);
+            const auto *local = world.get<scene::local_transform>(current);
             if (local != nullptr) {
-                poses = world.get<scene::interpolated_transform>(current);
-                if (poses != nullptr) {
-                    break;
+                if (blend != nullptr) {
+                    const auto *poses = world.get<scene::interpolated_transform>(current);
+                    if (poses != nullptr) {
+                        path.driven = math::transform::lerp(poses->previous, poses->current, blend->interpolationAlpha);
+                        return true;
+                    }
                 }
-                locals[count] = local;
-                ++count;
+                path.locals[path.count++] = local;
             } else if (current == entity) {
-                return std::nullopt;
+                return false;
             }
             // A transformless ancestor contributes the identity.
             current = target.tree().parent_of(current);
         }
-        if (poses == nullptr) {
+        return path.count > 0;
+    }
+
+    [[nodiscard]] std::optional<math::transform> drawn_pose(
+      const scene::scene &target,
+      ecs::entity entity,
+      const engine::engine_time &blend
+    ) {
+        draw_path path = {};
+        if (!collect_draw_path(target, entity, &blend, path)) {
+            return std::nullopt;
+        }
+        if (!path.driven) {
             // Same bottom-up composition as World, without walking the hierarchy a second time.
-            math::transform result = locals[0]->to_transform();
-            for (usize index = 1; index < count; ++index) {
-                result = locals[index]->to_transform() * result;
+            math::transform result = path.locals[0]->to_transform();
+            for (usize index = 1; index < path.count; ++index) {
+                result = path.locals[index]->to_transform() * result;
             }
             return result;
         }
 
-        const math::transform pose = math::transform::lerp(poses->previous, poses->current, alpha);
-        if (count == 0) {
-            return pose;
+        if (path.count == 0) {
+            return path.driven;
         }
         // A matrix loses the rotation of a collapsed axis and the axis of a reflection. Compose rotation
         // and signed scale as World does, and take only the drawn position from the matrix.
-        math::transform composed = pose;
-        math::mat4 matrix = pose.to_matrix();
-        while (count > 0) {
-            --count;
-            const math::transform local = locals[count]->to_transform();
+        math::transform composed = *path.driven;
+        math::mat4 matrix = composed.to_matrix();
+        while (path.count > 0) {
+            const math::transform local = path.locals[--path.count]->to_transform();
             composed = composed * local;
             matrix = matrix * local.to_matrix();
         }
@@ -87,11 +114,9 @@ namespace {
             return unavailable(id, "scene");
         }
         const scene::scene &target = context.scenes->active();
-        const engine::engine_time *time = context.time;
-        const bool blend = id == native_function_id::transform_get_interpolated && time != nullptr
-          && !time->inFixedStep && context.scenes->transforms().interpolation_enabled(time->fixedStepIndex);
+        const auto *blend = id == native_function_id::transform_get_interpolated ? blend_time(context) : nullptr;
         const std::optional<math::transform> world =
-          blend ? drawn_pose(target, entity, time->interpolationAlpha) : target.world_transform_of(entity);
+          blend != nullptr ? drawn_pose(target, entity, *blend) : target.world_transform_of(entity);
         if (!world.has_value()) {
             return fail_entry(id, bindings_error::COMPONENT_MISSING, LOCAL_TRANSFORM);
         }
@@ -146,6 +171,23 @@ namespace {
         }
         return 0;
     }
+}
+
+bool conjure::bindings::detail::drawn_world_matrix(
+  const scene::scene &target,
+  ecs::entity entity,
+  math::mat4 &out
+) noexcept {
+    draw_path path = {};
+    if (!collect_draw_path(target, entity, blend_time(active_context()), path)) {
+        return false;
+    }
+    // Keep the full matrix, including shear. Match transform_system::process_chunk even without a body.
+    out = path.driven ? path.driven->to_matrix() : path.locals[--path.count]->to_transform().to_matrix();
+    while (path.count > 0) {
+        out = out * path.locals[--path.count]->to_transform().to_matrix();
+    }
+    return true;
 }
 
 int32_t conjure::bindings::entries::transform_get_local(uint64_t entity, conjure_transform *out) {

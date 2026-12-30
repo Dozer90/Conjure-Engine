@@ -171,7 +171,7 @@ public sealed class TakeKey : ScriptBehaviour
     {
         if (!Item.IsAlive || UI.CapturesKeyboard || !Input.IsKeyPressed(Key.E)) { return; }
         var camera = Camera.Main;
-        if (!camera.Exists || !camera.ScreenPointToRay(Screen.Size * 0.5f, out var ray)) { return; }
+        if (!camera.Exists || !camera.ScreenPointToDrawnRay(Screen.Size * 0.5f, out var ray)) { return; }
         if (!Physics.Raycast(ray.Origin, ray.Direction, 2f, out var hit,
                              QueryFlags.IncludeTriggers, ignore: Player))
         {
@@ -185,6 +185,25 @@ public sealed class TakeKey : ScriptBehaviour
         held.Position = new Vector3(0.18f, -0.12f, -0.6f);
     }
 }
+```
+
+On a moving player, the camera can be partway between two physics steps when you press E.
+`ScreenPointToDrawnRay` aims through the picture for this frame. Move the camera first. If you follow the player
+in `OnLateUpdate`, pick just after that move. You can use `Transform.Interpolated` to place a follow camera
+without smoothing its position twice.
+
+The ray starts on the near plane. Physics still checks colliders where they stood at the last step.
+A stationary key lines up with the crosshair. A moving key can look a little behind its collider.
+Use `ScreenPointToRay` for the camera's current simulation pose. In `OnFixedUpdate` or with interpolation off,
+both methods use current transforms.
+
+For a split screen, call the method on that player's camera. Give the view's left edge, top edge, width and
+height in pixels. Count from the top left of the whole game picture for both the view and the crosshair.
+On a 1280 × 720 screen the centre of the right half is at (960, 360).
+
+```csharp
+var right = new Vector4(640, 0, 640, 720);
+if (!camera.ScreenPointToDrawnRay(new Vector2(960, 360), out var ray, right)) { return; }
 ```
 
 **Watch out.** Rays skip [triggers](triggers.md#choose-what-reacts) by default. Disable the key's collider once held.

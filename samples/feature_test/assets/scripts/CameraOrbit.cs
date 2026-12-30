@@ -150,7 +150,10 @@ public sealed class CameraOrbit : FeatureScript
         FeatureCheck.Run("CameraOrbit.screen_ray", () =>
         {
             bool inside = new Camera(self).ScreenPointToRay(centre, out Ray ray);
+            bool drawn = new Camera(self).ScreenPointToDrawnRay(centre, out Ray drawnRay);
             return FeatureCheck.All(
+                FeatureCheck.Equal("drawn ray for a screen with area", drawn, hasArea),
+                FeatureCheck.Near("drawn direction through the centre", drawnRay.Direction, transform.Forward, 2e-3f),
                 FeatureCheck.Equal("returned true for a screen with area", inside, hasArea),
                 FeatureCheck.Near("direction through the centre", ray.Direction, transform.Forward, 2e-3f));
         });

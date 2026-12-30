@@ -2,6 +2,7 @@
 
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/test_environment.h"
+#include "conjure/testing/world_builder.h"
 #include "bindings_test_support.h"
 
 #include "conjure/core/math.h"
@@ -9,9 +10,13 @@
 #include "conjure/ecs/entity.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/game_screen.h"
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/components.h"
+#endif
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 #include "conjure/renderer/components.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/script_runtime.h"
@@ -102,6 +107,43 @@ TEST_SUITE("bindings/camera_managed") {
         CHECK(fixture.field_string(probe, "ExtremeRayDirections") == "1000,0,0 707,707,0");
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE(
+      "Camera - attached and following crosshairs match the rendered pose at half steps [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        engine::application &app = fixture.app();
+        scene::scene &active = CONJURE_REQUIRE_NOT_NULL(app.context().scenes).active();
+        const auto body = spawn_box_body(active, math::vec3(0.0f, 3.0f, 0.0f), physics::motion_type::DYNAMIC);
+        CONJURE_REQUIRE_OK(body);
+        const auto eye = active.create_entity(core::string_id("eye"), body.value());
+        CONJURE_REQUIRE_OK(eye);
+        const auto follow = fixture.create("follow");
+        CONJURE_REQUIRE_OK(active.world().add<renderer::camera_component>(eye.value()));
+        CONJURE_REQUIRE_OK(active.world().add<renderer::camera_component>(follow));
+        const auto probe = fixture.attach(eye.value(), "Conjure.TestScripts.DrawnRayProbe", 0);
+        const ecs::world &world = active.world();
+        const f64 halfStep = static_cast<f64>(app.desc().config.time.fixedDeltaSeconds) * 0.5;
+        for (i64 frame = 1; frame <= 6; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(app.step_frame(halfStep));
+            const auto &render = CONJURE_REQUIRE_NOT_NULL(world.get<scene::render_world_transform>(eye.value()));
+            const auto &current = CONJURE_REQUIRE_NOT_NULL(world.get<scene::world_transform>(eye.value()));
+            CHECK(fixture.field_i64(probe, "Rays") == frame);
+            CHECK(fixture.field_i64(probe, "Bytes") == 0);
+            CHECK(fixture.field_f64(probe, "DrawnY") == doctest::Approx(render.matrix[3].y));
+            CHECK(fixture.field_f64(probe, "FollowY") == doctest::Approx(render.matrix[3].y));
+            CHECK(fixture.field_f64(probe, "SimulationY") == doctest::Approx(current.matrix[3].y));
+            if (frame >= 4 && frame % 2 == 0) {
+                CHECK(app.time().fixedStepsThisFrame == 0);
+                CHECK(render.matrix[3].y > current.matrix[3].y);
+            }
+        }
+    }
+#endif
 
     TEST_CASE(
       "Camera - a camera turned in OnUpdate gives the turned ray in the same OnUpdate [dotnet]" *

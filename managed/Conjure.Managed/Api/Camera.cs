@@ -9,10 +9,9 @@ namespace Conjure;
 /// <summary>
 /// The facade of an entity's camera (CameraSettings) and screen picking through the camera_* entries. Screen
 /// positions are game screen pixels (Screen, Input.MouseScreenPosition): origin top-left, y down. Depth is metres
-/// along the camera's forward axis. Every call uses the camera's current pose, composed from the local transforms
-/// at the call, so turning the camera and picking in the same Update gives this frame's ray; a camera driven by
-/// physics interpolation is drawn up to one fixed step behind that pose. A camera entity without a
-/// LocalTransform uses its render world transform.
+/// along the camera's forward axis. Picking uses the camera's current pose at the call, so a turn in OnUpdate
+/// affects the next pick immediately. ScreenPointToDrawnRay also follows physics interpolation, which can draw
+/// the camera up to one fixed step behind. A camera without a LocalTransform uses its render world transform.
 ///
 /// Failures: EntityNotAliveException for a dead entity (Main when there is no camera);
 /// InvalidOperationException when the entity has no CameraSettings, has no transform at all, or (ScreenToWorld,
@@ -84,6 +83,7 @@ public readonly struct Camera : IEquatable<Camera>
     /// The world ray through a screen pixel: it starts on the near plane and, for a perspective camera, passes
     /// through the eye; an orthographic ray runs along the forward axis. False, with the ray from the camera
     /// position along its forward axis, when the screen has zero area.
+    /// Use ScreenPointToDrawnRay to aim a crosshair when physics smooths the camera or one of its parents.
     /// </summary>
     public unsafe bool ScreenPointToRay(Vector2 screenPixels, out Ray ray)
     {
@@ -93,6 +93,29 @@ public readonly struct Camera : IEquatable<Camera>
         Vector3 direction = default;
         int status = api->CameraScreenRay(Entity.Id, &screenPixels, &origin, &direction);
         ThrowIfFailed(status, NativeFunction.CameraScreenRay);
+        ray = new Ray(origin, direction);
+        return status > 0;
+    }
+
+    /// <summary>
+    /// Aim through a pixel of this frame's picture. Call after moving the camera in OnUpdate or OnLateUpdate.
+    /// The ray starts on the near plane and follows the camera's drawn pose, including its parents.
+    /// In OnFixedUpdate or with interpolation off it uses current transforms. Physics.Raycast still checks
+    /// moving targets at their latest physics positions.
+    /// For a split view, give its left, top, width and height in game pixels. Keep screenPixels relative to
+    /// the whole picture. A negative width or height throws ArgumentException. With no screen or view area
+    /// this returns false and gives the ray from the camera position along its forward axis.
+    /// </summary>
+    public unsafe bool ScreenPointToDrawnRay(Vector2 screenPixels, out Ray ray, Vector4? viewport = null)
+    {
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->CameraDrawnRay, NativeFunction.CameraDrawnRay);
+        Vector4 area = viewport.GetValueOrDefault();
+        Vector3 origin = default;
+        Vector3 direction = default;
+        int status = api->CameraDrawnRay(Entity.Id, &screenPixels, viewport.HasValue ? &area : null,
+            &origin, &direction);
+        ThrowIfFailed(status, NativeFunction.CameraDrawnRay);
         ray = new Ray(origin, direction);
         return status > 0;
     }

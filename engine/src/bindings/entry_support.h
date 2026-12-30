@@ -42,6 +42,12 @@ namespace conjure::bindings::detail {
     [[nodiscard]] scene::scene *active_scene() noexcept;
 
     /// <summary>
+    /// Compose the matrix propagation will draw from the active scene's current inputs, before TRANSFORM.
+    /// Returns false when the entity has no local transform.
+    /// </summary>
+    [[nodiscard]] bool drawn_world_matrix(const scene::scene &target, ecs::entity entity, math::mat4 &out) noexcept;
+
+    /// <summary>
     /// Refuses a payload missing component values after a code module change. Otherwise returns zero.
     /// </summary>
     [[nodiscard]] int32_t check_asset_payload(native_function_id id, const assets::asset_slot *slot) noexcept;

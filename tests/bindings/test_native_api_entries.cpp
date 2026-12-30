@@ -346,6 +346,7 @@ TEST_SUITE("bindings/native_api_entries") {
         }
         CHECK(native_entry_descriptor_of(native_function_id::entity_spawn).group == "entity");
         CHECK(native_entry_descriptor_of(native_function_id::camera_main).group == "camera");
+        CHECK(native_entry_descriptor_of(native_function_id::camera_drawn_ray).group == "camera");
         CHECK(native_entry_descriptor_of(native_function_id::render_resolve_settings).group == "render");
         CHECK(native_entry_descriptor_of(native_function_id::rendering_get_anti_aliasing).group == "rendering");
         CHECK(native_entry_descriptor_of(native_function_id::rendering_set_anti_aliasing).group == "rendering");
@@ -391,6 +392,11 @@ TEST_SUITE("bindings/native_api_entries") {
           native_entry_descriptor_of(native_function_id::camera_screen_ray).signature
           == "int32_t (uint64_t camera, const conjure_vec2 *screenPixels, conjure_vec3 *outOrigin, "
              "conjure_vec3 *outDirection)"
+        );
+        CHECK(
+          native_entry_descriptor_of(native_function_id::camera_drawn_ray).signature
+          == "int32_t (uint64_t camera, const conjure_vec2 *screenPixels, const conjure_vec4 *viewport, "
+             "conjure_vec3 *outOrigin, conjure_vec3 *outDirection)"
         );
         CHECK(
           native_entry_descriptor_of(native_function_id::camera_screen_to_world).signature
@@ -599,6 +605,7 @@ TEST_SUITE("bindings/native_api_entries") {
             CHECK(last_error_code() == bindings_error::NONE);
             const int32_t notAlive = to_status(bindings_error::ENTITY_NOT_ALIVE);
             CHECK(api.camera_screen_ray(1, &pixels, &origin, &direction) == notAlive);
+            CHECK(api.camera_drawn_ray(1, &pixels, nullptr, &origin, &direction) == notAlive);
             CHECK(api.camera_screen_to_world(1, &point, &origin) == notAlive);
             CHECK(api.camera_world_to_screen(1, &point, &origin) == notAlive);
             CHECK(last_error_message() == "camera_world_to_screen");
@@ -606,6 +613,7 @@ TEST_SUITE("bindings/native_api_entries") {
             CHECK(last_error_code() == bindings_error::NOT_SUPPORTED);
             const int32_t unsupported = to_status(bindings_error::NOT_SUPPORTED);
             CHECK(api.camera_screen_ray(1, &pixels, &origin, &direction) == unsupported);
+            CHECK(api.camera_drawn_ray(1, &pixels, nullptr, &origin, &direction) == unsupported);
             CHECK(api.camera_screen_to_world(1, &point, &origin) == unsupported);
             CHECK(api.camera_world_to_screen(1, &point, &origin) == unsupported);
             CHECK(last_error_message() == "camera_world_to_screen: subsystem unavailable");

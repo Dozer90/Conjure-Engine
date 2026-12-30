@@ -1,10 +1,11 @@
 # bindings
 
-The managed-facing surface of the engine includes 146 bindings-owned entries of the native scripting table
+The managed-facing surface of the engine includes the bindings-owned entries of the native scripting table
 (transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render,
-rendering, time, ui, save, application, and window groups of `native_api.inl`), the counting thunks outside Distribution,
-the marshalling rules between the C ABI records and the engine's types, the status and last-error protocol, and the
-engine subsystem that fills the table before `script_runtime::initialise` runs the handshake. The C# facades and
+rendering, time, ui, save, application, window and sprite_animation groups of `native_api.inl`), the counting
+thunks outside Distribution, the marshalling rules between the C ABI records and the engine's types,
+the status and last-error protocol, and the engine subsystem that fills the table before
+`script_runtime::initialise` runs the handshake. The C# facades and
 the `[NativeComponent]` mirrors in `managed/Conjure.Managed` are the other half of the module. Static library
 `conjure::bindings`, namespace `conjure::bindings`, public dependencies `conjure::core`, `conjure::ecs`,
 `conjure::assets`, `conjure::scene`, `conjure::scripting` and `conjure::engine` (`modules`, `platform` and `ui` are
@@ -124,6 +125,19 @@ Getters have no side effects: `entity_get_guid` reports `COMPONENT_MISSING` for 
 binding walks to the nearest physics pose and composes the child's local matrices down from there for position.
 Rotation and signed scale compose as in World so a collapsed axis or mirror keeps its orientation. A TRS cannot
 express shear. With no such pose, in FixedUpdate or with interpolation off the getter returns World.
+
+`Camera.ScreenPointToDrawnRay` shares that walk and the interpolation gate, carrying the full matrix down
+to the camera even when interpolation is off. A camera without a local transform uses its render matrix.
+Call after camera movement. A script that already follows `Transform.Interpolated` supplies its own local
+pose directly. Applied teleports reset both physics poses. Editor Pause and Step use current transforms
+until a resumed tick, while a zero time scale holds the blend fraction. A first call needs no previous
+picture. Without a pose pair the camera uses current transforms.
+
+`camera_drawn_ray` takes a nullable viewport rectangle in game pixels, measured from the top left.
+The default is the game screen. The view controls pixel origin and projection aspect. Like
+`camera_screen_ray`, it returns zero with eye and forward for an empty screen or view. Both start on
+the near plane for a valid picture. Only the camera follows the blend. A raycast queries the latest
+physics world. No per-frame cache, heap allocation or GPU readback is needed for the ray.
 
 Pose writes validate all fields before changing a transform, queuing a physics operation or instantiating a
 prefab. `storable_pose` borrows the input when position and scale are finite and the rotation is within unit

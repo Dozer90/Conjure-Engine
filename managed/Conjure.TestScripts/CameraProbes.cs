@@ -145,6 +145,49 @@ public sealed class CameraPickingProbe : ScriptBehaviour
     }
 }
 
+/// <summary>Compare a camera on a moving body with a second camera following its drawn pose.</summary>
+public sealed class DrawnRayProbe : ScriptBehaviour
+{
+    public float SimulationY;
+    public float DrawnY;
+    public float FollowY;
+    public long Bytes = -1;
+    public int Rays;
+    private Camera _follow;
+
+    protected override void OnCreate()
+    {
+        _follow = new Camera(Conjure.Entity.Find("follow"));
+    }
+
+    protected override void OnLateUpdate(float deltaTime)
+    {
+        Transform follow = _follow.Entity.Transform;
+        follow.Position = Transform.Interpolated.Position;
+        Camera attached = new Camera(Entity);
+        Vector2 centre = Screen.Size * 0.5f;
+        Vector4 right = new Vector4(centre.X, 0, centre.X, Screen.Height);
+        Vector2 reticle = new Vector2(centre.X * 1.5f, centre.Y);
+        if (!attached.ScreenPointToRay(centre, out Ray current) ||
+            !attached.ScreenPointToDrawnRay(centre, out _) || !_follow.ScreenPointToDrawnRay(reticle, out _, right))
+        {
+            return;
+        }
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        bool visible = attached.ScreenPointToDrawnRay(centre, out Ray drawn);
+        bool inView = _follow.ScreenPointToDrawnRay(reticle, out Ray other, right);
+        Bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        SimulationY = current.Origin.Y;
+        DrawnY = drawn.Origin.Y;
+        FollowY = other.Origin.Y;
+        if (visible && inView && Vector3.Distance(drawn.Direction, other.Direction) < 1e-5f)
+        {
+            ++Rays;
+        }
+    }
+}
+
 /// <summary>
 /// A perspective camera (CameraSettings.Default) on its own entity, turned 90 degrees about +y in its first update
 /// and asked for the centre ray in that same update: the ray follows the new pose before any transform system or

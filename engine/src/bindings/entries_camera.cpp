@@ -12,13 +12,12 @@
 #include "conjure/scene/scene.h"
 
 #include <cmath>
-#include <optional>
 
 // camera_* (wave 3 GAP-CSHARP 2.2): the main camera and screen-to-world picking for scripts. Screen coordinates
 // are pixels of the game screen (application::current_game_screen, the picture the player sees), origin top-left,
-// y down; depth is metres along the camera's forward axis. Every entry uses the camera's current pose, composed now
-// from the local transforms (scene::world_transform_of), so a script that turns the camera and picks in the same
-// Update gets this frame's ray; an entity without a local_transform uses its render_world_transform. The view matrix
+// y down; depth is metres along the camera's forward axis. The picking entries compose the current local
+// transforms at the call. camera_drawn_ray also follows the same physics interpolation as the picture.
+// An entity without a local_transform uses its render_world_transform. The view matrix
 // comes from renderer::make_camera_view and the projection from renderer::clip_from_view, as the renderer draws
 // them. Built only with CONJURE_WITH_RENDERER; the stubs cover the group otherwise. No GPU is needed.
 
@@ -73,8 +72,30 @@ namespace {
         return std::isfinite(data.orthographicHeight) && data.orthographicHeight > 0.0f;
     }
 
+    [[nodiscard]] bool camera_matrix(native_function_id id, ecs::entity entity, math::mat4 &matrix) {
+        const scene::scene *target = active_scene();
+        if (target != nullptr) {
+            if (id == native_function_id::camera_drawn_ray) {
+                if (drawn_world_matrix(*target, entity, matrix)) {
+                    return true;
+                }
+            } else if (const auto pose = target->world_transform_of(entity)) {
+                matrix = pose->to_matrix();
+                return true;
+            }
+        }
+        // Module-built cameras may carry only the propagated render matrix.
+        const ecs::world &world = *active_world();
+        const auto *rendered = world.get<scene::render_world_transform>(entity);
+        if (rendered == nullptr) {
+            return false;
+        }
+        matrix = rendered->matrix;
+        return true;
+    }
+
     /// <summary>
-    /// The camera of 'packed' at its current pose with the game screen; records ENTITY_NOT_ALIVE,
+    /// The camera of 'packed' at the requested pose with the game screen; records ENTITY_NOT_ALIVE,
     /// COMPONENT_MISSING "camera" or "transform" (neither a local nor a render world transform) or
     /// INVALID_ARGUMENT (camera data clip_from_view would refuse) and returns false otherwise.
     /// </summary>
@@ -90,23 +111,10 @@ namespace {
         if (camera == nullptr) {
             return false;
         }
-        const ecs::entity entity = marshal::to_entity(packed);
-        const ecs::world &world = *active_world();
-
-        // The current pose: composed now for a scene entity, the propagated matrix for a module-built camera.
         math::mat4 worldFromCamera = math::mat4(1.0f);
-        const scene::scene *activeScene = active_scene();
-        const std::optional<math::transform> composed =
-          activeScene != nullptr ? activeScene->world_transform_of(entity) : std::nullopt;
-        if (composed.has_value()) {
-            worldFromCamera = composed->to_matrix();
-        } else {
-            const scene::render_world_transform *rendered = world.get<scene::render_world_transform>(entity);
-            if (rendered == nullptr) {
-                status = fail_entry(id, bindings_error::COMPONENT_MISSING, TRANSFORM);
-                return false;
-            }
-            worldFromCamera = rendered->matrix;
+        if (!camera_matrix(id, marshal::to_entity(packed), worldFromCamera)) {
+            status = fail_entry(id, bindings_error::COMPONENT_MISSING, TRANSFORM);
+            return false;
         }
         if (!valid_camera_data(camera->cameraData)) {
             status = fail_entry(id, bindings_error::INVALID_ARGUMENT, INVALID_CAMERA);
@@ -158,6 +166,60 @@ namespace {
         const math::vec4 inView = math::vec4(ndcX * spread / scale.x, ndcY * spread / scale.y, -depth, 1.0f);
         return math::vec3(frame.worldFromView * inView);
     }
+
+    [[nodiscard]] int32_t screen_ray(
+      native_function_id id,
+      uint64_t camera,
+      const conjure_vec2 *screenPixels,
+      const conjure_vec4 *viewport,
+      conjure_vec3 *outOrigin,
+      conjure_vec3 *outDirection
+    ) {
+        if (screenPixels == nullptr || outOrigin == nullptr || outDirection == nullptr) {
+            return fail_entry(id, bindings_error::INVALID_ARGUMENT, "null pointer");
+        }
+        if (!is_finite(*screenPixels)) {
+            return fail_entry(id, bindings_error::INVALID_ARGUMENT, NON_FINITE);
+        }
+        int32_t status = 0;
+        camera_frame frame = {};
+        if (!resolve_camera(id, camera, frame, status)) {
+            return status;
+        }
+
+        math::vec2 pixels = math::vec2(screenPixels->x, screenPixels->y);
+        if (viewport != nullptr) {
+            pixels -= math::vec2(viewport->x, viewport->y);
+            const f32 width = viewport->z;
+            const f32 height = viewport->w;
+            if (!std::isfinite(pixels.x) || !std::isfinite(pixels.y) || !std::isfinite(width) ||
+              !std::isfinite(height) || width < 0.0f || height < 0.0f) {
+                return fail_entry(id, bindings_error::INVALID_ARGUMENT, "invalid viewport in pixels");
+            }
+            if (width > 0.0f && height > 0.0f) {
+                const f32 aspect = width / height;
+                if (!(aspect > 0.0f) || !std::isfinite(aspect)) {
+                    return fail_entry(id, bindings_error::INVALID_ARGUMENT, "invalid viewport aspect");
+                }
+            }
+            if (has_area(frame)) {
+                frame.screen = math::vec2(width, height);
+            }
+        }
+        const math::vec3 forward = forward_of(frame);
+        if (!has_area(frame)) {
+            *outOrigin = to_abi(eye_of(frame));
+            *outDirection = to_abi(forward);
+            return 0;
+        }
+        // Both rays start on the near plane. Only a perspective ray passes through the eye.
+        const math::vec3 origin = unproject(frame, pixels, frame.data.nearPlane);
+        const bool perspective = frame.data.projection == renderer::projection_type::PERSPECTIVE;
+        const math::vec3 direction = perspective ? math::safe_normalize(origin - eye_of(frame), forward) : forward;
+        *outOrigin = to_abi(origin);
+        *outDirection = to_abi(direction);
+        return 1;
+    }
 }
 
 uint64_t conjure::bindings::entries::camera_main() {
@@ -179,33 +241,19 @@ int32_t conjure::bindings::entries::camera_screen_ray(
 ) {
     constexpr native_function_id ID = native_function_id::camera_screen_ray;
     CONJURE_BINDINGS_GUARD_STATUS(ID);
-    if (screenPixels == nullptr || outOrigin == nullptr || outDirection == nullptr) {
-        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "null pointer");
-    }
-    if (!is_finite(*screenPixels)) {
-        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, NON_FINITE);
-    }
-    int32_t status = 0;
-    camera_frame frame = {};
-    if (!resolve_camera(ID, camera, frame, status)) {
-        return status;
-    }
+    return screen_ray(ID, camera, screenPixels, nullptr, outOrigin, outDirection);
+}
 
-    const math::vec3 forward = forward_of(frame);
-    if (!has_area(frame)) {
-        *outOrigin = to_abi(eye_of(frame));
-        *outDirection = to_abi(forward);
-        return 0;
-    }
-    // The ray starts on the near plane, as renderer::ray_from_viewport's does; a perspective ray passes through
-    // the eye, an orthographic one runs along the forward axis.
-    const math::vec2 pixels = math::vec2(screenPixels->x, screenPixels->y);
-    const math::vec3 origin = unproject(frame, pixels, frame.data.nearPlane);
-    const bool perspective = frame.data.projection == renderer::projection_type::PERSPECTIVE;
-    const math::vec3 direction = perspective ? math::safe_normalize(origin - eye_of(frame), forward) : forward;
-    *outOrigin = to_abi(origin);
-    *outDirection = to_abi(direction);
-    return 1;
+int32_t conjure::bindings::entries::camera_drawn_ray(
+  uint64_t camera,
+  const conjure_vec2 *screenPixels,
+  const conjure_vec4 *viewport,
+  conjure_vec3 *outOrigin,
+  conjure_vec3 *outDirection
+) {
+    constexpr native_function_id ID = native_function_id::camera_drawn_ray;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    return screen_ray(ID, camera, screenPixels, viewport, outOrigin, outDirection);
 }
 
 int32_t conjure::bindings::entries::camera_screen_to_world(
