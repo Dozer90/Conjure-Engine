@@ -1,5 +1,6 @@
 #include "physics/jolt_conversions.h"
 #include "physics/jolt_layers.h"
+#include "physics/one_way_geometry.h"
 #include "physics/physics_world_internal.h"
 
 #include "conjure/core/assert.h"
@@ -578,6 +579,94 @@ u32 physics_world::overlap_box(
       bodies
     );
     return collector.count();
+}
+
+std::optional<math::vec3> physics_world::body_placement(
+  ecs::entity target,
+  const std::variant<math::vec3, raycast_hit> &destination
+) const {
+    const state &s = *mState;
+    CONJURE_ASSERT(
+      !s.busy.load(std::memory_order_acquire),
+      "physics_world::body_placement during a push, step or pull (STEP_IN_PROGRESS)"
+    );
+    if (s.busy.load(std::memory_order_acquire)) {
+        return std::nullopt;
+    }
+    const auto *row = s.find_row(target);
+    if (!row || row->kind != record_kind::BODY || row->motion != motion_type::DYNAMIC || row->isTrigger) {
+        return std::nullopt;
+    }
+
+    // Keep the assembled shape but drop the body lock before the queries take their own locks.
+    JPH::RefConst<JPH::Shape> shape = {};
+    JPH::Quat rotation = JPH::Quat::sIdentity();
+    {
+        const JPH::BodyLockRead lock(s.physicsSystem->GetBodyLockInterface(), row->bodyId);
+        if (!lock.Succeeded()) {
+            return std::nullopt;
+        }
+        shape = lock.GetBody().GetShape();
+        rotation = lock.GetBody().GetRotation();
+    }
+    const auto offset = rotation * shape->GetCenterOfMass();
+    const auto *floor = std::get_if<raycast_hit>(&destination);
+    auto position = floor ? floor->point : std::get<math::vec3>(destination);
+    constexpr f32 GAP = 0.002f;
+    if (floor) {
+        if (!is_finite(floor->normal)) {
+            return std::nullopt;
+        }
+        // Measure every leaf against the tangent plane in the body's frame, before adding the
+        // world translation. A rotated compound's bounding box can reach well below its wheels.
+        const auto normal = jolt::to_jolt(math::safe_normalize(floor->normal));
+        if (!(normal.GetY() > 0.0f)) {
+            return std::nullopt;
+        }
+        const auto bounds = shape->GetWorldSpaceBounds(
+          JPH::RMat44::sRotationTranslation(rotation, offset), JPH::Vec3::sOne()
+        );
+        f32 lowest = std::numeric_limits<f32>::infinity();
+        one_way::visit_leaves(*shape, offset, rotation, bounds, [&](const JPH::TransformedShape &leaf) {
+            lowest = std::min(lowest, one_way::foot_offset(leaf, normal));
+        });
+        position.y += GAP - lowest / normal.GetY();
+    }
+    if (!is_finite(position)) {
+        return std::nullopt;
+    }
+
+    const query_filter filter{.layers = layers().collision_mask(row->layer), .ignore = target};
+    const jolt::broad_phase_mask_filter broadPhase(filter);
+    const jolt::layer_mask_object_filter objectLayers(filter);
+    const jolt::query_body_filter bodies(row->bodyId, false);
+    const auto origin = jolt::to_jolt(position);
+    const auto centre = JPH::RMat44::sRotationTranslation(rotation, origin + offset);
+    const auto &query = s.physicsSystem->GetNarrowPhaseQuery();
+    ecs::entity obstacle = {};
+    span_overlap_collector overlap(s.compounds, target, {&obstacle, 1}, {});
+    JPH::CollideShapeSettings settings = {};
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    query.CollideShape(
+      shape.GetPtr(), JPH::Vec3::sOne(), centre, settings, origin, overlap, broadPhase, objectLayers, bodies
+    );
+    if (overlap.count() != 0) {
+        return std::nullopt;
+    }
+    if (floor) {
+        // A ledge under the pivot can end before the lowest wheel. Check actual support, without
+        // dropping onto some other surface or sweeping through the level from the body's old pose.
+        constexpr f32 REACH = 2.0f * GAP;
+        const JPH::RShapeCast down(shape.GetPtr(), JPH::Vec3::sOne(), centre, -REACH * JPH::Vec3::sAxisY());
+        shape_cast_hit hit = {};
+        sweep_collector support(s.compounds, target, position, REACH, {&hit, 1}, true);
+        query.CastShape(down, {}, origin, support, broadPhase, objectLayers, bodies);
+        if (support.finish() == 0 || hit.entity != floor->entity || hit.part != floor->part ||
+          !(hit.distance > 0.0f) || !(hit.normal.y > 0.0f)) {
+            return std::nullopt;
+        }
+    }
+    return position;
 }
 
 std::optional<shape_cast_hit> physics_world::shape_cast(

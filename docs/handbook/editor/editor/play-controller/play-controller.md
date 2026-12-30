@@ -275,7 +275,7 @@ class CONJURE_API play_controller
 <div class="function-declaration" id="function-start-from-here-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/core/json/document/json-document.html">core::json::document</a>&gt; start_from_here(
     <span class="k">const</span> std::function&lt;<a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;()&gt; &amp;check);</code></pre></div>
 
-<p>Like <code><a href="#function-start-checked-1">start_checked</a>()</code>, placing a character or the game camera once, between the scene snapshot and the first script callback. Returns the object&#x27;s guid, name and kind. No automatic persist pin.</p>
+<p>Like <code><a href="#function-start-checked-1">start_checked</a>()</code>, placing a character, a Rigid Body, or the game camera once, between the scene snapshot and the first script callback. Returns the object&#x27;s guid, name and kind. No automatic persist pin.</p>
 
 #### `state` {#function-state}
 

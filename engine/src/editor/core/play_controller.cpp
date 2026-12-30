@@ -199,7 +199,8 @@ namespace conjure::editor {
             // A game's first callback can rename or remove this object.
             *placed = core::json::object({
               {"guid", guid->to_string()}, {"name", play_placement::name_of(*mContext, subject)},
-              {"kind", subject.character ? "character" : "camera"},
+              {"kind", subject.kind == play_placement::target_kind::CHARACTER ? "character" :
+                (subject.kind == play_placement::target_kind::RIGID_BODY ? "rigid_body" : "camera")},
             });
         }
         if (auto *autosave = scene_autosave::get(*mContext)) {

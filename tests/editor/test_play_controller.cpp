@@ -45,6 +45,7 @@
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     #include "conjure/physics/character_controller.h"
+    #include "conjure/physics/components.h"
     #include "conjure/physics/physics_world.h"
 #endif
 
@@ -372,6 +373,23 @@ namespace {
             CHECK_FALSE(editor.context().undo().frozen());
             CHECK(editor.context().undo().size() == count);
             CHECK(pose(player) == before);
+        }
+    };
+
+    struct rigid_site : play_site {
+        explicit rigid_site(const editor_test::headless_editor_options &options = {}) : play_site(options) {
+            (void) editor.ok("component.remove", core::json::object({
+              {"entity", player}, {"type", "character_controller"},
+            }));
+            (void) editor.ok("component.add", core::json::object({{"entity", player}, {"type", "rigid_body"}}));
+        }
+
+        void select_player() {
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({player})}}));
+        }
+
+        void ball() {
+            CONJURE_REQUIRE_OK(editor.context().world().add<physics::sphere_collider>(handle(player)));
         }
     };
 }
@@ -826,6 +844,327 @@ TEST_SUITE("editor/play_controller") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("play.start - fromHere places the selected ball once and lets physics move it") {
+        rigid_site game;
+        game.ball();
+        game.floor();
+        auto &editor = game.editor;
+        const auto spare = game.box(math::vec3(3.0f, 2.0f, 0.0f), math::vec3(0.5f));
+        CONJURE_REQUIRE_OK(editor.context().world().add<physics::rigid_body>(game.handle(spare)));
+        game.select_player();
+        const auto before = game.pose(game.player);
+        const auto history = editor.context().undo().size();
+        const auto read = [&] {
+            return editor.context().world().get_enabled<physics::rigid_body>(game.handle(game.player));
+        };
+        auto *body = editor.context().world().get<physics::rigid_body>(game.handle(game.player));
+        REQUIRE(body != nullptr);
+        body->linearVelocity = math::vec3(3.0f, 0.0f, 0.0f);
+        body->angularVelocity = math::vec3(0.0f, 0.0f, -6.0f);
+        const auto authored = *body;
+        const auto result = game.here();
+        CHECK(result.root()["placed"]["kind"].as_string() == "rigid_body");
+        CHECK(result.root()["placed"]["guid"].as_string() == game.player);
+        CHECK(result.root()["placed"]["name"].as_string() == "Courier");
+        REQUIRE(read() != nullptr);
+        CHECK(*read() == authored);
+        CHECK(glm::length(game.pose(game.player).position - math::vec3(0.0f, 0.502f, 0.0f)) < 0.0005f);
+        CHECK(game.pose(spare).position == math::vec3(3.0f, 2.0f, 0.0f));
+        CHECK(editor.context().play().persisted().empty());
+        (void) editor.ok("play.pause");
+        (void) editor.ok("play.step", core::json::object({{"fixedSteps", 3}}));
+        CHECK(game.pose(game.player).position.x > 0.01f);
+        (void) editor.ok("play.stop");
+        CHECK(game.pose(game.player) == before);
+        CHECK(editor.context().undo().size() == history);
+        CHECK(editor.context().selection().primary() == core::uuid::parse(game.player).value());
+        const auto ordinary = editor.ok("play.start");
+        CHECK_FALSE(ordinary.root().contains("placed"));
+        CHECK(game.pose(game.player) == before);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play.start - fromHere fits the turned compound on its wheels including offsets and empty space") {
+        rigid_site game;
+        auto &editor = game.editor;
+        const auto turn = glm::angleAxis(1.57079633f, math::vec3(0.0f, 0.0f, 1.0f));
+        game.put(game.player, math::vec3(4.0f, 2.0f, 0.0f), turn);
+        const auto axle = editor.create_entity("Axle", game.player);
+        game.put(axle, math::vec3(-0.75f, 0.0f, 0.0f));
+        for (const auto z : {-1.5f, 1.5f}) {
+            const auto wheel = editor.create_entity("Wheel", axle);
+            game.put(wheel, math::vec3(0.0f, 0.0f, z));
+            physics::sphere_collider tyre = {};
+            tyre.offset.x = z < 0.0f ? -0.25f : 0.25f;
+            CONJURE_REQUIRE_OK(editor.context().world().add<physics::sphere_collider>(game.handle(wheel), tyre));
+        }
+        game.floor();
+        // This post is between the wheels and misses the diagonal floor ray.
+        game.box(math::vec3(0.0f, 0.6f, 0.0f), math::vec3(0.1f));
+        game.select_player();
+        SUBCASE("only the higher wheel hits an overhang") {
+            game.box(math::vec3(0.0f, 1.3f, 1.5f), math::vec3(0.1f));
+            game.refused("There isn't room for the Rigid Body here. Aim at a clear floor.");
+        }
+        SUBCASE("lower wheel sets height without enclosing the post") {
+            const auto original = game.pose(game.player);
+            (void) game.here();
+            const auto pose = game.pose(game.player);
+            CHECK(glm::length(pose.position - math::vec3(0.0f, 1.502f, 0.0f)) < 0.0005f);
+            CHECK(pose.rotation == original.rotation);
+            (void) editor.ok("play.stop");
+            CHECK(game.pose(game.player) == original);
+        }
+    }
+
+    TEST_CASE("play.start - fromHere requires one selected dynamic player with a live solid") {
+        rigid_site game;
+        auto &editor = game.editor;
+        auto &world = editor.context().world();
+        game.floor();
+        game.select_player();
+        SUBCASE("absent") {
+            game.refused("Add an enabled solid collider to the selected Rigid Body to play from here.");
+        }
+        SUBCASE("trigger only") {
+            physics::box_collider sensor = {};
+            sensor.isTrigger = true;
+            CONJURE_REQUIRE_OK(world.add<physics::box_collider>(game.handle(game.player), sensor));
+            game.refused("solid collider");
+        }
+        SUBCASE("disabled collider") {
+            game.ball();
+            (void) editor.ok("component.set_enabled", core::json::object({
+              {"entity", game.player}, {"type", "sphere_collider"}, {"enabled", false},
+            }));
+            game.refused("solid collider");
+        }
+        SUBCASE("a nested body owns its own solid") {
+            const auto child = editor.create_entity("Passenger", game.player);
+            CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(game.handle(child)));
+            CONJURE_REQUIRE_OK(world.add<physics::box_collider>(game.handle(child)));
+            game.select_player();
+            game.refused("solid collider");
+        }
+        SUBCASE("two players even with a primary") {
+            game.ball();
+            const auto other = game.box(math::vec3(6.0f, 2.0f, 0.0f), math::vec3(0.5f));
+            CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(game.handle(other)));
+            (void) editor.ok("selection.set", core::json::object({
+              {"entities", core::json::array({game.player, other})},
+            }));
+            game.refused("Select just one object with a Rigid Body to play from here.");
+        }
+        SUBCASE("a controller still wins even over a selected player") {
+            SUBCASE("solid") {
+                game.ball();
+            }
+            SUBCASE("no collider") {}
+            const auto runner = editor.create_entity("Runner");
+            game.put(runner, math::vec3(6.0f, 1.0f, 0.0f));
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", runner}, {"type", "character_controller"},
+            }));
+            game.select_player();
+            const auto result = game.here();
+            CHECK(result.root()["placed"]["guid"].as_string() == runner);
+            CHECK(result.root()["placed"]["kind"].as_string() == "character");
+            CHECK(game.pose(game.player).position == math::vec3(-8.0f, 1.0f, 3.0f));
+            (void) editor.ok("play.stop");
+        }
+    }
+
+    TEST_CASE("play.start - fromHere never guesses a ball or treats scenery as a player") {
+        rigid_site game;
+        auto &editor = game.editor;
+        game.ball();
+        game.floor();
+        const auto parent = editor.create_entity("Parent");
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", game.player}, {"parent", parent}}));
+        game.select_player();
+        SUBCASE("only body but unselected") {
+            (void) editor.ok("selection.clear");
+        }
+        SUBCASE("disabled body") {
+            (void) editor.ok("component.set_enabled", core::json::object({
+              {"entity", game.player}, {"type", "rigid_body"}, {"enabled", false},
+            }));
+        }
+        SUBCASE("disabled parent") {
+            (void) editor.ok("entity.set_enabled", core::json::object({{"entity", parent}, {"enabled", false}}));
+            CHECK(editor.context().selection().contains(core::uuid::parse(game.player).value()));
+        }
+        SUBCASE("static") {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", game.player}, {"path", "rigid_body.motionType"}, {"value", "STATIC"},
+            }));
+        }
+        SUBCASE("kinematic") {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", game.player}, {"path", "rigid_body.motionType"}, {"value", "KINEMATIC"},
+            }));
+        }
+        game.refused("Enable a Character Controller or a game camera, or select a player with a Rigid Body.");
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const auto camera = editor.create_entity("Lens");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        const auto before = game.pose(game.player);
+        const auto result = game.here();
+        CHECK(result.root()["placed"]["guid"].as_string() == camera);
+        CHECK(result.root()["placed"]["kind"].as_string() == "camera");
+        CHECK(game.pose(game.player) == before);
+        (void) editor.ok("play.stop");
+#endif
+    }
+
+    TEST_CASE("play.start - fromHere uses the selected body's layers for both floor and clearance") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"(
+          "extensions":{"physics_layers":{"names":["Floor","Hero","Props"],"ignore":[["Hero","Props"]]}}
+        )";
+        rigid_site game(options);
+        game.ball();
+        game.floor();
+        auto &editor = game.editor;
+        game.put(game.player, math::vec3(-2.0f, 2.0f, 0.0f));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", game.player}, {"path", "rigid_body.layer"}, {"value", 1},
+        }));
+        game.box(math::vec3(-1.0f, 1.0f, 0.0f), math::vec3(0.25f), true);
+        const auto prop = game.box(math::vec3(0.0f, 0.4f, 0.0f), math::vec3(0.4f));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", prop}, {"type", "rigid_body"},
+          {"value", core::json::object({{"motionType", "STATIC"}, {"layer", 2}})},
+        }));
+        game.select_player();
+        const auto result = game.here();
+        CHECK(result.root()["placed"]["kind"].as_string() == "rigid_body");
+        CHECK(glm::length(game.pose(game.player).position - math::vec3(0.0f, 0.502f, 0.0f)) < 0.0005f);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play.start - fromHere respects a Rigid Body's parent scale and refuses shear") {
+        rigid_site game;
+        auto &editor = game.editor;
+        game.ball();
+        game.floor();
+        const auto parent = editor.create_entity("Rig");
+        game.put(parent, math::vec3(-2.0f, 4.0f, 2.0f), glm::angleAxis(0.2f, math::vec3(0.0f, 1.0f, 0.0f)));
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", game.player}, {"parent", parent}}));
+        game.select_player();
+        SUBCASE("uniform") {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", parent}, {"scale", core::json::array({2, 2, 2})},
+            }));
+            const auto original = game.pose(game.player);
+            (void) game.here();
+            const auto pose = game.pose(game.player);
+            CHECK(glm::length(pose.position - math::vec3(0.0f, 1.002f, 0.0f)) < 0.0005f);
+            CHECK(pose.rotation == original.rotation);
+            CHECK(pose.scale == original.scale);
+            (void) editor.ok("play.stop");
+            CHECK(game.pose(game.player) == original);
+        }
+        SUBCASE("nonuniform") {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", parent}, {"scale", core::json::array({1, 2, 1})},
+            }));
+            game.refused("positive, uniform scale");
+        }
+    }
+
+    TEST_CASE("play.start - fromHere refuses a Rigid Body on either end of a joint") {
+        rigid_site game;
+        game.ball();
+        game.floor();
+        auto &editor = game.editor;
+        const auto other = game.box(math::vec3(4.0f, 2.0f, 0.0f), math::vec3(0.5f));
+        auto holder = game.handle(game.player);
+        physics::joint hinge = {};
+        SUBCASE("outgoing") {
+            hinge.toWorld = false;
+            hinge.other = game.handle(other);
+        }
+        SUBCASE("incoming") {
+            holder = game.handle(other);
+            hinge.toWorld = false;
+            hinge.other = game.handle(game.player);
+        }
+        SUBCASE("anchor to the world on a child") {
+            holder = game.handle(editor.create_entity("Axle", game.player));
+            hinge.body = physics::joint_body::PARENT;
+        }
+        CONJURE_REQUIRE_OK(editor.context().world().add<physics::joint>(holder, hinge));
+        game.select_player();
+        game.refused("Choose a Rigid Body without joints to play from here.");
+        CHECK(game.pose(other).position == math::vec3(4.0f, 2.0f, 0.0f));
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", editor.scene().guid_of(holder)->to_string()}, {"type", "joint"}, {"enabled", false},
+        }));
+        (void) game.here();
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play.start - fromHere places only the selected prefab copy and checks the floor first") {
+        rigid_site game;
+        auto &editor = game.editor;
+        game.ball();
+        const auto prefab = editor.ok("prefab.create", core::json::object({
+          {"entity", game.player}, {"path", "prefabs/ball"},
+        }));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab.root()["uuid"]}}));
+        const auto source = game.player;
+        game.player = std::string(placed.root()["guids"][0].as_string());
+        REQUIRE(game.player != source);
+        game.put(game.player, math::vec3(5.0f, 2.0f, 3.0f));
+        const auto original = game.pose(source);
+        const auto copy = game.pose(game.player);
+        game.select_player();
+        game.refused("Aim at a floor with a collider and try again.");
+        game.floor();
+        game.select_player();
+        const auto result = game.here();
+        CHECK(result.root()["placed"]["guid"].as_string() == game.player);
+        CHECK(game.pose(source) == original);
+        CHECK(glm::length(game.pose(game.player).position - math::vec3(0.0f, 0.502f, 0.0f)) < 0.0005f);
+        (void) editor.ok("play.stop");
+        CHECK(game.pose(source) == original);
+        CHECK(game.pose(game.player) == copy);
+    }
+
+    TEST_CASE("play.start - fromHere in 2D keeps the ball's depth and uses the centre only without gravity") {
+        rigid_site game;
+        auto &editor = game.editor;
+        game.ball();
+        const auto turn = glm::angleAxis(-0.2f, math::vec3(0.0f, 0.0f, 1.0f));
+        game.put(game.player, math::vec3(5.0f, 2.0f, 3.0f), turn);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.context().camera().set_look_at(math::vec3(2.0f, 5.0f, 10.0f), math::vec3(2.0f, 5.0f, 0.0f));
+        math::vec3 position(2.0f, 5.0f, 3.0f);
+        SUBCASE("platform") {
+            game.box(math::vec3(2.0f, 0.5f, 3.0f), math::vec3(3.0f, 0.5f, 1.0f));
+            position.y = 1.502f;
+        }
+        SUBCASE("top down") {
+            const auto settings = core::json::object({{"conjure.physics.gravity", core::json::array({0, 0, 0})}});
+            (void) editor.ok("scene.set_settings", core::json::object({{"settings", settings}}));
+            SUBCASE("room") {}
+            SUBCASE("blocked") {
+                game.box(position, math::vec3(0.1f));
+                game.select_player();
+                game.refused("The centre of the view is blocked. Aim at a clear spot.");
+                return;
+            }
+        }
+        game.select_player();
+        (void) game.here();
+        const auto pose = game.pose(game.player);
+        CHECK(glm::length(pose.position - position) < 0.0005f);
+        CHECK(pose.rotation == turn);
+        (void) editor.ok("play.stop");
+        CHECK(game.pose(game.player).position == math::vec3(5.0f, 2.0f, 3.0f));
+    }
+
     TEST_CASE("play.start - fromHere turns a selected character on a rig once and Stop restores the edit") {
         play_site game;
         auto &editor = game.editor;

@@ -7540,7 +7540,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         SUBCASE("Play") {
             compare_view_options({
               .name = "menus/view_options_no_start", .camera = false, .hover = "play_from_here",
-              .explanation = "Enable a Character Controller or a game camera to play from here.",
+              .explanation = "Enable a Character Controller or a game camera, or select a player with a Rigid Body.",
             });
         }
     }
@@ -7584,6 +7584,25 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("viewport_panel - View Options names the selected Rigid Body or explains its missing solid") {
+        editor_test::headless_editor editor = {};
+        add_game_camera(editor);
+        const auto player = editor.create_entity("Marble");
+        (void) editor.ok("component.add", core::json::object({{"entity", player}, {"type", "rigid_body"}}));
+        bool solid = false;
+        SUBCASE("solid") {
+            solid = true;
+            (void) editor.ok("component.add", core::json::object({{"entity", player}, {"type", "sphere_collider"}}));
+        }
+        SUBCASE("no collider") {}
+        editor.context().selection().set(guids_of(player));
+        view_options_frame menu{editor};
+        menu.open();
+        CHECK(recorded("play_from_here").has(kit::item_state_flags::DISABLED) == !solid);
+        menu.hover("play_from_here", solid ? "Places Marble for this Play. Scripts can move it." :
+          "Add an enabled solid collider to the selected Rigid Body to play from here.");
+    }
+
     TEST_CASE("viewport_panel - View Options distinguishes the camera from a character start") {
         editor_test::headless_editor editor = {};
         add_game_camera(editor);
@@ -7615,7 +7634,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         bool playing = false;
         bool pause = false;
         std::string_view moveHint = "Select a camera or enable one.";
-        std::string_view playHint = "Enable a Character Controller or a game camera to play from here.";
+        std::string_view playHint =
+          "Enable a Character Controller or a game camera, or select a player with a Rigid Body.";
         SUBCASE("no camera or controller") {}
         SUBCASE("Safe Mode") {
             options.safeMode = true;

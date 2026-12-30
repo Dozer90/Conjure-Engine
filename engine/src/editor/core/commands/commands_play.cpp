@@ -380,8 +380,10 @@ namespace conjure::editor::support {
             "without loaded scripts it starts without them and says so in the log. requireScripts refuses with "
             "NOT_AVAILABLE before Play if any attachment lacks a working .NET host or class. The count is taken "
             "before callbacks run. fromHere (default false) places the selected or only active Character Controller "
-            "where the Scene view aims, or the game camera if there is no active controller. Returns placed on "
-            "success. An ambiguous or unsafe start refuses Play. Stop restores the original unless you pin changes.",
+            "where the Scene view aims. Without one, select one dynamic Rigid Body with a solid collider and no "
+            "joints to start it there in its own rotation. Otherwise the game camera starts there. Returns placed "
+            "with kind character, rigid_body or camera. An ambiguous or unsafe start refuses Play. Stop restores "
+            "the original unless you pin changes.",
             R"({"type":"object","properties":{"requireScripts":{"type":"boolean"},"fromHere":{"type":"boolean"}}})",
             std::format(
               R"({{"type":"object","properties":{{{},"scriptHost":{{"type":"string"}},)"

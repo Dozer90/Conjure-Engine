@@ -503,6 +503,37 @@ TEST_SUITE("physics/physics_world") {
         });
     }
 
+    TEST_CASE("physics_world - body placement measures the slope and checks support without moving the body") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        constexpr f32 TILT = 0.4f;
+        const auto rotation = glm::angleAxis(TILT, math::vec3(0.0f, 0.0f, 1.0f));
+        const auto ramp = fixture.spawn_box(
+          rotation * math::vec3(0.0f, -0.5f, 0.0f), physics::motion_type::STATIC, math::vec3(3.0f, 0.5f, 3.0f)
+        );
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::local_transform>(ramp)).rotation = rotation;
+        const math::vec3 start(0.0f, 5.0f, 0.0f);
+        const auto ball = fixture.spawn_sphere(start);
+        auto snapshot = fixture.physics.query_snapshot();
+        CONJURE_REQUIRE_OK(snapshot);
+        const auto &queries = *snapshot.value();
+        const auto floor = queries.raycast({math::vec3(0.0f, 2.0f, 0.0f), math::vec3(0.0f, -1.0f, 0.0f)}, 4.0f);
+        REQUIRE(floor.has_value());
+        REQUIRE(floor->entity == ramp);
+        const auto spot = queries.body_placement(ball, *floor);
+        REQUIRE(spot.has_value());
+        CHECK(glm::length(*spot - math::vec3(0.0f, 0.5f / std::cos(TILT) + 0.002f, 0.0f)) < 0.0002f);
+        CHECK_FALSE(queries.body_placement(ramp, start).has_value());
+        CHECK_FALSE(queries.body_placement(ball, math::vec3(0.0f)).has_value());
+        CHECK(queries.body_placement(ball, start) == start);
+        auto beyond = *floor;
+        beyond.point.z = 6.0f;
+        CHECK_FALSE(queries.body_placement(ball, beyond).has_value());
+        REQUIRE(queries.body_pose(ball).has_value());
+        CHECK(queries.body_pose(ball)->position == start);
+        CHECK_FALSE(fixture.physics.has_body(ball));
+    }
+
     TEST_CASE("physics_world - body_pose equals Jolt truth and the pulled transform") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);

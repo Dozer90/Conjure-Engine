@@ -25,6 +25,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <variant>
 
 // The physics world (docs/design/14_physics.md 3, 4.2): one JPH::PhysicsSystem fully encapsulated (P1),
 // Jolt jobs on core::jobs (P2), Jolt memory through core::memory (P3), bodies created by ECS observers at
@@ -524,6 +525,18 @@ namespace conjure::physics {
             /// costs: Jolt keeps it active so that it sees sleeping bodies (contact_events.h).
             /// </summary>
             [[nodiscard]] u32 active_body_count() const noexcept;
+
+            /// <summary>
+            /// A clear spawn position for a solid dynamic body in its current orientation. Pass a world
+            /// position to check it as given, or a floor ray hit to stand the body 2 mm above that surface
+            /// along +Y. Uses the whole installed shape, including child colliders, and the body's collision
+            /// mask. Returns no position if the body is unavailable, obstructed or lacks the requested support.
+            /// Does not move or wake the body.
+            /// </summary>
+            [[nodiscard]] std::optional<math::vec3> body_placement(
+              ecs::entity target,
+              const std::variant<math::vec3, raycast_hit> &destination
+            ) const;
 
             /// <summary>
             /// The body's pose straight from Jolt (unit scale), nullopt without a body or while a push,
