@@ -875,6 +875,19 @@ These settings decide what the import makes of your file. The file itself stays 
 | **Generate Tangents** | works out what normal maps need from the texture layout |
 | **Import Cameras**, **Import Lights** | put the model's own cameras and lights into its prefab |
 
+When you add a collider yourself, select the object that holds the mesh. Conjure centres a box, sphere, or
+capsule on that mesh and sizes it once, before the object's rotation and scale. If the object has no mesh,
+the collider starts at its default size.
+
+- A box matches the mesh's width, height, and depth.
+- A sphere takes half the longest of those three measurements as its radius.
+- An upright capsule takes half the larger of the width and depth as its radius. The straight section fills
+  the height left between the rounded ends.
+
+Even a flat mesh gets a little thickness. Check the fit in the Scene view with **Physics** on, especially
+at corners. A mesh or convex collider uses the matching collision mesh if there is one. Otherwise, choose
+one in **Mesh**. Changing the visible mesh later leaves the collider as you set it.
+
 A setting that does nothing for this file is greyed, and its tooltip says why. **Force mono**, **Sample rate**, and
 **Normalize**, for example, do nothing for a streamed sound.
 

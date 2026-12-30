@@ -394,6 +394,10 @@ sleep and honours the flag on new bodies. A later change to a support or to grav
 
 ## Layers
 
+In the editor, name layers and choose which pairs collide in
+[Project Settings → Collision Layers](../../../../api/project-settings.md#collision-layers). Press **Apply**
+to save the list. The next Play uses the new collision rules.
+
 `physics_layer_table` holds up to `MAX_PHYSICS_LAYERS` (32) named layers and a collision matrix. The engine builds
 it from the project file:
 

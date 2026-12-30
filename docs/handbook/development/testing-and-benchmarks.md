@@ -1008,8 +1008,9 @@ The executable installs its own `SOFTWARE_GPU_ADAPTER` probe on that backend
 The scenes belong to `tests/golden/project`, a small project with scripting off. Only its ten scene files and the
 `.meta` file of every asset are committed. Each case copies the project into a temporary folder, and
 `golden_test::stage_project` writes every asset payload beside its `.meta` file: a sphere, a cube, a 40 x 40 m plane
-and a quad as glTF files, 22 materials, a 32 x 32 sprite texture and a 128 x 64 Radiance sky. Staging fails the case
-when a generated payload has no `.meta` file or a `.meta` file has no payload.
+and a quad as glTF files, 22 materials, a 32 x 32 sprite texture, and a 128 x 64 Radiance sky. The sky uses the
+shared RGBE writer in `conjure/testing/rgbe.h`, with `rgbe_runs::LITERALS_ONLY` to keep the same bytes for every
+run. Staging fails the case when a generated payload has no `.meta` file or a `.meta` file has no payload.
 
 The committed `.meta` files fix every uuid. A scene file names its meshes, materials, texture and environment by uuid,
 and a case loads its scene by the scene's own uuid. The scene manager then loads every asset the scene names before

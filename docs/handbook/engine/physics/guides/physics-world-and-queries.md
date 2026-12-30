@@ -129,7 +129,9 @@ before shutting down the job system. It never tracks subsequent changes on its o
 To use different collision layers for these reads, pass a `physics_layer_table` to `query_snapshot`. It
 affects both the bodies built and the queries against them. The simulation retains its own table.
 
-The editor caches one snapshot in Edit. Each request reads the current project file for layers. If the
+The editor caches one snapshot in Edit. Each request reads the current project file for
+[collision layers](../../../../api/project-settings.md#collision-layers), so an Edit query sees a saved change
+straight away. The simulation picks it up at the next Play. If the
 read or parse fails, the query fails too. A different layer table, scene edit, structure change, or collision
 mesh event causes a rebuild on demand. Use the borrowed pointer from `editor_context::query_physics()` only
 until the next request, edit, or frame, whichever comes first. In Play and Pause the editor queries the

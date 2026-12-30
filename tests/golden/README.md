@@ -59,8 +59,12 @@ every payload beside its `.meta` file:
 | `textures/sprite.png` | 32 x 32: a 4-pixel checker inside an opaque circle, transparent outside it |
 | `environments/sky.hdr` | 128 x 64 RGBE: a sky gradient over a dark ground, with a small bright sun disc |
 
-It then checks that every generated payload has a committed `.meta` file and every `.meta` file a payload. No binary
-asset is committed (`docs/design/02_renderer.md` 10).
+For the sky, `sky_hdr` uses the renderer tests' shared Radiance writer in `conjure/testing/rgbe.h`.
+`append_run_length_scanline` with `rgbe_runs::LITERALS_ONLY` keeps one 128-byte literal per channel in each
+row, even where the ground is a single colour.
+
+Staging checks that every generated payload has a committed `.meta` file and every `.meta` file a payload.
+No binary asset is committed (`docs/design/02_renderer.md` 10).
 
 The `.meta` files fix every uuid. A scene file names its meshes, materials, texture and environment by uuid, and
 `check_scene` loads the scene by its own uuid (`scene_uuid`). The scene manager then loads every asset the scene

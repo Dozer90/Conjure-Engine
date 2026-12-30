@@ -224,6 +224,10 @@ where the mixer received the pause, and `resume()` goes on from exactly there.
 
 ## Mix groups
 
+In the editor, name a group, choose its parent, and set its **Volume** in
+[Project Settings → Sound Groups](../../../../api/project-settings.md#sound-groups). Press **Apply** to save
+the list. Changes to this list take effect at the next Play.
+
 Groups form a tree under `MASTER_GROUP` (at most 32 groups, 8 deep). A group's **effective gain** is its own gain
 multiplied up the chain, and every voice is multiplied by the effective gain of its group, so one
 `set_group_gain()` moves a whole category. Group and master gain changes ramp over 5 ms while a voice of the group
