@@ -176,6 +176,8 @@ float local_shadow(float3 worldPosition, float3 normal, float2 pixel, gpu_light 
       cube,
       firstTile,
       lightPosition,
+      worldPosition,
+      normal,
       centre,
       gShadowTiles[centre.tile],
       pixel,

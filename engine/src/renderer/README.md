@@ -485,7 +485,9 @@ holding the id follows the resize.
   normal-offset point, PCF and PCSS taps that leave a face read the neighbouring face, blocker depths from a
   neighbour are converted to the centre face, and atlas reads are inset half a texel (`02_renderer.md` 3.4). The
   face matrices live in `shadows/local_light_projection.*`, shared by `renderer.cpp` and
-  `test_shadow_lookup_reference.cpp`. PCSS still steps about 9 to 12 cm past a cube-face edge.
+  `test_shadow_lookup_reference.cpp`. A point light's PCSS search and filter compare taps that fall behind
+  the receiver with the depth of its plane along each tap's ray. This keeps a sloping floor from shadowing
+  itself. The penumbra estimate still uses the stored blocker depths and the original face conversion.
 - Radiance `.hdr` files are decoded by the engine's own reader, not stb_image (see "Image decoding and JPEG XL";
   `02_renderer.md` 3.13).
 - A view smaller than its target renders into textures of its own size, from pixel (0, 0); the pass that writes the

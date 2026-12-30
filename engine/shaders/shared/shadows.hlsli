@@ -143,6 +143,15 @@ float2 local_tap_atlas_uv(shadow_lookup tap, shadow_receiver centre, gpu_shadow_
     return atlas_uv(tapTile.atlasRect, tap.uv, tapTile.params.x);
 }
 
+// A wide point-light tap can fall behind the receiving surface, so even the floor itself becomes a blocker.
+// Pull only those taps back to the receiver plane along their light ray. If the tap is a fraction t beyond
+// the plane, its inverse distance grows by a factor of 1 + t. Reverse Z is inverse distance times a constant
+// minus depthBase. The fraction is the same on either face, so use the depth in the face actually read.
+float point_pcss_depth(float depth, float2 offset, float3 plane, float depthBase) {
+    float beyond = max(dot(plane, float3(offset, 1.0)), 0.0);
+    return min(1.0, depth + (depth + depthBase) * beyond);
+}
+
 // Local-light tiles (perspective, near plane CONJURE_LOCAL_SHADOW_NEAR_PLANE, far plane = the
 // light's range) around the receiver 'centre' (local_shadow_receiver), whose record is 'centreTile'.
 // tile.params: x texel size in tile uv, y source radius in world units, w world texel size per unit
@@ -152,6 +161,8 @@ float sample_local_filtered(
   bool cube,
   uint firstTile,
   float3 lightPosition,
+  float3 worldPosition,
+  float3 normal,
   shadow_receiver centre,
   gpu_shadow_tile centreTile,
   float2 pixel,
@@ -167,9 +178,20 @@ float sample_local_filtered(
 
     float angle = interleaved_gradient_noise(pixel) * 2.0 * CONJURE_PI;
     float radiusTexels = pcfRadiusTexels;
+    float3 plane = float3(0.0, 0.0, 0.0);
+    float depthBase = 0.0;
     if (filterMode == CONJURE_SHADOW_FILTER_PCSS) {
         float nearPlane = CONJURE_LOCAL_SHADOW_NEAR_PLANE;
         float receiverDistance = linearise_local_depth(centre.depth, nearPlane, farPlane);
+        if (cube) {
+            // In a 90 degree face a uv offset moves the tap by twice the face distance along right and
+            // down (shadow_tap_position). Project onto the normal and allow for the existing normal offset.
+            float2 axes = mul(float4(normal, 0.0), centreTile.clipFromWorld).xy;
+            float2 slope = float2(-axes.x, axes.y) * (2.0 * receiverDistance);
+            float lift = dot(centre.position - worldPosition, normal);
+            plane = float3(slope, -lift) / max(dot(lightPosition - worldPosition, normal), 1e-6);
+            depthBase = nearPlane / (farPlane - nearPlane);
+        }
         float sourceRadius = centreTile.params.y;
         float texelPerDistance = max(centreTile.params.w, 1e-6);
         // The light disc seen from the receiver spans sourceRadius / receiverDistance radians; a
@@ -182,7 +204,8 @@ float sample_local_filtered(
             float2 offset = rotate_tap(CONJURE_POISSON_DISK[search], angle) * searchTexels * tileTexel;
             shadow_lookup searchTap = local_shadow_tap(cube, firstTile, lightPosition, centre, offset);
             float stored = shadow_atlas_depth(local_tap_atlas_uv(searchTap, centre, centreTile));
-            if (stored > searchTap.depth + CONJURE_PCSS_BLOCKER_EPSILON) {
+            float searchDepth = cube ? point_pcss_depth(searchTap.depth, offset, plane, depthBase) : searchTap.depth;
+            if (stored > searchDepth + CONJURE_PCSS_BLOCKER_EPSILON) {
                 blockerSum += local_shadow_blocker_depth(stored, searchTap, centre, nearPlane, farPlane);
                 blockerCount += 1.0;
             }
@@ -201,7 +224,9 @@ float sample_local_filtered(
     for (int tap = 0; tap < 16; ++tap) {
         float2 offset = rotate_tap(CONJURE_POISSON_DISK[tap], angle) * radiusTexels * tileTexel;
         shadow_lookup filterTap = local_shadow_tap(cube, firstTile, lightPosition, centre, offset);
-        sum += shadow_tap(local_tap_atlas_uv(filterTap, centre, centreTile), filterTap.depth);
+        float filterDepth = cube && filterMode == CONJURE_SHADOW_FILTER_PCSS
+          ? point_pcss_depth(filterTap.depth, offset, plane, depthBase) : filterTap.depth;
+        sum += shadow_tap(local_tap_atlas_uv(filterTap, centre, centreTile), filterDepth);
     }
     return sum / 16.0;
 }

@@ -3495,7 +3495,8 @@ TEST_SUITE("renderer/gpu") {
         // edge texel of the receiver's face, so the two sides filtered different texels; and it read up to half a
         // texel into the neighbouring atlas tile at a tile's border. A camera 1 m over the edge looks straight down
         // at it, the image is averaged along the edge into a profile across it, and the profile must have no step
-        // anywhere from where the receivers change face to the cube's edge.
+        // anywhere from where the receivers change face through the far side of the edge. A few rows into the
+        // far face, wide PCSS taps used to count the floor as a blocker and shadow the floor itself.
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer(true);
         constexpr u32 ACROSS_PIXELS = 256;
@@ -3528,18 +3529,22 @@ TEST_SUITE("renderer/gpu") {
             shadow_filter filter = shadow_filter::HARD;
             f32 edgeOutside = 0.0f;   // how far past the cube's edge the plate's shadow reaches, metres
             bool penumbra = false;    // whether the profile around the cube's edge lies in the shadow's penumbra
+            u32 pastEdge = 64;        // pixels past the cube's edge to check (64 covers 15 cm)
+            const char *suffix = "";
         };
         // The normal offset (1.5 texels, about 4 cm here) moves where a receiver changes face, and every shadow
         // edge, about 4 cm onto the -Y side. Beside that, PCF and PCSS put the cube's edge into the penumbra of a
-        // shadow reaching 3 cm past it, and HARD into the umbra of one reaching 15 cm past it.
-        const std::array<filter_case, 3> filters = {{
-          {shadow_filter::HARD, 0.15f, false},
+        // shadow reaching 3 cm past it. Keep the original HARD check through +4 pixels. For the wider check,
+        // extend the plate so the actual hard shadow boundary stays beyond the window and its neighbours.
+        const std::array<filter_case, 4> filters = {{
+          {shadow_filter::HARD, 0.15f, false, 4},
           {shadow_filter::PCF, 0.03f, true},
           {shadow_filter::PCSS, 0.03f, true},
+          {shadow_filter::HARD, 0.24f, false, 64, " (wide)"},
         }};
         for (const filter_case &filter : filters) {
             for (const edge_case &edge : edges) {
-                const std::string name = std::string(to_string(filter.filter)) + " across " + edge.name;
+                const std::string name = std::string(to_string(filter.filter)) + " across " + edge.name + filter.suffix;
                 SUBCASE(name.c_str()) {
                     // The floor the plate shadows, reaching edgeOutside past the cube's edge; a point 1.25 m up
                     // projects from the light onto the floor at twice its offset from the light's foot.
@@ -3595,8 +3600,8 @@ TEST_SUITE("renderer/gpu") {
                     }
                     // A step in the profile: its change from one entry to the next against the mean of the mean
                     // changes over the four entries on each side, which a smooth profile matches to second order.
-                    // Checked from 32 entries (7.5 cm) on the -Y side, past where the receivers change face, to 4
-                    // past the cube's edge.
+                    // Start 32 entries (7.5 cm) on the -Y side, before the receivers change face. The wide
+                    // window includes both PCSS steps at +39 and +45 pixels on the far face.
                     constexpr u32 SEAM = ACROSS_PIXELS / 2;   // the first entry past the cube's edge
                     constexpr u32 NEIGHBOURS = 4;
                     const auto change = [&](u32 index) {
@@ -3604,7 +3609,7 @@ TEST_SUITE("renderer/gpu") {
                     };
                     f32 largestStep = 0.0f;
                     u32 largestStepIndex = 0;
-                    for (u32 index = SEAM - 32; index <= SEAM + 4; ++index) {
+                    for (u32 index = SEAM - 32; index <= SEAM + filter.pastEdge; ++index) {
                         f32 changeBefore = 0.0f;
                         f32 changeAfter = 0.0f;
                         for (u32 offset = 1; offset <= NEIGHBOURS; ++offset) {
