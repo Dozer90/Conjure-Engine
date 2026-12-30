@@ -112,6 +112,8 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/UI/UiSubscription.cs
     Conjure.Managed/Api/SpriteAnimation.cs
     Conjure.Managed/Api/Particles.cs
+    Conjure.Managed/Api/Line.cs
+    Conjure.Managed/Api/Trail.cs
     Conjure.Managed/Runtime/ScriptAssetSnapshot.cs
     Conjure.Managed/Interop/TypeForwards.cs
 )
