@@ -1126,6 +1126,9 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
             }
             SUBCASE("of a field that has another type now") {
                 view.load({speeding(value_kind::DOUBLE, "6")});
+                // Not even one frame of the new field shows the number in hand.
+                view.draw();
+                CHECK(view.dashed(view.number("Speed")));
             }
             SUBCASE("of a field that is gone") {
                 view.load({declare("Game.Mover", {{"Turn"}})});

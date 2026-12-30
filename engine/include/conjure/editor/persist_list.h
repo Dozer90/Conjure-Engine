@@ -51,7 +51,7 @@ namespace conjure::editor {
     /// <summary>
     /// One pin.
     /// </summary>
-    struct persist_entry {
+    struct CONJURE_API persist_entry {
         core::uuid entity = {};                         // scene guid (D5)
         persist_scope scope = persist_scope::FIELD;
         std::string component = "";                     // registered name; empty for ENTITY
@@ -65,7 +65,7 @@ namespace conjure::editor {
         std::string scriptOwner = {};                   // fallback for a destroyed object
 
         /// <summary>The path in the snapshot, before Play moved or removed neighbouring scripts.</summary>
-        [[nodiscard]] CONJURE_API persist_entry at_start() const;
+        [[nodiscard]] persist_entry at_start() const;
 
         [[nodiscard]] bool operator==(const persist_entry &) const = default;
     };

@@ -585,6 +585,15 @@ namespace {
     }
 
     /// <summary>
+    /// Two objects in the order in which an edit of both visits them: by guid, and a new guid is random.
+    /// </summary>
+    [[nodiscard]] std::array<std::string, 2> create_pair(editor_test::headless_editor &editor) {
+        std::array<std::string, 2> pair = {editor.create_entity("First"), editor.create_entity("Second")};
+        std::ranges::sort(pair, {}, uuid_of);
+        return pair;
+    }
+
+    /// <summary>
     /// The fields the entity's nth script holds itself, as component.get answers them.
     /// </summary>
     [[nodiscard]] core::json::document own_fields(
@@ -5893,8 +5902,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     TEST_CASE("inspector_panel - Remove in Play destroys only the chosen twin on each object") {
         editor_test::headless_editor editor = {};
         load_script_classes(editor, {declared_class("Game.Twin", {})});
-        const auto a = editor.create_entity("First");
-        const auto b = editor.create_entity("Second");
+        const auto [a, b] = create_pair(editor);
         bool multi = true;
         usize turn = 0;
         SUBCASE("one object") {
@@ -5975,8 +5983,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         load_script_classes(editor, {declared_class("Game.Mover", {}), declared_class("Game.Points", {
           {"Score", kind::INT32, "0"},
         })});
-        const auto a = editor.create_entity("First");
-        const auto b = editor.create_entity("Second");
+        const auto [a, b] = create_pair(editor);
         for (const auto &guid : {a, b}) {
             for (const auto *name : {"Game.Mover", "Game.Points"}) {
                 (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", name}}));

@@ -17,7 +17,7 @@ kind: struct
 ## Syntax
 
 ```cpp
-struct persist_entry
+struct CONJURE_API persist_entry
 ```
 
 
@@ -51,7 +51,7 @@ struct persist_entry
 
 #### `at_start` {#function-at-start}
 
-<div class="function-declaration" id="function-at-start-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="persist-entry.html">persist_entry</a> at_start() <span class="k">const</span>;</code></pre></div>
+<div class="function-declaration" id="function-at-start-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="persist-entry.html">persist_entry</a> at_start() <span class="k">const</span>;</code></pre></div>
 
 <p>The path in the snapshot, before Play moved or removed neighbouring scripts.</p>
 
