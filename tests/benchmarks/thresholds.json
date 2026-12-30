@@ -131,6 +131,36 @@
             "ci": { "p50_ms": 42.0 },
             "allocs": 2
         },
+        "physics.step_1k_crates_beside_platform_off": {
+            "desktop": { "p50_ms": 0.90 },
+            "ci": { "p50_ms": 2.70 },
+            "allocs": 0
+        },
+        "physics.step_1k_crates_beside_platform_on": {
+            "desktop": { "p50_ms": 0.95 },
+            "ci": { "p50_ms": 2.85 },
+            "allocs": 0
+        },
+        "physics.step_one_way_grid_crate": {
+            "desktop": { "p50_ms": 0.90 },
+            "ci": { "p50_ms": 2.70 },
+            "allocs": 16
+        },
+        "physics.step_one_way_grid_character": {
+            "desktop": { "p50_ms": 0.50 },
+            "ci": { "p50_ms": 1.50 },
+            "allocs": 1
+        },
+        "physics.step_sleeping_shelves_off": {
+            "desktop": { "p50_ms": 0.06 },
+            "ci": { "p50_ms": 0.18 },
+            "allocs": 0
+        },
+        "physics.step_sleeping_shelves_on": {
+            "desktop": { "p50_ms": 0.08 },
+            "ci": { "p50_ms": 0.24 },
+            "allocs": 0
+        },
         "renderer.draw_list_10k": {
             "allocs": 0
         },
@@ -283,6 +313,11 @@
             "desktop": { "p50_ms": 10.5 },
             "ci": { "p50_ms": 31.5 },
             "allocs": 0
+        },
+        "bindings.script_assets_5k": {
+            "desktop": { "p50_ms": 1.05 },
+            "ci": { "p50_ms": 3.15 },
+            "allocs": 107
         },
         "text.dynamic_rasterise_200_cold": {
             "desktop": { "p50_ms": 0.60 },
