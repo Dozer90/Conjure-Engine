@@ -32,12 +32,18 @@
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/ecs/observer.h"
+#include "conjure/engine/main_camera.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_snapshot.h"
 #include "engine/scene_gravity.h"
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    #include "conjure/audio/components.h"
+#endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/components.h"
@@ -219,6 +225,11 @@ namespace conjure::editor::ui {
         /// The kit icon of a component's section, empty where no glyph exists yet (3.16.6).
         /// </summary>
         [[nodiscard]] std::string_view icon_of(std::string_view registered) noexcept {
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+            if (registered == audio::AUDIO_SOURCE_TYPE_NAME || registered == audio::AUDIO_LISTENER_TYPE_NAME) {
+                return SOUND_TILE_ICON;
+            }
+#endif
             if (registered == "conjure.renderer.post_process_volume") {
                 return "view.bounds";
             }
@@ -1301,13 +1312,204 @@ namespace conjure::editor::ui {
 #endif
     }
 
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    // Scene structure alone misses a component switched on or off by a script. The world's observers see that
+    // too, including changes in additive levels. They own this cache, so replacing the engine expires the panel's
+    // weak reference even if the new world occupies the very same address.
+    struct listener_watch {
+        ecs::world *owner = nullptr;
+        ecs::component_id listener = {};
+        std::vector<ecs::observer_id> observers = {};
+        bool dirty = true;
+        bool any = false;
+        bool active = false;
+        bool editing = false;
+        u64 revision = 0;
+        u64 offer = 0;
+        ecs::entity camera = {};
+
+        void detach() const {
+            for (const auto id : observers) {
+                owner->unobserve(id);
+            }
+        }
+
+        static std::shared_ptr<listener_watch> attach(editor_context &context, ecs::component_id type) {
+            auto watch = std::make_shared<listener_watch>();
+            watch->owner = &context.world();
+            watch->listener = type;
+            const auto &ids = context.scene().ids();
+            const auto off = context.components().info(type).offTag;
+            const auto cameraId = context.components().find(core::string_id("conjure.renderer.camera"));
+            const auto changed = [watch, cameraId](
+              ecs::world &world, ecs::entity object, ecs::component_id, ecs::command_buffer &
+            ) {
+                // REMOVED runs before the move, ADDED after it. Ignore unrelated transforms and entity switches.
+                const bool holdsCamera = cameraId.is_valid() && world.has_raw(object, cameraId);
+                if (holdsCamera || world.has_raw(object, watch->listener)) {
+                    watch->dirty = true;
+                }
+            };
+            const std::array watched = {
+              type, off, ids.disabled, ids.inactive, cameraId, ids.renderWorldTransform, ids.guid,
+            };
+            for (const auto id : watched) {
+                if (id.is_valid()) {
+                    for (const auto event : {ecs::component_event::ADDED, ecs::component_event::REMOVED}) {
+                        watch->observers.push_back(watch->owner->observe(id, event, changed));
+                    }
+                }
+            }
+            return watch;
+        }
+
+        void refresh(editor_context &context) {
+            const bool edit = context.play().is_editing();
+            // A command can also change isMain or priority without moving the camera.
+            if (!dirty && editing == edit && (!edit || revision == context.revision())) {
+                return;
+            }
+            dirty = false;
+            editing = edit;
+            revision = context.revision();
+            ++offer;    // never complete a press on a replacement camera or across a listener switch
+            any = false;
+            active = false;
+            camera = {};
+            const auto &ids = context.scene().ids();
+            for (const auto *group : owner->archetypes()) {
+                if (!group->has(listener) || group->entity_count() == 0) {
+                    continue;
+                }
+                any = true;
+                if (group->is_enabled(listener) && !group->has(ids.disabled) && !group->has(ids.inactive)) {
+                    active = true;
+                    return;
+                }
+            }
+            if (edit) {
+                camera = engine::find_main_camera(*owner);
+                if (!camera.is_null() && !context.scene().guid_of(camera)) {
+                    camera = {};
+                }
+            }
+        }
+    };
+
+    namespace {
+        [[nodiscard]] bool listener_notice(kit::property_section &section, const listener_watch &watch) {
+            const bool enable = !watch.camera.is_null() && watch.owner->has_raw(watch.camera, watch.listener);
+            const std::string_view title = watch.any ? "No enabled Audio Listener in this scene." :
+              "No Audio Listener in this scene.";
+            const std::string_view detail = watch.any ? "You hear nothing until a listener is enabled." :
+              watch.editing ? "You hear the scene from the world's centre." : "The listening position stays fixed.";
+            const kit::button_props action = {
+              .label = enable ? "Enable Listener on Main Camera" : "Add Listener to Main Camera",
+            };
+            const auto &kit = kit::require_kit();
+            const auto &tokens = kit.tokens();
+            const auto &metrics = kit.metrics();
+            const auto pad = tokens.px(kit::metric::PAD_CONTROL);
+            const auto indent = tokens.px(kit::metric::ICON) + tokens.px(kit::metric::GAP_ICON_TEXT);
+            const auto gap = tokens.px(kit::metric::GAP_ROW);
+            const auto room = std::max(1.0f, section.header().width() - 4.0f * pad - indent);
+            const auto line = metrics.measure(kit::type_role::BODY, "Ag").y;
+            auto button = kit::measure(action, metrics, tokens);
+            button.x = std::min(room, button.x);
+            f32 height = 2.0f * (pad + gap) + button.y;
+            const auto count = [&](std::string_view) { height += line; };
+            kit::detail::for_each_wrapped_line(title, room, metrics, kit::type_role::BODY, count);
+            kit::detail::for_each_wrapped_line(detail, room, metrics, kit::type_role::BODY, count);
+            const auto area = section.place({0.0f, height});
+            const auto origin = area.min + math::vec2(pad);
+            {
+                kit::widget_scope box("listener_hint", area, kit::detail::frame_options(kit::widget_kind::CONTAINER));
+                const auto paint = box.paint();
+                paint.fill(area, kit::colour_token::SUNKEN, tokens.px(kit::metric::RADIUS_CONTROL));
+                paint.icon("asset.problem", origin, tokens.px(kit::metric::ICON), kit::colour_token::WARNING);
+            }
+            const kit::layout_guard below;
+            auto at = origin + math::vec2(indent, 0.0f);
+            const auto paragraph = [&](std::string_view text, kit::colour_token colour) {
+                const auto draw = [&](std::string_view part) {
+                    kit::label({part, kit::type_role::BODY, colour}, kit::rect::at(at, {room, line}));
+                    at.y += line;
+                };
+                kit::detail::for_each_wrapped_line(text, room, metrics, kit::type_role::BODY, draw);
+                at.y += gap;
+            };
+            paragraph(title, kit::colour_token::WARNING);
+            paragraph(detail, kit::colour_token::BODY_TEXT);
+            const kit::id_scope offer(watch.offer);
+            const kit::disabled_scope unavailable(watch.camera.is_null());
+            const bool pressed = kit::button("add_listener", action, kit::rect::at(at, button));
+            (void) kit::tooltip(!watch.editing ? "Stop the game to edit the camera." :
+              watch.camera.is_null() ? "Add or enable a camera first." : action.label);
+            return pressed && !watch.camera.is_null();
+        }
+
+        void listen_from_camera(editor_context &context, listener_watch &watch) {
+            const auto camera = engine::find_main_camera(context.world());
+            if (camera != watch.camera || watch.dirty || !context.play().is_editing()) {
+                watch.dirty = true;
+                return;
+            }
+            const auto guid = context.scene().guid_of(camera);
+            if (!guid) {
+                return;
+            }
+            const bool enable = context.world().has_raw(camera, watch.listener);
+            auto args = core::json::object({{"entity", guid->to_string()}, {"type", audio::AUDIO_LISTENER_TYPE_NAME}});
+            if (enable) {
+                args.set("enabled", true);
+            }
+            const auto command = enable ? "component.set_enabled" : "component.add";
+            if (support::run_command(context, command, std::move(args)).has_value()) {
+                context.selection().set(std::array{*guid});
+            }
+        }
+
+        [[nodiscard]] bool offer_listener(
+          editor_context &context,
+          kit::property_section &section,
+          std::weak_ptr<listener_watch> &cache
+        ) {
+            auto watch = cache.lock();
+            if (watch && watch->owner != &context.world()) {
+                watch->detach();
+                watch.reset();
+            }
+            if (!watch) {
+                const auto listener = context.components().find(core::string_id(audio::AUDIO_LISTENER_TYPE_NAME));
+                if (!listener.is_valid()) {
+                    return false;
+                }
+                watch = listener_watch::attach(context, listener);
+                cache = watch;
+            }
+            watch->refresh(context);
+            if (watch->active || !listener_notice(section, *watch)) {
+                return false;
+            }
+            listen_from_camera(context, *watch);
+            return true;
+        }
+    }
+#endif
+
     inspector_panel::inspector_panel(const property_drawer_registry &drawers) :
         editor_panel("Inspector"),
         mDrawers(&drawers),
         mClipKinds(std::make_unique<clip_kinds>()),
         mPartCache(std::make_unique<asset_part_cache>()) {}
 
-    inspector_panel::~inspector_panel() = default;
+    inspector_panel::~inspector_panel() {
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        if (auto watch = mListenerWatch.lock()) {
+            watch->detach();
+        }
+#endif
+    }
 
     u64 inspector_panel::take_locate_request() noexcept {
         return std::exchange(mLocateRequest, 0);
@@ -2538,6 +2740,16 @@ namespace conjure::editor::ui {
             choose_value_form(context, formKey, form);
         };
         walk.values = &values;
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        if (typeName == audio::AUDIO_SOURCE_TYPE_NAME && live.root()["spatial"].as_bool(false) &&
+          (!values.selection || !values.selection->difference("/spatial").mixed)) {
+            const kit::id_scope source(mActionScope);
+            if (offer_listener(context, section, mListenerWatch)) {
+                return;
+            }
+        }
+#endif
 
         core::json::document edited = live;
         mObjects.edited = false;

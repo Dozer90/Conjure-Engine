@@ -74,6 +74,7 @@ namespace conjure::editor::ui {
     class asset_part_cache;
     class clip_kinds;
     class inspector_selection;
+    struct listener_watch;
     struct script_key;
 
     class CONJURE_API inspector_panel final : public editor_panel {
@@ -192,6 +193,7 @@ namespace conjure::editor::ui {
             // Braces, not '= nullptr': GCC needs tracked_command complete for the copy-initialised form.
             std::unique_ptr<support::tracked_command> mApply{};
             std::unique_ptr<clip_kinds> mClipKinds{};           // whether the audio clips in slots are music or sounds
+            std::weak_ptr<listener_watch> mListenerWatch = {};  // owned by the current world's observers
             std::unique_ptr<asset_part_cache> mPartCache{};     // the meshes of the model dragged or listed last
             asset_part_source mPartSource = {};                 // what a mesh slot asks for them, given to every walk
             object_source mObjects = {};

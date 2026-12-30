@@ -9022,6 +9022,281 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     }
 #endif
 
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    struct listener_rig {
+        static constexpr std::string_view SOURCE = "conjure.audio.audio_source";
+        static constexpr std::string_view LISTENER = "conjure.audio.audio_listener";
+        editor_test::headless_editor editor = {};
+        property_drawer_registry drawers = {};
+        inspector_panel panel{drawers};
+        imgui_frame_scope scope{display()};
+        editor_test::ui_kit uiKit;
+
+        listener_rig() {
+            draw(editor, panel, scope);
+        }
+
+        [[nodiscard]] std::string sound(std::string_view name, bool spatial = true) {
+            const auto guid = editor.create_entity(name);
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", guid}, {"type", SOURCE}, {"value", core::json::object({{"spatial", spatial}})},
+            }));
+            select(editor, guid);
+            return guid;
+        }
+
+        [[nodiscard]] std::string camera(std::string_view name, bool main, i32 priority) {
+            const auto guid = editor.create_entity(name);
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", guid}, {"type", "camera"},
+              {"value", core::json::object({{"isMain", main}, {"priority", priority}})},
+            }));
+            return guid;
+        }
+
+        [[nodiscard]] ecs::component_id listener() {
+            return editor.context().components().find(core::string_id(LISTENER));
+        }
+
+        [[nodiscard]] const kit::record_item *offer() {
+            draw(editor, panel, scope);
+            return in_section(SOURCE, kit::widget_kind::BUTTON, "add_listener");
+        }
+
+        // The fixed test font wraps the explanation at this width. Check each complete paragraph, including
+        // its colour, whatever the line breaks.
+        [[nodiscard]] std::string paragraph(kit::colour_token colour) const {
+            std::string text = {};
+            bool inHint = false;
+            for (const auto &item : record().items()) {
+                if (record().key_of(item) == "listener_hint") {
+                    inHint = true;
+                } else if (inHint && record().key_of(item) == "add_listener") {
+                    break;
+                } else if (inHint && item.kind == kit::widget_kind::LABEL && item.text == colour) {
+                    if (!text.empty()) {
+                        text += ' ';
+                    }
+                    text += text_of(item);
+                }
+            }
+            return text;
+        }
+
+        void press(u32 id) {
+            activate(editor, panel, scope, id);
+        }
+    };
+
+    TEST_CASE("inspector_panel - only spatial sources share one listener hint above Clip") {
+        listener_rig rig;
+        const auto music = rig.sound("Music", false);
+        CHECK(rig.offer() == nullptr);
+        const auto river = rig.sound("River");
+        REQUIRE(rig.offer() != nullptr);
+        CHECK(rig.paragraph(kit::colour_token::WARNING) == "No Audio Listener in this scene.");
+        CHECK(rig.paragraph(kit::colour_token::BODY_TEXT) == "You hear the scene from the world's centre.");
+        const auto &clip = CONJURE_REQUIRE_NOT_NULL(row_in(listener_rig::SOURCE, "/clip"));
+        const auto &box = CONJURE_REQUIRE_NOT_NULL(record().find("listener_hint"));
+        CHECK(box.bounds.max.y <= clip.bounds.min.y);
+        (void) rig.editor.ok("selection.set", core::json::object({{"entities", core::json::array({music, river})}}));
+        CHECK(rig.offer() == nullptr);
+        (void) rig.editor.ok("component.set", core::json::object({
+          {"entity", music}, {"path", "conjure.audio.audio_source.spatial"}, {"value", true},
+        }));
+        REQUIRE(rig.offer() != nullptr);
+        CHECK(std::ranges::count_if(record().items(), [](const auto &item) {
+            return record().key_of(item) == "add_listener";
+        }) == 1);
+    }
+
+    TEST_CASE("inspector_panel - without a camera the hint cannot add a listener") {
+        listener_rig rig;
+        const auto sound = rig.sound("River");
+        const auto steps = rig.editor.context().undo().size();
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(rig.offer());
+        CHECK(button.has(kit::item_state_flags::DISABLED));
+        rig.press(button.id);
+        CHECK_FALSE(has_component(rig.editor, sound, listener_rig::LISTENER));
+        CHECK(rig.editor.context().undo().size() == steps);
+        CHECK(rig.editor.scene().roots().size() == 1);
+    }
+
+    TEST_CASE("inspector_panel - switching the listener or its ancestors updates the hint at the next draw") {
+        listener_rig rig;
+        const auto root = rig.editor.create_entity("Parent");
+        const auto child = rig.editor.create_entity("Listener", root);
+        auto &scene = rig.editor.scene();
+        const auto parent = scene.find_guid(uuid_of(root));
+        const auto target = scene.find_guid(uuid_of(child));
+        (void) rig.sound("River");
+        REQUIRE(rig.offer() != nullptr);
+        auto &world = scene.world();
+        const auto revision = rig.editor.context().revision();
+        CONJURE_REQUIRE_OK(world.add_raw(target, rig.listener()));
+        CHECK(rig.offer() == nullptr);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(target, rig.listener(), false));
+        CHECK(rig.offer() != nullptr);
+        CHECK(rig.paragraph(kit::colour_token::WARNING) == "No enabled Audio Listener in this scene.");
+        CHECK(rig.paragraph(kit::colour_token::BODY_TEXT) == "You hear nothing until a listener is enabled.");
+        CONJURE_REQUIRE_OK(world.set_component_enabled(target, rig.listener(), true));
+        CHECK(rig.offer() == nullptr);
+        CONJURE_REQUIRE_OK(scene.set_enabled(target, false));
+        CHECK(rig.offer() != nullptr);
+        CONJURE_REQUIRE_OK(scene.set_enabled(target, true));
+        CHECK(rig.offer() == nullptr);
+        CONJURE_REQUIRE_OK(scene.set_enabled(parent, false));
+        CHECK(rig.offer() != nullptr);
+        CONJURE_REQUIRE_OK(scene.set_enabled(parent, true));
+        CHECK(rig.offer() == nullptr);
+        CONJURE_REQUIRE_OK(world.remove_raw(target, rig.listener()));
+        CHECK(rig.offer() != nullptr);
+        CHECK(rig.paragraph(kit::colour_token::WARNING) == "No Audio Listener in this scene.");
+        CHECK(rig.editor.context().revision() == revision);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("inspector_panel - the listener offer survives idle frames and adds once to the game camera") {
+        listener_rig rig;
+        const auto other = rig.camera("Other", false, 20);
+        const auto main = rig.camera("Player", true, 2);
+        const auto first = rig.sound("River");
+        const auto last = rig.sound("Rain");
+        auto &editor = rig.editor;
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, last})}}));
+        const auto steps = editor.context().undo().size();
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(rig.offer());
+        CHECK(text_of(button) == "Add Listener to Main Camera");
+        CHECK_FALSE(button.has(kit::item_state_flags::DISABLED));
+        const auto id = button.id;
+        // Each fresh search starts a new offer. Advancing the ECS clock alone cannot cancel a press.
+        for (int frame = 0; frame < 5; ++frame) {
+            editor.context().world().bump_version();
+            const auto &same = CONJURE_REQUIRE_NOT_NULL(rig.offer());
+            CHECK(same.id == id);
+        }
+        rig.press(id);
+        CHECK(editor.context().selection().primary() == uuid_of(main));
+        REQUIRE(has_component(editor, main, listener_rig::LISTENER));
+        CHECK(value_of(editor, main, "conjure.audio.audio_listener.gain").root().as_f32() == 1.0f);
+        for (const auto &untouched : {other, first, last}) {
+            CHECK_FALSE(has_component(editor, untouched, listener_rig::LISTENER));
+        }
+        CHECK(editor.context().undo().size() == steps + 1);
+        select(editor, first);
+        CHECK(rig.offer() == nullptr);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_component(editor, main, listener_rig::LISTENER));
+        CHECK(rig.offer() != nullptr);
+        (void) editor.ok("history.redo");
+        CHECK(has_component(editor, main, listener_rig::LISTENER));
+        CHECK(rig.offer() == nullptr);
+    }
+
+    TEST_CASE("inspector_panel - the camera offer enables an existing listener without losing gain") {
+        listener_rig rig;
+        const auto camera = rig.camera("Camera", true, 1);
+        (void) rig.editor.ok("component.add", core::json::object({
+          {"entity", camera}, {"type", listener_rig::LISTENER}, {"enabled", false},
+          {"value", core::json::object({{"gain", 0.5}})},
+        }));
+        const auto sound = rig.sound("River");
+        const auto steps = rig.editor.context().undo().size();
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(rig.offer());
+        CHECK(text_of(button) == "Enable Listener on Main Camera");
+        rig.press(button.id);
+        CHECK(rig.editor.context().undo().size() == steps + 1);
+        select(rig.editor, sound);
+        CHECK(rig.offer() == nullptr);
+        CHECK(value_of(rig.editor, camera, "conjure.audio.audio_listener.gain").root().as_f32() == 0.5f);
+        (void) rig.editor.ok("history.undo");
+        CHECK(has_component(rig.editor, camera, listener_rig::LISTENER));
+        CHECK(rig.offer() != nullptr);
+    }
+
+    TEST_CASE("inspector_panel - a listener press cannot move to a replacement camera") {
+        listener_rig rig;
+        const auto first = rig.camera("First", true, 2);
+        const auto second = rig.camera("Second", true, 1);
+        (void) rig.sound("River");
+        const auto id = CONJURE_REQUIRE_NOT_NULL(rig.offer()).id;
+        auto &scene = rig.editor.scene();
+        CONJURE_REQUIRE_OK(scene.set_enabled(scene.find_guid(uuid_of(first)), false));
+        rig.press(id);
+        CHECK_FALSE(has_component(rig.editor, first, listener_rig::LISTENER));
+        CHECK_FALSE(has_component(rig.editor, second, listener_rig::LISTENER));
+        const auto next = CONJURE_REQUIRE_NOT_NULL(rig.offer()).id;
+        CHECK(next != id);
+        rig.press(next);
+        CHECK(has_component(rig.editor, second, listener_rig::LISTENER));
+    }
+
+    TEST_CASE("inspector_panel - Play and Pause show the hint without changing the camera") {
+        listener_rig rig;
+        const auto camera = rig.camera("Camera", true, 1);
+        (void) rig.sound("River");
+        (void) rig.editor.ok("play.start");
+        SUBCASE("playing") {}
+        SUBCASE("paused") {
+            (void) rig.editor.ok("play.pause");
+        }
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(rig.offer());
+        CHECK(button.has(kit::item_state_flags::DISABLED));
+        rig.press(button.id);
+        CHECK_FALSE(has_component(rig.editor, camera, listener_rig::LISTENER));
+        (void) rig.editor.ok("play.stop");
+        const auto &again = CONJURE_REQUIRE_NOT_NULL(rig.offer());
+        CHECK_FALSE(again.has(kit::item_state_flags::DISABLED));
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("inspector_panel - script listener changes reach a running scene without an editor edit") {
+        listener_rig rig;
+        const auto player = rig.editor.create_entity("Player");
+        (void) rig.sound("River");
+        (void) rig.editor.ok("play.start");
+        auto &context = rig.editor.context();
+        const auto &api = CONJURE_REQUIRE_NOT_NULL(context.scripting()).native_api();
+        const auto handle = rig.editor.scene().find_guid(uuid_of(player)).to_u64();
+        const u32 type = rig.listener().value;
+        const auto revision = context.revision();
+        REQUIRE(rig.offer() != nullptr);
+        REQUIRE(api.component_add(handle, type, nullptr) == 1);
+        CHECK(rig.offer() == nullptr);
+        REQUIRE(api.component_set_enabled(handle, type, 0) == 1);
+        CHECK(rig.offer() != nullptr);
+        REQUIRE(api.component_set_enabled(handle, type, 1) == 1);
+        CHECK(rig.offer() == nullptr);
+        REQUIRE(api.component_remove(handle, type) == 1);
+        CHECK(rig.offer() != nullptr);
+        CHECK(context.revision() == revision);
+        (void) rig.editor.ok("play.stop");
+    }
+#endif
+
+    TEST_CASE("inspector_panel - a listener in a resident level counts until that level unloads") {
+        listener_rig rig;
+        auto &editor = rig.editor;
+        const auto player = editor.create_entity("Player");
+        (void) editor.ok("component.add", core::json::object({{"entity", player}, {"type", listener_rig::LISTENER}}));
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/resident"}}));
+        (void) editor.ok("scene.new", core::json::object({{"name", "River"}, {"path", "scenes/river.scene.json"}}));
+        (void) rig.sound("River");
+        (void) editor.ok("play.start");
+        REQUIRE(rig.offer() != nullptr);
+        auto &levels = editor.context().scene_manager();
+        const auto resident = levels.load_file(
+          editor.context().filesystem(), "assets://scenes/resident.scene.json", scene::load_mode::ADDITIVE
+        );
+        CONJURE_REQUIRE_OK(resident);
+        CHECK(rig.offer() == nullptr);
+        CONJURE_REQUIRE_OK(levels.unload(resident.value()));
+        CHECK(rig.offer() != nullptr);
+        (void) editor.ok("play.stop");
+    }
+#endif
+
     TEST_CASE("inspector_panel - #417 a sound dropped on Clip is one step of its own, a wrong asset changes nothing") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path folder = editor.project_directory() / "assets";
