@@ -10106,6 +10106,76 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(position().z == doctest::Approx(1.0f));
     }
 
+    TEST_CASE("inspector_panel - Skylight time crosses an empty group and turns the whole selection together") {
+        constexpr std::string_view TYPE = "conjure.renderer.skylight";
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Sun rig");
+        const auto middle = editor.create_entity("Group", root);
+        const auto child = editor.create_entity("Grouped sun", middle);
+        const auto other = editor.create_entity("Separate sun");
+        for (const auto &sun : {root, child, other}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", sun}, {"type", TYPE}}));
+        }
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", root}, {"path", "transform.rotation"},
+          {"value", core::json::array({-0.70710677f, 0.0f, 0.0f, 0.70710677f})},
+        }));
+        // The saved group contributes only its place in the hierarchy.
+        const auto group = editor.scene().find_guid(uuid_of(middle));
+        auto &world = editor.scene().world();
+        CONJURE_REQUIRE_OK(world.remove<scene::local_transform>(group));
+        CONJURE_REQUIRE_OK(world.remove<scene::world_transform>(group));
+        CONJURE_REQUIRE_OK(world.remove<scene::render_world_transform>(group));
+        CONJURE_REQUIRE_OK(world.remove<scene::transform_state>(group));
+        bool selectRoot = false;
+        SUBCASE("use the existing turn above the group") {
+            select_all(editor, std::array{other, child});
+        }
+        SUBCASE("use the proposed turn above the group") {
+            selectRoot = true;
+            select_all(editor, std::array{other, root, child});
+        }
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto up = [&](const std::string &guid) {
+            const auto pose = editor.scene().world_transform_of(editor.scene().find_guid(uuid_of(guid)));
+            REQUIRE(pose.has_value());
+            return pose->up();
+        };
+        const auto set = [&](const char *text) {
+            type_into(editor, panel, scope, number_in(TYPE, "/timeOfDay", 0).id, text);
+        };
+        const auto refused = [] {
+            return std::ranges::any_of(record().items(), [](const kit::record_item &item) {
+                return text_of(item) == "Couldn't set the time of day.";
+            });
+        };
+        const auto depth = editor.context().undo().cursor();
+        CHECK(up(child).z == doctest::Approx(-1.0f));
+        CHECK(up(other).y == doctest::Approx(1.0f));
+        // Valid at the primary's 06:00, division by zero on the other sun at noon.
+        set("12 / (12 - —)");
+        CHECK(refused());
+        CHECK(editor.context().undo().cursor() == depth);
+        CHECK(up(child).z == doctest::Approx(-1.0f));
+        CHECK(up(other).y == doctest::Approx(1.0f));
+        set("18");
+        CHECK_FALSE(refused());
+        CHECK(editor.context().undo().cursor() == depth + 1);
+        CHECK(up(child).z == doctest::Approx(1.0f));
+        CHECK(up(other).z == doctest::Approx(1.0f));
+        CHECK(up(root).z == doctest::Approx(selectRoot ? 1.0f : -1.0f));
+        CHECK_FALSE(world.has<scene::local_transform>(group));
+        (void) editor.ok("history.undo");
+        CHECK(up(root).z == doctest::Approx(-1.0f));
+        CHECK(up(child).z == doctest::Approx(-1.0f));
+        CHECK(up(other).y == doctest::Approx(1.0f));
+    }
+
     TEST_CASE("inspector_panel - Skylight sums use each hour and a drag commits the primary hour on release") {
         constexpr std::string_view TYPE = "conjure.renderer.skylight";
         editor_test::headless_editor editor = {};

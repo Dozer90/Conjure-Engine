@@ -28,7 +28,8 @@ namespace conjure::editor::ui::skylight_rows {
       editor_context &context,
       kit::property_section &section,
       std::string_view scope,
-      inspector_values *selection
+      inspector_values *selection,
+      bool &refused
     );
 
     // Scene > Sky still edits the picture. Explain why a change there may not show yet.

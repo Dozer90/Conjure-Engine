@@ -15,6 +15,15 @@
 #include "conjure/scene/prefab.h"
 #include "conjure/scripting/script_host.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "engine/subsystems/renderer_components.h"
+    #include "engine/subsystems/renderer_subsystem.h"
+
+    #include "conjure/ecs/world.h"
+    #include "conjure/engine/application.h"
+    #include "conjure/renderer/components.h"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -198,6 +207,20 @@ namespace {
             }
             report_parent_write(entity);
         }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // Trail.Emitting can go off and on in one callback, before either sampling or extraction.
+        auto *app = sActiveContext.app;
+        const auto *world = sActiveContext.world;
+        if (written > 0 && app != nullptr && active != nullptr &&
+          typeId == world->registry().id_of<renderer::trail_component>().value && app->context().world == world) {
+            const auto *trail = world->get<renderer::trail_component>(target);
+            if (trail != nullptr && !trail->emitting) {
+                if (auto *system = engine::renderer_subsystem::find(app->subsystems()); system != nullptr) {
+                    system->stop_trail_emission(target);
+                }
+            }
+        }
+#endif
         return written;
     }
 

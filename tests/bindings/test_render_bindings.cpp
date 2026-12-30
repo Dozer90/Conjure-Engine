@@ -15,12 +15,18 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/testing/headless_engine.h"
 
+    #include "conjure/bindings/bindings_subsystem.h"
     #include "conjure/core/math.h"
     #include "conjure/core/reflect/type_info.h"
     #include "conjure/core/reflect/type_registry.h"
     #include "conjure/core/string_id.h"
     #include "conjure/core/uuid.h"
+    #include "conjure/ecs/component_registry.h"
+    #include "conjure/ecs/world.h"
+    #include "conjure/engine/application.h"
+    #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/components.h"
+    #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
@@ -28,7 +34,9 @@
     #include "conjure/scene/transform_system.h"
     #include "conjure/scene/components.h"
     #include "conjure/scene/scene.h"
+    #include "conjure/scripting/script_runtime.h"
     #include "engine/subsystems/renderer_components.h"
+    #include "engine/subsystems/renderer_subsystem.h"
 #endif
 
 #include <algorithm>
@@ -37,6 +45,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <span>
 #include <stop_token>
 #include <string_view>
@@ -1118,6 +1127,54 @@ TEST_SUITE("bindings/render_bindings") {
         clock.shownName = core::string_id::intern("Reach");
         CONJURE_REQUIRE_OK(fixture.world.destroy_entity(actor));
         absent();
+    }
+
+    TEST_CASE("trail - script writes stop and resume emission even within one update") {
+        headless_engine_options options = {};
+        options.jobThreadCount = 0;
+        options.enablePhysics = false;
+        options.enableAudio = false;
+        options.enableScripting = true;
+        options.useNullScriptHost = true;
+        options.addSubsystems = [](engine::application &app) {
+            app.add_subsystem(std::make_unique<scripting_bindings_subsystem>());
+        };
+        headless_engine game(options);
+        auto &context = game.context();
+        auto &api = CONJURE_REQUIRE_NOT_NULL(context.scripting).native_api();
+        auto &world = *context.world;
+        auto &subsystem = CONJURE_REQUIRE_NOT_NULL(engine::renderer_subsystem::find(game.application().subsystems()));
+        engine::render_extract_runner extract(context, subsystem);
+        renderer::render_scene frame = {};
+        const auto made = game.active_scene().create_entity(core::string_id("Stroke"));
+        CONJURE_REQUIRE_OK(made);
+        const auto owner = made.value();
+        const auto type = world.registry().id_of<renderer::trail_component>().value;
+        renderer::trail_component settings = {};
+        CONJURE_REQUIRE_OK(world.add<renderer::trail_component>(owner, settings));
+        const auto tick = [&](f32 x) {
+            scene::local_transform pose = {};
+            pose.position.x = x;
+            CONJURE_REQUIRE_OK(game.active_scene().set_local_transform(owner, pose));
+            game.step_frames(1, 0.025);
+            extract.run(frame);
+        };
+        tick(0.0f);
+        tick(1.0f);
+        REQUIRE(frame.ribbonPoints.size() == 2);
+        // Trail.Emitting uses SetComponent. No picture or fixed step sees the intermediate value.
+        settings.emitting = false;
+        REQUIRE(api.component_set(owner.to_u64(), type, &settings) == 1);
+        settings.emitting = true;
+        REQUIRE(api.component_set(owner.to_u64(), type, &settings) == 1);
+        tick(2.0f);
+        REQUIRE(frame.ribbonPoints.size() == 2);
+        CHECK(frame.ribbonPoints.front().position.x == 1.0f);
+        tick(3.0f);
+        REQUIRE(frame.ribbons.size() == 2);
+        REQUIRE(frame.ribbonPoints.size() == 4);
+        CHECK(frame.ribbonPoints[1].position.x == 2.0f);
+        CHECK(frame.ribbonPoints[2].position.x == 1.0f);
     }
 
     TEST_CASE("render_particles_emit - validates the count and live emitter through the installed table") {

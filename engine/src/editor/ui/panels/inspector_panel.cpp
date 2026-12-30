@@ -1475,6 +1475,7 @@ namespace conjure::editor::ui {
         const action_target target = {primary, entity.to_u64(), moment.generation, context.play().session_changes()};
         if (mActionTarget != target) {
             mActionTarget = target;
+            mSkyTimeRefused = false;
             ++mActionScope;
         }
         mObjects.scene = moment.generation;
@@ -2546,7 +2547,10 @@ namespace conjure::editor::ui {
         if (info.reflection != nullptr) {
             changed = mDrawers->draw_object(*info.reflection, edited, false, section, walk);
             if (typeName == skylight_rows::TYPE) {
-                skylight_rows::draw_time(context, section, valueScope, values.selection);
+                skylight_rows::draw_time(context, section, valueScope, values.selection, mSkyTimeRefused);
+                if (mSkyTimeRefused) {
+                    section.note("Couldn't set the time of day.", kit::colour_token::WARNING);
+                }
             }
         } else if (edited.root().is_object() && edited.root().size() > 0) {
             changed = mDrawers->draw_json(title, edited, false, section, walk);

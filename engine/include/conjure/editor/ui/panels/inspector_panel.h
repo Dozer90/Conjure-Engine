@@ -169,6 +169,7 @@ namespace conjure::editor::ui {
             action_target mNameEdit = {};
             action_target mActionTarget = {};
             u64 mActionScope = 0;
+            bool mSkyTimeRefused = false;
             core::event_subscription mSelectionChanged = {};
             std::vector<component_marker> mMarkers = {};        // valid for the key below
             core::uuid mMarkerEntity = {};

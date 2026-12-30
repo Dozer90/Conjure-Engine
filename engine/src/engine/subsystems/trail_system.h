@@ -39,6 +39,11 @@ namespace conjure::engine {
                 math::vec3 lastBodyPosition = math::vec3(0.0f);
                 math::quat lastBodyRotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
 
+                void stop() {
+                    emitting = false;
+                    body = ecs::NULL_ENTITY;
+                }
+
                 void age(f32 delta, f32 lifetime);
                 void record(math::vec3 position, f32 minDistance);
                 void append(
@@ -61,12 +66,13 @@ namespace conjure::engine {
             void connect(ecs::world &world, std::vector<ecs::observer_id> &observers);
             void reset();
             [[nodiscard]] core::result<void> clear(const ecs::world &world, ecs::entity owner);
+            void stop_emitting(ecs::entity owner);
             void step(ecs::system_context &context);
             void extract(
               ecs::system_context &context,
               renderer::renderer &instance,
               renderer::render_scene &target,
               f32 lag
-            ) const;
+            );
     };
 }

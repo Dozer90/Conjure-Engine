@@ -182,6 +182,11 @@ namespace conjure::engine {
                 return mTrails.clear(*mServices->world, owner);
             }
 
+            /// <summary>Keep the old stroke fading when a script stops emission between samples.</summary>
+            void stop_trail_emission(ecs::entity owner) {
+                mTrails.stop_emitting(owner);
+            }
+
             /// <summary>Queue the game's explicit burst without editing the emitter component.</summary>
             [[nodiscard]] core::result<void> emit_particles(ecs::entity owner, u32 count, bool running) {
                 return mParticles.request(mServices->scenes->active(), owner, count, running);

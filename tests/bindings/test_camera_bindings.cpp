@@ -319,6 +319,23 @@ TEST_SUITE("bindings/camera_bindings") {
         check(8.0f);
     }
 
+    TEST_CASE("camera - a distant split view keeps its drawn aim at a shallow near plane") {
+        camera_fixture fixture = {};
+        renderer::camera_component camera = {};
+        camera.cameraData.verticalFovRadians = math::PI * 0.5f;
+        camera.cameraData.nearPlane = 0.001f;
+        const math::vec3 eye = math::vec3(32768.0f, 0.0f, 0.0f);
+        const auto id = fixture.add_camera("player", camera, eye).to_u64();
+        const conjure_vec4 view = {640.0f, 0.0f, 640.0f, 720.0f};
+        const conjure_vec2 pixel = {1140.0f, 360.0f};
+        conjure_vec3 origin = {};
+        conjure_vec3 direction = {};
+        REQUIRE(fixture.api().camera_drawn_ray(id, &pixel, &view, &origin, &direction) == 1);
+        // The near-plane offset rounds away in world X. The direction must still reach 5 m right at 10 m.
+        CONJURE_CHECK_APPROX(to_math(origin), math::vec3(eye.x, 0.0f, -0.001f));
+        CONJURE_CHECK_APPROX(to_math(direction), glm::normalize(math::vec3(0.5f, 0.0f, -1.0f)));
+    }
+
     TEST_CASE("camera - a drawn ray uses the split origin and aspect for both lenses") {
         camera_fixture fixture = {};
         const conjure_vec4 view = {640.0f, 120.0f, 240.0f, 480.0f};

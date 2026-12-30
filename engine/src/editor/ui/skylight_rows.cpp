@@ -122,7 +122,8 @@ namespace conjure::editor::ui {
       editor_context &context,
       kit::property_section &section,
       std::string_view scope,
-      inspector_values *selection
+      inspector_values *selection,
+      bool &refused
     ) {
         const auto &scene = context.scene();
         const auto selected = selection ? std::span<const core::uuid>(selection->objects) : context.selection().guids();
@@ -130,8 +131,14 @@ namespace conjure::editor::ui {
         bool mixed = false;
         for (const auto &guid : selected) {
             const auto world = scene.world_transform_of(scene.find_guid(guid));
-            const auto hour = world ? sky_hour(world->rotation) : std::nullopt;
+            if (!world) {
+                refused = false;
+                section.note("Time of day needs a Transform.", kit::colour_token::WARNING);
+                return;
+            }
+            const auto hour = sky_hour(world->rotation);
             if (!hour) {
+                refused = false;
                 section.note("Repair the rotation to set the time of day.");
                 return;
             }
@@ -171,7 +178,8 @@ namespace conjure::editor::ui {
             kitContext.edits().read_typed(&reader);
             const auto edit = kit::number_field("value", shown, props, row.line(0));
             kitContext.edits().read_typed(nullptr);
-            if (edit.cancelled || !std::isfinite(shown)) {
+            if (edit.refused || edit.cancelled || !std::isfinite(shown)) {
+                refused = edit.refused || !std::isfinite(shown);
                 if (draft.path == PATH) {
                     draft = {};
                 }
@@ -185,12 +193,20 @@ namespace conjure::editor::ui {
                 return;
             }
             draft = {};
+            refused = false;
             if (!mixed && shown == *primary) {
                 return;
             }
         } else {
-            (void) kit::number_field("value", shown, props, row.line(0));
-            if (!std::isfinite(shown) || shown == *primary) {
+            const auto edit = kit::number_field("value", shown, props, row.line(0));
+            if (edit.refused || !std::isfinite(shown)) {
+                refused = true;
+                return;
+            }
+            if (edit.committed || edit.cancelled) {
+                refused = false;
+            }
+            if (shown == *primary) {
                 return;
             }
         }
@@ -198,6 +214,12 @@ namespace conjure::editor::ui {
             for (const auto &guid : selected) {
                 targets.push_back({scene.find_guid(guid), shown});
             }
+        }
+
+        // Keep the warning on this selection until the edit succeeds or the user cancels.
+        refused = true;
+        if (targets.size() != selected.size()) {
+            return;
         }
 
         // Resolve parents first. If a selected ancestor turns, use its proposed pose when
@@ -209,16 +231,25 @@ namespace conjure::editor::ui {
         std::map<u64, math::quat> turns = {};
         auto sets = core::json::document::array();
         for (const auto &[entity, desired] : targets) {
-            const auto local = scene.world().get<const scene::local_transform>(entity)->rotation;
+            const auto *pose = scene.world().get<const scene::local_transform>(entity);
+            const auto guid = scene.guid_of(entity);
+            if (pose == nullptr || !guid) {
+                return;
+            }
+            const auto local = pose->rotation;
             auto world = local;
             auto parent = tree.parent_of(entity);
             for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH && !parent.is_null(); ++depth) {
                 const auto turn = turns.find(parent.to_u64());
-                const auto *pose = scene.world().get<const scene::local_transform>(parent);
-                if (pose == nullptr) {
-                    return;
+                if (turn != turns.end()) {
+                    world = turn->second * world;
+                } else {
+                    // A grouping object without a Transform contributes identity, just as on read.
+                    const auto *ancestor = scene.world().get<const scene::local_transform>(parent);
+                    if (ancestor != nullptr) {
+                        world = ancestor->rotation * world;
+                    }
                 }
-                world = (turn == turns.end() ? pose->rotation : turn->second) * world;
                 parent = tree.parent_of(parent);
             }
             if (!parent.is_null()) {
@@ -232,12 +263,13 @@ namespace conjure::editor::ui {
             const auto rotation = glm::normalize(local * turn);
             turns.emplace(entity.to_u64(), rotation);
             sets.push_back(core::json::object({
-              {"entity", scene.guid_of(entity)->to_string()}, {"path", "transform.rotation"},
+              {"entity", guid->to_string()}, {"path", "transform.rotation"},
               {"value", editor::support::quat_json(rotation)},
             }));
         }
-        (void) support::run_command(context, "component.set_many", core::json::object({{"sets", sets}}),
+        const auto result = support::run_command(context, "component.set_many", core::json::object({{"sets", sets}}),
           support::coalesce_key(scope, "transform.rotation"));
+        refused = !result.has_value();
     }
 
     f32 skylight_rows::label_width() {

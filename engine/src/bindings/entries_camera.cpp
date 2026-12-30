@@ -157,10 +157,17 @@ namespace {
     /// <summary>
     /// The world point under a pixel at 'depth' metres along the forward axis (a screen with area).
     /// </summary>
-    [[nodiscard]] math::vec3 unproject(const camera_frame &frame, math::vec2 pixels, f32 depth) noexcept {
+    [[nodiscard]] math::vec3 unproject(
+      const camera_frame &frame, math::vec2 pixels, f32 depth, math::vec3 *drawnDirection = nullptr
+    ) noexcept {
         const math::vec2 scale = projection_scale(frame);
         const f32 ndcX = (pixels.x / frame.screen.x) * 2.0f - 1.0f;
         const f32 ndcY = 1.0f - (pixels.y / frame.screen.y) * 2.0f;
+        if (drawnDirection != nullptr) {
+            // Rotate a perspective ray at unit depth. Translation can swallow the offset at the near plane.
+            const math::vec4 ray = math::vec4(ndcX / scale.x, ndcY / scale.y, -1.0f, 0.0f);
+            *drawnDirection = math::safe_normalize(math::vec3(frame.worldFromView * ray), forward_of(frame));
+        }
         // Perspective clip coordinates are divided by the view depth, orthographic ones are not.
         const f32 spread = frame.data.projection == renderer::projection_type::PERSPECTIVE ? depth : 1.0f;
         const math::vec4 inView = math::vec4(ndcX * spread / scale.x, ndcY * spread / scale.y, -depth, 1.0f);
@@ -213,9 +220,15 @@ namespace {
             return 0;
         }
         // Both rays start on the near plane. Only a perspective ray passes through the eye.
-        const math::vec3 origin = unproject(frame, pixels, frame.data.nearPlane);
         const bool perspective = frame.data.projection == renderer::projection_type::PERSPECTIVE;
-        const math::vec3 direction = perspective ? math::safe_normalize(origin - eye_of(frame), forward) : forward;
+        const bool drawn = id == native_function_id::camera_drawn_ray;
+        math::vec3 direction = forward;
+        const math::vec3 origin =
+          unproject(frame, pixels, frame.data.nearPlane, perspective && drawn ? &direction : nullptr);
+        if (perspective && !drawn) {
+            // Preserve ScreenPointToRay's original calculation.
+            direction = math::safe_normalize(origin - eye_of(frame), forward);
+        }
         *outOrigin = to_abi(origin);
         *outDirection = to_abi(direction);
         return 1;

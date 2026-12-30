@@ -292,6 +292,39 @@ TEST_SUITE("engine/ribbons") {
         CHECK(points[2].progress > points[1].progress);
     }
 
+    TEST_CASE("trail - switching emission between fixed steps never joins the old stroke to the moving tip") {
+        ribbon_fixture rig = {};
+        CONJURE_REQUIRE_OK(rig.world().add<renderer::trail_component>(rig.owner));
+        rig.tick(0.0f);
+        rig.tick(1.0f);
+        const auto &points = rig.picture.ribbonPoints;
+        REQUIRE(points.size() == 2);
+        const f32 progress = points.back().progress;
+        const auto step = rig.app.context().time->fixedStepIndex;
+        const auto repaint = [&](bool emitting, f32 x) {
+            CONJURE_REQUIRE_NOT_NULL(rig.world().get<renderer::trail_component>(rig.owner)).emitting = emitting;
+            rig.move(x);
+            CONJURE_REQUIRE_OK(rig.app.step_frame());
+            rig.draw();
+            CHECK(rig.app.context().time->fixedStepIndex == step);
+            REQUIRE(points.size() == 2);
+            CHECK(points.front().position.x == 1.0f);
+            CHECK(points.back().progress == progress);
+        };
+        repaint(false, 1.5f);
+        repaint(true, 2.0f);
+        rig.tick(2.0f);
+        REQUIRE(points.size() == 2);
+        rig.tick(3.0f);
+        REQUIRE(rig.picture.ribbons.size() == 2);
+        REQUIRE(points.size() == 4);
+        CHECK(points[0].position.x == 3.0f);
+        CHECK(points[1].position.x == 2.0f);
+        CHECK(points[2].position.x == 1.0f);
+        CHECK(points[3].position.x == 0.0f);
+        CHECK(points.back().progress > progress);
+    }
+
     TEST_CASE("trail - an ordinary large move draws through while Clear and switches break history") {
         ribbon_fixture rig = {};
         auto &world = rig.world();

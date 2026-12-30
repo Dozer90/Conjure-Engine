@@ -58,6 +58,12 @@ core::result<void> trail_system::clear(const ecs::world &world, ecs::entity owne
     return core::result<void>::success();
 }
 
+void trail_system::stop_emitting(ecs::entity owner) {
+    if (const auto entry = mTrails.find(owner); entry != mTrails.end()) {
+        entry->second.stop();
+    }
+}
+
 void trail_system::history::age(f32 delta, f32 lifetime) {
     for (u32 i = 0; i < count; ++i) {
         points[(oldest + i) % CAPACITY].age += delta;
@@ -107,8 +113,7 @@ void trail_system::step(ecs::system_context &context) {
           auto &trail = mTrails[owner];
           trail.age(delta, settings.lifetime);
           if (!settings.emitting) {
-              trail.emitting = false;
-              trail.body = ecs::NULL_ENTITY;
+              trail.stop();
               if (trail.count == 0) {
                   mTrails.erase(owner);
               }
@@ -196,7 +201,7 @@ void trail_system::extract(
   renderer::renderer &instance,
   renderer::render_scene &target,
   f32 lag
-) const {
+) {
     if (mTrails.empty()) {
         return;
     }
@@ -209,8 +214,16 @@ void trail_system::extract(
         const scene::render_world_transform &pose
       ) {
           const auto entry = mTrails.find(owner);
-          if (entry != mTrails.end() && settings.lifetime > 0.0f) {
-              entry->second.append(target, ribbon_style(settings, instance), settings, math::vec3(pose.matrix[3]), lag);
+          if (entry == mTrails.end()) {
+              return;
+          }
+          // The Inspector can switch emission off and back on while fixed steps are paused.
+          auto &trail = entry->second;
+          if (!settings.emitting) {
+              trail.stop();
+          }
+          if (settings.lifetime > 0.0f) {
+              trail.append(target, ribbon_style(settings, instance), settings, math::vec3(pose.matrix[3]), lag);
           }
       });
 }
