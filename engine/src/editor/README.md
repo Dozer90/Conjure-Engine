@@ -1089,7 +1089,8 @@ The shell after editor UX round 2 (2026-12-09):
   default. Themes and Profiler resize per section the same way, the Assets and Persist tables by the
   ruled grips in their headers, and the Console and AI Session columns by the rules between them, all in line2.
   With several objects selected, the Inspector shows their count and the components and scripts all of them have.
-  It compares values once per selection or scene change and refreshes them as Play advances.
+  It compares values once per selection or scene change, at most every 15 frames of a running game, and after each
+  step of a paused one.
   A dash marks a difference, including on individual axes and colour channels. A partly ticked box turns on for
   everyone when clicked. A drag stays in the field until release. Escape drops the edit. One `component.set_many`
   applies just the edited value to each object and records each old value for Undo. A number typed is read once per
@@ -1104,9 +1105,11 @@ The shell after editor UX round 2 (2026-12-09):
   on the object it is for, at each read and each write. A script some objects lack is hidden and counts as one in the
   line under the sections. `script_rows_of` gives each object the rows its own section would show, the code's value
   where it holds none, and `own_fields_after` the fields it holds after the edit, so a field nobody edited goes on
-  following the code. A list is edited for all only while it is equal on all. When a build loads,
-  `script_build::class_revision` changes and the values are read again. A held slider keeps its edit unless its field
-  is gone or has another type.
+  following the code. A list is edited for all only while it is equal on all, which an edit of an item asks each
+  object again, as the game can change one in between. A value the class no longer has is read-only for several
+  objects. A command that writes no script leaves the scripts' values unread (`script_runtime::asset_revision`), so a
+  drag of the gizmo does not read them in every frame. When a build loads, `script_build::class_revision` changes and
+  the values are read again. A held slider keeps its edit unless its field is gone or has another type.
   Consecutive script fields with the same nonempty category share a foldout. Its first field keys the foldout.
   When closed, it shows the Play change dot of any changed field inside. Field paths stay independent of headings.
   Script enums and their list elements use the class's signed values. Flag checkboxes preserve unnamed bits.

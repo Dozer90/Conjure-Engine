@@ -296,17 +296,17 @@ namespace conjure::editor::ui {
         void drop_unshared_values(
           script_rows &rows,
           const scripting::script_class_info *type,
-          const inspector_values &selected
+          std::string_view fieldsPointer,
+          inspector_values &selected
         ) {
             std::vector<std::string> unshared = {};
             for (const core::json::member field : rows.shown.root().members()) {
                 if (type != nullptr && type->find_field(field.key) != nullptr) {
                     continue;
                 }
-                const auto holds = [&field](const core::json::document &sample) {
-                    return sample.root().contains(field.key);
-                };
-                if (!std::ranges::all_of(selected.samples, holds)) {
+                // Its row asks for the same, so the samples are gone through once and not in every frame.
+                const auto name = core::str::replace_all(core::str::replace_all(field.key, "~", "~0"), "/", "~1");
+                if (selected.difference(std::format("{}/{}", fieldsPointer, name)).missing) {
                     unshared.emplace_back(field.key);
                 }
             }
@@ -1153,6 +1153,24 @@ namespace conjure::editor::ui {
             };
         }
 
+        /// <summary>
+        /// The quiet line under the components of several objects: how many components not all of them have.
+        /// </summary>
+        void draw_omitted_line(std::string_view text, const kit::property_grid &grid) {
+            const kit::kit_context &kit = kit::require_kit();
+            const kit::token_set &tokens = kit.tokens();
+            const f32 side = tokens.px(kit::metric::PAD_CONTROL);
+            const f32 height = tokens.px(kit::metric::CONTROL_HEIGHT);
+            const f32 top = kit::layout_cursor().y;
+            const f32 right = grid.left() + grid.width();
+            reserve_block("omitted_components", {{grid.left(), top}, {right, top + height}});
+            const kit::layout_guard below;
+            kit::label(
+              {text, kit::type_role::CAPTION, kit::colour_token::FAINT},
+              kit::rect{{grid.left() + side, top}, {std::max(grid.left() + side, right - side), top + height}}
+            );
+        }
+
         void scene_heading(std::string_view title, const kit::property_grid &grid) {
             const auto &tokens = kit::require_kit().tokens();
             const f32 side = tokens.px(kit::metric::PAD_CONTROL);
@@ -1473,8 +1491,10 @@ namespace conjure::editor::ui {
             ++mComponentsDrawn;
         }
         if (mSelection && !mSelection->omitted().empty()) {
-            kit::label({mSelection->omitted(), kit::type_role::CAPTION, kit::colour_token::FAINT});
-            (void) kit::tooltip(mSelection->names());
+            draw_omitted_line(mSelection->omitted(), grid);
+            if (kit::tooltip_due()) {
+                kit::show_tooltip(mSelection->omitted_names(context));
+            }
         }
         draw_add_component(context, grid, primary);
         mObjects.resolve = {};
@@ -2663,13 +2683,13 @@ namespace conjure::editor::ui {
                     section.note("Cannot read this component on every selected object.");
                     continue;
                 }
-                drop_unshared_values(rows, type, *selected);
+                drop_unshared_values(rows, type, fieldsPointer, *selected);
             }
             const scripting::script_entry *instance = component != nullptr && runtime != nullptr ?
               runtime->entry({component->setHandle, static_cast<u8>(index)}) : nullptr;
             const bool runs = multi ? mSelection->runs_on_all(script) : instance != nullptr && instance->is_live();
             if (missing) {
-                const bool prefab = (multi && mSelection->has_prefab()) ||
+                const bool prefab = multi ? mSelection->any_in_prefab(scene) :
                   scene.world().has_raw(entity, scene.ids().prefabInstance) ||
                   scene.world().has_raw(entity, scene.ids().prefabLink);
                 // A press on Remove belongs to the objects it began on.
@@ -2715,10 +2735,12 @@ namespace conjure::editor::ui {
                 continue;
             }
             core::json::document fields = rows.shown;
-            const json_member_fn member = [&rows, type, entry, &context](std::string_view name) {
+            const json_member_fn member = [&rows, type, entry, &context, multi](std::string_view name) {
                 const auto *field = type != nullptr ? type->find_field(name) : nullptr;
                 json_member_info known = script_member_info(field, context.project());
                 if (field == nullptr) {
+                    // Only the shape of the last object's value says what it is, and another can hold a 1.5 for its 2.
+                    known.readOnly = multi;
                     // With a missing class, only explicit link metadata distinguishes a handle from a long.
                     for (const auto marked : entry["entityFields"]) {
                         if (marked.as_string() == name) {

@@ -140,8 +140,11 @@ namespace conjure::editor::ui {
             scene_moment mMoment = {};
             u64 mRevision = 0;
             u64 mStructure = 0;
-            u64 mSimulation = 0;
+            u64 mSimulation = 0;        // the game's frame in which all values were last compared
             u64 mClasses = 0;       // of the scripts: a build loads without a new revision of the scene
+            // What the samples of the scripts were read at. Most revisions of the scene leave them as they are.
+            u64 mScriptValues = 0;
+            u64 mScriptStructure = 0;
             bool mStale = true;
             core::uuid mPrimary = {};
             ecs::component_mask mShared = {};
@@ -164,9 +167,14 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool common(ecs::component_id id) const;
             [[nodiscard]] bool partly_enabled(ecs::component_id id = {}) const;
             [[nodiscard]] bool mixed_layer() const noexcept { return mMixedLayer; }
-            [[nodiscard]] bool has_prefab() const noexcept { return mPrefab; }
+            [[nodiscard]] bool has_prefab() const noexcept { return mPrefab; }      // the root of an instance
+            // Objects inside an instance count too: they hold only a link.
+            [[nodiscard]] bool any_in_prefab(const scene::scene &scene) const;
             [[nodiscard]] std::string_view omitted() const noexcept { return mOmitted; }
+            // Of the components among them. omitted_names has the scripts as well: a script's title changes with its
+            // file, without anything in the scene, so it is worked out when it is asked for, on hover.
             [[nodiscard]] std::string_view names() const noexcept { return mNames; }
+            [[nodiscard]] std::string omitted_names(editor_context &context) const;
 
             [[nodiscard]] inspector_values *read(editor_context &context, ecs::component_id id);
             void apply(editor_context &context, ecs::component_id id);

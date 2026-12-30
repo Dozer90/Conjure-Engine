@@ -31,6 +31,10 @@
 namespace conjure::editor::ui {
 
     namespace {
+
+        // How many objects a running game's Inspector compares in one frame at its usual rhythm, about 2 ms with a
+        // script of ten fields.
+        constexpr usize COMPARED_AT_ONCE = 250;
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         static_assert(SCRIPT_SECTION == scripting::SCRIPT_COMPONENT_NAME);
 
@@ -153,8 +157,11 @@ namespace conjure::editor::ui {
         const bool sameScene = attached && mMoment == context.moment();
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         const u64 classes = script_class_revision(context);
+        const auto *runtime = context.scripting();
+        const u64 scriptValues = runtime != nullptr ? runtime->asset_revision() : 0;
 #else
         const u64 classes = 0;
+        const u64 scriptValues = 0;
 #endif
         const bool sameClasses = mClasses == classes;
         if (context.play().is_editing() && sameScene && !mStale && mRevision == context.revision() && sameClasses &&
@@ -181,6 +188,14 @@ namespace conjure::editor::ui {
         }
         mStale = false;
         mStructure = scene.structure_version();
+        // Bound the cost of comparing values changed by scripts: many objects are compared less often. All of them are
+        // read in one frame, or a value that counts up alike on each of them would seem to differ. A step of a paused
+        // game may be its last frame, which nothing would compare later.
+        const bool paused = context.play().state() == play_state::PAUSED;
+        const u64 turns = 1 + mResolved.size() / COMPARED_AT_ONCE;
+        const u64 allowed = paused ? 1 : inspector_panel::OVERRIDE_RECOUNT_FRAMES * turns;
+        const bool recent = frame >= mSimulation && frame - mSimulation < allowed;
+        bool sameScripts = false;
         if (!sameScene || primary != mPrimary || mResolved != mTargets) {
             ++scope;
             mTargets.swap(mResolved);
@@ -188,13 +203,15 @@ namespace conjure::editor::ui {
             mSections.clear();
             mScripts.clear();
         } else {
-            // Commands update immediately. Bound the cost of comparing values changed by scripts. A step of a paused
-            // game may be its last frame, which nothing would compare later.
-            const bool stepped = context.play().state() == play_state::PAUSED && frame != mSimulation;
-            if (mShared == shared && mRevision == context.revision() && sameClasses && !stepped &&
-              frame >= mSimulation && frame - mSimulation < inspector_panel::OVERRIDE_RECOUNT_FRAMES) {
+            // Commands update immediately.
+            if (mShared == shared && mRevision == context.revision() && sameClasses && recent) {
                 return !mTargets.empty();
             }
+            // Most of them write no script, and a drag of the gizmo sends one in every frame. What a callback of the
+            // game writes has no number of its own, so in a paused game, without later frames, each of them counts.
+            // Nor have the links of other scripts to an object that Undo brings back, which is a new structure.
+            sameScripts = recent && !paused && sameClasses && mScriptValues == scriptValues &&
+              mScriptStructure == mStructure;
             for (auto &[id, state] : mSections) {
                 state.wasCommon = state.count == mTargets.size();
                 state.count = 0;
@@ -212,14 +229,20 @@ namespace conjure::editor::ui {
                     group.values.draft = {};
                     ++scope;
                 }
-                group.values.fields.clear();
-                group.values.samples.clear();
+                if (!sameScripts) {
+                    group.values.fields.clear();
+                    group.values.samples.clear();
+                }
             }
+        }
+        if (!sameScripts) {
+            mScriptValues = scriptValues;
+            mScriptStructure = mStructure;
+            mSimulation = frame;
         }
         mMoment = context.moment();
         mRevision = context.revision();
         mShared = shared;
-        mSimulation = frame;
         mClasses = classes;
         mEnabled = 0;
         mMixedLayer = false;
@@ -254,12 +277,6 @@ namespace conjure::editor::ui {
             }
         }
         usize omitted = 0;
-        const auto omit = [this, &omitted](std::string_view name) {
-            if (++omitted > 1) {
-                mNames += "\n";
-            }
-            mNames += name;
-        };
         for (auto &[index, state] : mSections) {
             if (state.wasCommon && state.count != mTargets.size()) {
                 // With this section absent its widgets retire. Keep other sections' active edits.
@@ -270,27 +287,49 @@ namespace conjure::editor::ui {
             }
             const auto name = access::component_name(context.components(), ecs::component_id{index});
             if (name != SCRIPT_SECTION && !entity_level_component(scene, ecs::component_id{index})) {
-                omit(display::component_title(name));
+                if (++omitted > 1) {
+                    mNames += "\n";
+                }
+                mNames += display::component_title(name);
             }
         }
         // An object holds all its scripts in one component. Each of them counts as one here.
         count_scripts(context);
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         for (const auto &group : mScripts) {
             if (group.count != mTargets.size()) {
-                omit(hidden_script_title(context, group.key, group.name));
+                ++omitted;
             }
         }
-#endif
         if (omitted > 0) {
             mOmitted = std::format("{} component{} not on all objects", omitted, omitted == 1 ? "" : "s");
         }
         return true;
     }
 
+    std::string inspector_selection::omitted_names([[maybe_unused]] editor_context &context) const {
+        std::string all(names());
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        for (const auto &group : mScripts) {
+            if (group.count != mTargets.size()) {
+                all += all.empty() ? "" : "\n";
+                all += hidden_script_title(context, group.key, group.name);
+            }
+        }
+#endif
+        return all;
+    }
+
     bool inspector_selection::common(ecs::component_id id) const {
         const auto found = mSections.find(id.value);
         return found != mSections.end() && found->second.count == mTargets.size();
+    }
+
+    bool inspector_selection::any_in_prefab(const scene::scene &scene) const {
+        const auto held = [this](ecs::component_id id) {
+            const auto found = mSections.find(id.value);
+            return found != mSections.end() && found->second.count != 0;
+        };
+        return held(scene.ids().prefabInstance) || held(scene.ids().prefabLink);
     }
 
     bool inspector_selection::partly_enabled(ecs::component_id id) const {

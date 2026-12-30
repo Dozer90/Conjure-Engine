@@ -327,7 +327,9 @@ namespace conjure::editor::kit {
             (void) session.collect(id, value, result);
             release_forgotten_edit(session, id);
             bool editing = session.owns(id);
-            if (!editing && edit_requested(scope, !textArea.empty(), look.takeFocus)) {
+            // Values that differ in a field nobody may change leave no text to select or to copy.
+            const bool closed = mixed && has(look.marks, field_mark_flags::READ_ONLY);
+            if (!editing && !closed && edit_requested(scope, !textArea.empty(), look.takeFocus)) {
                 // Mixed values have no one text to start from: the edit starts empty, so Enter on it changes nothing.
                 session.begin(id, mixed ? std::string_view() : std::string_view(value), look.unbounded);
                 result.started = true;
@@ -363,7 +365,8 @@ namespace conjure::editor::kit {
                 paint.text_in(look.placeholderRole.value_or(look.role), textArea, hint, look.placeholder);
             }
             if (!editing) {
-                if (scope.hovered() && !textArea.empty() && ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow) {
+                if (scope.hovered() && !closed && !textArea.empty() &&
+                    ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow) {
                     ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
                 }
                 if (mixed) {
