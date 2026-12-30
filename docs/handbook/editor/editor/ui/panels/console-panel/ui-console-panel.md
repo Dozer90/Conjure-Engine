@@ -50,13 +50,16 @@ class CONJURE_API console_panel final : public editor_panel
 <tbody>
 <tr><td>public</td><td><code class="signature">CATEGORY_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"category"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">CLEAR_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"clear"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">CLEAR_<wbr>SEARCH_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"clear_search"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">FOLLOW_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"follow"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">GROUP_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"group"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">LEVEL_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"level"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the level dropdown and its list, the category field (its edit&#x27;s id is <code>kit::field_id(CATEGORY_KEY)</code>), the Group duplicates and Auto-scroll checkboxes, the Clear button and the lines.</td></tr>
+<tr><td>public</td><td><code class="signature">LEVEL_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"level"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the level dropdown and its list, the button that opens the search, the message and category fields (an edit&#x27;s id is <code>kit::field_id(MESSAGE_KEY)</code>) and the button that clears both, drawn only while the search is open, the Group duplicates and Auto-scroll checkboxes, the Clear button, the lines, and what stands in their place when the search finds none.</td></tr>
 <tr><td>public</td><td><code class="signature">LEVEL_<wbr>LIST_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"level_list"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">LINES_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"lines"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mAutoScroll</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Category<wbr>Filter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">MESSAGE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"message"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFocusSearch</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGrouped</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGroups</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../console-panel.html">groups</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Level<wbr>Override</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -66,13 +69,19 @@ class CONJURE_API console_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mMatched</code></td><td><code class="signature"><a href="../../../console-buffer/console-query.html">console_query</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Matched<wbr>Grouped</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Matched<wbr>Levels</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Matched<wbr>Message</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Matched<wbr>Through</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMatches</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Matches<wbr>Known</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMatchStart</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Message<wbr>Filter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Newest<wbr>Seq<wbr>Shown</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveWarned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSearchOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSearchShown</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTimeText</code></td><td><code class="signature">std::<wbr>array&lt;<wbr><span class="k">char</span>,<wbr> core::<wbr>LOG_<wbr>TIME_<wbr>LENGTH&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">NO_MATCH_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_match"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">SEARCH_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"search"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -118,6 +127,12 @@ class CONJURE_API console_panel final : public editor_panel
 
 <p>The lines the last draw listed: every line the ring holds that the filter matches.</p>
 
+#### `message_filter` {#function-message-filter}
+
+<div class="function-declaration" id="function-message-filter-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;message_filter() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The text searched for in the messages (&quot;&quot; for every message): a line is listed when its message contains it, in any letter case, and its category matches <code><a href="#function-category-filter-1">category_filter</a>()</code> too.</p>
+
 #### `min_level` {#function-min-level}
 
 <div class="function-declaration" id="function-min-level-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/log.html#symbol-log-level">core::log_level</a> min_level() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -135,7 +150,14 @@ class CONJURE_API console_panel final : public editor_panel
 <div class="function-declaration" id="function-set-category-filter-1"><pre><code><span class="k">void</span> set_category_filter(
     std::string_view category);</code></pre></div>
 
-<p>Sets the part of a category&#x27;s name the lines are filtered by; &quot;&quot; lists every category.</p>
+<p>Sets the part of a category&#x27;s name the lines are filtered by; &quot;&quot; lists every category. A text opens the search.</p>
+
+#### `set_message_filter` {#function-set-message-filter}
+
+<div class="function-declaration" id="function-set-message-filter-1"><pre><code><span class="k">void</span> set_message_filter(
+    std::string_view message);</code></pre></div>
+
+<p>Sets the part of a message the lines are filtered by; &quot;&quot; lists every message. A text opens the search.</p>
 
 #### `set_min_level` {#function-set-min-level}
 
@@ -146,10 +168,20 @@ class CONJURE_API console_panel final : public editor_panel
 
 ### Private
 
+#### `draw_search` {#function-draw-search}
+
+<div class="function-declaration" id="function-draw-search-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-f32">f32</a> draw_search(
+    <a href="../../../kit/containers/kit-toolbar-strip.html">kit::toolbar_strip</a> &amp;strip);</code></pre></div>
+
 #### `draw_strip` {#function-draw-strip}
 
 <div class="function-declaration" id="function-draw-strip-1"><pre><code><span class="k">void</span> draw_strip(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `open_search` {#function-open-search}
+
+<div class="function-declaration" id="function-open-search-1"><pre><code><span class="k">void</span> open_search(
+    <span class="k">bool</span> open);</code></pre></div>
 
 #### `refresh_matches` {#function-refresh-matches}
 

@@ -211,11 +211,10 @@ namespace conjure::editor::kit {
         /// as the near one plus the size, which a rounding can put an ulp inside 'max'; a click there starts nothing,
         /// rather than an edit ImGui would never take (TempInputText asserts it took the item).
         /// </summary>
-        [[nodiscard]] bool click_edits(const widget_scope &scope) {
+        [[nodiscard]] bool click_edits(const widget_scope &scope, const rect &bounds) {
             if (!scope.hovered() || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 return false;
             }
-            const rect &bounds = scope.bounds();
             const ImVec2 corner(bounds.min.x, bounds.min.y);
             const ImVec2 size(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y);
             return ImGui::IsMouseHoveringRect(corner, ImVec2(corner.x + size.x, corner.y + size.y));
@@ -227,7 +226,12 @@ namespace conjure::editor::kit {
         /// activation from navigation only with PreferInput or from the keyboard, so a navigation activation asks for
         /// input. A field without a text area ('editable' false) starts none: nothing of the edit could be seen.
         /// </summary>
-        [[nodiscard]] bool edit_requested(const widget_scope &scope, bool editable, bool takeFocus) {
+        [[nodiscard]] bool edit_requested(
+          const widget_scope &scope,
+          const rect &bounds,
+          bool editable,
+          bool takeFocus
+        ) {
             if (!editable || scope.disabled() || scope.id() == 0) {
                 return false;
             }
@@ -243,7 +247,7 @@ namespace conjure::editor::kit {
             if (!scope.visible()) {
                 return false;
             }
-            const bool clicked = click_edits(scope);
+            const bool clicked = click_edits(scope, bounds);
             const bool navigated = scope.id() != 0 && context.NavActivateId == scope.id();
             if (navigated) {
                 context.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
@@ -283,6 +287,7 @@ namespace conjure::editor::kit {
             metric radius = metric::RADIUS_FIELD;
             metric padding = metric::PAD_FIELD;
             metric iconSize = metric::ICON_SMALL;
+            f32 tail = 0.0f;                    // right end of the frame occupied by an action
             corner_flags corners = corner_flags::ALL;
             bool takeFocus = false;
             bool live = false;                  // the value follows the edit's text as it is typed (a filter)
@@ -317,7 +322,8 @@ namespace conjure::editor::kit {
             edit_session &session = kit.edits();
             const token_set &tokens = kit.tokens();
             const u32 id = scope.id();
-            const rect &bounds = scope.bounds();
+            rect bounds = scope.bounds();
+            bounds.max.x -= look.tail;
             const f32 padding = tokens.px(look.padding);
             const f32 icon = look.icon.empty() ? 0.0f : tokens.px(look.iconSize);
             const f32 start = icon > 0.0f ? padding + icon + tokens.px(metric::GAP_ROW) : padding;
@@ -329,7 +335,7 @@ namespace conjure::editor::kit {
             bool editing = session.owns(id);
             // Values that differ in a field nobody may change leave no text to select or to copy.
             const bool closed = mixed && has(look.marks, field_mark_flags::READ_ONLY);
-            if (!editing && !closed && edit_requested(scope, !textArea.empty(), look.takeFocus)) {
+            if (!editing && !closed && edit_requested(scope, bounds, !textArea.empty(), look.takeFocus)) {
                 // Mixed values have no one text to start from: the edit starts empty, so Enter on it changes nothing.
                 session.begin(id, mixed ? std::string_view() : std::string_view(value), look.unbounded);
                 result.started = true;
@@ -384,7 +390,7 @@ namespace conjure::editor::kit {
                 return result;
             }
 
-            // ImGui edits over the whole field, so its click, hover and caret placement cover the padding and the
+            // ImGui edits up to any trailing action. Its click, hover and caret placement cover the padding and the
             // icon, with its text where the kit's starts, in the role's font and colour, its own frame invisible. A
             // field that lost its text area ends the edit (an empty frame does), as one that never had it starts none.
             const i32 flags = has(look.marks, field_mark_flags::READ_ONLY) ? ImGuiInputTextFlags_ReadOnly : 0;
@@ -1703,6 +1709,16 @@ namespace conjure::editor::kit {
       const search_field_props &props,
       const std::optional<rect> &bounds
     ) {
+        return detail::search_with_tail(key, value, props, bounds, 0.0f);
+    }
+
+    edit_result detail::search_with_tail(
+      std::string_view key,
+      std::string &value,
+      const search_field_props &props,
+      const std::optional<rect> &bounds,
+      f32 tail
+    ) {
         kit_context &kit = require_kit();
         const detail::hidden_label label(key);
         math::vec2 size = measure(props, kit.metrics(), kit.tokens());
@@ -1716,6 +1732,7 @@ namespace conjure::editor::kit {
         look.marks = props.marks;
         look.radius = metric::RADIUS_CONTROL;
         look.padding = metric::PAD_SEARCH;
+        look.tail = tail;
         look.takeFocus = props.takeFocus;
         look.live = props.live;
         // A filter inside an Inspector picker edits the search, never the scene.

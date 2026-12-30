@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/console_panel.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The Console: per-user Levels and Group duplicates, a category filter, Auto-scroll and Clear. Keep matching sequence numbers in arrival order. A repeat moves its group to the latest occurrence. Only arrivals, evictions and clicks update the row index. Steady frames read the visible rows by number and allocate nothing. The tab&#x27;s badge still counts the warnings and errors since the last clear.</p>
+<p>The Console: per-user Levels and Group duplicates, a search, Auto-scroll and Clear. Keep matching sequence numbers in arrival order. A repeat moves its group to the latest occurrence. Only arrivals, evictions and clicks update the row index. Steady frames read the visible rows by number and allocate nothing. The tab&#x27;s badge still counts the warnings and errors since the last clear.</p>
 
 
 

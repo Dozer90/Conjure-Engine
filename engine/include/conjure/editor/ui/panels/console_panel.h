@@ -15,10 +15,15 @@
 #include <string_view>
 #include <vector>
 
-// The Console: per-user Levels and Group duplicates, a category filter, Auto-scroll and Clear. Keep matching
+// The Console: per-user Levels and Group duplicates, a search, Auto-scroll and Clear. Keep matching
 // sequence numbers in arrival order. A repeat moves its group to the latest occurrence. Only arrivals, evictions
-// and clicks update the row index. Steady frames read the visible rows by number and allocate nothing (3.16.10).
+// and filter or grouping changes update the row index. Steady frames read the visible rows by number and allocate
+// nothing (3.16.10).
 // The tab's badge still counts the warnings and errors since the last clear.
+//
+// Wide panels keep the two fields in the strip. In a narrow panel, a button slides them open over the other controls.
+// They stay while either holds text or the focus. Ctrl+F focuses the message field in both layouts. Both filters
+// last for the session.
 
 namespace conjure::editor::ui {
 
@@ -26,16 +31,23 @@ namespace conjure::editor::ui {
         public:
             /// <summary>
             /// The keys of the panel's kit widgets (tests and automation find them in the frame record): the level
-            /// dropdown and its list, the category field (its edit's id is kit::field_id(CATEGORY_KEY)), the
-            /// Group duplicates and Auto-scroll checkboxes, the Clear button and the lines.
+            /// dropdown and its list, the narrow search button, the message and category fields (an edit's id
+            /// is kit::field_id(MESSAGE_KEY)), the wide message clear button, the narrow button that clears both,
+            /// the Group duplicates and Auto-scroll checkboxes, the Clear button, the lines, and what stands in their
+            /// place when the search finds none.
             /// </summary>
             static constexpr std::string_view LEVEL_KEY = "level";
             static constexpr std::string_view LEVEL_LIST_KEY = "level_list";
+            static constexpr std::string_view SEARCH_KEY = "search";
+            static constexpr std::string_view MESSAGE_KEY = "message";
             static constexpr std::string_view CATEGORY_KEY = "category";
+            static constexpr std::string_view CLEAR_MESSAGE_KEY = "clear_message";
+            static constexpr std::string_view CLEAR_SEARCH_KEY = "clear_search";
             static constexpr std::string_view GROUP_KEY = "group";
             static constexpr std::string_view FOLLOW_KEY = "follow";
             static constexpr std::string_view CLEAR_KEY = "clear";
             static constexpr std::string_view LINES_KEY = "lines";
+            static constexpr std::string_view NO_MATCH_KEY = "no_match";
 
         private:
             struct groups;
@@ -47,17 +59,23 @@ namespace conjure::editor::ui {
             bool mGrouped = true;
             bool mMatchedGrouped = false;
             bool mSaveWarned = false;
+            std::string mMessageFilter = "";
             std::string mCategoryFilter = "";
-            console_query mMatched = {};                // the filter mMatches was made with (category, level)
+            std::string mMatchedCategory = "";          // the filters the matches were made with
+            std::string mMatchedMessage = "";
             std::vector<u64> mMatches = {};             // the matching lines' numbers, oldest first, from mMatchStart
             console_record mLine = {};                  // the line being drawn, its strings reused frame to frame
             std::array<char, core::LOG_TIME_LENGTH> mTimeText = {};     // the drawn line's time, "12:02:41.118"
             usize mMatchStart = 0;
-            u64 mMatchedThrough = 0;                    // the newest line number the matches looked at
+            u64 mIndexedFirst = 1;                      // the oldest slot still held, including lines hidden by filters
+            u64 mIndexedThrough = 0;
             u64 mNewestSeqShown = 0;
             u32 mLinesDrawn = 0;
+            f32 mSearchShown = 0.0f;                    // how far the search has slid open, 0 to 1, before easing
+            bool mSearchOpen = false;                   // where it slides to
+            bool mWide = true;                          // start wide if the fields fit on the first draw
+            bool mFocusSearch = false;                  // the message field takes the focus when it is drawn next
             bool mAutoScroll = true;
-            bool mMatchesKnown = false;                 // mMatches holds the matches of mMatched's filter
 
         public:
             console_panel();
@@ -103,6 +121,21 @@ namespace conjure::editor::ui {
             void set_min_level(core::log_level level) noexcept;
 
             /// <summary>
+            /// The text searched for in the messages ("" for every message): a line is listed when its message contains
+            /// it, in any letter case, and its category matches category_filter() too.
+            /// </summary>
+            [[nodiscard]] const std::string &message_filter() const noexcept {
+                return mMessageFilter;
+            }
+
+            /// <summary>
+            /// Sets the part of a message the lines are filtered by; "" lists every message. A text opens the search.
+            /// </summary>
+            void set_message_filter(std::string_view message) {
+                mMessageFilter.assign(message);
+            }
+
+            /// <summary>
             /// The text the lines are filtered by ("" for every category): a line is listed when its category contains
             /// it, in any letter case (console_query::categoryPart).
             /// </summary>
@@ -111,7 +144,8 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// Sets the part of a category's name the lines are filtered by; "" lists every category.
+            /// Sets the part of a category's name the lines are filtered by; "" lists every category. A text opens the
+            /// search.
             /// </summary>
             void set_category_filter(std::string_view category) {
                 mCategoryFilter.assign(category);
@@ -126,6 +160,8 @@ namespace conjure::editor::ui {
 
         private:
             void draw_strip(editor_context &context);
+            [[nodiscard]] f32 draw_search(kit::toolbar_strip &strip, f32 controlsWidth);
+            void open_search(bool open);
             void save_choice(editor_context &context, u32 levelBit);
             void refresh_matches(const console_buffer &console);
     };

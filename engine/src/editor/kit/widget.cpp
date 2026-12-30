@@ -509,6 +509,11 @@ namespace conjure::editor::kit {
         ImGui::GetCurrentContext()->NavCursorVisible = false;
     }
 
+    bool detail::has_keyboard_focus(u32 id) noexcept {
+        const ImGuiContext *context = ImGui::GetCurrentContext();
+        return context != nullptr && id != 0 && context->NavId == id && context->NavCursorVisible;
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // Drags

@@ -5,6 +5,7 @@
 
 #include "editor_test_support.h"
 
+#include "editor/kit/edit_session.h"
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
@@ -21,12 +22,14 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/console_panel.h"
 #include "conjure/editor/user_settings.h"
+#include "conjure/platform/motion.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -43,15 +46,20 @@ using namespace conjure::editor::ui;
 
 namespace {
     /// <summary>
-    /// One kit frame of the panel in a window pinned at the origin, 900 x 400.
+    /// One kit frame of the panel in a window pinned at the origin, normally 900 x 400.
     /// </summary>
-    void draw(editor_test::headless_editor &editor, console_panel &panel, imgui_frame_scope &scope) {
+    void draw(
+      editor_test::headless_editor &editor,
+      console_panel &panel,
+      imgui_frame_scope &scope,
+      f32 width = 900.0f
+    ) {
         panel.update(editor.context());
         scope.begin_frame();
         {
             const editor_test::kit_frame kitFrame(editor.context());
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(900.0f, 400.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(width, 400.0f), ImGuiCond_Always);
             panel.draw(editor.context());
         }
         scope.end_frame();
@@ -81,6 +89,74 @@ namespace {
         REQUIRE_MESSAGE(item != nullptr, key);
         return item->id;
     }
+
+    [[nodiscard]] kit::rect bounds_of(std::string_view key) {
+        const kit::record_item *item = record().find(key);
+        REQUIRE_MESSAGE(item != nullptr, key);
+        return item->bounds;
+    }
+
+    struct console_search {
+        editor_test::headless_editor editor = {};
+        console_panel panel = {};
+        imgui_frame_scope scope{math::vec2(1440.0f, 800.0f)};
+        editor_test::ui_kit uiKit = {};
+        f32 width = 900.0f;
+
+        explicit console_search(f32 initialWidth) :
+            width(initialWidth) {
+            ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+            console_buffer &console = editor.context().console();
+            console.clear();
+            console.push(core::log_level::INFO, "script", "Relay board");
+            console.push(core::log_level::ERR, "scene", "Board missing");
+            console.push(core::log_level::INFO, "scene", "Loaded");
+            advance(4);
+        }
+
+        void advance(int count = 1) {
+            for (int frame = 0; frame < count; ++frame) {
+                draw(editor, panel, scope, width);
+            }
+        }
+
+        void resize(f32 nextWidth) {
+            width = nextWidth;
+            advance();
+        }
+
+        void click(std::string_view key) {
+            const math::vec2 where = bounds_of(key).centre();
+            scope.set_mouse(where, false);
+            advance(2);
+            scope.set_mouse(where, true);
+            advance(2);
+            scope.set_mouse(where, false);
+            advance();
+            scope.set_mouse(math::vec2(-100.0f, -100.0f), false);
+            advance();
+        }
+
+        void key_press(ImGuiKey key, bool control = false) {
+            ImGuiIO &io = ImGui::GetIO();
+            const auto modifier = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+            if (control) {
+                io.AddKeyEvent(modifier, true);
+            }
+            io.AddKeyEvent(key, true);
+            advance();
+            io.AddKeyEvent(key, false);
+            if (control) {
+                io.AddKeyEvent(modifier, false);
+            }
+            advance(2);
+        }
+
+        void type(const char *text) {
+            ImGui::GetIO().AddInputCharactersUTF8(text);
+            advance();
+        }
+    };
 
     /// <summary>
     /// How far the Console panel's body begins from its window's inner edge: 0 without window padding
@@ -254,7 +330,7 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         // The time column: each line's time in faint.
         CHECK(drawn(kit::colour_token::FAINT) > 0);
         // The lines lie on the panel (3.16.12, the owner's render): no sunken fill under the list in its parent's draw
-        // list, whose only sunken paint is the tool row's category field above the lines.
+        // list, whose only sunken paint is the tool row's fields above the lines.
         const ImDrawList &parent = *lines->ParentWindow->DrawList;
         usize sunkenUnder = 0;
         const theme_colour sunkenColour = tokens.colour(kit::colour_token::SUNKEN);
@@ -499,6 +575,278 @@ TEST_SUITE("editor/ui/panels/console_panel") {
             REQUIRE(items_of(kit::widget_kind::CHECKBOX).size() == 8);
         }
         CHECK(editor.context().user_settings().consoleLevels == 0b111011u);
+    }
+
+    TEST_CASE("console_panel - wide fields share the tool row and only the message has an inner clear button") {
+        console_search view(900.0f);
+        const kit::rect level = bounds_of(console_panel::LEVEL_KEY);
+        const kit::rect message = bounds_of("##message");
+        const kit::rect category = bounds_of("##category");
+        const kit::rect group = bounds_of(console_panel::GROUP_KEY);
+        const kit::rect follow = bounds_of(console_panel::FOLLOW_KEY);
+        const kit::rect clear = bounds_of(console_panel::CLEAR_KEY);
+        const f32 gap = view.uiKit.kit().tokens().px(kit::metric::GAP_HEADER);
+        CHECK(message.min.x == doctest::Approx(level.max.x + gap));
+        CHECK(message.width() >= 200.0f);
+        CHECK(category.min.x == doctest::Approx(message.max.x + gap));
+        CHECK(category.width() == doctest::Approx(110.0f));
+        CHECK(group.min.x == doctest::Approx(category.max.x + gap));
+        CHECK(follow.min.x == doctest::Approx(group.max.x + gap));
+        CHECK(clear.min.x == doctest::Approx(follow.max.x + gap));
+        const f32 right = bounds_of("tools").max.x - view.uiKit.kit().tokens().px(kit::metric::PAD_CONTROL);
+        CHECK(clear.max.x == doctest::Approx(right));
+        CHECK(record().find(console_panel::SEARCH_KEY) == nullptr);
+        CHECK(record().find(console_panel::CLEAR_MESSAGE_KEY) == nullptr);
+        CHECK(record().find(console_panel::CLEAR_SEARCH_KEY) == nullptr);
+        CHECK(record().find("search_bar") == nullptr);
+
+        view.click("##category");
+        view.type("sce");
+        CHECK(view.panel.lines_listed() == 2);
+        view.click("##message");
+        view.type("BOARD");
+        CHECK(view.panel.lines_listed() == 1);
+        view.advance();
+        const kit::rect cross = bounds_of(console_panel::CLEAR_MESSAGE_KEY);
+        CHECK(cross.min.x > message.centre().x);
+        CHECK(cross.max.x <= message.max.x);
+        CHECK(cross.min.y >= message.min.y);
+        CHECK(cross.max.y <= message.max.y);
+        const auto edit = view.uiKit.kit().edits().typing_area();
+        REQUIRE(edit.has_value());
+        CHECK(edit->max.x <= cross.min.x);
+        CHECK(record().find(console_panel::CLEAR_SEARCH_KEY) == nullptr);
+        CHECK(bounds_of(console_panel::GROUP_KEY).min.x == group.min.x);
+        view.click(console_panel::CLEAR_MESSAGE_KEY);
+        view.advance(2);
+        CHECK(view.panel.message_filter().empty());
+        CHECK(view.panel.category_filter() == "sce");
+        CHECK(view.panel.lines_listed() == 2);
+        CHECK(record().find(console_panel::CLEAR_MESSAGE_KEY) == nullptr);
+        CHECK(record().find("##message") != nullptr);
+    }
+
+    TEST_CASE("console_panel - the scaled fit boundary has a 24 pixel return margin") {
+        for (const f32 scale : {1.0f, 1.5f}) {
+            CAPTURE(scale);
+            console_search view(1200.0f);
+            view.uiKit.kit().apply_theme(view.editor.context().themes().active(), scale);
+            view.advance(2);
+            const f32 minimum = 200.0f * scale;
+            const f32 fit = std::ceil(view.width - bounds_of("##message").width() + minimum);
+            const f32 reopen = fit + 24.0f * scale;
+            view.resize(fit);
+            CHECK(bounds_of("##message").width() >= minimum);
+            CHECK(bounds_of("##message").width() < minimum + 1.0f);
+            CHECK(bounds_of("##category").width() == doctest::Approx(110.0f * scale));
+            view.resize(fit - 1.0f);
+            CHECK(record().find(console_panel::SEARCH_KEY) != nullptr);
+            CHECK(record().find("##message") == nullptr);
+            view.resize(reopen - 1.0f);
+            CHECK(record().find(console_panel::SEARCH_KEY) != nullptr);
+            view.resize(reopen);
+            CHECK(record().find(console_panel::SEARCH_KEY) == nullptr);
+            CHECK(record().find("##message") != nullptr);
+            view.resize(fit);
+            CHECK(record().find("##message") != nullptr);
+        }
+    }
+
+    TEST_CASE("console_panel - Ctrl F focuses either width and both fields keep their caret across the border") {
+        for (const f32 width : {900.0f, 420.0f}) {
+            CAPTURE(width);
+            console_search view(width);
+            view.click(console_panel::LINES_KEY);
+            view.key_press(ImGuiKey_F, true);
+            view.advance(12);
+            const u32 message = id_of("##message");
+            REQUIRE(ImGui::GetActiveID() == message);
+            view.type("bard");
+            view.key_press(ImGuiKey_LeftArrow);
+            view.key_press(ImGuiKey_LeftArrow);
+            view.key_press(ImGuiKey_LeftArrow);
+            const f32 other = width > 500.0f ? 420.0f : 900.0f;
+            view.resize(other);
+            CHECK(ImGui::GetActiveID() == message);
+            view.type("o");
+            CHECK(view.panel.message_filter() == "board");
+            CHECK(view.panel.lines_listed() == 2);
+            view.click("##category");
+            view.type("sct");
+            view.key_press(ImGuiKey_LeftArrow);
+            const u32 category = id_of("##category");
+            view.resize(width);
+            CHECK(ImGui::GetActiveID() == category);
+            view.type("rip");
+            CHECK(view.panel.category_filter() == "script");
+            CHECK(view.panel.message_filter() == "board");
+            CHECK(view.panel.lines_listed() == 1);
+        }
+    }
+
+    TEST_CASE("console_panel - the narrow overlay takes focus and covers controls until clear or empty blur") {
+        console_search view(420.0f);
+        const f32 top = bounds_of(console_panel::LINES_KEY).min.y;
+        CHECK(bounds_of(console_panel::SEARCH_KEY).min.x > bounds_of(console_panel::LEVEL_KEY).max.x);
+        CHECK(record().find("##message") == nullptr);
+        view.click(console_panel::SEARCH_KEY);
+        view.advance(4);
+        const f32 part = bounds_of("search_bar").width();
+        view.advance(8);
+        const f32 full = bounds_of("search_bar").width();
+        CHECK((part == full) == platform::reduced_motion());
+        CHECK(ImGui::GetActiveID() == id_of("##message"));
+        CHECK(bounds_of("##category").width() == doctest::Approx(110.0f));
+        CHECK(bounds_of(console_panel::LINES_KEY).min.y == top);
+        CHECK(record().find(console_panel::GROUP_KEY) == nullptr);
+        CHECK(record().find(console_panel::FOLLOW_KEY) == nullptr);
+        CHECK(record().find(console_panel::CLEAR_KEY) == nullptr);
+        view.resize(270.0f);
+        CHECK(bounds_of("##message").width() == doctest::Approx(80.0f));
+        CHECK(bounds_of("##category").width() >= 24.0f);
+        CHECK(bounds_of("##category").width() < 110.0f);
+        view.resize(420.0f);
+        view.click("##category");
+        view.advance(12);
+        REQUIRE(record().find("##message") != nullptr);
+        view.click(console_panel::LINES_KEY);
+        view.advance(12);
+        CHECK(record().find("##category") == nullptr);
+        CHECK(record().find(console_panel::CLEAR_KEY) != nullptr);
+        view.click(console_panel::SEARCH_KEY);
+        view.advance(12);
+        view.type("board");
+        view.click("##category");
+        view.type("script");
+        view.click(console_panel::LINES_KEY);
+        view.advance(12);
+        CHECK(view.panel.lines_listed() == 1);
+        CHECK(record().find(console_panel::CLEAR_MESSAGE_KEY) == nullptr);
+        view.click(console_panel::CLEAR_SEARCH_KEY);
+        view.advance(12);
+        CHECK(view.panel.message_filter().empty());
+        CHECK(view.panel.category_filter().empty());
+        CHECK(view.panel.lines_listed() == 3);
+        CHECK(record().find(console_panel::SEARCH_KEY) != nullptr);
+    }
+
+    TEST_CASE("console_panel - either filter holds the narrow search open after blur and an empty Escape closes") {
+        console_search view(900.0f);
+        view.panel.set_category_filter("script");
+        view.advance();
+        view.resize(420.0f);
+        view.advance(12);
+        CHECK(view.panel.lines_listed() == 1);
+        REQUIRE(record().find("##category") != nullptr);
+        view.click(console_panel::LINES_KEY);
+        view.advance(12);
+        CHECK(record().find("##category") != nullptr);
+        view.click(console_panel::CLEAR_SEARCH_KEY);
+        view.advance(12);
+        view.click(console_panel::SEARCH_KEY);
+        view.advance(12);
+        view.type("bo");
+        view.click(console_panel::LINES_KEY);
+        view.advance(12);
+        CHECK(view.panel.lines_listed() == 2);
+        REQUIRE(record().find("##message") != nullptr);
+        view.click(console_panel::CLEAR_SEARCH_KEY);
+        view.advance(12);
+        view.click(console_panel::SEARCH_KEY);
+        view.advance(12);
+        view.type("missing");
+        view.key_press(ImGuiKey_Escape);
+        view.advance(12);
+        CHECK(view.panel.message_filter().empty());
+        CHECK(record().find(console_panel::SEARCH_KEY) != nullptr);
+    }
+
+    TEST_CASE("console_panel - each key filters messages with levels and category including new repeats") {
+        console_search view(900.0f);
+        console_buffer &console = view.editor.context().console();
+        view.click("##message");
+        view.type("boa");
+        CHECK(view.panel.lines_listed() == 2);
+        view.type("rd m");
+        CHECK(view.panel.lines_listed() == 1);
+        view.type("y");
+        CHECK(view.panel.lines_listed() == 0);
+        const kit::record_item *empty = record().find(console_panel::NO_MATCH_KEY);
+        REQUIRE(empty != nullptr);
+        CHECK(record().text_of(*empty).find("No matching messages") != std::string_view::npos);
+        console.push(core::log_level::INFO, "scene", "Board Mystery");
+        console.push(core::log_level::WARN, "scene", "Board Mystery");
+        console.push(core::log_level::WARN, "script", "Board Mystery");
+        console.push(core::log_level::WARN, "scene", "Board Mystery");
+        console.push(core::log_level::WARN, "scene", "Board missing");
+        view.advance(2);
+        CHECK(record().find(console_panel::NO_MATCH_KEY) == nullptr);
+        CHECK(view.panel.lines_listed() == 4);
+        CHECK(view.panel.lines_drawn() == 3);
+        view.click("##category");
+        view.type("CEN");
+        CHECK(view.panel.lines_listed() == 3);
+        view.panel.set_min_level(core::log_level::WARN);
+        view.advance(2);
+        CHECK(view.panel.lines_listed() == 2);
+        CHECK(view.panel.newest_seq_shown() == console.last_seq() - 1);
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 1);
+        CHECK(record().text_of(rows.front()).ends_with("(2) Board Mystery"));
+        view.click(console_panel::GROUP_KEY);
+        view.advance(2);
+        CHECK(view.panel.lines_drawn() == 2);
+        CHECK(console.size() == 8);
+        CHECK(console.read({}).size() == 8);
+    }
+
+    TEST_CASE("console_panel - a search folds both Unicode fields and respects byte boundaries") {
+        console_search view(900.0f);
+        console_buffer &console = view.editor.context().console();
+        console.push(core::log_level::INFO, "Scène", "Écran ouvert");
+        view.panel.set_category_filter("ÈNE");
+        view.panel.set_message_filter("écr");
+        view.advance();
+        CHECK(view.panel.lines_listed() == 1);
+        view.panel.set_message_filter("\xA9");
+        view.advance();
+        CHECK(view.panel.lines_listed() == 0);
+        console.push(core::log_level::INFO, "scène", "\xA9");
+        view.advance();
+        CHECK(view.panel.lines_listed() == 1);
+        CHECK(view.panel.newest_seq_shown() == console.last_seq());
+    }
+
+    TEST_CASE("console_panel - a full ring refilters retained lines without rebuilding groups or reviving evictions") {
+        console_search view(900.0f);
+        console_buffer &console = view.editor.context().console();
+        console.clear();
+        console.push(core::log_level::INFO, "scene", "old");
+        for (usize index = 1; index < console.entry_capacity(); ++index) {
+            console.push(core::log_level::INFO, "script", "kept");
+        }
+        view.advance(4);
+        view.panel.set_message_filter("old");
+        view.advance(3);
+        REQUIRE(view.panel.lines_listed() == 1);
+        console.push(core::log_level::INFO, "script", "kept");
+        view.advance();
+        CHECK(view.panel.lines_listed() == 0);
+        view.panel.set_message_filter("ke");
+        view.advance(3);
+        REQUIRE(view.panel.lines_listed() == console.entry_capacity());
+        CHECK(view.panel.lines_drawn() == 1);
+        view.panel.set_message_filter("kep");
+        CONJURE_CHECK_NO_ALLOCATIONS(view.advance());
+        CHECK(view.panel.lines_listed() == console.entry_capacity());
+        view.panel.set_category_filter("scene");
+        view.advance();
+        CHECK(view.panel.lines_listed() == 0);
+        console.clear();
+        console.push(core::log_level::INFO, "scene", "kept");
+        view.advance(2);
+        CHECK(view.panel.lines_listed() == 1);
+        CHECK(view.panel.newest_seq_shown() == console.last_seq());
     }
 
     TEST_CASE("console_panel - the category filter lists the matching categories' lines, applied as it is typed") {

@@ -10,6 +10,7 @@
 
 #include <array>
 #include <optional>
+#include <string>
 #include <string_view>
 
 // The state rules the kit's controls and fields share (docs/design/04b_editor_widget_kit.md 3.16.2, derived states):
@@ -22,6 +23,8 @@ namespace conjure::editor::kit {
     struct button_props;
     struct checkbox_props;
     struct dropdown_props;
+    struct edit_result;
+    struct search_field_props;
 }
 
 namespace conjure::editor::kit::detail {
@@ -197,6 +200,18 @@ namespace conjure::editor::kit::detail {
     /// would end it on release), hovered, and focusable by keyboard navigation.
     /// </summary>
     [[nodiscard]] widget_options field_options(widget_kind kind) noexcept;
+
+    /// <summary>
+    /// The ordinary search field with part of its frame reserved on the right for a panel action. The caret
+    /// scrolls before that action, even when typing at the end of a long message.
+    /// </summary>
+    [[nodiscard]] edit_result search_with_tail(
+      std::string_view key,
+      std::string &value,
+      const search_field_props &props,
+      const std::optional<rect> &bounds,
+      f32 tail
+    );
 
     /// <summary>
     /// The options of a composite's frame (a segmented control's track, a vector field): passive, never hovered,
@@ -408,6 +423,12 @@ namespace conjure::editor::kit::detail {
     /// gave the keyboard, which would light the menu's first item. Defined in widget.cpp.
     /// </summary>
     void hide_keyboard_focus();
+
+    /// <summary>
+    /// True while keyboard navigation has the focus on the item 'id' and shows it (the focus ring). A field that is
+    /// typed in shows none: ask its edit (edit_session::owns). Defined in widget.cpp.
+    /// </summary>
+    [[nodiscard]] bool has_keyboard_focus(u32 id) noexcept;
 
     /// <summary>
     /// ImGui's DRAG_MOUSE_THRESHOLD_FACTOR: a drag starts at half the mouse drag threshold (imgui_widgets.cpp), as the
