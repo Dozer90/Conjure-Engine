@@ -1,5 +1,5 @@
 {
-  "hash": "0x8FC0FA150E5F2A31",
+  "hash": "0x1A0E31677AF187D1",
   "version": 9,
   "entryCount": 191,
   "coreEntryCount": 25,
@@ -3716,7 +3716,8 @@
         "conjure_vec3 point;",
         "conjure_vec3 normal;",
         "float impulse;",
-        "uint8_t kind;"
+        "uint8_t kind;",
+        "uint64_t step_end;"
       ]
     },
     {

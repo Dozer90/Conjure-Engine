@@ -10,10 +10,10 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x8FC0FA150E5F2A31ull
+#define CONJURE_NATIVE_API_HASH 0x1A0E31677AF187D1ull
 #define CONJURE_NATIVE_API_ENTRY_COUNT 191
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 25
-#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 302
+#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 303
 
 // clang-format off
 #define CONJURE_NATIVE_API_FOR_EACH_ENTRY(X) \
@@ -757,6 +757,7 @@
     X("conjure_vec3 normal;") \
     X("float impulse;") \
     X("uint8_t kind;") \
+    X("uint64_t step_end;") \
     X("};") \
     X("struct conjure_ui_event_record {") \
     X("uint64_t instance;") \
