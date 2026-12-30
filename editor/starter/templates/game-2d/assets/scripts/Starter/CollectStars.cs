@@ -29,8 +29,13 @@ public sealed class CollectStars : ScriptBehaviour
     {
         if (Input.IsKeyPressed(Key.R))
         {
-            Scene.Load("assets://scenes/main.scene.json");
-            return;
+            string path = Scene.ActivePath;
+            if (path.Length != 0)
+            {
+                Scene.Load(path);
+                return;
+            }
+            Log.Warn("Save the scene before pressing R to restart it.");
         }
 
         // Use a unit direction so moving diagonally is no faster.

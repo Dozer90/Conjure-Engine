@@ -18,7 +18,7 @@
           "name": "Follow Camera",
           "requires": [],
           "files": {
-            "assets/scripts/Starter/FollowCamera.cs": "bc21acde1c50d3b6",
+            "assets/scripts/Starter/FollowCamera.cs": "6dc53c4acc0ecd63",
             "assets/scripts/Starter/FollowCamera.cs.meta": "fbd3147e72e36cf1"
           }
         },
@@ -342,7 +342,7 @@
         "2D Game.cnjr": "eb8d9b692dd829cd",
         "assets/scenes/main.scene.json": "94827a9a3f5bf657",
         "assets/scenes/main.scene.json.meta": "c0a197e6abed49d1",
-        "assets/scripts/Starter/CollectStars.cs": "d64d4ac40bb5a74c",
+        "assets/scripts/Starter/CollectStars.cs": "1b246c8b497c14c6",
         "assets/scripts/Starter/CollectStars.cs.meta": "8ee9f94d1306c83d",
         "assets/Starter/Pictures/Player.jxl": "c0be1c9842b6b066",
         "assets/Starter/Pictures/Player.jxl.meta": "efb73897aff7dbb5",
@@ -364,7 +364,7 @@
         "First Person.cnjr": "e65f44861c08071a",
         "assets/scenes/main.scene.json": "17dca14e6470127d",
         "assets/scenes/main.scene.json.meta": "8c5592520e0c0249",
-        "assets/scripts/Starter/ClimbSteps.cs": "1f0bba8c519660cc",
+        "assets/scripts/Starter/ClimbSteps.cs": "1e697f3be21edefd",
         "assets/scripts/Starter/ClimbSteps.cs.meta": "6a8f05c26db3dd04",
         "assets/Starter/Materials/Chalk.cmat": "96ddd8dad48619c7",
         "assets/Starter/Materials/Chalk.cmat.meta": "de844f5f480924d2",

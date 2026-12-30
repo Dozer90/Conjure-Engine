@@ -19,7 +19,7 @@ public sealed class FollowCamera : ScriptBehaviour
             return;
         }
 
-        Vector3 centre = Target.Transform.World.Position;
+        Vector3 centre = Target.Transform.Interpolated.Position;
         Transform camera = Transform;
         camera.Position = centre + Offset;
 

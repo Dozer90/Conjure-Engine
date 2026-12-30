@@ -45,8 +45,13 @@ public sealed class ClimbSteps : ScriptBehaviour
     {
         if (Input.IsKeyPressed(Key.R))
         {
-            Scene.Load("assets://scenes/main.scene.json");
-            return;
+            string path = Scene.ActivePath;
+            if (path.Length != 0)
+            {
+                Scene.Load(path);
+                return;
+            }
+            Log.Warn("Save the scene before pressing R to restart it.");
         }
 
         // Limit the tilt so looking up or down never flips the view.
@@ -90,15 +95,14 @@ public sealed class ClimbSteps : ScriptBehaviour
 
     protected override void OnLateUpdate(float deltaTime)
     {
-        // The player's position is at their feet.
-        Vector3 feet = Transform.Position;
+        // Follow the feet as they appear between steps. Check the goal at the actual step position.
         if (_camera.IsAlive)
         {
             Transform view = _camera.Transform;
-            view.Position = feet + Vector3.UnitY * 1.6f;
+            view.Position = Transform.Interpolated.Position + Vector3.UnitY * 1.6f;
             view.Rotation = Quaternion.CreateFromYawPitchRoll(_yaw, _pitch, 0);
         }
-        if (_goal.IsAlive && Vector3.Distance(feet, _goal.Transform.Position) < 1.2f)
+        if (_goal.IsAlive && Vector3.Distance(Transform.Position, _goal.Transform.Position) < 1.2f)
         {
             _goal.Destroy();
         }

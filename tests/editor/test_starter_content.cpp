@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/folder_link.h"
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
@@ -8,12 +9,23 @@
 #include "editor/core/starter_content.h"
 #include "editor/ui/new_project_form.h"
 
+#include "conjure/assets/asset_manager.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
+#include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/ecs/entity.h"
+#include "conjure/ecs/world.h"
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_time.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
 
 #include <array>
 #include <filesystem>
@@ -477,6 +489,109 @@ TEST_SUITE("editor/starter_content") {
         CHECK(editor_test::read_text_file(root / scene) == editor_test::read_text_file(installed / scene));
         CHECK(editor_test::read_text_file(root / scene).find("Game.Starter." + script) != std::string::npos);
     }
+
+#if defined(CONJURE_EDITOR_TEST_HAS_BINDINGS)
+    TEST_CASE("starter - cameras follow between steps and R restarts the open level [dotnet][slow]"
+      * doctest::timeout(900)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        REQUIRE(editor_test::dotnet_available());
+        bool firstPerson = false;
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        SUBCASE("first person") {
+            firstPerson = true;
+        }
+        SUBCASE("2D game") {}
+#endif
+        testing::temp_directory temporary = {};
+        editor_test::headless_editor_options options = {};
+        options.dotnetHost = true;
+        editor_test::headless_editor editor(options);
+        const auto root = temporary.path() / "Game";
+        auto args = create_args(root);
+        args.set("template", firstPerson ? "first-person" : "game-2d");
+        args.set("starter", core::json::array({"scripts.follow-camera"}));
+        (void) editor.ok("project.create", args);
+        (void) editor.ok("project.open", core::json::object({{"path", root.generic_string()}, {"discard", true}}));
+        editor.pump();
+        REQUIRE(editor_test::pump_until(editor, [&]() { return !editor.context().imports().running(); }));
+        editor.context().set_dotnet_executable("dotnet");
+        REQUIRE(editor.ok("script.compile").root()["succeeded"].as_bool());
+        (void) editor.ok("script.reload");
+        (void) editor.ok("scene.open", core::json::object({{"path", "assets://scenes/main.scene.json"}}));
+
+        if (firstPerson) {
+            const auto player = editor.scene().guid_of(editor.scene().find_path("Player"));
+            REQUIRE(player.has_value());
+            const auto follow = editor.create_entity("Follow");
+            const auto ref = core::json::object({{"pointer", "/Target"}, {"guid", player->to_string()}});
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", follow},
+              {"className", "Game.Starter.FollowCamera"},
+              {"fields", core::json::object({{"Target", 0}})},
+              {"entityRefs", core::json::array({ref})}
+            }));
+        }
+        constexpr std::string_view SECOND = "assets://scenes/second.scene.json";
+        (void) editor.ok("scene.save_as", core::json::object({{"path", SECOND}}));
+        auto &scenes = editor.context().scene_manager();
+        const auto level = scenes.assets().find(SECOND);
+        REQUIRE(level.has_value());
+        (void) editor.ok("play.start", core::json::object({{"requireScripts", true}}));
+        editor.pump(2);
+        if (firstPerson) {
+            // Walk far enough for two distinct poses, then sample halfway to the next fixed step.
+            (void) editor.ok("input.inject", core::json::object({{"key", "W"}, {"holdFrames", 8}}));
+            auto &app = editor.context().engine();
+            const f64 dt = static_cast<f64>(app.time().fixedDeltaTime);
+            for (int step = 0; step < 4; ++step) {
+                CONJURE_REQUIRE_OK(app.step_frame(dt));
+            }
+            const auto player = editor.scene().find_path("Player");
+            const auto &world = editor.context().world();
+            const auto drawn = [&]() {
+                return CONJURE_REQUIRE_NOT_NULL(world.get<scene::render_world_transform>(player)).matrix[3].z;
+            };
+            const f32 before = drawn();
+            const auto index = app.time().fixedStepIndex;
+            CONJURE_REQUIRE_OK(app.step_frame(0.5 * dt));
+            REQUIRE(app.time().fixedStepIndex == index);
+            const f32 between = drawn();
+            const auto feet = editor.scene().local_transform_of(player);
+            REQUIRE(feet.has_value());
+            REQUIRE(between < before);
+            REQUIRE(between > feet->position.z);
+            const auto eye = editor.scene().local_transform_of(editor.scene().find_path("Camera"));
+            const auto chase = editor.scene().local_transform_of(editor.scene().find_path("Follow"));
+            REQUIRE(eye.has_value());
+            REQUIRE(chase.has_value());
+            CHECK(eye->position.z == doctest::Approx(between));
+            CHECK(chase->position.z == doctest::Approx(between + 6.0f));
+        }
+        (void) editor.ok("input.inject", core::json::object({{"key", "R"}}));
+        editor.pump();
+        CHECK(scenes.is_load_pending(*level));
+        (void) editor.ok("play.stop");
+
+        // Without a file, the same key should leave this player here and the script running.
+        (void) editor.ok("scene.new", core::json::object({{"name", "Untitled"}, {"discard", true}}));
+        const auto owner = editor.create_entity("Player");
+        if (firstPerson) {
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", owner}, {"type", "character_controller"}
+            }));
+        }
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", owner}, {"className", firstPerson ? "Game.Starter.ClimbSteps" : "Game.Starter.CollectStars"}
+        }));
+        (void) editor.ok("play.start", core::json::object({{"requireScripts", true}}));
+        editor.pump();
+        (void) editor.ok("input.inject", core::json::object({{"key", "R"}}));
+        editor.pump(2);
+        CHECK(editor.log().contains(core::log_level::WARN, "Save the scene"));
+        CHECK(scenes.loaded_scenes().empty());
+        (void) editor.ok("play.stop");
+    }
+#endif
 #endif
 #endif
 }
