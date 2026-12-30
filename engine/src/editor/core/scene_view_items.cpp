@@ -402,11 +402,12 @@ namespace conjure::editor {
                             const auto *data = static_cast<const renderer::post_process_volume_component *>(
                               world.get_raw(entity, volume)
                             );
-                            if (data != nullptr && guid) {
+                            if (data != nullptr && guid && icon.name.empty()) {
+                                icon.name = "view.bounds";
+                            }
+                            // With Icons off only the ring of a selected volume is left, as for lights.
+                            if (request.shapes && data != nullptr && guid) {
                                 const auto transform = math::transform::from_matrix(pose);
-                                if (icon.name.empty()) {
-                                    icon.name = "view.bounds";
-                                }
                                 const bool active =
                                   world.is_component_enabled(entity, volume) && scene.is_active(entity);
                                 mVolumes.push_back({

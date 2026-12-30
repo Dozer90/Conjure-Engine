@@ -601,6 +601,107 @@ TEST_SUITE("editor/scene_view") {
         CHECK(view.kept.targets().size() == 2);
     }
 
+    TEST_CASE("scene_view_items - a volume is placed under its parents and keeps the values its handles edit") {
+        reach_fixture view = {};
+        const auto root = view.add(-10.0f);
+        const auto cave = view.add(0.0f);
+        auto &scene = view.editor.scene();
+        CONJURE_REQUIRE_OK(scene.set_parent(cave, root, scene::reparent_mode::KEEP_LOCAL));
+        scene::local_transform pose = {};
+        pose.position = math::vec3(0.0f, 0.0f, -10.0f);
+        pose.scale = math::vec3(2.0f, -3.0f, 1.0f);
+        CONJURE_REQUIRE_OK(scene.set_local_transform(root, pose));
+        renderer::post_process_volume_component data = {};
+        data.size = math::vec3(4.0f, 2.0f, 6.0f);
+        data.offset = math::vec3(1.0f, 2.0f, 0.5f);
+        data.fadeDistance = 0.0f;
+        CONJURE_REQUIRE_OK(scene.world().add<renderer::post_process_volume_component>(cave, data));
+        const auto sample = [&] {
+            view.kept.collect(view.editor.context());
+            REQUIRE(view.kept.volumes().size() == 1);
+            return view.kept.volumes().front();
+        };
+        auto volume = sample();
+        CHECK(volume.entity == cave);
+        CHECK(volume.guid == scene.guid_of(cave));
+        CHECK(volume.active);
+        CHECK_FALSE(volume.sphere);
+        CHECK(volume.size == data.size);
+        CHECK(volume.offset == data.offset);
+        CONJURE_CHECK_APPROX(glm::abs(volume.scale), math::vec3(2.0f, 3.0f, 1.0f));
+        CONJURE_CHECK_APPROX(volume.shape.centre, math::vec3(2.0f, -6.0f, -9.5f));
+        // From the centre four metres along X, three along Y, and three along Z.
+        CHECK(renderer::region_weight(volume.shape, volume.shape.centre + math::vec3(3.99f, 2.99f, 2.99f)) == 1.0f);
+        CHECK(renderer::region_weight(volume.shape, volume.shape.centre + math::vec3(4.01f, 0.0f, 0.0f)) == 0.0f);
+        CHECK(renderer::region_weight(volume.shape, volume.shape.centre + math::vec3(0.0f, 3.01f, 0.0f)) == 0.0f);
+        CHECK(renderer::region_weight(volume.shape, volume.shape.centre + math::vec3(0.0f, 0.0f, 3.01f)) == 0.0f);
+
+        // Every edit counts at the next collection, without a frame between them.
+        view.edit<renderer::post_process_volume_component>(cave).offset.x = -1.0f;
+        CONJURE_CHECK_APPROX(sample().shape.centre, math::vec3(-2.0f, -6.0f, -9.5f));
+        pose.position.z = -20.0f;
+        CONJURE_REQUIRE_OK(scene.set_local_transform(root, pose));
+        CONJURE_CHECK_APPROX(sample().shape.centre, math::vec3(-2.0f, -6.0f, -19.5f));
+        auto &edited = view.edit<renderer::post_process_volume_component>(cave);
+        edited.shape = renderer::volume_shape::SPHERE;
+        edited.radius = 1.5f;
+        volume = sample();
+        CHECK(volume.sphere);
+        CHECK(volume.radius == 1.5f);
+        CONJURE_CHECK_APPROX(volume.shape.radius, 4.5f);
+        CONJURE_REQUIRE_OK(scene.world().remove<renderer::post_process_volume_component>(cave));
+        view.kept.collect(view.editor.context());
+        CHECK(view.kept.volumes().empty());
+    }
+
+    TEST_CASE("scene_view_items - a volume switched off, or on an inactive object, is still placed but not active") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view VOLUME = "conjure.renderer.post_process_volume";
+        const auto guid = editor.create_entity("Cave");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", VOLUME}}));
+        scene_view_items items = {};
+        const auto expect = [&](bool active, std::string_view icon = "view.bounds") {
+            CAPTURE(active);
+            items.collect(editor.context());
+            REQUIRE(items.volumes().size() == 1);
+            CHECK(items.volumes().front().active == active);
+            REQUIRE(items.icons().size() == 1);
+            CHECK(items.icons().front().name == icon);
+            CHECK(items.icons().front().active == active);
+        };
+        expect(true);
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", guid}, {"type", VOLUME}, {"enabled", false},
+        }));
+        expect(false);
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", guid}, {"type", VOLUME}, {"enabled", true},
+        }));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", false}}));
+        expect(false);
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", true}}));
+        // Another component's own mark takes the icon's place, never the volume's.
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "light"}}));
+        expect(true, "entity.light.point");
+        editor.context().debug_draw().icons = false;
+        items.collect(editor.context());
+        CHECK(items.volumes().empty());
+        CHECK(items.icons().empty());
+    }
+
+    TEST_CASE("scene_view_items - an unchanged volume is neither placed nor allocated again") {
+        reach_fixture view = {};
+        const auto cave = view.add(-10.0f);
+        auto &context = view.editor.context();
+        CONJURE_REQUIRE_OK(context.world().add<renderer::post_process_volume_component>(cave, {}));
+        view.kept.collect(context);
+        REQUIRE(view.kept.volumes().size() == 1);
+        const auto before = context.world().version();
+        CONJURE_CHECK_NO_ALLOCATIONS(view.kept.collect(context));
+        CHECK(context.world().version() == before);
+        CHECK(view.kept.volumes().size() == 1);
+    }
+
     TEST_CASE("scene_view_items - seeded edits match a fresh fit after every step") {
         reach_fixture view = {};
         auto &context = view.editor.context();

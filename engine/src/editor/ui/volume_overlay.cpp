@@ -188,7 +188,8 @@ namespace conjure::editor::ui {
                         const f32 angle = math::PI * static_cast<f32>(i) / 32.0f;
                         const auto point = u * std::cos(angle) + v * std::sin(angle);
                         const bool front = glm::dot(point, eye) >= (camera.is_orthographic() ? 0.0f : radius * radius);
-                        stroke(shape.centre + last, shape.centre + point, front ? 0.55f : 0.16f);
+                        // From within the rings are all that is left of the ball, and none is behind another.
+                        stroke(shape.centre + last, shape.centre + point, inside ? 1.0f : front ? 0.55f : 0.16f);
                         last = point;
                     }
                 }
@@ -381,7 +382,8 @@ namespace conjure::editor::ui {
                     };
                     draw.primary = chosen && volume.guid == primary;
                     draw.opacity = (chosen ? 1.0f : 0.35f) * (volume.active ? 1.0f : 0.5f);
-                    const bool inside = renderer::region_weight(volume.shape, camera.position()) >= 1.0f;
+                    // A flat view looks at the volume from outside, wherever its camera stands.
+                    const bool inside = !twoD && renderer::region_weight(volume.shape, camera.position()) >= 1.0f;
                     if (volume.sphere) {
                         draw.sphere(volume, chosen, inside);
                     } else {

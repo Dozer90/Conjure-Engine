@@ -149,7 +149,8 @@ namespace {
 
     void select_volumes(frame_view_state &view, const math::mat4 &clipFromWorld) {
         for (const auto &shape : view.view->outline->volumes) {
-            const f32 strength = region_weight(shape, view.view->cameraPosition);
+            const auto &outline = *view.view->outline;
+            const f32 strength = outline.tintFromInside ? 0.0f : region_weight(shape, view.view->cameraPosition);
             if (strength >= 1.0f) {
                 continue;
             }

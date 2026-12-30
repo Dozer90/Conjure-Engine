@@ -2,8 +2,8 @@
 # docs/design/02_renderer.md 10 names (culling, draw lists, cascades, the atlas allocator, the render
 # graph, the transient pool, the GPU type mirror, the tonemap reference, exposure maths, the
 # pipeline and resource caches, the warning latches, the display encoding, the null-device frame and the
-# failure paths), the GTAO estimator and the shadow lookups compiled natively (test_gtao_reference.cpp,
-# test_shadow_lookup_reference.cpp), the game UI's pass (test_ui_pass.cpp) and its SDF coverage compiled
+# failure paths), the GTAO estimator, the shadow lookups and the tint of a Post Process Volume compiled natively
+# (test_gtao_reference.cpp, test_shadow_lookup_reference.cpp, test_volume_tint_reference.cpp), the game UI's pass (test_ui_pass.cpp) and its SDF coverage compiled
 # natively and held to the CPU rasteriser of the UI goldens (test_ui_coverage_reference.cpp, which links
 # conjure::test_support_soft_raster: the renderer tests link no engine test support).
 # Everything runs on the null device; the [gpu] cases create a WARP D3D12
@@ -11,10 +11,10 @@
 # Vulkan shaders create the CPU Vulkan device (lavapipe) and skip when precondition::SOFTWARE_VULKAN_ADAPTER does
 # not. The shader index conjure_shaders produces is read through CONJURE_TEST_SHADER_DIR; the HLSL sources
 # (gpu_types.hlsli, imgui.hlsl, ui.hlsl, tonemap.hlsli, colour.hlsli, gtao.hlsli, light_tile.hlsli, shadow_lookup.hlsli,
-# ui_coverage.hlsli) through CONJURE_TEST_SHADER_SOURCE_DIR, CONJURE_TEST_TONEMAP_HLSLI, CONJURE_TEST_COLOUR_HLSLI,
-# CONJURE_TEST_GTAO_HLSLI, CONJURE_TEST_TILE_HLSLI, CONJURE_TEST_SHADOW_LOOKUP_HLSLI and
-# CONJURE_TEST_UI_COVERAGE_HLSLI. Private renderer headers (engine/src/renderer) are reachable
-# because the topic tests exercise the internals directly.
+# ui_coverage.hlsli, volume_tint.hlsli) through CONJURE_TEST_SHADER_SOURCE_DIR, CONJURE_TEST_TONEMAP_HLSLI,
+# CONJURE_TEST_COLOUR_HLSLI, CONJURE_TEST_GTAO_HLSLI, CONJURE_TEST_TILE_HLSLI, CONJURE_TEST_SHADOW_LOOKUP_HLSLI,
+# CONJURE_TEST_UI_COVERAGE_HLSLI and CONJURE_TEST_VOLUME_TINT_HLSLI. Private renderer headers (engine/src/renderer)
+# are reachable because the topic tests exercise the internals directly.
 
 if(NOT TARGET conjure::renderer)
     return()
@@ -74,6 +74,7 @@ set(CONJURE_RENDERER_TEST_SOURCES
     test_ui_coverage_reference.cpp
     test_ui_draw_list.cpp
     test_ui_pass.cpp
+    test_volume_tint_reference.cpp
     test_warn_latch.cpp
 )
 
@@ -104,6 +105,7 @@ target_compile_definitions(conjure_renderer_tests PRIVATE
     CONJURE_TEST_TILE_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/light_tile.hlsli>"
     CONJURE_TEST_SHADOW_LOOKUP_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/shadow_lookup.hlsli>"
     CONJURE_TEST_UI_COVERAGE_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/ui_coverage.hlsli>"
+    CONJURE_TEST_VOLUME_TINT_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/volume_tint.hlsli>"
 )
 target_include_directories(conjure_renderer_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/engine/src"

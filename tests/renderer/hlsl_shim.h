@@ -6,13 +6,13 @@
 #include <concepts>
 
 // A minimal HLSL subset for compiling shared shader files natively (docs/design/02_renderer.md 10
-// "test_tonemap_reference"; tonemap.hlsli, colour.hlsli, gtao.hlsli and shadow_lookup.hlsli): uint, float2, float3,
-// float4, float3x3 (row-major literal order, mul(matrix, vector) as HLSL), float4x4 (indexed m[row][column], rows in
-// memory order, mul(vector, matrix) as HLSL), saturate, clamp, min, max, lerp, abs, floor, pow, log2, sin, cos,
-// acos, dot, cross, length and normalize. The shader file is included inside namespace conjure::testing::hlsl (or
-// a namespace nested in it) by its test, so these names resolve the way the HLSL compiler resolves its
-// intrinsics. Scalar operands accept double so the shader's unsuffixed literals compile unchanged; scalar results
-// are float, as the shader's float arithmetic.
+// "test_tonemap_reference"; tonemap.hlsli, colour.hlsli, gtao.hlsli, shadow_lookup.hlsli and volume_tint.hlsli):
+// uint, float2, float3, float4, float3x3 (row-major literal order, mul(matrix, vector) as HLSL), float4x4 (indexed
+// m[row][column], rows in memory order, mul(vector, matrix) as HLSL), saturate, clamp, min, max, lerp, step,
+// smoothstep, abs, floor, pow, log2, sin, cos, acos, dot, cross, length and normalize. The shader file is included
+// inside namespace conjure::testing::hlsl (or a namespace nested in it) by its test, so these names resolve the way
+// the HLSL compiler resolves its intrinsics. Scalar operands accept double so the shader's unsuffixed literals
+// compile unchanged; scalar results are float, as the shader's float arithmetic.
 //
 // A test wraps the #include of its shader file in CONJURE_HLSL_SOURCE_BEGIN and CONJURE_HLSL_SOURCE_END. The shader
 // is written with unsuffixed literals, which are doubles in C++: the narrowing to float is the point of the shim,
@@ -286,6 +286,11 @@ namespace conjure::testing::hlsl {
         return float3(std::pow(base.x, e), std::pow(base.y, e), std::pow(base.z, e));
     }
 
+    template <scalar A, scalar B>
+    [[nodiscard]] inline float pow(A base, B exponent) noexcept {
+        return std::pow(static_cast<float>(base), static_cast<float>(exponent));
+    }
+
     [[nodiscard]] inline float3 log2(const float3 &value) noexcept {
         return float3(std::log2(value.x), std::log2(value.y), std::log2(value.z));
     }
@@ -306,6 +311,36 @@ namespace conjure::testing::hlsl {
         return min(max(value, low), high);
     }
 
+    template <scalar V>
+    [[nodiscard]] constexpr float3 clamp(V value, const float3 &low, const float3 &high) noexcept {
+        return float3(clamp(value, low.x, high.x), clamp(value, low.y, high.y), clamp(value, low.z, high.z));
+    }
+
+    /// <summary>
+    /// HLSL step(edge, value): 1 from the edge on, 0 below it.
+    /// </summary>
+    template <scalar E, scalar V>
+    [[nodiscard]] constexpr float step(E edge, V value) noexcept {
+        return static_cast<float>(value) >= static_cast<float>(edge) ? 1.0f : 0.0f;
+    }
+
+    template <scalar E>
+    [[nodiscard]] constexpr float3 step(E edge, const float3 &value) noexcept {
+        return float3(step(edge, value.x), step(edge, value.y), step(edge, value.z));
+    }
+
+    template <scalar V>
+    [[nodiscard]] constexpr float3 step(const float3 &edge, V value) noexcept {
+        return float3(step(edge.x, value), step(edge.y, value), step(edge.z, value));
+    }
+
+    template <scalar L, scalar H, scalar V>
+    [[nodiscard]] constexpr float smoothstep(L low, H high, V value) noexcept {
+        const float from = static_cast<float>(low);
+        const float t = saturate((static_cast<float>(value) - from) / (static_cast<float>(high) - from));
+        return t * t * (3.0f - 2.0f * t);
+    }
+
     template <scalar A, scalar B, scalar T>
     [[nodiscard]] constexpr float lerp(A a, B b, T t) noexcept {
         const float from = static_cast<float>(a);
@@ -315,6 +350,10 @@ namespace conjure::testing::hlsl {
     template <scalar S>
     [[nodiscard]] inline float abs(S value) noexcept {
         return std::fabs(static_cast<float>(value));
+    }
+
+    [[nodiscard]] inline float3 abs(const float3 &value) noexcept {
+        return float3(abs(value.x), abs(value.y), abs(value.z));
     }
 
     template <scalar S>

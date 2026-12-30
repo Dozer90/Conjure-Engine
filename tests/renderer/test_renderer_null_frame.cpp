@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/approx.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/test_environment.h"
 #include "renderer_test_support.h"
@@ -280,6 +281,17 @@ namespace {
         CHECK(fixture->stats().executed("msaa_hdr_resolve") == multisampled);
         CHECK(fixture->stats().executed("fxaa") == (antiAliasing.post == post_anti_aliasing::FXAA));
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    /// <summary>
+    /// A Post Process Volume that reaches one metre to each side of 'centre' and fades over two more.
+    /// </summary>
+    [[nodiscard]] post_process_shape volume_at(const math::vec3 &centre) {
+        post_process_shape shape = {};
+        shape.centre = centre;
+        shape.halfSize = math::vec3(1.0f);
+        shape.fadeDistance = 2.0f;
+        return shape;
     }
 
     /// <summary>
@@ -742,6 +754,135 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(samples(3840, 2160, 7679) == 1);
         CHECK(samples(2160, 3840, 7679) == 1);
         CHECK(samples(3840, 2161, 16384) == 1);
+    }
+
+    TEST_CASE("null_frame - each selected volume on screen is one draw, with no mask and only in its own view") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        render_scene scene = {};
+        for (u32 index = 0; index < 2; ++index) {
+            const render_target_id target = make_target(*fixture, math::uvec2(128, 96));
+            scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f), target));
+        }
+        auto selection = std::make_shared<selection_outline>();
+        scene.views[0].outline = selection;
+        const auto frame = [&](u32 masks, u32 edges, u32 extraDraws) {
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            const render_stats &stats = fixture->stats();
+            REQUIRE(stats.views.size() == 2);
+            CHECK(stats.count("selection_mask") == masks);
+            CHECK(stats.count("selection_edge") == edges);
+            CHECK(stats.views[0].drawCalls == stats.views[1].drawCalls + extraDraws);
+        };
+        frame(0, 0, 0);
+        // Without any opaque mesh there is no depth to compare with, which is not an error.
+        selection->volumes.push_back(volume_at(math::vec3(0.0f)));
+        frame(0, 1, 1);
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(0.0f), assets.cubeBounds));
+        scene.meshes.front().entityId = 1;
+        frame(0, 1, 1);
+        selection->volumes.push_back(volume_at(math::vec3(2.0f, 0.0f, 0.0f)));
+        selection->volumes.push_back(volume_at(math::vec3(0.0f, 2.0f, -3.0f)));
+        frame(0, 1, 3);
+        selection->volumes[1].centre.x = 200.0f;   // out of the picture
+        frame(0, 1, 2);
+        // The outline of a selected mesh adds its mask and its contour to the same pass.
+        selection->members = {{1, 1}};
+        frame(1, 1, 4);
+        selection->volumes.clear();
+        frame(1, 1, 2);
+        scene.views[0].outline.reset();
+        frame(0, 0, 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - the tint leaves as the camera enters a volume, and is gone inside") {
+        const auto shape = volume_at(math::vec3(0.0f));   // reaches 1 m to each side and fades over 2 m
+        const auto selection = std::make_shared<selection_outline>();
+        selection->volumes.push_back(shape);
+        const render_scene scene = {};
+        const sprite_batcher sprites = {};
+        render_view view = {};
+        view.outline = selection;
+        const auto tint = [&](const math::vec3 &eye) {
+            view.cameraPosition = eye;
+            frame_view_state frame = {};
+            frame.view = &view;
+            frame.viewport = math::urect{0, 0, 800, 400};
+            prepare_selection(frame, scene, {}, {}, sprites, math::mat4(1.0f), 16384);
+            CHECK(frame.selection.bounds.is_empty());
+            const selection_draws &draws = frame.selection;
+            REQUIRE(draws.volumeData.size() == draws.volumeBounds.size() * 5);
+            return draws.volumeData.empty() ? 0.0f : draws.volumeData[2].w;
+        };
+        CHECK(tint(math::vec3(0.0f, 0.0f, 9.0f)) == 1.0f);
+        CHECK(tint(math::vec3(0.0f, 0.0f, 3.0f)) == 1.0f);
+        CONJURE_CHECK_APPROX(tint(math::vec3(0.0f, 2.5f, 0.0f)), 0.84375f);
+        CONJURE_CHECK_APPROX(tint(math::vec3(2.0f, 0.0f, 0.0f)), 0.5f);
+        CHECK(tint(math::vec3(1.0f, 0.0f, 0.0f)) == 0.0f);
+        CHECK(tint(math::vec3(0.5f, -0.5f, 0.0f)) == 0.0f);
+        // A flat view looks at the volume from outside, wherever its camera stands.
+        selection->tintFromInside = true;
+        CHECK(tint(math::vec3(0.5f, -0.5f, 0.0f)) == 1.0f);
+        CHECK(tint(math::vec3(2.0f, 0.0f, 0.0f)) == 1.0f);
+    }
+
+    TEST_CASE("null_frame - a volume's tint covers the picture as far as its fade and keeps its turned axes") {
+        post_process_shape shape = {};
+        shape.centre = math::vec3(0.25f, 0.0f, 0.0f);
+        shape.halfSize = math::vec3(0.125f, 0.25f, 0.375f);
+        shape.fadeDistance = 0.125f;
+        const auto turn = glm::angleAxis(math::HALF_PI, math::vec3(0.0f, 1.0f, 0.0f));
+        shape.worldToBox = glm::transpose(glm::mat3_cast(turn));
+        const auto selection = std::make_shared<selection_outline>();
+        selection->volumes.push_back(shape);
+        const render_scene scene = {};
+        const sprite_batcher sprites = {};
+        render_view view = {};
+        view.cameraPosition = math::vec3(0.0f, 0.0f, 9.0f);
+        view.outline = selection;
+        frame_view_state frame = {};
+        frame.view = &view;
+        frame.viewport = math::urect{0, 0, 800, 400};
+        prepare_selection(frame, scene, {}, {}, sprites, math::mat4(1.0f), 16384);
+        REQUIRE(frame.selection.volumeBounds.size() == 1);
+        const math::urect bounds = frame.selection.volumeBounds.front();
+        // Turned a quarter round Y, the depth of 0.375 lies across the picture: with the fade x reaches from -0.25 to
+        // 0.75, thus from 300 to 700 pixels, and y from -0.375 to 0.375, thus from 125 to 275.
+        CHECK(bounds.x <= 300);
+        CHECK(bounds.x >= 295);
+        CHECK(bounds.x + bounds.width >= 700);
+        CHECK(bounds.x + bounds.width <= 705);
+        CHECK(bounds.y <= 125);
+        CHECK(bounds.y >= 120);
+        CHECK(bounds.y + bounds.height >= 275);
+        CHECK(bounds.y + bounds.height <= 280);
+        const std::vector<math::vec4> &data = frame.selection.volumeData;
+        REQUIRE(data.size() == 5);
+        CHECK(data[0] == math::vec4(shape.centre, 0.0f));
+        CHECK(data[1] == math::vec4(shape.halfSize, shape.fadeDistance));
+        // The shader turns a world direction into the box with these rows: the box's X runs along the world's -Z.
+        CONJURE_CHECK_APPROX(data[2], math::vec4(0.0f, 0.0f, -1.0f, 1.0f));
+        CONJURE_CHECK_APPROX(data[3], math::vec4(0.0f, 1.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_APPROX(data[4], math::vec4(1.0f, 0.0f, 0.0f, 0.0f));
+
+        shape = post_process_shape{};
+        shape.centre = math::vec3(-0.5f, 0.5f, 0.0f);
+        shape.radius = 0.25f;
+        shape.fadeDistance = 0.25f;
+        selection->volumes.front() = shape;
+        frame.selection.clear();
+        prepare_selection(frame, scene, {}, {}, sprites, math::mat4(1.0f), 16384);
+        REQUIRE(frame.selection.volumeBounds.size() == 1);
+        const math::urect sphere = frame.selection.volumeBounds.front();
+        CHECK(sphere.x == 0);
+        CHECK(sphere.x + sphere.width >= 400);
+        CHECK(sphere.x + sphere.width <= 405);
+        CHECK(sphere.y == 0);
+        CHECK(sphere.y + sphere.height >= 200);
+        CHECK(sphere.y + sphere.height <= 205);
+        CHECK(frame.selection.volumeData[0] == math::vec4(shape.centre, 0.25f));
     }
 
     TEST_CASE("null_frame - a refused selection reports the fallback until a successful retry") {
@@ -1977,6 +2118,30 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(rendered == 8);
         CHECK(fixture->stats().spritesDrawn == 1000);
         CHECK(fixture->stats().count("world_sprites") == 2);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - frames 3 to 10 with selected volumes allocate nothing") {
+        log_capture logs = {};
+        headless_renderer fixture = make_raw_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(320, 180));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 12.0f), math::vec3(0.0f), target));
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(0.0f), assets.cubeBounds));
+        const auto selection = std::make_shared<selection_outline>();
+        for (u32 index = 0; index < 20; ++index) {
+            selection->volumes.push_back(volume_at(math::vec3(static_cast<f32>(index % 5) - 2.0f, 0.0f, 0.0f)));
+        }
+        scene.views.front().outline = selection;
+        CHECK(render_frames(*fixture, scene, 2) == 2);
+        const u32 draws = fixture->stats().drawCalls;
+
+        u32 rendered = 0;
+        CONJURE_CHECK_NO_ALLOCATIONS(rendered = render_frames(*fixture, scene, 8));
+        CHECK(rendered == 8);
+        CHECK(fixture->stats().count("selection_edge") == 1);
+        CHECK(fixture->stats().drawCalls == draws);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

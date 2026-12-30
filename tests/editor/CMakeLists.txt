@@ -171,6 +171,7 @@ if(TARGET conjure::editor_ui)
         ui/test_property_drawer.cpp
         ui/test_scene_overlays.cpp
         ui/test_scene_picture.cpp
+        ui/test_volume_overlay.cpp
         ui/test_box_selection_cards.cpp
         ui/test_settings_window.cpp
         ui/test_start_screen.cpp

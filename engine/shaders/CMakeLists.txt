@@ -40,6 +40,7 @@ conjure_add_shaders(
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/ssao_blur.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/tonemap.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/ui_coverage.hlsli"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shared/volume_tint.hlsli"
     SHADERS
         "fullscreen_triangle.hlsl;vs_main;vertex;"
         "fullscreen_triangle.hlsl;ps_main;pixel;"

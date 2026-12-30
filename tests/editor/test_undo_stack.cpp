@@ -208,6 +208,104 @@ TEST_SUITE("editor/undo_stack") {
         CHECK(stack.size() == (discard ? 0 : 1));
     }
 
+    TEST_CASE("light_handles - a volume's side is dropped only when its exact size and offset are both back") {
+        constexpr u32 CLIENT = 3;
+        constexpr u64 SESSION = 17;
+        constexpr std::string_view SIZE = "conjure.renderer.post_process_volume.size";
+        constexpr std::string_view OFFSET = "conjure.renderer.post_process_volume.offset";
+        const auto item = [](std::string_view path, f32 first) {
+            return core::json::object({
+              {"entity", "Cave"}, {"path", path}, {"value", core::json::array({first, 2.0f, 3.0f})},
+            });
+        };
+        // component.set_many answers with its writes in reverse order.
+        core::json::document size = item(SIZE, 6.0f);
+        core::json::document offset = item(OFFSET, 0.5f);
+        core::json::document oldSize = item(SIZE, 6.0f);
+        core::json::document oldOffset = item(OFFSET, 0.5f);
+        std::string name = "component.set_many";
+        bool swapped = false;
+        bool third = false;
+        bool extra = false;
+        bool discard = false;
+        SUBCASE("exact") {
+            discard = true;
+        }
+        SUBCASE("the size moved by a little") {
+            size = item(SIZE, 6.001f);
+        }
+        SUBCASE("the offset moved by a little") {
+            offset = item(OFFSET, 0.501f);
+        }
+        SUBCASE("the offset of another entity") {
+            offset.set("entity", "Other");
+            oldOffset.set("entity", "Other");
+        }
+        SUBCASE("no entity") {
+            for (auto *part : {&size, &offset, &oldSize, &oldOffset}) {
+                part->set("entity", "");
+            }
+        }
+        SUBCASE("another vector of the same component") {
+            size.set("path", OFFSET);
+            oldSize.set("path", OFFSET);
+        }
+        SUBCASE("another component") {
+            offset.set("path", "conjure.scene.local_transform.position");
+            oldOffset.set("path", "conjure.scene.local_transform.position");
+        }
+        SUBCASE("the writes in the other order") {
+            swapped = true;
+        }
+        SUBCASE("a third write") {
+            third = true;
+        }
+        SUBCASE("an argument beside the writes") {
+            extra = true;
+        }
+        SUBCASE("an argument in a write") {
+            size.set("entityRefs", true);
+            oldSize.set("entityRefs", true);
+        }
+        SUBCASE("two numbers instead of three") {
+            size.set("value", core::json::array({6.0f, 2.0f}));
+            oldSize.set("value", core::json::array({6.0f, 2.0f}));
+        }
+        SUBCASE("text instead of a number") {
+            size.set("value", core::json::array({"6", 2.0f, 3.0f}));
+            oldSize.set("value", core::json::array({"6", 2.0f, 3.0f}));
+        }
+        SUBCASE("another command") {
+            name = "component.set";
+        }
+        const auto arguments = [&](const core::json::document &first, const core::json::document &second) {
+            core::json::document sets = core::json::document::array();
+            sets.push_back(swapped ? second : first);
+            sets.push_back(swapped ? first : second);
+            if (third) {
+                sets.push_back(item("conjure.renderer.post_process_volume.fadeDistance", 1.0f));
+            }
+            core::json::document result = core::json::object({{"sets", sets}});
+            if (extra) {
+                result.set("entityRefs", true);
+            }
+            return result;
+        };
+        undo_stack stack = {};
+        CONJURE_REQUIRE_OK(stack.begin_transaction("Size X", CLIENT));
+        command_request replay = {};
+        replay.name = name;
+        replay.args = arguments(size, offset);
+        command_inverse inverse = {};
+        inverse.name = name;
+        inverse.args = arguments(oldOffset, oldSize);
+        stack.record(std::move(replay), std::move(inverse), "Size X", CLIENT, SESSION);
+        CHECK_FALSE(stack.discard_restored_step(CLIENT + 1, SESSION));
+        CHECK_FALSE(stack.discard_restored_step(CLIENT, SESSION + 1));
+        CHECK(stack.discard_restored_step(CLIENT, SESSION) == discard);
+        CONJURE_REQUIRE_OK(stack.end_transaction(CLIENT));
+        CHECK(stack.size() == (discard ? 0 : 1));
+    }
 
     TEST_CASE("undo_stack - records entries and pops them for undo in reverse, then redo forwards") {
         undo_stack stack = {};

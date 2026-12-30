@@ -1583,6 +1583,748 @@ TEST_SUITE("editor/ui/light_handles") {
         CHECK(view.x() == 0.0f);
         CHECK(view.panel.pick_count() == 0);
     }
+
+    TEST_CASE("light_handles - the dots stay in every tool") {
+        light_view view;
+        for (const auto tool : {gizmo_operation::TRANSLATE, gizmo_operation::ROTATE, gizmo_operation::SCALE}) {
+            CAPTURE(static_cast<u32>(tool));
+            view.panel.gizmo().set_operation(tool);
+            view.draw(2);
+            (void) view.dot_at(view.at(view.out * 2.0f));
+            CHECK(lamp_dots(view.panel).size() == 2);
+        }
+    }
+}
+
+namespace {
+    // Midnight's accent, more saturated and at 42 percent brightness: only a volume's handles use it.
+    constexpr theme_colour PIN_BORDER{17, 50, 107, 255};
+
+    // In front, to the right, and above: the camera sees the right, the upper, and the front side of a volume.
+    const math::vec3 VOLUME_EYE(7.5f, 5.0f, 10.0f);
+
+    constexpr std::string_view VOLUME_TYPE = "conjure.renderer.post_process_volume";
+
+    using volume_data = renderer::post_process_volume_component;
+
+    /// <summary>
+    /// A box of 4 by 2 by 3 metres that fades over one.
+    /// </summary>
+    [[nodiscard]] volume_data box_volume() {
+        volume_data data = {};
+        data.size = math::vec3(4.0f, 2.0f, 3.0f);
+        data.fadeDistance = 1.0f;
+        return data;
+    }
+
+    [[nodiscard]] volume_data ball_volume() {
+        volume_data data = {};
+        data.shape = renderer::volume_shape::SPHERE;
+        data.radius = 1.5f;
+        data.fadeDistance = 1.0f;
+        return data;
+    }
+
+    // A handle's place on the line it is dragged along: 'along' metres from 'origin'.
+    struct volume_grip {
+        math::vec3 origin = {};
+        math::vec3 line = {};
+        f32 along = 0.0f;
+    };
+
+    // The Scene view of a light's tests with a volume in the lamp's place.
+    struct volume_view {
+        light_view view{renderer::light_type::POINT};
+        editor_context &context = view.context;
+        core::uuid cave = {};
+
+        explicit volume_view(const volume_data &data = box_volume()) {
+            (void) view.editor.ok("entity.destroy", core::json::object({{"entity", view.lamp.to_string()}}));
+            cave = add("Cave", data);
+            view.context.camera().set_look_at(VOLUME_EYE, math::vec3(0.0f));
+            view.select({cave});
+        }
+
+        [[nodiscard]] core::uuid add(std::string_view name, const volume_data &data) {
+            const auto id = core::uuid::parse(view.editor.create_entity(name));
+            REQUIRE(id.has_value());
+            CONJURE_REQUIRE_OK(context.world().add<volume_data>(view.editor.scene().find_guid(*id), data));
+            view.editor.pump(1);
+            return *id;
+        }
+
+        [[nodiscard]] ecs::entity entity() {
+            return view.editor.scene().find_guid(cave);
+        }
+
+        [[nodiscard]] volume_data data() {
+            const ecs::world &world = context.world();
+            return CONJURE_REQUIRE_NOT_NULL(world.get<volume_data>(entity()));
+        }
+
+        // The shape its effects have, not the one that is drawn.
+        [[nodiscard]] renderer::post_process_shape shape() {
+            const auto pose = view.editor.scene().world_transform_of(entity());
+            REQUIRE(pose.has_value());
+            return renderer::make_post_process_shape(data(), *pose);
+        }
+
+        void place(core::json::document pose) {
+            pose.set("entity", cave.to_string());
+            (void) view.editor.ok("entity.set_transform", std::move(pose));
+            view.editor.pump(1);
+            view.draw(2);
+        }
+
+        void look(const math::vec3 &eye) {
+            context.camera().set_look_at(eye, math::vec3(0.0f));
+            view.draw(2);
+        }
+
+        void look_flat() {
+            (void) view.editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+            look(math::vec3(0.0f, 0.0f, 10.0f));
+        }
+
+        [[nodiscard]] math::vec2 at(const volume_grip &grip, f32 further = 0.0f) {
+            return view.at(grip.origin + grip.line * (grip.along + further));
+        }
+
+        // A pin stands 26 pixels out from its foot.
+        [[nodiscard]] volume_grip pulled_out(volume_grip foot) {
+            const auto from = at(foot);
+            f32 low = 0.0f;
+            f32 high = 3.0f;
+            for (u32 step = 0; step < 40; ++step) {
+                const f32 middle = (low + high) * 0.5f;
+                (glm::distance(at(foot, middle), from) < 26.0f ? low : high) = middle;
+            }
+            foot.along += low;
+            return foot;
+        }
+
+        // The pin of the side that faces the camera across one of the box's own axes.
+        [[nodiscard]] volume_grip side(glm::length_t axis) {
+            const auto placed = shape();
+            const auto &camera = context.camera();
+            const auto eye = camera.is_orthographic() ? -camera.forward() : camera.position() - placed.centre;
+            const auto normal = glm::transpose(placed.worldToBox)[axis];
+            const auto line = glm::dot(normal, eye) < 0.0f ? -normal : normal;
+            return pulled_out({placed.centre, line, placed.halfSize[axis]});
+        }
+
+        // The pin at the right of a sphere, where a line from the eye touches it.
+        [[nodiscard]] volume_grip radius() {
+            const auto placed = shape();
+            const auto &camera = context.camera();
+            const auto eye = camera.position() - placed.centre;
+            const auto right = glm::normalize(glm::cross(camera.forward(), math::vec3(0.0f, 1.0f, 0.0f)));
+            const f32 sine = placed.radius / glm::length(eye);
+            const auto line = right * std::sqrt(1.0f - sine * sine) + glm::normalize(eye) * sine;
+            return pulled_out({placed.centre, line, placed.radius});
+        }
+
+        // The fade dot of an upright box beside one of its edges, where a line from the eye touches the fade's end.
+        // 'edge' names the two sides that meet there: from VOLUME_EYE the left and the front one.
+        [[nodiscard]] volume_grip fade(const math::vec3 &edge = math::vec3(-1.0f, 0.0f, 1.0f)) {
+            const auto placed = shape();
+            const auto middle = placed.centre + edge * placed.halfSize;
+            const auto eye = (context.camera().position() - middle) * glm::abs(edge);
+            const auto towards = glm::normalize(eye);
+            const auto away = glm::normalize(edge - towards * glm::dot(edge, towards));
+            const f32 sine = placed.fadeDistance / glm::length(eye);
+            return {middle, towards * sine + away * std::sqrt(1.0f - sine * sine), placed.fadeDistance};
+        }
+
+        [[nodiscard]] bool shows(const volume_grip &grip) {
+            const auto around = kit::rect::at(at(grip) - 7.0f, math::vec2(14.0f));
+            return vertices_in(view.panel, PIN_BORDER, around) >= 8;
+        }
+
+        [[nodiscard]] bool has_handles() const {
+            return vertices_in(view.panel, PIN_BORDER, picture_of(view.panel)) > 0;
+        }
+
+        // The lines of the outline at one strength. Each has two opaque vertices at either end.
+        [[nodiscard]] usize lines(u8 alpha) const {
+            theme_colour ink = token(kit::colour_token::ACCENT);
+            ink.a = alpha;
+            return vertices_in(view.panel, ink, picture_of(view.panel)) / 4;
+        }
+
+        void drag(const volume_grip &grip, f32 further, bool release = true) {
+            view.drag(at(grip), at(grip, further), release);
+        }
+
+        // What one more frame writes, the pointer as it is. The kit hands every text to ImGui's log once it has fonts.
+        [[nodiscard]] std::string texts() {
+            std::string logged = {};
+            view.panel.update(context);
+            view.input.begin_frame();
+            {
+                const editor_test::kit_frame frame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(view.size.x, view.size.y), ImGuiCond_Always);
+                ImGui::LogToBuffer();
+                view.panel.draw(context);
+                logged = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                ImGui::LogFinish();
+            }
+            view.input.end_frame();
+            return logged;
+        }
+    };
+
+    // The pointer lies on whole pixels, so a drag ends within a few hundredths of a metre of the place it aims at.
+    [[nodiscard]] bool about(f32 value, f32 expected) {
+        return std::abs(value - expected) < 0.15f;
+    }
+}
+
+TEST_SUITE("editor/ui/volume_handles") {
+    TEST_CASE("volume_handles - only the Select tool has handles, and every tool keeps the outline") {
+        volume_view cave;
+        for (const auto tool : {gizmo_operation::SELECT, gizmo_operation::TRANSLATE, gizmo_operation::ROTATE,
+          gizmo_operation::SCALE, gizmo_operation::SELECT}) {
+            CAPTURE(static_cast<u32>(tool));
+            cave.view.panel.gizmo().set_operation(tool);
+            cave.view.draw(2);
+            const bool select = tool == gizmo_operation::SELECT;
+            CHECK(cave.has_handles() == select);
+            for (glm::length_t axis = 0; axis < 3; ++axis) {
+                CHECK(cave.shows(cave.side(axis)) == select);
+            }
+            CHECK(cave.shows(cave.fade()) == select);
+            CHECK(cave.lines(97) == 3);
+        }
+    }
+
+    TEST_CASE("volume_handles - a volume that is not selected shows a faint outline and no handles") {
+        volume_view cave;
+        cave.view.select({});
+        CHECK_FALSE(cave.has_handles());
+        CHECK(cave.lines(89) == 9);
+        CHECK(cave.lines(34) == 3);
+        CHECK(cave.lines(97) == 0);
+        cave.view.select({cave.cave});
+        CHECK(cave.has_handles());
+        CHECK(cave.lines(89) == 0);
+        CHECK(cave.lines(97) == 3);
+    }
+
+    TEST_CASE("volume_handles - pointing at a handle names it and its value before the press") {
+        testing::temp_directory folder = {};
+        std::vector<std::string_view> labels = {};
+        const auto check = [&](volume_view &cave, std::span<const volume_grip> grips) {
+            cave.view.widgets.load_fonts(folder.path() / "fonts");
+            cave.view.draw(2);
+            theme_colour glow = token(kit::colour_token::ACCENT);
+            glow.a = 45;
+            const auto lit = [&] {
+                return vertices_in(cave.view.panel, glow, picture_of(cave.view.panel)) > 0;
+            };
+            const auto before = cave.data();
+            const auto expect = [&](std::string_view shown) {
+                const auto text = cave.texts();
+                for (const auto label : labels) {
+                    CAPTURE(label);
+                    CHECK((text.find(label) != std::string::npos) == (label == shown));
+                }
+                CHECK(lit() == shown.starts_with("Size"));
+            };
+            expect("");
+            REQUIRE(grips.size() == labels.size());
+            for (usize index = 0; index < grips.size(); ++index) {
+                cave.view.mouse(cave.at(grips[index]), false, 2);
+                expect(labels[index]);
+                cave.view.mouse(cave.at(grips[index]) + math::vec2(0.0f, 10.0f), false, 2);
+                expect("");
+            }
+            CHECK(cave.data() == before);
+            CHECK_FALSE(cave.context.undo().has_transaction(0));
+        };
+        SUBCASE("a box") {
+            auto data = box_volume();
+            data.size = math::vec3(6.0f, 3.2f, 5.0f);
+            data.fadeDistance = 1.4f;
+            volume_view cave(data);
+            labels = {"Size X: 6", "Size Y: 3.2", "Size Z: 5", "Fade: 1.4"};
+            check(cave, std::array{cave.side(0), cave.side(1), cave.side(2), cave.fade()});
+        }
+        SUBCASE("a sphere") {
+            volume_view cave(ball_volume());
+            labels = {"Radius: 1.5"};
+            check(cave, std::array{cave.radius()});
+        }
+    }
+
+    TEST_CASE("volume_handles - dragging a pin moves its side alone, never the opposite one or the object") {
+        auto data = box_volume();
+        auto pose = core::json::document::object();
+        SUBCASE("a plain box") {
+        }
+        SUBCASE("a turned box with an offset") {
+            data.offset = math::vec3(0.5f, 0.25f, -0.5f);
+            pose.set("rotation", core::json::array({0.0f, 30.0f, 0.0f}));
+        }
+        SUBCASE("uneven scale") {
+            pose.set("scale", core::json::array({0.5f, 2.0f, 1.5f}));
+        }
+        SUBCASE("a mirrored box with an offset") {
+            data.offset = math::vec3(0.5f, 0.25f, -0.5f);
+            pose.set("scale", core::json::array({-2.0f, 1.0f, 1.0f}));
+        }
+        volume_view cave(data);
+        cave.place(std::move(pose));
+        auto &scene = cave.view.editor.scene();
+        const auto child = core::uuid::parse(cave.view.editor.create_entity("Crystal", cave.cave.to_string()));
+        REQUIRE(child.has_value());
+        cave.view.editor.pump(1);
+        const auto poses = [&] {
+            std::vector<math::mat4> found = {};
+            for (const auto &guid : {cave.cave, *child}) {
+                const auto world = scene.world_transform_of(scene.find_guid(guid));
+                REQUIRE(world.has_value());
+                found.push_back(world->to_matrix());
+            }
+            return found;
+        };
+        const auto start = poses();
+        const auto steps = cave.context.undo().size();
+        for (const f32 around : {1.0f, -1.0f}) {
+            CAPTURE(around);
+            // From the other side of the volume each axis has its opposite side in view.
+            cave.look(VOLUME_EYE * around);
+            for (glm::length_t axis = 0; axis < 3; ++axis) {
+                CAPTURE(axis);
+                const auto before = cave.data();
+                const auto placed = cave.shape();
+                const auto grip = cave.side(axis);
+                REQUIRE(cave.shows(grip));
+                cave.drag(grip, 0.5f);
+                const auto after = cave.data();
+                const auto now = cave.shape();
+                const f32 moved = (now.halfSize[axis] - placed.halfSize[axis]) * 2.0f;
+                CHECK(about(moved, 0.5f));
+                const auto far_side = [&](const renderer::post_process_shape &shape) {
+                    return shape.centre - grip.line * shape.halfSize[axis];
+                };
+                CHECK(testing::approx_equal(far_side(now), far_side(placed), 1.0e-4f));
+                auto expected = before;
+                expected.size[axis] = after.size[axis];
+                expected.offset[axis] = after.offset[axis];
+                CHECK(after == expected);
+            }
+        }
+        CHECK(cave.context.undo().size() == steps + 6);
+        CHECK(poses() == start);
+        CHECK(cave.view.panel.pick_count() == 0);
+    }
+
+    TEST_CASE("volume_handles - the pins work in 2D, where lights have no dots") {
+        volume_view cave;
+        cave.look_flat();
+        CHECK_FALSE(cave.shows({math::vec3(0.0f), math::vec3(0.0f, 0.0f, 1.0f), 1.5f}));
+        for (glm::length_t axis = 0; axis < 2; ++axis) {
+            CAPTURE(axis);
+            const auto before = cave.data();
+            const auto grip = cave.side(axis);
+            REQUIRE(cave.shows(grip));
+            cave.drag(grip, 0.5f);
+            const auto after = cave.data();
+            CHECK(about(after.size[axis], before.size[axis] + 0.5f));
+            CONJURE_CHECK_APPROX(after.offset[axis], (after.size[axis] - before.size[axis]) * 0.5f);
+        }
+        CHECK(cave.data().size.z == 3.0f);
+        CHECK(cave.data().offset.z == 0.0f);
+    }
+
+    TEST_CASE("volume_handles - the radius and the fade change their own number alone") {
+        SUBCASE("the radius of a scaled sphere") {
+            volume_view cave(ball_volume());
+            // The largest scale counts, so a metre in the view is half a metre of radius.
+            cave.place(core::json::object({{"scale", core::json::array({1.0f, 2.0f, 0.5f})}}));
+            const auto grip = cave.radius();
+            REQUIRE(cave.shows(grip));
+            cave.drag(grip, 1.0f);
+            auto expected = ball_volume();
+            expected.radius = cave.data().radius;
+            CHECK(about(expected.radius, 2.0f));
+            CHECK(cave.data() == expected);
+            CHECK(cave.context.undo().entries().back()->label == "Radius");
+        }
+        SUBCASE("the fade of a box") {
+            volume_view cave;
+            const auto grip = cave.fade();
+            REQUIRE(cave.shows(grip));
+            cave.drag(grip, 0.75f);
+            auto expected = box_volume();
+            expected.fadeDistance = cave.data().fadeDistance;
+            CHECK(about(expected.fadeDistance, 1.75f));
+            CHECK(cave.data() == expected);
+            CHECK(cave.context.undo().entries().back()->label == "Fade");
+        }
+    }
+
+    TEST_CASE("volume_handles - Ctrl snaps the size to the Move step and the label follows") {
+        testing::temp_directory folder = {};
+        volume_view cave;
+        cave.view.widgets.load_fonts(folder.path() / "fonts");
+        cave.view.panel.gizmo().set_snap(false, 0.75f, 10.0f, 0.1f);
+        cave.view.draw(2);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+        cave.drag(cave.side(0), 0.4f, false);
+        CHECK(cave.data().size.x == doctest::Approx(4.5f));
+        CHECK(cave.data().offset.x == doctest::Approx(0.25f));
+        CHECK(cave.texts().find("Size X: 4.5") != std::string::npos);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+        cave.view.mouse(math::vec2(-40.0f), false, 2);
+    }
+
+    TEST_CASE("volume_handles - a size stops at a centimetre and a fade at zero") {
+        SUBCASE("a side") {
+            volume_view cave;
+            const auto far_side = cave.shape().centre.x - cave.shape().halfSize.x;
+            cave.drag(cave.side(0), -5.0f);
+            CHECK(cave.data().size.x == doctest::Approx(0.01f));
+            CHECK(cave.shape().centre.x - cave.shape().halfSize.x == doctest::Approx(far_side));
+        }
+        SUBCASE("the radius") {
+            volume_view cave(ball_volume());
+            cave.drag(cave.radius(), -3.0f);
+            CHECK(cave.data().radius == doctest::Approx(0.01f));
+        }
+        SUBCASE("the fade, which can be drawn out again") {
+            volume_view cave;
+            cave.drag(cave.fade(), -2.0f);
+            CHECK(cave.data().fadeDistance == 0.0f);
+            // Without a fade the edge farthest from the pins is the upper left one.
+            const auto grip = cave.fade(math::vec3(-1.0f, 1.0f, 0.0f));
+            REQUIRE(cave.shows(grip));
+            cave.drag(grip, 0.5f);
+            CHECK(about(cave.data().fadeDistance, 0.5f));
+        }
+    }
+
+    TEST_CASE("volume_handles - a drag goes on when the volume gets too small for handles") {
+        volume_view cave(ball_volume());
+        const auto grip = cave.radius();
+        cave.drag(grip, -1.2f, false);
+        REQUIRE(cave.data().radius < 0.5f);
+        CHECK_FALSE(cave.has_handles());
+        CHECK(cave.context.undo().has_transaction(0));
+        cave.view.mouse(cave.at(grip, 0.5f), true, 2);
+        cave.view.mouse(cave.at(grip, 0.5f), false, 2);
+        CHECK(about(cave.data().radius, 2.0f));
+        CHECK(cave.has_handles());
+    }
+
+    TEST_CASE("volume_handles - each drag is one Undo and one Redo step") {
+        volume_view cave;
+        auto &history = cave.context.undo();
+        const auto start = history.size();
+        const auto before = cave.data();
+        cave.drag(cave.side(0), 0.5f);
+        const auto first = cave.data();
+        REQUIRE(first.size.x > 4.2f);
+        cave.drag(cave.side(1), 0.5f);
+        const auto second = cave.data();
+        REQUIRE(second.size.y > 2.2f);
+        REQUIRE(history.size() == start + 2);
+        CHECK(history.entries()[start]->label == "Size X");
+        CHECK(history.entries()[start + 1]->label == "Size Y");
+        (void) cave.view.editor.ok("history.undo");
+        CHECK(cave.data() == first);
+        (void) cave.view.editor.ok("history.undo");
+        CHECK(cave.data() == before);
+        (void) cave.view.editor.ok("history.redo");
+        CHECK(cave.data() == first);
+        (void) cave.view.editor.ok("history.redo");
+        CHECK(cave.data() == second);
+    }
+
+    TEST_CASE("volume_handles - Escape puts a side back and keeps Redo and the saved mark") {
+        volume_view cave;
+        auto &history = cave.context.undo();
+        const auto before = cave.data();
+        cave.drag(cave.side(0), 0.5f);
+        const auto later = cave.data();
+        REQUIRE(later.size.x > 4.2f);
+        (void) cave.view.editor.ok("history.undo");
+        cave.view.save();
+        REQUIRE(history.can_redo());
+        const auto cursor = history.cursor();
+        const auto size = history.size();
+        const auto grip = cave.side(0);
+        cave.drag(grip, 1.0f, false);
+        REQUIRE(cave.data().size.x > 4.7f);
+        REQUIRE(cave.data().offset.x > 0.3f);
+        REQUIRE(cave.context.scene_dirty());
+        SUBCASE("Escape") {
+            cave.view.escape(cave.at(grip, 1.0f));
+        }
+        SUBCASE("back at the press") {
+            cave.view.mouse(cave.at(grip), true);
+            cave.view.mouse(cave.at(grip), false);
+        }
+        CHECK(cave.data() == before);
+        CHECK_FALSE(cave.context.scene_dirty());
+        CHECK_FALSE(history.has_transaction(0));
+        CHECK(history.cursor() == cursor);
+        CHECK(history.size() == size);
+        REQUIRE(history.can_redo());
+        (void) cave.view.editor.ok("history.redo");
+        CHECK(cave.data() == later);
+    }
+
+    TEST_CASE("volume_handles - a held side stays the one that moves while the camera goes around") {
+        volume_view cave;
+        const auto grip = cave.side(0);
+        REQUIRE(grip.line.x == 1.0f);
+        cave.drag(grip, 0.5f, false);
+        cave.context.camera().set_look_at(math::vec3(-VOLUME_EYE.x, VOLUME_EYE.y, VOLUME_EYE.z), math::vec3(0.0f));
+        cave.view.mouse(cave.at(grip, 1.0f), true, 2);
+        CHECK(about(cave.data().size.x, 5.0f));
+        CHECK(cave.data().offset.x == doctest::Approx((cave.data().size.x - 4.0f) * 0.5f));
+        cave.view.mouse(cave.at(grip, 1.0f), false, 2);
+        // Let go, the side that faces the camera now has the pin.
+        const auto now = cave.side(0);
+        CHECK(now.line.x == -1.0f);
+        CHECK(cave.shows(now));
+    }
+
+    TEST_CASE("volume_handles - losing the volume, the tool, or the value ends the drag") {
+        volume_view cave;
+        const auto grip = cave.side(0);
+        const auto to = cave.at(grip, 0.5f);
+        cave.drag(grip, 0.5f, false);
+        REQUIRE(cave.data().size.x > 4.2f);
+        REQUIRE(cave.context.undo().has_transaction(0));
+        const auto edit = [&](std::string_view field, core::json::document value) {
+            cave.view.act("component.set", core::json::object({
+              {"entity", cave.cave.to_string()}, {"path", std::string(VOLUME_TYPE) + "." + std::string(field)},
+              {"value", std::move(value)},
+            }));
+        };
+        bool alive = true;
+        SUBCASE("another selection") {
+            cave.context.selection().clear();
+        }
+        SUBCASE("deletion") {
+            cave.view.act("entity.destroy", core::json::object({{"entity", cave.cave.to_string()}}));
+            alive = false;
+        }
+        SUBCASE("another tool") {
+            cave.view.panel.gizmo().set_operation(gizmo_operation::TRANSLATE);
+        }
+        SUBCASE("Icons off") {
+            cave.context.debug_draw().icons = false;
+        }
+        SUBCASE("Gizmos off") {
+            cave.context.debug_draw().gizmos = false;
+        }
+        SUBCASE("a size from elsewhere, which Escape leaves alone") {
+            edit("size", core::json::array({9.0f, 2.0f, 3.0f}));
+            cave.view.escape(to);
+            CHECK(cave.data().size.x == 9.0f);
+        }
+        SUBCASE("an offset from elsewhere, which Escape leaves alone") {
+            edit("offset", core::json::array({3.0f, 0.0f, 0.0f}));
+            cave.view.escape(to);
+            CHECK(cave.data().offset.x == 3.0f);
+        }
+        SUBCASE("another scale") {
+            cave.view.act("entity.set_transform", core::json::object({
+              {"entity", cave.cave.to_string()}, {"scale", core::json::array({2.0f, 1.0f, 1.0f})},
+            }));
+            cave.view.editor.pump(1);
+        }
+        cave.view.draw(2);
+        CHECK_FALSE(cave.context.undo().has_transaction(0));
+        if (!cave.context.debug_draw().icons || !cave.context.debug_draw().gizmos) {
+            CHECK_FALSE(cave.has_handles());
+        }
+        if (alive) {
+            const auto kept = cave.data();
+            cave.view.mouse(to + math::vec2(40.0f, 10.0f), true, 2);
+            CHECK(cave.data() == kept);
+        }
+        cave.view.mouse(math::vec2(-40.0f), false, 2);
+    }
+
+    TEST_CASE("volume_handles - Play attributes a pinned size and offset to Gizmo and Stop records them once") {
+        volume_view cave;
+        auto &history = cave.context.undo();
+        const auto start = history.size();
+        const auto before = cave.data();
+        (void) cave.view.editor.ok("play.start");
+        for (const std::string_view field : {"size", "offset"}) {
+            (void) cave.view.editor.ok("play.persist", core::json::object({
+              {"entity", cave.cave.to_string()}, {"path", std::string(VOLUME_TYPE) + "." + std::string(field)},
+            }));
+        }
+        cave.view.select({cave.cave});
+        cave.drag(cave.side(0), 0.5f);
+        const auto moved = cave.data();
+        REQUIRE(moved.size.x > 4.2f);
+        CHECK(history.size() == start);
+        CHECK_FALSE(history.has_transaction(0));
+        auto &play = cave.context.play();
+        REQUIRE(play.persisted().size() == 2);
+        for (const auto &entry : play.persisted().entries()) {
+            CHECK(play.changed_by(entry) == edit_origin::GIZMO);
+        }
+        CHECK(play.ui_origin() == edit_origin::EDITOR);
+        (void) cave.view.editor.ok("play.stop");
+        REQUIRE(history.size() == start + 1);
+        CHECK(cave.data() == moved);
+        (void) cave.view.editor.ok("history.undo");
+        CHECK(cave.data() == before);
+    }
+
+    TEST_CASE("volume_handles - a prefab instance keeps its new size as an override") {
+        volume_view cave;
+        const auto original = cave.cave;
+        cave.place(core::json::object({{"position", core::json::array({40.0f, 0.0f, 0.0f})}}));
+        const auto prefab = cave.view.editor.ok("prefab.create", core::json::object({
+          {"entity", original.to_string()}, {"path", "cave"},
+        }));
+        const auto placed = cave.view.editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", prefab.root()["uuid"].as_string()}, {"name", "Copy"},
+          {"transform", core::json::object({{"position", core::json::array({0.0f, 0.0f, 0.0f})}})},
+        }));
+        const auto copy = core::uuid::parse(placed.root()["guids"][0].as_string());
+        REQUIRE(copy.has_value());
+        cave.view.editor.pump(1);
+        cave.cave = *copy;
+        cave.view.select({*copy});
+        const auto before = cave.data();
+        REQUIRE(before == box_volume());
+        cave.drag(cave.side(0), 0.5f);
+        const auto after = cave.data();
+        CHECK(about(after.size.x, 4.5f));
+        CHECK(after.offset.x > 0.1f);
+        const auto target = core::json::object({{"entity", copy->to_string()}});
+        CHECK(cave.view.editor.ok("prefab.revert", target).root()["overrides"].as_i64() > 0);
+        CHECK(cave.data() == before);
+        (void) cave.view.editor.ok("history.undo");
+        CHECK(cave.data() == after);
+        cave.cave = original;
+        CHECK(cave.data() == before);
+    }
+
+    TEST_CASE("volume_handles - a steady Scene frame with a selected volume allocates nothing") {
+        volume_view cave;
+        (void) cave.add("Hall", ball_volume());
+        cave.view.draw(3);
+        REQUIRE(cave.has_handles());
+        CONJURE_CHECK_NO_ALLOCATIONS(cave.view.draw());
+    }
+
+    TEST_CASE("volume_handles - Icons off hides a volume's outline and tint, Gizmos off its dots alone") {
+        selection_pictures test = {};
+        auto &context = test.editor.context();
+        context.debug_draw().gizmos = true;
+        const auto cave = test.add("Cave", VOLUME_TYPE);
+        const auto lines = [&](u8 alpha) {
+            theme_colour ink = token(kit::colour_token::ACCENT);
+            ink.a = alpha;
+            return vertices_in(test.panel, ink, picture_of(test.panel)) / 4;
+        };
+        // The edges behind the box have a strength of their own, a third of it when the volume is not selected.
+        context.selection().set(guids_of(cave));
+        test.frame();
+        test.frame();
+        REQUIRE(lines(97) > 0);
+        REQUIRE(test.request() != nullptr);
+        context.debug_draw().gizmos = false;
+        test.frame();
+        CHECK(lines(97) > 0);
+        CHECK(test.request() != nullptr);
+        context.debug_draw().icons = false;
+        test.frame();
+        CHECK(lines(97) == 0);
+        CHECK(test.request() == nullptr);
+        context.selection().clear();
+        test.frame();
+        CHECK(lines(34) == 0);
+        context.debug_draw().icons = true;
+        test.frame();
+        CHECK(lines(34) > 0);
+    }
+
+    TEST_CASE("volume_handles - the 2D Scene view asks for the tint around its own camera") {
+        selection_pictures test = {};
+        auto &context = test.editor.context();
+        context.selection().set(guids_of(test.add("Cave", VOLUME_TYPE)));
+        test.frame();
+        REQUIRE(test.request() != nullptr);
+        CHECK_FALSE(test.request()->tintFromInside);
+        (void) test.editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        test.frame();
+        REQUIRE(test.request() != nullptr);
+        CHECK(test.request()->tintFromInside);
+    }
+
+    TEST_CASE("volume_handles - the Scene view alone tints the selected volumes, whatever the tool") {
+        selection_pictures test = {};
+        auto &context = test.editor.context();
+        context.debug_draw().gizmos = true;
+        const auto cave = test.add("Cave", VOLUME_TYPE);
+        const auto hall = test.add("Hall", VOLUME_TYPE);
+        const auto shape_of = [&](std::string_view guid) {
+            const auto entity = test.entity_of(guid);
+            const auto pose = context.scene().world_transform_of(entity);
+            REQUIRE(pose.has_value());
+            const ecs::world &world = context.world();
+            return renderer::make_post_process_shape(
+              CONJURE_REQUIRE_NOT_NULL(world.get<volume_data>(entity)), *pose
+            );
+        };
+        (void) test.editor.ok("entity.set_transform", core::json::object({
+          {"entity", hall}, {"position", core::json::array({2.0f, 1.0f, 0.0f})},
+        }));
+        context.selection().clear();
+        test.frame();
+        CHECK(test.request() == nullptr);
+
+        context.selection().set(guids_of(hall));
+        for (const auto tool : {gizmo_operation::SELECT, gizmo_operation::TRANSLATE, gizmo_operation::ROTATE,
+          gizmo_operation::SCALE}) {
+            CAPTURE(static_cast<u32>(tool));
+            test.panel.gizmo().set_operation(tool);
+            test.frame();
+            // request() also makes sure that the Game view's picture has none.
+            const auto outline = test.request();
+            REQUIRE(outline != nullptr);
+            CHECK(outline->members.empty());
+            REQUIRE(outline->volumes.size() == 1);
+            CHECK(outline->volumes.front() == shape_of(hall));
+            for (const std::string &camera : {std::string("editor"), std::string("game"), test.camera}) {
+                screenshot_request capture = {};
+                capture.camera = camera;
+                const auto view = screenshot_view(context, capture, {});
+                CONJURE_REQUIRE_OK(view);
+                CHECK(view.value().outline == nullptr);
+            }
+        }
+        (void) test.editor.ok("selection.set", core::json::object({{"entities", core::json::array({cave, hall})}}));
+        test.frame();
+        REQUIRE(test.request() != nullptr);
+        CHECK(test.request()->volumes.size() == 2);
+
+        // One without any width covers nothing.
+        (void) test.editor.ok("component.set", core::json::object({
+          {"entity", cave}, {"path", std::string(VOLUME_TYPE) + ".size"},
+          {"value", core::json::array({0.0f, 2.0f, 2.0f})},
+        }));
+        test.frame();
+        REQUIRE(test.request() != nullptr);
+        CHECK(test.request()->volumes.size() == 1);
+        context.selection().clear();
+        test.frame();
+        CHECK(test.request() == nullptr);
+    }
 }
 #endif
 

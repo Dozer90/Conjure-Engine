@@ -137,6 +137,8 @@ namespace conjure::renderer {
         core::rgba8 colour = {};
         f32 width = 2.0f;
         std::vector<post_process_shape> volumes = {};
+        // Tint a volume around the camera too: a flat view looks at the scene from outside, wherever its camera stands.
+        bool tintFromInside = false;
     };
 
     struct render_view {

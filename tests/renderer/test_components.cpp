@@ -643,6 +643,83 @@ TEST_SUITE("renderer/components") {
         CHECK_FALSE(make_post_process_region(volume, mixed).has_value());
     }
 
+    TEST_CASE("post_process_volume - the offset moves the shape along the entity's turned and scaled axes") {
+        post_process_volume_component volume = {};
+        CHECK(volume.offset == math::vec3(0.0f));
+        volume.size = math::vec3(4.0f, 2.0f, 6.0f);
+        volume.offset = math::vec3(1.0f, -2.0f, 3.0f);
+        volume.fadeDistance = 0.0f;
+        const auto text = to_json_text(volume);
+        CHECK(from_json_text<post_process_volume_component>(text).offset == volume.offset);
+        // A volume saved before it had an offset stays centred on its entity.
+        CHECK(from_json_text<post_process_volume_component>(R"({"size": [4, 2, 6]})").offset == math::vec3(0.0f));
+
+        math::transform pose = {};
+        pose.position = math::vec3(10.0f, 0.0f, 0.0f);
+        pose.rotation = glm::angleAxis(math::HALF_PI, math::vec3(0.0f, 1.0f, 0.0f));
+        pose.scale = math::vec3(2.0f, -3.0f, 0.5f);
+        SUBCASE("a box") {
+            const auto shape = make_post_process_shape(volume, pose);
+            // The scaled offset (2, 6, 1.5), turned a quarter round Y.
+            CONJURE_CHECK_APPROX(shape.centre, math::vec3(11.5f, 6.0f, -2.0f));
+            CONJURE_CHECK_APPROX(shape.halfSize, math::vec3(4.0f, 3.0f, 1.5f));
+            CHECK(shape.radius == 0.0f);
+            // Its long side runs along the world's Z now.
+            CHECK(region_weight(shape, shape.centre + math::vec3(0.0f, 0.0f, 3.99f)) == 1.0f);
+            CHECK(region_weight(shape, shape.centre + math::vec3(3.99f, 0.0f, 0.0f)) == 0.0f);
+        }
+        SUBCASE("a sphere") {
+            volume.shape = volume_shape::SPHERE;
+            volume.radius = 2.0f;
+            const auto shape = make_post_process_shape(volume, pose);
+            CONJURE_CHECK_APPROX(shape.centre, math::vec3(11.5f, 6.0f, -2.0f));
+            CHECK(shape.radius == 6.0f);
+            CHECK(shape.halfSize == math::vec3(0.0f));
+        }
+    }
+
+    TEST_CASE("post_process_volume - the drawn shape is the one that blends, and needs no checked setting") {
+        post_process_volume_component volume = {};
+        volume.size = math::vec3(3.0f, 1.0f, 2.0f);
+        volume.offset = math::vec3(0.5f, 1.0f, -1.5f);
+        volume.fadeDistance = 2.5f;
+        math::transform pose = {};
+        pose.position = math::vec3(-4.0f, 2.0f, 7.0f);
+        pose.rotation = glm::angleAxis(0.7f, glm::normalize(math::vec3(1.0f, 2.0f, -0.5f)));
+        pose.scale = math::vec3(2.0f, 1.5f, 0.75f);
+        SUBCASE("a box") {
+            volume.shape = volume_shape::BOX;
+        }
+        SUBCASE("a sphere") {
+            volume.shape = volume_shape::SPHERE;
+        }
+        const auto drawn = make_post_process_shape(volume, pose);
+        CHECK_FALSE(make_post_process_region(volume, pose.to_matrix()).has_value());
+        volume.overrideExposureCompensation = true;
+        const auto region = make_post_process_region(volume, pose.to_matrix());
+        REQUIRE(region.has_value());
+        CONJURE_CHECK_APPROX(region->centre, drawn.centre);
+        CONJURE_CHECK_APPROX(region->worldToBox, drawn.worldToBox);
+        CONJURE_CHECK_APPROX(region->halfSize, drawn.halfSize);
+        CONJURE_CHECK_APPROX(region->radius, drawn.radius);
+        CHECK(region->fadeDistance == drawn.fadeDistance);
+    }
+
+    TEST_CASE("post_process_volume - an axis scaled to nothing leaves a flat shape with finite bounds") {
+        post_process_volume_component volume = {};
+        volume.offset = math::vec3(1.0f, 5.0f, 1.0f);
+        math::transform pose = {};
+        pose.scale = math::vec3(1.0f, 0.0f, 2.0f);
+        const auto shape = make_post_process_shape(volume, pose);
+        CONJURE_CHECK_APPROX(shape.centre, math::vec3(1.0f, 0.0f, 2.0f));
+        CONJURE_CHECK_APPROX(shape.halfSize, math::vec3(1.0f, 0.0f, 2.0f));
+        CHECK(region_weight(shape, shape.centre) == 1.0f);
+        CHECK(region_weight(shape, shape.centre + math::vec3(0.0f, 0.5f, 0.0f)) == 0.5f);
+        // A fade below zero counts as none.
+        volume.fadeDistance = -3.0f;
+        CHECK(make_post_process_shape(volume, pose).fadeDistance == 0.0f);
+    }
+
     TEST_CASE("post_process_volume - only checked numbers blend and exposure limits stay ordered") {
         post_process_volume_component volume = {};
         volume.overrideMinEv100 = true;

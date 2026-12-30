@@ -414,11 +414,14 @@ namespace conjure::editor::ui {
                     mMarked.clear();
                 }
                 // Reuse an unchanged request without ever editing a view the renderer may still hold.
+                const bool flat = context.current_view_mode() == editor_context::view_mode::TWO_D;
                 if (mRequest == nullptr || mRequest->width != width || mRequest->colour != colour ||
-                    mRequest->members != mMembers || mRequest->volumes != mVolumes) {
+                    mRequest->members != mMembers || mRequest->volumes != mVolumes ||
+                    mRequest->tintFromInside != flat) {
                     mRequest = std::make_shared<const renderer::selection_outline>(
                       renderer::selection_outline{
-                        .members = mMembers, .colour = colour, .width = width, .volumes = mVolumes
+                        .members = mMembers, .colour = colour, .width = width, .volumes = mVolumes,
+                        .tintFromInside = flat
                       }
                     );
                 }
