@@ -19,6 +19,7 @@
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/ui/panels/persist_panel.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
@@ -30,6 +31,7 @@
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/scene_snapshot.h"
 #include "conjure/scripting/native_api.h"
+#include "conjure/scripting/null_script_host.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_runtime.h"
 
@@ -1456,6 +1458,242 @@ TEST_SUITE("editor/persist_list") {
                 }
             }
         }
+    }
+
+    TEST_CASE("persist_list - a surviving script returns its pinned value to its Play start place") {
+        editor_test::headless_editor editor = {};
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.add_fake_class(script_class("Game.Mover", {{"speed", scripting::script_field_kind::INT32}}));
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        const auto guid = editor.create_entity("Drone");
+        for (const int speed : {1, 9}) {
+            (void) editor.ok("script.attach", args({
+              {"entity", guid}, {"className", "Game.Mover"}, {"fields", args({{"speed", speed}})},
+            }));
+            if (speed == 1) {
+                (void) editor.ok("component.set_enabled", args({
+                  {"entity", guid}, {"type", "script"}, {"script", 0}, {"enabled", false},
+                }));
+            }
+        }
+        const auto depth = editor.context().undo().cursor();
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        const auto entity = entity_of(editor, guid);
+        const auto scripts = runtime.scripts_of(entity);
+        REQUIRE(scripts.size() == 2);
+        bool section = false;
+        bool after = false;
+        bool reload = false;
+        SUBCASE("a field pinned before the first script removed itself") {}
+        SUBCASE("a section pinned after its neighbour went") {
+            after = true;
+            section = true;
+        }
+        SUBCASE("hot reload after compaction") {
+            reload = true;
+        }
+        if (!after) {
+            (void) pin(editor, args({{"entity", guid}, {"path", "script.scripts[1].fields.speed"}}));
+        }
+        runtime.remove_script(entity, scripts[0]);
+        if (reload) {
+            CONJURE_REQUIRE_OK(runtime.reload_game_assembly({}));
+        }
+        if (after) {
+            (void) pin(editor, args({{"entity", guid}, {"path", "script.scripts[0].fields"}}));
+        }
+        (void) editor.ok("component.set", args({
+          {"entity", guid}, {"path", "script.scripts[0].fields.speed"}, {"value", 17},
+        }));
+        if (section) {
+            CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 0, false));
+        }
+        const auto shown = editor.ok("play.persisted");
+        REQUIRE(shown.root()["entries"].size() == 1);
+        const auto item = shown.root()["entries"][0];
+        CHECK(item["path"].as_string().find("scripts[0]") != std::string_view::npos);
+        if (section) {
+            CHECK(item["before"]["speed"].as_i64() == 9);
+            CHECK(item["beforeEnabled"].as_bool(false));
+            CHECK_FALSE(item["enabled"].as_bool(true));
+        } else {
+            CHECK(item["before"].as_i64() == 9);
+            CHECK(item["current"].as_i64() == 17);
+            const auto pins = editor.context().play().persisted().entries();
+            REQUIRE(pins.size() == 1);
+            CHECK(editor::ui::persist_panel::before_summary(editor.context(), pins.front()) == "9");
+            CHECK(editor::ui::persist_panel::value_summary(editor.context(), pins.front()) == "17");
+        }
+        const auto stopped = editor.ok("play.stop");
+        CHECK(stopped.root()["applied"].as_u64() == 1);
+        CHECK(editor.context().undo().cursor() == depth + 1);
+        const auto check = [&](int speed, bool enabled) {
+            const auto held = value_of(editor, guid, "script");
+            const auto list = held.root()["scripts"];
+            REQUIRE(list.size() == 2);
+            CHECK(list[0]["fields"]["speed"].as_i64() == 1);
+            CHECK_FALSE(list[0]["enabled"].as_bool(true));
+            CHECK(list[1]["fields"]["speed"].as_i64() == speed);
+            CHECK(list[1]["enabled"].as_bool(true) == enabled);
+        };
+        check(17, !section);
+        (void) editor.ok("history.undo");
+        check(9, true);
+        (void) editor.ok("history.undo");
+        CHECK(value_of(editor, guid, "script").root()["scripts"].size() == 1);
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        check(17, !section);
+    }
+
+    TEST_CASE("persist_list - a moved script keeps the pinned entity reference through Stop and Redo") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Follower", "target", scripting::script_field_kind::ENTITY);
+        const auto guid = editor.create_entity("Follower");
+        const auto anchor = editor.create_entity("Anchor");
+        const auto original = editor.create_entity("Original");
+        const auto oldId = entity_of(editor, original).to_u64();
+        for (int i = 0; i < 2; ++i) {
+            (void) editor.ok("script.attach", args({
+              {"entity", guid}, {"className", "Game.Follower"}, {"fields", args({{"target", oldId}})},
+            }));
+        }
+        const std::string first = "script.scripts[0].fields.target";
+        const std::string second = "script.scripts[1].fields.target";
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        const auto entity = entity_of(editor, guid);
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        (void) pin(editor, args({{"entity", guid}, {"path", second}}));
+        runtime.remove_script(entity, runtime.scripts_of(entity).front());
+        (void) editor.ok("component.set", args({
+          {"entity", guid}, {"path", first}, {"value", entity_of(editor, anchor).to_u64()},
+        }));
+        CHECK(editor.ok("play.stop").root()["applied"].as_u64() == 1);
+        const auto check = [&](const std::string &expected) {
+            CHECK(value_of(editor, guid, first).root().as_u64() == entity_of(editor, original).to_u64());
+            CHECK(value_of(editor, guid, second).root().as_u64() == entity_of(editor, expected).to_u64());
+        };
+        check(anchor);
+        (void) editor.ok("history.undo");
+        check(original);
+        (void) editor.ok("history.redo");
+        check(anchor);
+    }
+
+    TEST_CASE("persist_list - removing a pinned instance skips its fields once by name without pinning its twin") {
+        editor_test::headless_editor editor = {};
+        using kind = scripting::script_field_kind;
+        register_script_class(editor, "Game.Mover", {{"speed", kind::INT32}, {"turn", kind::INT32}});
+        const auto guid = editor.create_entity("Crawler");
+        for (const int speed : {3, 7}) {
+            (void) editor.ok("script.attach", args({
+              {"entity", guid}, {"className", "Game.Mover"}, {"fields", args({{"speed", speed}, {"turn", speed}})},
+            }));
+        }
+        const auto depth = editor.context().undo().cursor();
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        for (const auto *path : {"script.scripts[0].fields.speed", "script.scripts[0].fields.turn"}) {
+            (void) pin(editor, args({{"entity", guid}, {"path", path}}));
+        }
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto entity = entity_of(editor, guid);
+        std::string_view reason = "PATH_NOT_FOUND";
+        SUBCASE("the first script goes away and its twin moves up") {
+            runtime.remove_script(entity, runtime.scripts_of(entity).front());
+        }
+        SUBCASE("the entire component goes away") {
+            (void) editor.ok("component.remove", args({{"entity", guid}, {"type", "script"}}));
+            reason = "COMPONENT_REMOVED";
+        }
+        SUBCASE("the entire object goes away") {
+            (void) editor.ok("entity.destroy", args({{"entity", guid}}));
+            reason = "ENTITY_DESTROYED";
+        }
+        CHECK(editor.ok("play.persisted").root()["entries"].size() == 0);
+        const auto stopped = editor.ok("play.stop");
+        CHECK(stopped.root()["applied"].as_u64() == 0);
+        REQUIRE(stopped.root()["skipped"].size() == 2);
+        CHECK(stopped.root()["skipped"][0]["reason"].as_string() == reason);
+        CHECK(stopped.root()["skipped"][1]["reason"].as_string() == reason);
+        CHECK(editor.context().undo().cursor() == depth);
+        CHECK(value_of(editor, guid, "script").root()["scripts"][0]["fields"]["speed"].as_i64() == 3);
+        usize notices = 0;
+        for (const auto &line : editor.log().entries()) {
+            if (line.level == core::log_level::WARN && line.text.find("Crawler") != std::string::npos &&
+              line.text.find("Game.Mover") != std::string::npos) {
+                ++notices;
+            }
+        }
+        CHECK(notices == 1);
+    }
+
+    TEST_CASE("persist_list - a neighbour removed in OnDestroy shifts the dying script but keeps the last pin") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);
+        const auto guid = editor.create_entity("Three");
+        for (const int speed : {2, 4, 6}) {
+            (void) editor.ok("script.attach", args({
+              {"entity", guid}, {"className", "Game.Mover"}, {"fields", args({{"speed", speed}})},
+            }));
+        }
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        const auto entity = entity_of(editor, guid);
+        const auto scripts = runtime.scripts_of(entity);
+        REQUIRE(scripts.size() == 3);
+        const auto middle = CONJURE_REQUIRE_NOT_NULL(runtime.entry(scripts[1])).managedSlot;
+        const auto last = CONJURE_REQUIRE_NOT_NULL(runtime.entry(scripts[2])).managedSlot;
+        (void) pin(editor, args({{"entity", guid}, {"path", "script.scripts[2].fields.speed"}}));
+        host.set_destroy_hook([&](i32 slot) {
+            if (slot == middle) {
+                runtime.remove_script(entity, scripts[0]);
+            }
+        });
+        runtime.remove_script(entity, scripts[1]);
+        host.set_destroy_hook({});
+        const auto kept = runtime.scripts_of(entity);
+        REQUIRE(kept.size() == 1);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(runtime.entry(kept.front())).managedSlot == last);
+        const auto next = core::json::init_value(11).to_document();
+        CONJURE_REQUIRE_OK(runtime.set_field(kept.front(), scripting::script_name_hash("speed"), next.root()));
+        CHECK(editor.ok("play.stop").root()["applied"].as_u64() == 1);
+        CHECK(value_of(editor, guid, "script").root()["scripts"][2]["fields"]["speed"].as_i64() == 11);
+    }
+
+    TEST_CASE("persist_list - a copy made during Play has no original script place") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);
+        const auto guid = editor.create_entity("Original");
+        (void) editor.ok("script.attach", args({{"entity", guid}, {"className", "Game.Mover"}}));
+        bool place = false;
+        SUBCASE("Duplicate") {}
+        SUBCASE("place a prefab") {
+            place = true;
+        }
+        const auto prefab = editor.ok("prefab.create", args({{"entity", guid}, {"path", "mover"}}));
+        (void) editor.ok("play.start");
+        const auto result = place ? editor.ok("prefab.instantiate", args({{"prefab", prefab.root()["uuid"]}})) :
+          editor.ok("entity.duplicate", args({{"entity", guid}}));
+        const std::string copy(result.root()["guids"][0].as_string());
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto original = [&](const std::string &object) {
+            const auto ids = runtime.scripts_of(entity_of(editor, object));
+            REQUIRE(ids.size() == 1);
+            return CONJURE_REQUIRE_NOT_NULL(runtime.entry(ids.front())).playIndex;
+        };
+        CHECK(original(guid) == 0);
+        CHECK_FALSE(original(copy).has_value());
+        const auto clone = runtime.clone_set_for_copy(runtime.scripts_of(entity_of(editor, guid)).front().setHandle);
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(runtime.entry({clone, 0})).playIndex.has_value());
+        REQUIRE(runtime.store().free_set(clone));
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("persist_list - a script field path persists") {

@@ -23,7 +23,7 @@ or cgltf symbol is reachable from a public header.
 | `queries.h` | `query_filter`, `raycast_hit`, `shape_cast_hit`, `sphere_shape_desc`, `box_shape_desc`, `capsule_shape_desc`, `cast_shape_desc` |
 | `collision_mesh_asset.h` | `COLLISION_MESH_ASSET_TYPE`, `COLLISION_MESH_IMPORTER_ID`, `collision_mesh_asset` (`from_geometry`, `from_payload`, `to_payload`, positions, indices, bounds, opaque Jolt shapes) |
 | `physics_debug_draw.h` | `physics_debug_draw_flags`, abstract `physics_debug_draw` (`line`, `triangle`, `text`) |
-| `physics_world.h` | `physics_stats`, `joint_placement`, `switched_off_part`, `physics_world`: `attach` / `detach`, `replace_layers`, `push_transforms`, `step`, `pull_transforms`, `collect_contact_events`, `contact_events`, forces / impulses / velocities / `teleport` / `move_kinematic` / `wake` / `sleep` / `set_gravity`, `character_move`, `character_ground`, `drop_through`, `ignore_collision`, `trigger_stays`, `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast`, `shape_cast_all`, `body_pose`, `joint_pose`, `bounds`, `stats`, `debug_draw`, `on_asset_reloaded`, `first_dropped_request`, `validate` |
+| `physics_world.h` | `physics_stats`, `joint_placement`, `switched_off_part`, `physics_world`: `attach` / `detach`, `replace_layers`, `push_transforms`, `step`, `pull_transforms`, `collect_contact_events`, `contact_events`, forces / impulses / velocities / `teleport` / `move_kinematic` / `wake` / `sleep` / `set_gravity`, `character_move`, `character_ground`, `drop_through`, `ignore_collision`, `trigger_stays`, `query_snapshot`, `body_placement`, `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast`, `shape_cast_all`, `body_pose`, `joint_pose`, `bounds`, `stats`, `debug_draw`, `on_asset_reloaded`, `first_dropped_request`, `validate` |
 | `register.h` | `register_components`, `register_systems`, `register_asset_types`, the four system names |
 | `physics.h` | umbrella |
 
@@ -668,6 +668,10 @@ joints, characters, platforms, sync, contacts, queries, debug) plus `physics_sys
   The editor caches this extra world until an edit, structure change, layer change, or collision mesh event.
   The next Edit query pays the full construction cost. Play and Pause use the simulation.
   Release the snapshot before stopping the jobs it shares with the simulation.
+- **Body placement.** `physics_world::body_placement` checks the installed dynamic shape at a world
+  position or over a floor hit. It keeps the rotation and joined child parts, accounts for the offset
+  from the origin to the centre of mass, and checks clearance without moving the body. A floor hit also
+  requires support from the same collider part. See [Placing a Dynamic Body](../../../docs/handbook/engine/physics/guides/physics-world-and-queries.md#placing-a-dynamic-body).
 - **Queries.** Both `raycast` and `raycast_all` see triangle back faces. The list keeps one nearest hit per
   part, so a ray through a closed mesh counts its entry once. When the span is full, the farthest retained
   hit limits the search. These rays, `overlap_sphere`, `overlap_box`, `shape_cast`, and `shape_cast_all` go through the

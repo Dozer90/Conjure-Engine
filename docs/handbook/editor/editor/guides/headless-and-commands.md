@@ -846,7 +846,7 @@ callback receives the raw ImGui context, still loads but is deprecated ([The wid
 | `f32 editor_camera::world_units_per_pixel(f32)` / `f32 editor_context::viewport_aspect()` | viewport scale and shape |
 | `bool editor_context::is_open_scene(const assets::asset_id &)` / `names_asset(string_view, const assets::asset_id &)` | whether an asset is the open scene's file, or the file an asset path names |
 | `result<void> play_controller::start()` / `stop(play_stop_mode = play_stop_mode::DISCARD_PINS)` / `pause()` / `resume()` / `step(u32, async_reply)` | play mode |
-| `result<core::json::document> play_controller::start_from_here(const std::function<core::result<void>()> &check)` | Start once from the Scene view and identify the character or camera placed. |
+| `result<core::json::document> play_controller::start_from_here(const std::function<core::result<void>()> &check)` | Start once from the Scene view and identify the character, Rigid Body, or camera placed. |
 | `u64 play_controller::simulation_frame()` / `f64 simulation_time()` / `u64 simulation_fixed_steps()` | the play session's clocks |
 | `void play_controller::keep_file_edit(string_view, command_request, command_inverse)` / `usize kept_file_edits()` / `void note_unrecorded_edit(span<const uuid> = {})` / `bool touched_in_play(const uuid &)` / `span<const uuid> touched_entities()` | edits made while playing |
 | `result<persist_pin_result> play_controller::pin(const persist_request &)` / `result<usize> unpin(const persist_unpin_request &)` / `const persist_list &persisted()` / `const persist_report &last_persist_report()` / `u64 pins_added()` | play-mode persist |

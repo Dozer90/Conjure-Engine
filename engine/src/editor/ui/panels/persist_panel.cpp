@@ -468,7 +468,7 @@ namespace conjure::editor::ui {
         }
         editor::support::strip_script_runtime_state(entry.component, component.value());
         // The edited form holds a script's fields set while editing only: one it leaves out held its class default.
-        return summary_at(context, id, component.value(), entry, true, maxLength);
+        return summary_at(context, id, component.value(), entry.at_start(), true, maxLength);
     }
 
     std::string_view persist_panel::changed_by_text(edit_origin origin) noexcept {

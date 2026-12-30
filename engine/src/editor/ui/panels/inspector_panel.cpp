@@ -2965,6 +2965,7 @@ namespace conjure::editor::ui {
         // A slot can stay put through a reorder while a different class or occurrence takes its place.
         std::optional<kit::id_scope> scriptClass = {};
         std::optional<kit::id_scope> occurrence = {};
+        script_key shown = {};
         if (scriptEntry && value != nullptr) {
             const auto entries = value->root()["scripts"];
             const auto hash = entries[*scriptEntry]["hash"].as_u64();
@@ -2974,8 +2975,9 @@ namespace conjure::editor::ui {
                     ++turn;
                 }
             }
-            scriptClass.emplace(hash);
-            occurrence.emplace(turn);
+            shown = {hash, turn};
+            scriptClass.emplace(shown.hash);
+            occurrence.emplace(shown.turn);
         }
         if (section.menu_requested()) {
             mMenuAnchor = kit::rect{section.menu_at(), section.menu_at()};
@@ -3031,6 +3033,10 @@ namespace conjure::editor::ui {
                 mSelection->remove_script(context, *sharedScript);
             } else if (multi) {
                 mSelection->remove(context, id.value());
+            } else if (scriptEntry && !context.play().is_editing()) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                remove_play_scripts(context, shown, std::span(&guid, 1));
+#endif
             } else {
                 remove_inspected_entry(context, guid, typeName, value, scriptEntry);
             }

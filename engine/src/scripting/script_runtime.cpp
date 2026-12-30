@@ -644,8 +644,8 @@ void script_runtime::set_mode(script_mode mode) {
         notify_game_event(script_game_event::END_PLAY);
         return;
     }
+    adopt_world_sets(true, true);
     notify_game_event(script_game_event::BEGIN_PLAY);
-    adopt_world_sets(true);
     flush_pending();
 }
 
@@ -1057,7 +1057,11 @@ void script_runtime::remove_script(ecs::entity entity, script_entry_id id) {
     }
     if (entryValue->is_live()) {
         const std::array<i32, 1> slots = {entryValue->managedSlot};
-        destroy_slots(slots, true);
+        // OnDestroy can remove an earlier neighbour. Follow the dying instance until it is unmapped.
+        destroy_slots(slots, true, &id);
+        if (!id.is_valid()) {
+            return;
+        }
     }
     std::erase_if(mPendingCreates, [id](const pending_create &pending) {
         return pending.id == id;
@@ -2144,7 +2148,7 @@ void script_runtime::queue_creates_of_set(u32 handle) {
     }
 }
 
-void script_runtime::adopt_world_sets(bool queueCreates) {
+void script_runtime::adopt_world_sets(bool queueCreates, bool beginningPlay) {
     ++mAssetRevision;
     if (mWorld == nullptr || !mScriptComponentId.is_valid()) {
         return;
@@ -2168,6 +2172,11 @@ void script_runtime::adopt_world_sets(bool queueCreates) {
                 components[row].setHandle = mStore.create_set(entities[row]);
             } else {
                 set->owner = entities[row];
+                if (beginningPlay) {
+                    for (usize index = 0; index < set->entries.size(); ++index) {
+                        set->entries[index].playIndex = static_cast<u8>(index);
+                    }
+                }
             }
             handles.push_back(components[row].setHandle);
         }
@@ -2345,7 +2354,7 @@ void script_runtime::process_pending_creates(bool &firstBatch) {
     mScratch.reset();
 }
 
-void script_runtime::destroy_slots(std::span<const i32> slots, bool callOnDestroy) {
+void script_runtime::destroy_slots(std::span<const i32> slots, bool callOnDestroy, script_entry_id *lastPlace) {
     if (slots.empty()) {
         return;
     }
@@ -2362,6 +2371,9 @@ void script_runtime::destroy_slots(std::span<const i32> slots, bool callOnDestro
         force_close_query_scopes();
     }
     for (const i32 slot : slots) {
+        if (lastPlace != nullptr) {
+            *lastPlace = mStore.resolve_slot(slot).value_or(script_entry_id{});
+        }
         if (mLiveAssets.erase(slot) != 0) {
             ++mAssetRevision;
         }
@@ -3013,9 +3025,21 @@ namespace {
     /// </summary>
     [[nodiscard]] std::vector<kept_instance> kept_instances(
       std::span<const script_entry> current,
-      std::span<const script_entry> parsed
+      std::span<const script_entry> parsed,
+      std::optional<u8> restoring
     ) {
         std::vector<kept_instance> kept = {};
+        // Equal values cannot tell twins apart. An inverse of a single removal knows
+        // which place is coming back, so leave that place free for the new instance.
+        if (restoring && *restoring < parsed.size() && current.size() + 1 == parsed.size()) {
+            for (usize index = 0; index < current.size(); ++index) {
+                const usize place = index < *restoring ? index : index + 1;
+                if (continues_live_entry(current[index], parsed[place])) {
+                    kept.push_back({.slot = current[index].managedSlot, .parsedIndex = place});
+                }
+            }
+            return kept;
+        }
         const bool samePlaces = std::ranges::equal(
           current,
           parsed,
@@ -3113,7 +3137,8 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
     for (script_entry &entryValue : entries) {
         refresh_live_fields(entryValue);
     }
-    const std::vector<kept_instance> kept = kept_instances(entries, parsed);
+    const auto restoring = std::exchange(mStore.find(handle)->restoringEntry, std::nullopt);
+    const std::vector<kept_instance> kept = kept_instances(entries, parsed, restoring);
     std::vector<live_field_change> changes = {};
     for (const kept_instance &instance : kept) {
         const script_entry &live = *std::ranges::find(entries, instance.slot, &script_entry::managedSlot);
@@ -3168,6 +3193,7 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
             continue;       // the slot was given to another script meanwhile
         }
         target.managedSlot = live.managedSlot;
+        target.playIndex = live.playIndex;
         constexpr auto off = script_entry_flags::SWITCHED_OFF;
         switchChanged = switchChanged || target.has_flag(off) != live.has_flag(off);
         target.flags = (live.flags & ~off) | (target.flags & off);
@@ -3179,6 +3205,12 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
     // occurrence of its class, including when other scripts were added or removed.
     for (usize index = 0; index < set->entries.size(); ++index) {
         auto &previous = set->entries[index];
+        // Missing classes and instances still waiting for creation have no managed slot.
+        // A field write still carries their place when the same entry remains there.
+        if (!previous.is_live() && index < parsed.size() && !parsed[index].is_live() &&
+          previous.classHash == parsed[index].classHash) {
+            parsed[index].playIndex = previous.playIndex;
+        }
         if (!previous.pendingFileFields.has_value()) {
             continue;
         }

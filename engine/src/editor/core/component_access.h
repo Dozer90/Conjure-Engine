@@ -24,6 +24,23 @@
 // component_from_json, and the protocol form of entity references (guid strings instead of the ECS archive
 // encoding) applied on the way in and out.
 
+namespace conjure::editor {
+    // Transient, shared only by the synchronous steps of one Remove. The inverse restores
+    // the JSON. The original places of those entries are session state, absent from JSON.
+    struct script_removal {
+        struct prior_set {
+            ecs::entity object = {};
+            u32 handle = 0;
+            u8 place = 0;
+            std::vector<std::optional<u8>> origins = {};
+        };
+
+        u64 hash = 0;
+        usize turn = 0;
+        std::vector<prior_set> removed = {};
+    };
+}
+
 namespace conjure::editor::access {
 
     /// <summary>Identifies an entity in an error without giving it a guid or exposing a live handle.</summary>

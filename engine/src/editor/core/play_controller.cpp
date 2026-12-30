@@ -328,7 +328,7 @@ namespace conjure::editor {
         mEndedSimulationTime = simulation_time();
         // The pins are read now, while the scripts still run in play mode: leaving it runs OnDestroy, which may change
         // the scene, and the restore below replaces it (3.7, 3.13).
-        const bool hadPins = !mPersist.empty();
+        const bool hadPins = !persisted().empty() || !mPersist.mRemovedScripts.empty();
         const bool applyPins = mode == play_stop_mode::APPLY_PINS && hadPins && mSnapshot.has_value();
         persist_capture captured = {};
         if (applyPins) {
@@ -863,10 +863,11 @@ namespace conjure::editor {
         if (script.has_value()) {
             const auto value = before ? snapshot_component_json(entry.entity, entry.component) :
               access::read_component(scene, entity, id);
-            if (!value.has_value() || *script >= value.value().root()["scripts"].size()) {
+            const u32 index = before && entry.playIndex ? *entry.playIndex : *script;
+            if (!value.has_value() || index >= value.value().root()["scripts"].size()) {
                 return std::nullopt;
             }
-            return value.value().root()["scripts"][*script]["enabled"].as_bool(true);
+            return value.value().root()["scripts"][index]["enabled"].as_bool(true);
         }
         if (!mContext->components().info(id).is_switchable()) {
             return std::nullopt;

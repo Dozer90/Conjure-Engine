@@ -12,6 +12,7 @@
 namespace conjure::editor {
     class editor_context;
     struct command_request;
+    struct script_removal;
 }
 
 namespace conjure::editor::ui::entity_menu {
@@ -22,7 +23,12 @@ namespace conjure::editor::ui::entity_menu {
     [[nodiscard]] bool duplicate(editor_context &context);
     // Apply a selection edit only when all steps succeed and fit together in the history. False when they did not, and
     // without a step. Most callers have nothing to add, and the log has said why.
-    bool edit_selection(editor_context &context, std::string_view label, std::span<const command_request> steps);
+    bool edit_selection(
+      editor_context &context,
+      std::string_view label,
+      std::span<const command_request> steps,
+      script_removal *removeScript = nullptr
+    );
     [[nodiscard]] bool select_copy(editor_context &context, const core::json::document &answer);
     void destroy_selection(editor_context &context, core::uuid menuTarget = {});
     void draw_camera_action(editor_context &context, ecs::entity openedFor, ecs::entity current);

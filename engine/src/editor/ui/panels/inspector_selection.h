@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -114,6 +115,8 @@ namespace conjure::editor::ui {
 
         [[nodiscard]] bool operator==(const script_key &) const noexcept = default;
     };
+
+    void remove_play_scripts(editor_context &context, const script_key &script, std::span<const core::uuid> objects);
 
     // The rows of a shared script as the last selected object drew them, and how they were edited.
     struct script_edit {

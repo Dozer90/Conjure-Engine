@@ -312,7 +312,7 @@ namespace conjure::editor::support {
                     item.set("beforeEnabled", *enabled);
                 }
                 item.set("current", pinned_part(live, entry));
-                item.set("before", pinned_part(before, entry));
+                item.set("before", pinned_part(before, entry.at_start()));
                 entries.push_back(item);
             }
             command_outcome outcome = {};

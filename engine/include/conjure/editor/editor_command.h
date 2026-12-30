@@ -37,6 +37,9 @@ namespace conjure::editor {
     /// <summary>File identity shared by both directions of a local history operation.</summary>
     struct asset_edit;
 
+    /// <summary>One Inspector removal by class and occurrence, local to a Play batch.</summary>
+    struct script_removal;
+
     /// <summary>Object identities in a private history archive.</summary>
     struct entity_links;
 
@@ -181,6 +184,7 @@ namespace conjure::editor {
         std::optional<scene_moment> heldSince = std::nullopt;       // see protocol_request::heldSince
         file_history_step files = {};
         std::string unrecordedReason = "";                          // why reserve_undo answered UNRECORDED
+        script_removal *removeScript = nullptr;
     };
 
     using command_handler = std::function<core::result<command_outcome>(command_invocation &invocation)>;

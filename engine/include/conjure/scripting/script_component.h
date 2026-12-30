@@ -91,6 +91,8 @@ namespace conjure::scripting {
         // individual value before that class loads. This comparison copy never goes into the JSON.
         std::optional<core::json::document> pendingFileFields = {};
         script_entry_flags flags = script_entry_flags::NONE;
+        // Its place when Play began. Survives compaction and reload, never copied into a clone or into JSON.
+        std::optional<u8> playIndex = {};
 
         /// <summary>
         /// True when a managed instance exists for the entry.
@@ -107,6 +109,8 @@ namespace conjure::scripting {
     struct script_set {
         ecs::entity owner = {};
         core::small_vector<script_entry, 2> entries = {};
+        // Only while rolling back a removal. The inverse inserts one entry at this known place.
+        std::optional<u8> restoringEntry = {};
     };
 
     /// <summary>

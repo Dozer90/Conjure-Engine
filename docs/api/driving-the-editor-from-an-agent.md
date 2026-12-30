@@ -113,10 +113,13 @@ To try the spot at the centre of the editor's view, send this instead of request
 {"id":8,"cmd":"play.start","args":{"fromHere":true,"requireScripts":true}}
 ```
 
-The [Play from Here](editor-tour.md#play-from-here) rules choose the character or game camera.
-Check `result.placed` for its `guid`, `name`, and `kind` (`"character"` or `"camera"`). An unnamed object
-uses its `guid` as the name. These describe the object before any script can rename or remove it.
-If placement fails, read the error before trying a new spot. The editor won't start Play elsewhere.
+The [Play from Here](editor-tour.md#play-from-here) rules give an active Character Controller priority.
+Otherwise, select one dynamic Rigid Body with a solid collider and no joints. It keeps its rotation.
+With neither, the game camera moves. If placement fails, read the reason before trying again.
+Stop restores the scene and applies any pinned changes.
+
+Check `result.placed` for the object's `guid`, `name` (its `guid` if unnamed), and `kind` (`"character"`,
+`"rigid_body"`, or `"camera"`). These identify the object before a script can rename or remove it.
 
 Omit `fromHere` or set it to `false` for an ordinary start. Its reply has no `placed` field.
 

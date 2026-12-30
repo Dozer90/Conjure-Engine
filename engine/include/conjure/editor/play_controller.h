@@ -88,7 +88,7 @@ namespace conjure::editor {
             std::unique_ptr<game_sound> mSoundBeforePlay{};     // from start() until the ended session is silent
             std::optional<pending_step> mPendingStep = std::nullopt;
             undo_entry mFileEdits = {};                 // the ON_DISK commands of this session, pushed by stop()
-            persist_list mPersist = {};                 // the pins of this session (D16)
+            mutable persist_list mPersist = {};         // live paths follow script instances during Play
             play_edit_log mEdits = {};                  // who changed what in this session (the "Changed by" column)
             edit_origin mUiOrigin = edit_origin::EDITOR;   // what the UI's commands (client 0) are now
             persist_report mLastPersist = {};           // what the last stop() did with them
@@ -133,8 +133,9 @@ namespace conjure::editor {
             [[nodiscard]] core::result<void> start_checked(const std::function<core::result<void>()> &check);
 
             /// <summary>
-            /// Like start_checked(), placing a character or the game camera once, between the scene snapshot and
-            /// the first script callback. Returns the object's guid, name and kind. No automatic persist pin.
+            /// Like start_checked(), placing a character, a Rigid Body, or the game camera once, between the scene
+            /// snapshot and the first script callback. Returns the object's guid, name and kind. No automatic
+            /// persist pin.
             /// </summary>
             [[nodiscard]] core::result<core::json::document> start_from_here(
               const std::function<core::result<void>()> &check
@@ -335,6 +336,9 @@ namespace conjure::editor {
             /// The pins of this play session (empty while EDITING).
             /// </summary>
             [[nodiscard]] const persist_list &persisted() const noexcept {
+                if (mContext != nullptr && !mPersist.empty()) {
+                    mPersist.follow_scripts(*mContext);
+                }
                 return mPersist;
             }
 
@@ -396,7 +400,7 @@ namespace conjure::editor {
             /// play.start and play.stop. UI caches compare it instead of the lists.
             /// </summary>
             [[nodiscard]] u64 marker_version() const noexcept {
-                return mMarkerVersion + mPersist.version();
+                return mMarkerVersion + persisted().version();
             }
 
             /// <summary>

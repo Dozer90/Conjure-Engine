@@ -1064,6 +1064,7 @@ namespace conjure::editor {
         const core::json::document emptyArgs = core::json::document::object();
         command_invocation invocation{*mContext, args.is_valid() ? args : emptyArgs.root(), request.clientId, {}, {}};
         invocation.takingBack = mSuppressRecording > 0;
+        invocation.removeScript = mBatch != nullptr ? mBatch->removeScript : nullptr;
         invocation.files = files;
         invocation.allowUnrecorded = allows_unrecorded(request);
         invocation.mayDiscard = request.changedScene != mContext->scene_generation();

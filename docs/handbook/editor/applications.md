@@ -207,10 +207,14 @@ It shares the checks in `start_session` with ordinary Play. The optional read-on
 the script build and import checks. The command uses it to enforce `requireScripts` before placement.
 
 1. Discard cached Edit physics queries. Choose the only active character with an enabled controller,
-   or the only such character selected. If several qualify and the selection doesn't settle it, refuse
-   Play. Only when none qualify does the Play camera become the target.
-2. Find a safe placement before autosave. Record the target's GUID, name, and kind for the return value
-   while the object still has its original identity. A failed floor or clearance check ends the request.
+   or the only such character selected. If several qualify and the selection doesn't settle it, refuse Play.
+   Without an active controller, consider selected active objects with an enabled dynamic Rigid Body.
+   If there are none, use the Play camera. Otherwise, exactly one must have an enabled solid collider.
+   Refuse it if it is either end of a joint, including a joint to the world.
+2. Prepare the pose before autosave. For a Rigid Body, use
+   [`body_placement`](../engine/physics/guides/physics-world-and-queries.md#placing-a-dynamic-body)
+   on a fresh Edit snapshot. Keep the body's rotation and velocity. A failed floor or clearance check
+   ends the request. Record the target's GUID, name, and kind before scripts can change the scene.
 3. Capture the scene, start the game UI, refresh the project's lists, save the scene records and selection,
    and freeze Undo. Check the target again and apply the local transform once, before the first script
    callback. A camera also takes the projection and its field of view or orthographic height.

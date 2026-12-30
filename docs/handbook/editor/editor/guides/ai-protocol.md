@@ -740,9 +740,9 @@ that a script declares `to`: look it up with `script.list` first. When both name
 ### Play mode
 
 Pass `"fromHere": true` to `play.start` for a [temporary start from the Scene view](../../applications.md#starting-play-from-the-scene-view).
-A successful reply adds `placed` with `guid`, `name` (the GUID if unnamed), and `kind` (`"character"` or
-`"camera"`). An ambiguous or unsafe placement refuses Play. Omit the argument or pass `false` for an
-ordinary start without `placed`.
+A successful reply adds `placed` with `guid`, `name` (the GUID if unnamed), and `kind` (`"character"`,
+`"rigid_body"`, or `"camera"`). An ambiguous or unsafe placement refuses Play. Omit the argument or
+pass `false` for an ordinary start without `placed`.
 
 `play.start`, `play.stop`, `play.pause`, `play.resume`, `play.step` and `play.state` answer, and every `play.state`
 event carries, `{state, frame, simulationFrame, simulationTime, fixedStepIndex}`; the persist commands answer their own

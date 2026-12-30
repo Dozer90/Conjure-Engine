@@ -1194,13 +1194,13 @@ namespace conjure::scripting {
             void swap_to_staged_classes();
             void queue_create(script_entry_id id);
             void queue_creates_of_set(u32 handle);
-            void adopt_world_sets(bool queueCreates);
+            void adopt_world_sets(bool queueCreates, bool beginningPlay = false);
             void enter_phase(script_phase phase) noexcept;
             void leave_phase() noexcept;
             void refresh_pending_time_scale();
             void process_pending_destroys();
             void process_pending_creates(bool &firstBatch);
-            void destroy_slots(std::span<const i32> slots, bool callOnDestroy);
+            void destroy_slots(std::span<const i32> slots, bool callOnDestroy, script_entry_id *lastPlace = nullptr);
             void refresh_live_fields(script_entry &entryValue);
             [[nodiscard]] core::result<void> apply_entry_fields(
               script_entry &entryValue,

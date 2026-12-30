@@ -60,6 +60,12 @@ namespace conjure::editor {
         bool children = false;                          // ENTITY only: the subtree as well
         u32 clientId = 0;                               // who pinned it (0 = the UI)
         u64 pinnedAtFrame = 0;                          // the engine frame of the pin
+        std::optional<u8> playIndex = {};               // script entry at Play start, if there was one
+        std::string scriptName = {};                    // retained even after the last instance is gone
+        std::string scriptOwner = {};                   // fallback for a destroyed object
+
+        /// <summary>The path in the snapshot, before Play moved or removed neighbouring scripts.</summary>
+        [[nodiscard]] CONJURE_API persist_entry at_start() const;
 
         [[nodiscard]] bool operator==(const persist_entry &) const = default;
     };
@@ -216,7 +222,12 @@ namespace conjure::editor {
 
         private:
             std::vector<persist_entry> mEntries = {};
+            std::vector<persist_entry> mRemovedScripts = {};
+            std::optional<u64> mScriptRevision = {};
             u64 mVersion = 0;
+
+            friend class play_controller;
+            void follow_scripts(editor_context &context);
 
         public:
             persist_list();

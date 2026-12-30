@@ -53,6 +53,7 @@ namespace conjure::editor {
                 std::vector<std::string> fileCommands = {};
                 std::vector<core::uuid> touched = {};
                 u32 depth = 0;
+                script_removal *removeScript = nullptr;
             };
 
         private:

@@ -348,11 +348,12 @@ byte and remaps the selection by guid. Both call `application::restore_configure
 renderer's camera axes before accepting it. The context menu uses the clicked camera. View Options uses
 the sole selected camera or falls back to `engine::find_main_camera`.
 
-**Play from Here** sends `play.start` with `fromHere` only for that request. If a script build or import
-delays the UI request, `ui_common.cpp` checks the scene, target, mode, and view again before dispatch.
-`play_controller::start_from_here` prepares the character or camera before autosave, applies the placement
-after capturing the scene and freezing Undo, and starts scripts afterwards. Stop uses the ordinary
-restore and pin rules. See [Starting Play from the Scene View](../../../docs/handbook/editor/applications.md#starting-play-from-the-scene-view).
+**Play from Here** sets `fromHere` for one `play.start` request. After a script or import delay,
+`ui_common.cpp` checks the scene, target, mode, and view again. `play_placement::choose` gives an active
+Character Controller priority, then checks selected dynamic Rigid Bodies before falling back to the game
+camera. `play_controller::start_from_here` prepares the pose before autosave and applies it once after
+the snapshot and Undo freeze, before scripts start. Stop uses the usual restore and pin rules.
+See [Starting Play from the Scene View](../../../docs/handbook/editor/applications.md#starting-play-from-the-scene-view).
 
 Undo reconnects script and reflected entity fields that still hold a former ID of an object the editor
 has restored. The history remembers each session ID and the object it named. Only restoring that object

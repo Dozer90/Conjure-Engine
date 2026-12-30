@@ -57,6 +57,7 @@
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/native_api.h"
+#include "conjure/scripting/null_script_host.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_runtime.h"
 
@@ -5889,6 +5890,163 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("inspector_panel - Remove in Play destroys only the chosen twin on each object") {
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Twin", {})});
+        const auto a = editor.create_entity("First");
+        const auto b = editor.create_entity("Second");
+        bool multi = true;
+        usize turn = 0;
+        SUBCASE("one object") {
+            multi = false;
+        }
+        SUBCASE("both objects") {}
+        SUBCASE("second occurrence on both") {
+            turn = 1;
+        }
+        for (const auto &guid : {a, b}) {
+            for (int i = 0; i < 2; ++i) {
+                (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Twin"}}));
+            }
+        }
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        if (multi) {
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({a, b})}}));
+        } else {
+            select(editor, a);
+        }
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto slot = [&](const std::string &guid, usize index) {
+            const auto scripts = runtime.scripts_of(editor.scene().find_guid(uuid_of(guid)));
+            REQUIRE(index < scripts.size());
+            return CONJURE_REQUIRE_NOT_NULL(runtime.entry(scripts[index])).managedSlot;
+        };
+        const auto chosen = slot(a, turn);
+        const auto kept = slot(a, 1 - turn);
+        const auto otherChosen = slot(b, turn);
+        const auto otherKept = slot(b, 1 - turn);
+        REQUIRE(chosen != kept);
+        REQUIRE(otherChosen != otherKept);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto *section = section_of(turn == 0 ? SCRIPT_SECTION : "conjure.scripting.script_component[1]");
+        REQUIRE(section != nullptr);
+        right_click(editor, panel, scope, centre_of(*section));
+        std::vector<i32> destroyed = {};
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.set_destroy_hook([&](i32 id) { destroyed.push_back(id); });
+        click_menu_item(editor, panel, scope, inspector_panel::REMOVE_ITEM);
+        host.set_destroy_hook({});
+        CHECK(slot(a, 0) == kept);
+        CHECK(slot(b, 0) == (multi ? otherKept : otherChosen));
+        if (multi) {
+            CHECK(destroyed == std::vector<i32>{chosen, otherChosen});
+        } else {
+            CHECK(destroyed == std::vector<i32>{chosen});
+        }
+        // The last script on each object also gets its callback during the edit.
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        destroyed.clear();
+        host.set_destroy_hook([&](i32 id) { destroyed.push_back(id); });
+        click_menu_item(editor, panel, scope, inspector_panel::REMOVE_ITEM);
+        host.set_destroy_hook({});
+        CHECK_FALSE(has_component(editor, a, SCRIPT));
+        if (multi) {
+            CHECK_FALSE(has_component(editor, b, SCRIPT));
+            CHECK(destroyed == std::vector<i32>{kept, otherKept});
+        } else {
+            CHECK(has_component(editor, b, SCRIPT));
+            CHECK(destroyed == std::vector<i32>{kept});
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - each Play removal sees what the preceding OnDestroy left") {
+        editor_test::headless_editor editor = {};
+        using kind = scripting::script_field_kind;
+        load_script_classes(editor, {declared_class("Game.Mover", {}), declared_class("Game.Points", {
+          {"Score", kind::INT32, "0"},
+        })});
+        const auto a = editor.create_entity("First");
+        const auto b = editor.create_entity("Second");
+        for (const auto &guid : {a, b}) {
+            for (const auto *name : {"Game.Mover", "Game.Points"}) {
+                (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", name}}));
+            }
+        }
+        // A second, identical Mover must also keep its own instance if the group rolls back.
+        (void) editor.ok("script.attach", core::json::object({{"entity", a}, {"className", "Game.Mover"}}));
+        const auto before = editor.context().undo().cursor();
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({a, b})}}));
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto first = editor.scene().find_guid(uuid_of(a));
+        const auto second = editor.scene().find_guid(uuid_of(b));
+        const auto from = runtime.scripts_of(first);
+        const auto to = runtime.scripts_of(second);
+        REQUIRE(from.size() == 3);
+        REQUIRE(to.size() == 2);
+        const auto removing = CONJURE_REQUIRE_NOT_NULL(runtime.entry(from[0])).managedSlot;
+        const auto twin = CONJURE_REQUIRE_NOT_NULL(runtime.entry(from[2])).managedSlot;
+        REQUIRE(twin != removing);
+        bool lost = false;
+        SUBCASE("the other object gained points") {}
+        SUBCASE("the other object lost the target so the first step rolls back") {
+            lost = true;
+            (void) editor.ok("play.persist", core::json::object({
+              {"entity", a}, {"path", "script.scripts[0].fields"},
+            }));
+        }
+        inspector_selection selection = {};
+        u64 scope = 0;
+        REQUIRE(selection.prepare(editor.context(), scope));
+        REQUIRE(selection.scripts().size() == 2);
+        bool called = false;
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.set_destroy_hook([&](i32 slot) {
+            if (slot == removing) {
+                called = true;
+                const auto points = core::json::init_value(10).to_document();
+                CONJURE_REQUIRE_OK(runtime.set_field(to[1], scripting::script_name_hash("Score"), points.root()));
+                if (lost) {
+                    runtime.remove_script(second, to[0]);
+                }
+            }
+        });
+        selection.remove_script(editor.context(), selection.scripts().front());
+        host.set_destroy_hook({});
+        CHECK(called);
+        CHECK(editor.context().undo().cursor() == before);
+        const auto left = runtime.scripts_of(first);
+        REQUIRE(left.size() == (lost ? 3u : 2u));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left.back())).managedSlot == twin);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left.back())).playIndex == 2);
+        if (lost) {
+            CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left[0])).playIndex == 0);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left[1])).playIndex == 1);
+            const auto pins = editor.ok("play.persisted");
+            REQUIRE(pins.root()["entries"].size() == 1);
+            CHECK(pins.root()["entries"][0]["path"].as_string().ends_with("scripts[0].fields"));
+            (void) editor.ok("play.unpersist", core::json::object({{"all", true}}));
+        }
+        const auto saved = runtime.scripts_of(second);
+        REQUIRE(saved.size() == 1);
+        const auto fields = runtime.collect_entry_fields(saved.front());
+        CONJURE_REQUIRE_OK(fields);
+        CHECK(fields.value().root()["Score"].as_i64() == 10);
+        (void) editor.ok("play.stop");
+        CHECK(editor.context().undo().cursor() == before);
+    }
+
     TEST_CASE("inspector_panel - a script's Remove removes that script alone, and the component with the last") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.First", {"speed"});

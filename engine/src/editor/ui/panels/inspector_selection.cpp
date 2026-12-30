@@ -760,8 +760,47 @@ namespace conjure::editor::ui {
         entity_menu::edit_selection(context, enabled ? "Enable selection" : "Disable selection", steps);
     }
 
+    void remove_play_scripts(editor_context &context, const script_key &script, std::span<const core::uuid> objects) {
+        auto *runtime = context.scripting();
+        if (runtime == nullptr) {
+            return;
+        }
+        script_removal remove{.hash = script.hash, .turn = script.turn};
+        std::vector<command_request> steps = {};
+        for (const auto &guid : objects) {
+            steps.push_back({"component.remove", core::json::object({
+              {"entity", guid.to_string()}, {"type", SCRIPT_SECTION},
+            })});
+        }
+        if (entity_menu::edit_selection(context, "Remove script", steps, &remove)) {
+            return;
+        }
+        // Restore the original places on the sets just put back by the grouped inverses.
+        for (const auto &before : remove.removed) {
+            if (auto *set = runtime->store().find(before.handle)) {
+                set->restoringEntry.reset();     // even if the inverse failed
+            }
+            const auto entries = runtime->scripts_of(before.object);
+            if (entries.size() == before.origins.size()) {
+                for (usize index = 0; index < entries.size(); ++index) {
+                    if (auto *entry = runtime->store().find_entry(entries[index])) {
+                        entry->playIndex = before.origins[index];
+                    }
+                }
+            }
+        }
+    }
+
     void inspector_selection::remove_script(editor_context &context, const script_key &script) {
         if (!scripts_present(context)) {
+            return;
+        }
+        if (!context.play().is_editing()) {
+            std::vector<core::uuid> objects = {};
+            for (const auto &item : mTargets) {
+                objects.push_back(item.guid);
+            }
+            remove_play_scripts(context, script, objects);
             return;
         }
         const auto *runtime = context.scripting();

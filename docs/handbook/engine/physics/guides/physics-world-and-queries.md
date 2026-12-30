@@ -52,6 +52,7 @@ void report_hits(const physics::physics_world &physics, ecs::entity player) {
 |---|---|
 | Create the world | `physics_world(settings, jobs)` then `attach(world)`; `detach()` or destruction removes every body and the `scene::interpolated_transform` physics added |
 | Inspect colliders before stepping | [`query_snapshot()`](#query-snapshots) on the attached world |
+| Check a spawn point for a dynamic body | [`body_placement(target, destination)`](#placing-a-dynamic-body) with a world position or floor hit |
 | Step by hand (tools, tests) | `push_transforms(dt)`, `step(dt)`, `pull_transforms()`, `collect_contact_events()` |
 | Push a body | `add_force`, `add_force_at`, `add_impulse`, `add_impulse_at`, `add_torque`, `add_angular_impulse` |
 | Change a body's motion whatever its mass | `add_velocity_change`, `add_acceleration`, each with an optional world point |
@@ -134,6 +135,20 @@ mesh event causes a rebuild on demand. Use the borrowed pointer from `editor_con
 until the next request, edit, or frame, whichever comes first. In Play and Pause the editor queries the
 simulation, including any delay until the next push. See
 [the protocol examples](../../../editor/editor/guides/ai-protocol.md#check-colliders-before-play).
+
+### Placing a Dynamic Body
+
+Use `physics_world::body_placement(target, destination)` to check a spawn point without moving or
+waking the body. Pass a world position to test that exact spot, even in mid-air. Pass a floor
+`raycast_hit` to keep the hit's X and Z and solve for Y. The result is an optional world position
+for the body's origin, which can differ from the centre of mass.
+
+The query uses the installed shape in its current rotation, including joined child colliders.
+It ignores the body itself and triggers, and respects the body's collision mask. For a floor hit,
+it raises or lowers the origin until the lowest point relative to the floor plane has 2 mm of
+vertical clearance. A 4 mm downward sweep must meet the same body and collider part first.
+This catches a ledge under a car's centre that ends before its wheels. An unavailable body, a
+non-dynamic body, a trigger, an obstruction, or missing floor support gives `std::nullopt`.
 
 ## Commands
 
@@ -430,6 +445,7 @@ drawn while a step is in progress. The renderer's `debug_draw_buffer` is the nat
 | `result<void> replace_layers(const physics_layer_table &, f32 dt)` | another layer table between two sessions of play: one that differs in which slots are in use or collide rebuilds the bodies and drops queued commands and old contacts |
 | `bool first_dropped_request(entity, switched_off_part)` | for a caller that drops requests about a switched-off body, character, or entity: true once, when the log should say so |
 | `const physics_settings &settings() const`, `const physics_layer_table &layers() const`, `physics_stats stats() const`, `u32 body_count() const`, `u32 active_body_count() const` | introspection; `active_body_count()` and `physics_stats::activeBodies` count the awake dynamic and kinematic bodies (characters' inner bodies among them), no static body and so no static trigger |
+| `optional<vec3> body_placement(entity, const variant<vec3, raycast_hit> &) const` | clear world position for a dynamic body's origin |
 | `optional<math::transform> body_pose(entity) const`, `optional<joint_placement> joint_pose(entity) const`, `math::aabb bounds() const` | poses, joint ends, and bounds |
 | `void debug_draw(physics_debug_draw &, physics_debug_draw_flags) const` | drawing |
 | `result<void> validate() const` | invariants (tests) |

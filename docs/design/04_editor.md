@@ -787,13 +787,20 @@ tick()       every frame, after its fixed steps and before its TRANSFORM phase:
 retains the scene moment, target, view mode, and camera for that request. If they no longer match, the
 editor asks for a fresh request. Ordinary Play has no pending placement to inherit.
 
-Use the only active entity with an enabled Character Controller, or the only one of those selected.
-An ambiguous choice refuses Play. Check a fresh Edit physics snapshot with the character's collision mask,
-ignoring the character itself. Its parents must have positive uniform scale. In 3D, cast through the
-centre, test the slope and padded capsule, and turn about the character's own up axis. In 2D, preserve Z
-and facing. Cast down along −Y from the centre at that Z, except at zero gravity, when a clear centre
-suffices. A failed check refuses Play. Only the absence of an active controller permits the Play camera
-instead.
+Use the only active entity with an enabled Character Controller, or the only such entity selected.
+Refuse an ambiguous choice. With no active controller, consider selected active entities with an
+enabled dynamic Rigid Body. Choose the sole body with an enabled solid collider, including joined
+child parts. Refuse several candidates, a selection of dynamic bodies without a solid, or a joint
+connecting the chosen body to another object or the world. With neither a controller nor a selected
+active dynamic body, use the Play camera.
+
+Check a fresh Edit physics snapshot with the player's collision mask, ignoring the player itself.
+Parents must have positive, uniform scale. In 3D, cast through the centre of the view. Turn a character
+about its own up axis and check the slope and padded capsule. A Rigid Body keeps its authored rotation.
+Check the assembled shape for clearance and support, leaving a 2 mm gap above the floor along +Y.
+In 2D, preserve Z and facing. Cast along −Y from the centre at that Z, except at zero gravity, when
+a clear centre suffices. A failed check refuses Play. Placement changes no velocity and imposes no
+constraint on later movement.
 
 **Set Game Camera to This View.** A Hierarchy or Scene menu targets the clicked camera. View Options uses
 the only selected camera or falls back to the Play camera. Solve the pose through the parent matrix,
@@ -2696,7 +2703,7 @@ Required args in **bold**. Every mutating result includes `revision`. `entity` a
 | `script.reload` / `script.gc` | P / P | `{}` -> `{assembly, reloadCount, classes}` (reloads at once, inside the command, through `script_runtime::reload_game_assembly`, or `load_game_assembly` when no assembly is loaded, and emits `script.reloaded`. It loads the output of the last `script.compile` that succeeded, or the Debug output before any; `project.open` forgets the build. `PATH_NOT_FOUND` when nothing was built yet ("run script.compile first"), `STALE_STATE` naming what changed since the build, `IO_ERROR` when what is there is not a file or the runtime cannot load it; amended 2026-12-11, code sweep L-hands-4, and 2026-12-26, #424: no `assembly` argument) / `{}` -> `{status, zombies}` (`collect_garbage`); names per R15 |
 | `script.relink` | M S E | `{from, to}` -> `{changed, entities, message}`. Gives every entry of the class `from` in the open scene the class `to`. It writes the name and its hash only, so the values stay. `changed` counts entries, `entities` counts objects. `to` need not exist. Equal names, or no entry of `from`, change nothing: no undo step, and the revision and the unsaved mark stay. `INVALID_ARGS` for an empty name. Added 2026-12-26, #424. |
 | `script.attach` | M S | `{entity, className, fields?, entityRefs?}` -> `{guid, className, entryIndex, scripts}` (sugar for `component.add script`; `entityRefs` `[{pointer, guid\|null}]`: each pointer, relative to `fields` as `component.set`'s, is `/<field>` or `/<field>/<index>` (a decimal index without leading zeros; JSON pointer escapes undone in the field name) and must name a value `fields` holds; it is replaced by the packed id of the entity carrying the guid when the command runs, the null entity for a null guid, and the top-level field it names joins the entry's marked entity fields, which a saved script entry carries as `"entityFields"` while no loaded class describes them or they hold a real id, so the scene writer and reader treat those numbers as entity references even while the class's metadata is not loaded (the null script host). Every element of an array field a pointer marks needs an entry of its own, so no number is taken for an entity id unasked. `INVALID_ARGS` for another pointer, a pointer `fields` does not hold, an element of a field that is not an array, an element left unnamed and a guid string that is malformed or all zeros; `ENTITY_NOT_FOUND` for a guid no entity carries; nothing is attached then. The guids are resolved on every run, so the redo, which replays the request, lands on the entities that exist then, as `component.set`'s do) |
-| `play.start` | S E | `{requireScripts?, fromHere?}` → `{state, frame, simulationFrame, simulationTime, fixedStepIndex, scriptHost, nonRunningScripts, placed?}` (3.7). Both options default to false. With `requireScripts`, a non-zero count of scripts that cannot run gives `NOT_AVAILABLE` before Play. Only a successful `fromHere` start adds `placed` with `guid`, `name` (GUID if unnamed), and `kind` (`character` or `camera`). |
+| `play.start` | S E | `{requireScripts?, fromHere?}` → `{state, frame, simulationFrame, simulationTime, fixedStepIndex, scriptHost, nonRunningScripts, placed?}` (3.7). Both options default to false. With `requireScripts`, a non-zero count of scripts that cannot run gives `NOT_AVAILABLE` before Play. Only a successful `fromHere` start adds `placed` with `guid`, `name` (GUID if unnamed), and `kind` (`character`, `rigid_body`, or `camera`). |
 | `play.stop` / `play.pause` / `play.resume` | S / S / S | Return `{state, frame, simulationFrame, simulationTime, fixedStepIndex}` (3.7). Stop adds `fileChanges` for the session's file edits, grouped into one Undo entry (D21), and `{applied, skipped:[{entity, component, path, reason, message}], undoLabel}` for the pins (3.13). Stop restores the scene load records and dirty flag with the snapshot (D12, 3.7, F043, F473). Scenes loaded during Play disappear, the original scenes return under their IDs, and pending loads and unloads are dropped. |
 | `play.step` | A S | `{fixedSteps?}` -> same as `play.state` (PAUSED only: the next frame takes `fixedSteps` fixed steps of unscaled time and runs the steps the time scale makes of them: at TimeScale 0.5 four steps run two, a fraction carries to the next `play.step` of the session, and at 0 none run; it answers once that frame ran, however many steps it ran, 3.7; amended 2026-12-11, code sweep F146) |
 | `play.state` | | -> `{state, frame, simulationFrame, simulationTime, fixedStepIndex}` (the play session's clocks, 3.7) |

@@ -2,6 +2,7 @@
 #include "editor/core/component_access.h"
 #include "editor/ui/display_text.h"
 
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/reflection_path.h"
 
 #include "conjure/core/json/writer.h"
@@ -415,6 +416,56 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(const core::json::document previous, access::read_component(scene, entity, id));
             const bool enabled = scene.world().is_component_enabled(entity, id);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (auto *remove = invocation.removeScript) {
+                auto *runtime = context.scripting();
+                if (runtime == nullptr || context.play().is_editing() || runtime->script_component_id() != id) {
+                    return invalid_args("Cannot remove a running script here.");
+                }
+                // The preceding object's OnDestroy may have changed both the order and the values.
+                const auto entries = runtime->scripts_of(entity);
+                script_removal::prior_set before{.object = entity};
+                scripting::script_entry_id target = {};
+                usize turn = 0;
+                for (const auto entry : entries) {
+                    const auto *current = runtime->entry(entry);
+                    if (current == nullptr) {
+                        return invalid_args("The script has gone away.");
+                    }
+                    before.origins.push_back(current->playIndex);
+                    if (current->classHash == remove->hash && turn++ == remove->turn) {
+                        target = entry;
+                    }
+                }
+                if (!target.is_valid()) {
+                    return invalid_args("The script has gone away.");
+                }
+                CONJURE_TRY_ASSIGN(const std::string owner, guid_string(scene, entity));
+                before.handle = target.setHandle;
+                before.place = target.entryIndex;
+                remove->removed.push_back(std::move(before));
+                // Destroy even the last instance here. Removing the component first would
+                // defer its OnDestroy until after the other objects had been processed.
+                runtime->remove_script(entity, target);
+                const auto type = access::component_name(context.components(), id);
+                command_outcome removed = {};
+                removed.label = "Remove script";
+                removed.result = core::json::object({{"guid", owner}, {"type", type}});
+                if (!runtime->scripts_of(entity).empty()) {
+                    removed.inverse = command_inverse{"component.set", core::json::object({
+                      {"entity", owner}, {"path", type}, {"value", previous},
+                    })};
+                } else {
+                    if (scene.world().is_alive(entity) && scene.world().has_raw(entity, id)) {
+                        CONJURE_TRY(access::remove_component(scene, entity, id));
+                    }
+                    removed.inverse = command_inverse{"component.add", core::json::object({
+                      {"entity", owner}, {"type", type}, {"value", previous},
+                    })};
+                }
+                return removed;
+            }
+#endif
             CONJURE_TRY(access::remove_component(scene, entity, id));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             const std::string registered = access::component_name(context.components(), id);

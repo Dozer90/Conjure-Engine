@@ -1381,26 +1381,28 @@ Your game's sound follows these controls:
 
 ### Play from Here
 
-To try a jump without replaying the whole level, aim the Scene view at the ground just before the jump. Open
-[View Options](#view-options) and choose **Play from Here**. Hover over the command to see who will move.
+To try a jump without replaying the level, aim the centre of the Scene view at a walkable floor
+with a collider just before the jump. First check who will start there.
 
-If the scene has one active character with an enabled **Character Controller**, the editor places that
-character. If there are several, select just one of them first.
+1. An active character with an enabled **Character Controller** takes priority. If there are several,
+   select just one. In 3D the character turns about its own up axis to face the way you're looking.
+   Looking straight down that axis keeps its heading.
+2. With no such character, select one active player, such as a ball or a car. It needs an enabled,
+   dynamic **Rigid Body**, an enabled solid collider on itself or a child, and no joints. A trigger
+   alone won't do. The body keeps its rotation, so point the car where you want it to go first.
+3. With neither a character nor a selected dynamic body, the editor lines up the game camera with the view.
+   If there's no camera, enable one or choose a player.
 
-- **3D.** Aim the centre of the view at a walkable floor with a collider. The character turns towards
-  the direction you are looking, around its own up axis. Looking straight down that axis keeps its heading.
-- **2D with gravity.** The editor looks straight down from the centre of the view for a floor at the
-  character's current depth. The character keeps facing the same way.
-- **2D with zero gravity.** The character starts at the centre at the same depth, still facing the same way.
-  The spot must be clear, but it needs no floor.
+In **2D**, the player keeps its depth and facing. With gravity, the editor looks straight down from the
+centre at that depth. With zero gravity, the player needs a clear spot at the centre but no floor.
 
-If the character won't fit, Play stays stopped. Try a more open spot. If there is no active character
-with an enabled controller, the editor lines up the game camera instead. A Rigidbody alone doesn't
-make an entity a character.
+Open [View Options](#view-options) and hover over **Play from Here** to see who will move or why
+the command is unavailable. Choose it to start. If the player won't fit, try a more open spot.
+If a parent's scale gets in the way, give that parent the same positive scale on X, Y, and Z.
 
-This start lasts for one Play. Scripts can move the character or camera as soon as the game starts.
-Stop restores the original start unless you [pin changes](#keeping-values-with-persist).
-The ordinary **Play** button and F5 still start from the scene as you edited it.
+Scripts can move the player immediately, and a ball can roll away. **Stop** restores the scene,
+then applies any [changes you pinned](#keeping-values-with-persist). The **Play** button and F5
+still start from the edited scene.
 
 ### What Play and Stop do to your scene
 

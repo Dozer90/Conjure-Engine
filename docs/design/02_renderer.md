@@ -444,9 +444,15 @@ so casters behind the camera still cast. Layer masks are tested first.
 | `bloom_up[4..0]` | COMP | mip N+1, mip N | mip N | 3x3 tent, additive |
 | `tonemap` | GFX | `hdr`, `bloom_mip[0]`, `exposure_state` | `ldr` RGBA8_SRGB | operator by uniform; `NONE` = clamp; composites `render_view::background` by the HDR coverage and writes alpha 1 (an opaque image), or with `KEEP_COVERAGE_ALPHA` writes the coverage as alpha and composites nothing (as built, 3.8) |
 | `screen_sprites` | GFX | sprite vertices | `ldr` | pixel-space ortho, y down |
-| `selection_mask`, `selection_edge` | GFX | the view's draw list and sprites, `depth` | the mask (R32F, a depth of its own), then the view's image | only in a view with an `outline` whose members are in the picture: the Scene panel's selection. Members of one group share one silhouette, and an edge that something nearer hides is dimmed. Their pipelines are built at the first request (renderer README, "Scene selection") |
+| `selection_mask`, `selection_edge` | GFX | selected meshes, sprites, volume shapes, and opaque depth when available | optional R32F mask with its own depth, then the view's image | Members of one group share one silhouette. Hidden edges dim. The edge pass draws volume tints first and can run without a mask. Pipelines are built on first request. |
 | `blit` | GFX | `ldr` | swapchain or `render_target` colour | culled when `ldr` is the target texture itself (an `RGBA8_SRGB` target); never for the swapchain or a headless runtime's off-screen target, both `RGBA8_UNORM` (the runtime's since U0), so a game's frame always blits (3.11, 7) |
 | `ui_pass` | GFX | the view's game UI lists (vertices, indices, glyph pages and textures) | the view's target colour (display-referred: `RGBA8_UNORM` or `BGRA8_UNORM`) | as built (U0, 19_ui_system.md 13.3): only in the last view of the frame into a list's target, and only when step 2 gave it lists, so a frame without UI keeps its pass stream; one vertex and one index write per list, then per command a scissor (`ui_command_scissor`) and one draw; no depth, premultiplied blend. As built since U1 (amended 2026-12-16; 19_ui_system.md 13.1, 13.3, 13.18): the materials are SOLID, IMAGE, SDF_TEXT and COVERAGE_TEXT (DYNAMIC text: the vertex colour, its alpha times an R8 coverage page); both text materials sample with the linear sampler; an IMAGE command whose texture does not resolve draws its vertex colour and a text command whose page does not resolve draws nothing, as `soft_raster` does; a game picture no camera view renders into gets the pass in a UI-only view |
+
+For a selected Post Process Volume, `selection_edge.hlsl` sets the view ray's default end a little
+beyond the whole shape, including its fade. The extra 1% matters on a ray through the centre of a
+sphere. Ending exactly on the far boundary can count only the entry and leave a paler spot in the
+tint. A finite far plane limits the ray. Where opaque depth gives a surface, the ray stops just short
+of it so a wall or floor on the boundary stays on the near side.
 
 Every texture of the view's graph has the view's own size, not the target's, and the view renders from pixel (0, 0)
 of them; the pass that writes the target (`blit`, or `tonemap` and `screen_sprites` into an `RGBA8_SRGB` target)
@@ -517,9 +523,17 @@ before y before z on a tie.
 - Every atlas uv is clamped half a texel inside its tile (`atlas_uv`), so a bilinear comparison at a tile's edge
   never reads the neighbouring tile, which belongs to another face or another light.
 
-`tests/renderer/test_shadow_lookup_reference.cpp` compiles the header natively against the renderer's own face
-matrices. Open: PCSS still shows a step about 9 to 12 cm past a cube-face edge. The `[gpu]` seam test checks the
-profile from 7.5 cm before the edge to about 1 cm past it, so it does not cover that step.
+For a point light with `PCSS`, a wide tap can reach behind the receiving surface and make a floor
+shadow itself. In both the blocker search and the final filter, `point_pcss_depth` pulls the comparison
+point back along the light ray to the receiver plane only when it lies behind that plane. The shading
+normal defines the plane, so a normal map can tilt it. The sample coordinates stay the same.
+The search and filter each use at most 16 taps.
+
+`tests/renderer/test_shadow_lookup_reference.cpp` checks the lookup against the renderer's face matrices.
+The `W5-POINT-SHADOW-SEAM` GPU case checks both the −Y/+X and −Y/−Z edges. From 32 pixels before each
+edge to 64 pixels past it (7.5 cm before to 15 cm after), the largest step in the floor profile must
+stay below 0.01 for `PCF`, `PCSS`, and a `HARD` shadow extending 24 cm past the edge. The original
+`HARD` check stops four pixels past the edge to keep the actual shadow boundary out of the comparison.
 
 ### 3.5 BRDF (`brdf.hlsli`)
 Cook-Torrance: GGX NDF, height-correlated Smith visibility, Schlick Fresnel with

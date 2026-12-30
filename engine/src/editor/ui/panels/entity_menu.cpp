@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/starting_objects.h"
+#include "editor/core/component_access.h"
 #include "editor/core/view_placement.h"
 #include "editor/ui/ui_common.h"
 
@@ -25,6 +26,10 @@
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_serializer.h"
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -304,7 +309,12 @@ namespace conjure::editor::ui::entity_menu {
         }
     }
 
-    bool edit_selection(editor_context &context, std::string_view label, std::span<const command_request> steps) {
+    bool edit_selection(
+      editor_context &context,
+      std::string_view label,
+      std::span<const command_request> steps,
+      script_removal *removeScript
+    ) {
         if (steps.empty()) {
             return false;
         }
@@ -312,9 +322,20 @@ namespace conjure::editor::ui::entity_menu {
         const scene_start before(context);
         command_dispatcher::batch_state batch = {};
         batch.entry.label = label;
+        batch.removeScript = removeScript;
         for (const auto &step : steps) {
             const auto result = context.dispatcher().run_step(step, batch);
             if (!result.has_value()) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                if (removeScript != nullptr) {
+                    // The JSON inverse alone cannot tell which of two identical copies survived.
+                    for (const auto &beforeSet : removeScript->removed) {
+                        if (auto *set = context.scripting()->store().find(beforeSet.handle)) {
+                            set->restoringEntry = beforeSet.place;
+                        }
+                    }
+                }
+#endif
                 roll_back(context, batch.entry, before);
                 warn_refused(label, result.get_error());
                 return false;
