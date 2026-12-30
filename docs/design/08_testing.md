@@ -1035,15 +1035,15 @@ column. A scenario can still fail its own checks, for example if a sleeping body
 | `ecs.iterate_100k` | 100,000 {position, velocity} | one integrating system | 0.15 ms | 0.45 ms | 0 |
 | `ecs.spawn_destroy_10k` | 10,000 live | spawn 1,000 + destroy 1,000 via command buffer, flush | 1.00 ms | 3.00 ms | <= 2 |
 | `ecs.query_changed_10k` | 10,000, 5 % modified | changed-filter query | 0.05 ms | 0.15 ms | 0 |
-| `ecs.renderer_loop_20_archetypes` | 100,000 entities in 20 archetypes | build and traverse a chunk query | - | - | - |
-| `ecs.renderer_loop_200_archetypes` | 100,000 entities in 200 archetypes | build and traverse a chunk query | - | - | - |
-| `ecs.renderer_loop_1000_archetypes` | 100,000 entities in 1,000 archetypes | build and traverse a chunk query | - | - | - |
-| `ecs.sound_loop_20_archetypes` | 100,000 entities in 20 archetypes | iterate a typed view with an optional marker | - | - | - |
-| `ecs.sound_loop_200_archetypes` | 100,000 entities in 200 archetypes | iterate a typed view with an optional marker | - | - | - |
-| `ecs.sound_loop_1000_archetypes` | 100,000 entities in 1,000 archetypes | iterate a typed view with an optional marker | - | - | - |
-| `ecs.physics_loop_20_archetypes` | 100,000 entities in 20 archetypes | write one position per archetype and visit changed chunks | - | - | - |
-| `ecs.physics_loop_200_archetypes` | 100,000 entities in 200 archetypes | write one position per archetype and visit changed chunks | - | - | - |
-| `ecs.physics_loop_1000_archetypes` | 100,000 entities in 1,000 archetypes | write one position per archetype and visit changed chunks | - | - | - |
+| `ecs.renderer_loop_20_archetypes` | 100,000 entities in 20 archetypes | build and traverse a chunk query | 0.30 ms | 0.90 ms | <= 1 |
+| `ecs.renderer_loop_200_archetypes` | 100,000 entities in 200 archetypes | build and traverse a chunk query | 0.30 ms | 0.90 ms | <= 4 |
+| `ecs.renderer_loop_1000_archetypes` | 100,000 entities in 1,000 archetypes | build and traverse a chunk query | 0.50 ms | 1.50 ms | <= 6 |
+| `ecs.sound_loop_20_archetypes` | 100,000 entities in 20 archetypes | iterate a typed view with an optional marker | 0.40 ms | 1.20 ms | <= 1 |
+| `ecs.sound_loop_200_archetypes` | 100,000 entities in 200 archetypes | iterate a typed view with an optional marker | 0.45 ms | 1.35 ms | <= 4 |
+| `ecs.sound_loop_1000_archetypes` | 100,000 entities in 1,000 archetypes | iterate a typed view with an optional marker | 0.60 ms | 1.80 ms | <= 6 |
+| `ecs.physics_loop_20_archetypes` | 100,000 entities in 20 archetypes | write one position per archetype and visit changed chunks | 0.03 ms | 0.09 ms | 0 |
+| `ecs.physics_loop_200_archetypes` | 100,000 entities in 200 archetypes | write one position per archetype and visit changed chunks | 0.25 ms | 0.75 ms | 0 |
+| `ecs.physics_loop_1000_archetypes` | 100,000 entities in 1,000 archetypes | write one position per archetype and visit changed chunks | 0.40 ms | 1.20 ms | 0 |
 | `scene.transform_propagation_10k` | 10,000, depth 3, all roots dirty | transform system | 0.40 ms | 1.20 ms | 0 |
 | `scene.transform_propagation_10k_sparse` | same, 10 % dirty | same | 0.10 ms | 0.30 ms | 0 |
 | `scene.snapshot_capture_restore_10k` | hierarchy of 10,000 entities | capture and restore a scene snapshot | 50.0 ms | 150.0 ms | n/a |
@@ -1062,8 +1062,8 @@ column. A scenario can still fail its own checks, for example if a sleeping body
 | `physics.step_10k_sleeping_1k_triggers` | same, plus 1,000 static triggers over ten sleeping boxes each | one fixed step | 1.50 ms | 4.50 ms | 0 |
 | `physics.sync_10k` | 10,000 awake boxes | parallel transform pull and contact collection at `FIXED_END` | 0.30 ms | 0.90 ms | 0 |
 | `physics.step_2k_settling` | 1,000 pairs of boxes stacked two high after a 0.25 m drop and 30 steps | one fixed step | 3.00 ms | 9.00 ms | 0 |
-| `physics.step_10k_calm_stacks` | 10,000 boxes stacked two high on a kinematic plate that keeps them awake | one fixed step | - | - | - |
-| `physics.step_10k_sleep_together` | 10,000 boxes falling asleep together | the sleep step and the following step that removes the contacts | - | - | - |
+| `physics.step_10k_calm_stacks` | 10,000 boxes stacked two high on a kinematic plate that keeps them awake | one fixed step | 14.00 ms | 42.00 ms | 0 |
+| `physics.step_10k_sleep_together` | 10,000 boxes falling asleep together | the sleep step and the following step that removes the contacts | 14.00 ms | 42.00 ms | <= 2 |
 | `renderer.extract_10k` | 10,000 mesh instances, half behind the camera | extract and cull | 1.00 ms | 3.00 ms | 0 |
 | `renderer.null_frame_10k` | same grid and a shadow-casting sun | one frame on the null device | 3.00 ms | 9.00 ms | 0 |
 | `renderer.null_frame_10k_aa` | same grid with four-sample MSAA and FXAA | one frame on the null device | 3.15 ms | 9.45 ms | 0 |

@@ -1117,8 +1117,9 @@ built once before measurement, so a warm iteration must reuse its storage, and n
 fails when it loses an item.
 
 `bench_render_extract` also holds six `engine.post_volumes_*` rows: extraction and the settings of one or two views, in a
-world without a Post Process Volume, with 100 of which one reaches the views, and with 100 that all do. Their thresholds
-set only `allocs: 0`. Each fails when a view gets the wrong exposure compensation.
+world without a Post Process Volume, with 100 of which one reaches the views, and with 100 that all do. Each allows no
+allocation and has a time limit a few times its measured cost. Each fails when a view gets the wrong exposure
+compensation.
 
 `bench_headless_engine` holds `engine.headless_engine_construct`, the start-up of the headless tests' fixture with
 rendering and audio off. After one untimed warm-up it times at least three constructions, each followed by an untimed

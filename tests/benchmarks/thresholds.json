@@ -21,6 +21,51 @@
             "ci": { "p50_ms": 0.15 },
             "allocs": 0
         },
+        "ecs.renderer_loop_20_archetypes": {
+            "desktop": { "p50_ms": 0.30 },
+            "ci": { "p50_ms": 0.90 },
+            "allocs": 1
+        },
+        "ecs.renderer_loop_200_archetypes": {
+            "desktop": { "p50_ms": 0.30 },
+            "ci": { "p50_ms": 0.90 },
+            "allocs": 4
+        },
+        "ecs.renderer_loop_1000_archetypes": {
+            "desktop": { "p50_ms": 0.50 },
+            "ci": { "p50_ms": 1.50 },
+            "allocs": 6
+        },
+        "ecs.sound_loop_20_archetypes": {
+            "desktop": { "p50_ms": 0.40 },
+            "ci": { "p50_ms": 1.20 },
+            "allocs": 1
+        },
+        "ecs.sound_loop_200_archetypes": {
+            "desktop": { "p50_ms": 0.45 },
+            "ci": { "p50_ms": 1.35 },
+            "allocs": 4
+        },
+        "ecs.sound_loop_1000_archetypes": {
+            "desktop": { "p50_ms": 0.60 },
+            "ci": { "p50_ms": 1.80 },
+            "allocs": 6
+        },
+        "ecs.physics_loop_20_archetypes": {
+            "desktop": { "p50_ms": 0.03 },
+            "ci": { "p50_ms": 0.09 },
+            "allocs": 0
+        },
+        "ecs.physics_loop_200_archetypes": {
+            "desktop": { "p50_ms": 0.25 },
+            "ci": { "p50_ms": 0.75 },
+            "allocs": 0
+        },
+        "ecs.physics_loop_1000_archetypes": {
+            "desktop": { "p50_ms": 0.40 },
+            "ci": { "p50_ms": 1.20 },
+            "allocs": 0
+        },
         "scene.transform_propagation_10k": {
             "desktop": { "p50_ms": 0.40 },
             "ci": { "p50_ms": 1.20 },
@@ -75,6 +120,16 @@
             "desktop": { "p50_ms": 3.00 },
             "ci": { "p50_ms": 9.00 },
             "allocs": 0
+        },
+        "physics.step_10k_calm_stacks": {
+            "desktop": { "p50_ms": 14.0 },
+            "ci": { "p50_ms": 42.0 },
+            "allocs": 0
+        },
+        "physics.step_10k_sleep_together": {
+            "desktop": { "p50_ms": 14.0 },
+            "ci": { "p50_ms": 42.0 },
+            "allocs": 2
         },
         "renderer.draw_list_10k": {
             "allocs": 0
@@ -149,12 +204,36 @@
             "ci": { "p50_ms": 0.015 },
             "allocs": 0
         },
-        "engine.post_volumes_empty_1_view": { "allocs": 0 },
-        "engine.post_volumes_empty_2_views": { "allocs": 0 },
-        "engine.post_volumes_sparse_100_1_view": { "allocs": 0 },
-        "engine.post_volumes_sparse_100_2_views": { "allocs": 0 },
-        "engine.post_volumes_overlap_100_1_view": { "allocs": 0 },
-        "engine.post_volumes_overlap_100_2_views": { "allocs": 0 },
+        "engine.post_volumes_empty_1_view": {
+            "desktop": { "p50_ms": 0.005 },
+            "ci": { "p50_ms": 0.015 },
+            "allocs": 0
+        },
+        "engine.post_volumes_empty_2_views": {
+            "desktop": { "p50_ms": 0.005 },
+            "ci": { "p50_ms": 0.015 },
+            "allocs": 0
+        },
+        "engine.post_volumes_sparse_100_1_view": {
+            "desktop": { "p50_ms": 0.03 },
+            "ci": { "p50_ms": 0.09 },
+            "allocs": 0
+        },
+        "engine.post_volumes_sparse_100_2_views": {
+            "desktop": { "p50_ms": 0.03 },
+            "ci": { "p50_ms": 0.09 },
+            "allocs": 0
+        },
+        "engine.post_volumes_overlap_100_1_view": {
+            "desktop": { "p50_ms": 0.04 },
+            "ci": { "p50_ms": 0.12 },
+            "allocs": 0
+        },
+        "engine.post_volumes_overlap_100_2_views": {
+            "desktop": { "p50_ms": 0.05 },
+            "ci": { "p50_ms": 0.15 },
+            "allocs": 0
+        },
         "engine.full_frame_10k_physics": {
             "desktop": { "p50_ms": 12.0, "p99_ms": 16.0 },
             "ci": { "p50_ms": 36.0, "p99_ms": 48.0 },

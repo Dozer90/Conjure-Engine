@@ -319,7 +319,7 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   settings of one or two views, with no Post Process Volume or 100 of them, boxes and spheres in turn. The items are the
   views. In `sparse_100` the volumes stand 8 m apart, so only the first reaches the views. In `overlap_100` all 100 blend
   at both. Every volume sets all eleven numbers, and the views move between samples. A row fails when a view gets the
-  wrong exposure compensation or a warm sample allocates. Only allocations are limited (0), and no time is.
+  wrong exposure compensation or a warm sample allocates.
 - `editor.default_layout_frame`: a headless editor (null platform, rhi and audio, scripting on the null host) over a
   scratch project, at the mockup's moment of the Grid Sweeper scene (tests/editor/data/commands/build_grid_sweeper.json
   as the structural mockup test builds it: Cell (19) selected, play paused, four pins, a console line of every level),
