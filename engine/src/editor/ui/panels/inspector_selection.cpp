@@ -19,6 +19,7 @@
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "editor/core/script_build.h"
     #include "conjure/scripting/script_component.h"
+    #include "conjure/scripting/script_fields.h"
     #include "conjure/scripting/script_runtime.h"
 #endif
 
@@ -187,9 +188,11 @@ namespace conjure::editor::ui {
             mSections.clear();
             mScripts.clear();
         } else {
-            // Commands update immediately. Bound the cost of comparing values changed by scripts.
-            if (mShared == shared && mRevision == context.revision() && sameClasses && frame >= mSimulation &&
-              frame - mSimulation < inspector_panel::OVERRIDE_RECOUNT_FRAMES) {
+            // Commands update immediately. Bound the cost of comparing values changed by scripts. A step of a paused
+            // game may be its last frame, which nothing would compare later.
+            const bool stepped = context.play().state() == play_state::PAUSED && frame != mSimulation;
+            if (mShared == shared && mRevision == context.revision() && sameClasses && !stepped &&
+              frame >= mSimulation && frame - mSimulation < inspector_panel::OVERRIDE_RECOUNT_FRAMES) {
                 return !mTargets.empty();
             }
             for (auto &[id, state] : mSections) {
@@ -636,8 +639,12 @@ namespace conjure::editor::ui {
             for (const auto &write : writes) {
                 const auto pointer = std::string_view(write.pointer).substr(base);
                 const auto before = edited.at_pointer(pointer);
-                if (!before.is_valid() || (write.madeOfShown &&
-                  !same_json_value(shown.at_pointer(pointer), edit.shown.at_pointer(pointer)))) {
+                // What stands inside a field is an item of its list, meant by its index in the list on screen. The game
+                // can have changed this object's since the lists were compared.
+                const auto field = pointer.substr(0, pointer.find('/', 1));
+                const bool ofShownList = write.madeOfShown || field != pointer;
+                if (!before.is_valid() ||
+                  (ofShownList && !same_json_value(shown.at_pointer(field), edit.shown.at_pointer(field)))) {
                     return refused();
                 }
                 auto value = write.patch ? core::json::document::from_value(before) : write.value;
@@ -646,6 +653,14 @@ namespace conjure::editor::ui {
                     return refused();
                 }
                 if (!same_json_value(before, value.root()) && !edited.set_pointer(pointer, value)) {
+                    return refused();
+                }
+            }
+            for (const core::json::member field : edited.root().members()) {
+                const auto *declared = type != nullptr ? type->find_field(field.key) : nullptr;
+                // The command would store a value the script cannot read, and the object's own would be lost to it.
+                if (declared != nullptr && field.item != shown.root()[field.key] &&
+                  !scripting::is_value_compatible(declared->kind, declared->elementKind, field.item)) {
                     return refused();
                 }
             }

@@ -323,8 +323,8 @@ namespace conjure::editor::ui {
         bool list = false;                      // a list, drawn as a group with a row per element: without this a
                                                 // list of two to four numbers draws as a vector of f32
         // What its value is, or each element of a list, where the shape does not say: an integer kind for a number (its
-        // range, and what a real in its place reads as), ASSET_REF for a string that is an asset's guid. nullopt: by
-        // the shape.
+        // range, and what a real in its place reads as), F32 or F64 for one that can also be "inf" or "-inf", ASSET_REF
+        // for a string that is an asset's guid. nullopt: by the shape.
         std::optional<core::reflect::field_kind> kind = std::nullopt;
         std::string_view assetType = {};        // ASSET_REF: the registered name of the type of asset it takes; empty:
                                                 // not known

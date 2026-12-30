@@ -2379,7 +2379,8 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// The kind a JSON value of which the caller knows 'known' draws as when it is one field: none for a list, the
-        /// known kind where the value has that kind's shape, else json_leaf_kind's.
+        /// known kind where the value has that kind's shape, else json_leaf_kind's. JSON has no number for an infinity,
+        /// so where the value is known to be a float its two spellings are one, never a text.
         /// </summary>
         [[nodiscard]] std::optional<field_kind> known_leaf_kind(
           const core::json::value &value,
@@ -2388,7 +2389,10 @@ namespace conjure::editor::ui {
             if (known.list && value.is_array()) {
                 return std::nullopt;
             }
-            const bool fits = known.kind == field_kind::ASSET_REF ? value.is_string() : value.is_number();
+            const std::string_view text = value.as_string();
+            const bool infinite = (known.kind == field_kind::F32 || known.kind == field_kind::F64) &&
+              (text == POSITIVE_INFINITY_TEXT || text == NEGATIVE_INFINITY_TEXT);
+            const bool fits = known.kind == field_kind::ASSET_REF ? value.is_string() : value.is_number() || infinite;
             return known.kind.has_value() && fits ? known.kind : json_leaf_kind(value);
         }
 

@@ -262,9 +262,11 @@ namespace conjure::editor::ui {
         known.range = script_range(*field);
         switch (known.list ? field->elementKind : field->kind) {
             case scripting::script_field_kind::FLOAT:
-                if (known.range.has_value()) {
-                    known.kind = core::reflect::field_kind::F32;
-                }
+                // Without a range its finite values draw as the doubles their JSON holds, so an infinite one does too.
+                known.kind = known.range.has_value() ? core::reflect::field_kind::F32 : core::reflect::field_kind::F64;
+                break;
+            case scripting::script_field_kind::DOUBLE:
+                known.kind = core::reflect::field_kind::F64;
                 break;
             case scripting::script_field_kind::ENUM:
                 known.choices = script_choices(field->meta.root());
