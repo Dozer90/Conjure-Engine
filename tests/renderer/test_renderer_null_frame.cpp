@@ -814,7 +814,12 @@ TEST_SUITE("renderer/null_frame") {
             CHECK(frame.selection.bounds.is_empty());
             const selection_draws &draws = frame.selection;
             REQUIRE(draws.volumeData.size() == draws.volumeBounds.size() * 5);
-            return draws.volumeData.empty() ? 0.0f : draws.volumeData[2].w;
+            if (draws.volumeData.empty()) {
+                return 0.0f;
+            }
+            // The shader learns from the second axis whether it looks from outside.
+            CHECK(draws.volumeData[3].w == (selection->tintFromInside ? 1.0f : 0.0f));
+            return draws.volumeData[2].w;
         };
         CHECK(tint(math::vec3(0.0f, 0.0f, 9.0f)) == 1.0f);
         CHECK(tint(math::vec3(0.0f, 0.0f, 3.0f)) == 1.0f);

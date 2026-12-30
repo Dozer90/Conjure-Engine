@@ -53,7 +53,8 @@ float4 volume_tint(float2 uv) {
     float4 centre = gVolumes[base];
     float4 size = gVolumes[base + 1];
     float4 axisX = gVolumes[base + 2];
-    float3x3 axes = float3x3(axisX.xyz, gVolumes[base + 3].xyz, gVolumes[base + 4].xyz);
+    float4 axisY = gVolumes[base + 3];
+    float3x3 axes = float3x3(axisX.xyz, axisY.xyz, gVolumes[base + 4].xyz);
     float2 ndc = float2(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y);
     float4 nearPoint = mul(float4(ndc, 1.0, 1.0), gView.worldFromClip);
     float4 farPoint = mul(float4(ndc, 0.0, 1.0), gView.worldFromClip);
@@ -75,7 +76,9 @@ float4 volume_tint(float2 uv) {
         float4 hit = lerp(farPoint, nearPoint, depth);
         stop = max(0.0, dot(hit.xyz - start * hit.w, direction) * 0.997 / hit.w);
     }
-    float crossings = volume_crossings(origin, ray, stop, size.xyz, centre.w, size.w);
+    float crossings = axisY.w > 0.0 ?
+      volume_crossings_flat(origin, ray, stop, size.xyz, centre.w, size.w) :
+      volume_crossings(origin, ray, stop, size.xyz, centre.w, size.w);
     if (crossings <= 0.0) {
         discard;
     }

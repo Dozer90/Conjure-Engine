@@ -50,6 +50,12 @@ float volume_crossings(float3 origin, float3 ray, float stop, float3 halfSize, f
     return max(0.0, 2.0 * peak - startWeight - endWeight);
 }
 
+// The same for a flat view. Its camera stands in the scene, but it looks at the shape from outside: the side that the
+// ray starts behind counts as well.
+float volume_crossings_flat(float3 origin, float3 ray, float stop, float3 halfSize, float radius, float fade) {
+    return volume_crossings(origin, ray, stop, halfSize, radius, fade) + volume_weight(origin, halfSize, radius, fade);
+}
+
 // Each crossing covers 15 % of what lies behind it, so two cover 1 - .85 squared.
 float volume_opacity(float crossings) {
     return 1.0 - pow(0.85, crossings);

@@ -1966,6 +1966,82 @@ TEST_SUITE("editor/ui/volume_handles") {
         }
     }
 
+    TEST_CASE("volume_handles - dragging the sphere fade dot changes the fade alone") {
+        volume_view cave(ball_volume());
+        cave.look(math::vec3(0.0f, 0.0f, 10.0f));
+        const auto before = cave.data();
+        const auto steps = cave.context.undo().size();
+
+        // The upper left dot sits on the apparent rim of the outer sphere. At the tangent point
+        // the radius points towards the eye by the sine of the angle the rim makes there.
+        const auto diagonal = glm::normalize(math::vec3(-1.0f, 1.0f, 0.0f));
+        const f32 outer = before.radius + before.fadeDistance;
+        const f32 sine = outer / 10.0f;
+        const auto normal = diagonal * std::sqrt(1.0f - sine * sine) + math::vec3(0.0f, 0.0f, sine);
+        const volume_grip dot{math::vec3(0.0f), normal, outer};
+        REQUIRE(cave.shows(dot));
+        cave.drag(dot, 0.75f);
+
+        auto expected = before;
+        expected.fadeDistance = cave.data().fadeDistance;
+        CHECK(about(expected.fadeDistance, before.fadeDistance + 0.75f));
+        CHECK(cave.data() == expected);
+        REQUIRE(cave.context.undo().size() == steps + 1);
+        CHECK(cave.context.undo().entries().back()->label == "Fade");
+        (void) cave.view.editor.ok("history.undo");
+        CHECK(cave.data() == before);
+    }
+
+    TEST_CASE("volume_handles - only the nearer of a light dot and a volume pin moves") {
+        light_view view;
+        const auto lamp = view.editor.scene().find_guid(view.lamp);
+        const auto tip = view.out * view.light().range;
+        const auto dot = view.at(tip);
+        const f32 metre = glm::distance(view.at(math::vec3(1.0f, 0.0f, 0.0f)), view.at(math::vec3(0.0f)));
+
+        // Put the right face 30 pixels to the left of the range dot on the same object. Its pin
+        // extends 26 pixels, so either centre lies within both seven-pixel hit circles.
+        auto box = box_volume();
+        box.offset = tip;
+        box.offset.x -= box.size.x * 0.5f + 30.0f / metre;
+        CONJURE_REQUIRE_OK(view.context.world().add<volume_data>(lamp, box));
+        view.editor.pump(1);
+        view.select({view.lamp});
+        const auto pin = dot - math::vec2(4.0f, 0.0f);
+        REQUIRE(vertices_in(view.panel, PIN_BORDER, kit::rect::at(pin - 7.0f, math::vec2(14.0f))) >= 8);
+        const auto width = view.dot_at(dot).width;
+        const auto steps = view.context.undo().size();
+        const auto volume = [&]() {
+            const ecs::world &world = view.context.world();
+            return CONJURE_REQUIRE_NOT_NULL(world.get<volume_data>(lamp));
+        };
+
+        SUBCASE("the pointer is nearer the range dot") {
+            view.mouse(dot, false, 2);
+            CHECK(view.dot_at(dot).width > width + 2.0f);
+            view.drag(dot, view.at(view.out * 2.5f));
+            CHECK(about(view.light().range, 2.5f));
+            CHECK(volume() == box);
+        }
+        SUBCASE("the pointer is nearer the side pin") {
+            view.mouse(pin, false, 2);
+            CHECK(view.dot_at(dot).width == width);
+            view.drag(pin, pin + math::vec2(0.5f * metre, 0.0f));
+            CHECK(view.light().range == 2.0f);
+            auto expected = box;
+            expected.size.x = volume().size.x;
+            expected.offset.x = volume().offset.x;
+            CHECK(about(expected.size.x, box.size.x + 0.5f));
+            CHECK(about(expected.offset.x, box.offset.x + 0.25f));
+            CHECK(volume() == expected);
+        }
+        CHECK(view.light().innerRange == 0.0f);
+        REQUIRE(view.context.undo().size() == steps + 1);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.light().range == 2.0f);
+        CHECK(volume() == box);
+    }
+
     TEST_CASE("volume_handles - Ctrl snaps the size to the Move step and the label follows") {
         testing::temp_directory folder = {};
         volume_view cave;
@@ -2251,6 +2327,56 @@ TEST_SUITE("editor/ui/volume_handles") {
         context.debug_draw().icons = true;
         test.frame();
         CHECK(lines(34) > 0);
+    }
+
+    TEST_CASE("volume_handles - a selection box previews the volume outline before committing pins and tint") {
+        selection_pictures test = {};
+        auto &context = test.editor.context();
+        context.debug_draw().gizmos = true;
+        const auto cave = test.add("Cave", VOLUME_TYPE);
+        context.selection().clear();
+        test.frame();
+        test.frame();
+        const auto picture = picture_of(test.panel);
+        const auto start = picture.centre() - math::vec2(100.0f);
+        const auto end = picture.centre() + math::vec2(100.0f);
+        const auto edges = [&](u8 alpha) {
+            theme_colour ink = token(kit::colour_token::ACCENT);
+            ink.a = alpha;
+            return vertices_in(test.panel, ink, picture);
+        };
+        REQUIRE(edges(34) > 0);
+        REQUIRE(edges(97) == 0);
+        test.scope.set_mouse(start, false);
+        test.frame();
+        test.scope.set_mouse(start, true);
+        test.frame();
+
+        // Grow, shrink and grow the same rectangle. Only the preview should follow it.
+        const auto preview = [&](const math::vec2 &to, bool includesCave) {
+            test.scope.set_mouse(to, true);
+            test.frame();
+            REQUIRE(test.panel.is_drawing_box());
+            CHECK(context.selection().empty());
+            CHECK((edges(97) > 0) == includesCave);
+            CHECK((edges(34) > 0) != includesCave);
+            CHECK(vertices_in(test.panel, PIN_BORDER, picture) == 0);
+            CHECK(test.request() == nullptr);
+        };
+        preview(end, true);
+        preview(start + math::vec2(25.0f), false);
+        preview(end, true);
+        test.scope.set_mouse(end, false);
+        test.frame();
+        test.frame();
+        CHECK_FALSE(test.panel.is_drawing_box());
+        REQUIRE(context.selection().size() == 1);
+        CHECK(context.selection().primary().to_string() == cave);
+        CHECK(edges(97) > 0);
+        CHECK(vertices_in(test.panel, PIN_BORDER, picture) > 0);
+        const auto outline = test.request();
+        REQUIRE(outline != nullptr);
+        CHECK(outline->volumes.size() == 1);
     }
 
     TEST_CASE("volume_handles - the 2D Scene view asks for the tint around its own camera") {

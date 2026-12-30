@@ -82,6 +82,20 @@ namespace {
         );
     }
 
+    /// <summary>
+    /// The same for a flat view, whose rays all run along -Z.
+    /// </summary>
+    [[nodiscard]] f32 flat_crossings(const post_process_shape &shape, const math::vec3 &eye, f32 stop = FAR_AWAY) {
+        return shader::volume_crossings_flat(
+          to_shader(eye),
+          to_shader(math::vec3(0.0f, 0.0f, -1.0f)),
+          stop,
+          to_shader(shape.halfSize),
+          shape.radius,
+          shape.fadeDistance
+        );
+    }
+
     [[nodiscard]] f32 distance_to_box(const math::vec3 &point) {
         return glm::length(glm::max(glm::abs(point) - HALF_SIZE, math::vec3(0.0f)));
     }
@@ -257,6 +271,23 @@ TEST_SUITE("renderer/volume_tint") {
             CAPTURE(shape.radius);
             CAPTURE(shape.fadeDistance);
             CHECK(crossings(shape, math::vec3(0.5f, 0.0f, 0.0f), math::vec3(0.0f, 0.5f, -1.0f), 0.75f) == 0.0f);
+        }
+    }
+
+    TEST_CASE("volume_crossings_flat - a flat view that starts inside sees the same tint as one from outside") {
+        for (const auto &shape : {box_with(1.0f), sphere_with(1.0f), box_with(0.0f), sphere_with(0.0f)}) {
+            CAPTURE(shape.radius);
+            CAPTURE(shape.fadeDistance);
+            const math::vec3 inside(0.0f, 0.0f, 1.0f);
+            const math::vec3 outside(0.0f, 0.0f, 10.0f);
+            CONJURE_CHECK_APPROX(flat_crossings(shape, inside), 2.0f);
+            CONJURE_CHECK_APPROX(flat_crossings(shape, outside), 2.0f);
+            // A wall in the middle of the shape.
+            CONJURE_CHECK_APPROX(flat_crossings(shape, inside, 1.0f), 1.0f);
+            CONJURE_CHECK_APPROX(flat_crossings(shape, outside, 10.0f), 1.0f);
+            // Behind the camera, or beside the ray, nothing of the shape is seen.
+            CHECK(flat_crossings(shape, math::vec3(0.0f, 0.0f, -10.0f)) == 0.0f);
+            CHECK(flat_crossings(shape, math::vec3(0.0f, 6.0f, 0.0f)) == 0.0f);
         }
     }
 

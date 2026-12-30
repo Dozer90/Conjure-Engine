@@ -170,7 +170,7 @@ namespace {
             data.emplace_back(shape.centre, shape.radius);
             data.emplace_back(shape.halfSize, shape.fadeDistance);
             data.emplace_back(basis[0], 1.0f - strength);
-            data.emplace_back(basis[1], 0.0f);
+            data.emplace_back(basis[1], outline.tintFromInside ? 1.0f : 0.0f);
             data.emplace_back(basis[2], 0.0f);
         }
     }

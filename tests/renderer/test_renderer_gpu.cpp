@@ -1187,6 +1187,194 @@ namespace {
         CHECK(linear_luminance(pixel_at(image, clip, math::vec3(0.0f))) < 0.01f);
     }
 
+    // Pixel (64, 64) lies exactly on the axis. In the flat view a metre spans 16 pixels.
+    constexpr math::uvec2 TINT_SIZE(129, 129);
+    constexpr f32 TWO_CROSSINGS = 0.2775f;
+
+    [[nodiscard]] render_view tint_view(render_target_id target, f32 height, bool flat) {
+        render_view view = look_at_view(math::vec3(0.0f, 0.0f, height), math::vec3(0.0f), target);
+        view.flags = view_flags::NO_POST_PROCESS;
+        if (flat) {
+            view.cameraData.projection = projection_type::ORTHOGRAPHIC;
+            view.cameraData.orthographicHeight = static_cast<f32>(TINT_SIZE.y) / 16.0f;
+        }
+        return view;
+    }
+
+    [[nodiscard]] std::shared_ptr<selection_outline> green_tint(const post_process_shape &shape, bool flat) {
+        auto selected = std::make_shared<selection_outline>();
+        selected->colour = {0, 255, 0, 255};
+        selected->volumes.push_back(shape);
+        selected->tintFromInside = flat;
+        return selected;
+    }
+
+    // Only the selection contributes green. Allow the sRGB rounding of two successive blends, but insist
+    // on the exact background where nothing should have reached the pixel.
+    void check_tint(const core::image &image, u32 x, u32 y, f32 expected) {
+        CAPTURE(x);
+        CAPTURE(y);
+        const u8 green = image.pixel(x, y).g;
+        if (expected == 0.0f) {
+            CHECK(green == 0);
+        } else {
+            CHECK(std::abs(srgb_to_linear(green) - expected) < 0.008f);
+        }
+    }
+
+    void check_volume_fades(renderer_type &instance) {
+        const auto target = make_target(instance, TINT_SIZE, false);
+        render_scene scene = {};
+        scene.views.push_back(tint_view(target, 10.0f, true));
+        auto &view = scene.views.front();
+
+        // The long side follows (4, 3) on screen in right/up coordinates. Walk normal to it in five-pixel
+        // steps. The sphere has the same radius as the short half side. Its long-axis sample must miss.
+        post_process_shape box = {};
+        box.worldToBox = math::mat3(0.8f, -0.6f, 0.0f, 0.6f, 0.8f, 0.0f, 0.0f, 0.0f, 1.0f);
+        box.halfSize = math::vec3(2.0f, 0.625f, 1.0f);
+        post_process_shape sphere = {};
+        sphere.radius = box.halfSize.y;
+        for (auto shape : {box, sphere}) {
+            CAPTURE(shape.radius);
+            view.outline = green_tint(shape, true);
+            const auto hard = render_and_read(instance, scene, target);
+            check_tint(hard, 64, 64, TWO_CROSSINGS);
+            check_tint(hard, 61, 60, TWO_CROSSINGS);
+            check_tint(hard, 55, 52, 0.0f);
+            check_tint(hard, 88, 46, shape.radius > 0.0f ? 0.0f : TWO_CROSSINGS);
+
+            shape.fadeDistance = 1.25f;   // four more steps to the dashed line
+            view.outline = green_tint(shape, true);
+            const auto soft = render_and_read(instance, scene, target);
+            // A quarter, half and three quarters of the way through smoothstep leave these fractions
+            // of both crossings. A linear ramp or straight blending of the final tint gives different values.
+            check_tint(soft, 58, 56, TWO_CROSSINGS);
+            check_tint(soft, 55, 52, 1.0f - std::pow(0.85f, 1.6875f));
+            check_tint(soft, 52, 48, 0.15f);
+            check_tint(soft, 49, 44, 1.0f - std::pow(0.85f, 0.3125f));
+            check_tint(soft, 46, 40, 0.0f);
+            check_tint(soft, 43, 36, 0.0f);
+        }
+
+        // A perspective camera halfway through the fade halves the tint. Its near plane is another
+        // 0.1 m in, at weight 0.57475, so the visible ray crosses 1.42525 boundaries.
+        sphere.radius = 1.0f;
+        sphere.fadeDistance = 2.0f;
+        const auto through = [&](f32 z) {
+            view = tint_view(target, z, false);
+            view.outline = green_tint(sphere, false);
+            return render_and_read(instance, scene, target);
+        };
+        check_tint(through(5.0f), 64, 64, TWO_CROSSINGS);
+        check_tint(through(2.0f), 64, 64, 0.5f * (1.0f - std::pow(0.85f, 1.42525f)));
+        const auto inside = through(0.5f);
+        CHECK_FALSE(instance.stats().executed("selection_edge"));
+        CHECK(colour_count(inside) == 1);
+        check_tint(inside, 64, 64, 0.0f);
+    }
+
+    void check_volume_depth(renderer_type &instance) {
+        const auto target = make_target(instance, TINT_SIZE);
+        const auto neighbour = make_target(instance, TINT_SIZE);
+        const auto quad = instance.upload_mesh(test_asset_id(1), mesh_asset::quad(1.5f));
+        const auto red = unlit_emissive(math::vec3(1.0f, 0.0f, 0.0f), 1.0f);
+        const auto solid = instance.upload_material(test_asset_id(2), red);
+        auto glass = red;
+        glass.desc().alphaMode = alpha_mode::BLEND;
+        glass.desc().baseColourFactor.a = 0.5f;
+        const auto pane = instance.upload_material(test_asset_id(3), glass);
+        post_process_shape box = {};
+        box.halfSize = math::vec3(1.0f);
+        render_scene scene = {};
+        scene.views.reserve(2);
+        scene.views.push_back(tint_view(target, 6.0f, false));
+        auto &view = scene.views.front();
+        for (u32 samples : {1u, 4u}) {
+            CAPTURE(samples);
+            instance.set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = samples});
+            view = tint_view(target, 6.0f, false);
+            view.outline = green_tint(box, false);
+            const auto wall = [&](f32 z) {
+                scene.meshes = {slanted_quad(quad, solid, 1.5f, 0.0f, z)};
+                return render_and_read(instance, scene, target);
+            };
+            const auto front = wall(2.0f);
+            REQUIRE(front.pixel(64, 64).r == 255);
+            check_tint(front, 64, 64, 0.0f);
+            CHECK(instance.stats().msaaSampleCount == samples);
+            CHECK(instance.stats().executed("msaa_depth_resolve") == (samples > 1));
+            check_tint(wall(0.0f), 64, 64, 0.15f);
+            check_tint(wall(-2.0f), 64, 64, TWO_CROSSINGS);
+
+            // Flush with the front face, including a millimetre either way. No speckles or sudden
+            // change in the patch that the face and wall cover in every frame.
+            for (f32 z : {1.001f, 1.0f, 0.999f}) {
+                CAPTURE(z);
+                const auto touching = wall(z);
+                for (u32 y = 56; y <= 72; ++y) {
+                    for (u32 x = 56; x <= 72; ++x) {
+                        CHECK(touching.pixel(x, y) == front.pixel(x, y));
+                    }
+                }
+            }
+
+            // A blended surface in front contributes red but no opaque depth. The middle belongs to both
+            // volumes. Each flank belongs to one, and clearing selection restores the exact original image.
+            view = tint_view(target, 6.0f, true);
+            scene.meshes = {slanted_quad(quad, pane, 1.5f, 0.0f, 2.0f)};
+            const auto bare = render_and_read(instance, scene, target);
+            REQUIRE(srgb_to_linear(bare.pixel(64, 64).r) == doctest::Approx(0.5f).epsilon(0.01));
+            CHECK_FALSE(instance.stats().executed("selection_edge"));
+            auto left = box;
+            left.centre.x = -0.625f;
+            post_process_shape right = {};
+            right.centre.x = 0.625f;
+            right.radius = 1.0f;
+            auto both = green_tint(left, true);
+            both->volumes.push_back(right);
+            view.outline = both;
+            scene.views.push_back(tint_view(neighbour, 6.0f, true));
+            const auto overlap = render_and_read(instance, scene, target);
+            CHECK(instance.stats().msaaSampleCount == samples);
+            check_tint(overlap, 48, 64, TWO_CROSSINGS);
+            check_tint(overlap, 80, 64, TWO_CROSSINGS);
+            check_tint(overlap, 64, 64, 1.0f - std::pow(0.85f, 4.0f));
+            check_tint(overlap, 96, 64, 0.0f);
+            CHECK(overlap.pixel(64, 64).r < overlap.pixel(48, 64).r);
+            const auto beside = instance.read_back(neighbour);
+            CONJURE_REQUIRE_OK(beside);
+            CHECK(differing_pixels(beside.value(), math::uvec2(0), bare) == 0);
+            scene.views.pop_back();
+            view.outline.reset();
+            CONJURE_REQUIRE_OK(instance.render(scene));
+            const auto cleared = instance.read_back(target);
+            CONJURE_REQUIRE_OK(cleared);
+            CHECK(differing_pixels(cleared.value(), math::uvec2(0), bare) == 0);
+        }
+    }
+
+    void check_flat_volume(renderer_type &instance) {
+        const auto target = make_target(instance, TINT_SIZE);
+        const auto quad = instance.upload_mesh(test_asset_id(1), mesh_asset::quad(0.5f));
+        const auto red = instance.upload_material(test_asset_id(2), unlit_emissive(math::vec3(1.0f, 0.0f, 0.0f), 1.0f));
+        render_scene scene = {};
+        scene.meshes.push_back(slanted_quad(quad, red, 0.5f, 0.0f, 0.0f));
+        post_process_shape deep = {};
+        deep.halfSize = math::vec3(2.0f, 2.0f, 30.0f);
+        // Panning a flat view into a deep volume leaves the same picture. Through the empty part we
+        // see both boundaries, against the wall at the centre only the front one.
+        for (f32 z : {40.0f, 10.0f}) {
+            CAPTURE(z);
+            scene.views = {tint_view(target, z, true)};
+            scene.views.front().outline = green_tint(deep, true);
+            const auto image = render_and_read(instance, scene, target);
+            REQUIRE(image.pixel(64, 64).r > 0);
+            check_tint(image, 64, 64, 0.15f);
+            check_tint(image, 80, 64, TWO_CROSSINGS);
+        }
+    }
+
 #if CONJURE_RHI_VULKAN
     /// <summary>
     /// Says so with MESSAGE when the software Vulkan device of a case runs without the Khronos validation layer, or
@@ -1205,6 +1393,59 @@ namespace {
 }
 
 TEST_SUITE("renderer/gpu") {
+
+    TEST_CASE("gpu - volume tint follows the turned box and sphere and fades as the eye enters [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        check_volume_fades(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - volume tint stops at opaque walls and stacks over glass with and without MSAA [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        check_volume_depth(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - flat volume tint keeps both crossings when the camera enters a deep box [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        check_flat_volume(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+#if CONJURE_RHI_VULKAN
+    TEST_CASE("gpu - Vulkan volume tint follows the turned box and sphere and fades as the eye enters [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        check_volume_fades(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - Vulkan volume tint stops at opaque walls and stacks over glass with and without MSAA [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        check_volume_depth(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - Vulkan flat volume tint keeps both crossings when the camera enters a deep box [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        check_flat_volume(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+#endif
 
     TEST_CASE("gpu - mirrored cubes keep front lighting and a mirrored sheet casts a shadow [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
