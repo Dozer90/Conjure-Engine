@@ -1,46 +1,59 @@
-// Single scattering in an effective eight-kilometre layer. Evaluate its curved optical
-// path once per table texel. The distant ground meets the air through the same haze.
-#define CONJURE_BUILD_SKY_TABLE
-#include "skylight.hlsli"
+// The moving sun samples two stationary tables. Integrate radiance once for each
+// scattering angle and elevation, shared by all cameras, reflections and diffuse light.
+#include "skylight_air.hlsli"
 
+Texture2D<float4> gMultiple : register(t1, space0);
+SamplerState gSkySampler : register(s0, space0);
 CONJURE_IMAGE_FORMAT_RGBA16F
 RWTexture2D<float4> gDestination : register(u0, space0);
 
-float3 atmosphere(float angle, float h) {
-    float sunHeight = gSky[1].w;
-    float air = gSky[3].x;
-    float haze = gSky[3].y;
-    float ozone = gSky[3].z;
-    float curvature = 16.0 / gSky[3].w;
-    float sine = sin(clamp(h, 0.0, 0.5 * SKY_PI));
-    float column = 2.0 / (sqrt(sine * sine + curvature) + sine);
-    float3 rayleigh = air * float3(0.035, 0.103, 0.220);
-    float mie = 0.012 * haze;
-    float3 scatter = rayleigh + mie;
-    float3 extinction = scatter + ozone * float3(0.006, 0.016, 0.001);
-    float3 transmission = exp(-column * extinction);
-    float cosine = cos(angle);
-    float phase = 0.75 * (1.0 + cosine * cosine);
-    // Normalised Henyey-Greenstein lobe. Increasing haze widens the circumsolar glow.
-    float g = 0.9 / (1.0 + 0.12 * haze);
-    float lobe = (1.0 - g * g) * pow(max(0.001, 1.0 + g * g - 2.0 * g * cosine), -1.5);
-    float3 integral = (1.0 - transmission) / max(extinction, 0.00001);
-    float3 scattered = integral * (phase * rayleigh + lobe * mie) / (4.0 * SKY_PI);
+float3 multiple_light(float h, float solar) {
+    float2 uv = saturate(float2(solar * 0.5 + 0.5, sqrt(h / AIR_TOP)));
+    return gMultiple.SampleLevel(gSkySampler, (uv * 31.0 + 0.5) / 32.0, 0.0).rgb;
+}
 
-    // At twilight the upper atmosphere still sees daylight, while long paths near the
-    // sun take on the transmitted colour. A smooth fade completes at twelve degrees below.
-    float daylight = smoothstep(-0.20944, 0.045, sunHeight);
-    float highAir = smoothstep(-0.02, 0.65, h);
-    float sunset = (1.0 - smoothstep(0.0, 0.30, sunHeight)) * (1.0 - highAir);
-    float3 overhead = gSky[1].rgb * exp(-ozone * sunset * float3(0.40, 0.65, 0.02));
-    float3 horizon = gSky[2].rgb * float3(1.7, 1.35, 1.0);
-    float3 incident = lerp(overhead, horizon, sunset * (0.42 + 0.54 * saturate(cosine)));
-    float3 sky = scattered * incident * daylight;
-    float3 night = gSky[5].rgb * (1.0 - smoothstep(-0.20944, 0.035, sunHeight));
-    sky += night * (1.4 - 0.8 * highAir);
-    float3 groundLight = gSky[2].rgb * sin(clamp(sunHeight, 0.0, 0.5 * SKY_PI)) / SKY_PI;
-    float3 ground = gSky[4].rgb * (groundLight + incident * daylight * 0.045 + night);
-    return lerp(ground, sky, smoothstep(-0.105, 0.012, h));
+float3 atmosphere(float cosine, float elevation) {
+    float mu = sin(clamp(elevation, -0.5 * SKY_PI, 0.5 * SKY_PI));
+    float solar = sin(clamp(gSky[1].w, -0.5 * SKY_PI, 0.5 * SKY_PI));
+    float radius = gSky[3].w;
+    float phase = 1.0 + cosine * cosine;
+    float rayleigh = 3.0 * phase / (16.0 * SKY_PI);
+    const float G = 0.8;
+    float lobe = max(1.0 + G * G - 2.0 * G * cosine, 0.0001);
+    float haze = 3.0 * (1.0 - G * G) * phase / (8.0 * SKY_PI * (2.0 + G * G) * lobe * sqrt(lobe));
+
+    bool ground;
+    float distanceKm = path_length(SKY_EYE, mu, ground);
+    float3 radiance = 0.0;
+    float3 remaining = 1.0;
+    float previous = 0.0;
+    [loop]
+    for (uint i = 1; i <= 24; ++i) {
+        float fraction = float(i) / 24.0;
+        float endKm = distanceKm * (fraction * fraction);
+        float ds = endKm - previous;
+        float s = previous + 0.4 * ds;
+        previous = endKm;
+        float h = altitude_at(SKY_EYE, mu, s);
+        float sun = ((radius + SKY_EYE) * solar + s * cosine) / (radius + h);
+        medium air = layers(h);
+        float3 transmitted = exp(-air.extinction * ds);
+        float3 direct = (air.rayleigh * rayleigh + air.haze * haze) * beam(h, sun);
+        float3 indirect = (air.rayleigh + air.haze) * multiple_light(h, sun);
+        radiance += remaining * (direct + indirect) * (1.0 - transmitted) / max(air.extinction, 1e-9);
+        remaining *= transmitted;
+    }
+
+    float3 sky = radiance * gSky[1].rgb;
+    float3 night = gSky[5].rgb * (1.0 - smoothstep(-0.20944, 0.035, gSky[1].w));
+    if (ground) {
+        // Use the ground-level beam already integrated for the directional light.
+        float coverage = saturate((solar - tangent_cosine(0.001)) / SUN_PENUMBRA + 0.5);
+        float3 direct = gSky[2].rgb * (coverage * max(0.0, solar) / SKY_PI);
+        float3 indirect = gSky[1].rgb * multiple_light(0.001, solar);
+        return sky + gSky[4].rgb * (remaining * (direct + indirect) + night);
+    }
+    return sky + night * (1.4 - 0.8 * smoothstep(-0.02, 0.65, elevation));
 }
 
 [numthreads(8, 8, 1)]
@@ -48,8 +61,8 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     uint width;
     uint height;
     gDestination.GetDimensions(width, height);
-    float2 uv = (float2(id.xy) + 0.5) / float2(width, height);
-    float y = uv.y * 2.0 - 1.0;
-    float3 radiance = atmosphere(uv.x * SKY_PI, y * abs(y) * SKY_PI);
+    float angle = SKY_PI * float(id.x) / float(width - 1);
+    float y = (float(id.y) + 0.5) * (2.0 / float(height)) - 1.0;
+    float3 radiance = atmosphere(cos(angle), sky_edge() + y * y * y * SKY_PI);
     gDestination[id.xy] = float4(clamp(radiance, 0.0, 65504.0), 1.0);
 }

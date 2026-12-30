@@ -207,6 +207,7 @@ namespace conjure::editor::ui {
         const core::reflect::enum_info *choices = nullptr;  // script enums store a signed number, including flags
         std::optional<property_number_range> range = std::nullopt;
         property_edit *edit = nullptr;                      // optional gesture details for a group of targets
+        std::string_view numberUnit = {};                   // suffix for an unscaled numeric value, e.g. km
     };
 
     /// <summary>

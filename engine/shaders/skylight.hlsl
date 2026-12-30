@@ -4,6 +4,10 @@
 #include "fullscreen.hlsli"
 #include "skylight.hlsli"
 
+// Limit the visible source before atmospheric extinction so bloom stays close to
+// the disc. The directional light on surfaces still receives the full illuminance.
+static const float MAX_DISC_RADIANCE_PER_LUX = 64.0;
+
 fullscreen_output vs_main(uint vertexId : SV_VertexID) {
     return fullscreen_vs(vertexId);
 }
@@ -22,7 +26,8 @@ float4 ps_main(fullscreen_output input) : SV_Target0 {
     float limb = max(0.0001, 0.5 * fwidth(height));
     disc *= smoothstep(-limb, limb, height);
     float projected = sin(gSky[0].w);
-    sky += gSky[2].rgb * (disc / (SKY_PI * projected * projected));
+    float factor = min(1.0 / (SKY_PI * projected * projected), MAX_DISC_RADIANCE_PER_LUX);
+    sky += gSky[2].rgb * (disc * factor);
     // Stable, approximately one display code of noise in dark gradients. Leave true black alone.
     float noise = frac(52.982 * frac(dot(input.position.xy, float2(0.06711, 0.00584)))) - 0.5;
     sky += noise * min(sky * 0.04, 0.007 * sqrt(sky));

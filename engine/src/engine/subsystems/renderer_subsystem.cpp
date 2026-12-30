@@ -1217,18 +1217,6 @@ namespace {
         const f32 length = glm::length(direction);
         return length > 1.0e-6f && std::isfinite(length) ? direction / length : math::vec3(0.0f, -1.0f, 0.0f);
     }
-
-    // The starter Sun sits just under 44 degrees. Retain the author's lux above 40, then
-    // attenuate through the extra air. Eight kilometres of air keep the tangent path finite.
-    [[nodiscard]] math::vec3 sunlight(const renderer::skylight_component &sky, f32 altitude) noexcept {
-        const f32 height = std::sin(std::clamp(altitude, 0.0f, math::radians(90.0f)));
-        const f32 curvature = 16.0f / sky.planetRadius;
-        const f32 column = 2.0f / (std::sqrt(height * height + curvature) + height);
-        const f32 extra = std::max(column - 1.555724f, 0.0f);     // 1 / sin(40 degrees)
-        const math::vec3 extinction = sky.air * math::vec3(0.035f, 0.103f, 0.220f)
-          + sky.ozone * math::vec3(0.006f, 0.016f, 0.001f) + math::vec3(sky.haze * 0.012f);
-        return sky.colour * glm::exp(-extra * extinction);
-    }
 }
 
 void renderer_subsystem::extract_skylight(ecs::system_context &context, renderer::render_scene &target) {
@@ -1280,7 +1268,7 @@ void renderer_subsystem::extract_skylight(ecs::system_context &context, renderer
     sun.sourceRadius = math::radians(settings.sunSize * 0.5f);
     const f32 elevation = std::asin(std::clamp(-sun.direction.y, -1.0f, 1.0f));
     const f32 altitude = elevation - math::radians(settings.horizonOffset);
-    sun.colour = sunlight(settings, altitude);
+    sun.colour = renderer::skylight_sun_colour(settings, altitude);
     sun.intensity = settings.strength * glm::smoothstep(-sun.sourceRadius, sun.sourceRadius, altitude);
     target.lights.push_back(sun);
     ++mStats.lights;

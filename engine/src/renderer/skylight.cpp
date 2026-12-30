@@ -3,6 +3,7 @@
 #include "renderer/renderer_impl.h"
 #include "renderer/shader_program_loader.h"
 
+#include "conjure/renderer/light.h"
 #include "conjure/renderer/renderer_error.h"
 
 #include "conjure/core/error.h"
@@ -16,10 +17,11 @@ using namespace conjure::renderer;
 
 namespace {
     constexpr u32 SKY_WIDTH = 128;
-    constexpr u32 SKY_HEIGHT = 64;
-
-    // The only resolution setting. 128 quadruples the texels, with the same six roughness levels.
-    constexpr u32 SKY_REFLECTION_SIZE = 64;
+    constexpr u32 SKY_HEIGHT = 128;
+    constexpr u32 SKY_BEAM_WIDTH = 256;
+    constexpr u32 SKY_BEAM_HEIGHT = 128;
+    constexpr u32 SKY_MULTIPLE_SIZE = 32;
+    constexpr u32 SKY_REFLECTION_SIZE = 128;
     constexpr std::array<graphics_variant, 3> SKY_FORWARD = {
       graphics_variant::FORWARD_OPAQUE, graphics_variant::FORWARD_MASKED, graphics_variant::FORWARD_BLEND
     };
@@ -52,7 +54,7 @@ namespace {
     }
 }
 
-core::result<void> skylight_resources::create_table(renderer_state &state) {
+core::result<void> skylight_resources::create_tables(renderer_state &state) {
     auto &device = *state.device;
     nvrhi::BufferDesc input = {};
     input.byteSize = sizeof(sky_parameters);
@@ -62,35 +64,68 @@ core::result<void> skylight_resources::create_table(renderer_state &state) {
     input.debugName = "sky_settings";
     mParameters = device.createBuffer(input);
 
-    nvrhi::TextureDesc tableDesc = {};
-    tableDesc.width = SKY_WIDTH;
-    tableDesc.height = SKY_HEIGHT;
-    tableDesc.format = nvrhi::Format::RGBA16_FLOAT;
-    tableDesc.isShaderResource = true;
-    tableDesc.isUAV = true;
-    tableDesc.initialState = nvrhi::ResourceStates::ShaderResource;
-    tableDesc.keepInitialState = true;
-    tableDesc.debugName = "sky_atmosphere";
-    mTable = device.createTexture(tableDesc);
+    if (!mParameters) {
+        return core::make_error(renderer_error::PIPELINE_CREATION_FAILED, "cannot create Skylight parameters");
+    }
 
-    nvrhi::BindingLayoutDesc layout = {};
-    layout.visibility = nvrhi::ShaderType::Compute;
-    layout.registerSpaceIsDescriptorSet = true;
-    layout.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2));
-    layout.addItem(nvrhi::BindingLayoutItem::Texture_UAV(0));
-    mTableLayout = device.createBindingLayout(layout);
-    if (!mTable || !mParameters || !mTableLayout) {
-        return core::make_error(renderer_error::PIPELINE_CREATION_FAILED, "cannot create Skylight table resources");
-    }
-    CONJURE_TRY_ASSIGN(mTablePipeline, sky_compute(state, "skylight_table", mTableLayout));
-    nvrhi::BindingSetDesc set = {};
-    set.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, mParameters));
-    set.addItem(nvrhi::BindingSetItem::Texture_UAV(0, mTable));
-    mTableSet = device.createBindingSet(set, mTableLayout);
-    if (!mTableSet) {
-        return core::make_error(renderer_error::PIPELINE_CREATION_FAILED, "cannot bind Skylight table resources");
-    }
-    return {};
+    // The two air tables precede the view table. NVRHI tracks the UAV to SRV transitions
+    // from the actual inputs of each dispatch. Publish the last set only once all three exist.
+    const auto create = [&](
+      sky_table &table,
+      const char *program,
+      u32 width,
+      u32 height,
+      nvrhi::ITexture *beam,
+      nvrhi::ITexture *multiple
+    ) -> core::result<void> {
+        nvrhi::TextureDesc desc = {};
+        desc.width = width;
+        desc.height = height;
+        desc.format = nvrhi::Format::RGBA16_FLOAT;
+        desc.isShaderResource = true;
+        desc.isUAV = true;
+        desc.initialState = nvrhi::ResourceStates::ShaderResource;
+        desc.keepInitialState = true;
+        desc.debugName = program;
+        table.texture = device.createTexture(desc);
+        if (!table.texture) {
+            return core::make_error(renderer_error::PIPELINE_CREATION_FAILED, "cannot create {} texture", program);
+        }
+
+        nvrhi::BindingLayoutDesc layout = {};
+        layout.visibility = nvrhi::ShaderType::Compute;
+        layout.registerSpaceIsDescriptorSet = true;
+        nvrhi::BindingSetDesc set = {};
+        layout.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2));
+        set.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, mParameters));
+        if (beam != nullptr) {
+            layout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+            set.addItem(nvrhi::BindingSetItem::Texture_SRV(0, beam));
+        }
+        if (multiple != nullptr) {
+            layout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
+            set.addItem(nvrhi::BindingSetItem::Texture_SRV(1, multiple));
+            layout.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+            set.addItem(nvrhi::BindingSetItem::Sampler(0, state.linearClampSampler));
+        }
+        layout.addItem(nvrhi::BindingLayoutItem::Texture_UAV(0));
+        set.addItem(nvrhi::BindingSetItem::Texture_UAV(0, table.texture));
+        table.layout = device.createBindingLayout(layout);
+        if (!table.layout) {
+            return core::make_error(renderer_error::PIPELINE_CREATION_FAILED, "cannot create {} layout", program);
+        }
+        CONJURE_TRY_ASSIGN(table.pipeline, sky_compute(state, program, table.layout));
+        table.bindings = device.createBindingSet(set, table.layout);
+        if (!table.bindings) {
+            return core::make_error(renderer_error::PIPELINE_CREATION_FAILED, "cannot bind {} resources", program);
+        }
+        return {};
+    };
+    CONJURE_TRY(create(mTransmission, "skylight_transmission", SKY_BEAM_WIDTH, SKY_BEAM_HEIGHT, nullptr, nullptr));
+    CONJURE_TRY(create(
+      mMultiple, "skylight_multiple", SKY_MULTIPLE_SIZE, SKY_MULTIPLE_SIZE, mTransmission.texture, nullptr
+    ));
+    return create(mTable, "skylight_table", SKY_WIDTH, SKY_HEIGHT, mTransmission.texture, mMultiple.texture);
 }
 
 core::result<void> skylight_resources::create_lighting(renderer_state &state) {
@@ -146,7 +181,7 @@ core::result<void> skylight_resources::create_lighting(renderer_state &state) {
     CONJURE_TRY_ASSIGN(mSpecularPipeline, sky_compute(state, "skylight_specular", mSpecularLayout));
 
     nvrhi::BindingSetDesc set = {};
-    set.addItem(nvrhi::BindingSetItem::Texture_SRV(0, mTable));
+    set.addItem(nvrhi::BindingSetItem::Texture_SRV(0, mTable.texture));
     set.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, mParameters));
     set.addItem(nvrhi::BindingSetItem::Sampler(0, state.linearClampSampler));
     set.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, mCoefficients));
@@ -209,8 +244,8 @@ nvrhi::IGraphicsPipeline *skylight_resources::forward(
 }
 
 core::result<void> skylight_resources::prepare(renderer_state &state) {
-    if (!mTableSet) {
-        CONJURE_TRY(create_table(state));
+    if (!mTable.bindings) {
+        CONJURE_TRY(create_tables(state));
     }
     if (!mSpecularSets.back()) {
         CONJURE_TRY(create_lighting(state));
@@ -244,7 +279,7 @@ void skylight_resources::update(renderer_state &state, const render_scene &scene
     const f32 radius = std::isfinite(sun.sourceRadius) ? std::max(sun.sourceRadius, MIN_SUN_RADIUS) : MIN_SUN_RADIUS;
     const sky_parameters inputs = {
       math::vec4(-sun.direction, radius),
-      math::vec4(sky.colour * sky.strength, altitude),
+      math::vec4(skylight_incident_colour(sky) * sky.strength, altitude),
       math::vec4(sun.colour * sky.strength, static_cast<f32>(SKY_REFLECTION_SIZE)),
       math::vec4(sky.air, sky.haze, sky.ozone, sky.planetRadius),
       math::vec4(sky.groundColour, horizon),
@@ -260,7 +295,15 @@ void skylight_resources::update(renderer_state &state, const render_scene &scene
         }
     }
     state.commandList->writeBuffer(mParameters, inputs.data(), sizeof(inputs));
-    dispatch_sky(state, mTablePipeline, mTableSet, SKY_WIDTH / 8, SKY_HEIGHT / 8, 1);
+    // The horizon offset is a viewing angle. Only the first three lanes of the
+    // ground row belong to the atmosphere. Turning the sun reuses both air tables.
+    if (!mReady || inputs[3] != mLast[3] || sky.groundColour != math::vec3(mLast[4])) {
+        dispatch_sky(
+          state, mTransmission.pipeline, mTransmission.bindings, SKY_BEAM_WIDTH / 8, SKY_BEAM_HEIGHT / 8, 1
+        );
+        dispatch_sky(state, mMultiple.pipeline, mMultiple.bindings, SKY_MULTIPLE_SIZE, SKY_MULTIPLE_SIZE, 1);
+    }
+    dispatch_sky(state, mTable.pipeline, mTable.bindings, SKY_WIDTH / 8, SKY_HEIGHT / 8, 1);
     dispatch_sky(state, mDiffusePipeline, mDiffuseSet, 1, 1, 1);
     for (u32 level = 0; level < LEVELS; ++level) {
         const u32 groups = ((SKY_REFLECTION_SIZE >> level) + 7) / 8;

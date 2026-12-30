@@ -94,6 +94,9 @@ namespace conjure::editor::ui {
                 property_draw_context context = {};
                 context.field = field;
                 context.label = row.label;
+                if (row.field == "planetRadius") {
+                    context.numberUnit = "km";
+                }
                 context.help = help::field_text(type, *field);
                 context.readOnly = readOnly || field->attributes.readOnly;
                 const auto mark = walk.enter_member(field->name);

@@ -27,10 +27,15 @@ namespace conjure::renderer {
             sky_parameters mLast = {};
             bool mReady = false;
             nvrhi::BufferHandle mParameters = nullptr;
-            nvrhi::TextureHandle mTable = nullptr;
-            nvrhi::BindingLayoutHandle mTableLayout = nullptr;
-            nvrhi::ComputePipelineHandle mTablePipeline = nullptr;
-            nvrhi::BindingSetHandle mTableSet = nullptr;
+            struct sky_table {
+                nvrhi::TextureHandle texture = nullptr;
+                nvrhi::BindingLayoutHandle layout = nullptr;
+                nvrhi::ComputePipelineHandle pipeline = nullptr;
+                nvrhi::BindingSetHandle bindings = nullptr;
+            };
+            sky_table mTransmission = {};
+            sky_table mMultiple = {};
+            sky_table mTable = {};
             // Indexed by the settled sample count, one of 1, 2, 4 or 8.
             std::array<nvrhi::GraphicsPipelineHandle, 9> mBackground = {};
 
@@ -52,7 +57,7 @@ namespace conjure::renderer {
             nvrhi::BufferHandle mConstants = nullptr;
             nvrhi::BindingLayoutHandle mForwardLayout = nullptr;
 
-            [[nodiscard]] core::result<void> create_table(renderer_state &state);
+            [[nodiscard]] core::result<void> create_tables(renderer_state &state);
             [[nodiscard]] core::result<void> create_lighting(renderer_state &state);
             [[nodiscard]] core::result<void> prepare_forward(renderer_state &state, u32 samples);
 
@@ -86,7 +91,7 @@ namespace conjure::renderer {
             }
 
             [[nodiscard]] nvrhi::ITexture *table() const noexcept {
-                return mTable;
+                return mTable.texture;
             }
 
             [[nodiscard]] nvrhi::IBuffer *parameters() const noexcept {

@@ -503,7 +503,7 @@ namespace conjure::editor::ui {
                 props.speed = std::max(props.speed, std::min(step / 500.0, MOST_SPEED));
             }
             props.marks = context.marks;
-            props.unit = display.unit;
+            props.unit = display.unit.empty() ? context.numberUnit : display.unit;
             props.track = context.range.has_value();
             const f64 scale = display.scale;
             const auto shown_number = [scale, singlePrecision](const core::json::value &source) {

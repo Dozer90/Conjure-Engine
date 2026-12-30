@@ -32,6 +32,18 @@ namespace conjure::renderer {
         [[nodiscard]] bool operator==(const skylight_component &) const noexcept = default;
     };
 
+    /// <summary>
+    /// Sun colour outside the atmosphere. Default air at 40 degrees transmits the authored colour.
+    /// Strength is applied separately, in lux.
+    /// </summary>
+    [[nodiscard]] CONJURE_API math::vec3 skylight_incident_colour(const skylight_component &sky) noexcept;
+
+    /// <summary>
+    /// Transmitted sun colour at ground level for an elevation above the local horizon in radians.
+    /// The directional light handles visibility of the disc separately through its intensity.
+    /// </summary>
+    [[nodiscard]] CONJURE_API math::vec3 skylight_sun_colour(const skylight_component &sky, f32 altitude) noexcept;
+
     enum class light_type : u8 {
         DIRECTIONAL = 0,
         POINT,
