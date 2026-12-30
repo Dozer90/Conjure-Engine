@@ -284,9 +284,9 @@ namespace conjure::editor::ui::entity_menu {
         }
     }
 
-    void edit_selection(editor_context &context, std::string_view label, std::span<const command_request> steps) {
+    bool edit_selection(editor_context &context, std::string_view label, std::span<const command_request> steps) {
         if (steps.empty()) {
-            return;
+            return false;
         }
         const editor_context::editing_work work(context);
         const scene_start before(context);
@@ -297,10 +297,10 @@ namespace conjure::editor::ui::entity_menu {
             if (!result.has_value()) {
                 roll_back(context, batch.entry, before);
                 CONJURE_LOG_WARN(LOG_EDITOR, "Cannot {}. {}", label, result.get_error().message());
-                return;
+                return false;
             }
         }
-        (void) finish(context, batch, before, {});
+        return finish(context, batch, before, {});
     }
 
     bool create_and_select(editor_context &context, core::json::document args) {

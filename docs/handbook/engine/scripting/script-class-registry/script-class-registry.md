@@ -50,6 +50,7 @@ class CONJURE_API script_class_registry
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mActive</code></td><td><code class="signature"><a href="script-class-registry-table.html">table</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStaging</code></td><td><code class="signature"><a href="script-class-registry-table.html">table</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStagingOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
@@ -118,6 +119,12 @@ class CONJURE_API script_class_registry
 #### `is_staging_open` {#function-is-staging-open}
 
 <div class="function-declaration" id="function-is-staging-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_staging_open() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `revision` {#function-revision}
+
+<div class="function-declaration" id="function-revision-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> revision() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Another number each time the active classes were replaced or taken away. What was worked out from a class holds only while this stays the same.</p>
 
 #### `size` {#function-size}
 

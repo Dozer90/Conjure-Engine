@@ -56,6 +56,9 @@ namespace conjure::editor::ui {
         std::string pointer = {};
         core::json::document value = {};
         std::function<bool(core::json::document &, inspector_memory &)> patch = {};
+        // A list with an item added, taken out, or moved. 'value' was made of the list on screen, so an object whose
+        // list is another one by now would lose its own items to it.
+        bool madeOfShown = false;
     };
 
     struct inspector_draft {
@@ -69,16 +72,37 @@ namespace conjure::editor::ui {
         std::vector<core::json::document> samples = {};
         std::vector<core::uuid> objects = {};       // whose samples they are
         usize primary = 0;                          // the last selected one's sample
+        usize base = 0;                             // how long the part of a pointer is that leads to the samples: 0
+                                                    // for a component, "/scripts/1/fields" for a script's fields
         std::map<std::string, inspector_difference, std::less<>> fields = {};
         std::map<std::string, std::vector<inspector_memory>, std::less<>> memories = {};    // in the samples' order,
                                                                                             // until others are selected
         std::vector<inspector_write> writes = {};
         inspector_draft draft = {};
 
+        // What a sample holds at the pointer of a row.
+        [[nodiscard]] core::json::value stored(usize object, std::string_view pointer) const;
         [[nodiscard]] inspector_difference &difference(std::string_view pointer);
         // A field without memories gives an empty one, and keeps none.
         [[nodiscard]] inspector_memory memory(std::string_view pointer, usize object) const;
         void replace(std::string_view path, std::string_view pointer, const core::json::document &value);
+    };
+
+    // A script the selected objects share: the same class, and the same turn among an object's scripts of that class,
+    // the first with the first. It stands at another place on each object, and the game can move it. So no place is
+    // kept here, where the last object's could be taken for all: script_index looks it up on the object it is for.
+    struct script_key {
+        u64 hash = 0;
+        usize turn = 0;     // 0 for the first of its class on the object
+
+        [[nodiscard]] bool operator==(const script_key &) const noexcept = default;
+    };
+
+    // The rows of a shared script as the last selected object drew them, and how they were edited.
+    struct script_edit {
+        script_key script = {};
+        core::json::document shown = {};    // before the edit
+        bool reset = false;                 // back to the code's value
     };
 
     // One Inspector's selection. Handles are checked as well as guids, including on a return from Play.
@@ -98,18 +122,33 @@ namespace conjure::editor::ui {
                 inspector_values values = {};
             };
 
+            struct script_group {
+                script_key key = {};
+                std::string name = {};      // the class's, where an object stores it
+                usize count = 0;
+                usize enabled = 0;
+                usize running = 0;
+                usize place = 0;            // on the last selected object, for the order of the sections alone
+                bool wasCommon = false;
+                bool followsCode = false;   // the samples have the code's values where an object holds none
+                std::map<std::string, u32, std::less<>> kinds = {};     // of the class's fields, with the samples
+                inspector_values values = {};
+            };
+
             core::event_subscription mSubscription = {};
             const editor_context *mOwner = nullptr;
             scene_moment mMoment = {};
             u64 mRevision = 0;
             u64 mStructure = 0;
             u64 mSimulation = 0;
+            u64 mClasses = 0;       // of the scripts: a build loads without a new revision of the scene
             bool mStale = true;
             core::uuid mPrimary = {};
             ecs::component_mask mShared = {};
             std::vector<target> mTargets = {};
             std::vector<target> mResolved = {};
             std::map<u16, section> mSections = {};
+            std::vector<script_group> mScripts = {};
             usize mEnabled = 0;
             bool mMixedLayer = false;
             bool mPrefab = false;
@@ -135,7 +174,32 @@ namespace conjure::editor::ui {
             void set_enabled(editor_context &context, bool enabled, ecs::component_id id = {});
             void remove(editor_context &context, ecs::component_id id);
 
+            // The scripts every selected object has, in the last one's order.
+            [[nodiscard]] std::vector<script_key> scripts() const;
+            [[nodiscard]] bool partly_enabled(const script_key &script) const;
+            // During Play. False as soon as one object's does not run, which then lists its own values alone.
+            [[nodiscard]] bool runs_on_all(const script_key &script) const;
+            // The place of the script among those the object has now; nullopt when it has it no longer.
+            [[nodiscard]] std::optional<usize> script_index(
+              editor_context &context,
+              const core::uuid &object,
+              const script_key &script
+            ) const;
+            // 'base' is how long the pointer to the script's fields is (inspector_values::base).
+            [[nodiscard]] inspector_values *read_script(editor_context &context, const script_key &script, usize base);
+            // True when the edit changed an object and is in the history.
+            [[nodiscard]] bool apply_script(editor_context &context, const script_edit &edit);
+            void set_script_enabled(editor_context &context, bool enabled, const script_key &script);
+            void remove_script(editor_context &context, const script_key &script);
+
         private:
+            void count_scripts(editor_context &context);
+            // False once a build that loaded has taken the field of the held edit away, or given it another type.
+            [[nodiscard]] static bool keeps_draft(editor_context &context, const script_group &group);
+            [[nodiscard]] script_group *group_of(const script_key &script);
+            // The targets still stand and hold scripts. Other than ready() it lets a write of this frame pass: what
+            // it guards looks at each object again and trusts no sample.
+            [[nodiscard]] bool scripts_present(editor_context &context) const;
             [[nodiscard]] bool present(editor_context &context, ecs::component_id id) const;
             [[nodiscard]] bool ready(editor_context &context, ecs::component_id id = {}) const;
     };

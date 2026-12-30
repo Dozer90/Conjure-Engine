@@ -83,6 +83,7 @@ namespace conjure::scripting {
 
             table mActive = {};
             table mStaging = {};
+            u64 mRevision = 0;
             bool mStagingOpen = false;
 
         public:
@@ -160,6 +161,14 @@ namespace conjure::scripting {
 
             [[nodiscard]] usize size() const noexcept {
                 return mActive.classes.size();
+            }
+
+            /// <summary>
+            /// Another number each time the active classes were replaced or taken away. What was worked out from a
+            /// class holds only while this stays the same.
+            /// </summary>
+            [[nodiscard]] u64 revision() const noexcept {
+                return mRevision;
             }
 
             /// <summary>

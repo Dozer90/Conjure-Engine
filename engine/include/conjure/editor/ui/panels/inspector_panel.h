@@ -20,8 +20,7 @@
 
 // The inspector (docs/design/04_editor.md D11, 3.5), drawn with the widget kit alone (04b_editor_widget_kit.md 3.16.3,
 // 3.16.5, 3.16.11). A single object uses component.set with a coalesce key per drag. A selection shares the fields
-// of the built-in components on every object. Its property drawers commit one component.set_many per gesture.
-// Script sections always belong to the last object selected.
+// of the components and the scripts on every object. Its property drawers commit one component.set_many per gesture.
 //
 // Top to bottom:
 //
@@ -74,6 +73,7 @@ namespace conjure::editor::ui {
     class asset_part_cache;
     class clip_kinds;
     class inspector_selection;
+    struct script_key;
 
     class CONJURE_API inspector_panel final : public editor_panel {
         friend class editor_workspace;
@@ -350,7 +350,8 @@ namespace conjure::editor::ui {
               std::string_view typeName,
               const core::json::document *value,
               std::optional<usize> scriptEntry,
-              bool missingScript = false
+              bool missingScript = false,
+              const script_key *sharedScript = nullptr
             );
             void draw_add_component(editor_context &context, const kit::property_grid &grid, const core::uuid &guid);
             void refresh_marker_key(editor_context &context, const core::uuid &guid);

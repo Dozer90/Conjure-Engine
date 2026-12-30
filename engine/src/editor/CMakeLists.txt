@@ -795,6 +795,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/project_list_sections.cpp
     ui/panels/project_list_sections.h
     ui/panels/project_settings_panel.cpp
+    ui/panels/script_rows.cpp
+    ui/panels/script_rows.h
     ui/panels/theme_editor_panel.cpp
     ui/panels/toolbar_panel.cpp
     ui/panels/viewport_panel.cpp

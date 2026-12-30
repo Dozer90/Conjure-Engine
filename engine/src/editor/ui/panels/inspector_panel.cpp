@@ -2,7 +2,6 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
-#include "editor/core/project_lists.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/asset_picker.h"
@@ -12,6 +11,7 @@
 #include "editor/ui/panels/asset_parts.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/inspector_selection.h"
+#include "editor/ui/panels/script_rows.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -70,7 +70,6 @@
 #include <tuple>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -238,14 +237,6 @@ namespace conjure::editor::ui {
         }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        /// <summary>
-        /// A script class's namespace, the tag of its section ("Game" of "Game.CellBehaviour"); "" without one.
-        /// </summary>
-        [[nodiscard]] std::string_view class_namespace(std::string_view className) noexcept {
-            const usize dot = className.rfind('.');
-            return dot == std::string_view::npos ? std::string_view() : className.substr(0, dot);
-        }
-
         // One or two short lines, each a label with the full explanation on hover.
         using script_note = std::array<std::string_view, 2>;
         constexpr script_note SCRIPTING_UNAVAILABLE_NOTE = {"Scripts can't run:", "no .NET found"};
@@ -296,324 +287,32 @@ namespace conjure::editor::ui {
             (void) kit::tooltip(hint);
             return found ? missing_action::LOCATE : removed ? missing_action::REMOVE : missing_action::NONE;
         }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         /// <summary>
-        /// The rows of a script's section.
+        /// Leaves out the values the class no longer has, but for those every selected object still holds.
         /// </summary>
-        struct script_rows {
-            core::json::document shown = core::json::document::object();    // the values by field name, in its order
-            std::vector<std::string> readOnly = {};                         // the names of those that take no edit
-        };
-
-        /// <summary>
-        /// What a script's section lists of 'own', the fields its entry holds: they alone without 'defaults' (a running
-        /// script holds every field of its class), with it every field of the class, at the class default where the
-        /// entry holds none or one that does not fit. A field with [HideInInspector] is never listed; a held one the
-        /// class does not have is, and all of them are without a class. The class's fields come in the order of its C#
-        /// code, base classes first (#432), then the others by name. Unknown defaults remain read-only.
-        /// </summary>
-        [[nodiscard]] script_rows script_rows_of(
+        void drop_unshared_values(
+          script_rows &rows,
           const scripting::script_class_info *type,
-          const core::json::value &own,
-          bool defaults
+          const inspector_values &selected
         ) {
-            script_rows rows = {};
-            std::vector<std::string> names = {};
-            if (type != nullptr) {
-                for (const scripting::script_field_info *field : type->fields_in_order()) {
-                    if (!field->meta.root()["hidden"].as_bool(false) && (defaults || own.contains(field->name))) {
-                        names.push_back(field->name);
-                    }
-                }
-            }
-            const auto declared = static_cast<isize>(names.size());
-            for (const core::json::member held : own.members()) {
-                if (type == nullptr || type->find_field(held.key) == nullptr) {
-                    names.emplace_back(held.key);
-                }
-            }
-            std::sort(names.begin() + declared, names.end());
-            for (const std::string &name : names) {
-                const core::json::value held = own[name];
-                const scripting::script_field_info *field = type != nullptr ? type->find_field(name) : nullptr;
-                if (field == nullptr) {
-                    rows.shown.set(name, held);
+            std::vector<std::string> unshared = {};
+            for (const core::json::member field : rows.shown.root().members()) {
+                if (type != nullptr && type->find_field(field.key) != nullptr) {
                     continue;
                 }
-                const core::json::value value = defaults ? scripting::field_value(*field, held) : held;
-                if (!value.is_valid() || value.is_null()) {
-                    rows.shown.set(name, nullptr);
-                    rows.readOnly.push_back(name);
-                    continue;
-                }
-                rows.shown.set(name, scripting::field_numbers(*field, value));
-            }
-            return rows;
-        }
-
-        /// <summary>
-        /// Script metadata pairs each name with a signed payload. Incomplete metadata is not an ordinal list.
-        /// </summary>
-        [[nodiscard]] std::optional<core::reflect::enum_info> script_choices(const core::json::value &meta) {
-            const auto names = meta["enumNames"];
-            const auto values = meta["enumValues"];
-            const auto flags = meta["enumFlags"];
-            if (!names.is_array() || !values.is_array() || names.size() == 0 || names.size() != values.size() ||
-                (flags.is_valid() && !flags.is_bool())) {
-                return std::nullopt;
-            }
-            core::reflect::enum_info choices = {};
-            std::unordered_set<std::string_view> seen = {};
-            choices.isSigned = true;
-            choices.isFlags = flags.as_bool();
-            for (usize index = 0; index < names.size(); ++index) {
-                const std::string_view name = names[index].as_string();
-                const i64 number = values[index].as_i64(std::numeric_limits<i64>::max());
-                if (name.empty() || !values[index].is_integer() || number < std::numeric_limits<i32>::min() ||
-                    number > std::numeric_limits<i32>::max() || !seen.insert(name).second) {
-                    return std::nullopt;
-                }
-                choices.values.emplace_back(name, number);
-            }
-            return choices;
-        }
-
-        /// <summary>
-        /// Only Inspector edits obey [Range]. Integer limits round inwards, float limits to the nearest float.
-        /// Missing endpoints and intervals outside the type's range leave the control unrestricted.
-        /// </summary>
-        [[nodiscard]] std::optional<property_number_range> script_range(const scripting::script_field_info &field) {
-            using kind = scripting::script_field_kind;
-            const auto element = field.kind == kind::LIST ? field.elementKind : field.kind;
-            const auto meta = field.meta.root();
-            if (!meta["min"].is_number() || !meta["max"].is_number() || meta["layerMask"].as_bool()) {
-                return std::nullopt;
-            }
-            f64 low = meta["min"].as_f64();
-            f64 high = meta["max"].as_f64();
-            if (!std::isfinite(low) || !std::isfinite(high) || low >= high) {
-                return std::nullopt;
-            }
-            if (element == kind::INT32 || element == kind::INT64) {
-                const bool narrow = element == kind::INT32;
-                const f64 start = narrow ? static_cast<f64>(std::numeric_limits<i32>::min()) :
-                  static_cast<f64>(std::numeric_limits<i64>::min());
-                // 2^63, the first invalid positive long, also represents long.MaxValue as a double.
-                low = std::max(std::ceil(low), start);
-                high = std::min(std::floor(high), narrow ? -start - 1.0 : -start);
-                if (low >= -start) {
-                    return std::nullopt;
-                }
-            } else if (element == kind::FLOAT) {
-                constexpr f64 LIMIT = static_cast<f64>(std::numeric_limits<f32>::max());
-                if (low > LIMIT || high < -LIMIT) {
-                    return std::nullopt;
-                }
-                low = static_cast<f64>(static_cast<f32>(std::max(low, -LIMIT)));
-                high = static_cast<f64>(static_cast<f32>(std::min(high, LIMIT)));
-            } else if (element != kind::DOUBLE) {
-                return std::nullopt;
-            }
-            if (low > high) {
-                return std::nullopt;
-            }
-            return property_number_range{low, high};
-        }
-
-        /// <summary>
-        /// Bound only what was pasted. An edit to one item must leave even an out-of-range neighbour alone.
-        /// Keep integer input in its own domain, including the low bits of a long beyond double precision.
-        /// </summary>
-        [[nodiscard]] bool prepare_script_paste(const scripting::script_field_info &field, core::json::document &part) {
-            using kind = scripting::script_field_kind;
-            const auto range = script_range(field);
-            if (!range.has_value()) {
-                return true;
-            }
-            const auto element = field.kind == kind::LIST ? field.elementKind : field.kind;
-            const bool integer = element == kind::INT32 || element == kind::INT64;
-            const bool list = part.root().is_array();
-            auto result = list ? core::json::document::array() : core::json::document();
-            const auto write = [&](auto number) {
-                if (list) {
-                    result.push_back(number);
-                } else {
-                    result = core::json::init_value(number).to_document();
-                }
-            };
-            const auto limit = [&](const core::json::value &number) {
-                if (!number.is_number() || !std::isfinite(number.as_f64())) {
-                    return false;
-                }
-                if (!integer) {
-                    write(std::clamp(number.as_f64(), range->minimum, range->maximum));
-                    return true;
-                }
-                if (std::trunc(number.as_f64()) != number.as_f64()) {
-                    return false;
-                }
-                constexpr i64 HIGHEST = std::numeric_limits<i64>::max();
-                const auto low = static_cast<i64>(range->minimum);
-                const auto high = range->maximum >= static_cast<f64>(HIGHEST) ?
-                  HIGHEST : static_cast<i64>(range->maximum);
-                const i64 value = number.as_i64(number.as_f64() < 0.0 ? low : high);
-                write(std::clamp(value, low, high));
-                return true;
-            };
-            if (list) {
-                for (const auto item : part.root()) {
-                    if (!limit(item)) {
-                        return false;
-                    }
-                }
-            } else if (!limit(part.root())) {
-                return false;
-            }
-            part = std::move(result);
-            return true;
-        }
-
-        /// <summary>Use the element type even for an empty list. A vacant reference keeps its wire spelling.</summary>
-        [[nodiscard]] core::json::document new_script_item(scripting::script_field_kind element) {
-            using kind = scripting::script_field_kind;
-            switch (element) {
-                case kind::BOOL:
-                    return core::json::init_value(false).to_document();
-                case kind::ASSET:
-                case kind::STRING:
-                    return core::json::init_value("").to_document();
-                case kind::FLOAT:
-                case kind::DOUBLE:
-                    return core::json::init_value(0.0).to_document();
-                case kind::VEC2:
-                    return core::json::array({0.0, 0.0});
-                case kind::VEC3:
-                    return core::json::array({0.0, 0.0, 0.0});
-                case kind::VEC4:
-                case kind::QUAT:
-                case kind::COLOR:
-                    return core::json::array({0.0, 0.0, 0.0, 0.0});
-                default:
-                    return core::json::init_value(0).to_document();
-            }
-        }
-
-        /// <summary>
-        /// Field details from a script's class, including list elements, asset types, help and bounds. A field the
-        /// class no longer has (nullptr) keeps only what its stored shape says.
-        /// </summary>
-        [[nodiscard]] json_member_info script_member_info(
-          const scripting::script_field_info *field, const engine::project *project
-        ) {
-            json_member_info known = {};
-            if (field == nullptr) {
-                return known;
-            }
-            known.list = field->kind == scripting::script_field_kind::LIST;
-            if (known.list) {
-                known.newItem = new_script_item(field->elementKind);
-                known.elementType = scripting::to_string(field->elementKind);
-            }
-            known.help = field->meta.root()["tooltip"].as_string();
-            known.category = field->meta.root()["category"].as_string();
-            known.range = script_range(*field);
-            switch (known.list ? field->elementKind : field->kind) {
-                case scripting::script_field_kind::FLOAT:
-                    if (known.range.has_value()) {
-                        known.kind = core::reflect::field_kind::F32;
-                    }
-                    break;
-                case scripting::script_field_kind::ENUM:
-                    known.choices = script_choices(field->meta.root());
-                    known.readOnly = !known.choices.has_value();
-                    known.kind = known.readOnly ? core::reflect::field_kind::COUNT : core::reflect::field_kind::ENUM;
-                    break;
-                case scripting::script_field_kind::INT32:
-                    known.kind = core::reflect::field_kind::I32;
-                    if (field->meta.root()["layerMask"].as_bool() && project != nullptr) {
-                        const auto current = project_lists::read(project->description());
-                        if (!current.has_value()) {
-                            break;
-                        }
-                        const auto &lists = current.value();
-                        auto &choices = known.choices.emplace();
-                        choices.isSigned = true;
-                        choices.isFlags = true;
-                        // Unnamed bits stay editable. Sign-extend bit 31 just like the stored Int32 value.
-                        for (usize slot = 0; slot < 32; ++slot) {
-                            const auto label = slot < lists.collisions.size()
-                              ? std::format("{} {}", slot, lists.collision_label(slot))
-                              : std::format("Layer {}", slot);
-                            const i32 bit = slot == 31 ? std::numeric_limits<i32>::min() : (i32{1} << slot);
-                            choices.values.emplace_back(label, bit);
-                        }
-                        known.kind = core::reflect::field_kind::ENUM;
-                    }
-                    break;
-                case scripting::script_field_kind::ENTITY:
-                    known.kind = core::reflect::field_kind::ENTITY;
-                    break;
-                case scripting::script_field_kind::INT64:
-                    known.kind = core::reflect::field_kind::I64;
-                    break;
-                case scripting::script_field_kind::ASSET:
-                    known.kind = core::reflect::field_kind::ASSET_REF;
-                    known.assetType = field->meta.root()["assetType"].as_string();
-                    break;
-                default:
-                    break;
-            }
-            return known;
-        }
-
-        /// <summary>
-        /// True when 'item' may be pasted over the value of this field: one a script reads as the field's
-        /// (is_value_compatible), and for a whole number one that is whole and in its range.
-        /// </summary>
-        [[nodiscard]] bool fits_script_field(const scripting::script_field_info &field, const core::json::value &item) {
-            using scripting::script_field_kind;
-            if (!scripting::is_value_compatible(field.kind, field.elementKind, item)) {
-                return false;
-            }
-            const bool list = field.kind == script_field_kind::LIST;
-            const script_field_kind kind = list ? field.elementKind : field.kind;
-            const bool narrow = kind == script_field_kind::INT32 || kind == script_field_kind::ENUM;
-            if (!narrow && kind != script_field_kind::INT64) {
-                return true;
-            }
-            const auto whole = [narrow](const core::json::value &number) {
-                const f64 value = number.as_f64();
-                const bool inRange = value >= static_cast<f64>(std::numeric_limits<i32>::min()) &&
-                  value <= static_cast<f64>(std::numeric_limits<i32>::max());
-                return std::trunc(value) == value && (inRange || !narrow);
-            };
-            if (!list) {
-                return whole(item);
-            }
-            for (const core::json::value element : item) {
-                if (!whole(element)) {
-                    return false;
+                const auto holds = [&field](const core::json::document &sample) {
+                    return sample.root().contains(field.key);
+                };
+                if (!std::ranges::all_of(selected.samples, holds)) {
+                    unshared.emplace_back(field.key);
                 }
             }
-            return true;
-        }
-
-        /// <summary>
-        /// The values a script's fields start with in its code, by name and as the rows show them. A field nobody sees,
-        /// or whose default is not known, is not in it.
-        /// </summary>
-        [[nodiscard]] core::json::document script_defaults(const scripting::script_class_info *type) {
-            core::json::document defaults = core::json::document::object();
-            if (type == nullptr) {
-                return defaults;
+            for (const std::string &name : unshared) {
+                (void) rows.shown.erase(name);
             }
-            for (const scripting::script_field_info &field : type->fields) {
-                const core::json::value start = field.defaultValue.root();
-                if (start.is_valid() && !start.is_null() && !field.meta.root()["hidden"].as_bool(false)) {
-                    defaults.set(field.name, scripting::field_numbers(field, start));
-                }
-            }
-            return defaults;
         }
 #endif
 
@@ -851,6 +550,70 @@ namespace conjure::editor::ui {
                 );
             }
         }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        /// <summary>
+        /// True when a pin keeps an item of the list at 'list', or a part of one, whose index is in ['first', 'end').
+        /// </summary>
+        [[nodiscard]] bool pins_items(
+          editor_context &context,
+          const core::uuid &guid,
+          std::string_view component,
+          std::string_view list,
+          usize first,
+          usize end
+        ) {
+            for (const persist_entry &pin : context.play().persisted().entries()) {
+                if (pin.entity != guid || pin.component != component || pin.scope != persist_scope::FIELD ||
+                  !pointer_within(pin.pointer, list) || pin.pointer.size() == list.size()) {
+                    continue;
+                }
+                const auto rest = std::string_view(pin.pointer).substr(list.size() + 1);
+                usize item = 0;
+                const auto parsed = std::from_chars(rest.data(), rest.data() + rest.size(), item);
+                if (parsed.ec == std::errc() && item >= first && item < end) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// A list of a shared script whose items were taken out or moved. Its place is given below the script's fields,
+        /// which stand at another path on each object.
+        /// </summary>
+        struct moved_items {
+            std::string path = {};
+            std::string pointer = {};
+            usize first = 0;
+            usize end = 0;
+            std::vector<core::uuid> objects = {};
+        };
+
+        /// <summary>
+        /// Keeps the whole list, with its new order, on each object that had one of these items pinned.
+        /// </summary>
+        void pin_moved_items(
+          editor_context &context,
+          const inspector_selection &selection,
+          const script_key &script,
+          const moved_items &moved
+        ) {
+            for (const core::uuid &object : moved.objects) {
+                const std::optional<usize> index = selection.script_index(context, object, script);
+                if (!index.has_value()) {
+                    continue;
+                }
+                const std::string list = std::format("/scripts/{}/fields{}", *index, moved.pointer);
+                if (pins_items(context, object, SCRIPT_SECTION, list, moved.first, moved.end)) {
+                    persist_request request = {};
+                    request.entity = context.scene().find_guid(object);
+                    request.path = std::format("{}.scripts[{}].fields{}", SCRIPT_SECTION, *index, moved.path);
+                    pin_or_warn(context, std::move(request));
+                }
+            }
+        }
+#endif
 
         void unpin_or_warn(editor_context &context, const persist_unpin_request &request) {
             const core::result<usize> removed = context.play().unpin(request);
@@ -1125,6 +888,10 @@ namespace conjure::editor::ui {
         [[nodiscard]] std::string switch_hint(std::string_view title, bool enabled) {
             return enabled ? std::format("Enabled: click to switch {} off", title) :
               std::format("Off: click to switch {} on", title);
+        }
+
+        [[nodiscard]] std::string_view switch_all_hint(bool enables) noexcept {
+            return enables ? "Enable on all selected objects" : "Disable on all selected objects";
         }
 
         void toggle_switch(
@@ -1696,7 +1463,10 @@ namespace conjure::editor::ui {
                 continue;
             }
             const std::string registered = access::component_name(context.components(), id);
-            if (mSelection && registered != SCRIPT_SECTION && !mSelection->common(id)) {
+            // Objects that all hold scripts need not have one in common.
+            const bool shared = !mSelection ||
+              (registered == SCRIPT_SECTION ? !mSelection->scripts().empty() : mSelection->common(id));
+            if (!shared) {
                 continue;
             }
             draw_component(context, grid, primary, registered);
@@ -2508,7 +2278,7 @@ namespace conjure::editor::ui {
         }
 #endif
         const std::string key = std::string(typeName);
-        const bool multi = mSelection && typeName != SCRIPT_SECTION;
+        const bool multi = mSelection != nullptr;
         const bool playing = !multi && !context.play().is_editing();
         // Only an open section reads its component (a collapsed one is read for its change marker alone).
         const bool predictedOpen = grid.section_open(key, true);
@@ -2544,8 +2314,7 @@ namespace conjure::editor::ui {
             props.partlyChecked = multi && mSelection->partly_enabled(id.value());
             if (multi) {
                 props.checkScope = mSelectionScope;
-                hint = props.partlyChecked || !enabled ? "Enable on all selected objects" :
-                  "Disable on all selected objects";
+                hint = switch_all_hint(props.partlyChecked || !enabled);
             }
             props.checkLabel = "Enabled";
             props.checkHint = hint;
@@ -2753,8 +2522,11 @@ namespace conjure::editor::ui {
         if (!id.has_value() || entity.is_null()) {
             return;
         }
-        const bool playing = !context.play().is_editing();
-        const bool pinnable = playing && pinnable_component(scene, id.value());
+        // Several objects have no pins and no change marks here, as in the components they share.
+        const bool multi = mSelection != nullptr;
+        const bool running = !context.play().is_editing();
+        const bool playing = running && !multi;
+        const bool pinnable = running && pinnable_component(scene, id.value());
         const pin_state entityState = playing ? entity_pin_state(context, guid) : pin_state::OFF;
         const pin_state componentState = playing ?
           component_pin_state(context, guid, entityState, typeName) :
@@ -2763,7 +2535,8 @@ namespace conjure::editor::ui {
         const std::optional<core::json::document> *before = marker != nullptr ? &marker->before : nullptr;
         const bool added = playing && added_in_play(context, guid, id.value());
         const core::json::document live = value;
-        const std::string valueScope = guid.to_string();
+        const std::string valueScope = multi ? std::format("{}/{}", guid.to_string(), mSelectionScope) :
+          guid.to_string();
         const entity_name_fn entityName = entity_names(scene);
         const asset_name_fn assetName = asset_names(context);
         const asset_kind_fn assetKind = asset_kinds(context, *mClipKinds);
@@ -2776,20 +2549,27 @@ namespace conjure::editor::ui {
         bool discrete = false;
         std::string listToPin = {};
         std::optional<usize> toggle = std::nullopt;
-        const usize count = live.root()["scripts"].size();
-        for (usize index = 0; index < count; ++index) {
+        // Of several objects: the scripts they share, and what this frame does to them. All of it waits for the end
+        // of the loop, as a write during Play runs the game's callbacks, which may move what the loop looks at.
+        const std::vector<script_key> shared = multi ? mSelection->scripts() : std::vector<script_key>();
+        std::vector<std::pair<script_edit, std::optional<moved_items>>> edits = {};
+        std::optional<std::pair<script_key, bool>> switched = std::nullopt;
+        const usize count = multi ? shared.size() : live.root()["scripts"].size();
+        for (usize number = 0; number < count; ++number) {
+            const script_key script = multi ? shared[number] : script_key();
+            const std::optional<usize> slot = multi ? mSelection->script_index(context, guid, script) : number;
+            if (!slot.has_value()) {
+                continue;       // the game took it away since the objects were compared
+            }
+            const usize index = *slot;
             const core::json::value entry = live.root()["scripts"][index];
             const u64 hash = entry["hash"].as_u64(0);
             const std::string_view stored = entry["class"].as_string("");
             const script_section *status = scripts != nullptr ? &scripts->section(hash, stored) : nullptr;
-            const bool missing = status != nullptr && status->state == engine::script_section_state::MISSING;
-            // The last loaded build still knows the fields while the next one is being compiled.
-            const scripting::script_class_info *type = scripts != nullptr ? scripts->class_info(hash) :
-              runtime != nullptr ? runtime->classes().find(hash) : nullptr;
-            const std::string_view className = status != nullptr ? std::string_view(status->name) : stored;
-            const std::string_view nameSpace = class_namespace(className);
-            const std::string_view shortName = nameSpace.empty() ? className : className.substr(nameSpace.size() + 1);
-            const std::string_view title = missing ? "Missing Script" : shortName.empty() ? "Script" : shortName;
+            const script_names names = script_names_of(status, stored);
+            const bool missing = names.missing;
+            const std::string_view title = names.title;
+            const scripting::script_class_info *type = script_class_of(context, hash);
             const std::string key = section_key(typeName, std::format("/scripts/{}", index));
             const std::string fieldsPointer = std::format("/scripts/{}/fields", index);
             const std::string fieldsPath = std::format("{}.scripts[{}].fields", typeName, index);
@@ -2812,7 +2592,7 @@ namespace conjure::editor::ui {
             kit::property_section_props props = {};
             props.title = title;
             props.icon = missing ? "asset.problem" : icon_of(typeName);
-            props.tag = missing ? (className.empty() ? "unknown class" : className) : nameSpace;
+            props.tag = missing ? (names.full.empty() ? "unknown class" : names.full) : names.nameSpace;
             props.keepTitle = true;
             props.problem = status != nullptr && status->state == engine::script_section_state::FILE_ERROR;
             std::string reason = {};
@@ -2827,6 +2607,11 @@ namespace conjure::editor::ui {
                 props.checked = entry["enabled"].as_bool(true);
                 props.checkLabel = "Enabled";
                 hint = switch_hint(title, *props.checked);
+                if (multi) {
+                    props.partlyChecked = mSelection->partly_enabled(script);
+                    props.checkScope = mSelectionScope;
+                    hint = switch_all_hint(props.partlyChecked || !*props.checked);
+                }
                 props.checkHint = hint;
             }
             props.marks.changedByPlay = entryChanged;
@@ -2834,6 +2619,10 @@ namespace conjure::editor::ui {
             props.marks.pin = state;
             props.pinLabel = added && state == pin_state::OFF ? ADDED_COMPONENT_PIN_TEXT :
               pin_text(SCRIPT_PIN_TEXTS, state);
+            if (multi && pinnable) {
+                props.marks.pinDisabled = true;
+                props.pinLabel = SINGLE_OBJECT_HINT;
+            }
             props.changeLabel = CHANGED_TEXT;
             // A script's label width is its class's, whichever entity or slot shows it (the owner's round 5 look: "I
             // think width should be per component"); a script with no class shares its component type's.
@@ -2847,31 +2636,56 @@ namespace conjure::editor::ui {
             }
             kit::property_section section(grid, key, props);
             if (section.check_pressed() && !missing) {
-                toggle = index;
+                if (multi) {
+                    switched.emplace(script, props.partlyChecked || !*props.checked);
+                } else {
+                    toggle = index;
+                }
             }
-            if (section.pin_pressed()) {
+            if (!multi && section.pin_pressed()) {
                 toggle_pin(context, guid, state, typeName, fieldsPath);
             }
             if (!missing && section.open_requested()) {
                 support::fire_command(context, "script.open", open_script_args(entry, false));
             }
-            if (draw_component_menu(context, section, guid, typeName, &live, index, missing)) {
+            const script_key *menuScript = multi ? &script : nullptr;
+            if (draw_component_menu(context, section, guid, typeName, &live, index, missing, menuScript)) {
                 return;
             }
             if (!section.open()) {
                 continue;
             }
-            const script_rows rows = script_rows_of(type, entry["fields"], !playing && !missing);
+            script_rows rows = script_rows_of(type, entry["fields"], !running && !missing);
+            inspector_values *selected = nullptr;
+            if (multi) {
+                selected = mSelection->read_script(context, script, fieldsPointer.size());
+                if (selected == nullptr) {
+                    section.note("Cannot read this component on every selected object.");
+                    continue;
+                }
+                drop_unshared_values(rows, type, *selected);
+            }
             const scripting::script_entry *instance = component != nullptr && runtime != nullptr ?
               runtime->entry({component->setHandle, static_cast<u8>(index)}) : nullptr;
+            const bool runs = multi ? mSelection->runs_on_all(script) : instance != nullptr && instance->is_live();
             if (missing) {
-                const bool prefab = scene.world().has_raw(entity, scene.ids().prefabInstance) ||
+                const bool prefab = (multi && mSelection->has_prefab()) ||
+                  scene.world().has_raw(entity, scene.ids().prefabInstance) ||
                   scene.world().has_raw(entity, scene.ids().prefabLink);
-                const missing_action action = missing_script_actions(section, playing, prefab);
+                // A press on Remove belongs to the objects it began on.
+                std::optional<kit::id_scope> targets = std::nullopt;
+                if (multi) {
+                    targets.emplace(mSelectionScope);
+                }
+                const missing_action action = missing_script_actions(section, running, prefab);
                 if (action == missing_action::LOCATE) {
                     mLocateRequest = hash;
                 } else if (action == missing_action::REMOVE) {
-                    remove_inspected_entry(context, guid, typeName, &live, index);
+                    if (multi) {
+                        mSelection->remove_script(context, script);
+                    } else {
+                        remove_inspected_entry(context, guid, typeName, &live, index);
+                    }
                     return;
                 }
             } else if (props.problem) {
@@ -2892,7 +2706,7 @@ namespace conjure::editor::ui {
                 note_lines(section, SCRIPTING_UNAVAILABLE_NOTE, SCRIPTING_UNAVAILABLE_HINT);
             } else if (status == nullptr && type == nullptr) {
                 note_lines(section, {"Not compiled yet", ""}, "Use Assets > Compile scripts.");
-            } else if (playing && (instance == nullptr || !instance->is_live())) {
+            } else if (running && !runs) {
                 note_lines(section, SCRIPT_NOT_RUNNING_NOTE, "Not running. Only its own values are listed.");
             } else if (rows.shown.root().size() == 0) {
                 section.note("No fields.");
@@ -2919,6 +2733,7 @@ namespace conjure::editor::ui {
                 return known;
             };
             property_marks marks = {};
+            std::optional<moved_items> moved = std::nullopt;
             if (playing) {
                 marks.marks = [&](const property_field &field) {
                     ++mFieldsMarked;
@@ -2949,19 +2764,25 @@ namespace conjure::editor::ui {
                 // A pin follows a path. If that path will no longer name the same item, keep the new
                 // order and its values together. A vector component pin also lies below the item.
                 marks.itemsShifted = [&](const property_field &field, usize first, usize end) {
-                    for (const auto &pin : context.play().persisted().entries()) {
-                        if (pin.entity != guid || pin.component != typeName || pin.scope != persist_scope::FIELD ||
-                          !pointer_within(pin.pointer, field.pointer) || pin.pointer.size() == field.pointer.size()) {
-                            continue;
-                        }
-                        const auto rest = std::string_view(pin.pointer).substr(field.pointer.size() + 1);
-                        usize item = 0;
-                        const auto parsed = std::from_chars(rest.data(), rest.data() + rest.size(), item);
-                        if (parsed.ec == std::errc() && item >= first && item < end) {
-                            listToPin = field.path;
-                            break;
-                        }
+                    if (pins_items(context, guid, typeName, field.pointer, first, end)) {
+                        listToPin = field.path;
                     }
+                };
+            } else if (props.marks.pinDisabled) {
+                marks.marks = [missing, typeName](const property_field &field) {
+                    property_field_marks out = {};
+                    out.marks.pinnable = !missing && pinnable_field(typeName, field.pointer);
+                    out.marks.pinDisabled = true;
+                    out.pinLabel = SINGLE_OBJECT_HINT;
+                    return out;
+                };
+                // No object is pinned from here, but one can have pins of its own that follow the items.
+                marks.itemsShifted = [&](const property_field &field, usize first, usize end) {
+                    moved.emplace();
+                    moved->path = field.path.substr(fieldsPath.size());
+                    moved->pointer = field.pointer.substr(fieldsPointer.size());
+                    moved->first = first;
+                    moved->end = end;
                 };
             }
             property_walk walk = {};
@@ -2971,7 +2792,7 @@ namespace conjure::editor::ui {
             walk.listEdit = &mListEdit;
             walk.basePath = fieldsPath;
             walk.basePointer = fieldsPointer;
-            walk.marks = playing ? &marks : nullptr;
+            walk.marks = playing || props.marks.pinDisabled ? &marks : nullptr;
             walk.entityName = &entityName;
             walk.objects = &mObjects;
             walk.assetName = mAdvanced ? nullptr : &assetName;
@@ -2984,6 +2805,7 @@ namespace conjure::editor::ui {
             property_values values = {};
             values.defaults = &defaults;
             values.disableFields = missing;
+            values.selection = selected;
             const auto declaration = [type](std::string_view place) {
                 const std::string_view name = place.substr(1, place.find('/', 1) - 1);
                 return type != nullptr ? type->find_field(name) : nullptr;
@@ -3021,39 +2843,35 @@ namespace conjure::editor::ui {
                 reset = true;
             };
             walk.values = &values;
-            if (mDrawers->draw_json(title, fields, missing, section, walk) && !missing) {
-                // Only what was edited becomes the entity's own: a default written with it would no longer follow the
-                // script's code.
-                core::json::document own = entry["fields"].is_object() ?
-                  core::json::document::from_value(entry["fields"]) :
-                  core::json::document::object();
-                bool edited = false;
-                for (const core::json::member field : fields.root().members()) {
-                    if (field.item == rows.shown.root()[field.key]) {
-                        continue;
+            const bool drawnEdit = mDrawers->draw_json(title, fields, missing, section, walk);
+            if (selected != nullptr) {
+                if (!missing && !selected->writes.empty()) {
+                    if (moved.has_value()) {
+                        moved->objects = selected->objects;
                     }
-                    edited = true;
+                    edits.emplace_back(
+                      script_edit{.script = script, .shown = std::move(rows.shown), .reset = reset}, std::move(moved)
+                    );
+                }
+                continue;
+            }
+            if (drawnEdit && !missing) {
+                for (const core::json::member field : fields.root().members()) {
                     const scripting::script_field_info *declared =
                       type != nullptr ? type->find_field(field.key) : nullptr;
-                    if (declared != nullptr) {
-                        using kind = scripting::script_field_kind;
-                        const auto element = declared->kind == kind::LIST ? declared->elementKind : declared->kind;
-                        discrete = discrete || (declared->kind == kind::LIST && kit::drag_of_frame() == 0) ||
-                          element == kind::ENUM || element == kind::ENTITY ||
-                          element == kind::ASSET;
+                    if (declared == nullptr || field.item == rows.shown.root()[field.key]) {
+                        continue;
                     }
-                    if (reset && !playing && same_json_value(field.item, defaults.root()[field.key])) {
-                        // Back to the code's value: the entity holds none of its own, so it follows the code again. A
-                        // running script holds every field, so there the value is written.
-                        (void) own.erase(field.key);
-                    } else if (declared != nullptr) {
-                        own.set(field.key, scripting::field_numbers(*declared, field.item));
-                    } else {
-                        own.set(field.key, field.item);
-                    }
+                    using kind = scripting::script_field_kind;
+                    const auto element = declared->kind == kind::LIST ? declared->elementKind : declared->kind;
+                    discrete = discrete || (declared->kind == kind::LIST && kit::drag_of_frame() == 0) ||
+                      element == kind::ENUM || element == kind::ENTITY || element == kind::ASSET;
                 }
-                if (edited) {
-                    (void) value.set_pointer(fieldsPointer, own);
+                if (fields != rows.shown) {
+                    const core::json::document *codeValues = reset && !playing ? &defaults : nullptr;
+                    (void) value.set_pointer(
+                      fieldsPointer, own_fields_after(type, entry["fields"], rows.shown, fields, codeValues)
+                    );
                     changed = true;
                 }
             }
@@ -3071,6 +2889,14 @@ namespace conjure::editor::ui {
                 request.path = std::move(listToPin);
                 pin_or_warn(context, std::move(request));
             }
+        }
+        for (const auto &[edit, moved] : edits) {
+            if (mSelection->apply_script(context, edit) && moved.has_value()) {
+                pin_moved_items(context, *mSelection, edit.script, *moved);
+            }
+        }
+        if (switched) {
+            mSelection->set_script_enabled(context, switched->second, switched->first);
         }
         // A field losing focus may also have committed its whole set this frame. Switch after that write.
         if (toggle) {
@@ -3093,10 +2919,11 @@ namespace conjure::editor::ui {
       std::string_view typeName,
       const core::json::document *value,
       std::optional<usize> scriptEntry,
-      bool missingScript
+      bool missingScript,
+      const script_key *sharedScript
     ) {
         // The header's open state stays with the component. A pending Remove belongs to these targets only.
-        const bool multi = mSelection && typeName != SCRIPT_SECTION;
+        const bool multi = mSelection != nullptr;
         std::optional<kit::id_scope> targets = {};
         if (multi) {
             targets.emplace(mSelectionScope);
@@ -3151,7 +2978,9 @@ namespace conjure::editor::ui {
           (!missingScript || context.play().is_editing());
         const kit::menu_item_props remove = {.label = REMOVE_ITEM, .emphasis = kit::tone::ERR, .enabled = removable};
         if (kit::menu_item(REMOVE_ITEM, remove)) {
-            if (multi) {
+            if (sharedScript != nullptr) {
+                mSelection->remove_script(context, *sharedScript);
+            } else if (multi) {
                 mSelection->remove(context, id.value());
             } else {
                 remove_inspected_entry(context, guid, typeName, value, scriptEntry);

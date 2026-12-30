@@ -1902,6 +1902,14 @@ As built (2026-12-28), what the first games asked for:
 - **AI Session** (#498; `panels/session_actions`). One row for each request with its time, what it does, to what, and
   how it ended. A row opens to the command and its reply as JSON, each with Copy, and a batch to its commands. The
   newest 500 are kept. The footer says whether the server runs, its port, and the number of agents.
+- **Several objects in the Inspector** (#461). It shows the components and scripts that every selected object has, in
+  the order of the last one selected, and an edit goes to all of them as one `component.set_many` and one Undo step.
+  What some objects lack is hidden and counted in a line below, so everything on screen changes every object. Two
+  scripts are the same when they have the same class and the same turn on their object, the first with the first;
+  their places may differ. A dash marks a difference. A typed text gives each object what it would give with only that
+  object selected, and when one object refuses it, none is changed. In Edit a script's field without a value of its
+  own goes on following the code unless it is edited, and Reset takes the own value away. During Play Reset writes the
+  code's value. Pins, Copy, and the prefab actions need one object.
 - **Scene settings** (#493). The Inspector shows the scene's own settings while the scene's row is selected in the
   Hierarchy: the sky's picture, brightness, and rotation (the scene's `environment` component, whose entity is made at
   the first edit when there is none) and the gravity, which may follow the project's (`scene.set_settings`).

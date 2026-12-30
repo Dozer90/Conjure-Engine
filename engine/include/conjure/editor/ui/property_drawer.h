@@ -312,7 +312,7 @@ namespace conjure::editor::ui {
         std::string_view colourDefault = "rgba";
         // Before fits, constrain the clipboard copy as for a typed edit. False refuses it. Reset bypasses this.
         std::function<bool(const property_field &, core::json::document &)> preparePaste = {};
-        inspector_values *selection = nullptr;  // only while editing several built-in components
+        inspector_values *selection = nullptr;  // only while several objects are edited together
     };
 
     /// <summary>

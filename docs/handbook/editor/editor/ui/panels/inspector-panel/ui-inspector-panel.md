@@ -259,7 +259,8 @@ class CONJURE_API inspector_panel final : public editor_panel
     std::string_view typeName,
     <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> *value,
     std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt; scriptEntry,
-    <span class="k">bool</span> missingScript = false);</code></pre></div>
+    <span class="k">bool</span> missingScript = false,
+    <span class="k">const</span> <a href="../inspector-panel.html">script_key</a> *sharedScript = nullptr);</code></pre></div>
 
 #### `draw_entity_block` {#function-draw-entity-block}
 

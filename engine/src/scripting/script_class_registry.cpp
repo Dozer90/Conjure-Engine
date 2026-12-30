@@ -138,6 +138,7 @@ void script_class_registry::commit_staging() {
     mActive = std::move(mStaging);
     mStaging = {};
     mStagingOpen = false;
+    ++mRevision;
 }
 
 void script_class_registry::discard_staging() {
@@ -169,6 +170,7 @@ void script_class_registry::clear() {
     mActive = {};
     mStaging = {};
     mStagingOpen = false;
+    ++mRevision;
 }
 
 

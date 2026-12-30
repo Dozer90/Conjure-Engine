@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/inspector_panel.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The inspector, drawn with the widget kit alone. A single object uses <code>component.set</code> with a coalesce key per drag. A selection shares the fields of the built-in components on every object. Its property drawers commit one <code>component.set_many</code> per gesture. Script sections always belong to the last object selected.</p>
+<p>The inspector, drawn with the widget kit alone. A single object uses <code>component.set</code> with a coalesce key per drag. A selection shares the fields of the components and the scripts on every object. Its property drawers commit one <code>component.set_many</code> per gesture.</p>
 
 ## Structs
 
@@ -44,6 +44,12 @@ class clip_kinds;
 
 ```cpp
 class inspector_selection;
+```
+
+### `ui::script_key` {#symbol-ui-script-key}
+
+```cpp
+struct script_key;
 ```
 
 ### `ui::support::tracked_command` {#symbol-ui-support-tracked-command}

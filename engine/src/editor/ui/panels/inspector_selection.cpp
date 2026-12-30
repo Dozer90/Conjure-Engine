@@ -3,6 +3,7 @@
 #include "editor/core/component_access.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/entity_menu.h"
+#include "editor/ui/panels/script_rows.h"
 
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
@@ -15,16 +16,94 @@
 #include "conjure/core/log.h"
 #include "conjure/ecs/world.h"
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "editor/core/script_build.h"
+    #include "conjure/scripting/script_component.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
+
+#include <algorithm>
 #include <array>
 #include <format>
 #include <utility>
 
 namespace conjure::editor::ui {
 
+    namespace {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        static_assert(SCRIPT_SECTION == scripting::SCRIPT_COMPONENT_NAME);
+
+        // The script on one object, looked up there. Not valid when the object does not have it.
+        [[nodiscard]] scripting::script_entry_id entry_on(
+          const scripting::script_runtime &runtime,
+          ecs::entity entity,
+          const script_key &script
+        ) {
+            usize earlier = 0;
+            for (const auto id : runtime.scripts_of(entity)) {
+                const auto *entry = runtime.entry(id);
+                if (entry == nullptr || entry->classHash != script.hash) {
+                    continue;
+                }
+                if (earlier == script.turn) {
+                    return id;
+                }
+                ++earlier;
+            }
+            return {};
+        }
+
+        // A field's type as one number; 0 for a value the class does not have.
+        [[nodiscard]] u32 field_shape(const scripting::script_field_info *field) noexcept {
+            if (field == nullptr) {
+                return 0;
+            }
+            const bool list = field->kind == scripting::script_field_kind::LIST;
+            return 1 + static_cast<u32>(field->kind) * 256 + (list ? static_cast<u32>(field->elementKind) : 0);
+        }
+
+        // What a script's section of one object alone lets a person edit. A field without a known value has a row
+        // there too, but takes no edit, so it is none here.
+        [[nodiscard]] core::json::document editable_rows(
+          editor_context &context,
+          const script_key &script,
+          const scripting::script_class_info *type,
+          const core::json::value &own
+        ) {
+            script_rows rows = script_rows_of(type, own, follows_code(context, script.hash));
+            for (const std::string &name : rows.readOnly) {
+                (void) rows.shown.erase(name);
+            }
+            return std::move(rows.shown);
+        }
+
+        [[nodiscard]] std::string hidden_script_title(
+          editor_context &context,
+          const script_key &script,
+          std::string_view stored
+        ) {
+            constexpr std::array<std::string_view, scripting::MAX_SCRIPTS_PER_ENTITY> TURNS = {
+              "", " (second)", " (third)", " (fourth)", " (fifth)", " (sixth)", " (seventh)", " (eighth)",
+            };
+            if (const auto *type = script_class_of(context, script.hash)) {
+                stored = type->fullName;
+            }
+            auto *scripts = context.scripts();
+            const auto *status = scripts != nullptr ? &scripts->section(script.hash, stored) : nullptr;
+            const std::string_view turn = TURNS[std::min(script.turn, TURNS.size() - 1)];
+            return std::format("{}{}", script_names_of(status, stored).title, turn);
+        }
+#endif
+    }
+
     bool entity_level_component(const scene::scene &scene, ecs::component_id id) noexcept {
         const scene::scene_component_ids &ids = scene.ids();
         return id == ids.name || id == ids.guid || id == ids.parent || id == ids.disabled || id == ids.layer ||
           id == ids.prefabInstance || id == ids.prefabLink;
+    }
+
+    core::json::value inspector_values::stored(usize object, std::string_view pointer) const {
+        return samples[object].at_pointer(pointer.substr(base));
     }
 
     inspector_difference &inspector_values::difference(std::string_view pointer) {
@@ -33,9 +112,9 @@ namespace conjure::editor::ui {
             return it->second;
         }
         inspector_difference &result = fields[std::string(pointer)];
-        const auto first = samples.front().at_pointer(pointer);
-        for (const auto &sample : samples) {
-            const auto part = sample.at_pointer(pointer);
+        const auto first = stored(0, pointer);
+        for (usize object = 0; object < samples.size(); ++object) {
+            const auto part = stored(object, pointer);
             if (!part.is_valid()) {
                 result.missing = true;
             }
@@ -71,7 +150,13 @@ namespace conjure::editor::ui {
         const scene::scene &scene = context.scene();
         const u64 frame = context.play().simulation_frame();
         const bool sameScene = attached && mMoment == context.moment();
-        if (context.play().is_editing() && sameScene && !mStale && mRevision == context.revision() &&
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const u64 classes = script_class_revision(context);
+#else
+        const u64 classes = 0;
+#endif
+        const bool sameClasses = mClasses == classes;
+        if (context.play().is_editing() && sameScene && !mStale && mRevision == context.revision() && sameClasses &&
           mStructure == scene.structure_version()) {
             return !mTargets.empty();
         }
@@ -100,9 +185,10 @@ namespace conjure::editor::ui {
             mTargets.swap(mResolved);
             mPrimary = primary;
             mSections.clear();
+            mScripts.clear();
         } else {
             // Commands update immediately. Bound the cost of comparing values changed by scripts.
-            if (mShared == shared && mRevision == context.revision() && frame >= mSimulation &&
+            if (mShared == shared && mRevision == context.revision() && sameClasses && frame >= mSimulation &&
               frame - mSimulation < inspector_panel::OVERRIDE_RECOUNT_FRAMES) {
                 return !mTargets.empty();
             }
@@ -113,11 +199,25 @@ namespace conjure::editor::ui {
                 state.values.fields.clear();
                 state.values.samples.clear();
             }
+            for (auto &group : mScripts) {
+                group.wasCommon = group.count == mTargets.size();
+                group.count = 0;
+                group.enabled = 0;
+                group.running = 0;
+                if (!sameClasses && !keeps_draft(context, group)) {
+                    // A held slider would go on in the new type, from the old one's value.
+                    group.values.draft = {};
+                    ++scope;
+                }
+                group.values.fields.clear();
+                group.values.samples.clear();
+            }
         }
         mMoment = context.moment();
         mRevision = context.revision();
         mShared = shared;
         mSimulation = frame;
+        mClasses = classes;
         mEnabled = 0;
         mMixedLayer = false;
         mPrefab = false;
@@ -151,6 +251,12 @@ namespace conjure::editor::ui {
             }
         }
         usize omitted = 0;
+        const auto omit = [this, &omitted](std::string_view name) {
+            if (++omitted > 1) {
+                mNames += "\n";
+            }
+            mNames += name;
+        };
         for (auto &[index, state] : mSections) {
             if (state.wasCommon && state.count != mTargets.size()) {
                 // With this section absent its widgets retire. Keep other sections' active edits.
@@ -161,12 +267,18 @@ namespace conjure::editor::ui {
             }
             const auto name = access::component_name(context.components(), ecs::component_id{index});
             if (name != SCRIPT_SECTION && !entity_level_component(scene, ecs::component_id{index})) {
-                if (++omitted > 1) {
-                    mNames += "\n";
-                }
-                mNames += display::component_title(name);
+                omit(display::component_title(name));
             }
         }
+        // An object holds all its scripts in one component. Each of them counts as one here.
+        count_scripts(context);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        for (const auto &group : mScripts) {
+            if (group.count != mTargets.size()) {
+                omit(hidden_script_title(context, group.key, group.name));
+            }
+        }
+#endif
         if (omitted > 0) {
             mOmitted = std::format("{} component{} not on all objects", omitted, omitted == 1 ? "" : "s");
         }
@@ -334,4 +446,314 @@ namespace conjure::editor::ui {
         }
         entity_menu::edit_selection(context, "Remove component", steps);
     }
+
+    std::vector<script_key> inspector_selection::scripts() const {
+        std::vector<script_key> shared = {};
+        for (const auto &group : mScripts) {
+            if (group.count == mTargets.size()) {
+                shared.push_back(group.key);
+            }
+        }
+        return shared;
+    }
+
+    bool inspector_selection::partly_enabled(const script_key &script) const {
+        const auto group = std::ranges::find(mScripts, script, &script_group::key);
+        return group != mScripts.end() && group->enabled != 0 && group->enabled != mTargets.size();
+    }
+
+    bool inspector_selection::runs_on_all(const script_key &script) const {
+        const auto group = std::ranges::find(mScripts, script, &script_group::key);
+        return group != mScripts.end() && group->running == mTargets.size();
+    }
+
+    inspector_selection::script_group *inspector_selection::group_of(const script_key &script) {
+        const auto group = std::ranges::find(mScripts, script, &script_group::key);
+        return group != mScripts.end() ? &*group : nullptr;
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    void inspector_selection::count_scripts(editor_context &context) {
+        const auto *runtime = context.scripting();
+        if (runtime == nullptr) {
+            mScripts.clear();
+            return;
+        }
+        std::vector<u64> earlier = {};
+        for (const auto &item : mTargets) {
+            earlier.clear();
+            for (const auto id : runtime->scripts_of(item.entity)) {
+                const auto *entry = runtime->entry(id);
+                if (entry == nullptr) {
+                    continue;
+                }
+                const script_key key = {entry->classHash, static_cast<usize>(
+                  std::ranges::count(earlier, entry->classHash)
+                )};
+                earlier.push_back(entry->classHash);
+                auto *group = group_of(key);
+                if (group == nullptr) {
+                    group = &mScripts.emplace_back();
+                    group->key = key;
+                }
+                ++group->count;
+                if (!entry->has_flag(scripting::script_entry_flags::SWITCHED_OFF)) {
+                    ++group->enabled;
+                }
+                if (entry->is_live()) {
+                    ++group->running;
+                }
+                if (group->name.empty()) {
+                    group->name = entry->className;
+                }
+                if (item.guid == mPrimary) {
+                    group->place = id.entryIndex;
+                }
+            }
+        }
+        std::erase_if(mScripts, [](const script_group &group) { return group.count == 0; });
+        for (auto &group : mScripts) {
+            if (group.wasCommon && group.count != mTargets.size()) {
+                group.values.draft = {};
+            }
+        }
+        std::ranges::stable_sort(mScripts, {}, &script_group::place);
+    }
+
+    bool inspector_selection::keeps_draft(editor_context &context, const script_group &group) {
+        const std::string_view path = group.values.draft.path;
+        constexpr std::string_view FIELDS = ".fields.";
+        const usize fields = path.find(FIELDS);
+        if (fields == std::string_view::npos) {
+            return true;
+        }
+        const std::string_view rest = path.substr(fields + FIELDS.size());
+        const std::string_view name = rest.substr(0, rest.find_first_of(".["));
+        const auto before = group.kinds.find(name);
+        const auto *type = script_class_of(context, group.key.hash);
+        return field_shape(type != nullptr ? type->find_field(name) : nullptr) ==
+          (before != group.kinds.end() ? before->second : 0);
+    }
+
+    bool inspector_selection::scripts_present(editor_context &context) const {
+        const auto *runtime = context.scripting();
+        return runtime != nullptr && !mStale && present(context, runtime->script_component_id());
+    }
+
+    std::optional<usize> inspector_selection::script_index(
+      editor_context &context,
+      const core::uuid &object,
+      const script_key &script
+    ) const {
+        const auto *runtime = context.scripting();
+        if (runtime == nullptr) {
+            return std::nullopt;
+        }
+        const auto id = entry_on(*runtime, context.scene().find_guid(object), script);
+        return id.is_valid() ? std::optional<usize>(id.entryIndex) : std::nullopt;
+    }
+
+    inspector_values *inspector_selection::read_script(
+      editor_context &context,
+      const script_key &script,
+      usize base
+    ) {
+        auto *group = group_of(script);
+        if (group == nullptr) {
+            return nullptr;
+        }
+        auto &values = group->values;
+        values.base = base;
+        // Left over from a frame that ended before its edits were applied, as a click on Remove does.
+        values.writes.clear();
+        // A script goes missing with its file, while the class is still loaded.
+        const bool followsCode = follows_code(context, script.hash);
+        if (group->followsCode != followsCode) {
+            group->followsCode = followsCode;
+            values.samples.clear();
+            values.fields.clear();
+        }
+        if (!values.samples.empty()) {
+            return &values;
+        }
+        if (!scripts_present(context)) {
+            return nullptr;
+        }
+        auto *runtime = context.scripting();
+        const auto *type = script_class_of(context, script.hash);
+        group->kinds.clear();
+        if (type != nullptr) {
+            for (const auto &field : type->fields) {
+                group->kinds.emplace(field.name, field_shape(&field));
+            }
+        }
+        values.samples.reserve(mTargets.size());
+        values.objects.clear();
+        for (const auto &item : mTargets) {
+            const auto own = runtime->collect_entry_fields(entry_on(*runtime, item.entity, script));
+            if (!own.has_value()) {
+                values.samples.clear();
+                return nullptr;
+            }
+            if (item.guid == mPrimary) {
+                values.primary = values.samples.size();
+            }
+            values.samples.push_back(editable_rows(context, script, type, own.value().root()));
+            values.objects.push_back(item.guid);
+        }
+        return &values;
+    }
+
+    bool inspector_selection::apply_script(editor_context &context, const script_edit &edit) {
+        auto *group = group_of(edit.script);
+        if (group == nullptr || group->values.writes.empty()) {
+            return false;
+        }
+        const auto writes = std::exchange(group->values.writes, {});
+        const usize base = group->values.base;
+        if (!scripts_present(context)) {
+            return false;
+        }
+        const auto refused = [] {
+            CONJURE_LOG_WARN(LOG_EDITOR, "Cannot edit this value on every selected object.");
+            return false;
+        };
+        auto *runtime = context.scripting();
+        const auto *type = script_class_of(context, edit.script.hash);
+        const auto defaults = script_defaults(type);
+        // A running script holds every field, so there a Reset writes the code's value.
+        const auto *codeValues = edit.reset && context.play().is_editing() ? &defaults : nullptr;
+        auto sets = core::json::document::array();
+        for (const auto &item : mTargets) {
+            // This object's own place of the script, and its values of now. The samples only describe the picture.
+            const auto id = entry_on(*runtime, item.entity, edit.script);
+            const auto own = runtime->collect_entry_fields(id);
+            if (!own.has_value()) {
+                return refused();
+            }
+            const auto shown = editable_rows(context, edit.script, type, own.value().root());
+            auto edited = shown;
+            for (const auto &write : writes) {
+                const auto pointer = std::string_view(write.pointer).substr(base);
+                const auto before = edited.at_pointer(pointer);
+                if (!before.is_valid() || (write.madeOfShown &&
+                  !same_json_value(shown.at_pointer(pointer), edit.shown.at_pointer(pointer)))) {
+                    return refused();
+                }
+                auto value = write.patch ? core::json::document::from_value(before) : write.value;
+                inspector_memory none = {};     // of angles and hues, which no row of a script shows
+                if (write.patch && !write.patch(value, none)) {
+                    return refused();
+                }
+                if (!same_json_value(before, value.root()) && !edited.set_pointer(pointer, value)) {
+                    return refused();
+                }
+            }
+            const auto kept = own_fields_after(type, own.value().root(), shown, edited, codeValues);
+            if (kept != own.value()) {
+                sets.push_back(core::json::object({
+                  {"entity", item.guid.to_string()},
+                  {"path", std::format("{}.scripts[{}].fields", SCRIPT_SECTION, id.entryIndex)},
+                  {"value", kept},
+                }));
+            }
+        }
+        if (sets.root().size() == 0) {
+            return false;
+        }
+        const std::array steps = {command_request{"component.set_many", core::json::object({{"sets", sets}})}};
+        return entity_menu::edit_selection(context, "Edit selected objects", steps);
+    }
+
+    void inspector_selection::set_script_enabled(editor_context &context, bool enabled, const script_key &script) {
+        if (!scripts_present(context)) {
+            return;
+        }
+        const auto *runtime = context.scripting();
+        std::vector<command_request> steps = {};
+        for (const auto &item : mTargets) {
+            const auto id = entry_on(*runtime, item.entity, script);
+            const auto *entry = runtime->entry(id);
+            if (entry == nullptr) {
+                return;
+            }
+            if (entry->has_flag(scripting::script_entry_flags::SWITCHED_OFF) != enabled) {
+                continue;
+            }
+            steps.push_back({"component.set_enabled", core::json::object({
+              {"entity", item.guid.to_string()}, {"type", SCRIPT_SECTION},
+              {"script", static_cast<u32>(id.entryIndex)}, {"enabled", enabled},
+            })});
+        }
+        entity_menu::edit_selection(context, enabled ? "Enable selection" : "Disable selection", steps);
+    }
+
+    void inspector_selection::remove_script(editor_context &context, const script_key &script) {
+        if (!scripts_present(context)) {
+            return;
+        }
+        const auto *runtime = context.scripting();
+        auto sets = core::json::document::array();
+        std::vector<command_request> steps = {};
+        for (const auto &item : mTargets) {
+            const auto id = entry_on(*runtime, item.entity, script);
+            const auto value = access::read_component(context.scene(), item.entity, runtime->script_component_id());
+            if (!id.is_valid() || !value.has_value()) {
+                return;
+            }
+            auto others = core::json::document::array();
+            usize index = 0;
+            for (const auto entry : value.value().root()["scripts"]) {
+                if (index != id.entryIndex) {
+                    others.push_back(entry);
+                }
+                ++index;
+            }
+            if (others.root().size() == 0) {
+                steps.push_back({"component.remove", core::json::object({
+                  {"entity", item.guid.to_string()}, {"type", SCRIPT_SECTION},
+                })});
+            } else {
+                sets.push_back(core::json::object({
+                  {"entity", item.guid.to_string()}, {"path", std::format("{}.scripts", SCRIPT_SECTION)},
+                  {"value", others},
+                }));
+            }
+        }
+        if (sets.root().size() != 0) {
+            steps.push_back({"component.set_many", core::json::object({{"sets", sets}})});
+        }
+        entity_menu::edit_selection(context, "Remove script", steps);
+    }
+#else
+    void inspector_selection::count_scripts(editor_context &) {}
+
+    bool inspector_selection::keeps_draft(editor_context &, const script_group &) {
+        return true;
+    }
+
+    bool inspector_selection::scripts_present(editor_context &) const {
+        return false;
+    }
+
+    std::optional<usize> inspector_selection::script_index(
+      editor_context &,
+      const core::uuid &,
+      const script_key &
+    ) const {
+        return std::nullopt;
+    }
+
+    inspector_values *inspector_selection::read_script(editor_context &, const script_key &, usize) {
+        return nullptr;
+    }
+
+    bool inspector_selection::apply_script(editor_context &, const script_edit &) {
+        return false;
+    }
+
+    void inspector_selection::set_script_enabled(editor_context &, bool, const script_key &) {}
+
+    void inspector_selection::remove_script(editor_context &, const script_key &) {}
+#endif
 }

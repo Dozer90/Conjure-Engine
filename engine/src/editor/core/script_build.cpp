@@ -429,6 +429,11 @@ namespace conjure::editor {
         return active != nullptr ? active : mNotedClasses.find(classHash);
     }
 
+    u64 script_build::class_revision() const noexcept {
+        // Neither goes down, so the sum changes with each of them.
+        return mNotedClasses.revision() + (mRuntime != nullptr ? mRuntime->classes().revision() : 0);
+    }
+
     void script_build::list_scripts() {
         mList = engine::find_project_scripts(*mDatabase, mAssets);
         // The database reads no script whose .meta is damaged or a copy, so its revision stays when one is edited.

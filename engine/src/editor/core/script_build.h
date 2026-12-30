@@ -270,6 +270,11 @@ namespace conjure::editor {
             [[nodiscard]] const scripting::script_class_info *class_info(u64 classHash) const;
 
             /// <summary>
+            /// Another number each time class_info() may answer differently.
+            /// </summary>
+            [[nodiscard]] u64 class_revision() const noexcept;
+
+            /// <summary>
             /// The section for a component entry. The reference lasts until the build or list changes.
             /// </summary>
             [[nodiscard]] const script_section &section(u64 hash, std::string_view storedName);

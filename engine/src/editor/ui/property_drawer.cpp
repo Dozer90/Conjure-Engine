@@ -84,7 +84,8 @@ namespace conjure::editor::ui {
         u8 axes = 0;
         u8 mixed = 0;
         bool differs = false;
-        const core::reflect::enum_info *flags = nullptr;
+        const core::reflect::enum_info *flags = nullptr;    // whose names the value is stored as; a script's are a
+                                                            // number, and their names end with the row
         i64 mixedFlags = 0;
         i64 toggle = 0;
         bool enable = false;
@@ -363,7 +364,7 @@ namespace conjure::editor::ui {
                     }
                     remember_shown(*mEdit);
                     for (usize index = 0; index < selection->samples.size(); ++index) {
-                        const core::json::value stored = selection->samples[index].at_pointer(mEdit->pointer);
+                        const core::json::value stored = selection->stored(index, mEdit->pointer);
                         if (!stored.is_valid()) {
                             return false;
                         }
@@ -1639,8 +1640,11 @@ namespace conjure::editor::ui {
 
         using representation = property_edit::representation;
 
-        [[nodiscard]] std::optional<i64> flag_bits(const core::reflect::enum_info &info, core::json::value value) {
-            return value.is_integer() ? std::optional<i64>(value.as_i64()) : info.parse_value(value.as_string());
+        [[nodiscard]] std::optional<i64> flag_bits(const core::reflect::enum_info *info, core::json::value value) {
+            if (value.is_integer()) {
+                return value.as_i64();
+            }
+            return info != nullptr ? info->parse_value(value.as_string()) : std::nullopt;
         }
 
         [[nodiscard]] representation display_of(field_kind kind, const property_draw_context &context) {
@@ -1760,7 +1764,7 @@ namespace conjure::editor::ui {
             }
             for (usize index = 0; index < found->second.size(); ++index) {
                 inspector_memory &memory = found->second[index];
-                const auto stored = selection.samples[index].at_pointer(pointer);
+                const auto stored = selection.stored(index, pointer);
                 if (!hues) {
                     if (memory.rotation &&
                       !math::same_rotation(rotation_in(kind, stored), *memory.rotation, EULER_CACHE_TOLERANCE)) {
@@ -1911,14 +1915,15 @@ namespace conjure::editor::ui {
         ) {
             auto &difference = selection.difference(pointer);
             edit.differs = difference.mixed;
-            if (kind == field_kind::ENUM && context.field != nullptr && context.field->enumType != nullptr &&
-              context.field->enumType->isFlags) {
-                edit.flags = context.field->enumType;
+            const auto *reflected = context.field != nullptr ? context.field->enumType : nullptr;
+            const auto *choices = context.field != nullptr ? reflected : context.choices;
+            if (kind == field_kind::ENUM && choices != nullptr && choices->isFlags) {
+                edit.flags = reflected;
                 if (difference.mixed && !difference.flags) {
-                    const auto first = flag_bits(*edit.flags, selection.samples.front().at_pointer(pointer));
+                    const auto first = flag_bits(reflected, selection.stored(0, pointer));
                     i64 mask = 0;
-                    for (const auto &sample : selection.samples) {
-                        const auto bits = flag_bits(*edit.flags, sample.at_pointer(pointer));
+                    for (usize index = 0; index < selection.samples.size(); ++index) {
+                        const auto bits = flag_bits(reflected, selection.stored(index, pointer));
                         mask |= first.value_or(0) ^ bits.value_or(0);
                     }
                     difference.flags = mask;
@@ -1938,13 +1943,13 @@ namespace conjure::editor::ui {
             if (!difference.axes) {
                 inspector_memory primary = {};
                 const auto shown_of = [&](usize index) {
-                    const auto stored = selection.samples[index].at_pointer(pointer);
+                    const auto stored = selection.stored(index, pointer);
                     return shown_as(stored, edit.form, true, selection.memory(pointer, index), primary);
                 };
                 const auto last = shown_of(selection.primary);
                 if (edit.form == representation::ANGLES) {
                     // The angles on screen, which count for every object turned the same, as in an edit.
-                    primary.rotation = rotation_in(kind, selection.samples[selection.primary].at_pointer(pointer));
+                    primary.rotation = rotation_in(kind, selection.stored(selection.primary, pointer));
                     std::copy_n(last.begin(), primary.degrees.size(), primary.degrees.begin());
                 }
                 u8 mask = 0;
@@ -2012,14 +2017,14 @@ namespace conjure::editor::ui {
             selection.replace(path, pointer, value);
             if (!fromMenu && edit.typed) {
                 selection.writes.back().patch = std::move(edit.typed);
-            } else if (!fromMenu && edit.flags != nullptr && edit.toggle != 0) {
+            } else if (!fromMenu && edit.toggle != 0) {
                 selection.writes.back().patch = [edit](core::json::document &target, inspector_memory &) {
-                    const auto before = flag_bits(*edit.flags, target.root());
+                    const auto before = flag_bits(edit.flags, target.root());
                     if (!before) {
                         return false;
                     }
                     const i64 next = edit.enable ? (*before | edit.toggle) : (*before & ~edit.toggle);
-                    const auto text = edit.flags->format_value(next);
+                    const auto text = edit.flags != nullptr ? edit.flags->format_value(next) : std::nullopt;
                     target = text ? scalar(std::string_view(*text)) : scalar(next);
                     return true;
                 };
@@ -3445,14 +3450,16 @@ namespace conjure::editor::ui {
       const std::function<bool()> &body,
       const json_member_info *list
     ) const {
+        auto *selection = walk.values != nullptr ? walk.values->selection : nullptr;
+        const bool compared = selection != nullptr && value.root().is_array();
+        readOnly = readOnly || (compared && selection->difference(walk.pointer).missing);
         const property_field_marks marks = walk.marks_of(field, true);
         props.marks = marks.marks;
         props.marks.differs = marks.marks.differs || walk.resets(value.root(), readOnly);
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
         props.valueClicks = true;
-        auto *selection = walk.values != nullptr ? walk.values->selection : nullptr;
-        if (selection != nullptr && value.root().is_array() && selection->difference(walk.pointer).mixed) {
+        if (compared && selection->difference(walk.pointer).mixed) {
             // A list with different contents has no common order to edit by index. Its menu
             // still replaces the whole list with the default or a compatible clipboard value.
             const kit::property_row row(*walk.section, walk.pointer, {
@@ -3497,6 +3504,7 @@ namespace conjure::editor::ui {
         }
         if (selection != nullptr && changed) {
             selection->replace(walk.path, walk.pointer, value);
+            selection->writes.back().madeOfShown = !answer.value.has_value();
             return false;
         }
         return changed;
