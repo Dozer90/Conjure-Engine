@@ -4,6 +4,7 @@
 
 #include "engine/subsystems/renderer_components.h"
 #include "engine/subsystems/rhi_subsystem.h"
+#include "engine/volume_settings.h"
 
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
@@ -1117,7 +1118,7 @@ void renderer_subsystem::extract_volumes(ecs::system_context &context, renderer:
       .without<scene::disabled>()
       .without<scene::inactive>()
       .for_each([&](ecs::entity entity, const volume &local, const pose &transform, const scene::guid *id) {
-          mVolumes.push_back({&local, &transform.matrix, id != nullptr ? id->value : core::uuid{}, entity.index});
+          mVolumes.push_back({&local, &transform.matrix, id != nullptr ? id->value : core::uuid{}, entity});
       });
     // The strongest wins last, including the same GUID and entity tie-break as scene settings.
     // Recheck the previous permutation in linear time. Moving a volume never requires sorting.
@@ -1126,15 +1127,7 @@ void renderer_subsystem::extract_volumes(ecs::system_context &context, renderer:
         std::iota(mVolumeOrder.begin(), mVolumeOrder.end(), usize{0});
     }
     const auto before = [this](usize left, usize right) {
-        const auto &a = mVolumes[left];
-        const auto &b = mVolumes[right];
-        if (a.component->priority != b.component->priority) {
-            return a.component->priority < b.component->priority;
-        }
-        if (a.guid.is_null() != b.guid.is_null()) {
-            return a.guid.is_null();
-        }
-        return a.guid != b.guid ? a.guid > b.guid : a.index > b.index;
+        return volume_precedes(mVolumes[left], mVolumes[right]);
     };
     if (!std::is_sorted(mVolumeOrder.begin(), mVolumeOrder.end(), before)) {
         std::sort(mVolumeOrder.begin(), mVolumeOrder.end(), before);

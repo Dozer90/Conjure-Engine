@@ -321,7 +321,8 @@ namespace conjure::renderer {
     enum class render_settings_source : u8 {
         PROJECT = 0,
         SCENE = 1,
-        CAMERA = 2
+        CAMERA = 2,
+        VOLUME = 3
     };
 
     inline constexpr u32 NO_SETTINGS_CANDIDATE = 0xFFFFFFFFu;

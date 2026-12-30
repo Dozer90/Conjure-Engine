@@ -25,13 +25,18 @@ public enum RenderSettingsSource : byte
     /// The camera's PostProcessData.
     /// </summary>
     Camera = 2,
+
+    /// <summary>
+    /// Local Post Process Volumes changed this group at the camera's position.
+    /// </summary>
+    Volume = 3,
 }
 
 /// <summary>
-/// The rendering settings of the project, scene and camera layers, with the layer each group came from and whether
+/// The rendering settings of the project, scene, volume, and camera layers, with each group's source and whether
 /// the scene layer's choice of that group was a tie. They are the settings in effect, except the anti-aliasing group
-/// while a script has set Rendering.AntiAliasing (see AntiAliasing). The values are the configured ones, unsanitised:
-/// an out-of-range value a component carries is reported as it is, while the renderer clamps it.
+/// while a script has set Rendering.AntiAliasing (see AntiAliasing). Local volumes blend towards targets
+/// within each field's allowed range. Other configured values are reported before the renderer clamps them.
 /// </summary>
 public readonly struct ResolvedRenderSettings
 {
@@ -71,7 +76,7 @@ public readonly struct ResolvedRenderSettings
     public RenderSettingsSource SsaoSource { get; }
 
     /// <summary>
-    /// Project or Scene, never Camera.
+    /// Project or Scene. All cameras share this group.
     /// </summary>
     public RenderSettingsSource AntiAliasingSource { get; }
 
@@ -117,8 +122,8 @@ public readonly struct ResolvedRenderSettings
 /// <summary>
 /// The rendering settings the renderer applies, resolved now through render_resolve_settings: the project
 /// defaults, then per group the scene's winning RenderSettingsData (the highest Priority among the enabled ones
-/// that override the group, a tie going to the lowest scene guid), then for Resolve(camera) the camera's
-/// PostProcessData groups and its CameraSettings.PostProcess switch. The anti-aliasing group has no camera layer,
+/// that override the group, a tie going to the lowest scene guid), then for Resolve(camera) the local volumes,
+/// the camera's PostProcessData groups, and its CameraSettings.PostProcess switch. Anti-aliasing is shared,
 /// and a value set through Rendering.AntiAliasing replaces it in the picture (not in this report). Changes made by
 /// SetComponent earlier in the frame are included. An AddComponent made inside an open ComponentQuery scope, and a
 /// SetComponent on an entity created in it, are applied when the scope ends and are seen by Resolve only after that.
@@ -137,14 +142,14 @@ public readonly struct ResolvedRenderSettings
 public static class RenderSettings
 {
     /// <summary>
-    /// The project and scene layers: what every view renders before its camera's overrides.
+    /// The project and scene settings before local volumes and camera overrides.
     /// </summary>
     public static ResolvedRenderSettings Resolve() => ResolveNative(0);
 
     /// <summary>
-    /// The settings of the view of 'camera' (an entity carrying CameraSettings): the scene layer with the camera's
-    /// PostProcessData groups applied (source Camera) and PostProcessDisabled set when the camera turns
-    /// post-processing off.
+    /// Sample enabled Post Process Volumes at the camera's current world position, including moves and edits
+    /// already made this frame. A changed group reports Volume until the camera replaces it with PostProcessData.
+    /// PostProcessDisabled tells you when the camera skips the configured effects.
     /// </summary>
     public static ResolvedRenderSettings Resolve(Entity camera)
     {

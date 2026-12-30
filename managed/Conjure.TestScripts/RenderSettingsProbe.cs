@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Numerics;
 using System.Reflection;
 using System.Threading.Tasks;
 using Conjure;
@@ -18,7 +19,7 @@ namespace Conjure.TestScripts;
 /// The layouts the native test compares with the reflection registry: the layout hash of each nested settings
 /// mirror without its Pad fields ("registered name=hash;" in 16 hex digits), each mirrored enum as
 /// "registered name=size:name=value,...;" with the names lower case and without underscores, the component
-/// ids of the two component mirrors (0 when their layout does not match the native one), and the managed size of
+/// ids of the component mirrors (0 when their layout does not match the native one), and the managed size of
 /// RenderSettingsData with the offsets of its anti-aliasing flag and group.
 /// </summary>
 public sealed class RenderSettingsLayoutProbe : ScriptBehaviour
@@ -27,6 +28,9 @@ public sealed class RenderSettingsLayoutProbe : ScriptBehaviour
     public string Enums = "";
     public long RenderSettingsDataId = -1;
     public long PostProcessDataId = -1;
+    public long VolumeId = -1;
+    public long VolumeSize = -1;
+    public string VolumeShapeEnum = "";
     public long RenderSettingsDataSize = -1;
     public long OverrideAntiAliasingOffset = -1;
     public long AntiAliasingOffset = -1;
@@ -51,6 +55,9 @@ public sealed class RenderSettingsLayoutProbe : ScriptBehaviour
                 Describe(typeof(PostAntiAliasing), "conjure.renderer.post_anti_aliasing");
             RenderSettingsDataId = ComponentType<RenderSettingsData>.Id;
             PostProcessDataId = ComponentType<PostProcessData>.Id;
+            VolumeId = ComponentType<PostProcessVolumeData>.Id;
+            VolumeSize = LayoutHash.ManagedSizeOf(typeof(PostProcessVolumeData));
+            VolumeShapeEnum = Describe(typeof(VolumeShape), "conjure.renderer.volume_shape");
             RenderSettingsDataSize = LayoutHash.ManagedSizeOf(typeof(RenderSettingsData));
             foreach (ComponentFieldLayout field in LayoutHash.Describe(typeof(RenderSettingsData)))
             {
@@ -128,6 +135,7 @@ public sealed class RenderSettingsDefaultsProbe : ScriptBehaviour
             ResolvedEntity.AddComponent(seen);
             SettingsEntity.AddComponent(RenderSettingsData.Default);
             PostProcessEntity.AddComponent(PostProcessData.Default);
+            PostProcessEntity.AddComponent(PostProcessVolumeData.Default);
         }
         catch (Exception exception)
         {
@@ -373,6 +381,69 @@ public sealed class RenderSettingsErrorsProbe : ScriptBehaviour
         Task<string> task = Task.Run(() => ProbeSupport.Catch(() => RenderSettings.Resolve()));
         task.Wait();
         OffThread = task.Result;
+    }
+}
+
+/// <summary>
+/// Every observation is made in one Play update, before the renderer can extract another frame.
+/// </summary>
+public sealed class VolumeSettingsProbe : ScriptBehaviour
+{
+    public Entity Eye;
+    public string Outside = "";
+    public string Inside = "";
+    public string SceneOnly = "";
+    public string SwitchedOff = "";
+    public string SwitchedOn = "";
+    public string Removed = "";
+    public string Errors = "";
+    public int Ran;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (Ran > 0)
+        {
+            return;
+        }
+        Ran = 1;
+        try
+        {
+            PostProcessVolumeData cave = PostProcessVolumeData.Default;
+            cave.Shape = VolumeShape.Sphere;
+            cave.Offset = new Vector3(3.0f, 0.0f, 0.0f);
+            cave.OverrideExposureCompensation = true;
+            cave.ExposureCompensation = -2.0f;
+            AddComponent(cave);
+            Outside = Read();
+
+            cave = GetComponent<PostProcessVolumeData>();
+            cave.Offset = Vector3.Zero;
+            cave.OverrideSsaoEnabled = true;
+            cave.SsaoEnabled = false;
+            SetComponent(cave);
+            Inside = Read();
+            SceneOnly = RenderSettingsReport.SourcesOf(RenderSettings.Resolve());
+            SetComponentEnabled<PostProcessVolumeData>(false);
+            SwitchedOff = Read();
+            SetComponentEnabled<PostProcessVolumeData>(true);
+            cave.ExposureCompensation = -3.0f;
+            SetComponent(cave);
+            SwitchedOn = Read();
+            RemoveComponent<PostProcessVolumeData>();
+            Removed = Read();
+        }
+        catch (Exception exception)
+        {
+            Errors = exception.ToString();
+        }
+    }
+
+    private string Read()
+    {
+        ResolvedRenderSettings view = RenderSettings.Resolve(Eye);
+        return RenderSettingsReport.SourcesOf(view) + " " +
+            ProbeSupport.Thousandths(view.PostProcess.ExposureCompensation).ToString(CultureInfo.InvariantCulture) +
+            (view.Ssao.Enabled ? " on" : " off");
     }
 }
 

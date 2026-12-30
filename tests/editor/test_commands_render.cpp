@@ -8,6 +8,7 @@
 #include "conjure/editor/protocol/protocol_message.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/core/math.h"
     #include "conjure/core/reflect/json_conversion.h"
     #include "conjure/core/string_id.h"
     #include "conjure/core/types.h"
@@ -442,6 +443,98 @@ TEST_SUITE("editor/commands_render") {
             CHECK(result.root()["sources"]["antiAliasing"].as_string() == "scene");
             CHECK(scene_entity(result, "antiAliasing") == winner);
         }
+    }
+
+    TEST_CASE("render.resolved_settings - editor and game cameras sample volumes independently") {
+        editor_test::headless_editor editor = {};
+        const auto main = create_entity_with(
+          editor, "Main", core::json::object({{"camera", core::json::object({{"isMain", true}})}})
+        );
+        const auto inside = create_entity_with(
+          editor, "Inside", core::json::object({{"camera", core::json::object({{"isMain", false}})}})
+        );
+        const auto cave = create_entity_with(editor, "Cave", core::json::object({
+          {"post_process_volume", core::json::object({
+            {"shape", "SPHERE"}, {"radius", 1.0}, {"fadeDistance", 0.0},
+            {"overrideExposureCompensation", true}, {"exposureCompensation", -2.0},
+            {"overrideSsaoRadius", true}, {"ssaoRadius", 3.0},
+          })},
+        }));
+        const auto place = [&](std::string_view guid, std::string_view path) {
+            (void) editor.ok("component.set", core::json::object({{"entity", guid}, {"path", path}, {"value", 9.0}}));
+        };
+        place(inside, "transform.position.x");
+        place(cave, "post_process_volume.offset.x");
+        editor.context().camera().set_look_at(math::vec3(9.0f, 0.0f, 0.0f), math::vec3(0.0f));
+        const auto check = [&](std::string_view camera, bool inCave) {
+            CAPTURE(camera);
+            const auto result = resolved(editor, camera);
+            const auto root = result.root();
+            const auto source = inCave ? "volume" : "project";
+            CHECK(root["sources"]["postProcess"].as_string() == source);
+            CHECK(root["sources"]["ssao"].as_string() == source);
+            CHECK(root["sources"]["shadows"].as_string() == "project");
+            CHECK(root["sources"]["antiAliasing"].as_string() == "project");
+            const auto post = root["settings"]["postProcess"];
+            CHECK(post["exposureCompensation"].as_f64() == (inCave ? -2.0 : 0.0));
+            CHECK(root["settings"]["ssao"]["radius"].as_f64() == (inCave ? 3.0 : 1.0));
+            CHECK(scene_entity(result, "postProcess").empty());
+        };
+        check({}, true);
+        check("editor", true);
+        check("game", false);
+        check(main, false);
+        check("Inside", true);
+        check(inside, true);
+        place(main, "transform.position.x");
+        check("game", true);
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", cave}, {"type", "post_process_volume"}, {"enabled", false},
+        }));
+        check("game", false);
+        check("editor", false);
+        (void) editor.ok("history.undo");
+        check("game", true);
+        (void) editor.ok("component.remove", core::json::object({{"entity", cave}, {"type", "post_process_volume"}}));
+        check(inside, false);
+    }
+
+    TEST_CASE("render.resolved_settings - volumes respect priority and GUID without replacing scene evidence") {
+        editor_test::headless_editor editor = {};
+        const auto sceneLayer = core::json::object({{"overridePostProcess", true}});
+        (void) add_settings(editor, "Day", sceneLayer, HIGHER_GUID);
+        (void) add_settings(editor, "Night", sceneLayer, HIGHEST_GUID);
+        const auto camera = create_entity_with(editor, "Eye", core::json::object({
+          {"camera", core::json::object({{"postProcess", false}})},
+          {"post_process", core::json::object({
+            {"overrideSsao", true}, {"ssao", core::json::object({{"radius", 5.0}})},
+          })},
+        }));
+        const auto add = [&](std::string_view name, std::string_view guid, f64 ev) {
+            const auto local = core::json::object({
+              {"overrideExposureCompensation", true}, {"exposureCompensation", ev},
+              {"overrideSsaoRadius", true}, {"ssaoRadius", 2.0},
+            });
+            return create_entity_with(editor, name, core::json::object({{"post_process_volume", local}}), guid);
+        };
+        (void) add("First", LOW_GUID, -3.0);
+        const auto later = add("Second", HIGH_GUID, -1.0);
+        const auto check = [&](f64 expected) {
+            const auto result = resolved(editor, camera);
+            const auto root = result.root();
+            CHECK(root["settings"]["postProcess"]["exposureCompensation"].as_f64() == expected);
+            CHECK(root["sources"]["postProcess"].as_string() == "volume");
+            CHECK(root["sources"]["ssao"].as_string() == "camera");
+            CHECK(root["settings"]["ssao"]["radius"].as_f64() == 5.0);
+            CHECK(root["postProcessDisabled"].as_bool());
+            CHECK(root["ambiguous"]["postProcess"].as_bool());
+            CHECK(scene_entity(result, "postProcess") == HIGHER_GUID);
+        };
+        check(-3.0);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", later}, {"path", "post_process_volume.priority"}, {"value", 1},
+        }));
+        check(-1.0);
     }
 
     TEST_CASE("render.resolved_settings - a component that is switched off is the source of nothing") {

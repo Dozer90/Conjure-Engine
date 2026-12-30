@@ -145,6 +145,8 @@ if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
         subsystems/particle_system.h
         subsystems/renderer_subsystem.cpp
         subsystems/renderer_subsystem.h
+        volume_settings.cpp
+        volume_settings.h
     )
     list(APPEND CONJURE_ENGINE_PRIVATE_DEPS conjure::renderer)
 endif()

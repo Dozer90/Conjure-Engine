@@ -132,14 +132,45 @@ public sealed class Brighten : ScriptBehaviour
 Press **F5** to try it. [`RenderSettings.Resolve`](csharp/Conjure/RenderSettings.md) gives you the
 values the camera would use. Copying that group into [`PostProcessData`](csharp/Conjure.Components/PostProcessData.md)
 first keeps the current bloom and tone mapping when the script sets exposure compensation to **1**.
-`Resolve` leaves Post Process Volumes out, and this override takes precedence over their exposure, bloom,
-and tone mapping.
+Those values include the Post Process Volumes around the camera at that moment. From then on the override
+takes precedence, so volumes no longer change this camera's exposure, bloom, or tone mapping.
 For a scene-wide change, use [`RenderSettingsData`](csharp/Conjure.Components/RenderSettingsData.md).
+
+## Change a Volume from a Script
+
+Suppose the cave from [Change the Picture in One Area](#change-the-picture-in-one-area) should get darker as
+its door closes. Create a script named `CaveDoor`, replace its contents with the code below, and attach it to
+the entity that holds the volume:
+
+```csharp
+using Conjure;
+using Conjure.Components;
+
+namespace Game;
+
+public sealed class CaveDoor : ScriptBehaviour
+{
+    [Range(0.0, 1.0)]
+    public float Closed;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        var volume = Entity.GetComponent<PostProcessVolumeData>();
+        volume.OverrideExposureCompensation = true;
+        volume.ExposureCompensation = 2.0f - 3.0f * Closed;
+        Entity.SetComponent(volume);
+    }
+}
+```
+
+Press **F5**, move the camera into the cave, and drag **Closed** in the Inspector. The compensation goes from
+**+2** with the door open to **-1** with it closed. The script that moves your door can set `Closed` instead.
+
+Each value of [`PostProcessVolumeData`](csharp/Conjure.Components/PostProcessVolumeData.md) has a matching
+`Override` value, which is the tick in the Inspector. A value without it changes nothing. To switch the whole
+volume off and on, call `Entity.SetComponentEnabled<PostProcessVolumeData>(false)` and `(true)`.
 
 ## What's Missing
 
 There are no built-in controls here for fog, vignette, colour grading, or depth of field.
-
-Scripts can't change the settings of a Post Process Volume yet. To switch one on or off while the game
-runs, keep it on an entity of its own and set [`Entity.Enabled`](csharp/Conjure/Entity.md).
 <!-- doc-content:body:end -->

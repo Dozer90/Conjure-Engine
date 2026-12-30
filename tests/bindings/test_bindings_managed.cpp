@@ -1584,8 +1584,8 @@ TEST_SUITE("bindings/bindings_managed") {
         const ecs::entity entity = fixture.create("probe");
         const scripting::script_entry_id probe = fixture.attach(entity, MIRROR_PROBE);
         const i64 total = fixture.field_i64(probe, "Total");
-        // 23 scene, physics, and audio mirrors, then Inactive and seven renderer mirrors.
-        CHECK(total == 31);
+        // 23 scene, physics, and audio mirrors, then Inactive and eight renderer mirrors.
+        CHECK(total == 32);
         CHECK(fixture.field_i64(probe, "LocalTransformRead") == 1);
         CHECK(fixture.field_i64(probe, "RigidBodyAdded") == 1);
         CHECK(fixture.field_i64(probe, "PlatformDefaults") == 1);
@@ -1593,13 +1593,14 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "CameraExists") == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
 #if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
-        // Without the renderer its components are never registered: the seven mirrors resolve to 0, the Sprite
+        // Without the renderer its components are never registered: the eight mirrors resolve to 0, the Sprite
         // round trip throws, Camera.Exists stays false instead of throwing and the camera entries are stubs.
         MESSAGE("this build has no renderer: its mirrors must stay unresolved; the Sprite round trip is skipped");
-        CHECK(fixture.field_i64(probe, "Resolved") == total - 7);
+        CHECK(fixture.field_i64(probe, "Resolved") == total - 8);
         CHECK(
           fixture.field_string(probe, "Unresolved") ==
-          "Sprite CameraSettings Light RenderSettingsData PostProcessData SpriteAnimationData ParticleEmitter "
+          "Sprite CameraSettings Light RenderSettingsData PostProcessData PostProcessVolumeData "
+          "SpriteAnimationData ParticleEmitter "
         );
         CHECK(fixture.field_string(probe, "Errors").starts_with("InvalidOperationException"));
         CHECK(fixture.field_string(probe, "MainRay") == "NotSupportedException");
@@ -1751,6 +1752,47 @@ TEST_SUITE("bindings/bindings_managed") {
 #endif
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE(
+      "bindings_managed - the volume mirror matches all fields and both shapes [dotnet]" * doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const scripting::script_entry_id probe = fixture.attach(fixture.create("probe"), RENDER_SETTINGS_LAYOUT_PROBE);
+        REQUIRE(fixture.field_string(probe, "Errors").empty());
+        using volume = renderer::post_process_volume_component;
+        const auto id = fixture.app().context().components->id_of<volume>();
+        REQUIRE(id.is_valid());
+        CHECK(fixture.field_i64(probe, "VolumeId") == static_cast<i64>(id.value));
+        CHECK(fixture.field_i64(probe, "VolumeSize") == static_cast<i64>(sizeof(volume)));
+        CHECK(fixture.field_string(probe, "VolumeShapeEnum") == native_enum_text("conjure.renderer.volume_shape"));
+    }
+
+    TEST_CASE(
+      "bindings_managed - Play resolves volume edits and removal in one update [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const ecs::entity eye = fixture.create("eye");
+        auto &world = *fixture.app().context().world;
+        CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(eye, renderer::camera_component{}));
+        const ecs::entity cave = fixture.create("cave");
+        const std::string fields = std::format(R"({{"Eye":{}}})", eye.to_u64());
+        const auto probe = fixture.attach(cave, "Conjure.TestScripts.VolumeSettingsProbe", 2, fields);
+        REQUIRE(fixture.field_string(probe, "Errors").empty());
+        CHECK(fixture.field_i64(probe, "Ran") == 1);
+        const std::string project = "Project,Project,Project,Project";
+        CHECK(fixture.field_string(probe, "Outside") == project + " 0 on");
+        CHECK(fixture.field_string(probe, "Inside") == "Volume,Project,Volume,Project -2000 off");
+        CHECK(fixture.field_string(probe, "SceneOnly") == project);
+        CHECK(fixture.field_string(probe, "SwitchedOff") == project + " 0 on");
+        CHECK(fixture.field_string(probe, "SwitchedOn") == "Volume,Project,Volume,Project -3000 off");
+        CHECK(fixture.field_string(probe, "Removed") == project + " 0 on");
+        CHECK_FALSE(world.has<renderer::post_process_volume_component>(cave));
+    }
+#endif
+
     TEST_CASE(
       "bindings_managed - the nested render settings mirrors match the native layouts and enums [dotnet]" *
       doctest::timeout(120)
@@ -1838,6 +1880,9 @@ TEST_SUITE("bindings/bindings_managed") {
           world.get<renderer::post_process_component>(postProcess);
         REQUIRE(postProcessComponent != nullptr);
         CHECK(*postProcessComponent == renderer::post_process_component{});
+        const auto *volume = world.get<renderer::post_process_volume_component>(postProcess);
+        REQUIRE(volume != nullptr);
+        CHECK(*volume == renderer::post_process_volume_component{});
         // What Resolve() returned before anything overrode a group: the live project defaults.
         const renderer::render_settings_component *seen = world.get<renderer::render_settings_component>(resolved);
         REQUIRE(seen != nullptr);

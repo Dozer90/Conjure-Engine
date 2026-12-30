@@ -121,7 +121,7 @@ namespace conjure::engine {
                 const renderer::post_process_volume_component *component = nullptr;
                 const math::mat4 *pose = nullptr;
                 core::uuid guid = {};
-                u32 index = 0;
+                ecs::entity entity = {};
             };
             std::vector<volume_candidate> mVolumes = {};
             std::vector<usize> mVolumeOrder = {};    // permutation only, never a pointer into the world

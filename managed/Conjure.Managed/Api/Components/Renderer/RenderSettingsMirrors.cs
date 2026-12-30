@@ -1,15 +1,10 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 namespace Conjure.Components;
 
-// The rendering-settings mirrors (render-settings design 3.5, 02_renderer.md 4.2): three of the four settings groups
-// (the fourth, Conjure.AntiAliasingSettings, lives beside Conjure.Rendering) and the two components that override
-// them. Each struct restates the native one byte for byte. The two components are verified by their layout hash at
-// first use; the nested groups ([NativeStruct]) only by the [dotnet] hash test, because a component's layout hash
-// covers its top-level fields only. Overrides are all or nothing per group: a set override flag replaces that whole
-// group of the layer below. Each Default is the native default, and an override built from a struct without
-// .Default carries zeros the renderer clamps (a white point of 0 becomes 1). In a build without the renderer the two
-// components are not registered and resolve to id 0.
+// The native component layout check covers top-level fields. The nested settings have their own hash tests.
+// Start with Default for the engine's initial values. A zero-initialised struct has different values.
 
 // Mirrors renderer::exposure_mode.
 /// <summary>
@@ -431,5 +426,248 @@ public struct PostProcessData : IComponent
         OverrideSsao = false,
         PostProcess = PostProcessSettings.Default,
         Ssao = SsaoSettings.Default,
+    };
+}
+
+/// <summary>
+/// The boundary where a Post Process Volume reaches full strength.
+/// </summary>
+public enum VolumeShape : byte
+{
+    /// <summary>
+    /// A box that rotates with its object. Size gives the full length along each local axis.
+    /// </summary>
+    Box,
+
+    /// <summary>
+    /// A sphere whose radius follows the object's largest absolute scale.
+    /// </summary>
+    Sphere,
+}
+
+/// <summary>
+/// Changes the picture near this object. Start with Default, set the values you want, and turn on their
+/// Override flags. Numbers fade outside the shape. Modes, looks, and switches change at half strength.
+/// The camera's own PostProcessData can replace either group after the volumes blend.
+/// </summary>
+[NativeComponent("conjure.renderer.post_process_volume")]
+[StructLayout(LayoutKind.Sequential)]
+public struct PostProcessVolumeData : IComponent
+{
+    /// <summary>
+    /// Use a box for a room or a sphere around a point of interest.
+    /// </summary>
+    public VolumeShape Shape;
+
+    /// <summary>
+    /// Full box dimensions in local metres. Use a positive size on all three axes.
+    /// </summary>
+    public Vector3 Size;
+
+    /// <summary>
+    /// Sphere radius in local metres. Use a positive value.
+    /// </summary>
+    public float Radius;
+
+    /// <summary>
+    /// The centre relative to the object, in local metres. It follows the object's rotation and scale.
+    /// </summary>
+    public Vector3 Offset;
+
+    /// <summary>
+    /// Higher priorities blend later. At equal priority the lowest scene GUID blends last.
+    /// </summary>
+    public int Priority;
+
+    /// <summary>
+    /// Distance in world metres outside the boundary over which the effect fades to zero. Use zero for a hard edge.
+    /// </summary>
+    public float FadeDistance;
+
+    /// <summary>
+    /// Let this volume change manual exposure.
+    /// </summary>
+    public NativeBool OverrideManualEv100;
+
+    /// <summary>
+    /// Fixed exposure in manual mode, from -16 to 24 EV100. Raising it by one halves the brightness.
+    /// </summary>
+    public float ManualEv100;
+
+    /// <summary>
+    /// Let this volume change exposure compensation.
+    /// </summary>
+    public NativeBool OverrideExposureCompensation;
+
+    /// <summary>
+    /// Brightness change in either mode, from -10 to 10 EV. Use -1 to halve brightness or 1 to double it.
+    /// </summary>
+    public float ExposureCompensation;
+
+    /// <summary>
+    /// Let this volume change adaptation to brighter light.
+    /// </summary>
+    public NativeBool OverrideAdaptationSpeedUp;
+
+    /// <summary>
+    /// How fast automatic exposure responds to brighter light, from 0 to 100 per second.
+    /// </summary>
+    public float AdaptationSpeedUp;
+
+    /// <summary>
+    /// Let this volume change adaptation to darker light.
+    /// </summary>
+    public NativeBool OverrideAdaptationSpeedDown;
+
+    /// <summary>
+    /// How fast automatic exposure responds to darker light, from 0 to 100 per second.
+    /// </summary>
+    public float AdaptationSpeedDown;
+
+    /// <summary>
+    /// Let this volume change the minimum automatic exposure value.
+    /// </summary>
+    public NativeBool OverrideMinEv100;
+
+    /// <summary>
+    /// Lower limit in automatic mode, from -16 to 24 EV100.
+    /// </summary>
+    public float MinEv100;
+
+    /// <summary>
+    /// Let this volume change the maximum automatic exposure value.
+    /// </summary>
+    public NativeBool OverrideMaxEv100;
+
+    /// <summary>
+    /// Upper limit in automatic mode, from -16 to 24 EV100. Keep it at least as high as MinEv100.
+    /// </summary>
+    public float MaxEv100;
+
+    /// <summary>
+    /// Let this volume change the strength of bloom.
+    /// </summary>
+    public NativeBool OverrideBloomIntensity;
+
+    /// <summary>
+    /// Strength of the glow when bloom is on, from 0 to 1.
+    /// </summary>
+    public float BloomIntensity;
+
+    /// <summary>
+    /// Let this volume change the Reinhard white point.
+    /// </summary>
+    public NativeBool OverrideReinhardWhitePoint;
+
+    /// <summary>
+    /// Brightness that reaches white with ReinhardExtended, from 1 to 100.
+    /// </summary>
+    public float ReinhardWhitePoint;
+
+    /// <summary>
+    /// Let this volume change the ambient occlusion radius.
+    /// </summary>
+    public NativeBool OverrideSsaoRadius;
+
+    /// <summary>
+    /// Distance in metres to search for nearby surfaces, from 0.05 to 10, when ambient occlusion is on.
+    /// </summary>
+    public float SsaoRadius;
+
+    /// <summary>
+    /// Let this volume change the strength of ambient occlusion.
+    /// </summary>
+    public NativeBool OverrideSsaoIntensity;
+
+    /// <summary>
+    /// Darkening around nearby surfaces when ambient occlusion is on, from 0 to 8.
+    /// </summary>
+    public float SsaoIntensity;
+
+    /// <summary>
+    /// Let this volume change the thickness used for ambient occlusion.
+    /// </summary>
+    public NativeBool OverrideSsaoThickness;
+
+    /// <summary>
+    /// How much surfaces near the search radius darken corners, from 0 to 1.
+    /// </summary>
+    public float SsaoThickness;
+
+    /// <summary>
+    /// Let this volume change the exposure mode.
+    /// </summary>
+    public NativeBool OverrideExposure;
+
+    /// <summary>
+    /// Choose between automatic and manual exposure.
+    /// </summary>
+    public ExposureMode Exposure;
+
+    /// <summary>
+    /// Let this volume change the tone mapping curve.
+    /// </summary>
+    public NativeBool OverrideTonemap;
+
+    /// <summary>
+    /// How bright colours fit onto the screen.
+    /// </summary>
+    public TonemapOperator Tonemap;
+
+    /// <summary>
+    /// Let this volume change the AgX look.
+    /// </summary>
+    public NativeBool OverrideAgxLook;
+
+    /// <summary>
+    /// Colour and contrast style when the curve is AgX.
+    /// </summary>
+    public AgxLook AgxLook;
+
+    /// <summary>
+    /// Let this volume change the bloom switch.
+    /// </summary>
+    public NativeBool OverrideBloomEnabled;
+
+    /// <summary>
+    /// Turn bloom on or off. The view needs a model or an environment for bloom.
+    /// </summary>
+    public NativeBool BloomEnabled;
+
+    /// <summary>
+    /// Let this volume change the ambient occlusion switch.
+    /// </summary>
+    public NativeBool OverrideSsaoEnabled;
+
+    /// <summary>
+    /// Turn ambient occlusion on or off for this view.
+    /// </summary>
+    public NativeBool SsaoEnabled;
+
+    /// <summary>
+    /// A two-metre box with a one-metre fade and no overrides. Its stored values match the engine defaults.
+    /// </summary>
+    public static PostProcessVolumeData Default => new PostProcessVolumeData
+    {
+        Shape = VolumeShape.Box,
+        Size = new Vector3(2.0f),
+        Radius = 1.0f,
+        FadeDistance = 1.0f,
+        ManualEv100 = PostProcessSettings.Default.ManualEv100,
+        ExposureCompensation = PostProcessSettings.Default.ExposureCompensation,
+        AdaptationSpeedUp = PostProcessSettings.Default.AdaptationSpeedUp,
+        AdaptationSpeedDown = PostProcessSettings.Default.AdaptationSpeedDown,
+        MinEv100 = PostProcessSettings.Default.MinEv100,
+        MaxEv100 = PostProcessSettings.Default.MaxEv100,
+        BloomIntensity = PostProcessSettings.Default.BloomIntensity,
+        ReinhardWhitePoint = PostProcessSettings.Default.ReinhardWhitePoint,
+        SsaoRadius = SsaoSettings.Default.Radius,
+        SsaoIntensity = SsaoSettings.Default.Intensity,
+        SsaoThickness = SsaoSettings.Default.Thickness,
+        Exposure = PostProcessSettings.Default.Exposure,
+        Tonemap = PostProcessSettings.Default.Tonemap,
+        AgxLook = PostProcessSettings.Default.AgxLook,
+        BloomEnabled = PostProcessSettings.Default.BloomEnabled,
+        SsaoEnabled = SsaoSettings.Default.Enabled,
     };
 }

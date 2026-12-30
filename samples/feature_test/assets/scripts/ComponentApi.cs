@@ -104,6 +104,12 @@ public sealed class ComponentApi : FeatureScript
         PostProcessData post = PostProcessData.Default;
         post.OverrideSsao = true;
         RoundTrip("PostProcessData", PostProcessData.Default, post);
+        PostProcessVolumeData cave = PostProcessVolumeData.Default;
+        cave.Shape = VolumeShape.Sphere;
+        cave.Offset = new Vector3(1.0f, 0.0f, 0.0f);
+        cave.OverrideExposureCompensation = true;
+        cave.ExposureCompensation = -2.0f;
+        RoundTrip("PostProcessVolumeData", PostProcessVolumeData.Default, cave);
 
         RoundTrip("ParticleMotion", new ParticleMotion(), new ParticleMotion { Age = 1.0f });
     }

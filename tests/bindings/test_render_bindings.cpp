@@ -170,6 +170,8 @@ namespace {
     constexpr u32 SOURCE_PROJECT = static_cast<u32>(renderer::render_settings_source::PROJECT);
     constexpr u32 SOURCE_SCENE = static_cast<u32>(renderer::render_settings_source::SCENE);
     constexpr u32 SOURCE_CAMERA = static_cast<u32>(renderer::render_settings_source::CAMERA);
+    constexpr u32 SOURCE_VOLUME = static_cast<u32>(renderer::render_settings_source::VOLUME);
+    static_assert(SOURCE_VOLUME == 3);
 
     /// <summary>
     /// The source of one group in an outSources word.
@@ -204,6 +206,7 @@ namespace {
             CONJURE_REQUIRE_OK(base.registry.register_component<renderer::camera_component>(SWITCHABLE));
             CONJURE_REQUIRE_OK(base.registry.register_component<renderer::render_settings_component>(SWITCHABLE));
             CONJURE_REQUIRE_OK(base.registry.register_component<renderer::post_process_component>(SWITCHABLE));
+            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::post_process_volume_component>(SWITCHABLE));
             defaults.set(custom_render_defaults());
             base.context.renderDefaults = &defaults;
             base.fill();
@@ -553,6 +556,101 @@ TEST_SUITE("bindings/render_bindings") {
         check_image_frame(enabled);
         CHECK(enabled.sources == sources_word(SOURCE_SCENE, SOURCE_SCENE, SOURCE_SCENE, SOURCE_SCENE));
         CHECK_FALSE(enabled.image.postProcess.bloomEnabled);
+    }
+
+    TEST_CASE("render_resolve_settings - a volume samples current parent and camera poses before propagation") {
+        render_fixture fixture = {};
+        auto &active = fixture.base.active();
+        const auto parent = fixture.base.create("wall");
+        const auto child = fixture.base.create("cave", parent);
+        const auto eye = fixture.add_camera("eye");
+        const auto other = fixture.add_camera("other");
+        renderer::post_process_volume_component cave = {};
+        cave.offset.x = 3.0f;
+        cave.fadeDistance = 2.0f;
+        cave.overrideExposureCompensation = true;
+        cave.exposureCompensation = -4.0f;
+        cave.overrideBloomEnabled = true;
+        cave.bloomEnabled = false;
+        CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::post_process_volume_component>(child, cave));
+
+        // The parent's scale moves the centre to 16 and doubles the half-width. The fade stays two metres.
+        scene::local_transform wall = {};
+        wall.position.x = 10.0f;
+        wall.scale.x = 2.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(parent, wall));
+        scene::local_transform at = {};
+        at.position.x = 19.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(eye, at));
+        const auto halfway = resolve(fixture.api(), eye.to_u64());
+        check_image_frame(halfway);
+        CHECK(halfway.image.postProcess.exposureCompensation == -2.0f);
+        CHECK_FALSE(halfway.image.postProcess.bloomEnabled);
+        CHECK(halfway.sources == sources_word(SOURCE_VOLUME, SOURCE_PROJECT, SOURCE_PROJECT));
+        CHECK(resolve(fixture.api(), other.to_u64()).sources == 0u);
+        CHECK(resolve(fixture.api()).sources == 0u);
+
+        wall.position.x += 1.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(parent, wall));
+        CHECK(resolve(fixture.api(), eye.to_u64()).image.postProcess.exposureCompensation == -4.0f);
+        CONJURE_REQUIRE_OK(active.set_enabled(parent, false));
+        CHECK(resolve(fixture.api(), eye.to_u64()).sources == 0u);
+        CONJURE_REQUIRE_OK(active.set_enabled(parent, true));
+        CONJURE_REQUIRE_OK(active.set_enabled(child, false));
+        CHECK(resolve(fixture.api(), eye.to_u64()).sources == 0u);
+        CONJURE_REQUIRE_OK(active.set_enabled(child, true));
+        CHECK(resolve(fixture.api(), eye.to_u64()).sources == sources_word(SOURCE_VOLUME, 0, 0));
+        at.position.x = 21.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(eye, at));
+        CHECK(resolve(fixture.api(), eye.to_u64()).sources == 0u);
+    }
+
+    TEST_CASE("render_resolve_settings - only changed groups claim volume source before camera overrides") {
+        render_fixture fixture = {};
+        using volume = renderer::post_process_volume_component;
+        const auto cave = fixture.base.create("cave");
+        renderer::camera_component camera = {};
+        camera.postProcess = false;
+        const auto eye = fixture.add_camera("eye", camera);
+        volume local = {};
+        local.overrideSsaoEnabled = true;
+        local.ssaoEnabled = false;
+        local.overrideBloomIntensity = true;
+        local.bloomIntensity = custom_render_defaults().postProcess.bloomIntensity;
+        local.fadeDistance = 2.0f;
+        auto &world = fixture.base.world;
+        CONJURE_REQUIRE_OK(world.add<volume>(cave, local));
+        scene::local_transform at = {};
+        at.position.x = 2.5f;
+        CONJURE_REQUIRE_OK(fixture.base.active().set_local_transform(eye, at));
+        const auto faint = resolve(fixture.api(), eye.to_u64());
+        check_image_frame(faint);
+        CHECK(faint.sources == POST_PROCESS_DISABLED);
+        CHECK(faint.image.ssao.enabled);
+        at.position.x = 2.0f;
+        CONJURE_REQUIRE_OK(fixture.base.active().set_local_transform(eye, at));
+        const auto middle = resolve(fixture.api(), eye.to_u64());
+        CHECK(middle.sources == (sources_word(0, 0, SOURCE_VOLUME) | POST_PROCESS_DISABLED));
+        CHECK_FALSE(middle.image.ssao.enabled);
+
+        auto *stored = world.get<volume>(cave);
+        REQUIRE(stored != nullptr);
+        stored->bloomIntensity = 0.5f;
+        renderer::post_process_component replacement = {};
+        replacement.overrideSsao = true;
+        CONJURE_REQUIRE_OK(world.add<renderer::post_process_component>(eye, replacement));
+        const auto own = resolve(fixture.api(), eye.to_u64());
+        CHECK(own.sources == (sources_word(SOURCE_VOLUME, 0, SOURCE_CAMERA) | POST_PROCESS_DISABLED));
+        CHECK(own.image.ssao.enabled);
+        fixture.enable<volume>(cave, false);
+        const auto switchedOff = resolve(fixture.api(), eye.to_u64());
+        CHECK(switchedOff.sources == (sources_word(0, 0, SOURCE_CAMERA) | POST_PROCESS_DISABLED));
+        fixture.enable<volume>(cave, true);
+        CHECK(resolve(fixture.api(), eye.to_u64()).sources == own.sources);
+        CONJURE_REQUIRE_OK(world.remove<volume>(cave));
+        const auto removed = resolve(fixture.api(), eye.to_u64());
+        CHECK(removed.sources == (sources_word(0, 0, SOURCE_CAMERA) | POST_PROCESS_DISABLED));
+        CHECK(removed.image.postProcess == custom_render_defaults().postProcess);
     }
 
     TEST_CASE("render_resolve_settings - a camera's post_process groups have source CAMERA") {

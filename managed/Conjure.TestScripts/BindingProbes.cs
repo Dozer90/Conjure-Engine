@@ -532,6 +532,7 @@ public sealed class BindingMirrorProbe : ScriptBehaviour
         Check<Light>();
         Check<RenderSettingsData>();
         Check<PostProcessData>();
+        Check<PostProcessVolumeData>();
         Check<SpriteAnimationData>();
         Check<ParticleEmitter>();
         LocalTransformRead = HasComponent<LocalTransform>() && GetComponent<LocalTransform>().Scale == Vector3.One ? 1 : 0;

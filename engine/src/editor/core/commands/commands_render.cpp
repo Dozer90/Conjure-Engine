@@ -6,6 +6,7 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "editor/core/scene_view.h"
+    #include "engine/volume_settings.h"
 
     #include "conjure/core/assert.h"
     #include "conjure/core/reflect/json_conversion.h"
@@ -29,8 +30,8 @@
 #include <utility>
 
 // render.* (render-settings design 3.6, anti-aliasing design 2.5): the rendering settings a view resolves from its
-// layers (engine defaults, the project's rendering.defaults, the scene's render_settings components and a camera's
-// post_process component), with where each group came from; and the value component.add, entity.create and
+// layers (engine defaults, the project's rendering.defaults, scene winners, local volumes, and camera overrides),
+// with where each group came from; and the value component.add, entity.create and
 // entity.create_many seed a new render_settings, post_process or post_process_volume component with. Both read
 // engine_context::renderDefaults, which the renderer subsystem publishes also when rendering is disabled, so they
 // work in a headless editor; a build without the renderer answers NOT_AVAILABLE and seeds nothing.
@@ -61,6 +62,9 @@ namespace conjure::editor::support {
                 }
                 case renderer::render_settings_source::CAMERA: {
                     return "camera";
+                }
+                case renderer::render_settings_source::VOLUME: {
+                    return "volume";
                 }
                 case renderer::render_settings_source::PROJECT: {
                     return "project";
@@ -129,6 +133,7 @@ namespace conjure::editor::support {
         /// without one, and for one that is switched off, which overrides nothing).
         /// </summary>
         struct named_camera {
+            ecs::entity entity = {};
             const renderer::camera_component *camera = nullptr;
             const renderer::post_process_component *overrides = nullptr;
         };
@@ -159,6 +164,7 @@ namespace conjure::editor::support {
             }
             const ecs::world &world = context.world();
             named_camera named = {};
+            named.entity = entity;
             named.camera = static_cast<const renderer::camera_component *>(
               component_of(world, entity, context.components().find(CAMERA_COMPONENT_ID))
             );
@@ -236,9 +242,13 @@ namespace conjure::editor::support {
               renderer::resolve_scene_settings(defaults->get(), candidates, choice);
             if (camera != "editor") {
                 CONJURE_TRY_ASSIGN(const named_camera named, resolve_named_camera(invocation, camera));
+                engine::apply_volume_settings(context.world(), named.entity, resolved);
                 resolved = renderer::resolve_camera_settings(resolved, *named.camera, named.overrides);
-            } else if (context.current_view_mode() == editor_context::view_mode::TWO_D) {
-                resolved.postProcessDisabled = true;
+            } else {
+                if (context.has_scene()) {
+                    engine::apply_volume_settings(context.world(), context.camera().position(), resolved);
+                }
+                resolved.postProcessDisabled = context.current_view_mode() == editor_context::view_mode::TWO_D;
             }
             CONJURE_TRY_ASSIGN(core::json::document result, describe_resolution(resolved, candidates));
             command_outcome outcome = {};
@@ -334,13 +344,14 @@ namespace conjure::editor::support {
             "Get Resolved Render Settings",
             "Returns the rendering settings and source of each group, including anti-aliasing. Omitting camera or "
             "using \"editor\" gives the Scene panel's settings from engine defaults, the project's rendering.defaults "
-            "and each group's winning render_settings component. In 2D the Scene panel skips post-processing, so "
+            "and each group's winning render_settings component. For every view, local Post Process Volumes blend "
+            "at the current camera position. In 2D the Scene panel skips post-processing, so "
             "postProcessDisabled is true for the editor camera. For \"game\" or a camera entity (guid, path or name), "
             "the camera's post_process groups apply on top and its own post-processing switch determines "
             "postProcessDisabled. The settings retain their configured values in both cases. "
-            "sources name the layer of each group (\"project\", \"scene\" or \"camera\"; shadows and antiAliasing "
-            "have no camera layer), sceneEntities the guid of the scene layer's winner per group (null when none wins "
-            "or it has no guid), ambiguous whether two components share that group's top priority. The antiAliasing "
+            "sources name each group's layer (\"project\", \"scene\", \"volume\", or \"camera\"). Only postProcess and "
+            "ssao can change through volumes or camera overrides. sceneEntities gives the scene winner per group "
+            "(null if absent or without a guid). ambiguous flags ties at a group's top priority. The antiAliasing "
             "group is the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not reflected "
             "here. The MSAA sample count actually in use, after a script override and the device's fallback, shows "
             "as profiler.frame_stats renderer.msaaSampleCount. Without a scene the omitted or editor camera gives the "

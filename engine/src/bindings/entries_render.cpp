@@ -6,6 +6,8 @@
 #include "conjure/engine/application.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "engine/volume_settings.h"
+
     #include "conjure/core/reflect/type_info.h"
     #include "conjure/core/reflect/type_registry.h"
     #include "conjure/core/string_id.h"
@@ -31,7 +33,7 @@
 // render_* (wave 3 GAP-RENDER-SETTINGS 3.5): the rendering settings in effect, resolved the way the engine's
 // extraction resolves them. The project defaults (engine_context::renderDefaults), then per group the winner among
 // the enabled render_settings components that override it (renderer::choose_scene_settings over the entities
-// without the disabled and inactive tags), then for a camera its post_process groups and its postProcess switch
+// without the disabled and inactive tags), then for a camera the local volumes, its groups and its postProcess switch
 // (renderer::resolve_camera_settings). The result is written as one render_settings_component image whose
 // override flags are all set and whose padding bytes are 0, with each group's source and the scene layer's
 // ambiguity in outSources. The anti-aliasing group is the project and scene layers' value, the one the extraction
@@ -266,6 +268,7 @@ int32_t conjure::bindings::entries::render_resolve_settings(
       renderer::resolve_scene_settings(defaults->get(), sCandidates, choice);
     sCandidates.clear();
     if (cameraComponent != nullptr) {
+        engine::apply_volume_settings(*world, marshal::to_entity(camera), resolved);
         resolved = renderer::resolve_camera_settings(resolved, *cameraComponent, overrides);
     }
 
