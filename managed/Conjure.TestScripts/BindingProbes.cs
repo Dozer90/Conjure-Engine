@@ -1082,7 +1082,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
             "ManagedFullCollections");
         Add<TransformData>("TransformData", "Position", "Rotation", "Scale");
         Add<UuidData>("UuidData", "High", "Low");
-        Add<CollisionRecord>("CollisionRecord", "Slot", "Other", "Point", "Normal", "Impulse", "Kind");
+        Add<CollisionRecord>("CollisionRecord", "Slot", "Other", "Point", "Normal", "Impulse", "Kind", "StepEnd");
         Add<CreateRequest>("CreateRequest", "Entity", "ClassHash", "Fields", "FieldsSize", "Flags", "OutSlot");
         Add<ScriptClassDesc>("ScriptClassDesc", "Hash", "FullName", "NameLength", "CallbackMask", "FieldCount");
         Add<ScriptFieldDesc>("ScriptFieldDesc", "Hash", "Name", "NameLength", "Kind", "ElementKind",

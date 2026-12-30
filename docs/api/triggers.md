@@ -80,9 +80,119 @@ Switching off the visiting object or its only collider ends the visit too. The s
 trigger. Only active scripts receive the exit. If you switch the object back on while the two still
 overlap, a new visit begins.
 
-With many contacts at once, an entry or exit can arrive late and a stay can be skipped. For a timer,
-track who's inside with enter and exit and count time in `OnFixedUpdate`. For an example that uses
+With many contacts at once, an entry or exit can arrive late and a stay can be skipped. To time a visit,
+subtract the entry time from the exit time using `Time.PhysicsSeconds`. For an example that uses
 stay, see [Charge While Inside a Trigger](csharp/Conjure/ScriptBehaviour.md#charge-while-inside-a-trigger).
+
+## Time a Race
+
+Two cars can cross the line in the same frame but in different physics steps. In `OnTriggerEnter`,
+read `Time.PhysicsSeconds` to get the end of the step when each car touched the trigger. The earlier
+finish wins. Two finishes in the same step give exactly the same time, so call it a tie.
+
+For a single race, name two cars `Red` and `Blue`. Give each a solid collider and a dynamic rigid body.
+Put a thin box trigger across both lanes at each end of the track. Name the triggers `Start` and
+`Finish`. Put this script on **both triggers**. The copy on **Finish** keeps all four times.
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class RaceGate : ScriptBehaviour
+{
+    private double? redStart;
+    private double? blueStart;
+    private double? redFinish;
+    private double? blueFinish;
+    private bool announced;
+
+    protected override void OnTriggerEnter(Entity car)
+    {
+        var judge = Entity.Find("Finish").GetScript<RaceGate>();
+        judge?.Record(car.Name, Entity.Name == "Start", Time.PhysicsSeconds);
+    }
+
+    private void Record(string car, bool start, double time)
+    {
+        if (car == "Red")
+        {
+            if (start) { redStart ??= time; }
+            else { redFinish ??= time; }
+        }
+        if (car == "Blue")
+        {
+            if (start) { blueStart ??= time; }
+            else { blueFinish ??= time; }
+        }
+        if (announced || redStart == null || blueStart == null ||
+            redFinish == null || blueFinish == null)
+        {
+            return;
+        }
+
+        announced = true;
+        Log.Info($"Red took {redFinish - redStart} seconds. Blue took {blueFinish - blueStart} seconds.");
+        Log.Info(redFinish == blueFinish ? "Tie" : redFinish < blueFinish ? "Red wins" : "Blue wins");
+    }
+}
+```
+
+Drive both cars through **Start** and then **Finish**. The Console shows each car's time on the
+track and who finished first. A car that started late might have the shorter trip and still lose.
+The script keeps the first touch at each gate, so backing over the line won't change the result.
+
+Use the same clock at both ends of a timer. `Time.Seconds` gives one reading for the whole frame.
+`Time.PhysicsSeconds` counts seconds of simulation since startup. Outside a contact callback it
+gives the end of the last completed physics step. You can start a timer in `OnUpdate` and stop it
+in `OnTriggerExit`. In trigger and collision callbacks, including stays, the reading belongs to the
+contact even if the callback arrives late. If the engine discarded a contact record or had no room
+to track a new pair, the time is the first step in which it could keep the contact.
+
+Slow motion runs fewer steps per second. Each step still adds `Time.FixedDeltaTime`. **Pause**
+and a time scale of zero stop the physics clock. **Step** adds only the steps that actually run
+at the current scale. Loading another scene keeps the clock going.
+
+## Estimate a Crossing Between Steps
+
+For an optional photo finish, choose a point on each car, such as its centre. This measures when
+that point passed the line. The front of the collider can touch the trigger earlier.
+
+For a track that runs towards increasing X, place the finish line at **X = 20**. Attach this
+second script to each car. Make each car a root object with its origin at the centre, so
+`Transform.Position.X` gives the centre's X position on the track.
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class CentreCrossing : ScriptBehaviour
+{
+    private double previousDistance;
+    private double previousTime;
+    private bool sampled;
+
+    protected override void OnFixedUpdate(float dt)
+    {
+        double distance = Transform.Position.X - 20.0;
+        double now = Time.PhysicsSeconds;
+        if (sampled && previousDistance < 0 && distance >= 0)
+        {
+            double fraction = -previousDistance / (distance - previousDistance);
+            double crossing = previousTime + fraction * (now - previousTime);
+            Log.Info($"{Entity.Name} crossed at about {crossing} seconds.");
+        }
+        previousDistance = distance;
+        previousTime = now;
+        sampled = true;
+    }
+}
+```
+
+If the car was 30 cm short of the line and is now 10 cm past it, the estimate puts the crossing
+three quarters of the way through the step. It assumes steady motion between samples. A bounce,
+a teleport or a change of speed can make it wrong. The trigger itself gives no fraction of a step.
 
 ## Put the Trigger on a Child
 

@@ -206,7 +206,7 @@ TEST_SUITE("physics/contact_events") {
         CHECK(physics::to_string(physics::contact_kind::TRIGGER_ENTER) == "TRIGGER_ENTER");
         CHECK(physics::to_string(physics::contact_kind::TRIGGER_EXIT) == "TRIGGER_EXIT");
         CHECK(physics::to_string(static_cast<physics::contact_kind>(42)) == "UNKNOWN");
-        static_assert(sizeof(physics::contact_event) == 48);
+        static_assert(sizeof(physics::contact_event) == 56);
         const physics::contact_event event = {};
         CHECK(event.kind == physics::contact_kind::ENTER);
         CHECK(event.impulse == 0.0f);
@@ -1010,6 +1010,156 @@ TEST_SUITE("physics/contact_events") {
             CHECK(f.physics.trigger_stays().size() == (sensor ? 1u : 0u));
             CHECK(f.physics.has_body(floor));
         }
+    }
+
+    TEST_CASE("contact_events - a world joining a running simulation dates solid samples at step end") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, awake_settings());
+        (void)f.spawn_ground();
+        (void)f.spawn_box(math::vec3(0.0f, 0.495f, 0.0f));
+        constexpr u64 START = (u64{1} << 32) + 31;
+        scheduled_physics schedule(f);
+        schedule.frame.fixedStepIndex = START - 1;
+        schedule.run_step();
+        REQUIRE(f.physics.contact_events().size() == 1);
+        CHECK(f.physics.contact_events().front().kind == physics::contact_kind::ENTER);
+        CHECK(f.physics.contact_events().front().stepEnd == START);
+        f.run_step();
+        REQUIRE(f.physics.contact_events().size() == 1);
+        CHECK(f.physics.contact_events().front().kind == physics::contact_kind::STAY);
+        CHECK(f.physics.contact_events().front().stepEnd == START + 1);
+    }
+
+    TEST_CASE("contact_events - an unrecorded enter takes the first step that retains it") {
+        core::jobs::job_system jobs = {};
+        auto settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 2;
+        physics_fixture f(jobs, settings);
+        (void)f.spawn_static_trigger(math::vec3(0.0f), math::vec3(8.0f, 1.0f, 1.0f));
+        for (u32 i = 0; i < 3; ++i) {
+            (void)f.spawn_box(math::vec3(static_cast<f32>(i) * 3.0f, 0.0f, 0.0f));
+        }
+        testing::log_capture logs = {};
+        f.run_step();
+        REQUIRE(count_kind(f.physics.contact_events(), physics::contact_kind::TRIGGER_ENTER) == 2);
+        REQUIRE(logs.contains(core::log_level::WARN, "contact records dropped"));
+        f.run_step();
+        const auto events = f.physics.contact_events();
+        REQUIRE(events.size() == 1);
+        CHECK(events.front().kind == physics::contact_kind::TRIGGER_ENTER);
+        CHECK(events.front().stepEnd == 2);
+    }
+
+    TEST_CASE("contact_events - a refused change of kind dates both halves to the first observation") {
+        core::jobs::job_system jobs = {};
+        auto settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 2;
+        physics_fixture f(jobs, settings);
+        const auto ground = f.spawn_ground();
+        const auto left = f.spawn_box(math::vec3(-2.0f, 0.495f, 0.0f));
+        const auto right = f.spawn_box(math::vec3(2.0f, 0.495f, 0.0f));
+        for (const auto box : {left, right}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(box)).isTrigger = true;
+        }
+        f.run_steps(2);
+        REQUIRE(f.physics.trigger_stays().size() == 2);
+        for (const auto box : {left, right}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(box)).isTrigger = false;
+        }
+        testing::log_capture logs = {};
+        f.run_step();
+        const auto sent = f.physics.contact_events();
+        REQUIRE(sent.size() == 2);
+        REQUIRE(sent[0].kind == physics::contact_kind::TRIGGER_EXIT);
+        CHECK(sent[0].stepEnd == 3);
+        const auto waiting = involves(sent[0], ground, left) ? right : left;
+        REQUIRE(logs.contains(core::log_level::WARN, "contact event buffer full"));
+        const auto checkChange = [&](u64 expected) {
+            f.run_step();
+            const auto retried = f.physics.contact_events();
+            REQUIRE(retried.size() == 2);
+            CHECK(retried[0].kind == physics::contact_kind::TRIGGER_EXIT);
+            CHECK(retried[1].kind == physics::contact_kind::ENTER);
+            for (const auto &event : retried) {
+                CHECK(involves(event, ground, waiting));
+                CHECK(event.stepEnd == expected);
+            }
+        };
+        SUBCASE("both events keep the old step") {
+            checkChange(3);
+        }
+        SUBCASE("reverting a pending change cancels the date too") {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(waiting)).isTrigger = true;
+            f.run_step();
+            REQUIRE(f.physics.trigger_stays().size() == 1);
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(waiting)).isTrigger = false;
+            checkChange(5);
+        }
+    }
+
+    TEST_CASE("contact_events - swept and destroyed trigger exits retain their date until a visit resumes") {
+        core::jobs::job_system jobs = {};
+        auto settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 2;
+        physics_fixture f(jobs, settings);
+        const auto sensor = f.spawn_static_trigger(math::vec3(0.0f), math::vec3(8.0f, 1.0f, 1.0f));
+        std::array<ecs::entity, 3> boxes = {};
+        for (u32 i = 0; i < boxes.size(); ++i) {
+            boxes[i] = f.spawn_box(math::vec3(static_cast<f32>(i) * 3.0f, 0.0f, 0.0f));
+            f.run_step();
+            REQUIRE(f.physics.contact_events().size() == 1);
+            CHECK(f.physics.contact_events().front().stepEnd == i + 1);
+        }
+        testing::log_capture logs = {};
+        enum class outcome : u8 { DESTROY_ALL, SEPARATE, DESTROY_WAITING, RECONTACT };
+        outcome action = outcome::SEPARATE;
+        SUBCASE("the third exit waits in the destruction queue") {
+            action = outcome::DESTROY_ALL;
+        }
+        SUBCASE("the sweep emits the original exit") {
+            action = outcome::SEPARATE;
+        }
+        SUBCASE("destruction keeps the pending exit") {
+            action = outcome::DESTROY_WAITING;
+        }
+        SUBCASE("returning before delivery cancels the old exit") {
+            action = outcome::RECONTACT;
+        }
+        if (action == outcome::DESTROY_ALL) {
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(sensor));
+        } else {
+            for (const auto box : boxes) {
+                move_to_height(f, box, 10.0f);
+            }
+        }
+        f.run_step();
+        const auto sent = f.physics.contact_events();
+        REQUIRE(count_kind(sent, physics::contact_kind::TRIGGER_EXIT) == 2);
+        CHECK(sent[0].stepEnd == 4);
+        CHECK(sent[1].stepEnd == 4);
+        const auto waiting = std::find_if(boxes.begin(), boxes.end(), [&](ecs::entity box) {
+            return !involves(sent[0], sensor, box) && !involves(sent[1], sensor, box);
+        });
+        REQUIRE(waiting != boxes.end());
+        u64 expected = 4;
+        if (action == outcome::DESTROY_WAITING) {
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(*waiting));
+        } else if (action == outcome::RECONTACT) {
+            move_to_height(f, *waiting, 0.0f);
+            f.run_step();
+            REQUIRE(f.physics.trigger_stays().size() == 1);
+            move_to_height(f, *waiting, 10.0f);
+            expected = 6;
+        }
+        f.run_step();
+        const auto last = f.physics.contact_events();
+        REQUIRE(last.size() == 1);
+        CHECK(last.front().kind == physics::contact_kind::TRIGGER_EXIT);
+        CHECK(involves(last.front(), sensor, *waiting));
+        CHECK(last.front().stepEnd == expected);
     }
 
     TEST_CASE("physics_world - an Is Trigger change retries when the previous exit filled the event list") {
@@ -2238,6 +2388,10 @@ TEST_SUITE("physics/contact_events") {
                 for (const physics::contact_event &event : fixture.physics.contact_events()) {
                     if (!involves(event, zone, probe)) {
                         continue;
+                    }
+                    if (event.kind == physics::contact_kind::TRIGGER_ENTER) {
+                        // There was no row for the probe during steps 4 to 6. It first fits in step 7.
+                        CHECK(event.stepEnd == 7);
                     }
                     zoneEnters += event.kind == physics::contact_kind::TRIGGER_ENTER ? 1u : 0u;
                     zoneExits += event.kind == physics::contact_kind::TRIGGER_EXIT ? 1u : 0u;

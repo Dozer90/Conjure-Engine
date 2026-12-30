@@ -1,5 +1,6 @@
 using System;
 using Conjure.Interop;
+using Conjure.Runtime;
 
 namespace Conjure;
 
@@ -15,6 +16,20 @@ public static unsafe class Time
     /// fixed steps of one frame.
     /// </summary>
     public static double Seconds => Frame == null ? 0.0 : Frame->TimeSeconds;
+
+    /// <summary>
+    /// Seconds of simulation since startup, measured at the end of the last completed physics step.
+    /// Inside a trigger or collision callback this gives the end of the contact's own step, even if the
+    /// callback arrives later. Two cars crossing the line in the same step tie.
+    /// </summary>
+    public static double PhysicsSeconds
+    {
+        get
+        {
+            ulong stepEnd = ScriptCall.ContactStepEnd;
+            return (stepEnd == 0 ? FixedStepIndex : stepEnd) * (double)FixedDeltaTime;
+        }
+    }
 
     public static double UnscaledSeconds => Frame == null ? 0.0 : Frame->UnscaledTimeSeconds;
 

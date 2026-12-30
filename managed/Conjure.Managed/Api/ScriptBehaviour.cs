@@ -365,13 +365,13 @@ public abstract class ScriptBehaviour
         }
     }
 
-    internal void RunCollision(ScriptCallback callback, in Collision collision)
+    internal void RunCollision(ScriptCallback callback, in Collision collision, ulong stepEnd)
     {
         if ((DisabledMask & Guard.Bit(callback)) != 0)
         {
             return;
         }
-        using ScriptCall caller = new ScriptCall(ClassInfo);
+        using ScriptCall caller = new ScriptCall(ClassInfo, stepEnd);
         try
         {
             switch (callback)

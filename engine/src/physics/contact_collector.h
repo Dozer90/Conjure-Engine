@@ -59,6 +59,14 @@ namespace conjure::physics {
         bool approximate = false;
         u32 liveStamp = 0;   // the collect that last saw an ADDED or PERSISTED record of the pair
 
+        // A refused exit (also the old half of a change of kind) keeps its first date until delivered
+        // or cancelled. An enter without a table row can only be dated when first retained.
+        u64 deferredStepEnd = 0;
+
+        [[nodiscard]] u64 transition_step(u64 current) const noexcept {
+            return deferredStepEnd == 0 ? current : deferredStepEnd;
+        }
+
         // Even when the exact count is lost, zero distinguishes a deferred exit from a continuing visit.
         void set_approximate(bool touching) noexcept {
             subShapePairs = touching ? 1 : 0;

@@ -803,6 +803,7 @@ void script_runtime::dispatch_collision_events(std::span<const collision_event> 
             record.normal = to_abi(event.normal * sign);
             record.impulse = event.impulse;
             record.kind = static_cast<uint8_t>(event.kind);
+            record.step_end = event.stepEnd;
             records.push_back(record);
         }
     };

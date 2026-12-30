@@ -53,7 +53,7 @@ namespace conjure::physics {
     [[nodiscard]] CONJURE_API std::string_view to_string(contact_kind kind) noexcept;
 
     /// <summary>
-    /// One contact event. 48 bytes, trivially copyable.
+    /// One contact event. 56 bytes, trivially copyable.
     /// </summary>
     struct contact_event {
         ecs::entity a = {};                               // body with the lower Jolt BodyID
@@ -69,10 +69,11 @@ namespace conjure::physics {
         u8 contactCount = 0;
         u8 layerA = 0;
         u8 layerB = 0;
+        u64 stepEnd = 0;   // completed steps at the first retained observation, including that step
 
         [[nodiscard]] bool operator==(const contact_event &) const = default;
     };
 
-    static_assert(sizeof(contact_event) == 48, "contact_event is 48 bytes (14_physics.md 2.4)");
+    static_assert(sizeof(contact_event) == 56, "contact_event is 56 bytes");
     static_assert(std::is_trivially_copyable_v<contact_event>, "contact_event must be trivially copyable");
 }

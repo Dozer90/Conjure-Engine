@@ -581,6 +581,7 @@ i32 null_script_host::dispatch_collisions(const conjure_collision_record *record
         record.slot = records[index].slot;
         record.other = records[index].other;
         record.impulse = records[index].impulse;
+        record.stepEnd = records[index].step_end;
         record.kind = records[index].kind < static_cast<u8>(collision_kind::COUNT)
           ? static_cast<collision_kind>(records[index].kind)
           : collision_kind::COUNT;

@@ -1,5 +1,9 @@
 # scripting
 
+The native collision record carries the step count at the end of the contact's sample to both
+participants. `Time.PhysicsSeconds` uses that count during a contact callback, even on late delivery.
+Outside it, the count comes from the frame block. Both multiply by the fixed interval in double precision.
+
 `OnTriggerStay` occupies bit 15, after the timer fault bit. A subscribing script class enables the engine's
 read of continuing trigger pairs after each fixed step, including overlaps with sleeping bodies. Trigger stays
 have their own `maxContactEventsPerStep` limit. A pair with an entry or exit that step receives no stay.

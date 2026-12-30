@@ -394,6 +394,7 @@ namespace {
         add("CollisionRecord", "Normal", offsetof(conjure_collision_record, normal));
         add("CollisionRecord", "Impulse", offsetof(conjure_collision_record, impulse));
         add("CollisionRecord", "Kind", offsetof(conjure_collision_record, kind));
+        add("CollisionRecord", "StepEnd", offsetof(conjure_collision_record, step_end));
         add("CreateRequest", "Entity", offsetof(conjure_create_request, entity));
         add("CreateRequest", "ClassHash", offsetof(conjure_create_request, class_hash));
         add("CreateRequest", "Fields", offsetof(conjure_create_request, fields));

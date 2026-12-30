@@ -410,13 +410,26 @@ internal readonly ref struct ScriptCall
     private static ScriptClassInfo? _current;
     private readonly ScriptClassInfo? _previous;
 
-    internal ScriptCall(ScriptClassInfo? caller)
+    // Only the callback's own thread sees its contact date. A nested ordinary call reads the frame again.
+    [ThreadStatic]
+    private static ulong _contactStepEnd;
+    private readonly ulong _previousStepEnd;
+
+    internal static ulong ContactStepEnd => _contactStepEnd;
+
+    internal ScriptCall(ScriptClassInfo? caller, ulong contactStepEnd = 0)
     {
+        _previousStepEnd = _contactStepEnd;
+        _contactStepEnd = contactStepEnd;
         _previous = _current;
         _current = caller;
     }
 
-    public void Dispose() => _current = _previous;
+    public void Dispose()
+    {
+        _contactStepEnd = _previousStepEnd;
+        _current = _previous;
+    }
 
     internal static void ReportParentWrite(Entity entity)
     {

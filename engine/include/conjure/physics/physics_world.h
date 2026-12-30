@@ -192,6 +192,12 @@ namespace conjure::physics {
             void step(f32 fixedDeltaTime);
 
             /// <summary>
+            /// As above, dating contacts by the application's completed step count including this step.
+            /// Zero or the one-argument overload advances the world's own count by one.
+            /// </summary>
+            void step(f32 fixedDeltaTime, u64 stepEnd);
+
+            /// <summary>
             /// Writes Jolt poses and velocities into local_transform, interpolated_transform, rigid_body
             /// and character_controller (3.7). A rigid_body shows the velocity its body has after it: a
             /// KINEMATIC body that follows its transform the velocity of its last move, a STATIC body none,
@@ -209,6 +215,11 @@ namespace conjure::physics {
             /// The events of the last step, valid until the next push_transforms (R6).
             /// </summary>
             [[nodiscard]] std::span<const contact_event> contact_events() const noexcept;
+
+            /// <summary>
+            /// Completed step count of the latest sample, including trigger stays without a contact event.
+            /// </summary>
+            [[nodiscard]] u64 contact_step_end() const noexcept;
 
             /// <summary>
             /// After collection, continuing trigger pairs in body order, including sleeping overlaps. Enter and

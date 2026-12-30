@@ -1965,6 +1965,50 @@ TEST_SUITE("engine/scripting_subsystem") {
         CHECK(events[1].impulse == 5.0f);
     }
 
+    TEST_CASE("scripting_subsystem - Step at half speed dates both sides of a paused trigger by physics steps") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &runtime = *app.context().scripting;
+        auto &host = null_host_of(runtime);
+        host.add_fake_class(fake_class(BUMPER, {
+          scripting::script_callback::TRIGGER_ENTER,
+          scripting::script_callback::TRIGGER_STAY,
+        }));
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        auto &active = app.context().scenes->active();
+        const auto plate = spawn_box(active, "plate", math::vec3(0.0f), true);
+        CONJURE_REQUIRE_NOT_NULL(active.world().get<physics::box_collider>(plate)).isTrigger = true;
+        const auto box = spawn_box(active, "box", math::vec3(0.0f), false);
+        CONJURE_REQUIRE_NOT_NULL(active.world().get<physics::rigid_body>(box)).gravityFactor = 0.0f;
+        (void)add_fake_script(runtime, plate, BUMPER);
+        (void)add_fake_script(runtime, box, BUMPER);
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.5f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(app.time().fixedStepIndex == 0);
+        app.step_fixed(4);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(app.time().fixedStepIndex == 2);
+        const auto &events = host.recorder().collisions();
+        REQUIRE(events.size() == 2);
+        CHECK(events[0].kind == scripting::collision_kind::TRIGGER_ENTER);
+        CHECK(events[0].stepEnd == 1);
+        CHECK(events[1].stepEnd == 1);
+
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(events.size() == 2);
+        CHECK(app.time().fixedStepIndex == 2);
+        app.step_fixed(2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(app.time().fixedStepIndex == 3);
+        REQUIRE(events.size() == 4);
+        CHECK(events[2].kind == scripting::collision_kind::TRIGGER_STAY);
+        CHECK(events[2].stepEnd == 2);
+        CHECK(events[3].stepEnd == 2);
+        app.shutdown();
+    }
+
     TEST_CASE("scripting_subsystem - reload starts OnTriggerStay on an existing overlap each fixed step") {
         application app(engine_test::make_desc(null_host_config()));
         CONJURE_REQUIRE_OK(app.initialise());
@@ -1998,6 +2042,9 @@ TEST_SUITE("engine/scripting_subsystem") {
         }
         REQUIRE(app.time().fixedStepIndex > before);
         CHECK(host.recorder().collisions().size() == 2 * (app.time().fixedStepIndex - before));
+        for (usize index = 0; index < host.recorder().collisions().size(); ++index) {
+            CHECK(host.recorder().collisions()[index].stepEnd == before + index / 2);
+        }
         app.shutdown();
     }
 

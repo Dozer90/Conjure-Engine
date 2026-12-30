@@ -65,6 +65,7 @@ namespace conjure::scripting {
         math::vec3 normal = math::vec3(0.0f);
         f32 impulse = 0.0f;
         collision_kind kind = collision_kind::COLLISION_ENTER;
+        u64 stepEnd = 0;   // completed physics steps including the sample, zero if unspecified
     };
 
     struct script_runtime_config {

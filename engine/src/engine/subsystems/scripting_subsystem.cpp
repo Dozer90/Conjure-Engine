@@ -156,6 +156,7 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
                     event.a = a;
                     event.b = b;
                     event.kind = scripting::collision_kind::TRIGGER_STAY;
+                    event.stepEnd = physicsWorld->contact_step_end();
                     buffer->push_back(event);
                 }
             }
@@ -422,6 +423,7 @@ void scripting_subsystem::convert_contacts(
     for (const physics::contact_event &contact : contacts) {
         scripting::collision_event event = {};
         event.impulse = contact.impulse;
+        event.stepEnd = contact.stepEnd;
         switch (contact.kind) {
             case physics::contact_kind::ENTER:
                 event.kind = scripting::collision_kind::COLLISION_ENTER;

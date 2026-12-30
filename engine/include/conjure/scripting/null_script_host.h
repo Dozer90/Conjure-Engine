@@ -65,6 +65,7 @@ namespace conjure::scripting {
                 u64 other = 0;
                 collision_kind kind = collision_kind::COUNT;
                 f32 impulse = 0.0f;
+                u64 stepEnd = 0;
             };
 
             struct apply_record {

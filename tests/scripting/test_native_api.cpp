@@ -355,7 +355,8 @@ TEST_SUITE("scripting/native_api") {
         CHECK(sizeof(conjure_spawn_desc) == 32);
         CHECK(sizeof(conjure_managed_memory) == 24);
         CHECK(sizeof(conjure_create_request) == 40);
-        CHECK(sizeof(conjure_collision_record) == 48);
+        CHECK(sizeof(conjure_collision_record) == 56);
+        CHECK(offsetof(conjure_collision_record, step_end) == 48);
         CHECK(sizeof(conjure_chunk_view) == 80);
         CHECK(sizeof(conjure_query_scope) == 16);
     }

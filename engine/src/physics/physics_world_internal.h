@@ -615,6 +615,8 @@ namespace conjure::physics {
         u32 pairTableEdits = 0;
         // Counts the collects: contact_pair_state::liveStamp is compared with it.
         u32 contactStamp = 0;
+        u64 contactStepEnd = 0;   // completed fixed steps, including the one whose events are being collected
+        bool retryKindChange = false;
         // A pair that is in contact may be missing from the table: its ADDED record was dropped, or its
         // ENTER found no room in the event buffer or the table. While this is set and the table has room,
         // the listener hands over the PERSISTED records of the pairs the table does not hold

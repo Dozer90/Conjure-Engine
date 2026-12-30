@@ -157,7 +157,7 @@ public unsafe struct CreateRequest
 }
 
 /// <summary>
-/// conjure_collision_record (48 bytes).
+/// conjure_collision_record (56 bytes).
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CollisionRecord
@@ -168,6 +168,8 @@ public struct CollisionRecord
     public Vector3 Normal;
     public float Impulse;
     public byte Kind;
+    /// <summary>Number of completed physics steps including the step that produced this contact.</summary>
+    public ulong StepEnd;
 }
 
 /// <summary>
@@ -412,7 +414,12 @@ internal static class RecordSizes
         if (sizeof(TransformData) != 40) { mismatch = "TransformData"; return false; }
         if (sizeof(UuidData) != 16) { mismatch = "UuidData"; return false; }
         if (sizeof(CreateRequest) != 40) { mismatch = "CreateRequest"; return false; }
-        if (sizeof(CollisionRecord) != 48) { mismatch = "CollisionRecord"; return false; }
+        if (sizeof(CollisionRecord) != 56) { mismatch = "CollisionRecord"; return false; }
+        if ((int)Marshal.OffsetOf<CollisionRecord>(nameof(CollisionRecord.StepEnd)) != 48)
+        {
+            mismatch = "CollisionRecord.StepEnd";
+            return false;
+        }
         if (sizeof(UiEventRecord) != 48) { mismatch = "UiEventRecord"; return false; }
         if ((int)Marshal.OffsetOf<UiEventRecord>(nameof(UiEventRecord.Status)) != 38)
         {

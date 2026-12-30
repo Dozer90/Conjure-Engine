@@ -109,7 +109,7 @@ core::result<void> register_systems(ecs::scheduler &scheduler, physics_world &wo
         CONJURE_UNUSED(writes);
     };
     step.run = [target](ecs::system_context &context) {
-        target->step(context.frame().fixedDeltaTime);
+        target->step(context.frame().fixedDeltaTime, context.frame().fixedStepIndex + 1);
     };
     CONJURE_TRY(scheduler.add_system(std::move(step)));
 

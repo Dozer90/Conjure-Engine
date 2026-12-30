@@ -48,6 +48,10 @@ std::span<const contact_event> physics_world::contact_events() const noexcept {
     return mState->events;
 }
 
+u64 physics_world::contact_step_end() const noexcept {
+    return mState->contactStepEnd;
+}
+
 std::span<const std::pair<ecs::entity, ecs::entity>> physics_world::trigger_stays() {
     state &s = *mState;
     CONJURE_ASSERT(s.is_owner_thread(), "physics_world::trigger_stays is owner-thread only");
@@ -213,6 +217,9 @@ void physics_world::state::sweep_pairs(bool countsSuspect) {
         if (contact_is_live(bodyA, bodyB, pair.second.liveStamp == contactStamp)) {
             if (countsSuspect || pair.second.approximate) {
                 // A pair that touches again before its late exit continues the same visit.
+                if (pair.second.subShapePairs == 0) {
+                    pair.second.deferredStepEnd = 0;
+                }
                 pair.second.set_approximate(true);
             }
             continue;
@@ -230,11 +237,13 @@ void physics_world::state::sweep_pairs(bool countsSuspect) {
             continue;
         }
         if (!reserve_transitions(1)) {
+            found->second.deferredStepEnd = found->second.transition_step(contactStepEnd);
             found->second.set_approximate(false);
             contactSweepDue = true;
             continue;
         }
         contact_event exit = {};
+        exit.stepEnd = found->second.transition_step(contactStepEnd);
         exit.a = rowA->entity;
         exit.b = rowB->entity;
         exit.layerA = rowA->layer;
@@ -318,7 +327,9 @@ void physics_world::state::flush_destroyed_pairs() {
         const u32 bodyA = static_cast<u32>(key >> 32);
         const u32 bodyB = static_cast<u32>(key & 0xFFFFFFFFu);
         contact_event event = {};
-        event.kind = activePairs.find(key)->second.trigger ? contact_kind::TRIGGER_EXIT : contact_kind::EXIT;
+        const contact_pair_state &pair = activePairs.find(key)->second;
+        event.stepEnd = pair.transition_step(contactStepEnd);
+        event.kind = pair.trigger ? contact_kind::TRIGGER_EXIT : contact_kind::EXIT;
         if (const destroyed_body *gone = destroyed(bodyA); gone != nullptr) {
             event.a = gone->entity;
             event.layerA = gone->layer;
@@ -348,6 +359,26 @@ void physics_world::state::flush_destroyed_pairs() {
 void physics_world::state::collect_events() {
     // First of all: a record of a destroyed body's pair must find the pair gone, with its exit made.
     flush_destroyed_pairs();
+    // A change back to a trigger may leave no raw record (a continuing sensor is silent). Cancel the
+    // old change's date even then. Only a refused change of kind needs this pass over tracked pairs.
+    if (retryKindChange) {
+        retryKindChange = false;
+        for (auto &[key, pair] : activePairs) {
+            if (pair.deferredStepEnd == 0 || pair.subShapePairs == 0) {
+                continue;
+            }
+            const u32 bodyA = static_cast<u32>(key >> 32);
+            const u32 bodyB = static_cast<u32>(key & 0xFFFFFFFFu);
+            const body_record *a = row_of_body(bodyA);
+            const body_record *b = row_of_body(bodyB);
+            if (a != nullptr && b != nullptr && (a->isTrigger || b->isTrigger) == pair.trigger
+                && contact_is_live(bodyA, bodyB, false)) {
+                pair.deferredStepEnd = 0;
+            } else {
+                retryKindChange = true;
+            }
+        }
+    }
     ++contactStamp;
     staysCounted = false;
     stayEventIndices.clear();
@@ -509,6 +540,7 @@ void physics_world::state::collect_events() {
             event.b = rowB->entity;
             event.layerA = rowA->layer;
             event.layerB = rowB->layer;
+            event.stepEnd = contactStepEnd;
             contact_event exit = event;
             exit.kind = trigger ? contact_kind::TRIGGER_EXIT : contact_kind::EXIT;
             // ENTER reports its first new contact (3.6); a STAY reports a live one, never a REMOVED record (whose
@@ -580,6 +612,8 @@ void physics_world::state::collect_events() {
             }
 
             contact_pair_state &pair = known->second;
+            exit.stepEnd = pair.transition_step(contactStepEnd);
+            const bool returning = pair.subShapePairs == 0;
             if (live) {
                 pair.liveStamp = contactStamp;
             }
@@ -601,6 +635,8 @@ void physics_world::state::collect_events() {
                     if (reserve_transitions(1)) {
                         emit_transition(exit, key);
                         if (reserve_transitions(1)) {
+                            event.stepEnd = returning ? contactStepEnd : exit.stepEnd;
+                            pair.deferredStepEnd = 0;
                             event.kind = sensor ? contact_kind::TRIGGER_ENTER : contact_kind::ENTER;
                             event.impulse = sensor ? 0.0f : impulse;
                             emit_transition(event, key);
@@ -610,10 +646,13 @@ void physics_world::state::collect_events() {
                             untrackedLeft = true;
                         }
                     } else {
+                        pair.deferredStepEnd = exit.stepEnd;
+                        retryKindChange = true;
                         contacts.note_trigger_change();
                     }
                     continue;
                 }
+                pair.deferredStepEnd = 0;
                 if (!trigger) {
                     event.kind = contact_kind::STAY;
                     emit_stay(event, key);
@@ -622,6 +661,7 @@ void physics_world::state::collect_events() {
             }
             if (!reserve_transitions(1)) {
                 // The EXIT waits: the pair stays in the table and the next collect's sweep finds it.
+                pair.deferredStepEnd = exit.stepEnd;
                 pair.set_approximate(false);
                 contactSweepDue = true;
                 continue;

@@ -340,7 +340,7 @@ public static unsafe class ScriptRuntime
             {
                 continue;
             }
-            instance.RunCollision(callback, in collision);
+            instance.RunCollision(callback, in collision, record->StepEnd);
             ++dispatched;
         }
         return dispatched;

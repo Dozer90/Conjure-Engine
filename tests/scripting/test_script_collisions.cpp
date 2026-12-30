@@ -100,6 +100,79 @@ TEST_SUITE("scripting/script_collisions") {
         fixture.null_host().set_collision_hook({});
     }
 
+    TEST_CASE("script collisions - racing uses the original step for late finishes and ties [dotnet]"
+              * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture = {};
+        const auto line = fixture.create_entity();
+        const auto first = fixture.create_entity();
+        const auto second = fixture.create_entity();
+        const auto third = fixture.create_entity();
+        const auto probe = fixture.add_script(line, "Conjure.TestScripts.ContactClockProbe");
+        auto &frame = fixture.runtime.frame_block();
+        frame.fixed_delta_time = 0.125f;
+        frame.time_scale = 0.5f;
+        frame.fixed_step_index = 80;
+        frame.time_seconds = 10.0625;
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.0f);
+        CHECK(fixture.field_f64(probe, "Update") == 10.0);
+
+        // A single delivery in the opposite order from the finish, with the two winners tied.
+        std::array<collision_event, 3> batch = {
+          collision_between(line, first, collision_kind::TRIGGER_ENTER, 0.0f),
+          collision_between(second, line, collision_kind::TRIGGER_ENTER, 0.0f),
+          collision_between(third, line, collision_kind::TRIGGER_ENTER, 0.0f),
+        };
+        batch[0].stepEnd = 79;
+        batch[1].stepEnd = 78;
+        batch[2].stepEnd = 78;
+        fixture.runtime.dispatch_collision_events(batch);
+        CHECK(fixture.field_f64(probe, "FirstFrame") == 10.0625);
+        CHECK(fixture.field_f64(probe, "SecondFrame") == 10.0625);
+        CHECK(fixture.field_f64(probe, "First") == 9.875);
+        CHECK(fixture.field_f64(probe, "Second") == 9.75);
+        CHECK(fixture.field_f64(probe, "Third") == fixture.field_f64(probe, "Second"));
+        CHECK(frame.fixed_step_index == 80);
+    }
+
+    TEST_CASE("script collisions - contact clocks cover both stays and unwind after a throw [dotnet]"
+              * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture = {};
+        const auto a = fixture.create_entity();
+        const auto b = fixture.create_entity();
+        const auto probe = fixture.add_script(a, "Conjure.TestScripts.ContactClockProbe");
+        auto &frame = fixture.runtime.frame_block();
+        frame.fixed_delta_time = 0.125f;
+        frame.fixed_step_index = 25;
+        std::array<collision_event, 5> batch = {
+          collision_between(b, a, collision_kind::TRIGGER_STAY, 0.0f),
+          collision_between(b, a, collision_kind::TRIGGER_EXIT, 0.0f),
+          collision_between(a, b, collision_kind::COLLISION_ENTER, 0.0f),
+          collision_between(a, b, collision_kind::COLLISION_STAY, 0.0f),
+          collision_between(a, b, collision_kind::COLLISION_EXIT, 0.0f),
+        };
+        constexpr u64 START = (u64{1} << 32) + 12;
+        for (usize index = 0; index < batch.size(); ++index) {
+            batch[index].stepEnd = START + index;
+        }
+        fixture.runtime.dispatch_collision_events(batch);
+        CHECK(logs.contains(core::log_level::ERR, "Contact clock probe exit"));
+        CHECK(fixture.field_f64(probe, "Overlap") == static_cast<f64>(START) * 0.125);
+        CHECK(fixture.field_f64(probe, "Left") == static_cast<f64>(START + 1) * 0.125);
+        CHECK(fixture.field_f64(probe, "Hit") == static_cast<f64>(START + 2) * 0.125);
+        CHECK(fixture.field_f64(probe, "Touching") == static_cast<f64>(START + 3) * 0.125);
+        CHECK(fixture.field_f64(probe, "Separated") == static_cast<f64>(START + 4) * 0.125);
+
+        fixture.runtime.run_phase(script_phase::FIXED_UPDATE, 0.125f);
+        CHECK(fixture.field_f64(probe, "Fixed") == 3.125);
+        frame.fixed_step_index = 26;
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.0f);
+        CHECK(fixture.field_f64(probe, "Update") == 3.25);
+    }
+
     TEST_CASE("script collisions - events reach only the overriding callbacks [dotnet]" * doctest::timeout(60)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         log_capture logs = {};

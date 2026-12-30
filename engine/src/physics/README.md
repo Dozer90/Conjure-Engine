@@ -19,11 +19,11 @@ or cgltf symbol is reachable from a public header.
 | `physics_settings.h` | `MAX_GRAVITY_MAGNITUDE`, `physics_settings` (Jolt sizing, solver, sleeping, contact and command budgets, `layers`), `validate`, `from_json(physicsSection, layersSection)` |
 | `components.h` | `motion_type`, `rigid_body_flags`, `rigid_body`, `box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`, `physics_material`, `joint` (with `joint_kind`, `joint_drive`, `joint_body`), `moving_platform` (reflected, registered as `conjure.physics.<struct name>`); what physics makes of them, shared with the editor's overlay: `collider_set`, `collider_rotation`, `collider_pose`, `collider_body_plan` / `plan_collider_body`, `child_collider_plan` / `plan_child_colliders` |
 | `character_controller.h` | `ground_state`, `character_flags`, `platform_leave`, `character_controller` (68 bytes), `character_capsule` / `character_capsule_of` |
-| `contact_events.h` | `contact_kind`, `to_string`, `contact_event` (48 bytes) |
+| `contact_events.h` | `contact_kind`, `to_string`, `contact_event` (56 bytes) |
 | `queries.h` | `query_filter`, `raycast_hit`, `shape_cast_hit`, `sphere_shape_desc`, `box_shape_desc`, `capsule_shape_desc`, `cast_shape_desc` |
 | `collision_mesh_asset.h` | `COLLISION_MESH_ASSET_TYPE`, `COLLISION_MESH_IMPORTER_ID`, `collision_mesh_asset` (`from_geometry`, `from_payload`, `to_payload`, positions, indices, bounds, opaque Jolt shapes) |
 | `physics_debug_draw.h` | `physics_debug_draw_flags`, abstract `physics_debug_draw` (`line`, `triangle`, `text`) |
-| `physics_world.h` | `physics_stats`, `joint_placement`, `switched_off_part`, `physics_world`: `attach` / `detach`, `replace_layers`, `push_transforms`, `step`, `pull_transforms`, `collect_contact_events`, `contact_events`, forces / impulses / velocities / `teleport` / `move_kinematic` / `wake` / `sleep` / `set_gravity`, `character_move`, `character_ground`, `drop_through`, `ignore_collision`, `trigger_stays`, `query_snapshot`, `body_placement`, `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast`, `shape_cast_all`, `body_pose`, `joint_pose`, `bounds`, `stats`, `debug_draw`, `on_asset_reloaded`, `first_dropped_request`, `validate` |
+| `physics_world.h` | `physics_stats`, `joint_placement`, `switched_off_part`, `physics_world`: `attach` / `detach`, `replace_layers`, `push_transforms`, `step`, `pull_transforms`, `collect_contact_events`, `contact_events`, `contact_step_end`, forces / impulses / velocities / `teleport` / `move_kinematic` / `wake` / `sleep` / `set_gravity`, `character_move`, `character_ground`, `drop_through`, `ignore_collision`, `trigger_stays`, `query_snapshot`, `body_placement`, `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast`, `shape_cast_all`, `body_pose`, `joint_pose`, `bounds`, `stats`, `debug_draw`, `on_asset_reloaded`, `first_dropped_request`, `validate` |
 | `register.h` | `register_components`, `register_systems`, `register_asset_types`, the four system names |
 | `physics.h` | umbrella |
 
@@ -435,6 +435,9 @@ joints, characters, platforms, sync, contacts, queries, debug) plus `physics_sys
   continuing overlaps, excluding transition steps. A pair kept for a late exit has no stay after it
   parts or becomes solid. If it overlaps as a trigger again before that exit, the visit continues.
   The stay list has a separate `maxContactEventsPerStep` cap.
+  Each event carries the number of steps completed at the end of its sample. A refused exit on
+  a tracked pair keeps that date through retries and destruction. A new pair that could not be
+  recorded takes the date of its first retained observation. Trigger stays use the latest step.
   `collect_contact_events` merges the raw records, sorts twice
   with the stable `core::radix_sort_u64` (sub-shape pair, then body pair) and folds each body pair into
   one `ENTER` / `STAY` / `EXIT` (or `TRIGGER_ENTER` / `TRIGGER_EXIT`) per step using a pair table, so the

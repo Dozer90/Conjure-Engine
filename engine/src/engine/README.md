@@ -161,7 +161,9 @@ unscaled `fixedDeltaTime` to `fixedTime`, which therefore keeps pace with `time`
 across a run of forced frames; PAUSED frames still advance `time` and not `fixedTime`. `frame_info` carries
 `fixedStepIndex`, the running step's index inside a fixed phase, and the scripting systems copy it and the step's
 delta into the frame block before each script phase, so `Time.FixedStepIndex` and `Time.DeltaTime` describe the
-running fixed step inside `OnFixedUpdate` (code sweep F459). EXTRACT runs only when a renderer exists.
+running fixed step inside `OnFixedUpdate` (code sweep F459). A contact callback's `Time.PhysicsSeconds`
+uses the step end copied from physics, including the sampled step for a continuing trigger. Other
+calls use the completed step count from the frame block. EXTRACT runs only when a renderer exists.
 
 The scripting subsystem collects button transitions from the published gameplay snapshot after routing and
 injection. A running frame with no step keeps them for the next fixed script phase. Pause, zero time scale,

@@ -283,6 +283,10 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
 }
 
 void physics_world::step(f32 fixedDeltaTime) {
+    step(fixedDeltaTime, 0);
+}
+
+void physics_world::step(f32 fixedDeltaTime, u64 stepEnd) {
     state &s = *mState;
     CONJURE_ASSERT(s.is_owner_thread(), "physics_world::step is owner-thread only");
     if (!s.is_owner_thread() || fixedDeltaTime <= 0.0f) {
@@ -295,6 +299,7 @@ void physics_world::step(f32 fixedDeltaTime) {
     s.contacts.ensure_slots(s.jobSystem.contact_slot_count());
     // After a step that lost the start of a contact, the listener hands over the pairs that go on without
     // being in the table, as long as the table can take them (code sweep F063).
+    s.contactStepEnd = stepEnd == 0 ? s.contactStepEnd + 1 : stepEnd;
     s.flush_destroyed_pairs();
     const bool tableFull = s.activePairs.size() >= s.pairTableCapacity;
     s.contactsPromoting = s.contactsUntracked && !tableFull;

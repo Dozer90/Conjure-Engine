@@ -196,6 +196,7 @@ struct conjure_collision_record {
     conjure_vec3 normal;
     float impulse;
     uint8_t kind;
+    uint64_t step_end;
 };
 
 /// <summary>
@@ -581,7 +582,8 @@ static_assert(offsetof(conjure_frame_block, ui_capture) == 461);
 static_assert(offsetof(conjure_frame_block, unscaled_delta_time) == 464);
 static_assert(offsetof(conjure_frame_block, pending_time_scale) == 468);
 static_assert(sizeof(conjure_create_request) == 40);
-static_assert(sizeof(conjure_collision_record) == 48);
+static_assert(sizeof(conjure_collision_record) == 56);
+static_assert(offsetof(conjure_collision_record, step_end) == 48);
 static_assert(sizeof(conjure_ui_event_record) == 48);
 static_assert(alignof(conjure_ui_event_record) == 8);
 static_assert(offsetof(conjure_ui_event_record, call_id) == 32);
