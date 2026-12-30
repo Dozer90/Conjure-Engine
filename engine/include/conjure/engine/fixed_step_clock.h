@@ -36,8 +36,8 @@ namespace conjure::engine {
             /// to use after them. When the step cap is hit the leftover is discarded so a slow frame cannot
             /// snowball (acc += delta; steps = floor(acc / dt); if steps &gt; max { steps = max; acc = 0;
             /// dropped } else { acc -= steps * dt }; alpha = acc / dt). Negative or non-finite deltas add
-            /// nothing. A frame that rounds to one configured step may borrow a fraction of a microsecond
-            /// to complete the step. Later frames repay it.
+            /// nothing. A frame that rounds to one configured step may finish that step early if the
+            /// total lead stays within one millisecond. Later frames repay the difference.
             /// </summary>
             [[nodiscard]] fixed_step_result advance(f64 scaledDeltaSeconds);
 

@@ -50,6 +50,35 @@ TEST_SUITE("engine/fixed_step_clock") {
         CHECK(std::abs(clock.accumulator() + static_cast<f64>(STEP) - DELTA * 1.5) < 1.0e-15);
     }
 
+    TEST_CASE("fixed_step_clock - thirty minutes of exact 60 Hz frames take one step per frame") {
+        fixed_step_clock clock(STEP, 8);
+        constexpr u32 FRAMES = 30 * 60 * 60;
+        u32 consecutive = 0;
+        while (consecutive < FRAMES && clock.advance(1.0 / 60.0).stepCount == 1) {
+            ++consecutive;
+        }
+        CHECK(consecutive == FRAMES);
+        CHECK(clock.accumulator() == 0.0);
+    }
+
+    TEST_CASE("fixed_step_clock - the first step beyond a millisecond of lead waits for the next frame") {
+        fixed_step_clock clock(STEP, 8);
+        constexpr f64 DELTA = 1.0 / 60.0;
+        constexpr f64 SHORTFALL = static_cast<f64>(STEP) - DELTA;
+        constexpr u32 FRAMES = static_cast<u32>(0.001 / SHORTFALL);
+        static_assert(FRAMES > 5 * 3600 * 60);
+        u32 steps = 0;
+        for (u32 frame = 0; frame < FRAMES; ++frame) {
+            steps += clock.advance(DELTA).stepCount;
+        }
+        REQUIRE(steps == FRAMES);
+        const auto crossing = clock.advance(DELTA);
+        CHECK(crossing.stepCount == 0);
+        CHECK_FALSE(crossing.droppedTime);
+        CHECK(std::abs(clock.accumulator() - (DELTA - FRAMES * SHORTFALL)) < 1.0e-10);
+        CHECK(clock.advance(DELTA).stepCount == 1);
+    }
+
     TEST_CASE("fixed_step_clock - two half deltas give one step on the second") {
         fixed_step_clock clock(STEP, 8);
         CHECK(clock.advance(static_cast<f64>(STEP * 0.5f)).stepCount == 0);

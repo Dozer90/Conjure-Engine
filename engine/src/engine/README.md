@@ -144,7 +144,8 @@ open) the requests wait for the next frame. The modules subsystem's shutdown hol
 `make_frame_info(engine_time)`; `inFixedStep` is true only inside FIXED_UPDATE / PHYSICS_STEP / FIXED_END.
 `begin_frame` returns the same double it adds to `time` for the fixed clock. Using the float `deltaTime` here
 would accumulate its rounding error over long sessions. A frame such as 1/60 s that rounds up to the configured
-step can complete that step early by at most one float ulp at one second. The clock carries the difference.
+step can complete it early. The clock carries the difference and limits the total lead to one millisecond.
+At exactly 60 Hz that gives more than five hours of consecutive steps before a step waits for the next frame.
 PAUSED runs UPDATE / LATE_UPDATE through `run_phase_filtered(RUNS_WHILE_PAUSED)`; STEP_ONCE and
 `step_fixed(n)` leave the mode PAUSED afterwards (R13). A `step_fixed` request runs even while PAUSED, so
 `cancel_fixed_steps()` drops one the next frame has not consumed (the editor's `play.stop`), and

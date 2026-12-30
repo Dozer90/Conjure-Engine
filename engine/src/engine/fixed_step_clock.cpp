@@ -3,7 +3,6 @@
 #include "conjure/core/assert.h"
 
 #include <cmath>
-#include <limits>
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -35,8 +34,9 @@ fixed_step_result fixed_step_clock::advance(f64 scaledDeltaSeconds) {
     const f64 fixedDelta = static_cast<f64>(mFixedDeltaSeconds);
     // 1/60 in double falls just short of the configured float step. Keep the old one-step boundary
     // for such frames, but carry the shortfall instead of gifting that difference on every frame.
-    // Bound the total advance to one float ulp at one second, even over hours of matching frames.
-    constexpr f64 MAX_LEAD = static_cast<f64>(std::numeric_limits<f32>::epsilon());
+    // One millisecond of total lead lets exact 60 Hz recordings run for over five hours before a
+    // step has to wait for the next frame. A longer recording still carries the full shortfall.
+    constexpr f64 MAX_LEAD = 0.001;
     const bool wholeFrame = scaledDeltaSeconds > 0.0 && scaledDeltaSeconds <= fixedDelta &&
       static_cast<f32>(scaledDeltaSeconds) == mFixedDeltaSeconds;
     const bool roundUp = wholeFrame && mAccumulatorSeconds > 0.0 && mAccumulatorSeconds < fixedDelta &&
