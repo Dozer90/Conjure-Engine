@@ -79,6 +79,43 @@ TEST_SUITE("engine/fixed_step_clock") {
         CHECK(clock.advance(DELTA).stepCount == 1);
     }
 
+    TEST_CASE("fixed_step_clock - 30 and 20 Hz frames share one millisecond of lead across all their steps") {
+        fixed_step_clock clock(STEP, 8);
+        u32 rate = 30;
+        SUBCASE("two steps per frame") {}
+        SUBCASE("three steps per frame") {
+            rate = 20;
+        }
+        const u32 steps = 60 / rate;
+        const f64 delta = 1.0 / static_cast<f64>(rate);
+        const f64 shortfall = static_cast<f64>(steps) * static_cast<f64>(STEP) - delta;
+        REQUIRE(shortfall > 0.0);
+        const u32 frames = static_cast<u32>(0.001 / shortfall);
+        u32 consecutive = 0;
+        for (; consecutive < frames; ++consecutive) {
+            const auto result = clock.advance(delta);
+            if (result.stepCount != steps || result.interpolationAlpha != 0.0f || result.droppedTime) {
+                break;
+            }
+        }
+        REQUIRE(consecutive == frames);
+        const auto crossing = clock.advance(delta);
+        CHECK(crossing.stepCount == steps - 1);
+        CHECK_FALSE(crossing.droppedTime);
+        const f64 remaining = static_cast<f64>(STEP) - static_cast<f64>(frames + 1) * shortfall;
+        CHECK(std::abs(clock.accumulator() - remaining) < 1.0e-10);
+    }
+
+    TEST_CASE("fixed_step_clock - 1.4 steps never round up even within a millisecond of the next step") {
+        fixed_step_clock clock(STEP, 8);
+        const f64 step = static_cast<f64>(STEP);
+        CHECK(clock.advance(0.55 * step).stepCount == 0);
+        const auto result = clock.advance(1.4 * step);
+        CHECK(result.stepCount == 1);
+        CHECK(std::abs(result.interpolationAlpha - 0.95f) < 1.0e-6f);
+        CHECK(std::abs(clock.accumulator() - 0.95 * step) < 1.0e-15);
+    }
+
     TEST_CASE("fixed_step_clock - two half deltas give one step on the second") {
         fixed_step_clock clock(STEP, 8);
         CHECK(clock.advance(static_cast<f64>(STEP * 0.5f)).stepCount == 0);

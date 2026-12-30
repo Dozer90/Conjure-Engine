@@ -32,16 +32,18 @@ fixed_step_result fixed_step_clock::advance(f64 scaledDeltaSeconds) {
     }
 
     const f64 fixedDelta = static_cast<f64>(mFixedDeltaSeconds);
-    // 1/60 in double falls just short of the configured float step. Keep the old one-step boundary
-    // for such frames, but carry the shortfall instead of gifting that difference on every frame.
-    // One millisecond of total lead lets exact 60 Hz recordings run for over five hours before a
-    // step has to wait for the next frame. A longer recording still carries the full shortfall.
+    f64 rawSteps = std::floor(accumulator() / fixedDelta);
+    // A double 1/30 or 1/20 falls just short of two or three float 1/60 steps. Compare the frame's
+    // time per step at the configured precision, so a fractional frame cannot spend the lead just
+    // because the previous frame left a remainder. The subtraction below carries the full shortfall.
     constexpr f64 MAX_LEAD = 0.001;
-    const bool wholeFrame = scaledDeltaSeconds > 0.0 && scaledDeltaSeconds <= fixedDelta &&
-      static_cast<f32>(scaledDeltaSeconds) == mFixedDeltaSeconds;
-    const bool roundUp = wholeFrame && mAccumulatorSeconds > 0.0 && mAccumulatorSeconds < fixedDelta &&
-      fixedDelta - mAccumulatorSeconds <= MAX_LEAD;
-    const f64 rawSteps = roundUp ? 1.0 : std::floor(accumulator() / fixedDelta);
+    const f64 next = rawSteps + 1.0;
+    const f64 boundary = next * fixedDelta;
+    if (rawSteps <= static_cast<f64>(mMaxStepsPerFrame) && mAccumulatorSeconds > 0.0 &&
+        scaledDeltaSeconds > 0.0 && scaledDeltaSeconds <= boundary && boundary - mAccumulatorSeconds <= MAX_LEAD &&
+        static_cast<f32>(scaledDeltaSeconds / next) == mFixedDeltaSeconds) {
+        rawSteps = next;
+    }
     // Bound the quotient before converting it. Even a finite delta can represent more steps than fit in u64.
     if (rawSteps > static_cast<f64>(mMaxStepsPerFrame)) {
         // Spiral-of-death guard (D3): the leftover is discarded so one slow frame cannot snowball into

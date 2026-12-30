@@ -51,8 +51,8 @@ namespace conjure::engine {
     /// <summary>
     /// Advances fixedTime by fixedDeltaTime and fixedStepIndex by one. The time scale is not applied again: it
     /// already decided how many fixed steps a frame runs. Over a run of ordinary frames, or of forced frames,
-    /// fixedTime trails time by less than one fixed step at any scale. Rounding a frame to a whole step can put
-    /// fixedTime ahead by at most one millisecond. The fixed clock falls further behind
+    /// fixedTime trails time by less than one fixed step at any scale. Rounding a frame to a whole number of
+    /// steps can put fixedTime ahead by at most one millisecond. The fixed clock falls further behind
     /// when: a PAUSED frame runs no step but still advances time; the spiral-of-death guard drops the leftover
     /// (droppedFixedTime); a forced frame above a time scale of one whose scaled step count exceeds the larger of
     /// its request and MAX_SCALED_FIXED_STEPS stops there and drops the rest and the carried fraction
