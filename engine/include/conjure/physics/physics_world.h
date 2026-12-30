@@ -405,6 +405,15 @@ namespace conjure::physics {
             [[nodiscard]] core::result<void> character_move(ecs::entity target, const math::vec3 &velocity);
 
             /// <summary>
+            /// Requests an upward speed in m/s for the next character sweep. Owner thread only. Returns
+            /// false for a non-positive or non-finite speed, a duplicate, or no live, grounded character.
+            /// A true result reserves the request. Losing support, dropping through, switching off, or
+            /// teleporting cancels it. Steering still comes from character_move or the component. Platform
+            /// speed is added at take-off according to rideMovingGround and whenLeavingAPlatform.
+            /// </summary>
+            [[nodiscard]] bool character_try_jump(ecs::entity target, f32 speed) noexcept;
+
+            /// <summary>
             /// The ground state of a character, nullopt for anything else.
             /// </summary>
             [[nodiscard]] std::optional<ground_state> character_ground(ecs::entity target) const noexcept;

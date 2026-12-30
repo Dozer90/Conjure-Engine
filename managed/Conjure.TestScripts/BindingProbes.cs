@@ -167,6 +167,44 @@ public sealed class BindingFacadeProbe : ScriptBehaviour
 }
 
 /// <summary>
+/// Requests one jump from a frame without a fixed step or from the fixed callback itself.
+/// </summary>
+public sealed class BindingJumpProbe : ScriptBehaviour
+{
+    public int FromFixed;
+    public int Accepted;
+    public int Duplicate;
+    public string BadSpeed = "";
+    public string NonFinite = "";
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (FromFixed == 0 && Accepted == 0)
+        {
+            Request();
+        }
+    }
+
+    protected override void OnFixedUpdate(float fixedDeltaTime)
+    {
+        if (FromFixed != 0 && Accepted == 0)
+        {
+            Request();
+        }
+    }
+
+    private void Request()
+    {
+        CharacterController body = Entity.CharacterController;
+        Accepted = body.TryJump(5f) ? 1 : -1;
+        Duplicate = body.TryJump(9f) ? 1 : 0;
+        BadSpeed = ProbeSupport.Catch(() => body.TryJump(0f));
+        NonFinite = ProbeSupport.Catch(() => body.TryJump(float.NaN));
+        body.Move(Vector3.UnitX);
+    }
+}
+
+/// <summary>
 /// Samples a falling body's height or its child's in each callback. The native tests compare those readings
 /// with the simulation before each step and the render matrices written later in the same frame.
 /// </summary>
@@ -742,7 +780,7 @@ public sealed class MirrorDefaultsProbe : ScriptBehaviour
 public sealed class ReservedParticleProbe : ScriptBehaviour
 {
     public int During = -1;
-    public int After = -1;
+    public int Live = -1;
     public string Invalid = "";
     public string Result = "";
 
@@ -768,7 +806,7 @@ public sealed class ReservedParticleProbe : ScriptBehaviour
             Particles.Emit(target, 2);
             Particles.Emit(target, 3);
         }
-        After = target.IsAlive ? 1 : 0;
+        Live = target.IsAlive ? 1 : 0;
     }
 }
 
@@ -1022,7 +1060,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         PublicRaycastHit = Unsafe.SizeOf<Conjure.RaycastHit>();
         NativeFunctionCount = Enum.GetValues(typeof(NativeFunction)).Length;
         EntryCount = NativeApi.EntryCount;
-        LastFunction = (int)NativeFunction.SpriteAnimationReadFrame;
+        LastFunction = (int)NativeFunction.PhysicsCharacterTryJump;
     }
 
     // Field names are string literals, not nameof: several are pointers or fixed buffers, which this project

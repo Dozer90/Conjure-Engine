@@ -10,8 +10,8 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x3557F10EF11B4F7Aull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 190
+#define CONJURE_NATIVE_API_HASH 0x8FC0FA150E5F2A31ull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 191
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 25
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 302
 
@@ -234,6 +234,7 @@
     X(sprite_animation, read_frame, "int32_t (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, " \
       "uint64_t *run, uint64_t *entries, uint64_t *latest, int32_t *index, int32_t " \
       "*count, double *position)") \
+    X(physics, character_try_jump, "int32_t (uint64_t entity, float speed)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -460,6 +461,7 @@
     X(sprite_animation, read_frame, int32_t, \
       (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, uint64_t *run, uint64_t *entries, \
       uint64_t *latest, int32_t *index, int32_t *count, double *position)) \
+    X(physics, character_try_jump, int32_t, (uint64_t entity, float speed)) \
     /* end of table */
 
 // The same for the entries after the bindings marker only (the fifteen bindings groups, R26/R64).
@@ -656,6 +658,7 @@
     X(sprite_animation, read_frame, int32_t, \
       (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, uint64_t *run, uint64_t *entries, \
       uint64_t *latest, int32_t *index, int32_t *count, double *position)) \
+    X(physics, character_try_jump, int32_t, (uint64_t entity, float speed)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h

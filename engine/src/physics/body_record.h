@@ -116,6 +116,8 @@ namespace conjure::physics {
         // CHARACTER rows: the velocity queued by character_move until the step consumes it. Before Jolt
         // starts its jobs the step replaces it with the horizontal motion achieved, for contact friction.
         math::vec3 stepVelocity = math::vec3(0.0f);
+        // CHARACTER rows: a positive speed reserves one jump, independent of the order of steering calls.
+        f32 jumpSpeed = 0.0f;
         // CHARACTER rows (code sweep F421): the horizontal velocity of the ground, which the step adds to the
         // velocity it gives Jolt and the pull takes out again before it writes character_controller, so the
         // component keeps the character's own velocity. Refreshed by every step that starts ON_GROUND, kept

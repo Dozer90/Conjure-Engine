@@ -7,13 +7,12 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The character controller facade of an entity: the desired velocity and the step's ground report through
-/// physics_character_*, which need a CharacterControllerData on the entity
-/// (ConjureNativeException(ComponentMissing) otherwise; Data goes through Entity.GetComponent / SetComponent and throws
-/// InvalidOperationException instead). IsGrounded never throws. On an entity Entity.Create or Prefab.Instantiate
-/// reserved in the current ComponentQuery scope Move and the Data setter never throw: they are kept and made in call
-/// order once the scope closed and the entity exists (a failure then is logged at ERROR); Velocity and the Data getter
-/// throw EntityNotAliveException until then.
+/// Controls an entity's movement and reports the ground under its feet. Without CharacterControllerData,
+/// IsGrounded and TryJump return false, Move and Velocity throw ConjureNativeException(ComponentMissing),
+/// and Data throws InvalidOperationException through Entity.GetComponent or Entity.SetComponent.
+/// On an entity reserved by Entity.Create or Prefab.Instantiate in a ComponentQuery, Move and the Data
+/// setter wait until the scope closes and the entity exists. They run in call order and log a failure
+/// at ERROR. Velocity and the Data getter throw EntityNotAliveException until then.
 /// </summary>
 public readonly struct CharacterController
 {
@@ -58,6 +57,26 @@ public readonly struct CharacterController
         NativeApi* api = NativeBridge.RequireApi();
         NativeBridge.Require(api->PhysicsCharacterMove, NativeFunction.PhysicsCharacterMove);
         NativeCheck.ThrowIfFailed(api->PhysicsCharacterMove(Entity.Id, &velocity), NativeFunction.PhysicsCharacterMove);
+    }
+
+    /// <summary>
+    /// Requests a jump at speed metres per second straight up. Returns true if the last fixed step
+    /// left you on walkable ground and this is the first request for the next step. Returns false
+    /// in the air or without a live controller. A zero, negative, or non-finite speed throws
+    /// ArgumentOutOfRangeException. Call from OnUpdate or OnFixedUpdate. Move still steers sideways
+    /// in either order. WhenLeavingAPlatform chooses how much of the platform's current speed to add
+    /// if RideMovingGround is on. Losing support, dropping through, switching off, or teleporting can
+    /// cancel a request before take-off. A ceiling can still stop you.
+    /// </summary>
+    public unsafe bool TryJump(float speed)
+    {
+        if (!float.IsFinite(speed) || speed <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(speed));
+        }
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->PhysicsCharacterTryJump, NativeFunction.PhysicsCharacterTryJump);
+        return api->PhysicsCharacterTryJump(Entity.Id, speed) > 0;
     }
 
     /// <summary>

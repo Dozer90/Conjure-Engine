@@ -28,10 +28,10 @@
 // physics_* (docs/design/15_bindings.md 2.3, 14_physics.md 8, R49): queries and the entity-keyed body API
 // of physics_world. Every query takes conjure_query_flags (triggers skipped and static bodies hit unless a flag
 // says otherwise) and an entity to ignore. Velocities are read from the rigid_body mirror (the pull writes them),
-// forces queue for the next push, and characters go through character_move /
-// character_ground. What is asked of a rigid_body or character_controller that is switched off, or whose
-// entity is, is dropped with no error and one WARN until it is on again; a velocity set on one stays in the
-// component for then.
+// forces queue for the next push, and characters go through character_move, character_try_jump, and
+// character_ground. TryJump answers false without a live controller. Other commands on a component or
+// entity that is off are dropped with no error and one WARN until it is on again. A velocity set on
+// one stays in the component for then.
 // This file is built only with CONJURE_WITH_PHYSICS; the stubs cover the group otherwise.
 
 using namespace conjure;
@@ -971,6 +971,20 @@ int32_t conjure::bindings::entries::physics_character_move(uint64_t entity, cons
     }
     controller->velocity = desired;
     return 0;
+}
+
+int32_t conjure::bindings::entries::physics_character_try_jump(uint64_t entity, float speed) {
+    constexpr native_function_id ID = native_function_id::physics_character_try_jump;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (!std::isfinite(speed) || speed <= 0.0f) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "jump speed must be positive and finite");
+    }
+    if (world() == nullptr) {
+        return unavailable(ID, "physics");
+    }
+    // Only a live character row has a last sweep to jump from. A newly reserved entity, a stale
+    // generation, and a controller switched off since the last pull all answer false.
+    return world()->character_try_jump(marshal::to_entity(entity), speed) ? 1 : 0;
 }
 
 int32_t conjure::bindings::entries::physics_character_is_grounded(uint64_t entity) {

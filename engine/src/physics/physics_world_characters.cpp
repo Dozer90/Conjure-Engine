@@ -20,14 +20,24 @@
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace conjure::physics {
 
 namespace {
 
     constexpr f32 MIN_CAPSULE_DIMENSION = 0.01f;
+
+    // OnGround is the last sweep's answer. The push may have removed the supporting body or
+    // replaced it with a sensor. Check its full Jolt id outside PhysicsSystem::Update.
+    [[nodiscard]] bool has_jump_support(const JPH::PhysicsSystem &system, const JPH::CharacterVirtual &character) {
+        const JPH::BodyID id = character.GetGroundBodyID();
+        const auto *body = id.IsInvalid() ? nullptr : system.GetBodyLockInterfaceNoLock().TryGetBody(id);
+        return body != nullptr && !body->IsSensor();
+    }
 
     // Jolt retains a rejected contact in GetActiveContacts(), so a crate still on the head is visible
     // again on the next step. A body filter on the query would lose it every other step.
@@ -248,6 +258,21 @@ void physics_world::state::rebuild_character(body_record &row, const character_c
     row.characterMirror = controller;
 }
 
+bool physics_world::character_try_jump(ecs::entity target, f32 speed) noexcept {
+    if (!mState->is_owner_thread() || mState->busy.load(std::memory_order_acquire)
+      || !std::isfinite(speed) || speed <= 0.0f) {
+        return false;
+    }
+    body_record *row = mState->find_row(target);
+    if (row == nullptr || row->character == nullptr || row->skipGroundCarry || row->jumpSpeed != 0.0f
+      || row->character->GetGroundState() != JPH::CharacterBase::EGroundState::OnGround
+      || !has_jump_support(*mState->physicsSystem, *row->character)) {
+        return false;
+    }
+    row->jumpSpeed = speed;
+    return true;
+}
+
 void physics_world::state::step_characters(f32 fixedDeltaTime) {
     refresh_row_lists();
     const JPH::Vec3 joltGravity = jolt::to_jolt(gravity);
@@ -256,6 +281,7 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
         if (row.is_free() || row.kind != record_kind::CHARACTER || row.character == nullptr) {
             continue;
         }
+        const f32 requested = std::exchange(row.jumpSpeed, 0.0f);
         const character_controller *controller = read_counting<character_controller>(row.entity);
         if (controller == nullptr) {
             if (!row.hasDesiredVelocity) {
@@ -326,7 +352,11 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
           && policy != platform_leave::KEEP_SIDEWAYS_SPEED;
         const f32 groundVertical = controller->rideMovingGround ? character.GetGroundVelocity().Dot(up) : 0.0f;
         const f32 vertical = velocity.Dot(up);
-        const bool jump = choose && vertical > 0.0f && vertical != character.GetLinearVelocity().Dot(up);
+        // An explicit speed is unambiguous even when it equals the lift speed the last pull wrote.
+        // Only the legacy Move path infers a jump from a change of velocity.
+        const bool launch = requested > 0.0f && grounded && !repositioned
+          && has_jump_support(*physicsSystem, character);
+        const bool jump = launch || (choose && vertical > 0.0f && vertical != character.GetLinearVelocity().Dot(up));
         const bool keepRise = policy == platform_leave::KEEP_ALL_BUT_DOWNWARD_SPEED && groundVertical > 0.0f;
         const f32 departure = policy == platform_leave::KEEP_ALL_SPEED || keepRise ? groundVertical : 0.0f;
         const bool applyGravity = has_flag(controller->flags, character_flags::APPLY_GRAVITY);
@@ -343,6 +373,9 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
             row.carrier = {};
         }
         if (jump) {
+            if (launch) {
+                velocity = velocity - vertical * up + requested * up;
+            }
             if (policy == platform_leave::DROP_SPEED) {
                 row.carriedVelocity = math::vec3(0.0f);
             }

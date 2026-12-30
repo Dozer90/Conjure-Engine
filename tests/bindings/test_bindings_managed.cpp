@@ -58,6 +58,7 @@
 #include "engine/subsystems/audio_components.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/character_controller.h"
     #include "conjure/physics/components.h"
 #endif
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -2213,7 +2214,7 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fields["During"].as_i64(-1) == 0);
         CHECK(fields["Invalid"].as_string() == "ArgumentOutOfRangeException");
         CHECK(fields["Result"].as_string() == "none");
-        CHECK(fields["After"].as_i64(-1) == 1);
+        CHECK(fields["Live"].as_i64(-1) == 1);
 
         auto &instance = *engine.context().renderer;
         renderer::render_target_desc targetDesc = {};
@@ -2629,6 +2630,63 @@ TEST_SUITE("bindings/bindings_managed") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE(
+      "bindings_managed - TryJump from Update and FixedUpdate reaches the next sweep [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        managed_app fixture = {};
+        engine::application &app = fixture.app();
+        scene::scene &active = CONJURE_REQUIRE_NOT_NULL(app.context().scenes).active();
+        auto &entities = active.world();
+        const auto floor = fixture.create("deck");
+        scene::local_transform pose = {};
+        pose.position.y = -0.5f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(floor, pose));
+        physics::box_collider slab = {};
+        slab.halfExtents = math::vec3(5.0f, 0.5f, 5.0f);
+        CONJURE_REQUIRE_OK(entities.add<physics::box_collider>(floor, slab));
+        const auto rider = [&](f32 x) {
+            const auto person = fixture.create("rider");
+            scene::local_transform start = {};
+            start.position.x = x;
+            CONJURE_REQUIRE_OK(active.set_local_transform(person, start));
+            CONJURE_REQUIRE_OK(entities.add<physics::character_controller>(person));
+            return person;
+        };
+        const auto early = rider(-1.0f);
+        const auto late = rider(1.0f);
+        const f64 halfStep = static_cast<f64>(app.desc().config.time.fixedDeltaSeconds) * 0.5;
+        for (u32 frame = 0; frame < 21; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame(halfStep));
+        }
+        constexpr std::string_view PROBE = "Conjure.TestScripts.BindingJumpProbe";
+        const auto update = fixture.attach(early, PROBE, 0);
+        const auto fixed = fixture.attach(late, PROBE, 0, R"({"FromFixed":1})");
+        CONJURE_REQUIRE_OK(app.step_frame(halfStep));
+        REQUIRE(app.time().fixedStepsThisFrame == 0);
+        REQUIRE(fixture.field_i64(update, "Accepted") == 1);
+        CHECK(fixture.field_i64(fixed, "Accepted") == 0);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(entities.get<physics::character_controller>(early)).velocity.y == 0.0f);
+
+        CONJURE_REQUIRE_OK(app.step_frame(halfStep));
+        REQUIRE(app.time().fixedStepsThisFrame == 1);
+        for (const auto id : {update, fixed}) {
+            CHECK(fixture.field_i64(id, "Accepted") == 1);
+            CHECK(fixture.field_i64(id, "Duplicate") == 0);
+            CHECK(fixture.field_string(id, "BadSpeed") == "ArgumentOutOfRangeException");
+            CHECK(fixture.field_string(id, "NonFinite") == "ArgumentOutOfRangeException");
+        }
+        for (const auto person : {early, late}) {
+            const auto &body = CONJURE_REQUIRE_NOT_NULL(entities.get<physics::character_controller>(person));
+            CHECK(body.ground == physics::ground_state::IN_AIR);
+            CHECK(body.velocity.x == doctest::Approx(1.0f));
+            CHECK(body.velocity.y == doctest::Approx(5.0f));
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE(
       "regression - #372 Interpolated follows the drawn body and child at twice the fixed rate [dotnet]" *
       doctest::timeout(120)

@@ -1,3 +1,4 @@
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/approx.h"
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -301,6 +303,243 @@ TEST_SUITE("physics/character_controller") {
             step_platform(f, platform, PLATFORM_VELOCITY);
             CHECK(std::abs(f.position_of(person).x - before - 2.0f * STEP) < 0.001f);
         });
+    }
+
+    TEST_CASE("character_controller - an explicit jump equal to the lift speed leaves it in either Move order") {
+        core::jobs::job_system jobs = {};
+        for (const bool moveFirst : {false, true}) {
+            CAPTURE(moveFirst);
+            physics_fixture f(jobs);
+            const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+            physics::character_controller settings = {};
+            settings.whenLeavingAPlatform = physics::platform_leave::KEEP_ALL_SPEED;
+            const auto rider = f.spawn_character(math::vec3(0.0f), settings);
+            f.run_steps(10);
+            const math::vec3 rise(0.0f, 2.0f, 0.0f);
+            ride(f, deck, 5, rise);
+            REQUIRE(controller_of(f, rider).velocity.y == doctest::Approx(2.0f));
+            const math::vec3 steer(1.0f, -1.0f, 3.0f);
+            if (moveFirst) {
+                CONJURE_REQUIRE_OK(f.physics.character_move(rider, steer));
+            }
+            bool accepted = false;
+            CONJURE_CHECK_NO_ALLOCATIONS(accepted = f.physics.character_try_jump(rider, 2.0f));
+            REQUIRE(accepted);
+            CHECK_FALSE(f.physics.character_try_jump(rider, 7.0f));
+            if (!moveFirst) {
+                CONJURE_REQUIRE_OK(f.physics.character_move(rider, steer));
+            }
+            CHECK(controller_of(f, rider).velocity.y == doctest::Approx(2.0f));
+            step_platform(f, deck, rise);
+            const auto &jumped = controller_of(f, rider);
+            REQUIRE(jumped.ground == physics::ground_state::IN_AIR);
+            CHECK(testing::approx_equal(jumped.velocity, math::vec3(1.0f, 4.0f, 3.0f), 0.001f));
+            CHECK_FALSE(f.physics.character_try_jump(rider, 8.0f));
+            step_platform(f, deck, rise);
+            CHECK(std::abs(controller_of(f, rider).velocity.y - (4.0f - GRAVITY * STEP)) < 0.001f);
+            ride(f, deck, 50, rise);
+            REQUIRE(controller_of(f, rider).groundEntity == deck.entity);
+            CHECK(f.physics.character_try_jump(rider, 2.0f));
+        }
+    }
+
+    TEST_CASE("character_controller - a requested jump uses the platform motion that starts at take-off") {
+        using leave = physics::platform_leave;
+        core::jobs::job_system jobs = {};
+        for (const auto policy : {leave::KEEP_SIDEWAYS_SPEED, leave::KEEP_ALL_SPEED,
+               leave::KEEP_ALL_BUT_DOWNWARD_SPEED, leave::DROP_SPEED}) {
+            CAPTURE(static_cast<int>(policy));
+            for (const bool rides : {true, false}) {
+                CAPTURE(rides);
+                for (const f32 lift : {-1.0f, 1.0f}) {
+                    CAPTURE(lift);
+                    physics_fixture f(jobs);
+                    const auto deck = spawn_platform(f, platform_drive::TRANSFORM);
+                    physics::character_controller settings = {};
+                    settings.whenLeavingAPlatform = policy;
+                    settings.rideMovingGround = rides;
+                    const auto rider = f.spawn_character(math::vec3(0.0f), settings);
+                    f.run_steps(10);
+                    const auto start = f.position_of(rider);
+                    REQUIRE(f.physics.character_try_jump(rider, 4.0f));
+                    step_platform(f, deck, math::vec3(2.0f, lift, 0.0f));
+                    const bool keepLift = policy == leave::KEEP_ALL_SPEED
+                      || (policy == leave::KEEP_ALL_BUT_DOWNWARD_SPEED && lift > 0.0f);
+                    const f32 expected = 4.0f + (rides && keepLift ? lift : 0.0f);
+                    CHECK(std::abs(controller_of(f, rider).velocity.y - expected) < 0.001f);
+                    CHECK(std::abs(f.position_of(rider).y - start.y - expected * STEP) < 0.001f);
+                    step_platform(f, deck, math::vec3(0.0f));
+                    const f32 dx = rides && policy != leave::DROP_SPEED ? 4.0f * STEP : 0.0f;
+                    CHECK(std::abs(f.position_of(rider).x - start.x - dx) < 0.001f);
+                    CHECK(std::abs(controller_of(f, rider).velocity.x) < 0.001f);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("character_controller - a jump off a lift that stops takes only the new turning speed") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+        physics::character_controller settings = {};
+        settings.whenLeavingAPlatform = physics::platform_leave::KEEP_ALL_SPEED;
+        const auto rider = f.spawn_character(math::vec3(3.0f, 0.0f, 0.0f), settings);
+        f.run_steps(10);
+        ride(f, deck, 5, math::vec3(0.0f, 2.0f, 0.0f));
+        REQUIRE(controller_of(f, rider).velocity.y == doctest::Approx(2.0f));
+        REQUIRE(f.physics.character_try_jump(rider, 2.0f));
+        CONJURE_REQUIRE_OK(f.physics.set_angular_velocity(deck.entity, math::vec3(0.0f, 1.0f, 0.0f)));
+        step_platform(f, deck, math::vec3(0.0f));
+        CHECK(controller_of(f, rider).velocity.y == doctest::Approx(2.0f));
+        CHECK(std::abs(f.position_of(rider).z + 3.0f * STEP) < 0.001f);
+    }
+
+    TEST_CASE("character_controller - world and lift heights differ only by the lift travel at each step") {
+        core::jobs::job_system jobs = {};
+        for (const bool keep : {false, true}) {
+            CAPTURE(keep);
+            physics_fixture f(jobs);
+            const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+            physics::character_controller settings = {};
+            if (keep) {
+                settings.whenLeavingAPlatform = physics::platform_leave::KEEP_ALL_SPEED;
+            }
+            const auto rider = f.spawn_character(math::vec3(0.0f), settings);
+            f.run_steps(10);
+            const math::vec3 rise(0.0f, 1.0f, 0.0f);
+            ride(f, deck, 5, rise);
+            const f32 start = f.position_of(rider).y;
+            const f32 gap = offset_on(f, rider, deck).y;
+            REQUIRE(f.physics.character_try_jump(rider, 4.0f));
+            f32 worldPeak = 0.0f;
+            f32 deckPeak = 0.0f;
+            for (u32 step = 0; step < 34; ++step) {
+                step_platform(f, deck, rise);
+                worldPeak = std::max(worldPeak, f.position_of(rider).y - start);
+                deckPeak = std::max(deckPeak, offset_on(f, rider, deck).y - gap);
+            }
+            // Gravity first acts one step after take-off. Sum each vertical speed up to the apex.
+            const auto height = [](f32 speed) {
+                const f32 steps = std::ceil(speed / (GRAVITY * STEP));
+                return STEP * steps * (speed - (steps - 1.0f) * STEP * GRAVITY * 0.5f);
+            };
+            CHECK(std::abs(worldPeak - height(keep ? 5.0f : 4.0f)) < 0.002f);
+            CHECK(std::abs(deckPeak - height(keep ? 4.0f : 3.0f)) < 0.002f);
+        }
+    }
+
+    TEST_CASE("character_controller - a request needs walkable ground and cannot wait for a landing") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        SUBCASE("a pending body and then a fall") {
+            const auto floor = f.spawn_ground();
+            const auto rider = f.spawn_character(math::vec3(0.0f, 1.0f, 0.0f));
+            CHECK_FALSE(f.physics.character_try_jump(floor, 4.0f));
+            CHECK_FALSE(f.physics.character_try_jump(rider, 4.0f));
+            f.run_step();
+            CHECK_FALSE(f.physics.character_try_jump(rider, 4.0f));
+            f.run_steps(38);
+            REQUIRE(controller_of(f, rider).groundEntity == floor);
+            CHECK_FALSE(f.physics.character_try_jump(rider, 0.0f));
+            CHECK_FALSE(f.physics.character_try_jump(rider, -1.0f));
+            CHECK_FALSE(f.physics.character_try_jump(rider, std::numeric_limits<f32>::infinity()));
+            CHECK_FALSE(f.physics.character_try_jump(rider, std::numeric_limits<f32>::quiet_NaN()));
+            CHECK(f.physics.character_try_jump(rider, 4.0f));
+        }
+        SUBCASE("the first step off an edge") {
+            const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+            const auto rider = f.spawn_character(math::vec3(9.65f, 0.0f, 0.0f));
+            f.run_steps(10);
+            REQUIRE(controller_of(f, rider).groundEntity == deck.entity);
+            for (u32 i = 0; i < 40 && controller_of(f, rider).ground == physics::ground_state::ON_GROUND; ++i) {
+                drive(f, rider, math::vec3(4.0f, 0.0f, 0.0f), 1);
+            }
+            REQUIRE(controller_of(f, rider).ground != physics::ground_state::ON_GROUND);
+            CHECK_FALSE(f.physics.character_try_jump(rider, 4.0f));
+        }
+        SUBCASE("the jump is vertical on a walkable slope") {
+            (void)spawn_slope(f, 30.0f);
+            const auto rider = f.spawn_character(math::vec3(0.0f, 0.05f, 0.0f));
+            drive(f, rider, math::vec3(2.0f, 0.0f, 0.0f), 120);
+            REQUIRE(f.physics.character_try_jump(rider, 4.0f));
+            CONJURE_REQUIRE_OK(f.physics.character_move(rider, math::vec3(0.0f)));
+            f.run_step();
+            CHECK(testing::approx_equal(controller_of(f, rider).velocity, math::vec3(0.0f, 4.0f, 0.0f), 0.001f));
+        }
+        SUBCASE("the same climb on a steep slope") {
+            (void)spawn_slope(f, 60.0f);
+            const auto rider = f.spawn_character(math::vec3(0.5f, 1.0f, 0.0f));
+            drive(f, rider, math::vec3(2.0f, 0.0f, 0.0f), 120);
+            REQUIRE(controller_of(f, rider).ground == physics::ground_state::ON_STEEP_GROUND);
+            CHECK_FALSE(f.physics.character_try_jump(rider, 4.0f));
+        }
+    }
+
+    TEST_CASE("character_controller - a request expires with the controller or its support") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto deck = f.spawn_ground();
+        const auto rider = f.spawn_character(math::vec3(0.0f));
+        f.run_steps(10);
+        REQUIRE(f.physics.character_try_jump(rider, 6.0f));
+        SUBCASE("disabled and re-enabled before the push") {
+            const auto id = f.world.registry().id_of<physics::character_controller>();
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(rider, id, false));
+            CHECK_FALSE(f.physics.character_try_jump(rider, 6.0f));
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(rider, id, true));
+        }
+        SUBCASE("a replacement on the same entity") {
+            CONJURE_REQUIRE_OK(f.world.remove<physics::character_controller>(rider));
+            CONJURE_REQUIRE_OK(f.world.add<physics::character_controller>(rider));
+        }
+        SUBCASE("teleport after asking") {
+            math::transform pose = {};
+            pose.position.x = 3.0f;
+            CONJURE_REQUIRE_OK(f.physics.teleport(rider, pose));
+        }
+        SUBCASE("the ground disappears") {
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(deck));
+        }
+        f.run_steps(3);
+        CHECK(f.position_of(rider).y < 0.05f);
+        CHECK(controller_of(f, rider).velocity.y < 0.01f);
+    }
+
+    TEST_CASE("character_controller - a drop through a shelf cancels a jump in the same step") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto deck = f.spawn_ground();
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(deck)).oneWay = physics::one_way_face::UP;
+        const auto rider = f.spawn_character(math::vec3(0.0f));
+        f.run_steps(20);
+        REQUIRE(f.physics.character_try_jump(rider, 6.0f));
+        REQUIRE(f.physics.drop_through(rider, deck));
+        f.run_steps(12);
+        CHECK(f.position_of(rider).y < -0.05f);
+    }
+
+    TEST_CASE("character_controller - the sweep still stops a requested jump at a low ceiling") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        (void)f.spawn_ground();
+        const auto rider = f.spawn_character(math::vec3(0.0f));
+        const f32 height = controller_of(f, rider).height;
+        (void)f.spawn_box(
+          math::vec3(0.0f, height + 0.3f, 0.0f),
+          physics::motion_type::STATIC,
+          math::vec3(2.0f, 0.1f, 2.0f)
+        );
+        f.run_steps(10);
+        const f32 start = f.position_of(rider).y;
+        REQUIRE(f.physics.character_try_jump(rider, 6.0f));
+        f32 peak = start;
+        for (u32 step = 0; step < 70; ++step) {
+            f.run_step();
+            peak = std::max(peak, f.position_of(rider).y);
+        }
+        CHECK(peak > start + 0.05f);
+        CHECK(peak <= 0.21f);
+        CHECK(controller_of(f, rider).ground == physics::ground_state::ON_GROUND);
     }
 
     TEST_CASE("character_controller - jumping inherits the selected parts of a moving lift's speed once") {

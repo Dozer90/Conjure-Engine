@@ -733,6 +733,10 @@ joints, characters, platforms, sync, contacts, queries, debug) plus `physics_sys
   in a slot of its pool, which allocates nothing.
 - `test_collision_mesh_asset.cpp` generates its GLB and OBJ fixtures in memory instead of reading
   `tests/assets/physics/ramp.glb` and `hull.obj`, so the module needs no binary test assets.
+- `character_try_jump` reserves a positive speed on the live character row until the next sweep.
+  It replaces only the up component, then uses the contact speed refreshed after the push. It does
+  not infer intent from the previous velocity, write a pose, or constrain a body. See the jump cases
+  in `test_character_controller.cpp` for the difference between lift-relative and world speed.
 - A character's `velocity` is written back every pull (Jolt leaves it as set, so walking into a wall
   keeps the pushed velocity while the position stops), less the ground velocity the step added (P20); the
   grounded vertical reset and the carrying described above are the engine's, not Jolt's.

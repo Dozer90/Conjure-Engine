@@ -1981,6 +1981,44 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(api.physics_is_sleeping(crate.to_u64()) == 0);
     }
 
+    TEST_CASE("physics - try jump reports a single queued speed through the native table") {
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const auto floor = fixture.spawn_ground();
+        const auto rider = fixture.spawn_character(math::vec3(0.0f, 0.05f, 0.0f));
+        const u64 id = rider.to_u64();
+        CHECK(api.physics_character_try_jump(id, 3.0f) == 0);
+        fixture.run_steps(30);
+        REQUIRE(api.physics_character_is_grounded(id) == 1);
+        CHECK(api.physics_character_try_jump(floor.to_u64(), 3.0f) == 0);
+        const f32 invalidSpeed = std::numeric_limits<f32>::quiet_NaN();
+        for (const f32 bad : {0.0f, -2.0f, std::numeric_limits<f32>::infinity(), invalidSpeed}) {
+            CHECK(api.physics_character_try_jump(id, bad) == to_status(bindings_error::INVALID_ARGUMENT));
+        }
+        REQUIRE(api.physics_character_try_jump(id, 3.0f) == 1);
+        CHECK(api.physics_character_try_jump(id, 7.0f) == 0);
+        fixture.run_steps(1);
+        conjure_vec3 velocity = {};
+        REQUIRE(api.physics_character_velocity(id, &velocity) == 0);
+        CHECK(velocity.y == doctest::Approx(3.0f));
+        CHECK(api.physics_character_try_jump(id, 3.0f) == 0);
+        fixture.run_steps(60);
+        REQUIRE(api.physics_character_is_grounded(id) == 1);
+        auto &entities = fixture.base.world;
+        const auto type = entities.registry().id_of<physics::character_controller>();
+        CONJURE_REQUIRE_OK(entities.set_component_enabled(rider, type, false));
+        CHECK(api.physics_character_try_jump(id, 3.0f) == 0);
+        CONJURE_REQUIRE_OK(entities.destroy_entity(rider));
+        CHECK(api.physics_character_try_jump(id, 3.0f) == 0);
+    }
+
+    TEST_CASE("physics - try jump needs a running physics world") {
+        bare_fixture fixture = {};
+        const auto rider = fixture.create("rider");
+        const i32 result = fixture.api().physics_character_try_jump(rider.to_u64(), 3.0f);
+        CHECK(result == to_status(bindings_error::NOT_SUPPORTED));
+    }
+
     TEST_CASE("physics - character move and grounded") {
         physics_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();

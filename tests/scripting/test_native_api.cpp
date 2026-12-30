@@ -212,7 +212,8 @@ TEST_SUITE("scripting/native_api") {
         CHECK(find_native_entry("render_line_set_points") == 184);
         CHECK(find_native_entry("scene_request_tracked") == 186);
         CHECK(find_native_entry("camera_drawn_ray") == 188);
-        CHECK(find_native_entry("sprite_animation_read_frame") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
+        CHECK(find_native_entry("sprite_animation_read_frame") == 189);
+        CHECK(find_native_entry("physics_character_try_jump") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("physics_raycast") > 0);
         CHECK(find_native_entry("no_such_entry") == -1);
         CHECK(find_native_entry("") == -1);

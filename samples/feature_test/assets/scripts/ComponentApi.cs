@@ -158,6 +158,11 @@ public sealed class ComponentApi : FeatureScript
                 bool hasBefore = scratch.HasComponent<T>();
                 scratch.AddComponent(added);
                 bool hasAfterAdd = scratch.HasComponent<T>();
+                if (typeof(T) == typeof(CharacterControllerData))
+                {
+                    FeatureCheck.Run("ComponentApi.jump_before_first_step", () =>
+                        FeatureCheck.Equal("TryJump without ground", scratch.CharacterController.TryJump(4f), false));
+                }
                 bool addedRead = SameBytes(scratch.GetComponent<T>(), added);
                 scratch.SetComponent(changed);
                 bool changedRead = SameBytes(scratch.GetComponent<T>(), changed);

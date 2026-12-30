@@ -1,7 +1,7 @@
 {
-  "hash": "0x3557F10EF11B4F7A",
+  "hash": "0x8FC0FA150E5F2A31",
   "version": 9,
-  "entryCount": 190,
+  "entryCount": 191,
   "coreEntryCount": 25,
   "entries": [
     {
@@ -3557,6 +3557,23 @@
         }
       ],
       "signature": "int32_t (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, uint64_t *run, uint64_t *entries, uint64_t *latest, int32_t *index, int32_t *count, double *position)"
+    },
+    {
+      "index": 190,
+      "group": "physics",
+      "name": "character_try_jump",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "float",
+          "name": "speed"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, float speed)"
     }
   ],
   "records": [

@@ -324,3 +324,5 @@ CONJURE_NATIVE_FN(camera, drawn_ray, int32_t,
 CONJURE_NATIVE_FN(sprite_animation, read_frame, int32_t,
   (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, uint64_t *run, uint64_t *entries,
   uint64_t *latest, int32_t *index, int32_t *count, double *position))
+// Character Controller. Reserve a speed separately from Move, even at the lift's own speed.
+CONJURE_NATIVE_FN(physics, character_try_jump, int32_t, (uint64_t entity, float speed))

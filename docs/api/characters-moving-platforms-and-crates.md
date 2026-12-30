@@ -4,9 +4,13 @@
 <!-- doc-template:chapter -->
 
 <!-- doc-content:purpose:start -->
-Ride a moving deck, jump while it travels, then walk ashore and push a crate onto a pressure plate. A light
-comes on when the crate reaches the plate. One script drives the deck and the character. Physics does the
-carrying, the pushing, and the stopping.
+On a rising lift, the default **Keep Sideways Speed** gives you less height above the deck because
+the deck keeps rising underneath you. Choose **Keep All Speed** to jump as high above the deck as
+you would above still ground, provided the lift keeps a constant speed. Measured from the ground,
+you then rise higher on an ascending lift and less on a descending one.
+
+Try both settings on a moving deck. Then walk ashore and push a crate onto a pressure plate to
+light a lamp. One script drives the deck and the character.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -98,14 +102,13 @@ public sealed class Crossing : ScriptBehaviour
         }
 
         var controller = rider.CharacterController;
-        float y = controller.Velocity.Y;
-        if (controller.IsGrounded)
-        {
-            y = Input.IsKeyDown(Key.Space) ? 4 : 0;
-        }
-
+        float y = controller.IsGrounded ? 0 : controller.Velocity.Y;
         float z = Input.IsKeyDown(Key.W) ? -2 : 0;
         controller.Move(new Vector3(0, y, z));
+        if (Input.IsKeyPressed(Key.Space))
+        {
+            controller.TryJump(4f);
+        }
     }
 
     protected override void OnTriggerEnter(Entity other)
@@ -127,6 +130,19 @@ fixed step. The deck travels one metre per second, so each step adds `dt` metres
 velocity in metres per second. Pressing W asks for 2 metres per second towards negative Z. With no key down,
 the ground still carries the rider along X. Adding the deck's speed yourself would count it twice.
 In the air, the script keeps the vertical speed from the last step so gravity can bring the rider down.
+
+`TryJump(4f)` asks for 4 metres per second straight up, even on a walkable slope. It works even
+when the speed you ask for matches the speed of a rising lift. Existing scripts that jump by setting
+the Y speed in `Move` still work as before. You can steer with `Move` before or after `TryJump`.
+
+Ask once per press in either `OnFixedUpdate` or `OnUpdate`. The first request on walkable ground
+returns `true` and counts for the next physics step, including the current one in `OnFixedUpdate`.
+It waits through frames without a step. A second request before that step returns `false`.
+So does a request in mid-air, even just after you walk off an edge, or with the controller off.
+Use a positive, finite speed.
+
+A `true` result means the controller accepted the request. Losing support, dropping through a shelf,
+switching off the controller, or teleporting before take-off cancels it. A low ceiling still blocks you.
 For a jump that accepts an early or late tap, try [A Jump That Feels Right](recipes.md#a-jump-that-feels-right).
 
 ## Try the crossing
@@ -146,7 +162,10 @@ Stop Play. On **Plate**, set **Lift** to 0.5 to make the deck rise as it travels
 On **Rider**, try a different **When Leaving a Platform** setting. Play again, tap E, and jump while the deck
 moves. Watch where you land relative to the centre of the deck.
 
-The script asks for a jump at 4 metres per second. These are the upward speeds as the rider leaves the deck.
+The script asks for 4 metres per second. The last two columns give the rider's upward speed relative
+to the ground at take-off. To find the speed away from the deck, subtract the deck's upward speed.
+For example, with the default setting on the rising deck, the gap opens at 4 − 0.5 = 3.5 metres per
+second. With **Keep All Speed**, it opens at 4.5 − 0.5 = 4 metres per second.
 
 | Setting | Sideways motion in the air | Rising deck | Sinking deck |
 |---|---|---:|---:|
@@ -155,8 +174,14 @@ The script asks for a jump at 4 metres per second. These are the upward speeds a
 | Keep All But Downward Speed | Travel with the deck | 4.5 | 4 |
 | Drop Speed | The deck moves on underneath you | 4 | 4 |
 
-The same [choice](csharp/Conjure.Components/PlatformLeave.md) applies when you step off the edge.
-Set **Lift** back to 0 to line up with the ground again.
+The controller uses the speed under the rider's feet on the step they jump, even if the deck starts
+or stops on that step. On a turning deck, the outer edge moves faster than the centre. A change of
+speed after take-off can change the gap again. If the deck rises as fast as you do, you may never
+leave it.
+
+[When Leaving a Platform](csharp/Conjure.Components/PlatformLeave.md) also applies when you step off
+the edge. With **Ride Moving Ground** off, you inherit none of the deck's speed in any mode. Leave
+it on and set **Lift** back to 0 to line up with the ground again.
 
 ## Add a Shelf You Can Jump Up Through
 

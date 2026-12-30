@@ -125,7 +125,7 @@ def real_table_holds_tag_text_after_marker(generator) -> None:
     # version 6 the eighteen entries of the ui group; version 7 appended the save folder, quitting and the window.
     # Seven Mesh Renderer entries follow the window, then the menus, the asset fields of a script, physics, sound,
     # kept objects, Sprite Animation, the Particle Emitter, lines and trails, tracked
-    # scene loads, the drawn camera ray and the shown sprite frame.
+    # scene loads, the drawn camera ray, the shown sprite frame and the jump.
     names = [item.c_name for item in entries]
     window_end = names.index("window_set_fullscreen") + 1
     assert names[window_end:] == [
@@ -135,7 +135,7 @@ def real_table_holds_tag_text_after_marker(generator) -> None:
         "physics_shape_cast_all", "audio_fade_to", "audio_set_group_paused", "scene_keep",
         "sprite_animation_play", "sprite_animation_stop", "sprite_animation_is_playing", "render_particles_emit",
         "render_line_set_points", "render_trail_clear", "scene_request_tracked", "scene_load_result",
-        "camera_drawn_ray", "sprite_animation_read_frame"
+        "camera_drawn_ray", "sprite_animation_read_frame", "physics_character_try_jump"
     ], names[window_end:]
     entries = entries[:window_end]
     tag_text = entries[-36]

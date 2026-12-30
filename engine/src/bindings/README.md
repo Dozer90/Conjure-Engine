@@ -188,7 +188,9 @@ non-finite vector, a full command queue, a body of a kind the request does not a
 `physics_error::WRONG_BODY_KIND` maps to `INVALID_ARGUMENT` (`ArgumentException` in C#, `14_physics.md` P18).
 `physics_character_move` writes `character_controller::velocity` under the same rule, since the step feeds that field to
 Jolt whenever no move is queued, plus the horizontal velocity of the ground that carries the character (`14_physics.md`
-P20).
+P20). `physics_character_try_jump` instead asks the live controller to reserve one speed until the next
+sweep. It returns 1 for a new request, 0 for a duplicate or no supported character, and a negative status for
+invalid speed or unavailable physics. It neither writes the component nor defers a request for a reserved entity.
 
 `Diagnostics.Draw` checks colour channels before packing them into RGBA8. The native entries check finite vectors,
 duration, radius and box rotation even when there is no drawer. A box shares `scene::storable_rotation` and

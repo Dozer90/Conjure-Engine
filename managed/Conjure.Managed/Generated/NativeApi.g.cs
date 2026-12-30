@@ -17,8 +17,8 @@ namespace Conjure.Interop;
 public unsafe struct NativeApi
 {
     public const uint ExpectedVersion = 9;
-    public const ulong ExpectedLayoutHash = 0x3557F10EF11B4F7AUL;
-    public const int EntryCount = 190;
+    public const ulong ExpectedLayoutHash = 0x8FC0FA150E5F2A31UL;
+    public const int EntryCount = 191;
     public const int CoreEntryCount = 25;
 
     public uint Size;
@@ -216,6 +216,7 @@ public unsafe struct NativeApi
     public delegate* unmanaged<uint, int*, byte*, int, int> SceneLoadResult;
     public delegate* unmanaged<ulong, Vector2*, Vector4*, Vector3*, Vector3*, int> CameraDrawnRay;
     public delegate* unmanaged<ulong, byte*, int, ulong*, ulong*, ulong*, ulong*, int*, int*, double*, int> SpriteAnimationReadFrame;
+    public delegate* unmanaged<ulong, float, int> PhysicsCharacterTryJump;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -1001,6 +1002,10 @@ public enum NativeFunction
     /// The read frame function of the sprite_animation group.
     /// </summary>
     SpriteAnimationReadFrame = 189,
+    /// <summary>
+    /// The character try jump function of the physics group.
+    /// </summary>
+    PhysicsCharacterTryJump = 190,
 }
 
 /// <summary>
@@ -1201,6 +1206,7 @@ public static class NativeFunctionNames
         "scene_load_result",
         "camera_drawn_ray",
         "sprite_animation_read_frame",
+        "physics_character_try_jump",
     };
 
     public static string Of(NativeFunction function)

@@ -86,9 +86,10 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(static_cast<u32>(native_function_id::render_line_set_points) == 184);
         CHECK(static_cast<u32>(native_function_id::scene_request_tracked) == 186);
         CHECK(static_cast<u32>(native_function_id::camera_drawn_ray) == 188);
-        CHECK(static_cast<u32>(native_function_id::sprite_animation_read_frame) == NATIVE_FUNCTION_COUNT - 1);
+        CHECK(static_cast<u32>(native_function_id::sprite_animation_read_frame) == 189);
+        CHECK(static_cast<u32>(native_function_id::physics_character_try_jump) == NATIVE_FUNCTION_COUNT - 1);
         CHECK(native_entry_descriptors().size() == NATIVE_FUNCTION_COUNT);
-        CHECK(BINDINGS_ENTRY_COUNT == 165);
+        CHECK(BINDINGS_ENTRY_COUNT == 166);
     }
 
     TEST_CASE("call_counters - descriptor order is the .inl order and matches scripting's table") {
