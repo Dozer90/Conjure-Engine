@@ -600,7 +600,7 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
 
     // Turn even the secondary suns, so switching one on screen never resets the day. UPDATE uses
     // scaled game seconds. Script edits change the same transform and become the next starting point.
-    ecs::system_desc daylight = ecs::make_system<const renderer::skylight_component, scene::local_transform>(
+    ecs::system_desc dayClock = ecs::make_system<const renderer::skylight_component, scene::local_transform>(
       core::string_id::intern("engine.day_clock"),
       ecs::system_phase::UPDATE,
       [this](ecs::system_context &step) {
@@ -652,8 +652,8 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
           }
       }
     );
-    daylight.flags = ecs::system_flags::MAIN_THREAD;
-    CONJURE_TRY(scheduler.add_system(std::move(daylight)));
+    dayClock.flags = ecs::system_flags::MAIN_THREAD;
+    CONJURE_TRY(scheduler.add_system(std::move(dayClock)));
 
     // Resolve stills even in Edit and headless games. Every view shares the one simulated advance.
     ecs::system_desc sprites = ecs::make_system<
