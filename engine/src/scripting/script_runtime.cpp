@@ -3207,9 +3207,12 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
     for (usize index = 0; index < set->entries.size(); ++index) {
         auto &previous = set->entries[index];
         // Missing classes and instances still waiting for creation have no managed slot.
-        // A field write still carries their place when the same entry remains there.
+        // After adding or removing a twin the same slot can name a different attachment.
+        // Compare the count of this class, even when the total number of scripts is unchanged.
         if (!previous.is_live() && index < parsed.size() && !parsed[index].is_live() &&
-          previous.classHash == parsed[index].classHash) {
+          previous.classHash == parsed[index].classHash &&
+          std::ranges::count(set->entries, previous.classHash, &script_entry::classHash) ==
+            std::ranges::count(parsed, previous.classHash, &script_entry::classHash)) {
             parsed[index].playIndex = previous.playIndex;
             parsed[index].identity = previous.identity;
         }

@@ -3235,6 +3235,64 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(record().find(inspector_panel::REMOVE_ITEM) == nullptr);
     }
 
+    TEST_CASE("inspector_panel - the menu on a script twin follows edits only while its class count holds") {
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {
+          declared_class("Game.A", {{"Speed", scripting::script_field_kind::INT32, "0"}}),
+          declared_class("Game.B", {}),
+        });
+        const auto guid = editor.create_entity("Twins");
+        for (const int speed : {1, 2}) {
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", guid}, {"className", "Game.A"}, {"fields", core::json::object({{"Speed", speed}})},
+            }));
+        }
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.B"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        REQUIRE(record().find(inspector_panel::REMOVE_ITEM) != nullptr);
+
+        const auto scripts = [&] {
+            return editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+        };
+        const auto before = scripts();
+        const auto entries = before.root()["value"]["scripts"];
+        REQUIRE(entries.size() == 3);
+        auto replacement = core::json::document::array();
+        bool sameCount = false;
+        SUBCASE("remove the first twin") {
+            replacement.push_back(entries[1]);
+        }
+        SUBCASE("replace the first twin and keep the total length") {
+            replacement.push_back(entries[1]);
+            replacement.push_back(entries[2]);
+        }
+        SUBCASE("edit the first twin and add another B") {
+            auto changed = core::json::document::from_value(entries[0]);
+            changed.set("fields", core::json::object({{"Speed", 3}}));
+            sameCount = true;
+            replacement.push_back(changed);
+            replacement.push_back(entries[1]);
+            replacement.push_back(entries[2]);
+        }
+        replacement.push_back(entries[2]);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "script.scripts"}, {"value", replacement},
+        }));
+        draw(editor, panel, scope);
+        CHECK((record().find(inspector_panel::REMOVE_ITEM) != nullptr) == sameCount);
+        const auto after = scripts();
+        CHECK(after.root()["value"]["scripts"].size() == replacement.root().size());
+        CHECK(after.root()["value"]["scripts"][0]["fields"]["Speed"].as_i64() == (sameCount ? 3 : 2));
+    }
+
     TEST_CASE("inspector_panel - mixed Reset releases even an explicit default on the primary") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
