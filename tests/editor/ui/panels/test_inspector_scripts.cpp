@@ -149,6 +149,12 @@ namespace inspector_scripts_test {
             return object;
         }
 
+        [[nodiscard]] std::array<std::string, 2> create_pair(std::initializer_list<scripted> scripts) {
+            std::array<std::string, 2> objects = {make("First", scripts), make("Second", scripts)};
+            std::ranges::sort(objects, {}, uuid_of);
+            return objects;
+        }
+
         void draw(u32 activate = 0) {
             editor_ui_test::draw_kit_panel(editor, panel, scope, activate);
         }
@@ -1034,6 +1040,32 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
         (void) view.editor.ok("play.stop");
         CHECK(view.holds(a, 0, "{}"));
         CHECK(view.holds(b, 0, "{}"));
+    }
+
+    TEST_CASE("inspector_scripts - unfinished Speed never moves to a twin on the other object") {
+        rig view = {};
+        view.load({mover()});
+        const auto [a, b] = view.create_pair({
+          {"Game.Mover", R"({"Speed":1})"}, {"Game.Mover", R"({"Speed":9})"},
+        });
+        view.play({a, b});
+        REQUIRE(view.titles() == names{"Mover", "Mover"});
+        editor_ui_test::activate_text_field(view.number("Speed").id);
+        view.refresh();
+        kit_test::type_text("17");
+        view.draw();
+        CHECK(view.own(b).root()["Speed"].as_i64() == 1);
+        view.runtime().remove_script(view.editor.scene().find_guid(uuid_of(a)), view.entry_of(a, 0));
+        SUBCASE("before the next comparison") {}
+        SUBCASE("after another comparison") {
+            view.editor.pump(static_cast<u32>(inspector_panel::OVERRIDE_RECOUNT_FRAMES));
+            view.refresh();
+        }
+        view.key(ImGuiKey_Enter);
+        CHECK(view.own(a).root()["Speed"].as_i64() == 9);
+        CHECK(view.own(b).root()["Speed"].as_i64() == 1);
+        CHECK(view.own(b, 1).root()["Speed"].as_i64() == 9);
+        (void) view.editor.ok("play.stop");
     }
 
     TEST_CASE("inspector_scripts - a script the game removed takes no edit and its neighbour gets none") {

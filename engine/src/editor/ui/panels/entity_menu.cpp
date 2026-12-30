@@ -318,6 +318,12 @@ namespace conjure::editor::ui::entity_menu {
         if (steps.empty()) {
             return false;
         }
+        if (removeScript != nullptr && std::ranges::any_of(removeScript->targets, [](const auto &target) {
+            return target.identity == 0;
+        })) {
+            warn_refused(label, "The script has gone away.");
+            return false;
+        }
         const editor_context::editing_work work(context);
         const scene_start before(context);
         command_dispatcher::batch_state batch = {};

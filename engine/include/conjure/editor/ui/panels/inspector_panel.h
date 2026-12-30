@@ -7,6 +7,7 @@
 #include "conjure/editor/ui/property_drawer.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/event.h"
 #include "conjure/core/math/glm_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
@@ -155,13 +156,20 @@ namespace conjure::editor::ui {
             void draw_scene(editor_context &context);
 
             kit::rect mMenuAnchor = {};                         // where the open section menu was asked for
-            struct name_edit {
+            u64 mMenuOwner = 0;
+            u64 mMenuAttachment = 0;
+            struct action_target {
                 core::uuid guid = {};
                 u64 handle = 0;
                 u64 generation = 0;
                 u64 session = 0;
+
+                [[nodiscard]] bool operator==(const action_target &) const noexcept = default;
             };
-            name_edit mNameEdit = {};
+            action_target mNameEdit = {};
+            action_target mActionTarget = {};
+            u64 mActionScope = 0;
+            core::event_subscription mSelectionChanged = {};
             std::vector<component_marker> mMarkers = {};        // valid for the key below
             core::uuid mMarkerEntity = {};
             u64 mMarkerRevision = 0;
@@ -357,7 +365,8 @@ namespace conjure::editor::ui {
               const core::json::document *value,
               std::optional<usize> scriptEntry,
               bool missingScript = false,
-              const script_key *sharedScript = nullptr
+              const script_key *sharedScript = nullptr,
+              u64 attachment = 0
             );
             void draw_add_component(editor_context &context, const kit::property_grid &grid, const core::uuid &guid);
             void refresh_marker_key(editor_context &context, const core::uuid &guid);

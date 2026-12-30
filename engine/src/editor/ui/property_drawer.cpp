@@ -2627,7 +2627,7 @@ namespace conjure::editor::ui {
         };
         // Container menus have no enclosing value field to keep a pending Paste on its original selection.
         std::optional<kit::id_scope> targets = {};
-        if (field.container && menu.singleOnly) {
+        if (field.container && !valueScope.empty()) {
             targets.emplace(valueScope);
         }
         field_menu_reply reply = draw_field_menu(clicks, menu);

@@ -675,6 +675,9 @@ namespace conjure::editor::ui {
 
         // The rows of the entity the Inspector shows draw selected (editor UX round 2, item 16).
         const kit::table_row_props look = {.selected = alive && entry.entity == context.selection().primary()};
+        // A command can remove a pin between pressing and releasing Unpin. The next
+        // row then occupies the same index, but must not inherit the press.
+        const kit::id_scope listVersion(context.play().persisted().version());
         const kit::table_row row(table, index, look);
         // The entity by its name; one destroyed in play by its short guid, dimmed as a tree row is (3.16.12's one dim
         // rule: High contrast's faint is too near its text to read as dimmed).

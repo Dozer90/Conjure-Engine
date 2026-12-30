@@ -36,8 +36,11 @@ namespace conjure::editor {
             std::vector<u64> identities = {};
         };
 
-        u64 hash = 0;
-        usize turn = 0;
+        struct target {
+            ecs::entity object = {};
+            u64 identity = 0;
+        };
+        std::vector<target> targets = {};
         std::vector<prior_set> removed = {};
     };
 }

@@ -423,10 +423,14 @@ namespace conjure::editor::support {
                     return invalid_args("Cannot remove a running script here.");
                 }
                 // The preceding object's OnDestroy may have changed both the order and the values.
+                // Its neighbour must still be the attachment chosen before any OnDestroy ran.
+                const usize step = remove->removed.size();
+                if (step >= remove->targets.size() || remove->targets[step].object != entity) {
+                    return invalid_args("The script has gone away.");
+                }
                 const auto entries = runtime->scripts_of(entity);
                 script_removal::prior_set before{.object = entity};
                 scripting::script_entry_id target = {};
-                usize turn = 0;
                 for (const auto entry : entries) {
                     const auto *current = runtime->entry(entry);
                     if (current == nullptr) {
@@ -434,7 +438,7 @@ namespace conjure::editor::support {
                     }
                     before.origins.push_back(current->playIndex);
                     before.identities.push_back(current->identity);
-                    if (current->classHash == remove->hash && turn++ == remove->turn) {
+                    if (current->identity == remove->targets[step].identity) {
                         target = entry;
                     }
                 }

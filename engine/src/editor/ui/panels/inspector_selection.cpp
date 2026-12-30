@@ -285,7 +285,7 @@ namespace conjure::editor::ui {
             }
         }
         // An object holds all its scripts in one component. Each of them counts as one here.
-        count_scripts(context);
+        count_scripts(context, scope);
         for (const auto &group : mScripts) {
             if (group.count != mTargets.size()) {
                 ++omitted;
@@ -506,7 +506,7 @@ namespace conjure::editor::ui {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    void inspector_selection::count_scripts(editor_context &context) {
+    void inspector_selection::count_scripts(editor_context &context, u64 &scope) {
         const auto *runtime = context.scripting();
         if (runtime == nullptr) {
             mScripts.clear();
@@ -529,6 +529,18 @@ namespace conjure::editor::ui {
                     group = &mScripts.emplace_back();
                     group->key = key;
                 }
+                // Keep the old targets until the recount reaches each of them. A new occurrence
+                // at the same place also retires the kit text, drag and list grip through scope.
+                if (group->count == group->identities.size()) {
+                    group->identities.push_back(entry->identity);
+                } else if (group->identities[group->count] != entry->identity) {
+                    if (group->wasCommon) {
+                        group->values = {};
+                        group->wasCommon = false;
+                        ++scope;
+                    }
+                    group->identities[group->count] = entry->identity;
+                }
                 ++group->count;
                 if (!entry->has_flag(scripting::script_entry_flags::SWITCHED_OFF)) {
                     ++group->enabled;
@@ -544,12 +556,14 @@ namespace conjure::editor::ui {
                 }
             }
         }
-        std::erase_if(mScripts, [](const script_group &group) { return group.count == 0; });
         for (auto &group : mScripts) {
+            group.identities.resize(group.count);
             if (group.wasCommon && group.count != mTargets.size()) {
-                group.values.draft = {};
+                group.values = {};
+                ++scope;
             }
         }
+        std::erase_if(mScripts, [](const script_group &group) { return group.count == 0; });
         std::ranges::stable_sort(mScripts, {}, &script_group::place);
     }
 
@@ -656,9 +670,16 @@ namespace conjure::editor::ui {
         const bool release = !edit.resetField.empty() && context.play().is_editing();
         const auto defaults = release ? script_defaults(type) : core::json::document();
         auto sets = core::json::document::array();
-        for (const auto &item : mTargets) {
-            // This object's own place of the script, and its values of now. The samples only describe the picture.
+        for (usize index = 0; index < mTargets.size(); ++index) {
+            // A script can disappear between comparisons, even with no edit command or simulation frame.
+            const auto &item = mTargets[index];
             const auto id = entry_on(*runtime, item.entity, edit.script);
+            const auto *current = runtime->entry(id);
+            if (current == nullptr || index >= group->identities.size() ||
+              current->identity != group->identities[index]) {
+                group->values.draft = {};
+                return refused();
+            }
             const auto own = runtime->collect_entry_fields(id);
             if (!own.has_value()) {
                 return refused();
@@ -742,11 +763,16 @@ namespace conjure::editor::ui {
             return;
         }
         const auto *runtime = context.scripting();
+        const auto *group = group_of(script);
+        if (group == nullptr || group->identities.size() != mTargets.size()) {
+            return;
+        }
         std::vector<command_request> steps = {};
-        for (const auto &item : mTargets) {
+        for (usize index = 0; index < mTargets.size(); ++index) {
+            const auto &item = mTargets[index];
             const auto id = entry_on(*runtime, item.entity, script);
             const auto *entry = runtime->entry(id);
-            if (entry == nullptr) {
+            if (entry == nullptr || entry->identity != group->identities[index]) {
                 return;
             }
             if (entry->has_flag(scripting::script_entry_flags::SWITCHED_OFF) != enabled) {
@@ -760,14 +786,26 @@ namespace conjure::editor::ui {
         entity_menu::edit_selection(context, enabled ? "Enable selection" : "Disable selection", steps);
     }
 
-    void remove_play_scripts(editor_context &context, const script_key &script, std::span<const core::uuid> objects) {
+    void remove_play_scripts(
+      editor_context &context,
+      const script_key &script,
+      std::span<const core::uuid> objects,
+      std::span<const u64> expected
+    ) {
         auto *runtime = context.scripting();
         if (runtime == nullptr) {
             return;
         }
-        script_removal remove{.hash = script.hash, .turn = script.turn};
+        script_removal remove = {};
         std::vector<command_request> steps = {};
         for (const auto &guid : objects) {
+            const auto object = context.scene().find_guid(guid);
+            const auto *entry = runtime->entry(entry_on(*runtime, object, script));
+            const usize index = remove.targets.size();
+            const bool current = entry != nullptr &&
+              (expected.empty() || (index < expected.size() && entry->identity == expected[index]));
+            // Zero cannot name an attachment. The ordinary refusal and rollback handle a lost one.
+            remove.targets.push_back({object, current ? entry->identity : 0});
             steps.push_back({"component.remove", core::json::object({
               {"entity", guid.to_string()}, {"type", SCRIPT_SECTION},
             })});
@@ -801,16 +839,24 @@ namespace conjure::editor::ui {
             for (const auto &item : mTargets) {
                 objects.push_back(item.guid);
             }
-            remove_play_scripts(context, script, objects);
+            if (const auto *group = group_of(script); group != nullptr && group->count == objects.size()) {
+                remove_play_scripts(context, script, objects, group->identities);
+            }
             return;
         }
         const auto *runtime = context.scripting();
+        const auto *group = group_of(script);
+        if (group == nullptr || group->identities.size() != mTargets.size()) {
+            return;
+        }
         auto sets = core::json::document::array();
         std::vector<command_request> steps = {};
-        for (const auto &item : mTargets) {
+        for (usize member = 0; member < mTargets.size(); ++member) {
+            const auto &item = mTargets[member];
             const auto id = entry_on(*runtime, item.entity, script);
+            const auto *current = runtime->entry(id);
             const auto value = access::read_component(context.scene(), item.entity, runtime->script_component_id());
-            if (!id.is_valid() || !value.has_value()) {
+            if (current == nullptr || current->identity != group->identities[member] || !value.has_value()) {
                 return;
             }
             auto others = core::json::document::array();
@@ -838,7 +884,7 @@ namespace conjure::editor::ui {
         entity_menu::edit_selection(context, "Remove script", steps);
     }
 #else
-    void inspector_selection::count_scripts(editor_context &) {}
+    void inspector_selection::count_scripts(editor_context &, u64 &) {}
 
     bool inspector_selection::keeps_draft(editor_context &, const script_group &) {
         return true;

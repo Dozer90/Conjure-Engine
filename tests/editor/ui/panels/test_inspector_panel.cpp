@@ -477,6 +477,15 @@ namespace {
         return core::uuid::parse(guid).value_or(core::uuid::null());
     }
 
+    /// <summary>
+    /// Two objects in the order in which an edit of both visits them: by guid, and a new guid is random.
+    /// </summary>
+    [[nodiscard]] std::array<std::string, 2> create_pair(editor_test::headless_editor &editor) {
+        std::array<std::string, 2> pair = {editor.create_entity("First"), editor.create_entity("Second")};
+        std::ranges::sort(pair, {}, uuid_of);
+        return pair;
+    }
+
     [[nodiscard]] std::span<const persist_entry> pins(editor_test::headless_editor &editor) {
         return editor.context().play().persisted().entries();
     }
@@ -582,15 +591,6 @@ namespace {
             CONJURE_REQUIRE_OK(classes.stage_class(type));
         }
         classes.commit_staging();
-    }
-
-    /// <summary>
-    /// Two objects in the order in which an edit of both visits them: by guid, and a new guid is random.
-    /// </summary>
-    [[nodiscard]] std::array<std::string, 2> create_pair(editor_test::headless_editor &editor) {
-        std::array<std::string, 2> pair = {editor.create_entity("First"), editor.create_entity("Second")};
-        std::ranges::sort(pair, {}, uuid_of);
-        return pair;
     }
 
     /// <summary>
@@ -2091,6 +2091,38 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(world.view<const scene::prefab_instance>().changed<scene::prefab_instance>(before).entity_count() == 0);
     }
 
+    TEST_CASE("inspector_panel - Apply and Revert never follow a command to a different prefab") {
+        editor_test::headless_editor editor = {};
+        const auto [first, second] = create_pair(editor);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", first}, {"path", "prefabs/one"}}));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", second}, {"path", "prefabs/two"}}));
+        for (const auto &guid : {first, second}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+        }
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto file = editor.project_directory() / "assets" / "prefabs" / "two.prefab.json";
+        const auto before = editor_test::read_text_file(file);
+        auto key = inspector_panel::APPLY_PREFAB_KEY;
+        SUBCASE("Apply") {}
+        SUBCASE("Revert") {
+            key = inspector_panel::REVERT_PREFAB_KEY;
+        }
+        const auto &action = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+        REQUIRE_FALSE(action.has(kit::item_state_flags::DISABLED));
+        ImGui::ActivateItemByID(action.id);
+        select(editor, second);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(has_component(editor, second, SPRITE));
+        CHECK(editor_test::read_text_file(file) == before);
+    }
+
     TEST_CASE("inspector_panel - a prefab instance's root shows its banner with Revert and Apply") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Cell");
@@ -2467,6 +2499,27 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector_panel - the Entity pin menu stays with the object that opened it") {
+        editor_test::headless_editor editor = {};
+        const auto [first, second] = create_pair(editor);
+        select(editor, first);
+        (void) editor.ok("play.start");
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ENTITY_PIN_KEY));
+        right_click(editor, panel, scope, centre_of(button));
+        REQUIRE(record().find(inspector_panel::PIN_WITH_CHILDREN_ITEM) != nullptr);
+        select(editor, second);
+        draw(editor, panel, scope);
+        CHECK(record().find(inspector_panel::PIN_WITH_CHILDREN_ITEM) == nullptr);
+        CHECK(pins(editor).empty());
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("inspector_panel - the Entity pin's menu pins with children, unpins the entity or all on it") {
         editor_test::headless_editor editor = {};
         const std::string parent = editor.create_entity("Parent");
@@ -2676,6 +2729,29 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
         CHECK(editor.context().revision() == revision);
         CHECK(has_component(editor, guid, TRANSFORM));
+    }
+
+    TEST_CASE("inspector_panel - selecting another sprite by command closes the first sprite's Remove menu") {
+        editor_test::headless_editor editor = {};
+        const auto [first, second] = create_pair(editor);
+        for (const auto &guid : {first, second}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+        }
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        right_click(editor, panel, scope, centre_of(CONJURE_REQUIRE_NOT_NULL(section_of(SPRITE))));
+        REQUIRE(menu_item(inspector_panel::REMOVE_ITEM) != nullptr);
+        select(editor, second);
+        draw(editor, panel, scope);
+        REQUIRE(section_of(SPRITE) != nullptr);
+        CHECK(menu_item(inspector_panel::REMOVE_ITEM) == nullptr);
+        CHECK(has_component(editor, first, SPRITE));
+        CHECK(has_component(editor, second, SPRITE));
     }
 
     TEST_CASE("inspector_panel - a section's menu copies its component as JSON") {
@@ -3793,6 +3869,27 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("history.undo");
         CHECK(own_fields(editor, guid, 1).root()["speed"].as_i64() == 2);
         CHECK(own_fields(editor, guid, 2).root()["speed"].as_i64() == 3);
+    }
+
+    TEST_CASE("inspector_panel - Remove on a missing script never detaches the next object's copy") {
+        editor_test::headless_editor editor = {};
+        const auto [first, second] = create_pair(editor);
+        for (const auto &guid : {first, second}) {
+            (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        }
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::REMOVE_SCRIPT_KEY)).id);
+        select(editor, second);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(has_component(editor, first, SCRIPT));
+        CHECK(has_component(editor, second, SCRIPT));
     }
 
     TEST_CASE("inspector_panel - #424 removing the last missing script removes its component until Undo") {
@@ -5365,6 +5462,22 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(own_fields(rig.editor, first).root()["Items"].size() == 3);
     }
 
+    TEST_CASE("inspector_panel - a list Copy and Paste menu closes on a different object") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto next = rig.editor.create_entity("Other");
+        (void) rig.editor.ok("script.attach", core::json::object({{"entity", next}, {"className", "Game.Squad"}}));
+        capture_clipboard();
+        gClipboard = "[4,8]";
+        constexpr auto GROUP = kit::widget_kind::PROPERTY_GROUP;
+        open_field_menu(rig.editor, rig.panel, rig.scope, SCRIPT_SECTION, GROUP, "/scripts/0/fields/Items");
+        REQUIRE(can_choose(PASTE_VALUE_ITEM));
+        select(rig.editor, next);
+        rig.refresh();
+        CHECK(menu_item(COPY_VALUE_ITEM) == nullptr);
+        CHECK(menu_item(PASTE_VALUE_ITEM) == nullptr);
+    }
+
     TEST_CASE("inspector_panel - script list actions still copy paste and reset the entire field") {
         script_list_rig rig = {};
         rig.numbers();
@@ -6037,6 +6150,59 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CHECK(has_component(editor, b, SCRIPT));
             CHECK(destroyed == std::vector<i32>{kept});
         }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - Remove rolls back when a neighbour loses the chosen Mover but keeps its twin") {
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Mover", {})});
+        const auto [a, b] = create_pair(editor);
+        for (const auto &guid : {a, b}) {
+            for (int copy = 0; copy < 2; ++copy) {
+                (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Mover"}}));
+            }
+        }
+        const auto before = editor.context().undo().cursor();
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({a, b})}}));
+        (void) editor.ok("play.persist", core::json::object({
+          {"entity", a}, {"path", "script.scripts[0].fields"},
+        }));
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto first = editor.scene().find_guid(uuid_of(a));
+        const auto second = editor.scene().find_guid(uuid_of(b));
+        const auto from = runtime.scripts_of(first);
+        const auto to = runtime.scripts_of(second);
+        REQUIRE(from.size() == 2);
+        REQUIRE(to.size() == 2);
+        const auto removing = CONJURE_REQUIRE_NOT_NULL(runtime.entry(from.front())).managedSlot;
+        const auto survivor = CONJURE_REQUIRE_NOT_NULL(runtime.entry(to.back())).managedSlot;
+        inspector_selection selection = {};
+        u64 generation = 0;
+        REQUIRE(selection.prepare(editor.context(), generation));
+        REQUIRE(selection.scripts().size() == 2);
+        bool called = false;
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.set_destroy_hook([&](i32 slot) {
+            if (slot == removing) {
+                called = true;
+                runtime.remove_script(second, to.front());
+            }
+        });
+        selection.remove_script(editor.context(), selection.scripts().front());
+        host.set_destroy_hook({});
+        REQUIRE(called);
+        const auto restored = runtime.scripts_of(first);
+        REQUIRE(restored.size() == 2);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(restored.front())).playIndex == 0);
+        CHECK(editor.ok("play.persisted").root()["entries"].size() == 1);
+        const auto left = runtime.scripts_of(second);
+        REQUIRE(left.size() == 1);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left.front())).managedSlot == survivor);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left.front())).playIndex == 1);
+        CHECK(editor.log().contains(core::log_level::WARN, "The script has gone away."));
+        CHECK(editor.context().undo().cursor() == before);
         (void) editor.ok("play.stop");
     }
 
@@ -8794,6 +8960,24 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             said = said || text_of(item) == "No component matches.";
         }
         CHECK(said);
+    }
+
+    TEST_CASE("inspector_panel - selecting another object closes Add Component") {
+        editor_test::headless_editor editor = {};
+        const auto [first, second] = create_pair(editor);
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ADD_COMPONENT_KEY)).id);
+        REQUIRE(menu_item("Rendering") != nullptr);
+        select(editor, second);
+        draw(editor, panel, scope);
+        CHECK(menu_item("Rendering") == nullptr);
+        CHECK(record().find("##filter") == nullptr);
     }
 
     TEST_CASE("inspector_panel - Add Component opens and closes groups and accepts a search with Enter") {

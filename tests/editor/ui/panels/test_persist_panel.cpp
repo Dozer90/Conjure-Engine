@@ -1552,6 +1552,35 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("persist_panel - Unpin never removes the next pin when the first vanishes under the pointer") {
+        editor_test::headless_editor editor = {};
+        const auto first = editor.create_entity("First");
+        const auto second = editor.create_entity("Second");
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", first}}));
+        pin(editor, args({{"entity", second}}));
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        draw_panel(editor, panel, scope);
+        draw_panel(editor, panel, scope);
+        REQUIRE(pins(editor).size() == 2);
+        const auto removed = pins(editor)[0].entity;
+        const auto kept = pins(editor)[1].entity;
+        const auto point = CONJURE_REQUIRE_NOT_NULL(record().find(persist_panel::UNPIN_KEY)).bounds.centre();
+        scope.set_mouse(point, false);
+        draw_panel(editor, panel, scope);
+        scope.set_mouse(point, true);
+        draw_panel(editor, panel, scope);
+        (void) editor.ok("play.unpersist", args({{"entity", removed.to_string()}}));
+        REQUIRE(pins(editor).size() == 1);
+        scope.set_mouse(point, false);
+        draw_panel(editor, panel, scope);
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].entity == kept);
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("persist_panel - the unpin toggle unpins without pressing its row") {
         // editor UX round 2, item 16: the unpin in a row keeps its own click (the row lets it take the pointer):
         // it unpins, and the row neither selects its entity nor asks to go to it.

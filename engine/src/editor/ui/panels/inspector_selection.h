@@ -116,7 +116,12 @@ namespace conjure::editor::ui {
         [[nodiscard]] bool operator==(const script_key &) const noexcept = default;
     };
 
-    void remove_play_scripts(editor_context &context, const script_key &script, std::span<const core::uuid> objects);
+    void remove_play_scripts(
+      editor_context &context,
+      const script_key &script,
+      std::span<const core::uuid> objects,
+      std::span<const u64> expected = {}
+    );
 
     // The rows of a shared script as the last selected object drew them, and how they were edited.
     struct script_edit {
@@ -148,6 +153,7 @@ namespace conjure::editor::ui {
                 usize count = 0;
                 usize enabled = 0;
                 usize running = 0;
+                std::vector<u64> identities = {};     // exact attachments in target order while common
                 usize place = 0;            // on the last selected object, for the order of the sections alone
                 bool wasCommon = false;
                 bool followsCode = false;   // the samples have the code's values where an object holds none
@@ -221,7 +227,7 @@ namespace conjure::editor::ui {
             void remove_script(editor_context &context, const script_key &script);
 
         private:
-            void count_scripts(editor_context &context);
+            void count_scripts(editor_context &context, u64 &scope);
             // False once a build that loaded has taken the field of the held edit away, or given it another type.
             [[nodiscard]] static bool keeps_draft(editor_context &context, const script_group &group);
             [[nodiscard]] script_group *group_of(const script_key &script);

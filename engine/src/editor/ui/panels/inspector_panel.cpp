@@ -1456,6 +1456,16 @@ namespace conjure::editor::ui {
             return;
         }
         const auto moment = context.moment();
+        // A press and the popup it opens must end on their original selection, even if a command
+        // switches away and back between draws. Keep section folding independent of that selection.
+        if (!mSelectionChanged.is_active()) {
+            mSelectionChanged = context.selection().on_changed().subscribe([this] { mActionTarget = {}; });
+        }
+        const action_target target = {primary, entity.to_u64(), moment.generation, context.play().session_changes()};
+        if (mActionTarget != target) {
+            mActionTarget = target;
+            ++mActionScope;
+        }
         mObjects.scene = moment.generation;
         mObjects.play = moment.playStateChanges;
         mObjects.revision = context.revision();
@@ -1498,7 +1508,10 @@ namespace conjure::editor::ui {
                 kit::show_tooltip(mSelection->omitted_names(context));
             }
         }
-        draw_add_component(context, grid, primary);
+        {
+            const kit::id_scope addOwner(mActionScope);
+            draw_add_component(context, grid, primary);
+        }
         mObjects.resolve = {};
         mObjects.list = {};
         mClipKinds->end(context);
@@ -1786,6 +1799,7 @@ namespace conjure::editor::ui {
         }
         targets.reset();
         if (playing) {
+            const kit::id_scope pinOwner(mActionScope);
             draw_entity_pin(context, guid, pinButton);
         }
         draw_settings(settingsButton);
@@ -1808,6 +1822,7 @@ namespace conjure::editor::ui {
             const f32 half = std::max(0.0f, (actions.width() - gap) * 0.5f);
             const kit::rect revertSlot{actions.min, math::vec2(actions.min.x + half, actions.max.y)};
             const kit::rect applySlot{math::vec2(actions.max.x - half, actions.min.y), actions.max};
+            const kit::id_scope prefabOwner(mActionScope);
             const kit::disabled_scope incomplete(prefabIncomplete || mSelection != nullptr);
             {
                 // An unloaded prefab can still be loaded by prefab.revert. An incomplete copy cannot be used.
@@ -2564,14 +2579,12 @@ namespace conjure::editor::ui {
         const std::optional<core::json::document> *before = marker != nullptr ? &marker->before : nullptr;
         const bool added = playing && added_in_play(context, guid, id.value());
         const core::json::document live = value;
-        const std::string valueScope = multi ? std::format("{}/{}", guid.to_string(), mSelectionScope) :
-          guid.to_string();
         const entity_name_fn entityName = entity_names(scene);
         const asset_name_fn assetName = asset_names(context);
         const asset_kind_fn assetKind = asset_kinds(context, *mClipKinds);
         const scripting::script_runtime *runtime = context.scripting();
         script_build *scripts = context.scripts();
-        const scripting::script_component *component = playing ?
+        const scripting::script_component *component = !multi ?
           std::as_const(scene.world()).get<scripting::script_component>(entity) : nullptr;
 
         bool changed = false;
@@ -2682,7 +2695,8 @@ namespace conjure::editor::ui {
                 support::fire_command(context, "script.open", open_script_args(entry, false));
             }
             const script_key *menuScript = multi ? &script : nullptr;
-            if (draw_component_menu(context, section, guid, typeName, &live, index, missing, menuScript)) {
+            const u64 identity = instance != nullptr ? instance->identity : 0;
+            if (draw_component_menu(context, section, guid, typeName, &live, index, missing, menuScript, identity)) {
                 return;
             }
             if (!section.open()) {
@@ -2708,6 +2722,8 @@ namespace conjure::editor::ui {
                 if (multi) {
                     targets.emplace(mSelectionScope);
                 }
+                const kit::id_scope removeOwner(mActionScope);
+                const kit::id_scope attachment(instance != nullptr ? instance->identity : 0);
                 const missing_action action = missing_script_actions(section, running, prefab);
                 if (action == missing_action::LOCATE) {
                     mLocateRequest = hash;
@@ -2819,6 +2835,9 @@ namespace conjure::editor::ui {
                 };
             }
             property_walk walk = {};
+            const std::string valueScope = instance != nullptr ?
+              std::format("{}/attachment/{}", guid.to_string(), instance->identity) :
+              std::format("{}/{}", guid.to_string(), mSelectionScope);
             const std::string listScope =
               std::format("{}/{}/{}/{}", mObjects.scene, mObjects.play, valueScope, hash);
             walk.listScope = listScope;
@@ -2957,7 +2976,8 @@ namespace conjure::editor::ui {
       const core::json::document *value,
       std::optional<usize> scriptEntry,
       bool missingScript,
-      const script_key *sharedScript
+      const script_key *sharedScript,
+      u64 attachment
     ) {
         // The header's open state stays with the component. A pending Remove belongs to these targets only.
         const bool multi = mSelection != nullptr;
@@ -2984,7 +3004,13 @@ namespace conjure::editor::ui {
         }
         if (section.menu_requested()) {
             mMenuAnchor = kit::rect{section.menu_at(), section.menu_at()};
+            mMenuOwner = mActionScope;
+            mMenuAttachment = attachment;
             kit::open_popup(COMPONENT_MENU_KEY);
+        } else if (mMenuOwner != mActionScope || mMenuAttachment != attachment) {
+            // Section keys repeat across objects and a script slot can acquire another copy of the same class.
+            kit::close_popup(COMPONENT_MENU_KEY);
+            return false;
         }
         const kit::popup_menu menu(COMPONENT_MENU_KEY, {.anchor = mMenuAnchor});
         if (!menu.open()) {
