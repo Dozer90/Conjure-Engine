@@ -19,14 +19,18 @@ namespace {
     /// resolved on first selection. The sprite mask shares the sprite vertex shader, with SELECTION=1 naming
     /// the separate pixel stage in the program key.
     /// </summary>
-    const std::array<shader_program_desc, 31> &program_table() {
-        static const std::array<shader_program_desc, 31> table = {{
+    const std::array<shader_program_desc, 35> &program_table() {
+        static const std::array<shader_program_desc, 35> table = {{
           {"shadow_depth", "vs_main", "", "", "", "ALPHA_MASK=0"},
           {"shadow_depth", "vs_main", "ps_main", "", "ALPHA_MASK=1", "ALPHA_MASK=1"},
           {"depth_prepass", "vs_main", "ps_main", "", "ALPHA_MASK=0", ""},
           {"depth_prepass", "vs_main", "ps_main", "", "ALPHA_MASK=1", ""},
           {"forward_pbr", "vs_main", "ps_main", "", "ALPHA_MASK=0", ""},
           {"forward_pbr", "vs_main", "ps_main", "", "ALPHA_MASK=1", ""},
+          {"skylight", "vs_main", "ps_main", "", "", ""},
+          {"skylight_table", "", "", "cs_main", "", ""},
+          {"skylight_diffuse", "", "", "cs_main", "", ""},
+          {"skylight_specular", "", "", "cs_main", "", ""},
           {"skybox", "vs_main", "ps_main", "", "", ""},
           {"sprite", "vs_main", "ps_main", "", "", ""},
           {"debug_draw", "vs_main", "ps_main", "", "", ""},

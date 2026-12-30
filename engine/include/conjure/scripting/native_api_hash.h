@@ -10,8 +10,8 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x803CDAEFD82765C8ull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 184
+#define CONJURE_NATIVE_API_HASH 0x7CDDAD5D5F7EE6DFull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 186
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 25
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 302
 
@@ -224,6 +224,8 @@
     X(sprite_animation, stop, "int32_t (uint64_t entity)") \
     X(sprite_animation, is_playing, "int32_t (uint64_t entity)") \
     X(render, particles_emit, "int32_t (uint64_t entity, int32_t count)") \
+    X(render, line_set_points, "int32_t (uint64_t entity, const conjure_vec3 *points, int32_t count)") \
+    X(render, trail_clear, "int32_t (uint64_t entity)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -439,6 +441,8 @@
     X(sprite_animation, stop, int32_t, (uint64_t entity)) \
     X(sprite_animation, is_playing, int32_t, (uint64_t entity)) \
     X(render, particles_emit, int32_t, (uint64_t entity, int32_t count)) \
+    X(render, line_set_points, int32_t, (uint64_t entity, const conjure_vec3 *points, int32_t count)) \
+    X(render, trail_clear, int32_t, (uint64_t entity)) \
     /* end of table */
 
 // The same for the entries after the bindings marker only (the fifteen bindings groups, R26/R64).
@@ -624,6 +628,8 @@
     X(sprite_animation, stop, int32_t, (uint64_t entity)) \
     X(sprite_animation, is_playing, int32_t, (uint64_t entity)) \
     X(render, particles_emit, int32_t, (uint64_t entity, int32_t count)) \
+    X(render, line_set_points, int32_t, (uint64_t entity, const conjure_vec3 *points, int32_t count)) \
+    X(render, trail_clear, int32_t, (uint64_t entity)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h

@@ -11,6 +11,27 @@
 
 namespace conjure::renderer {
 
+    /// <summary>
+    /// A single sun and its atmosphere. Linear colours, angular diameter and horizon shift in degrees,
+    /// noon illuminance in lux and planet radius in kilometres. The local negative Y axis shines down.
+    /// </summary>
+    struct skylight_component {
+        f32 sunSize = 0.53f;
+        math::vec3 colour = math::vec3(1.0f);
+        f32 strength = 3.0f;
+        bool shadows = true;
+        f32 air = 1.0f;
+        f32 haze = 1.0f;
+        f32 ozone = 1.0f;
+        math::vec3 groundColour = math::vec3(0.2f);
+        f32 horizonOffset = 0.0f;
+        f32 planetRadius = 6371.0f;
+        math::vec3 nightColour = math::vec3(0.12f, 0.24f, 0.60f);
+        f32 nightStrength = 0.04f;
+
+        [[nodiscard]] bool operator==(const skylight_component &) const noexcept = default;
+    };
+
     enum class light_type : u8 {
         DIRECTIONAL = 0,
         POINT,

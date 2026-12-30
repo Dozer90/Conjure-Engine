@@ -14,6 +14,7 @@
 #include "renderer/render_graph.h"
 #include "renderer/render_target_impl.h"
 #include "renderer/shadows/shadow_atlas_allocator.h"
+#include "renderer/skylight.h"
 #include "renderer/timer_ring.h"
 #include "renderer/transient_pool.h"
 #include "renderer/warn_latch.h"
@@ -74,6 +75,7 @@ namespace conjure::renderer {
         std::unique_ptr<transient_pool> pool = nullptr;
         std::unique_ptr<binding_set_cache> bindingSets = nullptr;
         std::unique_ptr<gpu_resource_cache> resources = nullptr;
+        std::unique_ptr<skylight_resources> sky = nullptr;
         frame_resources frame = {};
         exposure::histories exposureHistory = {};
         std::unique_ptr<timer_ring> timers = nullptr;

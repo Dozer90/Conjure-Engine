@@ -1,7 +1,7 @@
 {
-  "hash": "0x803CDAEFD82765C8",
+  "hash": "0x7CDDAD5D5F7EE6DF",
   "version": 9,
-  "entryCount": 184,
+  "entryCount": 186,
   "coreEntryCount": 25,
   "entries": [
     {
@@ -3391,6 +3391,40 @@
         }
       ],
       "signature": "int32_t (uint64_t entity, int32_t count)"
+    },
+    {
+      "index": 184,
+      "group": "render",
+      "name": "line_set_points",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "const conjure_vec3 *",
+          "name": "points"
+        },
+        {
+          "type": "int32_t",
+          "name": "count"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, const conjure_vec3 *points, int32_t count)"
+    },
+    {
+      "index": 185,
+      "group": "render",
+      "name": "trail_clear",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity)"
     }
   ],
   "records": [

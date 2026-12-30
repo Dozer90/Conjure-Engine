@@ -178,6 +178,10 @@ a request or restore no frame has applied yet, so the call made last wins (exit 
 (RUNNING, a STEP_ONCE frame, forced fixed steps), so a game UI clock can tell a stepped frame under PAUSED, which
 the mode no longer shows by SYNC.
 
+The first active Skylight by saved guid supplies the sun before the ordinary directional lights. Objects
+without a guid follow in entity order. The extractor keeps the Environment picture available for when the
+Skylight switches off, and skips the Skylight query while the switch count is zero.
+
 The renderer extracts the entity index and generation with each mesh and sprite. A selection queued by
 the Scene panel can therefore distinguish an entity from one created later in the same slot.
 

@@ -1703,7 +1703,10 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     // ambient-occlusion debug view) skips it; MSAA applies to every view.
     stateOfView.msaaSampleCount = state.frameMsaaSampleCount;
     stateOfView.fxaa = effective_anti_aliasing(state).post == post_anti_aliasing::FXAA && stateOfView.postProcess;
-    if (scene.environment.environment.is_valid()) {
+    if (scene.skylight && !scene.lights.empty()) {
+        stateOfView.sky = state.sky.get();
+        stateOfView.hasEnvironment = true;
+    } else if (scene.environment.environment.is_valid()) {
         stateOfView.environment = &state.resources->resolve_environment(scene.environment.environment);
         stateOfView.hasEnvironment = true;
     } else {
@@ -2025,6 +2028,9 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
       static_cast<f32>(std::max<u32>(environment.prefilteredMipCount, 1) - 1),
       0.0f
     );
+    if (stateOfView.sky) {
+        constants.environmentParams = math::vec4(1.0f, 0.0f, skylight_resources::last_level(), 0.0f);
+    }
     constants.shadowParams = math::vec4(
       1.0f / static_cast<f32>(state.frame.cascade_resolution()),
       shadowSettings.pcfRadiusTexels,
@@ -2222,6 +2228,9 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
 
     state.commandList->writeBuffer(state.frame.view_constants(), &stateOfView.constants, sizeof(stateOfView.constants));
 
+    if (stateOfView.sky && !stateOfView.main.batches.empty()) {
+        stateOfView.sky->prepare_view(*state.commandList, stateOfView.constants);
+    }
     if (stateOfView.clearsTarget) {
         // The whole target: the pass that writes it draws the view's place over the clear.
         state.commandList->beginMarker("clear_target");
@@ -2256,13 +2265,22 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     const auto step = exposure_for_view(state, stateOfView);
     shared.localExposure = state.exposureHistory.local();
     nvrhi::IBuffer *exposureBuffer = state.frame.view(step.slot).exposureState;
-    if (step.reset) {
+    // A picture and a procedural sky can be many stops apart. Meter the incoming sky
+    // immediately, without transferring the outgoing EV or disturbing a second view's slot.
+    bool sourceChanged = false;
+    if (state.sky && (step.advance || (stateOfView.postProcess &&
+      stateOfView.settings.postProcess.exposure == exposure_mode::MANUAL))) {
+        auto &sky = state.sky->meteredSky[step.slot];
+        sourceChanged = step.advance && sky != (stateOfView.sky != nullptr);
+        sky = stateOfView.sky != nullptr;
+    }
+    if (step.reset || sourceChanged) {
         // MSAA resolve consumes the previous brightness before the meter runs. Seed both the
         // multiplier and the EV before either pass, without reading back or replacing the buffer.
         gpu::exposure_state initial = {};
-        initial.ev100 = step.seed.value_or(0.0f);
+        initial.ev100 = sourceChanged ? 0.0f : step.seed.value_or(0.0f);
         initial.exposure = exposure::exposure_from_ev100(initial.ev100);
-        initial.valid = step.seed ? 1u : 0u;
+        initial.valid = !sourceChanged && step.seed ? 1u : 0u;
         state.commandList->writeBuffer(exposureBuffer, &initial, sizeof(initial));
     }
     shared.graph.exposureState = graph.import_buffer(exposureBuffer, "exposure_state");
@@ -2569,6 +2587,14 @@ core::result<void> renderer::render(const render_scene &scene) {
         }
     }
 
+    const bool useSky = scene.skylight && !scene.lights.empty();
+    if (useSky) {
+        if (!state.sky) {
+            state.sky = std::make_unique<skylight_resources>();
+        }
+        CONJURE_TRY(state.sky->prepare(state));
+    }
+
     // As for MSAA, create every needed pipeline before opening the command list. On a device refusal
     // leave the view intact, omit only its outline and retry on the next request.
     if (state.pipelines->graphics(graphics_variant::SELECTION_EDGE) == nullptr) {
@@ -2653,6 +2679,9 @@ core::result<void> renderer::render(const render_scene &scene) {
     // 2. prepare and 3. the graphs. No cache lock is held here: resolve_* lock per call and the
     //    references they return live until the next collect(), so jobs the render thread helps with
     //    inside parallel_for may call upload_* / release_* without deadlocking (design 5).
+    if (useSky) {
+        state.sky->update(state, scene);
+    }
     prepare_frame(state, scene, backBuffer);
     const u32 uiListsRefusedBeforeGraphs = state.stats.uiListsRefused;
     for (frame_view_state &view : state.prepared_views()) {

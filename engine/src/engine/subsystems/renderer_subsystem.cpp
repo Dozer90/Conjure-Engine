@@ -54,6 +54,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <map>
 #include <memory>
@@ -418,6 +419,7 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     CONJURE_TRY(components.register_component<renderer::post_process_volume_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::line_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::trail_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::skylight_component>(SWITCHABLE, "Rendering"));
     renderer::gltf_collision_cooker cooker = nullptr;
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     cooker = &cook_model_collision;
@@ -525,7 +527,7 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
 
     if (mObservers.empty() && mServices->world != nullptr) {
         auto &world = *mServices->world;
-        mObservers.reserve(13);
+        mObservers.reserve(15);
         mLines.connect(world, mObservers);
         mTrails.connect(world, mObservers);
         // ADDED and REMOVED include the component switch. Count independently of parent activity
@@ -542,6 +544,19 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
         mObservers.push_back(world.observe(
           volumeId, ecs::component_event::REMOVED,
           [this](ecs::world &, ecs::entity, ecs::component_id, ecs::command_buffer &) { --mVolumeCount; }
+        ));
+        using sky = renderer::skylight_component;
+        const auto skyId = world.registry().id_of<sky>();
+        if (world.instance_count(skyId) != 0) {
+            world.view<const sky>().for_each([this](ecs::entity, const sky &) { ++mSkylightCount; });
+        }
+        mObservers.push_back(world.observe(
+          skyId, ecs::component_event::ADDED,
+          [this](ecs::world &, ecs::entity, ecs::component_id, ecs::command_buffer &) { ++mSkylightCount; }
+        ));
+        mObservers.push_back(world.observe(
+          skyId, ecs::component_event::REMOVED,
+          [this](ecs::world &, ecs::entity, ecs::component_id, ecs::command_buffer &) { --mSkylightCount; }
         ));
         // Removing and re-adding the camera component need not change the entity generation.
         if (mServices->renderer != nullptr) {
@@ -697,6 +712,10 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mLines.reset();
     mTrails.reset();
     mVolumeCount = 0;
+    mSkylightCount = 0;
+    mSkies.clear();
+    mWarnedSkies.clear();
+    mExtraSun = {};
     mVolumes.clear();
     mVolumeOrder.clear();
     mPlaybacks.entries.clear();
@@ -763,6 +782,10 @@ ecs::system_desc renderer_subsystem::describe_extract() {
       const renderer::render_settings_component,
       const renderer::post_process_component,
       const renderer::post_process_volume_component,
+      const renderer::skylight_component,
+      const scene::parent,
+      const scene::local_transform,
+      const scene::name,
       const renderer::particle_emitter_component,
       const renderer::line_component,
       const renderer::trail_component,
@@ -1040,6 +1063,13 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           ++mStats.meshes;
       });
 
+    // The first shadow-casting directional owns the cascades. Insert just the winning sun first.
+    const bool hasSky = mServices->world.get() == &world ? mSkylightCount != 0 :
+      world.instance_count(world.registry().id_of<renderer::skylight_component>()) != 0;
+    if (hasSky || !mSkies.empty()) {
+        extract_skylight(context, target);
+    }
+    ecs::entity extraSun = {};
     // Lights: position and direction in world space, the entity as the stable shadow identity (02 R11).
     context.view<const renderer::light_component, const scene::render_world_transform>()
       .without<scene::disabled>()
@@ -1048,10 +1078,24 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           renderer::light item = light.lightData;
           item.position = math::vec3(transform.matrix[3]);
           item.direction = rotate_direction(transform.matrix, light.lightData.direction);
+          if (target.skylight && item.type == renderer::light_type::DIRECTIONAL && extraSun.is_null()) {
+              extraSun = entity;
+          }
           item.entityId = entity.index;
           target.lights.push_back(item);
           ++mStats.lights;
       });
+
+    if (extraSun != mExtraSun) {
+        mExtraSun = extraSun;
+        if (!extraSun.is_null()) {
+            const auto *name = world.get<const scene::name>(extraSun);
+            CONJURE_LOG_WARN(
+              LOG_ENGINE, "Skylight and '{}' both light this scene. Disable the extra light for a single sun.",
+              name && !name->value.is_null() ? name->value.to_string() : std::format("entity {}", extraSun.index)
+            );
+        }
+    }
 
     // Sprites.
     context.view<
@@ -1125,6 +1169,122 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
 /*===========================================================================*/
 /*===========================================================================*/
 // Private methods
+
+namespace {
+    // The reflected ranges guide authors. Clamp the extracted copy as well: scripted and loaded
+    // values must leave the light list, table coordinates and half-float render targets finite.
+    [[nodiscard]] renderer::skylight_component sky_settings(renderer::skylight_component value) noexcept {
+        const renderer::skylight_component fallback = {};
+        const auto limit = [](f32 input, f32 low, f32 high, f32 initial) {
+            return std::isfinite(input) ? std::clamp(input, low, high) : initial;
+        };
+        const auto colour = [&](math::vec3 input, math::vec3 initial) {
+            return math::vec3(
+              limit(input.x, 0.0f, 1.0f, initial.x),
+              limit(input.y, 0.0f, 1.0f, initial.y),
+              limit(input.z, 0.0f, 1.0f, initial.z)
+            );
+        };
+        value.sunSize = limit(value.sunSize, 0.01f, 90.0f, fallback.sunSize);
+        value.colour = colour(value.colour, fallback.colour);
+        value.strength = limit(value.strength, 0.0f, 100000.0f, fallback.strength);
+        value.air = limit(value.air, 0.0f, 16.0f, fallback.air);
+        value.haze = limit(value.haze, 0.0f, 16.0f, fallback.haze);
+        value.ozone = limit(value.ozone, 0.0f, 16.0f, fallback.ozone);
+        value.groundColour = colour(value.groundColour, fallback.groundColour);
+        value.horizonOffset = limit(value.horizonOffset, -90.0f, 90.0f, fallback.horizonOffset);
+        value.planetRadius = limit(value.planetRadius, 1.0f, 1.0e6f, fallback.planetRadius);
+        value.nightColour = colour(value.nightColour, fallback.nightColour);
+        value.nightStrength = limit(value.nightStrength, 0.0f, 1000.0f, fallback.nightStrength);
+        return value;
+    }
+
+    // Follow rotations only. A mirrored or collapsed parent must not flip the sky or
+    // change the sun's elevation. A bare renderer entity may have only the extracted pose.
+    [[nodiscard]] math::vec3 sun_direction(const ecs::world &world, ecs::entity source) noexcept {
+        math::vec3 direction(0.0f, -1.0f, 0.0f);
+        auto current = source;
+        for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH && !current.is_null(); ++depth) {
+            const auto *local = world.get<const scene::local_transform>(current);
+            if (!local) {
+                const auto *pose = world.get<const scene::render_world_transform>(source);
+                return -math::transform::from_matrix(pose->matrix).up();
+            }
+            direction = local->rotation * direction;
+            const auto *link = world.get<const scene::parent>(current);
+            current = link ? link->value : ecs::NULL_ENTITY;
+        }
+        const f32 length = glm::length(direction);
+        return length > 1.0e-6f && std::isfinite(length) ? direction / length : math::vec3(0.0f, -1.0f, 0.0f);
+    }
+
+    // The starter Sun sits just under 44 degrees. Retain the author's lux above 40, then
+    // attenuate through the extra air. Eight kilometres of air keep the tangent path finite.
+    [[nodiscard]] math::vec3 sunlight(const renderer::skylight_component &sky, f32 altitude) noexcept {
+        const f32 height = std::sin(std::clamp(altitude, 0.0f, math::radians(90.0f)));
+        const f32 curvature = 16.0f / sky.planetRadius;
+        const f32 column = 2.0f / (std::sqrt(height * height + curvature) + height);
+        const f32 extra = std::max(column - 1.555724f, 0.0f);     // 1 / sin(40 degrees)
+        const math::vec3 extinction = sky.air * math::vec3(0.035f, 0.103f, 0.220f)
+          + sky.ozone * math::vec3(0.006f, 0.016f, 0.001f) + math::vec3(sky.haze * 0.012f);
+        return sky.colour * glm::exp(-extra * extinction);
+    }
+}
+
+void renderer_subsystem::extract_skylight(ecs::system_context &context, renderer::render_scene &target) {
+    using sky = renderer::skylight_component;
+    using pose = scene::render_world_transform;
+    mSkies.clear();
+    context.view<const sky, const pose, ecs::maybe<const scene::guid>>()
+      .without<scene::disabled>()
+      .without<scene::inactive>()
+      .for_each([&](ecs::entity entity, const sky &, const pose &, const scene::guid *id) {
+          mSkies.push_back({entity, id ? id->value : core::uuid{}});
+      });
+    if (mSkies.empty()) {
+        mWarnedSkies.clear();
+        return;
+    }
+    // Prefer stable, saved identities. Unsaved runtime objects follow in entity order.
+    std::sort(mSkies.begin(), mSkies.end(), [](const sky_source &a, const sky_source &b) {
+        if (a.guid.is_null() != b.guid.is_null()) {
+            return !a.guid.is_null();
+        }
+        return a.guid != b.guid ? a.guid < b.guid : a.entity.index < b.entity.index;
+    });
+    const auto &world = context.world();
+    const auto chosen = mSkies.front().entity;
+    if (mSkies.size() == 1) {
+        mWarnedSkies.clear();
+    } else if (mSkies != mWarnedSkies) {
+        const auto label = [&world](ecs::entity entity) {
+            const auto *name = world.get<const scene::name>(entity);
+            return name && !name->value.is_null() ? std::format("{} ({})", name->value.to_string(), entity.index) :
+              std::format("entity {}", entity.index);
+        };
+        for (usize i = 1; i < mSkies.size(); ++i) {
+            CONJURE_LOG_WARN(
+              LOG_ENGINE, "Using Skylight '{}'. Ignoring '{}' because only one Skylight can light the scene.",
+              label(chosen), label(mSkies[i].entity)
+            );
+        }
+        mWarnedSkies = mSkies;
+    }
+    const auto settings = sky_settings(*world.get<const sky>(chosen));
+    target.skylight = settings;
+    renderer::light sun = {};
+    sun.type = renderer::light_type::DIRECTIONAL;
+    sun.direction = sun_direction(world, chosen);
+    sun.entityId = chosen.index;
+    sun.castsShadows = settings.shadows;
+    sun.sourceRadius = math::radians(settings.sunSize * 0.5f);
+    const f32 elevation = std::asin(std::clamp(-sun.direction.y, -1.0f, 1.0f));
+    const f32 altitude = elevation - math::radians(settings.horizonOffset);
+    sun.colour = sunlight(settings, altitude);
+    sun.intensity = settings.strength * glm::smoothstep(-sun.sourceRadius, sun.sourceRadius, altitude);
+    target.lights.push_back(sun);
+    ++mStats.lights;
+}
 
 void renderer_subsystem::extract_volumes(ecs::system_context &context, renderer::render_scene &target) {
     using volume = renderer::post_process_volume_component;

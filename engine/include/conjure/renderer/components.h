@@ -30,7 +30,8 @@
 
 // Component data for the ECS (docs/design/02_renderer.md 4.2, R7). Plain reflected structs; this module
 // never includes ecs. The engine's renderer_subsystem registers the mesh renderer, sprite, camera, light,
-// environment, render_settings, post_process, sprite_animation, particle_emitter, post_process_volume, line, and trail.
+// environment, render_settings, post_process, sprite_animation, particle_emitter, post_process_volume, line, trail, and
+// skylight.
 // It maps the first five onto the render_scene structs, resolving asset references through renderer::find_*,
 // and resolves scene settings, local volumes, and camera overrides through the pure functions below.
 
@@ -340,6 +341,7 @@ namespace conjure::renderer {
     static_assert(std::is_trivially_copyable_v<mesh_renderer_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<sprite_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<camera_component>, "components are memcpy relocated");
+    static_assert(std::is_trivially_copyable_v<skylight_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<light_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<environment_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<render_settings_component>, "components are memcpy relocated");
@@ -350,6 +352,7 @@ namespace conjure::renderer {
     inline constexpr std::string_view MESH_RENDERER_COMPONENT_TYPE_NAME = "conjure.renderer.mesh_renderer";
     inline constexpr std::string_view SPRITE_COMPONENT_TYPE_NAME = "conjure.renderer.sprite";
     inline constexpr std::string_view CAMERA_COMPONENT_TYPE_NAME = "conjure.renderer.camera";
+    inline constexpr std::string_view SKYLIGHT_COMPONENT_TYPE_NAME = "conjure.renderer.skylight";
     inline constexpr std::string_view LIGHT_COMPONENT_TYPE_NAME = "conjure.renderer.light";
     inline constexpr std::string_view ENVIRONMENT_COMPONENT_TYPE_NAME = "conjure.renderer.environment";
     inline constexpr std::string_view RENDER_SETTINGS_COMPONENT_TYPE_NAME = "conjure.renderer.render_settings";
@@ -503,6 +506,19 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::camera_component, "conjure.renderer.ca
     CONJURE_FIELD(cameraData), CONJURE_FIELD(layerMask), CONJURE_FIELD(priority), CONJURE_FIELD(isMain),
     CONJURE_FIELD(postProcess));
 CONJURE_REFLECT_STRUCT(conjure::renderer::light_component, "conjure.renderer.light", CONJURE_FIELD(lightData));
+CONJURE_REFLECT_STRUCT(conjure::renderer::skylight_component, "conjure.renderer.skylight",
+    CONJURE_FIELD(sunSize, .min = 0.01, .max = 90.0, .unit = conjure::core::reflect::field_unit::DEGREES),
+    CONJURE_FIELD(colour),
+    CONJURE_FIELD(strength, .min = 0.0),
+    CONJURE_FIELD(shadows),
+    CONJURE_FIELD(air, .min = 0.0),
+    CONJURE_FIELD(haze, .min = 0.0),
+    CONJURE_FIELD(ozone, .min = 0.0),
+    CONJURE_FIELD(groundColour),
+    CONJURE_FIELD(horizonOffset, .min = -90.0, .max = 90.0, .unit = conjure::core::reflect::field_unit::DEGREES),
+    CONJURE_FIELD(planetRadius, .min = 1.0),
+    CONJURE_FIELD(nightColour),
+    CONJURE_FIELD(nightStrength, .min = 0.0));
 CONJURE_REFLECT_STRUCT(conjure::renderer::environment_component, "conjure.renderer.environment",
     CONJURE_FIELD(environment), CONJURE_FIELD(intensity, .min = 0.0),
     CONJURE_FIELD(rotationRadians, .unit = conjure::core::reflect::field_unit::RADIANS));

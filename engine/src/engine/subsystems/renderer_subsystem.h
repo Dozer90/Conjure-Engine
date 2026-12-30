@@ -113,6 +113,16 @@ namespace conjure::engine {
             renderer::sprite_playbacks mPlaybacks = {};
             std::vector<ecs::observer_id> mObservers = {};
             u32 mVolumeCount = 0;                  // switched on, including under inactive parents
+            u32 mSkylightCount = 0;
+            struct sky_source {
+                ecs::entity entity = {};
+                core::uuid guid = {};
+
+                [[nodiscard]] bool operator==(const sky_source &) const noexcept = default;
+            };
+            std::vector<sky_source> mSkies = {};
+            std::vector<sky_source> mWarnedSkies = {};
+            ecs::entity mExtraSun = {};
             clock_transfer mSwitch = {};
             render_extract_stats mStats = {};
             particle_system mParticles = {};
@@ -293,6 +303,7 @@ namespace conjure::engine {
 
         private:
             void extract_scene_settings(ecs::system_context &context, renderer::render_scene &target);
+            void extract_skylight(ecs::system_context &context, renderer::render_scene &target);
             void extract_volumes(ecs::system_context &context, renderer::render_scene &target);
             void warn_ambiguous_groups(const renderer::scene_settings_choice &choice);
             void handle_asset_event(const assets::asset_event &event);

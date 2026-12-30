@@ -148,6 +148,7 @@ void conjure::renderer::render_scene::clear() noexcept {
     particleGroups.clear();
     regions.clear();
     environment = environment_settings();
+    skylight.reset();
     postProcess = post_process_settings();
     shadows = shadow_settings();
     ssao = ssao_settings();

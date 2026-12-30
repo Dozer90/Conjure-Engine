@@ -33,6 +33,20 @@ Shaders live in `engine/shaders/` and are compiled by `conjure_add_shaders` into
 `<build>/bin/shaders/index.json`. The structs in `shared/gpu_types.hlsli` are mirrored in `gpu_types.h`
 with static_asserted sizes; the tests re-read the HLSL defines to keep the two in step.
 
+### Skylight
+
+The first light in a scene with a Skylight supplies the disc direction and the transmitted sunlight.
+`skylight.cpp` uses the program table and shader loader below on first use. Before any camera draws,
+it updates one shared 128 by 64 linear HDR scattering table only when its inputs change. The sky pass
+adds the disc at screen resolution. A switch between this sky and a picture starts a fresh automatic
+exposure measurement in each affected view. Manual exposure still comes from that view's settings.
+
+The same update projects diffuse SH9 and fills all six cube faces at each of six GGX roughness
+levels. The disc stays out of both since the directional light already contributes its energy.
+Only forward material draws use the live cube and a copyable view buffer. GPU copies supply the
+seven packed SH vectors between the CPU-written ranges of each view. Both paths use the same
+material shaders, BRDF lookup, face orientation and SH basis without a readback.
+
 ### Which shaders are loaded
 
 There are two lists and no third (design R18, code sweep F395):

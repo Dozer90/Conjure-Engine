@@ -32,6 +32,7 @@
 // other only through view_graph_resources, which the first writer of each resource fills during setup.
 
 namespace conjure::renderer {
+    class skylight_resources;
 
     /// <summary>
     /// A contiguous region of the instance buffer with its sorted batches and the resolved mesh and
@@ -156,6 +157,7 @@ namespace conjure::renderer {
         bool clearsTarget = false;              // view_flags::CLEAR_TARGET of a view smaller than its target
         // render_view::debugMode is AMBIENT_OCCLUSION: the view shows the SSAO term
         bool debugAmbientOcclusion = false;
+        const skylight_resources *sky = nullptr;
         const gpu_environment *environment = nullptr;
         // The post-process and SSAO groups this view renders with: the frame's sanitised groups with the
         // view's override groups (render_view::settingsOverride) sanitised over them.
@@ -258,6 +260,7 @@ namespace conjure::renderer {
             hasEnvironment = false;
             drawDebug = false;
             debugAmbientOcclusion = false;
+            sky = nullptr;
             environment = nullptr;
             settings = view_render_settings{};
             hdrClear = math::vec4(0.0f);
@@ -388,7 +391,8 @@ namespace conjure::renderer {
         /// </summary>
         [[nodiscard]] nvrhi::IBindingSet *mesh_view_set(
           nvrhi::ITexture *ambientOcclusion,
-          nvrhi::ITexture *ambientOcclusionDepth = nullptr
+          nvrhi::ITexture *ambientOcclusionDepth = nullptr,
+          const skylight_resources *lighting = nullptr
         ) const;
 
         /// <summary>

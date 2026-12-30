@@ -76,6 +76,8 @@ set(CONJURE_RENDERER_SOURCES
     log_category.cpp
     pipeline_cache.cpp
     pipeline_cache.h
+    skylight.cpp
+    skylight.h
     read_back_decode.cpp
     read_back_decode.h
     render_graph.cpp

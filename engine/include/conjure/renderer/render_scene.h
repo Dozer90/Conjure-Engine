@@ -278,6 +278,10 @@ namespace conjure::renderer {
         std::vector<particle> particles = {};
         std::vector<particle_group> particleGroups = {};
         environment_settings environment = {};
+        /// <summary>
+        /// One sky shared by every view. Its sun is first in lights, ahead of ordinary directionals.
+        /// </summary>
+        std::optional<skylight_component> skylight = std::nullopt;
         // The scene-wide post-process, shadow, SSAO and anti-aliasing groups, shared by every view
         // (engine.render_extract writes them every frame: project.json rendering.defaults with each group that a
         // render_settings component overrides replaced by that group's winner, renderer::resolve_scene_settings; a

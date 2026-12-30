@@ -17,8 +17,8 @@ namespace Conjure.Interop;
 public unsafe struct NativeApi
 {
     public const uint ExpectedVersion = 9;
-    public const ulong ExpectedLayoutHash = 0x803CDAEFD82765C8UL;
-    public const int EntryCount = 184;
+    public const ulong ExpectedLayoutHash = 0x7CDDAD5D5F7EE6DFUL;
+    public const int EntryCount = 186;
     public const int CoreEntryCount = 25;
 
     public uint Size;
@@ -210,6 +210,8 @@ public unsafe struct NativeApi
     public delegate* unmanaged<ulong, int> SpriteAnimationStop;
     public delegate* unmanaged<ulong, int> SpriteAnimationIsPlaying;
     public delegate* unmanaged<ulong, int, int> RenderParticlesEmit;
+    public delegate* unmanaged<ulong, Vector3*, int, int> RenderLineSetPoints;
+    public delegate* unmanaged<ulong, int> RenderTrailClear;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -971,6 +973,14 @@ public enum NativeFunction
     /// The particles emit function of the render group.
     /// </summary>
     RenderParticlesEmit = 183,
+    /// <summary>
+    /// The line set points function of the render group.
+    /// </summary>
+    RenderLineSetPoints = 184,
+    /// <summary>
+    /// The trail clear function of the render group.
+    /// </summary>
+    RenderTrailClear = 185,
 }
 
 /// <summary>
@@ -1165,6 +1175,8 @@ public static class NativeFunctionNames
         "sprite_animation_stop",
         "sprite_animation_is_playing",
         "render_particles_emit",
+        "render_line_set_points",
+        "render_trail_clear",
     };
 
     public static string Of(NativeFunction function)

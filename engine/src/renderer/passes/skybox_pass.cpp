@@ -1,4 +1,5 @@
 #include "renderer/passes/passes.h"
+#include "renderer/skylight.h"
 
 // Skybox (docs/design/02_renderer.md 3.3): a fullscreen triangle at the far depth into the HDR
 // target (the multisampled one under MSAA); added only when the view has an environment.
@@ -24,25 +25,24 @@ void skybox_pass::setup(pass_builder &builder) {
 
 void skybox_pass::execute(pass_context &context) {
     nvrhi::IFramebuffer *framebuffer = context.framebuffer();
-    if (framebuffer == nullptr || mShared.view->environment == nullptr) {
+    const auto *sky = mShared.view->sky;
+    if (framebuffer == nullptr || (!sky && !mShared.view->environment)) {
         return;
     }
     mShared.clear_targets_once(context, framebuffer, true, true);
     nvrhi::IBindingSet *set = mShared.fullscreen_set(
-      mShared.view->environment->sky,
+      sky ? sky->table() : mShared.view->environment->sky.Get(),
       nullptr,
-      nullptr,
+      sky ? sky->parameters() : nullptr,
       mShared.linearClampSampler,
       nullptr
     );
     if (set == nullptr) {
         return;
     }
-    nvrhi::IGraphicsPipeline *pipeline = mShared.graphics_pipeline(
-      graphics_variant::SKYBOX,
-      false,
-      mShared.view->msaaSampleCount
-    );
+    const u32 samples = mShared.view->msaaSampleCount;
+    nvrhi::IGraphicsPipeline *pipeline = sky ? sky->background(samples)
+      : mShared.graphics_pipeline(graphics_variant::SKYBOX, false, samples);
     if (pipeline == nullptr) {
         return;
     }

@@ -1,4 +1,5 @@
 #include "renderer/passes/passes.h"
+#include "renderer/skylight.h"
 
 #include "conjure/core/assert.h"
 
@@ -56,7 +57,8 @@ namespace {
       nvrhi::ITexture *shadowCascades,
       nvrhi::ITexture *shadowAtlas,
       nvrhi::ITexture *ambientOcclusion,
-      nvrhi::ITexture *ambientOcclusionDepth
+      nvrhi::ITexture *ambientOcclusionDepth,
+      const skylight_resources *lighting
     ) {
         const view_resources &resourcesOfView = shared.frame->view(shared.view->viewIndex);
         const gpu_environment &environment = shared.view->environment != nullptr ? *shared.view->environment
@@ -65,7 +67,8 @@ namespace {
         nvrhi::ITexture *ao = ambientOcclusion != nullptr ? ambientOcclusion : white;
         nvrhi::ITexture *aoDepth = ambientOcclusionDepth != nullptr ? ambientOcclusionDepth : white;
         nvrhi::BindingSetDesc &desc = shared.binding_desc();
-        desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, shared.frame->view_constants()));
+        auto *constants = lighting ? lighting->constants() : shared.frame->view_constants();
+        desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, constants));
         desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::DRAW_CONSTANTS_SIZE));
         desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, shared.frame->instances()));
         desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, resourcesOfView.lights));
@@ -74,26 +77,30 @@ namespace {
         desc.addItem(nvrhi::BindingSetItem::Texture_SRV(4, shadowAtlas));
         desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(5, resourcesOfView.tileLists));
         desc.addItem(nvrhi::BindingSetItem::Texture_SRV(6, ao));
-        desc.addItem(nvrhi::BindingSetItem::Texture_SRV(7, environment.prefiltered));
+        auto *reflections = lighting ? lighting->reflections() : environment.prefiltered.Get();
+        desc.addItem(nvrhi::BindingSetItem::Texture_SRV(7, reflections));
         desc.addItem(nvrhi::BindingSetItem::Texture_SRV(8, shared.frame->brdf_lut()));
         desc.addItem(nvrhi::BindingSetItem::Texture_SRV(9, aoDepth));
         desc.addItem(nvrhi::BindingSetItem::Sampler(1, shared.shadowSampler));
         desc.addItem(nvrhi::BindingSetItem::Sampler(2, shared.linearClampSampler));
         desc.addItem(nvrhi::BindingSetItem::Sampler(3, shared.pointClampSampler));
-        return shared.bindingSets->get(shared.layouts->meshView, desc);
+        auto *layout = lighting ? lighting->forward_layout() : shared.layouts->meshView.Get();
+        return shared.bindingSets->get(layout, desc);
     }
 }
 
 nvrhi::IBindingSet *pass_shared::mesh_view_set(
   nvrhi::ITexture *ambientOcclusion,
-  nvrhi::ITexture *ambientOcclusionDepth
+  nvrhi::ITexture *ambientOcclusionDepth,
+  const skylight_resources *lighting
 ) const {
     return build_mesh_view_set(
       *this,
       frame->shadow_cascades(),
       frame->shadow_atlas(),
       ambientOcclusion,
-      ambientOcclusionDepth
+      ambientOcclusionDepth,
+      lighting
     );
 }
 
@@ -102,6 +109,7 @@ nvrhi::IBindingSet *pass_shared::shadow_view_set() const {
       *this,
       frame->shadow_cascades_stand_in(),
       frame->shadow_atlas_stand_in(),
+      nullptr,
       nullptr,
       nullptr
     );
@@ -265,6 +273,8 @@ void conjure::renderer::draw_mesh_region(
     render_stats &stats = context.stats();
     const bool single = kind == mesh_pass_kind::SHADOW || kind == mesh_pass_kind::SELECTION;
     const u32 sampleCount = single ? 1u : shared.view->msaaSampleCount;
+    const bool forward = kind == mesh_pass_kind::FORWARD_OPAQUE || kind == mesh_pass_kind::FORWARD_BLEND;
+    const auto *lighting = forward ? shared.view->sky : nullptr;
     for (usize index = 0; index < region.batches.size(); ++index) {
         const draw_batch &batch = region.batches[index];
         const gpu_mesh *mesh = region.meshes[index];
@@ -315,7 +325,8 @@ void conjure::renderer::draw_mesh_region(
         }
 
         nvrhi::GraphicsState state = {};
-        state.pipeline = shared.graphics_pipeline(variant, batch.doubleSided, sampleCount, batch.mirrored);
+        state.pipeline = lighting ? lighting->forward(variant, batch.doubleSided, sampleCount, batch.mirrored)
+          : shared.graphics_pipeline(variant, batch.doubleSided, sampleCount, batch.mirrored);
         if (state.pipeline == nullptr) {
             continue;
         }
