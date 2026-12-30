@@ -40,7 +40,7 @@
 #include <utility>
 #include <vector>
 
-// ui.create, ui.get, ui.edit and ui.generate (docs/design/19_ui_system.md 20.1).
+// ui.create, ui.get, ui.edit, ui.registry.edit and ui.generate (docs/design/19_ui_system.md 20.1).
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -91,6 +91,23 @@ namespace {
     constexpr std::string_view ENGINE_FONT = "engine://fonts/inter/inter.font.json";
     constexpr std::string_view FIRST_REGISTRY = "assets://ui/project.uiregistry.json";
 
+    core::json::document set_registration(std::string_view name, std::string_view asset = "assets://ui/hud.ui.json") {
+        return core::json::object({{"op", "set_instance"}, {"name", name}, {"asset", asset}});
+    }
+
+    core::json::document remove_registration(std::string_view name) {
+        return core::json::object({{"op", "remove_instance"}, {"name", name}});
+    }
+
+    core::json::document read_registrations(editor_test::headless_editor &editor) {
+        const auto path = editor.context().project()->description().ui.registry;
+        const auto text = editor.context().filesystem().read_text_file(path);
+        CONJURE_REQUIRE_OK(text);
+        const auto parsed = core::json::document::parse(text.value());
+        CONJURE_REQUIRE_OK(parsed);
+        return core::json::document::from_value(parsed->root()["instances"]);
+    }
+
     // The managed references of the game template's Game.csproj, as a project made before the UI module has them.
     constexpr std::string_view GAME_PROJECT = "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n"
                                               "  <PropertyGroup>\r\n"
@@ -110,6 +127,14 @@ namespace {
         std::ofstream output(path, std::ios::binary | std::ios::trunc);
         REQUIRE(output.is_open());
         output << text;
+    }
+
+    void write_registration_screen(const std::filesystem::path &project) {
+        write_file(
+          project / "assets/ui/hud.ui.json",
+          R"({"format":"conjure.ui","version":1,"kind":"SCREEN","nextNodeId":2,"nextMemberId":1,)"
+          R"("contract":{"name":"Hud","properties":[],"events":[]},"root":{"id":1,"type":"panel","name":"Root"}})"
+        );
     }
 
     bool contains(std::string_view text, std::string_view part) {
@@ -190,6 +215,307 @@ TEST_SUITE("editor/game_ui/commands") {
         (void) editor.ok("history.redo");
         CHECK(editor_test::read_text_file(root / "assets" / "ui" / "gameplay_hud.ui.json") == text);
         CHECK(editor.context().project()->description().ui.defaultFont == ENGINE_FONT);
+    }
+
+    TEST_CASE("ui.registry.edit - change one entry in place, remove it and undo both edits exactly") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/map"}, {"kind", "SCREEN"}}));
+        REQUIRE(read_registrations(editor).root().size() == 0);
+        const auto file = editor.project_directory() / "assets/ui/project.uiregistry.json";
+        const std::string previous =
+          R"({"format":"conjure.ui_registry","version":1,"instances":[)"
+          R"({"name":"Hud","asset":"assets://ui/hud.ui.json"},)"
+          R"({"name":"Map","asset":"assets://ui/hud.ui.json"},)"
+          R"({"name":"hud","asset":"assets://ui/hud.ui.json","create":"STARTUP"}]})";
+        write_file(file, previous);
+        const auto original = read_registrations(editor);
+        const auto count = editor.context().undo().size();
+        auto update = set_registration("Map", "assets://ui/map.ui.json");
+        update.set("create", "STARTUP");
+        const auto changed = editor.ok("ui.registry.edit", update);
+        CHECK(changed.root()["changed"].as_bool());
+        CHECK(changed.root()["name"].as_string() == "Map");
+        CHECK(changed.root()["path"].as_string() == FIRST_REGISTRY);
+        REQUIRE_FALSE(changed.root()["registryRevision"].as_string().empty());
+        const auto updated = read_registrations(editor);
+        REQUIRE(updated.root().size() == 3);
+        CHECK(updated.root()[0] == original.root()[0]);
+        CHECK(updated.root()[1]["name"].as_string() == "Map");
+        CHECK(updated.root()[1]["asset"].as_string() == "assets://ui/map.ui.json");
+        CHECK(updated.root()[1]["create"].as_string() == "STARTUP");
+        CHECK(updated.root()[2] == original.root()[2]);
+        const std::string saved = editor_test::read_text_file(file);
+        update.set("expectedRevision", changed.root()["registryRevision"]);
+        CHECK_FALSE(editor.ok("ui.registry.edit", update).root()["changed"].as_bool());
+        CHECK(editor.context().undo().size() == count + 1);
+        const auto erased = editor.ok("ui.registry.edit", remove_registration("Map"));
+        CHECK(erased.root()["changed"].as_bool());
+        CHECK(editor.context().undo().size() == count + 2);
+        const auto remaining = read_registrations(editor);
+        REQUIRE(remaining.root().size() == 2);
+        CHECK(remaining.root()[0] == original.root()[0]);
+        CHECK(remaining.root()[1] == original.root()[2]);
+        const auto stale = editor.send("ui.registry.edit", update);
+        CHECK(stale.errorCode == protocol_error_code::STALE_STATE);
+        CHECK(stale.errorDetails.root()["revision"] == erased.root()["registryRevision"]);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == saved);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == previous);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == saved);
+        (void) editor.ok("history.redo");
+        CHECK(read_registrations(editor) == remaining);
+    }
+
+    TEST_CASE("ui.registry.edit - making the registry and linking it to the project is one file edit") {
+        editor_test::headless_editor_options options = {};
+        options.beforeStart = write_registration_screen;
+        bool configured = false;
+        SUBCASE("choose a first registry and font") {}
+        SUBCASE("honour a custom path and an intentionally empty font") {
+            options.extraProjectJson = R"("ui":{"registry":"assets://custom.uiregistry.json"})";
+            configured = true;
+        }
+        editor_test::headless_editor editor(options);
+        const auto file = editor.project_directory() / "project.cnjr";
+        const auto project = editor_test::read_text_file(file);
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto path = configured ? "assets://custom.uiregistry.json" : FIRST_REGISTRY;
+        CHECK_FALSE(editor.send("ui.registry.edit", remove_registration("PlayHud")).ok);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        const auto made = editor.ok("ui.registry.edit", set_registration("PlayHud"));
+        CHECK(made.root()["path"].as_string() == path);
+        const auto &uiSettings = editor.context().project()->description().ui;
+        CHECK(uiSettings.registry == path);
+        CHECK(uiSettings.defaultFont == (configured ? "" : ENGINE_FONT));
+        const auto entries = read_registrations(editor);
+        REQUIRE(entries.root().size() == 1);
+        CHECK(entries.root()[0]["name"].as_string() == "PlayHud");
+        CHECK(entries.root()[0]["create"].as_string() == "STARTUP");
+        const auto id = editor.context().asset_database()->find_by_path(path);
+        REQUIRE(id.has_value());
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(editor_test::read_text_file(file) == project);
+        (void) editor.ok("history.redo");
+        CHECK(editor.context().asset_database()->find_by_path(path) == id);
+        CHECK(read_registrations(editor) == entries);
+        (void) editor.ok("ui.registry.edit", remove_registration("PlayHud"));
+        CHECK(read_registrations(editor).root().size() == 0);
+        CHECK(editor.context().asset_database()->find_by_path(path) == id);
+    }
+
+    TEST_CASE("ui.registry.edit - a missing registry never takes over a stray sidecar") {
+        editor_test::headless_editor_options options = {};
+        options.beforeStart = write_registration_screen;
+        editor_test::headless_editor editor(options);
+        const auto root = editor.project_directory();
+        const auto sidecar = root / "assets/ui/project.uiregistry.json.meta";
+        write_file(sidecar, "outside");
+        const auto project = editor_test::read_text_file(root / "project.cnjr");
+        const auto count = editor.context().undo().size();
+        SUBCASE("set a registration") {
+            CHECK_FALSE(editor.send("ui.registry.edit", set_registration("Status")).ok);
+        }
+        SUBCASE("register a new screen") {
+            const auto args = core::json::object({{"path", "ui/pause"}, {"kind", "SCREEN"}, {"register", true}});
+            CHECK_FALSE(editor.send("ui.create", args).ok);
+            CHECK_FALSE(std::filesystem::exists(root / "assets/ui/pause.ui.json"));
+        }
+        CHECK_FALSE(std::filesystem::exists(root / "assets/ui/project.uiregistry.json"));
+        CHECK(editor_test::read_text_file(sidecar) == "outside");
+        CHECK(editor_test::read_text_file(root / "project.cnjr") == project);
+        CHECK(editor.context().undo().size() == count);
+    }
+
+    TEST_CASE("ui.registry.edit - a settings change during registry import wins on creation and Redo") {
+        editor_test::headless_editor_options options = {};
+        options.beforeStart = write_registration_screen;
+        editor_test::headless_editor editor(options);
+        const auto args = set_registration("Status");
+        const auto root = editor.project_directory();
+        const auto project = root / "project.cnjr";
+        auto outside = editor.context().project()->to_json();
+        REQUIRE(outside.set_pointer("/ui/registry", "assets://ui/other.uiregistry.json"));
+        bool redo = false;
+        SUBCASE("first creation") {}
+        SUBCASE("Redo") {
+            (void) editor.ok("ui.registry.edit", args);
+            (void) editor.ok("history.undo");
+            redo = true;
+        }
+        auto &events = editor.context().events();
+        bool wrote = false;
+        const u32 listener = events.register_client([&](const protocol_event &event) {
+            if (!wrote && event.name == "asset.imported" && event.data.root()["path"].as_string() == FIRST_REGISTRY) {
+                wrote = true;
+                write_file(project, outside.to_string());
+            }
+        });
+        const auto response = redo ? editor.send("history.redo") : editor.send("ui.registry.edit", args);
+        events.unregister_client(listener);
+        REQUIRE(wrote);
+        CHECK_FALSE(response.ok);
+        CHECK(contains(response.errorMessage, "project.cnjr"));
+        CHECK(editor_test::read_text_file(project) == outside.to_string());
+        CHECK(editor.context().project()->description().ui.registry.empty());
+        CHECK_FALSE(std::filesystem::exists(root / "assets/ui/project.uiregistry.json"));
+        CHECK_FALSE(std::filesystem::exists(root / "assets/ui/project.uiregistry.json.meta"));
+        CHECK(std::filesystem::is_regular_file(root / "assets/ui/hud.ui.json"));
+    }
+
+    TEST_CASE("ui.registry.edit - reader diagnostics and missing screens leave source and history untouched") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        const auto file = editor.project_directory() / "assets/ui/project.uiregistry.json";
+        const auto count = editor.context().undo().size();
+        auto args = set_registration("Score");
+        std::string_view code = "UI_SCHEMA";
+        SUBCASE("unknown root key") {
+            write_file(file, R"({"format":"conjure.ui_registry","version":1,"instances":[],"future":false})");
+        }
+        SUBCASE("unknown member on the entry being set") {
+            write_file(file, R"({"format":"conjure.ui_registry","version":1,"instances":[)"
+              R"({"name":"Score","asset":"assets://ui/hud.ui.json","future":{"version":3}}]})");
+        }
+        SUBCASE("duplicate names on disk") {
+            write_file(file, R"({"format":"conjure.ui_registry","version":1,"instances":[)"
+              R"({"name":"A","asset":"assets://ui/hud.ui.json"},{"name":"A","asset":"assets://ui/hud.ui.json"}]})");
+            code = "UI_DUPLICATE_NAME";
+        }
+        SUBCASE("manual creation") {
+            args.set("create", "MANUAL");
+            code = "UI_NOT_YET_SUPPORTED";
+        }
+        SUBCASE("invalid name") {
+            args.set("name", "class");
+            code = "UI_REGISTRATION_NAME_INVALID";
+        }
+        SUBCASE("invalid path") {
+            args.set("asset", "../hud");
+            code = "UI_ASSET_PATH_INVALID";
+        }
+        SUBCASE("missing document") {
+            args.set("asset", "assets://ui/gone.ui.json");
+            code = "UI_ASSET_NOT_FOUND";
+        }
+        const std::string before = editor_test::read_text_file(file);
+        const auto response = editor.send("ui.registry.edit", args);
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(response.errorDetails.root()["diagnostics"][0]["code"].as_string() == code);
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(editor.context().undo().size() == count);
+    }
+
+    TEST_CASE("ui.create - register at startup is opt-in and never takes another screen's name") {
+        editor_test::headless_editor editor = {};
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto count = editor.context().undo().size();
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/status"}, {"kind", "SCREEN"}, {"contract", "FlightHud"}, {"register", true}
+        }));
+        const auto first = read_registrations(editor);
+        REQUIRE(first.root().size() == 1);
+        CHECK(first.root()[0]["name"].as_string() == "FlightHud");
+        CHECK(first.root()[0]["asset"].as_string() == "assets://ui/status.ui.json");
+        CHECK(first.root()[0]["create"].as_string() == "STARTUP");
+        CHECK(editor.context().undo().size() == count + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        (void) editor.ok("history.redo");
+        CHECK(read_registrations(editor) == first);
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/extra"}, {"kind", "SCREEN"}, {"register", false}
+        }));
+        CHECK(read_registrations(editor) == first);
+        (void) editor.ok("ui.registry.edit", set_registration("Pause", "assets://ui/status.ui.json"));
+        const auto prior = editor_test::capture_snapshot(editor);
+        const auto args = core::json::object({{"path", "ui/pause"}, {"kind", "SCREEN"}, {"register", true}});
+        const auto collision = editor.send("ui.create", args);
+        REQUIRE_FALSE(collision.ok);
+        CHECK(contains(collision.errorMessage, "Pause"));
+        CHECK(contains(collision.errorMessage, "assets://ui/status.ui.json"));
+        CHECK(editor_test::capture_snapshot(editor) == prior);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("ui.create", args);
+        const auto both = read_registrations(editor);
+        REQUIRE(both.root().size() == 2);
+        CHECK(both.root()[0] == first.root()[0]);
+        CHECK(both.root()[1]["name"].as_string() == "Pause");
+        (void) editor.ok("history.undo");
+        CHECK(read_registrations(editor) == first);
+        CHECK_FALSE(editor.context().filesystem().exists("assets://ui/pause.ui.json"));
+        (void) editor.ok("history.redo");
+        CHECK(read_registrations(editor) == both);
+        CHECK(editor.context().filesystem().exists("assets://ui/pause.ui.json"));
+    }
+
+    TEST_CASE("ui.registry.edit - Play retains a registration for Undo after Stop") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("play.start");
+        (void) editor.ok("ui.registry.edit", set_registration("Status"));
+        (void) editor.ok("play.stop");
+        CHECK(read_registrations(editor).root()[0]["name"].as_string() == "Status");
+        (void) editor.ok("history.undo");
+        CHECK(read_registrations(editor).root().size() == 0);
+        (void) editor.ok("history.redo");
+        CHECK(read_registrations(editor).root()[0]["name"].as_string() == "Status");
+    }
+
+    TEST_CASE("ui.create - a screen replaced during import is kept without registering it") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto screen = root / "assets/ui/map.ui.json";
+        const auto count = editor.context().undo().size();
+        auto &events = editor.context().events();
+        const u32 listener = events.register_client([&](const protocol_event &event) {
+            if (event.name == "asset.imported" && event.data.root()["path"].as_string() == "assets://ui/map.ui.json") {
+                write_file(screen, "outside");
+            }
+        });
+        const auto args = core::json::object({{"path", "ui/map"}, {"kind", "SCREEN"}, {"register", true}});
+        const auto failed = editor.send("ui.create", args);
+        events.unregister_client(listener);
+        REQUIRE_FALSE(failed.ok);
+        CHECK(editor_test::read_text_file(screen) == "outside");
+        CHECK_FALSE(std::filesystem::exists(root / "assets/ui/project.uiregistry.json"));
+        CHECK(editor.context().project()->description().ui.registry.empty());
+        CHECK(editor.context().undo().size() == count);
+    }
+
+    TEST_CASE("ui.create - registration protects both files when another writer changes the registry") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        const auto root = editor.project_directory();
+        const auto file = root / "assets/ui/project.uiregistry.json";
+        const auto args = core::json::object({{"path", "ui/map"}, {"kind", "SCREEN"}, {"register", true}});
+        const auto count = editor.context().undo().size();
+        SUBCASE("between document import and registry publication") {
+            auto &events = editor.context().events();
+            const u32 listener = events.register_client([&](const protocol_event &event) {
+                if (event.name == "asset.imported" &&
+                  event.data.root()["path"].as_string() == "assets://ui/map.ui.json") {
+                    write_file(file, "outside");
+                }
+            });
+            const auto failed = editor.send("ui.create", args);
+            events.unregister_client(listener);
+            REQUIRE_FALSE(failed.ok);
+            CHECK_FALSE(std::filesystem::exists(root / "assets/ui/map.ui.json"));
+            CHECK_FALSE(std::filesystem::exists(root / "assets/ui/map.ui.json.meta"));
+            CHECK(editor.context().undo().size() == count);
+        }
+        SUBCASE("before Undo") {
+            (void) editor.ok("ui.create", args);
+            write_file(file, "outside");
+            (void) editor.ok("history.undo");
+            CHECK(std::filesystem::exists(root / "assets/ui/map.ui.json"));
+        }
+        CHECK(editor_test::read_text_file(file) == "outside");
     }
 
     TEST_CASE("regression - #410 first UI document undo and redo wait for each of the three files") {

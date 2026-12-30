@@ -483,8 +483,9 @@ dispatcher sorts what a handler returned by the command's flags while the stack 
   (`UNRECORDED_PLAY_EDIT`).
 - `ON_DISK` (`asset.import`, `asset.reimport`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`,
   `asset.restore`, `prefab.apply`, `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`,
-  `script.delete`, `ui.create`, `ui.edit`, `ui.generate`, `asset.delete_folder`, `asset.move`, and `asset.duplicate`,
-  the last two only while editing): a file edit. `play_controller::keep_file_edit` collects the inverse and replay
+  `script.delete`, `ui.create`, `ui.edit`, `ui.registry.edit`, `ui.generate`, `asset.delete_folder`, `asset.move`, and
+  `asset.duplicate`, the last two only while editing): a file edit. `play_controller::keep_file_edit` collects the
+  inverse and replay
   (warning `PLAY_FILE_EDIT` once per session), and `play_controller::stop` pushes them as one undo entry, `File changes
   during play`; `play.stop` answers the count as `fileChanges`. A batch marks its `ON_DISK` children in
   `batch_state::fileCommands` and hands them over only when it did not roll back.
@@ -1302,9 +1303,11 @@ The generation step checks the project file it updated in both directions.
 made while `ui.registry` is empty also writes `assets://ui/project.uiregistry.json` and fills `ui.registry`, and
 `ui.default_font` when that is empty too), `ui.get` (the tree or the text and its revision, a hash of the bytes),
 `ui.edit` (ops applied all or nothing against `expectedRevision`, then checked with `ui::parse_ui_contract`,
-with a loaded document refreshed on edit, undo and redo) and
-`ui.generate` (the generator above, plus a `Conjure.Ui` reference in an existing
-`Game.csproj`; its undo and redo are its own `restore` form). `script.compile` adds the same reference, outside the undo
+with a loaded document refreshed on edit, undo and redo),
+`ui.registry.edit` (set or remove one registration by name, with a guarded file Undo that includes any new
+registry and project settings). With `register: true`, `ui.create` also adds the screen under its contract name
+in the same step. `ui.generate` runs the generator above and adds a `Conjure.Ui` reference in an existing
+`Game.csproj`. Its undo and redo use its own `restore` form. `script.compile` adds the same reference, outside the undo
 history, to a `Game.csproj` written before Conjure.Ui existed, as export step 3 does
 (`engine::add_ui_reference_to_game_project`, `conjure/engine/export.h`): `Conjure.Managed` names types that moved to
 `Conjure.Ui` (`Color`, the engine's exception base class), so such a project's scripts compile only with it. A path in a

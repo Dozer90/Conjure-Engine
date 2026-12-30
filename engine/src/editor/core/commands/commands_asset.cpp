@@ -5241,8 +5241,9 @@ namespace conjure::editor::support {
       file_history_step files,
       usize index
     ) {
-        if (files.edit != nullptr && files.edit->command == "ui.create") {
-            // ui.create records the document, optional new registry and optional project in create
+        if (files.edit != nullptr &&
+          (files.edit->command == "ui.create" || files.edit->command == "ui.registry.edit")) {
+            // UI writes record the optional document, registry and optional project in create
             // order. Undo visits the same members in reverse. An import callback can change a later
             // destination after the group's initial check, even when the restore uses inline bytes.
             const auto &others = files.edit->together;

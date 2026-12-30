@@ -35,7 +35,7 @@
 #include <vector>
 
 // ui.* (docs/design/19_ui_system.md 20.1): authoring a project's UI documents. Every write is an undoable ON_DISK
-// edit: ui.create and ui.edit are undone through asset.delete, asset.restore and project.set_settings, ui.generate
+// edit: ui.create, ui.edit and ui.registry.edit use asset.delete, asset.restore and project.set_settings, ui.generate
 // through its own restore form. A document's revision is a hash of its bytes, so an edit made from a stale read is
 // refused whoever changed the file.
 
@@ -282,6 +282,381 @@ namespace conjure::editor::support {
             return command_inverse{"editor.batch", batch_args(requests, label)};
         }
 
+        struct ui_registration {
+            std::string_view name = {};
+            std::string_view asset = {};
+            std::string_view create = "STARTUP";
+            bool remove = false;
+            bool newScreen = false;
+        };
+
+        struct registry_change {
+            std::string path = {};
+            std::string text = {};
+            std::optional<std::string> previous = {};
+            std::optional<command_inverse> restore = {};
+            assets::asset_id id = {};
+            bool write = false;
+        };
+
+        // Keep the original bytes, including a possible UTF-8 mark, for Undo and the revision.
+        [[nodiscard]] core::result<std::string> ui_source_bytes(editor_context &context, std::string_view path) {
+            const auto bytes = context.filesystem().read_file(path);
+            if (!bytes.has_value()) {
+                return read_failure(path, bytes.get_error());
+            }
+            if (bytes->empty()) {
+                return std::string{};
+            }
+            return std::string(reinterpret_cast<const char *>(bytes->data()), bytes->size());
+        }
+
+        [[nodiscard]] core::result<ui::registry_document> check_registry(
+          command_invocation &invocation,
+          std::string_view path,
+          std::string_view text
+        ) {
+            std::vector<ui::ui_diagnostic> diagnostics = {};
+            auto parsed = ui::parse_registry_document(text, diagnostics, path);
+            if (!parsed.has_value()) {
+                return diagnostics_error(invocation, parsed.get_error(), diagnostics);
+            }
+            return parsed;
+        }
+
+        // Read the original before copying any JSON. In particular, never drop duplicate or unknown members
+        // through a round trip of the typed registry. Validate references on the result so a bad link can be
+        // removed or repaired. The screen that ui.create is about to publish is the only prospective asset.
+        [[nodiscard]] core::result<void> edit_registration(
+          command_invocation &invocation,
+          assets::asset_database &database,
+          registry_change &registry,
+          const ui_registration &entry
+        ) {
+            const auto expected = invocation.args["expectedRevision"];
+            const std::string revision = registry.previous ? revision_of(*registry.previous) : std::string{};
+            if (expected.is_string() && expected.as_string() != revision) {
+                invocation.errorDetails.set("revision", revision);
+                return core::make_error(
+                  protocol_error_code::STALE_STATE,
+                  std::format("'{}' changed. Read the registry again before editing it.", registry.path)
+                );
+            }
+            CONJURE_TRY_ASSIGN(const auto before, check_registry(invocation, registry.path, registry.text));
+            const auto *found = before.find(entry.name);
+            if (found != nullptr && entry.newScreen) {
+                return invalid_args(std::format(
+                  "The name '{}' is already registered for '{}'. Choose another contract.", entry.name, found->asset
+                ));
+            }
+            if (entry.remove && found == nullptr) {
+                return invalid_args(std::format("There is no registration named '{}'.", entry.name));
+            }
+            auto parsed = core::json::document::parse(registry.text);
+            if (!parsed.has_value()) {
+                return invalid_args(std::string(parsed.get_error().message()));
+            }
+            auto instances = core::json::document::from_value(parsed->root()["instances"]);
+            const usize index = found == nullptr ? before.instances.size() :
+              static_cast<usize>(found - before.instances.data());
+            if (entry.remove) {
+                instances.erase(index);
+            } else if (found == nullptr) {
+                instances.push_back(core::json::object({
+                  {"name", entry.name}, {"asset", entry.asset}, {"create", entry.create}
+                }));
+            } else {
+                const std::string pointer = std::format("/{}", index);
+                if (!instances.set_pointer(pointer + "/asset", entry.asset) ||
+                  (invocation.args.contains("create") && !instances.set_pointer(pointer + "/create", entry.create))) {
+                    return internal("The registry entry could not be changed.");
+                }
+            }
+            registry.write = instances.root() != parsed->root()["instances"];
+            if (registry.write) {
+                parsed->set("instances", instances);
+                registry.text = parsed->to_string(true) + "\n";
+            }
+            CONJURE_TRY_ASSIGN(const auto after, check_registry(invocation, registry.path, registry.text));
+            std::vector<ui::ui_diagnostic> missing = {};
+            for (usize position = 0; position < after.instances.size(); ++position) {
+                const auto &asset = after.instances[position].asset;
+                if (entry.newScreen && asset == entry.asset) {
+                    continue;
+                }
+                const auto id = database.find_by_path(asset);
+                const auto record = id ? database.find(*id) : std::nullopt;
+                if (!record || record->importerId != ui::UI_DOCUMENT_IMPORTER_ID ||
+                  record->status == assets::asset_record_status::MISSING_SOURCE) {
+                    missing.push_back(ui::ui_diagnostic{
+                      .code = "UI_ASSET_NOT_FOUND",
+                      .file = registry.path,
+                      .pointer = std::format("/instances/{}/asset", position),
+                      .message = std::format("No UI document has the path '{}'.", asset),
+                    });
+                }
+            }
+            if (!missing.empty()) {
+                return diagnostics_error(invocation, invalid_args(missing.front().message), missing);
+            }
+            return core::status::success();
+        }
+
+        [[nodiscard]] core::result<registry_change> prepare_registry(
+          command_invocation &invocation,
+          const open_project &session,
+          const std::optional<ui_registration> &entry
+        ) {
+            auto &context = invocation.context;
+            const auto &configured = session.project->description().ui.registry;
+            registry_change registry = {};
+            registry.path = configured.empty() ? std::string(FIRST_REGISTRY_PATH) : configured;
+            if (!entry && !configured.empty()) {
+                return registry;
+            }
+            CONJURE_TRY(prepare_asset_write(context, registry.path));
+            if (!core::str::ends_with(registry.path, ui::UI_REGISTRY_EXTENSION)) {
+                return invalid_args("The UI registry needs a .uiregistry.json file.");
+            }
+            CONJURE_TRY_ASSIGN(const bool blocked, model_path_blocked(context, registry.path));
+            if (blocked) {
+                return io_error(std::format("Check '{}' and its .meta. Both must be regular files.", registry.path));
+            }
+            const auto status = context.filesystem().stat(registry.path);
+            if (!status.has_value()) {
+                if (status.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                    return read_failure(registry.path, status.get_error());
+                }
+                CONJURE_TRY(prepare_asset_write(context, registry.path, asset_write_target::NEW_SOURCE));
+                registry.text = ui::write_registry_document(ui::registry_document{});
+                registry.write = true;
+            } else if (entry) {
+                CONJURE_TRY_ASSIGN(registry.text, ui_source_bytes(context, registry.path));
+                registry.previous = registry.text;
+            }
+            if (!entry) {
+                return registry;
+            }
+            CONJURE_TRY(edit_registration(invocation, *session.database, registry, *entry));
+            if (registry.previous) {
+                const auto id = session.database->find_by_path(registry.path);
+                const auto meta = assets::read_asset_meta(context.filesystem(), assets::meta_path_of(registry.path));
+                if (!id || !meta.has_value() || meta->id != *id || meta->importerId != ui::UI_REGISTRY_IMPORTER_ID) {
+                    return io_error(std::format("Reimport '{}' before editing its registrations.", registry.path));
+                }
+                registry.id = *id;
+                CONJURE_TRY_ASSIGN(registry.restore, restore_request(context, registry.path, *registry.previous));
+            }
+            return registry;
+        }
+
+        // A document import can notify a writer between preparing the registration and publishing it.
+        [[nodiscard]] core::result<void> check_registry_destination(
+          editor_context &context,
+          const open_project &session,
+          registry_change &registry
+        ) {
+            const auto project = read_project_settings(*session.project, {}, false, true);
+            if (!project.has_value()) {
+                return core::error(project.get_error());
+            }
+            if (project->loaded.description().ui.registry != session.project->description().ui.registry) {
+                return io_error(session.project->file_name() + " changed. Reopen it to check its UI registry.");
+            }
+            CONJURE_TRY_ASSIGN(const bool blocked, model_path_blocked(context, registry.path));
+            if (!blocked && !registry.previous) {
+                return prepare_asset_write(context, registry.path, asset_write_target::NEW_SOURCE);
+            }
+            if (!blocked && registry.previous && session.database->find_by_path(registry.path) == registry.id) {
+                const auto live = ui_source_bytes(context, registry.path);
+                const auto meta = context.filesystem().read_file(assets::meta_path_of(registry.path));
+                if (live.has_value() && live.value() == *registry.previous && meta.has_value() &&
+                  base64_encode(meta.value()) == registry.restore->args.root()["metaBase64"].as_string()) {
+                    return core::status::success();
+                }
+            }
+            return io_error(std::format("Kept '{}'. It changed during the edit.", registry.path));
+        }
+
+        struct new_ui_screen {
+            std::string_view path = {};
+            std::string_view text = {};
+            std::string_view contract = {};
+        };
+
+        // Publish in dependency order. A later failure takes back the verified writes in reverse, as does Undo.
+        [[nodiscard]] core::result<command_outcome> publish_ui(
+          command_invocation &invocation,
+          const open_project &session,
+          const std::optional<ui_registration> &entry,
+          const new_ui_screen *screen
+        ) {
+            auto &context = invocation.context;
+            CONJURE_TRY_ASSIGN(auto registry, prepare_registry(invocation, session, entry));
+            const auto &description = session.project->description();
+            const bool changeSettings = description.ui.registry.empty();
+            const std::string defaultFont = changeSettings && description.ui.defaultFont.empty() ?
+              std::string(ENGINE_FONT_PATH) : description.ui.defaultFont;
+            std::vector<command_inverse> undo = {};
+            std::vector<command_inverse> redo = {};
+            assets::asset_id documentId = {};
+            const auto fail_after = [&](const core::error &failure, bool intact = true) -> core::error {
+                const auto failures = context.dispatcher().dispatch_independent_inverses(undo, invocation.clientId);
+                const bool kept = std::ranges::any_of(undo, [](const command_inverse &request) {
+                    return was_left_alone(request.fileEdit);
+                });
+                tell_history(invocation, intact && failures.empty() && !kept);
+                if (!failures.empty() || kept) {
+                    return internal(std::format(
+                      "{} Recovery could not restore every file. {}", failure.message(),
+                      failures.empty() ? "A file changed outside Conjure." : failures.front()
+                    ));
+                }
+                return failure;
+            };
+            const auto record = [&](
+              const assets::asset_id &id,
+              std::string_view path,
+              std::string_view text,
+              std::optional<command_inverse> previous,
+              std::optional<std::string_view> previousText
+            ) -> core::result<void> {
+                undo.push_back(previous ? std::move(*previous) :
+                  command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})});
+                guard_asset_write(context, undo.back(), id, path, text, previousText);
+                if (entry) {
+                    // Import listeners run before control returns here. Never link an outside replacement.
+                    CONJURE_TRY_ASSIGN(const auto current, ui_source_bytes(context, path));
+                    if (current != text || session.database->find_by_path(path) != id) {
+                        return io_error(std::format("Kept '{}'. It changed during import.", path));
+                    }
+                }
+                CONJURE_TRY_ASSIGN(auto restore, restore_request(context, path, text));
+                redo.push_back(std::move(restore));
+                return core::status::success();
+            };
+            if (screen != nullptr) {
+                CONJURE_TRY_ASSIGN(
+                  documentId,
+                  write_asset_source(context, *session.database, screen->path, screen->text, std::nullopt)
+                );
+                const auto recorded = record(documentId, screen->path, screen->text, std::nullopt, std::nullopt);
+                if (!recorded.has_value()) {
+                    return fail_after(recorded.get_error());
+                }
+            }
+            if (!registry.write && changeSettings && screen != nullptr) {
+                // The screen may just have made the folder under a different spelling.
+                const auto ready = prepare_asset_write(context, registry.path);
+                if (!ready.has_value()) {
+                    return fail_after(ready.get_error());
+                }
+            }
+            if (registry.write) {
+                const auto ready = check_registry_destination(context, session, registry);
+                if (!ready.has_value()) {
+                    return fail_after(ready.get_error());
+                }
+                bool intact = true;
+                const auto saved = write_asset_source(
+                  context, *session.database, registry.path, registry.text, registry.previous, &intact
+                );
+                if (!saved.has_value()) {
+                    return fail_after(saved.get_error(), intact);
+                }
+                registry.id = saved.value();
+                const auto recorded = record(
+                  registry.id, registry.path, registry.text, std::move(registry.restore), registry.previous
+                );
+                if (!recorded.has_value()) {
+                    return fail_after(recorded.get_error());
+                }
+            }
+            std::optional<project_settings_file> settings = std::nullopt;
+            if (changeSettings) {
+                auto saved = save_ui_settings(*session.project, registry.path, defaultFont);
+                if (!saved.has_value()) {
+                    return fail_after(saved.get_error());
+                }
+                settings = std::move(saved).value();
+                undo.push_back(command_inverse{"project.set_settings", settings->inverse});
+                redo.push_back(command_inverse{
+                  "project.set_settings",
+                  core::json::object({{"settings", settings->settings}, {"replace", true}}),
+                });
+            }
+
+            command_outcome outcome = {};
+            if (screen != nullptr) {
+                outcome.label = std::format("Create UI document '{}'", screen->path);
+                outcome.result = core::json::object({
+                  {"path", screen->path},
+                  {"uuid", documentId.to_string()},
+                  {"contract", screen->contract},
+                  {"documentRevision", revision_of(screen->text)},
+                  {"registry", registry.path},
+                  {"registryCreated", registry.write && !registry.previous},
+                  {"defaultFont", defaultFont},
+                });
+            } else {
+                outcome.label = std::format("Edit UI registration '{}'", entry->name);
+                outcome.result = core::json::object({
+                  {"path", registry.path},
+                  {"name", entry->name},
+                  {"changed", !undo.empty()},
+                  {"registryRevision", revision_of(registry.text)},
+                });
+            }
+            if (undo.empty()) {
+                outcome.skipRecording = true;
+                return outcome;
+            }
+            // A single request retains its guard. A batch needs the guards together in publication order
+            // so even its first child cannot run when a later file has changed.
+            const bool batch = undo.size() > 1;
+            std::reverse(undo.begin(), undo.end());
+            outcome.inverse = combined(std::move(undo), "Undo " + outcome.label);
+            if (batch && screen != nullptr) {
+                guard_asset_write(context, *outcome.inverse, documentId, screen->path, screen->text);
+            }
+            if (batch && registry.write) {
+                guard_asset_write(
+                  context, *outcome.inverse, registry.id, registry.path, registry.text, registry.previous
+                );
+            }
+            if (settings.has_value()) {
+                // History restores exact bytes unless it has to migrate the legacy rendering key.
+                const auto before = settings->inverse.root();
+                const auto previous = before["text"].is_string() ? settings->text :
+                  core::json::document::from_value(before["settings"]).to_string(true);
+                guard_native_file(
+                  *outcome.inverse, session.project->file_path(), settings->settings.to_string(true), previous
+                );
+            }
+            const command_inverse replay = combined(std::move(redo), outcome.label);
+            outcome.replay = request_of(replay);
+            return outcome;
+        }
+
+        core::result<command_outcome> ui_registry_edit(command_invocation &invocation) {
+            CONJURE_TRY_ASSIGN(const open_project session, require_open_project(invocation.context));
+            CONJURE_TRY_ASSIGN(const std::string_view op, require_string(invocation.args, "op"));
+            ui_registration entry = {};
+            CONJURE_TRY_ASSIGN(entry.name, require_string(invocation.args, "name"));
+            if (op == "set_instance") {
+                CONJURE_TRY_ASSIGN(entry.asset, require_string(invocation.args, "asset"));
+                entry.create = string_or(invocation.args, "create", "STARTUP");
+            } else if (op == "remove_instance") {
+                if (invocation.args.contains("asset") || invocation.args.contains("create")) {
+                    return invalid_args("remove_instance takes a name without asset or create.");
+                }
+                entry.remove = true;
+            } else {
+                return invalid_args("Use set_instance or remove_instance.");
+            }
+            return publish_ui(invocation, session, entry, nullptr);
+        }
+
         core::result<command_outcome> ui_create(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const open_project session, require_open_project(context));
@@ -330,114 +705,12 @@ namespace conjure::editor::support {
                 );
             }
 
-            // A document made while ui.registry is empty (the project's first) brings the registry, and the default
-            // font when it is empty. A later document keeps both: an empty default font there was cleared on purpose,
-            // so no font is cooked.
-            const engine::project_description &description = session.project->description();
-            const bool firstDocument = description.ui.registry.empty();
-            std::string registry = firstDocument ? std::string(FIRST_REGISTRY_PATH) : description.ui.registry;
-            const bool createRegistry = firstDocument && !context.filesystem().exists(registry);
-            const std::string defaultFont = firstDocument && description.ui.defaultFont.empty() ?
-              std::string(ENGINE_FONT_PATH) :
-              description.ui.defaultFont;
-            const bool changeSettings =
-              registry != description.ui.registry || defaultFont != description.ui.defaultFont;
-            const std::string registryText = ui::write_registry_document(ui::registry_document{});
-
-            CONJURE_TRY_ASSIGN(
-              const assets::asset_id id,
-              write_asset_source(context, *session.database, path, text, std::nullopt)
-            );
-            std::vector<command_inverse> undo = {};
-            std::vector<command_inverse> redo = {};
-            undo.push_back(command_inverse{"asset.delete", core::json::object({{"asset", id.to_string()}})});
-            const auto fail_after = [&](const core::error &failure) -> core::error {
-                const core::result<void> rolledBack =
-                  context.dispatcher().dispatch_inverses(std::span<const command_inverse>(undo), invocation.clientId);
-                tell_history(invocation, rolledBack.has_value());
-                if (!rolledBack.has_value()) {
-                    return internal(std::format(
-                      "{}; what it wrote could not be removed: {}",
-                      failure.message(),
-                      rolledBack.get_error().message()
-                    ));
-                }
-                return failure;
-            };
-            core::result<command_inverse> restoreDocument = restore_request(context, path, text);
-            if (!restoreDocument.has_value()) {
-                return fail_after(restoreDocument.get_error());
+            const new_ui_screen screen{path, text, contract};
+            std::optional<ui_registration> entry = std::nullopt;
+            if (bool_or(invocation.args, "register", false)) {
+                entry = ui_registration{.name = contract, .asset = path, .newScreen = true};
             }
-            redo.push_back(std::move(restoreDocument).value());
-            // The document may just have made the registry's folder under another spelling.
-            if (firstDocument) {
-                const auto target = createRegistry ? asset_write_target::NEW_SOURCE : asset_write_target::SOURCE;
-                const auto prepared = prepare_asset_write(context, registry, target);
-                if (!prepared.has_value()) {
-                    return fail_after(prepared.get_error());
-                }
-            }
-            assets::asset_id createdRegistryId = {};
-            if (createRegistry) {
-                const core::result<assets::asset_id> registryId =
-                  write_asset_source(context, *session.database, registry, registryText, std::nullopt);
-                if (!registryId.has_value()) {
-                    return fail_after(registryId.get_error());
-                }
-                createdRegistryId = registryId.value();
-                undo.insert(
-                  undo.begin(),
-                  command_inverse{"asset.delete", core::json::object({{"asset", createdRegistryId.to_string()}})}
-                );
-                core::result<command_inverse> restoreRegistry = restore_request(context, registry, registryText);
-                if (!restoreRegistry.has_value()) {
-                    return fail_after(restoreRegistry.get_error());
-                }
-                redo.push_back(std::move(restoreRegistry).value());
-            }
-            std::optional<project_settings_file> settings = std::nullopt;
-            if (changeSettings) {
-                auto saved = save_ui_settings(*session.project, registry, defaultFont);
-                if (!saved.has_value()) {
-                    return fail_after(saved.get_error());
-                }
-                settings = std::move(saved).value();
-                undo.insert(undo.begin(), command_inverse{"project.set_settings", settings->inverse});
-                redo.push_back(command_inverse{
-                  "project.set_settings",
-                  core::json::object({{"settings", settings->settings}, {"replace", true}}),
-                });
-            }
-
-            command_outcome outcome = {};
-            outcome.label = std::format("Create UI document '{}'", path);
-            outcome.result = core::json::object({
-              {"path", path},
-              {"uuid", id.to_string()},
-              {"contract", contract},
-              {"documentRevision", revision_of(text)},
-              {"registry", registry},
-              {"registryCreated", createRegistry},
-              {"defaultFont", defaultFont},
-            });
-            // Check every file together before the first child of the batch changes anything.
-            outcome.inverse = combined(std::move(undo), "Undo create UI document");
-            guard_asset_write(context, *outcome.inverse, id, path, text);
-            if (createRegistry) {
-                guard_asset_write(context, *outcome.inverse, createdRegistryId, registry, registryText);
-            }
-            if (settings.has_value()) {
-                // History restores exact bytes unless it has to migrate the legacy rendering key.
-                const auto before = settings->inverse.root();
-                const auto previous = before["text"].is_string() ? settings->text :
-                  core::json::document::from_value(before["settings"]).to_string(true);
-                guard_native_file(
-                  *outcome.inverse, session.project->file_path(), settings->settings.to_string(true), previous
-                );
-            }
-            const command_inverse replay = combined(std::move(redo), "Create UI document");
-            outcome.replay = request_of(replay);
-            return outcome;
+            return publish_ui(invocation, session, entry, &screen);
         }
 
         /*-------------------------------------------------------------------*/
@@ -1303,16 +1576,39 @@ namespace conjure::editor::support {
             "ui.default_font to the engine font when that is empty too; values already set are kept. A contract name "
             "another document of the project uses, UiLibrary, a name the generated code takes, Conjure, System or the "
             "name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the engine's or a "
-            "module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what "
-            "it wrote.",
+            "module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. With register "
+            "true (default false) the screen is also registered under its contract name, created hidden at the "
+            "next Play or game startup. A name in use is refused. Run ui.generate and compile scripts to use it "
+            "from C#. Undo takes back all the files together.",
             R"({"type":"object","properties":{"path":{"type":"string"},)"
-            R"("kind":{"type":"string","enum":["SCREEN"]},"contract":{"type":"string"}},)"
+            R"("kind":{"type":"string","enum":["SCREEN"]},"contract":{"type":"string"},"register":{"type":"boolean"}},)"
             R"("required":["path","kind"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"uuid":{"type":"string"},)"
             R"("contract":{"type":"string"},"documentRevision":{"type":"string"},"registry":{"type":"string"},)"
             R"("registryCreated":{"type":"boolean"},"defaultFont":{"type":"string"}}})",
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
             &ui_create
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "ui.registry.edit",
+            "Edit UI registry",
+            "Edit one registration by exact name. Use op set_instance with asset (a UI document path) and "
+            "optional create (STARTUP) to change it in place or append it. The screen starts hidden at the next "
+            "Play or game startup. A missing registry is created at the configured path or set up as for ui.create. "
+            "Use op remove_instance with name alone to remove an entry. A missing name is refused. The last "
+            "removal leaves the empty registry. Pass the previous registryRevision as expectedRevision to reject "
+            "outside changes (STALE_STATE, details.revision). Invalid registries are left alone. Undo takes back "
+            "the whole change. Run ui.generate and compile scripts to update UI.Instances.",
+            R"({"type":"object","properties":{"op":{"type":"string","enum":["set_instance","remove_instance"]},)"
+            R"("name":{"type":"string"},"asset":{"type":"string"},"create":{"type":"string"},)"
+            R"("expectedRevision":{"type":"string"}},"required":["op","name"]})",
+            R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},)"
+            R"("changed":{"type":"boolean"},"registryRevision":{"type":"string"}}})",
+            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
+            &ui_registry_edit
           )
         );
         add_command(

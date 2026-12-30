@@ -1,0 +1,16 @@
+{
+  "setup": [
+    {
+      "cmd": "ui.create",
+      "args": {"path": "ui/hud", "kind": "SCREEN"}
+    }
+  ],
+  "request": {
+    "cmd": "ui.registry.edit",
+    "args": {"op": "set_instance", "name": "Score", "asset": "assets://ui/hud.ui.json", "create": "STARTUP"}
+  },
+  "expect": {
+    "ok": true,
+    "result": {"path": "assets://ui/project.uiregistry.json", "name": "Score", "changed": true}
+  }
+}
