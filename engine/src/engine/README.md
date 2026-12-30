@@ -191,6 +191,10 @@ a render pose alone. All cameras use the same result.
 The renderer extracts the entity index and generation with each mesh and sprite. A selection queued by
 the Scene panel can therefore distinguish an entity from one created later in the same slot.
 
+`engine.sprite_animation` chooses each sprite's pose once in SYNC after the scripts, even without a view.
+Every view extracts the same pose. Scripts read that completed result until the following SYNC.
+Skipped clocks keep their place but their old sync number keeps a disabled sprite from reporting a pose.
+
 `renderer_subsystem::register_systems` adds `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`) before
 it looks at the renderer, so a headless run on the null device or with rendering disabled has it too (the bounds come
 from the mesh asset, not the GPU); `engine.render_sync` and `engine.render_extract` follow only when a renderer

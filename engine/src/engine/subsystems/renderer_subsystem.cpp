@@ -670,6 +670,7 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
           // One example per picture, selected name, kind, and cause. The causes are static strings.
           using warning_key = std::tuple<core::uuid, u64, bool, std::string_view>;
           std::optional<std::map<warning_key, warning>> issues = std::nullopt;
+          ++mPlaybacks.syncNumber;
           sync.view<const renderer::sprite_animation_component, ecs::maybe<const renderer::sprite_component>>()
             .without<scene::disabled>()
             .without<scene::inactive>()
@@ -682,7 +683,7 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
                     return;
                 }
                 auto &clock = mPlaybacks.entries[entity.to_u64()];
-                const std::string_view problem = clock.advance(animation, sprite, delta);
+                const std::string_view problem = clock.advance(animation, sprite, delta, mPlaybacks.syncNumber);
                 if (!problem.empty()) {
                     const auto picture = sprite != nullptr ? sprite->texture.id() : core::uuid{};
                     if (!issues) {

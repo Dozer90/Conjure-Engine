@@ -2,10 +2,10 @@
 
 The managed-facing surface of the engine includes the bindings-owned entries of the native scripting table
 (transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render,
-rendering, time, ui, save, application, window and sprite_animation groups of `native_api.inl`), the counting
+rendering, sprite_animation, time, ui, save, application, and window groups of `native_api.inl`), the counting
 thunks outside Distribution, the marshalling rules between the C ABI records and the engine's types,
-the status and last-error protocol, and the engine subsystem that fills the table before
-`script_runtime::initialise` runs the handshake. The C# facades and
+the status and last-error protocol, and the
+engine subsystem that fills the table before `script_runtime::initialise` runs the handshake. The C# facades and
 the `[NativeComponent]` mirrors in `managed/Conjure.Managed` are the other half of the module. Static library
 `conjure::bindings`, namespace `conjure::bindings`, public dependencies `conjure::core`, `conjure::ecs`,
 `conjure::assets`, `conjure::scene`, `conjure::scripting` and `conjure::engine` (`modules`, `platform` and `ui` are
@@ -273,6 +273,13 @@ the flush is refused at the call (a deferred self-parent is `INVALID_ARGUMENT`);
 when it is applied (a cycle, the depth limit) is logged at WARN, and the call itself already returned success.
 A fix-up whose entity died before the flush is skipped with a DEBUG line. The queue and its apply-time scratch
 swap storage, so a steady stream of scopes stops allocating once both have grown.
+
+## Reading sprite frames
+
+`sprite_animation_read_frame` copies the last completed SYNC pose, even between a Play or Stop request and
+the next SYNC. It returns the required UTF-8 byte count. The renderer keeps one clock per animation.
+Each script keeps its own `SpriteFrame` with the last run and entry count it observed. Reading a cue in
+one script leaves the other scripts' counts alone.
 
 ## Mesh Renderer references
 

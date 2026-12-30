@@ -445,6 +445,63 @@ int32_t conjure::bindings::entries::sprite_animation_stop(uint64_t entity) {
 #endif
 }
 
+int32_t conjure::bindings::entries::sprite_animation_read_frame(
+  uint64_t entity,
+  char *utf8,
+  int32_t capacity,
+  uint64_t *clip,
+  uint64_t *run,
+  uint64_t *entries,
+  uint64_t *latest,
+  int32_t *index,
+  int32_t *count,
+  double *position
+) {
+    constexpr native_function_id ID = native_function_id::sprite_animation_read_frame;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (!clip || !run || !entries || !latest || !index || !count || !position || capacity < 0) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "Invalid sprite frame output.");
+    }
+    *clip = 0;
+    *run = 0;
+    *entries = 0;
+    *latest = 0;
+    *index = 0;
+    *count = 0;
+    *position = 0.0;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    const auto *playbacks = active_context().spritePlaybacks;
+    const auto *world = active_world();
+    const auto target = ecs::entity::from_u64(entity);
+    if (!playbacks || !world || !world->is_alive(target)) {
+        return 0;
+    }
+    const auto found = playbacks->entries.find(entity);
+    if (found == playbacks->entries.end()) {
+        return 0;
+    }
+    const auto &clock = found->second;
+    // A disabled object or either component switched off skips sync without losing its playback clock.
+    if (clock.lastSync != playbacks->syncNumber || clock.shownName.is_null()) {
+        return 0;
+    }
+    if (clock.usingClip) {
+        *clip = clock.selected;
+        *run = clock.runStart;
+        *entries = clock.entries;
+        *latest = clock.enteredThisSync;
+        *index = 1 + static_cast<int32_t>(clock.cursor);
+        *count = static_cast<int32_t>(clock.last - clock.first + 1);
+        *position = clock.position();
+    }
+    return marshal::write_utf8(clock.shownName.view(), utf8, capacity);
+#else
+    CONJURE_UNUSED(entity);
+    CONJURE_UNUSED(utf8);
+    return 0;
+#endif
+}
+
 int32_t conjure::bindings::entries::render_particles_emit(uint64_t entity, int32_t count) {
     constexpr native_function_id ID = native_function_id::render_particles_emit;
     CONJURE_BINDINGS_GUARD_STATUS(ID);

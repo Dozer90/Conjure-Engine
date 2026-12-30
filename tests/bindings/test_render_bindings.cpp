@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/assert_capture.h"
 #include "bindings_test_support.h"
 
@@ -17,6 +18,7 @@
     #include "conjure/core/math.h"
     #include "conjure/core/reflect/type_info.h"
     #include "conjure/core/reflect/type_registry.h"
+    #include "conjure/core/string_id.h"
     #include "conjure/core/uuid.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/render_settings.h"
@@ -1037,6 +1039,87 @@ TEST_SUITE("bindings/render_bindings") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("sprite_animation_read_frame - copies only a live synced pose through the installed table") {
+        renderer::sprite_playbacks playbacks = {};
+        bare_fixture fixture = {};
+        fixture.context.spritePlaybacks = &playbacks;
+        fixture.fill();
+        const auto actor = fixture.create("Runner");
+        const u64 id = actor.to_u64();
+        std::array<char, 6> bytes = {};
+        u64 clip = 1;
+        u64 run = 1;
+        u64 total = 1;
+        u64 latest = 1;
+        i32 index = 1;
+        i32 count = 1;
+        f64 position = 1.0;
+        const auto read = [&](i32 capacity) {
+            return fixture.api().sprite_animation_read_frame(
+              id, bytes.data(), capacity, &clip, &run, &total, &latest, &index, &count, &position
+            );
+        };
+        CHECK(read(-1) == INVALID_ARGUMENT);
+        CHECK(fixture.api().sprite_animation_read_frame(
+          id, nullptr, 0, &clip, &run, &total, &latest, &index, &count, nullptr
+        ) == INVALID_ARGUMENT);
+        clear_last_error();
+        const auto absent = [&]() {
+            CHECK(read(6) == 0);
+            CHECK(index == 0);
+            CHECK(count == 0);
+            CHECK(clip == 0);
+            CHECK(run == 0);
+            CHECK(total == 0);
+            CHECK(latest == 0);
+            CHECK(position == 0.0);
+        };
+        absent();
+        playbacks.syncNumber = 7;
+        auto &clock = playbacks.entries[id];
+        clock.lastSync = 7;
+        clock.shownName = core::string_id::intern("Reach");
+        clock.usingClip = true;
+        clock.selected = core::string_id::intern("Run").hash();
+        clock.first = 4;
+        clock.last = 7;
+        clock.fps = 8;
+        clock.runStart = 3;
+        clock.entries = 11;
+        clock.enteredThisSync = 6;
+        clock.playing = true;
+        clock.cursor = 2.5;
+        CHECK(read(2) == 5);
+        CHECK(std::string_view(bytes.data(), 2) == "Re");
+        CHECK(bytes[2] == 0);
+        i32 length = 0;
+        CONJURE_CHECK_NO_ALLOCATIONS(length = read(6));
+        CHECK(length == 5);
+        CHECK(std::string_view(bytes.data(), 5) == "Reach");
+        CHECK(clip == clock.selected);
+        CHECK(index == 3);
+        CHECK(count == 4);
+        CHECK(run == 3);
+        CHECK(total == 11);
+        CHECK(latest == 6);
+        CHECK(position == 0.3125);
+        ++playbacks.syncNumber;
+        absent();
+        clock.lastSync = playbacks.syncNumber;
+        clock.usingClip = false;
+        CHECK(read(6) == 5);
+        CHECK(index == 0);
+        CHECK(run == 0);
+        CHECK(total == 0);
+        CHECK(position == 0.0);
+        clock.usingClip = true;
+        clock.shownName = {};
+        absent();
+        clock.shownName = core::string_id::intern("Reach");
+        CONJURE_REQUIRE_OK(fixture.world.destroy_entity(actor));
+        absent();
+    }
+
     TEST_CASE("render_particles_emit - validates the count and live emitter through the installed table") {
         headless_engine_options options = {};
         options.fixedDeltaSeconds = 1.0 / 60.0;

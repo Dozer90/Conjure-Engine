@@ -1,7 +1,7 @@
 {
-  "hash": "0x7CDDAD5D5F7EE6DF",
+  "hash": "0x3557F10EF11B4F7A",
   "version": 9,
-  "entryCount": 186,
+  "entryCount": 190,
   "coreEntryCount": 25,
   "entries": [
     {
@@ -3425,6 +3425,138 @@
         }
       ],
       "signature": "int32_t (uint64_t entity)"
+    },
+    {
+      "index": 186,
+      "group": "scene",
+      "name": "request_tracked",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "const char *",
+          "name": "path"
+        },
+        {
+          "type": "int32_t",
+          "name": "length"
+        },
+        {
+          "type": "const conjure_uuid *",
+          "name": "scene"
+        },
+        {
+          "type": "int32_t",
+          "name": "additive"
+        },
+        {
+          "type": "uint32_t *",
+          "name": "request"
+        }
+      ],
+      "signature": "int32_t (const char *path, int32_t length, const conjure_uuid *scene, int32_t additive, uint32_t *request)"
+    },
+    {
+      "index": 187,
+      "group": "scene",
+      "name": "load_result",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint32_t",
+          "name": "request"
+        },
+        {
+          "type": "int32_t *",
+          "name": "done"
+        },
+        {
+          "type": "char *",
+          "name": "utf8"
+        },
+        {
+          "type": "int32_t",
+          "name": "capacity"
+        }
+      ],
+      "signature": "int32_t (uint32_t request, int32_t *done, char *utf8, int32_t capacity)"
+    },
+    {
+      "index": 188,
+      "group": "camera",
+      "name": "drawn_ray",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "camera"
+        },
+        {
+          "type": "const conjure_vec2 *",
+          "name": "screenPixels"
+        },
+        {
+          "type": "const conjure_vec4 *",
+          "name": "viewport"
+        },
+        {
+          "type": "conjure_vec3 *",
+          "name": "outOrigin"
+        },
+        {
+          "type": "conjure_vec3 *",
+          "name": "outDirection"
+        }
+      ],
+      "signature": "int32_t (uint64_t camera, const conjure_vec2 *screenPixels, const conjure_vec4 *viewport, conjure_vec3 *outOrigin, conjure_vec3 *outDirection)"
+    },
+    {
+      "index": 189,
+      "group": "sprite_animation",
+      "name": "read_frame",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "char *",
+          "name": "utf8"
+        },
+        {
+          "type": "int32_t",
+          "name": "capacity"
+        },
+        {
+          "type": "uint64_t *",
+          "name": "clip"
+        },
+        {
+          "type": "uint64_t *",
+          "name": "run"
+        },
+        {
+          "type": "uint64_t *",
+          "name": "entries"
+        },
+        {
+          "type": "uint64_t *",
+          "name": "latest"
+        },
+        {
+          "type": "int32_t *",
+          "name": "index"
+        },
+        {
+          "type": "int32_t *",
+          "name": "count"
+        },
+        {
+          "type": "double *",
+          "name": "position"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, uint64_t *run, uint64_t *entries, uint64_t *latest, int32_t *index, int32_t *count, double *position)"
     }
   ],
   "records": [

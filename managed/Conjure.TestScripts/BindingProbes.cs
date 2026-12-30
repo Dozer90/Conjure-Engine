@@ -1022,7 +1022,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         PublicRaycastHit = Unsafe.SizeOf<Conjure.RaycastHit>();
         NativeFunctionCount = Enum.GetValues(typeof(NativeFunction)).Length;
         EntryCount = NativeApi.EntryCount;
-        LastFunction = (int)NativeFunction.SceneLoadResult;
+        LastFunction = (int)NativeFunction.SpriteAnimationReadFrame;
     }
 
     // Field names are string literals, not nameof: several are pointers or fixed buffers, which this project
@@ -2150,6 +2150,108 @@ public sealed class PendingSpriteNameProbe : ScriptBehaviour
     protected override void OnCreate()
     {
         Error = ProbeSupport.Catch(() => Entity.SpriteAnimation.Play("Jmup_455_É"));
+    }
+}
+
+public sealed class SpriteFrameProbe : ScriptBehaviour
+{
+    private SpriteFrame _pose;
+    private SpriteFrame _callbacks;
+    private SpriteFrame _occasional;
+    private SpriteFrame _waiting;
+    private int _fixedInFrame;
+    private ulong _callbackHits;
+    public int Index;
+    public double Position;
+    public string Name = "";
+    public int First;
+    public int Steps;
+    public int Hits;
+    public int Fresh;
+    public int Sparse;
+    public int SinceWaiting;
+    public int Unexpected;
+    public int FixedReads;
+    public int LateReads;
+    public long Bytes = -1;
+
+    protected override void OnFixedUpdate(float fixedDeltaTime)
+    {
+        Entity.SpriteAnimation.ReadFrame(ref _callbacks);
+        _callbackHits += _callbacks.Entries("Run", 3);
+        ++_fixedInFrame;
+        ++FixedReads;
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        SpriteAnimation animation = Entity.SpriteAnimation;
+        animation.ReadFrame(ref _pose);
+        Index = _pose.Index;
+        Position = _pose.Position;
+        Name = _pose.Name.ToString();
+        First = (int)_pose.Entries("Run", 1);
+        Steps = (int)(_pose.Entries("Run", 2) + _pose.Entries("Run", 4));
+        Hits = (int)_pose.Entries("Run", 3);
+        if (_fixedInFrame > 0 && (_callbacks.Index != Index || _callbacks.Position != Position))
+        {
+            ++Unexpected;
+        }
+        if (_pose.Entries("Run", 3) != (ulong)Hits || _pose.Entries("run", 3) != 0 ||
+            _pose.Entries("Run", 0) != 0 || _pose.Entries("Run", 5) != 0)
+        {
+            ++Unexpected;
+        }
+        animation.ReadFrame(ref _callbacks);
+        _callbackHits += _callbacks.Entries("Run", 3);
+        SpriteFrame fresh = default;
+        animation.ReadFrame(ref fresh);
+        Fresh = (int)fresh.Entries("Run", 1);
+        if (Index == 0 || Index == 3)
+        {
+            animation.ReadFrame(ref _waiting);
+            SinceWaiting = (int)_waiting.Entries("Run", 1);
+        }
+        if (Index == 1 || Index == 2)
+        {
+            animation.ReadFrame(ref _occasional);
+            Sparse = (int)_occasional.Entries("Run", 2);
+        }
+        if (Index == 2)
+        {
+            animation.Stop();
+        }
+        else if (Name == "Rest")
+        {
+            animation.Play("Run", restart: true);
+        }
+    }
+
+    protected override void OnLateUpdate(float deltaTime)
+    {
+        SpriteAnimation animation = Entity.SpriteAnimation;
+        animation.ReadFrame(ref _callbacks);
+        if (_callbacks.Index != Index || _callbacks.Position != Position || !_callbacks.Name.SequenceEqual(Name) ||
+            _callbackHits != (ulong)Hits || _callbacks.Entries("Run", 3) != 0)
+        {
+            ++Unexpected;
+        }
+        _callbackHits = 0;
+        _fixedInFrame = 0;
+        ++LateReads;
+        if (Index == 3 && Hits != 0)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 64; ++i)
+            {
+                animation.ReadFrame(ref _callbacks);
+                if (!_callbacks.Name.SequenceEqual(Name) || _callbacks.Entries("Run", 3) != 0)
+                {
+                    ++Unexpected;
+                }
+            }
+            Bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
     }
 }
 

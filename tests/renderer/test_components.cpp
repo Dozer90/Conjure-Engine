@@ -27,6 +27,7 @@
 
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <set>
 #include <span>
@@ -339,6 +340,145 @@ TEST_SUITE("renderer/components") {
         CHECK(clock.uv(sprite) == sprite.uvRect);
         CHECK_FALSE(clock.advance(animation, nullptr, 0.0f).empty());
         CHECK(clock.advance(animation, nullptr, 0.0f).empty());
+    }
+
+    TEST_CASE("sprite_playback - the shown cell follows UVs across skips and sheet changes") {
+        const auto picture = [](std::string_view sheet) {
+            auto bytes = texture_asset::solid_colour({}, texture_colour_space::SRGB, 10, 2).write_blob();
+            bytes[4] = std::byte{2};
+            bytes.push_back(static_cast<std::byte>(sheet.size()));
+            bytes.insert(bytes.end(), 3, std::byte{0});
+            for (const auto letter : sheet) {
+                bytes.push_back(static_cast<std::byte>(letter));
+            }
+            return texture_asset::parse_blob(bytes);
+        };
+        auto texture = picture(
+          R"({"x":5,"names":["Rest","Lift","Push","Hit","Land"],"clips":[{"name":"Run","first":2,"last":5,"fps":8}]})"
+        );
+        CONJURE_REQUIRE_OK(texture);
+        const auto &grid = CONJURE_REQUIRE_NOT_NULL(texture.value().grid());
+        texture.value().set_filter(sampler_filter::POINT);
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(41, 54);
+        slot.type = assets::asset_type_traits<texture_asset>::id();
+        slot.state = assets::asset_state::LOADING;
+        sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<texture_asset>(slot.id, &slot);
+        const auto run = core::string_id::intern("Run");
+        sprite_animation_component data = {.clip = run};
+        sprite_playback clock = {};
+        CHECK(clock.shownName.is_null());
+        CHECK(clock.position() == 0.0);
+        REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+        CHECK(clock.shownName.is_null());
+        CHECK(clock.enteredThisSync == 0);
+        slot.object = &texture.value();
+        slot.state = assets::asset_state::LOADED;
+        ++slot.version;
+        REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+        CHECK(clock.shownName.view() == "Lift");
+        CHECK(clock.uv(sprite) == grid.uv(1, false));
+        CHECK(clock.position() == 0.0);
+        CHECK(clock.entries == 1);
+        CHECK(clock.enteredThisSync == 1);
+        const u64 started = clock.runStart;
+        REQUIRE(started != 0);
+        REQUIRE(clock.advance(data, &sprite, 1.3125f).empty());   // 10.5 poses, two laps and part of a third
+        CHECK(clock.shownName.view() == "Hit");
+        CHECK(clock.uv(sprite) == grid.uv(3, false));
+        CHECK(clock.entries == 11);
+        CHECK(clock.enteredThisSync == 10);
+        CHECK(clock.position() == 0.3125);
+        REQUIRE(clock.play(data, sprite, run, false).empty());
+        CHECK_FALSE(clock.play(data, sprite, core::string_id::intern("Absent"), true).empty());
+        data.speed = 0.0f;
+        REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+        CHECK(clock.enteredThisSync == 0);
+        CHECK(clock.position() == 0.3125);
+        CHECK(clock.runStart == started);
+        data.speed = 1.0f;
+
+        SUBCASE("an extreme time scale bounds a single advance and keeps the wrapped pose") {
+            REQUIRE(clock.advance(data, &sprite, std::numeric_limits<f32>::max()).empty());
+            CHECK(clock.enteredThisSync == std::numeric_limits<u64>::max());
+            CHECK(clock.shownName.view() == "Lift");
+            CHECK(clock.position() == 0.0);
+        }
+        SUBCASE("the same range preserves the run but updates the cell name and rate") {
+            auto next = picture(R"({"x":5,"clips":[{"name":"Run","first":2,"last":5,"fps":4}]})");
+            CONJURE_REQUIRE_OK(next);
+            slot.object = &next.value();
+            ++slot.version;
+            REQUIRE(clock.advance(data, &sprite, 0.0f).empty());
+            CHECK(clock.shownName.view() == "Frame 4");
+            CHECK(clock.runStart == started);
+            CHECK(clock.position() == 0.625);
+            CHECK(clock.entries == 11);
+            CHECK(clock.enteredThisSync == 0);
+        }
+        SUBCASE("a changed range starts at its own first pose") {
+            auto next = picture(R"({"x":5,"clips":[{"name":"Run","first":3,"last":5,"fps":4}]})");
+            CONJURE_REQUIRE_OK(next);
+            slot.object = &next.value();
+            ++slot.version;
+            REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+            CHECK(clock.shownName.view() == "Frame 3");
+            CHECK(clock.runStart != started);
+            CHECK(clock.position() == 0.0);
+            CHECK(clock.entries == 1);
+        }
+        SUBCASE("the last pose lasts one full interval then holds at the duration") {
+            data.loop = false;
+            REQUIRE(clock.advance(data, &sprite, 0.0625f).empty());
+            CHECK(clock.shownName.view() == "Land");
+            CHECK(clock.position() == 0.375);
+            CHECK(clock.enteredThisSync == 1);
+            REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+            CHECK_FALSE(clock.is_playing(data));
+            CHECK(clock.position() == 0.5);
+            CHECK(clock.shownName.view() == "Land");
+            CHECK(clock.enteredThisSync == 0);
+            REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+            CHECK(clock.position() == 0.5);
+            CHECK(clock.entries == 12);
+            REQUIRE(clock.play(data, sprite, run, true).empty());
+            CHECK(clock.position() == 0.5);
+            REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+            CHECK(clock.runStart != started);
+            CHECK(clock.entries == 1);
+            REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+            CHECK(clock.enteredThisSync == 3);
+            CHECK(clock.entries == 4);
+        }
+        SUBCASE("a pending stop preserves the shown pose until the next sync") {
+            clock.stop(data);
+            CHECK(clock.shownName.view() == "Hit");
+            CHECK(clock.position() == 0.3125);
+            REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+            CHECK(clock.shownName.view() == "Rest");
+            CHECK(clock.uv(sprite) == grid.uv(0, false));
+            CHECK(clock.position() == 0.0);
+            CHECK(clock.enteredThisSync == 0);
+            data.frame = core::string_id::intern("Push");
+            REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+            CHECK(clock.shownName.view() == "Push");
+            CHECK(clock.position() == 0.0);
+        }
+        SUBCASE("an unavailable picture clears the old pose") {
+            slot.object = nullptr;
+            slot.state = assets::asset_state::LOADING;
+            REQUIRE(clock.advance(data, &sprite, 1.0f).empty());
+            CHECK(clock.shownName.is_null());
+            CHECK(clock.position() == 0.0);
+        }
+        SUBCASE("a missing clip clears the old pose") {
+            data.clip = core::string_id::intern("Missing");
+            CHECK_FALSE(clock.advance(data, &sprite, 1.0f).empty());
+            CHECK(clock.shownName.is_null());
+            CHECK(clock.position() == 0.0);
+            CHECK(clock.enteredThisSync == 0);
+        }
     }
 
     TEST_CASE("sprite_playback - changing a request twice keeps the running clip and the first sync shows frame one") {

@@ -17,8 +17,8 @@ namespace Conjure.Interop;
 public unsafe struct NativeApi
 {
     public const uint ExpectedVersion = 9;
-    public const ulong ExpectedLayoutHash = 0x7CDDAD5D5F7EE6DFUL;
-    public const int EntryCount = 186;
+    public const ulong ExpectedLayoutHash = 0x3557F10EF11B4F7AUL;
+    public const int EntryCount = 190;
     public const int CoreEntryCount = 25;
 
     public uint Size;
@@ -212,6 +212,10 @@ public unsafe struct NativeApi
     public delegate* unmanaged<ulong, int, int> RenderParticlesEmit;
     public delegate* unmanaged<ulong, Vector3*, int, int> RenderLineSetPoints;
     public delegate* unmanaged<ulong, int> RenderTrailClear;
+    public delegate* unmanaged<byte*, int, UuidData*, int, uint*, int> SceneRequestTracked;
+    public delegate* unmanaged<uint, int*, byte*, int, int> SceneLoadResult;
+    public delegate* unmanaged<ulong, Vector2*, Vector4*, Vector3*, Vector3*, int> CameraDrawnRay;
+    public delegate* unmanaged<ulong, byte*, int, ulong*, ulong*, ulong*, ulong*, int*, int*, double*, int> SpriteAnimationReadFrame;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -981,6 +985,22 @@ public enum NativeFunction
     /// The trail clear function of the render group.
     /// </summary>
     RenderTrailClear = 185,
+    /// <summary>
+    /// The request tracked function of the scene group.
+    /// </summary>
+    SceneRequestTracked = 186,
+    /// <summary>
+    /// The load result function of the scene group.
+    /// </summary>
+    SceneLoadResult = 187,
+    /// <summary>
+    /// The drawn ray function of the camera group.
+    /// </summary>
+    CameraDrawnRay = 188,
+    /// <summary>
+    /// The read frame function of the sprite_animation group.
+    /// </summary>
+    SpriteAnimationReadFrame = 189,
 }
 
 /// <summary>
@@ -1177,6 +1197,10 @@ public static class NativeFunctionNames
         "render_particles_emit",
         "render_line_set_points",
         "render_trail_clear",
+        "scene_request_tracked",
+        "scene_load_result",
+        "camera_drawn_ray",
+        "sprite_animation_read_frame",
     };
 
     public static string Of(NativeFunction function)

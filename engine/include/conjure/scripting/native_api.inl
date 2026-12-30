@@ -320,3 +320,7 @@ CONJURE_NATIVE_FN(scene, load_result, int32_t, (uint32_t request, int32_t *done,
 CONJURE_NATIVE_FN(camera, drawn_ray, int32_t,
   (uint64_t camera, const conjure_vec2 *screenPixels, const conjure_vec4 *viewport,
    conjure_vec3 *outOrigin, conjure_vec3 *outDirection))
+// The last completed sprite sync. Return the required name length (zero for no pose).
+CONJURE_NATIVE_FN(sprite_animation, read_frame, int32_t,
+  (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, uint64_t *run, uint64_t *entries,
+  uint64_t *latest, int32_t *index, int32_t *count, double *position))

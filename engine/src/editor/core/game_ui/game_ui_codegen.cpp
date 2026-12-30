@@ -107,6 +107,7 @@ namespace conjure::editor::game_ui {
             "Conjure.UiSubscription", "Conjure.Components.OneWayFace",
             "Conjure.Components.SpriteAnimationData",
             "Conjure.SpriteAnimation",
+            "Conjure.SpriteFrame",
             "Conjure.Components.ParticleEmitter",
             "Conjure.Particles",
             "Conjure.Components.LinePoints",

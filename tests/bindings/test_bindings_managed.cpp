@@ -1330,6 +1330,102 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(read().mesh.id() == test_uuid(11));
     }
 
+    TEST_CASE("bindings_managed - sprite listeners count skipped poses once across callbacks and loops [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        const auto picture = renderer::texture_asset::solid_colour({}, renderer::texture_colour_space::SRGB, 10, 2);
+        auto bytes = picture.write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET =
+          R"({"x":5,"names":["Rest","Líft","Push","Hit","Land"],)"
+          R"("clips":[{"name":"Run","first":2,"last":5,"fps":16}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto texture = renderer::texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(texture);
+        assets::asset_slot slot = {};
+        slot.id = test_uuid(47);
+        slot.state = assets::asset_state::LOADING;
+        renderer::sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<renderer::texture_asset>(slot.id, &slot);
+        managed_fixture fixture = {};
+        auto &app = fixture.app();
+        const auto actor = fixture.create("Runner");
+        auto &world = *app.context().world;
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(actor, sprite));
+        renderer::sprite_animation_component animation = {};
+        animation.clip = core::string_id::intern("Run");
+        animation.speed = 10.5f;
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(actor, animation));
+        const auto probe = fixture.attach(actor, "Conjure.TestScripts.SpriteFrameProbe", 0);
+        const auto number = [&](std::string_view field) { return fixture.field_i64(probe, field); };
+        // Each simulated frame advances exactly 10.5 poses and contains several fixed ticks.
+        const auto step = [&]() { CONJURE_REQUIRE_OK(app.step_frame(0.0625)); };
+        step();
+        CHECK(number("Index") == 0);
+        CHECK(fixture.field_string(probe, "Name").empty());
+        slot.object = &texture.value();
+        slot.state = assets::asset_state::LOADED;
+        ++slot.version;
+        step();   // still waiting at the last sync
+        CHECK(number("Index") == 0);
+        CHECK(number("First") == 0);
+        step();
+        CHECK(fixture.field_string(probe, "Name") == "Líft");
+        CHECK(number("Index") == 1);
+        CHECK(number("First") == 1);
+        CHECK(number("Steps") == 0);
+        CHECK(fixture.field_f64(probe, "Position") == 0.0);
+        const i64 fixed = number("FixedReads");
+        REQUIRE(fixed > 1);
+        app.set_time_scale(0.0f);
+        step();   // observe the last running advance even though this frame holds
+        CHECK(number("FixedReads") == fixed);
+        CHECK(fixture.field_string(probe, "Name") == "Hit");
+        CHECK(number("Index") == 3);
+        CHECK(number("First") == 2);
+        CHECK(number("Steps") == 5);
+        CHECK(number("Hits") == 3);
+        CHECK(number("Fresh") == 2);
+        CHECK(number("SinceWaiting") == 3);   // saw the empty sprite, then missed its first picture
+        CHECK(number("Bytes") == 0);
+        CHECK(fixture.field_f64(probe, "Position") == 0.15625);
+        app.set_time_scale(1.0f);
+        step();
+        CHECK(number("Index") == 3);
+        CHECK(number("Hits") == 0);
+        CHECK(number("First") == 0);
+        CHECK(number("Steps") == 0);
+        CHECK(number("Fresh") == 0);
+        step();   // pose 2 requests Stop during Update, LateUpdate must still see pose 2
+        CHECK(number("Index") == 2);
+        CHECK(fixture.field_string(probe, "Name") == "Push");
+        CHECK(number("Sparse") == 6);   // one listener has not read since the first pose
+        CHECK(number("First") == 3);
+        CHECK(number("Hits") == 2);
+        CHECK(number("Steps") == 6);
+        step();   // Rest requests Play, visible only after the next sync
+        CHECK(fixture.field_string(probe, "Name") == "Rest");
+        CHECK(number("Index") == 0);
+        CHECK(number("Steps") == 0);
+        CHECK(fixture.field_f64(probe, "Position") == 0.0);
+        const i64 late = number("LateReads");
+        REQUIRE(late >= 6);
+        app.set_simulation_mode(engine::simulation_mode::PAUSED);
+        step();
+        CHECK(number("LateReads") == late);
+        app.set_simulation_mode(engine::simulation_mode::STEP_ONCE);
+        step();
+        CHECK(number("LateReads") == late + 1);
+        CHECK(number("Index") == 1);
+        CHECK(number("First") == 1);
+        CHECK(number("Fresh") == 0);
+        CHECK(number("Unexpected") == 0);
+    }
+
     TEST_CASE("bindings_managed - Play reports immediately after a high still frame or a missing pose [dotnet]" *
               doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);

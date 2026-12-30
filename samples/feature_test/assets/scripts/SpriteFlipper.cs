@@ -9,8 +9,8 @@ namespace Game;
 /// UV rectangle every FramesPerCell updates (component_get and component_set; writing the sprite back binds its
 /// texture reference again, asset_ref_bind) and mirrors it horizontally every FlipEvery updates by swapping the
 /// rectangle's u bounds. Sprite Animation is switched off so this script still controls the UVs. Frame 1 checks
-/// the texture, plays and stops the clip, and asks each time whether it plays. Frames 30 and 90 check the cell and
-/// the mirroring.
+/// the texture and the empty pose, plays and stops the clip, and asks each time whether it plays.
+/// Frames 30 and 90 check the cell and the mirroring.
 /// </summary>
 public sealed class SpriteFlipper : FeatureScript
 {
@@ -30,6 +30,8 @@ public sealed class SpriteFlipper : FeatureScript
             FeatureCheck.Run("SpriteFlipper.sprite", () =>
             {
                 Sprite sprite = self.GetComponent<Sprite>();
+                SpriteFrame pose = default;
+                self.SpriteAnimation.ReadFrame(ref pose);
                 bool started = true;
                 bool stopped = true;
                 if (self.HasComponent<SpriteAnimationData>())
@@ -41,6 +43,7 @@ public sealed class SpriteFlipper : FeatureScript
                 }
                 return FeatureCheck.All(
                     FeatureCheck.That(sprite.Texture.IsValid, "the sprite has no texture"),
+                    FeatureCheck.That(pose.Name.IsEmpty && pose.Index == 0, "a disabled clip reported a pose"),
                     FeatureCheck.That(started, "the clip does not play after Play"),
                     FeatureCheck.That(stopped, "the clip still plays after Stop"));
             });

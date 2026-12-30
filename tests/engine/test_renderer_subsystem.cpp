@@ -1108,22 +1108,42 @@ TEST_SUITE("engine/renderer_subsystem") {
         const math::vec4 first(0.0f, 0.0f, 0.5f, 1.0f);
         const math::vec4 last(0.5f, 0.0f, 1.0f, 1.0f);
         sync(false);
+        const auto &playbacks = CONJURE_REQUIRE_NOT_NULL(fixture.context.spritePlaybacks);
+        const auto shown = [&]() -> const renderer::sprite_playback & {
+            const auto found = playbacks.entries.find(entity.value().to_u64());
+            REQUIRE(found != playbacks.entries.end());
+            return found->second;
+        };
+        CHECK(playbacks.syncNumber == 1);
+        CHECK(shown().shownName.view() == "Frame 1");
+        CHECK(shown().entries == 1);
         CHECK(extract() == first);
         sync(true);
         CHECK(extract() == last);
         CHECK(extract() == last);
+        CHECK(playbacks.syncNumber == 2);
+        CHECK(shown().lastSync == playbacks.syncNumber);
+        CHECK(shown().shownName.view() == "Frame 2");
+        CHECK(shown().entries == 2);
         sync(false);
         CHECK(extract() == last);
+        CHECK(shown().enteredThisSync == 0);
+        CHECK(shown().position() == 0.25);
         CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), animationId, false));
         sync(true);
+        CHECK(shown().lastSync != playbacks.syncNumber);
         CHECK(extract() == sprite.uvRect);
         CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), animationId, true));
         CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), spriteId, false));
         sync(true);
+        CHECK(shown().lastSync != playbacks.syncNumber);
         CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), spriteId, true));
         sync(false);
+        CHECK(shown().lastSync == playbacks.syncNumber);
+        CHECK(shown().entries == 2);
         CHECK(extract() == last);
         sync(true);
+        CHECK(shown().entries == 3);
         CHECK(extract() == first);
     }
 

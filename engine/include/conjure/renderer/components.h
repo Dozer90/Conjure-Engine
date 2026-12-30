@@ -229,6 +229,14 @@ namespace conjure::renderer {
         bool stopped = false;
         bool usingClip = false;
         bool restartRequested = false;
+        // The pose at the last sync. Play and Stop may change the pending request (even clear index)
+        // between two script callbacks, but cannot change the picture those callbacks see.
+        u32 fps = 0;
+        u64 lastSync = 0;
+        u64 runStart = 0;
+        u64 entries = 0;
+        u64 enteredThisSync = 0;
+        core::string_id shownName = {};
 
         /// <summary>
         /// Empty on success. An invalid request leaves the previous choice alone.
@@ -249,10 +257,16 @@ namespace conjure::renderer {
 
         /// <summary>
         /// Resolves changes and advances by simulated seconds. A diagnostic is returned once per invalid choice.
+        /// Pass the world's sync number, or zero for an independent clock that counts its own syncs.
         /// </summary>
         [[nodiscard]] std::string_view advance(
-          const sprite_animation_component &data, const sprite_component *sprite, f32 delta
+          const sprite_animation_component &data, const sprite_component *sprite, f32 delta, u64 syncNumber = 0
         ) noexcept;
+
+        /// <summary>
+        /// Seconds into the shown clip, including a fractional pose. A finished clip holds its full duration.
+        /// </summary>
+        [[nodiscard]] f64 position() const noexcept;
 
         /// <summary>
         /// Gets the current pose for drawing, or the Sprite's original UVs when the sheet is unavailable.
@@ -265,6 +279,7 @@ namespace conjure::renderer {
     /// </summary>
     struct sprite_playbacks {
         core::flat_hash_map<u64, sprite_playback> entries = {};
+        u64 syncNumber = 0;
     };
 
     static_assert(std::is_trivially_copyable_v<sprite_animation_component>);

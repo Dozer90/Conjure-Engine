@@ -110,6 +110,67 @@ The change shows in the same frame, once all scripts have run.
 It can also be true just after `Play`, before the clip shows, or while the texture loads.
 It becomes false when a non-looping clip finishes, even though its last frame stays on screen.
 
+## Time A Hit Or A Footstep
+
+To land a hit on the third pose of a one-shot `Attack`, check how often the animation entered pose 3.
+For footsteps, play a sound each time the runner reaches `Push` or `Land`, poses 2 and 4 of `Run`.
+This works even if a slow game frame takes the runner past both feet touching the ground.
+
+Attach this script to the sprite alongside the script that plays the clips. Assign a sound to
+**Footstep** in the Inspector. Replace the Console message with your game's hit check.
+
+```csharp
+using Conjure;
+
+public sealed class SpriteCues : ScriptBehaviour
+{
+    public AssetRef<AudioClipAsset> Footstep;
+    private SpriteFrame _pose;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Entity.SpriteAnimation.ReadFrame(ref _pose);
+        if (_pose.Entries("Attack", 3) != 0)
+        {
+            Log.Info("Hit");
+        }
+
+        ulong steps = _pose.Entries("Run", 2) + _pose.Entries("Run", 4);
+        for (ulong i = 0; i < steps; ++i)
+        {
+            if (Footstep.IsLoaded) { Audio.PlayOneShot(Footstep); }
+        }
+    }
+}
+```
+
+Keep one `SpriteFrame` field per sprite you follow. Read it once per `OnUpdate`. The first read
+counts just the latest advance. Later reads count each entry since your previous read, including
+whole loops. You can ask `Entries` several questions about the same read. Reading again before the
+picture changes gives zero new entries. Two scripts with their own fields hear the same cues.
+
+The pose comes from the last completed picture update (SYNC). All `OnFixedUpdate` calls,
+`OnUpdate`, and `OnLateUpdate` see that pose. Conjure chooses the next picture after
+`OnLateUpdate`, so a `Play` or `Stop` request shows up in the next round of callbacks.
+Read every update to catch a short clip before another clip replaces it.
+
+| What you read | `Name` | `Index` within the clip | `Position` in seconds |
+|---|---|---|---|
+| Before the first picture, while loading, disabled, or missing a sheet, frame, or clip | Empty | 0 | 0 |
+| Still pose or after `Stop` | Chosen frame, or the first cell if **Frame** is blank | 0 | 0 |
+| Starting or restarting a clip | First pose | 1 | 0 |
+| Running | Current pose | Counts from 1, even if the clip starts partway across the sheet | Time in this lap, including part of a pose |
+| Speed or time scale set to zero | Held pose | Held index | Held time |
+| Finished with **Loop** off | Last pose | Number of poses | Full duration, 0.5 seconds for four poses at 8 FPS |
+
+`Name` is a read-only span of text. Use `_pose.Name.ToString()` to keep a copy. **Frame** on the
+component still means the chosen still pose. At time scale zero, Update and LateUpdate continue
+without fixed ticks. The editor's **Pause** stops the callbacks until you step or resume.
+
+Starting or restarting counts pose 1 once. Repeating `Play` on a running clip continues it.
+A held pose gives no extra hits. A still, a missing pose, a different clip name, or an index
+outside the clip gives zero entries.
+
 ## If A Name Goes Missing
 
 If the saved frame or clip cannot be found, check the warning in the Console. The sprite uses its

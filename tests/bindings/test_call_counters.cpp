@@ -83,10 +83,12 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(static_cast<u32>(native_function_id::render_mesh_set_colour) == 170);
         CHECK(static_cast<u32>(native_function_id::ui_present) == 171);
         CHECK(static_cast<u32>(native_function_id::render_particles_emit) == 183);
-        CHECK(static_cast<u32>(native_function_id::scene_request_tracked) == 184);
-        CHECK(static_cast<u32>(native_function_id::scene_load_result) == NATIVE_FUNCTION_COUNT - 1);
+        CHECK(static_cast<u32>(native_function_id::render_line_set_points) == 184);
+        CHECK(static_cast<u32>(native_function_id::scene_request_tracked) == 186);
+        CHECK(static_cast<u32>(native_function_id::camera_drawn_ray) == 188);
+        CHECK(static_cast<u32>(native_function_id::sprite_animation_read_frame) == NATIVE_FUNCTION_COUNT - 1);
         CHECK(native_entry_descriptors().size() == NATIVE_FUNCTION_COUNT);
-        CHECK(BINDINGS_ENTRY_COUNT == 161);
+        CHECK(BINDINGS_ENTRY_COUNT == 165);
     }
 
     TEST_CASE("call_counters - descriptor order is the .inl order and matches scripting's table") {

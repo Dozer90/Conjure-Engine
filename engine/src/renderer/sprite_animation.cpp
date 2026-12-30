@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 using namespace conjure;
@@ -23,6 +24,16 @@ namespace {
 
     [[nodiscard]] u64 name_key(core::string_id name) noexcept {
         return name.hash() == core::hash::fnv1a64(std::string_view{}) ? 0 : name.hash();
+    }
+
+    [[nodiscard]] u32 shown_cell(const sprite_playback &clock) noexcept {
+        return clock.usingClip ? clock.first - 1 + static_cast<u32>(clock.cursor) : clock.index - 1;
+    }
+
+    // apply_sheet already interned every spelling, including generated names. Keep only the key
+    // across a hot reload, and leave the name table lookup to the scripts that ask.
+    [[nodiscard]] core::string_id cell_name(const sprite_sheet &sheet, const sprite_playback &clock) noexcept {
+        return core::string_id::from_hash(core::hash::fnv1a64(sheet.names[shown_cell(clock)]));
     }
 
     [[nodiscard]] math::vec4 cell_uv(
@@ -110,8 +121,10 @@ bool sprite_playback::is_playing(const sprite_animation_component &data) const n
 }
 
 std::string_view sprite_playback::advance(
-  const sprite_animation_component &data, const sprite_component *sprite, f32 delta
+  const sprite_animation_component &data, const sprite_component *sprite, f32 delta, u64 syncNumber
 ) noexcept {
+    lastSync = syncNumber == 0 ? lastSync + 1 : syncNumber;
+    enteredThisSync = 0;
     const u64 clip = name_key(data.clip);
     if (authored != clip) {
         authored = clip;
@@ -140,6 +153,7 @@ std::string_view sprite_playback::advance(
     const texture_asset *texture = sprite != nullptr ? sprite->texture.get() : nullptr;
     const sprite_sheet *sheet = texture != nullptr ? texture->sheet() : nullptr;
     if (sheet == nullptr) {
+        shownName = {};
         playing = false;
         const bool unpublished = sprite != nullptr && texture == nullptr && !sprite->texture.id().is_null();
         const auto state = unpublished ? sprite->texture.state() : assets::asset_state::UNLOADED;
@@ -167,21 +181,31 @@ std::string_view sprite_playback::advance(
         index = !animate && key == 0 ? 1 : texture->sheet_index(key, animate);
         if (index == 0) {
             index = NO_NAME;
+            shownName = {};
             playing = false;
             return animate ? "Clip missing from the sprite sheet." : "Frame missing from the sprite sheet.";
         }
         if (!animate) {
+            shownName = cell_name(*sheet, *this);
+            entries = 0;
+            runStart = 0;
             playing = false;
             return {};
         }
         const sprite_clip &range = sheet->clips[index - 1];
+        fps = range.fps;
         if (!wasClip || first != range.first || last != range.last) {
             first = range.first;
             last = range.last;
             cursor = 0.0;
             playing = true;
+            shownName = cell_name(*sheet, *this);
+            runStart = lastSync;
+            entries = 1;
+            enteredThisSync = 1;
             return {};   // the first picture must be drawn even on a long frame
         }
+        shownName = cell_name(*sheet, *this);
     }
     if (!animate || index > sheet->clips.size()) {
         return {};
@@ -192,9 +216,15 @@ std::string_view sprite_playback::advance(
     if (!playing || !std::isfinite(delta) || delta <= 0.0f || !std::isfinite(data.speed) || data.speed <= 0.0f) {
         return {};
     }
-    const sprite_clip &range = sheet->clips[index - 1];
-    const f64 count = static_cast<f64>(range.last - range.first + 1);
-    cursor += static_cast<f64>(delta) * static_cast<f64>(std::min(data.speed, 16.0f)) * static_cast<f64>(range.fps);
+    const f64 count = static_cast<f64>(last - first + 1);
+    const auto before = static_cast<u32>(cursor);
+    cursor += static_cast<f64>(delta) * static_cast<f64>(std::min(data.speed, 16.0f)) * static_cast<f64>(fps);
+    // Count whole boundaries before wrapping. A non-looping clip enters its last pose just
+    // once, even if the tick that reaches it would also take us past its end.
+    const f64 crossed = (data.loop ? cursor : std::min(cursor, count - 1.0)) - static_cast<f64>(before);
+    constexpr u64 MAX_ENTRIES = std::numeric_limits<u64>::max();
+    enteredThisSync = crossed >= static_cast<f64>(MAX_ENTRIES) ? MAX_ENTRIES : static_cast<u64>(crossed);
+    entries += enteredThisSync;
     if (cursor >= count) {
         if (data.loop) {
             cursor = std::fmod(cursor, count);
@@ -203,7 +233,17 @@ std::string_view sprite_playback::advance(
             playing = false;
         }
     }
+    if (static_cast<u32>(cursor) != before) {
+        shownName = cell_name(*sheet, *this);
+    }
     return {};
+}
+
+f64 sprite_playback::position() const noexcept {
+    if (!usingClip || shownName.is_null()) {
+        return 0.0;
+    }
+    return (playing ? cursor : static_cast<f64>(last - first + 1)) / static_cast<f64>(fps);
 }
 
 math::vec4 sprite_playback::uv(const sprite_component &sprite) const noexcept {
@@ -215,13 +255,8 @@ math::vec4 sprite_playback::uv(const sprite_component &sprite) const noexcept {
     if (texture == nullptr || texture->sheet() == nullptr) {
         return sprite.uvRect;
     }
-    u32 cell = index - 1;
-    if (usingClip) {
-        const auto &clips = texture->sheet()->clips;
-        if (cell >= clips.size()) {
-            return sprite.uvRect;
-        }
-        cell = clips[cell].first - 1 + static_cast<u32>(cursor);
+    if (usingClip && index > texture->sheet()->clips.size()) {
+        return sprite.uvRect;
     }
-    return cell_uv(*texture, sprite, cell);
+    return cell_uv(*texture, sprite, shown_cell(*this));
 }

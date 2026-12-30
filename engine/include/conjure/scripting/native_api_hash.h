@@ -10,8 +10,8 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x7CDDAD5D5F7EE6DFull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 186
+#define CONJURE_NATIVE_API_HASH 0x3557F10EF11B4F7Aull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 190
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 25
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 302
 
@@ -226,6 +226,14 @@
     X(render, particles_emit, "int32_t (uint64_t entity, int32_t count)") \
     X(render, line_set_points, "int32_t (uint64_t entity, const conjure_vec3 *points, int32_t count)") \
     X(render, trail_clear, "int32_t (uint64_t entity)") \
+    X(scene, request_tracked, "int32_t (const char *path, int32_t length, const conjure_uuid *scene, int32_t " \
+      "additive, uint32_t *request)") \
+    X(scene, load_result, "int32_t (uint32_t request, int32_t *done, char *utf8, int32_t capacity)") \
+    X(camera, drawn_ray, "int32_t (uint64_t camera, const conjure_vec2 *screenPixels, const conjure_vec4 " \
+      "*viewport, conjure_vec3 *outOrigin, conjure_vec3 *outDirection)") \
+    X(sprite_animation, read_frame, "int32_t (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, " \
+      "uint64_t *run, uint64_t *entries, uint64_t *latest, int32_t *index, int32_t " \
+      "*count, double *position)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -443,6 +451,15 @@
     X(render, particles_emit, int32_t, (uint64_t entity, int32_t count)) \
     X(render, line_set_points, int32_t, (uint64_t entity, const conjure_vec3 *points, int32_t count)) \
     X(render, trail_clear, int32_t, (uint64_t entity)) \
+    X(scene, request_tracked, int32_t, \
+      (const char *path, int32_t length, const conjure_uuid *scene, int32_t additive, uint32_t *request)) \
+    X(scene, load_result, int32_t, (uint32_t request, int32_t *done, char *utf8, int32_t capacity)) \
+    X(camera, drawn_ray, int32_t, \
+      (uint64_t camera, const conjure_vec2 *screenPixels, const conjure_vec4 *viewport, conjure_vec3 *outOrigin, \
+      conjure_vec3 *outDirection)) \
+    X(sprite_animation, read_frame, int32_t, \
+      (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, uint64_t *run, uint64_t *entries, \
+      uint64_t *latest, int32_t *index, int32_t *count, double *position)) \
     /* end of table */
 
 // The same for the entries after the bindings marker only (the fifteen bindings groups, R26/R64).
@@ -630,6 +647,15 @@
     X(render, particles_emit, int32_t, (uint64_t entity, int32_t count)) \
     X(render, line_set_points, int32_t, (uint64_t entity, const conjure_vec3 *points, int32_t count)) \
     X(render, trail_clear, int32_t, (uint64_t entity)) \
+    X(scene, request_tracked, int32_t, \
+      (const char *path, int32_t length, const conjure_uuid *scene, int32_t additive, uint32_t *request)) \
+    X(scene, load_result, int32_t, (uint32_t request, int32_t *done, char *utf8, int32_t capacity)) \
+    X(camera, drawn_ray, int32_t, \
+      (uint64_t camera, const conjure_vec2 *screenPixels, const conjure_vec4 *viewport, conjure_vec3 *outOrigin, \
+      conjure_vec3 *outDirection)) \
+    X(sprite_animation, read_frame, int32_t, \
+      (uint64_t entity, char *utf8, int32_t capacity, uint64_t *clip, uint64_t *run, uint64_t *entries, \
+      uint64_t *latest, int32_t *index, int32_t *count, double *position)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h
