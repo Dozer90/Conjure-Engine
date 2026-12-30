@@ -615,6 +615,40 @@ public sealed class MirrorDefaultsProbe : ScriptBehaviour
     }
 }
 
+/// <summary>Queue two bursts behind creation and record when the target becomes live.</summary>
+public sealed class ReservedParticleProbe : ScriptBehaviour
+{
+    public int During = -1;
+    public int After = -1;
+    public string Invalid = "";
+    public string Result = "";
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (Result.Length == 0)
+        {
+            Result = ProbeSupport.Catch(MakeEmitter);
+        }
+    }
+
+    private void MakeEmitter()
+    {
+        Entity target;
+        using (ComponentQuery query = ComponentQuery.Begin<LocalTransform>())
+        {
+            target = Conjure.Entity.Create("NewEmitter");
+            ParticleEmitter settings = ParticleEmitter.Default;
+            settings.Rate = 0.0f;
+            target.AddComponent(settings);
+            During = target.IsAlive ? 1 : 0;
+            Invalid = ProbeSupport.Catch(() => Particles.Emit(target, 0));
+            Particles.Emit(target, 2);
+            Particles.Emit(target, 3);
+        }
+        After = target.IsAlive ? 1 : 0;
+    }
+}
+
 /// <summary>Record each result, including the stale object after its destruction has settled.</summary>
 public sealed class ParticleEmitProbe : ScriptBehaviour
 {

@@ -603,6 +603,7 @@ namespace conjure::editor::ui {
           const script_key &script,
           const moved_items &moved
         ) {
+            std::vector<persist_request> requests = {};
             for (const core::uuid &object : moved.objects) {
                 const std::optional<usize> index = selection.script_index(context, object, script);
                 if (!index.has_value()) {
@@ -613,8 +614,11 @@ namespace conjure::editor::ui {
                     persist_request request = {};
                     request.entity = context.scene().find_guid(object);
                     request.path = std::format("{}.scripts[{}].fields{}", SCRIPT_SECTION, *index, moved.path);
-                    pin_or_warn(context, std::move(request));
+                    requests.push_back(std::move(request));
                 }
+            }
+            for (const auto &error : context.play().pin_many(requests)) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", support::failure_text("Couldn't pin this item.", error.message()));
             }
         }
 #endif
@@ -2939,6 +2943,14 @@ namespace conjure::editor::ui {
             }
         }
         if (changed) {
+            // Keep only the rounding of the item committed on this press. Reading the live list
+            // next frame instead would also accept a replacement made by the running script.
+            if (!mListEdit.committedList.empty()) {
+                const auto committed = value.at_pointer(mListEdit.committedList);
+                if (committed.is_array()) {
+                    mListEdit.original = core::json::document::from_value(committed);
+                }
+            }
             const auto written = support::run_command(
               context,
               "component.set",

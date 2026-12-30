@@ -352,6 +352,7 @@ namespace conjure::editor::ui {
         u32 grip = 0;
         usize from = 0;
         usize startCount = 0;                   // nonzero only between the press and the next frame
+        std::string committedList = {};         // list edited by the text field losing focus to the grip
         bool focusLast = false;
         bool choosing = false;                  // a row menu or a Shift + click owns 'from' and 'original'
         core::json::document original = {};

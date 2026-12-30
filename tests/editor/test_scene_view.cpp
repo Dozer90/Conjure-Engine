@@ -1925,7 +1925,12 @@ TEST_SUITE("editor/scene_view") {
         CHECK(layered.postProcess.bloomIntensity == 0.75f);
         const auto diagnostic = editor.ok("render.resolved_settings");
         CHECK(diagnostic.root()["sources"]["postProcess"].as_string() == "scene");
-        CHECK(diagnostic.root()["settings"]["postProcess"]["exposureCompensation"].as_f32() == 0.0f);
+        CHECK(diagnostic.root()["settings"]["postProcess"]["exposureCompensation"].as_f32() == 1.5f);
+        CHECK(diagnostic.root()["settings"]["postProcess"]["bloomIntensity"].as_f32() == 0.75f);
+        context.user_settings().matchGameExposure = false;
+        const auto independent = editor.ok("render.resolved_settings");
+        CHECK(independent.root()["settings"]["postProcess"]["exposureCompensation"].as_f32() == 0.0f);
+        context.user_settings().matchGameExposure = true;
         request.debugView = "ambient_occlusion";
         (void) editor.ok("view.set_debug_view", core::json::object({{"mode", request.debugView}}));
         CHECK(picture().settingsOverride == INHERIT);

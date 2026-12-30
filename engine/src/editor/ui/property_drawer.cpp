@@ -3315,16 +3315,19 @@ namespace conjure::editor::ui {
         const u64 revision = walk.objects != nullptr ? walk.objects->revision : 0;
         const usize count = value.root().size();
         if (edit.owner == owner) {
-            // Pressing the grip can commit text here or in another field. Wait one frame to read
-            // back that edit, including any rounding, but never follow an index into a resized list.
+            // A shared item write updates the previous picture with the committed value. Read it
+            // before this frame compares the list again. The game may have swapped two items since.
             const bool starting = edit.startCount != 0;
-            const bool stale = starting ? count != edit.startCount :
-              edit.original != value || (!edit.focusLast && edit.revision != revision);
+            if (starting && walk.values != nullptr && walk.values->selection != nullptr) {
+                edit.original = walk.values->selection->lists[walk.pointer].items;
+            }
+            const bool stale = edit.original != value ||
+              (starting ? count != edit.startCount : !edit.focusLast && edit.revision != revision);
             if (edit.frame + 1 != frame || !group.open() || stale) {
                 edit = {};
             } else if (starting) {
                 edit.startCount = 0;
-                edit.original = value;
+                edit.committedList.clear();
                 edit.revision = revision;
                 walk.describe_drag(known, value.root()[edit.from]);
             }
@@ -3357,9 +3360,8 @@ namespace conjure::editor::ui {
           walk.assetParts->picker != nullptr && known.assetType == asset_picker::TEXTURE;
         const u32 lines = known.choices ? enum_lines(&*known.choices) : texture ? 2u : 1u;
         const auto range = group.list_rows(walk.pointer, count, lines, focus);
-        // An index still refers to the intended item only while this list is unchanged. Retire the
-        // value widgets on a change, even when all objects made the same change. The per-object check
-        // at commit also catches changes to another object after the last comparison.
+        // A shared edit relies on all objects still showing the same list. On one object a running
+        // timer may change the value being typed over, but a resize can put another item at its index.
         const auto previousScope = walk.valueScope;
         std::string itemScope = {};
         if (walk.values != nullptr && walk.values->selection != nullptr) {
@@ -3374,8 +3376,10 @@ namespace conjure::editor::ui {
                 }
             }
             itemScope = std::format("{}/{}", previousScope, picture.version);
-            walk.valueScope = itemScope;
+        } else {
+            itemScope = std::format("{}/length/{}", previousScope, count);
         }
+        walk.valueScope = itemScope;
         bool changed = false;
         std::optional<usize> remove = {};
         json_member_info element = known;
@@ -3431,6 +3435,13 @@ namespace conjure::editor::ui {
             drawItem(*range.editing);
         }
         walk.valueScope = previousScope;
+        // Include a field that committed later in the same draw, even in a row below the grip.
+        if (edit.owner == owner && edit.startCount != 0 && (walk.values == nullptr || !walk.values->selection)) {
+            edit.original = value;
+            if (changed) {
+                edit.committedList = walk.pointer;
+            }
+        }
         if (append) {
             value.push_back(next.root().is_null() ? *known.newItem : next);
             edit = {};
@@ -3506,6 +3517,16 @@ namespace conjure::editor::ui {
         props.changeLabel = marks.changeLabel;
         props.valueClicks = true;
         props.pasteScope = walk.valueScope;
+        // A replacement removes every index beyond its new end. Another selected object can
+        // have a longer list than the one shown, so check its own pins through the entire tail.
+        const auto replaced = [&](const core::json::document &next) {
+            if (list != nullptr && next.root().is_array() && walk.marks != nullptr && walk.marks->itemsShifted) {
+                const usize end = compared ? std::numeric_limits<usize>::max() : value.root().size();
+                if (next.root().size() < end) {
+                    walk.marks->itemsShifted(walk.here(field, true), next.root().size(), end);
+                }
+            }
+        };
         if (compared && selection->difference(walk.pointer).mixed) {
             // A list with different contents has no common order to edit by index. Its menu
             // still replaces the whole list with the default or a compatible clipboard value.
@@ -3518,6 +3539,7 @@ namespace conjure::editor::ui {
             (void) kit::text_field(VALUE_KEY, empty, {.marks = flags}, row.line(0));
             const auto answer = walk.answer_menu(clicks_of(row), walk.here(field, true), marks, value.root(), readOnly);
             if (answer.value) {
+                replaced(*answer.value);
                 selection->replace(walk.path, walk.pointer, *answer.value);
             }
             return false;
@@ -3547,6 +3569,7 @@ namespace conjure::editor::ui {
             }
         }
         if (answer.value.has_value()) {
+            replaced(*answer.value);
             value = std::move(*answer.value);
             changed = true;
         }

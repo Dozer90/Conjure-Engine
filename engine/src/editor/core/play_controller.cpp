@@ -782,6 +782,23 @@ namespace conjure::editor {
         return result;
     }
 
+    std::vector<core::error> play_controller::pin_many(std::span<const persist_request> requests) {
+        std::vector<core::error> errors = {};
+        const u64 before = mPinsAdded;
+        for (const auto &request : requests) {
+            const auto result = mPersist.pin(*mContext, snapshot(), request);
+            if (!result.has_value()) {
+                errors.push_back(result.get_error());
+            } else if (result.value().added) {
+                ++mPinsAdded;
+            }
+        }
+        if (mPinsAdded != before) {
+            emit_persist_changed();
+        }
+        return errors;
+    }
+
     core::result<usize> play_controller::unpin(const persist_unpin_request &request) {
         if (mState == play_state::EDITING) {
             return core::make_error(

@@ -768,6 +768,8 @@ stored path. Pins of other coordinates share that entry, so Stop applies and cou
 A live object keeps its original level for pins even after reparenting or Keep. Reloading the same scene
 can restore a pin by object id. A different level can contain a copy with the same id after Save As. That copy neither inherits
 the pin nor sends its own pin back to the original object at Stop. Stop reports the displaced pin as destroyed.
+An Inspector edit that promotes item pins on several objects sends one `persist.changed` with the final
+list. Each new pin still counts separately.
 If a captured entity reference cannot be retargeted at its recorded JSON path, that pin fails
 before the component is written. The other pins can still apply.
 A running script's `started` and `created` flags are runtime state
@@ -1069,9 +1071,9 @@ and Play/Stop path. The workspace registers a weak query with the editor context
 `project.open` and `editor.quit` refuse to lose waiting settings and list their source paths unless the
 request includes `discard: true`. Saving a scene leaves those settings waiting.
 
-`render.resolved_settings` reports the Scene panel's 2D post-processing skip in `postProcessDisabled` when the
-camera is omitted or `"editor"`. Game and entity cameras use their own post-processing switch. The returned
-settings keep their configured values in either view mode.
+`render.resolved_settings` with the camera omitted or `"editor"` reports the Scene panel's matched exposure.
+`postProcessDisabled` covers both 2D and matching a camera with effects off. Group sources stay local to the
+editor. Game and entity cameras use their own post-processing switch. Disabling effects keeps configured values.
 
 The shell after editor UX round 2 (2026-12-09):
 - Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only
@@ -1142,9 +1144,12 @@ The shell after editor UX round 2 (2026-12-09):
   Hierarchy. The chevron opens a searchable scene list. Drop a Hierarchy row on an editable link to replace
   it. Drop it on Add or the list heading to append it. A folded heading stays folded on a drop. Add shows
   an outline for compatible asset drops. Script arrays and lists submit visible rows plus the active text
-  edit until its final frame. A grip reads the list and revision one frame after the press finishes typing.
+  edit until its final frame. A grip remembers the list on press, including any text committed by that press.
+  The next frame takes the revision after that commit and rejects even a same-length list change.
+  A resize ends an unfinished item edit. On one object, a running value can change without ending the edit.
   The drag shows object names and icons or enum names. A valid release writes once through component.set.
   In Play, moving or removing an item that changes a pinned index widens the pin to the whole list.
+  Reset and Paste do the same for pins beyond the new end of a list, including on a mixed selection.
   The bin changes length and the slot's cross only clears the reference. Fixed reflection arrays keep
   their length. Only the Inspector requests the missing field paths alongside the normal GUID or null
   representation of reflected components.
@@ -1161,7 +1166,8 @@ The shell after editor UX round 2 (2026-12-09):
   The Lit 3D Scene and an editor capture resolve the same camera as Game. When it overrides post-processing
   they take its exposure mode, manual EV100, compensation, limits and adaptation speeds. Bloom and tonemapping
   still come from the project's defaults and the winning scene layer. An automatic view meters its own image.
-  The switch does not affect 2D, ambient occlusion, cameras without post-processing or render.resolved_settings.
+  When the game camera skips post-processing, matching turns the effects off in the Scene too.
+  The switch does not affect 2D or ambient occlusion.
 - Scene right clicks share the Hierarchy row menu and the left button's pick. Releasing over empty space
   offers Create empty at the asset drop point. Hold right in 3D to look around and fly with WASD and E/Q.
   Shift triples speed. The wheel scales it by 1.2 per notch, with the speed saved on release under

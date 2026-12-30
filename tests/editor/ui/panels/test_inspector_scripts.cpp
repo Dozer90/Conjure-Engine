@@ -22,6 +22,7 @@
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/play_edit_log.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
@@ -1249,6 +1250,62 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
         (void) view.editor.ok("play.stop");
         CHECK(view.holds(a, 1, R"({"Items":[5,8]})"));
         CHECK(view.holds(b, 0, R"({"Items":[5,8]})"));
+    }
+
+    TEST_CASE("inspector_scripts - a mixed list reset keeps a removed pin on the longer list") {
+        rig view = {};
+        view.load({squad()});
+        const auto a = view.make("A", {{"Game.Squad", R"({"Items":[1,2,3,4]})"}});
+        const auto b = view.make("B", {{"Game.Squad", R"({"Items":[8,9]})"}});
+        view.play({a, b});
+        auto &play = view.editor.context().play();
+        persist_request request = {};
+        request.entity = view.editor.scene().find_guid(uuid_of(a));
+        request.path = std::format("{}.scripts[0].fields.Items[3]", SCRIPT_SECTION);
+        CONJURE_REQUIRE_OK(play.pin(request));
+        view.choose(view.row("Items"), RESET_VALUE_ITEM);
+        const auto &entries = play.persisted().entries();
+        REQUIRE(entries.size() == 1);
+        CHECK(entries[0].entity == uuid_of(a));
+        CHECK(entries[0].pointer == "/scripts/0/fields/Items");
+        (void) view.editor.ok("play.stop");
+        CHECK(view.holds(a, 0, R"({"Items":[2,5,8]})"));
+        CHECK(view.holds(b, 0, R"({"Items":[8,9]})"));
+    }
+
+    TEST_CASE("inspector_scripts - shared list removal publishes one complete pin change") {
+        rig view = {};
+        view.load({squad()});
+        const auto [a, b] = view.create_pair({{"Game.Squad"}});
+        view.play({a, b});
+        auto &play = view.editor.context().play();
+        for (const auto &object : {a, b}) {
+            persist_request request = {};
+            request.entity = view.editor.scene().find_guid(uuid_of(object));
+            request.path = std::format("{}.scripts[0].fields.Items[1]", SCRIPT_SECTION);
+            CONJURE_REQUIRE_OK(play.pin(request));
+        }
+        const auto before = play.pins_added();
+        view.editor.clear_events();
+        view.press(view.keyed("remove_item", view.row("Items/0").bounds).id);
+        CHECK(play.pins_added() == before + 2);
+        usize notifications = 0;
+        for (const auto &event : view.editor.events()) {
+            if (event.name == "persist.changed") {
+                ++notifications;
+                const auto entries = event.data.root()["entries"];
+                REQUIRE(entries.size() == 2);
+                CHECK(entries[0]["entity"].as_string() != entries[1]["entity"].as_string());
+                for (const auto entry : entries) {
+                    CHECK(entry["path"].as_string().ends_with(".fields.Items"));
+                }
+            }
+        }
+        CHECK(notifications == 1);
+        view.editor.clear_events();
+        view.press(view.keyed("remove_item", view.row("Items/0").bounds).id);
+        CHECK_FALSE(view.editor.saw_event("persist.changed"));
+        (void) view.editor.ok("play.stop");
     }
 
     TEST_CASE("inspector_scripts - copying and pins ask for one object") {

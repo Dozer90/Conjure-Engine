@@ -509,6 +509,18 @@ namespace conjure::editor {
         return chosen.view;
     }
 
+    std::optional<resolved_camera> scene_exposure_camera(
+      editor_context &context,
+      renderer::render_target_id target,
+      editor_context::shading_mode mode
+    ) {
+        if (context.current_view_mode() == editor_context::view_mode::TWO_D ||
+          mode != editor_context::shading_mode::LIT || !context.user_settings().matchGameExposure) {
+            return std::nullopt;
+        }
+        return game_camera(context, target);
+    }
+
     renderer::render_view scene_panel_view(
       editor_context &context,
       renderer::render_target_id target,
@@ -517,11 +529,8 @@ namespace conjure::editor {
         const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
         auto view = make_editor_camera_view(context.camera(), target, !twoD);
         apply_debug_view(view, mode);
-        if (twoD || mode != editor_context::shading_mode::LIT || !context.user_settings().matchGameExposure) {
-            return view;
-        }
         // Local volume weights depend on the two poses at extraction, even without a camera override.
-        const auto game = game_camera(context, target);
+        const auto game = scene_exposure_camera(context, target, mode);
         constexpr auto POST = renderer::view_settings_override_flags::POST_PROCESS;
         if (!game) {
             return view;

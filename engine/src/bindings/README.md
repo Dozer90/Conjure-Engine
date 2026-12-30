@@ -12,6 +12,9 @@ private); `physics`, `audio` and `renderer` compile in under their `CONJURE_WITH
 compiled-out group. Design: `docs/design/15_bindings.md`; ARCHITECTURE 4.6 and 6;
 `docs/design/09_cross_area_resolutions.md` R5, R26, R48-R50, R55-R57, R61, R64.
 
+`Particles.Emit` queues a valid burst on a reserved object alongside its other writes until the last
+component query closes. A live emitter and an invalid count still go straight to the native entry.
+
 ## Public headers (`conjure/bindings/`)
 
 | Header | Main types |

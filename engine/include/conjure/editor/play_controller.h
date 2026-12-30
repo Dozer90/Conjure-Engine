@@ -6,6 +6,7 @@
 #include "conjure/editor/undo_stack.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
@@ -104,7 +105,7 @@ namespace conjure::editor {
             u64 mEndedFixedSteps = 0;
             u64 mStateChanges = 0;
             u64 mSessionChanges = 0;
-            u64 mPinsAdded = 0;                         // pin() calls that added an entry, over every session
+            u64 mPinsAdded = 0;                         // requests that added an entry, over every session
             f64 mEndedSimulationTime = 0.0;
             bool mWarnedUnrecordedEdit = false;
             bool mWarnedFileEdit = false;
@@ -324,7 +325,13 @@ namespace conjure::editor {
             [[nodiscard]] core::result<persist_pin_result> pin(const persist_request &request);
 
             /// <summary>
-            /// How many pin() calls added an entry (persist_pin_result::added) since the controller was made, over
+            /// Pins several values in order for one Inspector edit. Keeps each success, returns the individual
+            /// errors, and emits persist.changed once with the final list if any request added a pin.
+            /// </summary>
+            [[nodiscard]] std::vector<core::error> pin_many(std::span<const persist_request> requests);
+
+            /// <summary>
+            /// How many requests added an entry (persist_pin_result::added) since the controller was made, over
             /// every play session: the Inspector's pins, Alt+click, entity pins and the protocol's play.persist alike.
             /// A request an existing pin covered, an unpin and play.start's clearing of the list do not move it. The
             /// workspace brings the Persist panel forward when it grows.

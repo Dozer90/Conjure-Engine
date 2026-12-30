@@ -139,6 +139,13 @@ namespace conjure::editor {
       renderer::render_target_id target
     );
 
+    /// <summary>The game camera whose exposure the lit 3D Scene follows, if matching is active.</summary>
+    [[nodiscard]] std::optional<resolved_camera> scene_exposure_camera(
+      editor_context &context,
+      renderer::render_target_id target,
+      editor_context::shading_mode mode
+    );
+
     /// <summary>
     /// resolve_camera's view alone.
     /// </summary>

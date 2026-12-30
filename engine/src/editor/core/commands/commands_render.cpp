@@ -14,6 +14,7 @@
     #include "conjure/ecs/query.h"
     #include "conjure/ecs/world.h"
     #include "conjure/renderer/components.h"
+    #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/scene/components.h"
     #include "conjure/scene/scene.h"
@@ -182,6 +183,32 @@ namespace conjure::editor::support {
             return named;
         }
 
+        // Both cameras start at the scene layer, before either set of volumes. Match just the
+        // exposure fields, leaving the editor's group sources, bloom, tone mapping, and SSAO alone.
+        void resolve_editor_view(editor_context &context, renderer::resolved_render_settings &resolved) {
+            resolved.postProcessDisabled = context.current_view_mode() == editor_context::view_mode::TWO_D;
+            if (!context.has_scene()) {
+                return;
+            }
+            auto game = resolved;
+            engine::apply_volume_settings(context.world(), context.camera().position(), resolved);
+            const auto camera = scene_exposure_camera(context, {}, context.current_shading_mode());
+            if (!camera) {
+                return;
+            }
+            const auto &view = camera->view;
+            if (has_flag(view.flags, renderer::view_flags::NO_POST_PROCESS)) {
+                resolved.postProcessDisabled = true;
+                return;
+            }
+            if (has_flag(view.settingsOverride, renderer::view_settings_override_flags::POST_PROCESS)) {
+                renderer::match_exposure(resolved.settings.postProcess, view.postProcess);
+            } else {
+                engine::apply_volume_settings(context.world(), camera->entity, game);
+                renderer::match_exposure(resolved.settings.postProcess, game.settings.postProcess);
+            }
+        }
+
         /// <summary>
         /// The result of render.resolved_settings for a resolution over 'candidates'.
         /// </summary>
@@ -245,10 +272,7 @@ namespace conjure::editor::support {
                 engine::apply_volume_settings(context.world(), named.entity, resolved);
                 resolved = renderer::resolve_camera_settings(resolved, *named.camera, named.overrides);
             } else {
-                if (context.has_scene()) {
-                    engine::apply_volume_settings(context.world(), context.camera().position(), resolved);
-                }
-                resolved.postProcessDisabled = context.current_view_mode() == editor_context::view_mode::TWO_D;
+                resolve_editor_view(context, resolved);
             }
             CONJURE_TRY_ASSIGN(core::json::document result, describe_resolution(resolved, candidates));
             command_outcome outcome = {};
@@ -345,7 +369,9 @@ namespace conjure::editor::support {
             "Returns the rendering settings and source of each group, including anti-aliasing. Omitting camera or "
             "using \"editor\" gives the Scene panel's settings from engine defaults, the project's rendering.defaults "
             "and each group's winning render_settings component. For every view, local Post Process Volumes blend "
-            "at the current camera position. In 2D the Scene panel skips post-processing, so "
+            "at the current camera position. With Match Game Exposure on, the lit 3D Scene takes the game "
+            "camera's exposure or skips post-processing if the camera does. Group sources still describe "
+            "the editor's own layers. In 2D the Scene panel skips post-processing, so "
             "postProcessDisabled is true for the editor camera. For \"game\" or a camera entity (guid, path or name), "
             "the camera's post_process groups apply on top and its own post-processing switch determines "
             "postProcessDisabled. The settings retain their configured values in both cases. "

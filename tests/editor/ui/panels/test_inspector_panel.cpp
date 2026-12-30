@@ -5127,6 +5127,43 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
     }
 
+    TEST_CASE("inspector_panel - replacing a list promotes only pins beyond its new length") {
+        script_list_rig rig = {};
+        rig.numbers();
+        rig.set_items(core::json::array({10, 20, 30, 40}));
+        auto &editor = rig.editor;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        rig.refresh();
+        rig.refresh();
+        constexpr std::string_view PATH = "/scripts/0/fields/Items";
+        const auto item = std::format("{}/3", PATH);
+        alt_click_row(editor, rig.panel, rig.scope, SCRIPT_SECTION, item);
+        REQUIRE(pins(editor).size() == 1);
+        REQUIRE(pins(editor)[0].pointer == item);
+        capture_clipboard();
+        auto action = PASTE_VALUE_ITEM;
+        auto expected = core::json::array({7, 9});
+        SUBCASE("paste a shorter list") {
+            gClipboard = "[7,9]";
+        }
+        SUBCASE("reset to a shorter default") {
+            action = RESET_VALUE_ITEM;
+            expected = core::json::array({2, 5, 8});
+        }
+        SUBCASE("the pinned index survives a paste") {
+            gClipboard = "[4,3,2,1]";
+            expected = core::json::array({10, 20, 30, 1});
+        }
+        open_field_menu(editor, rig.panel, rig.scope, SCRIPT_SECTION, kit::widget_kind::PROPERTY_GROUP, PATH);
+        REQUIRE(can_choose(action));
+        click_menu_item(editor, rig.panel, rig.scope, action);
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].pointer == (expected.root().size() == 4 ? std::string_view(item) : PATH));
+        (void) editor.ok("play.stop");
+        CHECK(rig.items() == expected);
+    }
+
     TEST_CASE("inspector_panel - the first grip drag commits typed text and moves the updated item") {
         using kind = scripting::script_field_kind;
         script_list_rig rig = {};
@@ -5196,6 +5233,72 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         rig.mouse(to, true);
         rig.mouse(to, false);
         CHECK(rig.items() == next);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a pending item number survives a timer but not a resized list") {
+        script_list_rig rig = {};
+        rig.numbers();
+        rig.set_items(core::json::array({2, 5, 8}));
+        auto &editor = rig.editor;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        rig.refresh();
+        rig.refresh();
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto scripts = runtime.scripts_of(editor.scene().find_guid(uuid_of(rig.guid)));
+        REQUIRE(scripts.size() == 1);
+        ImGui::ActivateItemByID(number_in(SCRIPT_SECTION, "/scripts/0/fields/Items/1", 0).id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        rig.refresh();
+        rig.refresh();
+        kit_test::type_text("6");
+        rig.refresh();
+        REQUIRE(rig.items() == core::json::array({2, 5, 8}));
+        auto next = core::json::array({2, 4, 8});
+        SUBCASE("the game updates the number being edited") {}
+        SUBCASE("the game removes the first item") {
+            next = core::json::array({5, 8});
+        }
+        SUBCASE("the game inserts a first item") {
+            next = core::json::array({9, 2, 5, 8});
+        }
+        CONJURE_REQUIRE_OK(runtime.set_field(scripts[0], scripting::script_name_hash("Items"), next.root()));
+        rig.refresh();
+        REQUIRE(rig.items() == next);
+        kit_test::key(ImGuiKey_Enter, true);
+        rig.refresh();
+        kit_test::key(ImGuiKey_Enter, false);
+        rig.refresh();
+        CHECK(rig.items() == (next.root().size() == 3 ? core::json::array({2, 6, 8}) : next));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a same-size swap on the grip press cancels the move") {
+        script_list_rig rig = {};
+        rig.numbers();
+        rig.set_items(core::json::array({2, 5, 8}));
+        auto &editor = rig.editor;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        rig.refresh();
+        rig.refresh();
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto scripts = runtime.scripts_of(editor.scene().find_guid(uuid_of(rig.guid)));
+        REQUIRE(scripts.size() == 1);
+        REQUIRE(rig.items() == core::json::array({2, 5, 8}));
+        const auto from = rig.control(2, "move_item").bounds.centre();
+        const math::vec2 to(from.x, rig.control(0, "move_item").bounds.min.y + 1.0f);
+        rig.mouse(from, false);
+        rig.mouse(from, true);
+        const auto swapped = core::json::array({2, 8, 5});
+        const auto revision = editor.context().revision();
+        CONJURE_REQUIRE_OK(runtime.set_field(scripts[0], scripting::script_name_hash("Items"), swapped.root()));
+        REQUIRE(editor.context().revision() == revision);
+        REQUIRE(rig.items() == swapped);
+        rig.mouse(to, true);
+        rig.mouse(to, false);
+        CHECK(rig.items() == swapped);
         (void) editor.ok("play.stop");
     }
 

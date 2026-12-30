@@ -2019,6 +2019,56 @@ TEST_SUITE("bindings/bindings_managed") {
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     TEST_CASE(
+      "bindings_managed - Particles.Emit waits for a reserved emitter and preserves both bursts [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        const std::filesystem::path assembly = test_scripts_assembly();
+        REQUIRE(std::filesystem::is_regular_file(assembly));
+        headless_engine_options options = {};
+        options.jobThreadCount = 0;
+        options.enablePhysics = false;
+        options.enableAudio = false;
+        options.enableScripting = true;
+        options.gameAssembly = &assembly;
+        options.addSubsystems = &add_bindings;
+        headless_engine engine(options);
+        REQUIRE(engine.renderer_enabled());
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(engine.context().scripting);
+        REQUIRE(runtime.is_assembly_loaded());
+        const auto owner = engine.active_scene().create_entity(core::string_id("Owner"));
+        CONJURE_REQUIRE_OK(owner);
+        const auto probe = runtime.add_script(
+          owner.value(),
+          scripting::script_name_hash("Conjure.TestScripts.ReservedParticleProbe"),
+          core::json::document::object().root()
+        );
+        REQUIRE(probe.is_valid());
+        engine.step_frames(2);
+        const auto collected = runtime.collect_entry_fields(probe);
+        CONJURE_REQUIRE_OK(collected);
+        const auto fields = collected.value().root();
+        CHECK(fields["During"].as_i64(-1) == 0);
+        CHECK(fields["Invalid"].as_string() == "ArgumentOutOfRangeException");
+        CHECK(fields["Result"].as_string() == "none");
+        CHECK(fields["After"].as_i64(-1) == 1);
+
+        auto &instance = *engine.context().renderer;
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(32, 32);
+        const auto target = instance.create_render_target(targetDesc);
+        CONJURE_REQUIRE_OK(target);
+        renderer::render_view view = {};
+        view.target = target.value();
+        view.cameraPosition.z = 3.0f;
+        view.viewFromWorld[3].z = -3.0f;
+        instance.submit_view(view);
+        engine.step_frames(1);
+        CHECK(instance.stats().spritesDrawn == 5);
+        instance.destroy_render_target(target.value());
+    }
+
+    TEST_CASE(
       "bindings_managed - Particles.Emit preserves the burst size and maps invalid calls [dotnet]" *
       doctest::timeout(120)
     ) {

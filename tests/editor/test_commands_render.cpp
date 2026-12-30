@@ -16,6 +16,7 @@
     #include "conjure/ecs/component_registry.h"
     #include "conjure/ecs/world.h"
     #include "conjure/editor/editor_context.h"
+    #include "conjure/editor/user_settings.h"
     #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/render_settings.h"
@@ -447,6 +448,7 @@ TEST_SUITE("editor/commands_render") {
 
     TEST_CASE("render.resolved_settings - editor and game cameras sample volumes independently") {
         editor_test::headless_editor editor = {};
+        editor.context().user_settings().matchGameExposure = false;
         const auto main = create_entity_with(
           editor, "Main", core::json::object({{"camera", core::json::object({{"isMain", true}})}})
         );
@@ -497,6 +499,48 @@ TEST_SUITE("editor/commands_render") {
         check("game", true);
         (void) editor.ok("component.remove", core::json::object({{"entity", cave}, {"type", "post_process_volume"}}));
         check(inside, false);
+    }
+
+    TEST_CASE("render.resolved_settings - Lit 3D borrows only exposure from the game camera volume") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        context.user_settings().matchGameExposure = true;
+        const auto main = create_entity_with(
+          editor, "Main", core::json::object({{"camera", core::json::object({{"isMain", true}})}})
+        );
+        (void) create_entity_with(editor, "Cave", core::json::object({
+          {"post_process_volume", core::json::object({
+            {"shape", "SPHERE"}, {"radius", 1.0}, {"fadeDistance", 0.0},
+            {"overrideExposureCompensation", true}, {"exposureCompensation", -2.0},
+            {"overrideSsaoRadius", true}, {"ssaoRadius", 3.0},
+          })},
+        }));
+        context.camera().set_look_at(math::vec3(9.0f, 0.0f, 0.0f), math::vec3(0.0f));
+        const auto game = resolved(editor, "game");
+        REQUIRE(game.root()["settings"]["postProcess"]["exposureCompensation"].as_f64() == -2.0);
+        REQUIRE(game.root()["settings"]["ssao"]["radius"].as_f64() == 3.0);
+        const auto matched = resolved(editor, "editor");
+        CHECK(resolved(editor) == matched);
+        CHECK(matched.root()["settings"]["postProcess"]["exposureCompensation"].as_f64() == -2.0);
+        CHECK(matched.root()["settings"]["ssao"]["radius"].as_f64() == 1.0);
+        CHECK(matched.root()["sources"]["postProcess"].as_string() == "project");
+        CHECK_FALSE(matched.root()["postProcessDisabled"].as_bool(true));
+        const auto compensation = [&] {
+            return resolved(editor).root()["settings"]["postProcess"]["exposureCompensation"].as_f64(99.0);
+        };
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", "ambient_occlusion"}}));
+        CHECK(compensation() == 0.0);
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", "lit"}}));
+        CHECK(compensation() == -2.0);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        CHECK(resolved(editor).root()["postProcessDisabled"].as_bool(false));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        context.camera().set_look_at(math::vec3(9.0f, 0.0f, 0.0f), math::vec3(0.0f));
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", main}, {"type", "camera"}, {"enabled", false},
+        }));
+        CHECK(compensation() == 0.0);
+        CHECK_FALSE(resolved(editor).root()["postProcessDisabled"].as_bool(true));
     }
 
     TEST_CASE("render.resolved_settings - volumes respect priority and GUID without replacing scene evidence") {
@@ -638,6 +682,8 @@ TEST_SUITE("editor/commands_render") {
             CHECK(result.root()["settings"]["postProcess"]["bloomIntensity"].as_f64() == doctest::Approx(0.5));
             CHECK(result.root()["settings"]["ssao"]["enabled"].as_bool(false));
         }
+        CHECK(resolved(editor, "editor").root()["postProcessDisabled"].as_bool(false));
+        editor.context().user_settings().matchGameExposure = false;
         CHECK_FALSE(resolved(editor, "editor").root()["postProcessDisabled"].as_bool(true));
     }
 
