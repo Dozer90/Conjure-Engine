@@ -1780,6 +1780,26 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
     }
 
+    TEST_CASE("asset_browser_panel - reveal stays enabled for files and folders past the Windows path limit") {
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [](const testing::temp_directory &directory) { return directory.deep(); };
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.project_directory().native().size() >= testing::PAST_MAX_PATH);
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        SUBCASE("the saved scene") {
+            right_click(editor, panel, scope, row_of(editor, panel, scope, TEST_SCENE));
+        }
+        SUBCASE("its folder") {
+            right_click(editor, panel, scope, row_of(editor, panel, scope, "scenes"));
+        }
+        const auto &reveal = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::SHOW_IN_FOLDER_ITEM));
+        CHECK_FALSE(has_flag(reveal.state, kit::item_state_flags::DISABLED));
+    }
+
     TEST_CASE("regression - an open row menu never acts on the asset that a new row puts in its place") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path assets = editor.project_directory() / "assets";

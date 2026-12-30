@@ -33,6 +33,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
@@ -2886,8 +2887,9 @@ namespace conjure::editor::ui {
         const auto relative = std::string_view(path).substr(ASSET_PATH_SCHEME.size());
         const auto source = root / support::path_from_utf8(relative);
         std::error_code error = {};
-        const bool present = project && (file ? std::filesystem::is_regular_file(source, error) :
-          std::filesystem::is_directory(source, error));
+        const bool present = project && (file ?
+          std::filesystem::is_regular_file(core::native_path(source), error) :
+          std::filesystem::is_directory(core::native_path(source), error));
         if (file || path != ASSET_PATH_SCHEME || !mMove->cut.empty()) {
             kit::menu_separator();
         }
