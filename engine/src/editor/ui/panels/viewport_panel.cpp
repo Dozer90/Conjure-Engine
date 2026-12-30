@@ -1043,11 +1043,7 @@ namespace conjure::editor::ui {
                 }
 
                 [[nodiscard]] f32 pixel_size(const math::vec3 &point) const override {
-                    // The clip height of a metre across the view, and the w that divides it at the point.
-                    const math::vec4 row = glm::transpose(mClipFromWorld)[1];
-                    const f32 depth = std::max((mClipFromWorld * math::vec4(point, 1.0f)).w, PROJECTION_MIN_W);
-                    const f32 metre = glm::length(math::vec3(row)) * std::max(mPicture.height(), 1.0f) * 0.5f;
-                    return metre > 0.0f ? mScale * depth / metre : 1.0f;
+                    return overlay_pixel_size(mClipFromWorld, point, mPicture.height(), mScale);
                 }
 
                 // The colour of the lines that follow.
@@ -1150,6 +1146,9 @@ namespace conjure::editor::ui {
         // The Scene panel keeps coverage for the theme and grid where an editor capture shows opaque grey.
         auto view = scene_panel_view(context, {}, context.current_shading_mode());
         view.flags |= renderer::view_flags::KEEP_COVERAGE_ALPHA;
+        if (context.current_view_mode() == editor_context::view_mode::TWO_D && context.debug_draw().grid) {
+            view.flags |= renderer::view_flags::HIDE_SKYLIGHT_BACKGROUND;
+        }
         // The box preview replaces the selection even on the frame it crosses the drag threshold. Its
         // candidates are gathered when the panel draws, too late to take the silhouettes out of this view.
         bool preview = is_drawing_box();

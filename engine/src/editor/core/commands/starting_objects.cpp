@@ -202,6 +202,8 @@ namespace conjure::editor::support {
 #endif
         } else if (object->group == "Shape") {
             CONJURE_TRY_ASSIGN(components, shape_components(context, kind));
+        } else if (kind == "skylight") {
+            components.set("conjure.renderer.skylight", core::json::document::object());
         } else if (object->group == "Light") {
             const char *type = kind == "point" ? "POINT" : (kind == "spot" ? "SPOT" : "DIRECTIONAL");
             auto light = core::json::object({{"type", type}});
@@ -230,10 +232,18 @@ namespace conjure::editor::support {
         if (!args.contains("name")) {
             expanded.set("name", pictureName.empty() ? object->name : std::string_view(pictureName));
         }
-        if (args.contains("position")) {
-            CONJURE_TRY_ASSIGN(const auto position, read_vec3(args["position"], "args.position"));
-            components.set("transform", core::json::object({{"position", vec3_json(position)}}));
-            expanded.erase("position");
+        if (args.contains("position") || kind == "skylight") {
+            auto pose = core::json::document::object();
+            if (args.contains("position")) {
+                CONJURE_TRY_ASSIGN(const auto position, read_vec3(args["position"], "args.position"));
+                pose.set("position", vec3_json(position));
+                expanded.erase("position");
+            }
+            if (kind == "skylight") {
+                const auto turn = glm::angleAxis(math::radians(-45.0f), math::vec3(1.0f, 0.0f, 0.0f));
+                pose.set("rotation", quat_json(turn));
+            }
+            components.set("transform", pose);
         }
         expanded.set("components", components);
         return expanded;

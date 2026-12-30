@@ -48,6 +48,7 @@ namespace conjure::editor::support {
         starting_object{"directional", "Directional", "Light", 0.0f, NEEDS_RENDERER},
         starting_object{"point", "Point", "Light", 2.0f, NEEDS_RENDERER},
         starting_object{"spot", "Spot", "Light", 2.0f, NEEDS_RENDERER},
+        starting_object{"skylight", "Skylight", "Light", 0.0f, NEEDS_RENDERER},
         starting_object{"camera", "Camera", {}, 0.0f, NEEDS_RENDERER},
         starting_object{"sprite", "Sprite", {}, 0.5f, NEEDS_RENDERER},
         starting_object{"sound", "Sound", {}, 0.0f, NEEDS_AUDIO},

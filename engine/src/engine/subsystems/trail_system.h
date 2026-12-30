@@ -37,6 +37,7 @@ namespace conjure::engine {
                 bool emitting = false;
                 ecs::entity body = ecs::NULL_ENTITY;
                 math::vec3 lastBodyPosition = math::vec3(0.0f);
+                math::quat lastBodyRotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
 
                 void age(f32 delta, f32 lifetime);
                 void record(math::vec3 position, f32 minDistance);

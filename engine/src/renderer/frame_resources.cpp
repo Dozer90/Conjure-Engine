@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -225,23 +226,36 @@ bool frame_resources::ensure_instance_capacity(u32 count) {
 }
 
 bool frame_resources::ensure_sprite_capacity(u32 vertexCount, u32 indexCount) {
-    if (mSpriteVertices == nullptr || vertexCount > mSpriteVertexCapacity) {
-        const u32 capacity = grow(mSpriteVertexCapacity, std::max<u32>(vertexCount, 4));
-        nvrhi::BufferHandle buffer = create_vertex(u64{capacity} * gpu::SPRITE_VERTEX_SIZE, "sprite_vertices");
-        if (buffer == nullptr) {
-            return false;
-        }
-        mSpriteVertices = std::move(buffer);
-        mSpriteVertexCapacity = capacity;
+    if (mSpriteVertices != nullptr && vertexCount <= mSpriteVertexCapacity &&
+        mSpriteIndices != nullptr && indexCount <= mSpriteIndexCapacity) {
+        return true;
     }
-    if (mSpriteIndices == nullptr || indexCount > mSpriteIndexCapacity) {
-        const u32 capacity = grow(mSpriteIndexCapacity, std::max<u32>(indexCount, 6));
-        nvrhi::BufferHandle buffer = create_index(u64{capacity} * sizeof(u32), "sprite_indices");
-        if (buffer == nullptr) {
+    // A smaller retry must still have the old pair and the budget for both replacements.
+    nvrhi::BufferHandle vertices = nullptr;
+    nvrhi::BufferHandle indices = nullptr;
+    u32 vertexCapacity = mSpriteVertexCapacity;
+    u32 indexCapacity = mSpriteIndexCapacity;
+    if (mSpriteVertices == nullptr || vertexCount > vertexCapacity) {
+        vertexCapacity = grow(vertexCapacity, std::max<u32>(vertexCount, 4));
+        vertices = create_vertex(u64{vertexCapacity} * gpu::SPRITE_VERTEX_SIZE, "sprite_vertices");
+        if (vertices == nullptr) {
             return false;
         }
-        mSpriteIndices = std::move(buffer);
-        mSpriteIndexCapacity = capacity;
+    }
+    if (mSpriteIndices == nullptr || indexCount > indexCapacity) {
+        indexCapacity = grow(indexCapacity, std::max<u32>(indexCount, 6));
+        indices = create_index(u64{indexCapacity} * sizeof(u32), "sprite_indices");
+        if (indices == nullptr) {
+            return false;
+        }
+    }
+    if (vertices != nullptr) {
+        mSpriteVertices = std::move(vertices);
+        mSpriteVertexCapacity = vertexCapacity;
+    }
+    if (indices != nullptr) {
+        mSpriteIndices = std::move(indices);
+        mSpriteIndexCapacity = indexCapacity;
     }
     return true;
 }

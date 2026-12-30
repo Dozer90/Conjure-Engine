@@ -38,6 +38,7 @@ namespace conjure::editor::ui {
         // The registered names of the components whose entities get a type icon of their own. Constant-evaluated, so
         // they are hashed and never interned (no allocation); finding their ids takes the registry's lock, so a frame
         // finds them once for all its rows (icon_components_of).
+        constexpr core::string_id HIERARCHY_SKYLIGHT("conjure.renderer.skylight");
         constexpr core::string_id CAMERA_COMPONENT("conjure.renderer.camera");
         constexpr core::string_id HIERARCHY_PANEL_SCRIPT_COMPONENT("conjure.scripting.script_component");
 
@@ -247,6 +248,9 @@ namespace conjure::editor::ui {
         if (has_component(scene, row.entity, ids.camera)) {
             return "entity.camera";
         }
+        if (has_component(scene, row.entity, ids.skylight)) {
+            return "entity.light.skylight";
+        }
         if (has_component(scene, row.entity, ids.script)) {
             return "entity.script";
         }
@@ -262,6 +266,7 @@ namespace conjure::editor::ui {
             return ids;
         }
         ids.camera = context.components().find(CAMERA_COMPONENT);
+        ids.skylight = context.components().find(HIERARCHY_SKYLIGHT);
         ids.script = context.components().find(HIERARCHY_PANEL_SCRIPT_COMPONENT);
         return ids;
     }

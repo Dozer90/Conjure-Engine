@@ -167,7 +167,7 @@ namespace conjure::editor {
             [[nodiscard]] core::result<undo_push> end_transaction(u32 clientId);
 
             /// <summary>
-            /// Forget a drag that restored one number or the same volume's size and offset. Require
+            /// Forget a drag that restored a number, a rotation or the same volume's size and offset. Require
             /// the sole staged pair to match in both directions and session. The transaction stays open.
             /// Ending it empty keeps the cursor, the redo tail, and both history budgets untouched.
             /// </summary>

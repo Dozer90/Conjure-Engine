@@ -78,6 +78,15 @@ namespace conjure::editor {
     /// </summary>
     inline constexpr f32 LIGHT_ARROW_LENGTH = 72.0f;
 
+    // The sun rotates with its parents, even when their scale is negative or zero.
+    struct skylight_pose {
+        ecs::entity parent = ecs::NULL_ENTITY;
+        math::quat parentRotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        math::quat local = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    };
+
+    [[nodiscard]] std::optional<skylight_pose> sun_pose(const ecs::world &world, ecs::entity entity);
+
     /// <summary>
     /// The shape of the light or the camera 'entity' carries, a light before a camera, as its icon; nullopt for an
     /// entity without either, and for one whose values draw nothing (no range, a far plane before the near one).

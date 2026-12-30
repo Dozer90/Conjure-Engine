@@ -24,8 +24,8 @@
 // rule under it), a keyed kit::tree_view of hierarchy_cache's rows under the scene's own heading row, and a footer
 // counting the scene's entities and the selection.
 //
-// - The rows: each entity's type icon (a prefab instance, a camera, a script, a group of children; none for an entity
-//   of no particular type, whose name keeps the column), its name (an unnamed one's short guid) and its child count.
+// - Each row shows the type icon (prefab, camera, Skylight, script or group), the name or short guid and the
+//   child count. Rows with no type icon leave the icon column free.
 //   In play every row keeps two marker columns at its right edge, filled or not, so they
 //   line up down the tree: the dot's at the edge and the pin's just left of it, the child count left of both. No text
 //   names a pin: the pin icon shows when a pin names the entity, the dot while an editor command's change of the
@@ -91,6 +91,7 @@ namespace conjure::editor::ui {
             struct icon_components {
                 ecs::component_id camera = {};
                 ecs::component_id script = {};
+                ecs::component_id skylight = {};
             };
 
         private:
@@ -173,15 +174,14 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The type icon a row of the tree shows: "entity.prefab" for a prefab instance, "entity.camera" for an
-            /// entity with a camera, "entity.script" for one with scripts, "entity.group" for one with children, in
-            /// that order; "" for an entity of no particular type (its name keeps the icon's column). The camera and
-            /// script components are looked up by their registered names, so a module that is not loaded gives none.
+            /// The first matching icon in order of priority. A prefab instance uses "entity.prefab", a camera
+            /// "entity.camera", a Skylight "entity.light.skylight", a scripted entity "entity.script" and a parent
+            /// "entity.group". Otherwise the name keeps the icon column and the result is empty.
             /// </summary>
             [[nodiscard]] static std::string_view type_icon(const editor_context &context, const hierarchy_row &row);
 
             /// <summary>
-            /// type_icon with the camera and script components already looked up (icon_components_of): what each drawn
+            /// type_icon with the icon components already looked up (icon_components_of): what each drawn
             /// row uses, so a frame looks them up once whatever the rows. An invalid id gives no icon of that type.
             /// </summary>
             [[nodiscard]] static std::string_view type_icon(
@@ -191,8 +191,8 @@ namespace conjure::editor::ui {
             );
 
             /// <summary>
-            /// The camera and script components in the context's registry, by their registered names; an invalid id
-            /// for a module that is not loaded, or without a scene.
+            /// The camera, Skylight and script components by registered name. IDs are invalid for unloaded modules
+            /// or when there is no scene.
             /// </summary>
             [[nodiscard]] static icon_components icon_components_of(const editor_context &context);
 

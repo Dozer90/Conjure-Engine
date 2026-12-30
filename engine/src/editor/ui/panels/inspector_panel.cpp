@@ -9,6 +9,7 @@
 #include "editor/ui/clip_kinds.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/skylight_rows.h"
 #include "editor/ui/panels/asset_parts.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/inspector_selection.h"
@@ -220,6 +221,9 @@ namespace conjure::editor::ui {
         [[nodiscard]] std::string_view icon_of(std::string_view registered) noexcept {
             if (registered == "conjure.renderer.post_process_volume") {
                 return "view.bounds";
+            }
+            if (registered == skylight_rows::TYPE) {
+                return "entity.light.skylight";
             }
             if (registered == "conjure.physics.moving_platform") {
                 return "view.physics";
@@ -1329,6 +1333,7 @@ namespace conjure::editor::ui {
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (kit::property_section section(grid, "scene.sky", {.title = "Sky"}); section.open()) {
+            skylight_rows::draw_source(context, section);
             const kit::id_scope version(revision);
             const scene_sky sky = active_sky(context.scene());
             const kit::id_scope target(sky.entity.to_u64());
@@ -2354,6 +2359,8 @@ namespace conjure::editor::ui {
             props.hint = "Help loose objects ride along when this surface starts, turns, or stops.";
         } else if (typeName == "conjure.renderer.post_process_volume") {
             props.hint = "Blend checked values as the camera enters. The camera's own overrides take precedence.";
+        } else if (typeName == skylight_rows::TYPE) {
+            props.hint = "The sun and the sky of this scene. Turn the object to change the time of day.";
         }
         props.marks.changedByPlay = marker != nullptr && marker->changed;
         std::string hint = {};

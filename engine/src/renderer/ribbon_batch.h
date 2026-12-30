@@ -30,6 +30,7 @@ namespace conjure::renderer {
             std::vector<ribbon_point> mPoints = {};
             math::frustum mFrustum = {};
             math::vec3 mFacing = math::vec3(0.0f);
+            std::optional<math::vec3> mEye = std::nullopt;
             std::optional<radial_far_limit> mFar = std::nullopt;
             std::vector<sprite_vertex> mVertices = {};
             std::vector<u32> mIndices = {};

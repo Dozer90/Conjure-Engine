@@ -339,7 +339,7 @@ namespace conjure::editor {
             }
             const auto has = [group](ecs::component_id id) { return id.is_valid() && group->has(id); };
             const bool other = (has(ids.mesh) && group->is_enabled(ids.mesh)) ||
-              has(ids.light) || has(ids.camera) || has(ids.emitter);
+              has(ids.light) || has(ids.skylight) || has(ids.camera) || has(ids.emitter);
             for (u32 chunk = 0; chunk < group->chunk_count(); ++chunk) {
                 for (const auto entity : group->chunk_entities(chunk)) {
                     const auto *sprite =

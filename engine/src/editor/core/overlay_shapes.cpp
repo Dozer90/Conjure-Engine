@@ -773,6 +773,7 @@ namespace conjure::editor {
         ids.sprite = registry.find(SPRITE_ID);
         ids.camera = registry.find(CAMERA_ID);
         ids.light = registry.find(LIGHT_ID);
+        ids.skylight = registry.find(core::string_id(renderer::SKYLIGHT_COMPONENT_TYPE_NAME));
         ids.emitter = registry.find(EMITTER_ID);
 #else
         (void) scene;
@@ -783,11 +784,12 @@ namespace conjure::editor {
     overlay_walk emit_bounds(scene::scene &scene, const selection_set &selection, overlay_line_sink &sink) {
         overlay_walk walk = {};
         const pick_components pickable = overlay_pick_components(scene);
-        const std::array<ecs::component_id, 5> kinds = {
+        const std::array<ecs::component_id, 6> kinds = {
             pickable.mesh,
             pickable.sprite,
             pickable.camera,
             pickable.light,
+            pickable.skylight,
             pickable.emitter,
         };
         walk.complete = for_each_entity_with(scene, kinds, walk, [&](ecs::entity entity) {

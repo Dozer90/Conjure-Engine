@@ -80,7 +80,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 240> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 252> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -374,6 +374,30 @@ namespace conjure::editor::help {
         {"conjure.renderer.camera_data", "farPlane",
           "How far away the camera shows things, in metres; an object that reaches across that distance is drawn "
           "whole. An orthographic camera measures straight ahead and cuts things off there."},
+        {"conjure.renderer.skylight", "sunSize",
+          "The width of the sun in degrees. Turn the object or drag its arrow in Scene to move the sun."},
+        {"conjure.renderer.skylight", "colour",
+          "Tints the daylight and the sky."},
+        {"conjure.renderer.skylight", "strength",
+          "How bright the sun is at noon, in lux. The light fades as the sun sets."},
+        {"conjure.renderer.skylight", "shadows",
+          "Lets the sun cast shadows. Only one directional light can cast them at a time."},
+        {"conjure.renderer.skylight", "air",
+          "More air deepens the blue of the sky and reddens the sunset. The usual amount is 1."},
+        {"conjure.renderer.skylight", "haze",
+          "More haze spreads a glow around the sun. The usual amount is 1."},
+        {"conjure.renderer.skylight", "ozone",
+          "More ozone gives twilight a deeper blue. The usual amount is 1."},
+        {"conjure.renderer.skylight", "groundColour",
+          "Tints the sky below the horizon and the light it casts on objects."},
+        {"conjure.renderer.skylight", "horizonOffset",
+          "Raises the horizon by this many degrees. A higher horizon makes the sun set sooner."},
+        {"conjure.renderer.skylight", "planetRadius",
+          "The radius in kilometres. On larger planets, light passes through more air near the horizon."},
+        {"conjure.renderer.skylight", "nightColour",
+          "The colour of the sky and its light after twilight."},
+        {"conjure.renderer.skylight", "nightStrength",
+          "How much light the night sky gives off. Set it to 0 for a black sky at night."},
         {"conjure.renderer.light", "lightData",
           "What kind of light this is and how it shines."},
         {"conjure.renderer.light_data", "type",

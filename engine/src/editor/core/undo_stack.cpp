@@ -418,14 +418,18 @@ namespace conjure::editor {
           !inverse.payloads.empty() || !replay.payloads.empty()) {
             return false;
         }
-        // Coalescing kept the first inverse and the final replay. Require the entire same three-key
-        // edit in both directions, including the exact scalar. No extra arguments such as entityRefs.
+        // Coalescing kept the first inverse and the final replay. A turn must restore the exact
+        // quaternion, even its sign. Match the complete arguments to exclude effects such as entityRefs.
         const core::json::value before = inverse.args.root();
         const auto after = replay.args.root();
-        const bool scalar = inverse.name == "component.set" && before.is_object() && before.size() == 3 &&
+        const auto value = before["value"];
+        const bool rotation = before["path"].as_string() == "transform.rotation" &&
+          value.is_array() && value.size() == 4 && value[0].is_number() && value[1].is_number() &&
+          value[2].is_number() && value[3].is_number();
+        const bool restored = inverse.name == "component.set" && before.is_object() && before.size() == 3 &&
           !before["entity"].as_string().empty() && !before["path"].as_string().empty() &&
-          before["value"].is_number() && before == after;
-        if (!scalar && !(inverse.name == "component.set_many" && restored_volume_pair(before, after))) {
+          (value.is_number() || rotation) && before == after;
+        if (!restored && !(inverse.name == "component.set_many" && restored_volume_pair(before, after))) {
             return false;
         }
         entry->undo.clear();

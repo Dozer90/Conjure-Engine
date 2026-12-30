@@ -284,6 +284,12 @@ float output_alpha(float baseAlpha) {
     return 1.0;
 }
 
+// Negative light and NaNs contribute nothing. Their unsigned bit patterns all exceed
+// positive infinity, so the NaN case does not depend on floating-point min/max rules.
+float lit_channel(float value) {
+    return asuint(value) > 0x7f800000u ? 0.0 : min(value, 65504.0);
+}
+
 float4 ps_main(forward_output input, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float4 baseColour = material_base_colour(input.uv0, input.uv1, input.colour);
 #if ALPHA_MASK
@@ -373,5 +379,6 @@ float4 ps_main(forward_output input, bool isFrontFace : SV_IsFrontFace) : SV_Tar
     }
     colour += ambient * ambientOcclusion;
     colour += emissive;
-    return float4(colour, output_alpha(baseColour.a));
+    // A bright specular highlight can overflow the half-float target before exposure or MSAA resolve.
+    return float4(lit_channel(colour.r), lit_channel(colour.g), lit_channel(colour.b), output_alpha(baseColour.a));
 }

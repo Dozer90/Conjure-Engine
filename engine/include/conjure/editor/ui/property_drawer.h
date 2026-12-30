@@ -682,6 +682,12 @@ namespace conjure::editor::ui {
               bool readOnly,
               field_walk &walk
             ) const;
+            bool draw_skylight_rows(
+              const core::reflect::type_info &type,
+              core::json::document &object,
+              bool readOnly,
+              field_walk &walk
+            ) const;
             bool draw_volume_rows(
               const core::reflect::type_info &type,
               core::json::document &object,

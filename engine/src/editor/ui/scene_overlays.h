@@ -142,6 +142,11 @@ namespace conjure::editor::ui {
     /*-----------------------------------------------------------------------*/
     // Projection
 
+    // World distance for one logical pixel at the object. Keep the grab point on the drawn arrow.
+    [[nodiscard]] f32 overlay_pixel_size(
+      const math::mat4 &clipFromWorld, const math::vec3 &point, f32 height, f32 scale
+    ) noexcept;
+
     /// <summary>
     /// Where a world point lands in the picture, in screen pixels; nullopt at or behind a perspective camera's eye, or
     /// for a matrix or point that gives no finite place.

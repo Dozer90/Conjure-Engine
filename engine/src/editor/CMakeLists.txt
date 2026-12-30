@@ -585,6 +585,7 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/entity.camera.svg
     ${CONJURE_EDITOR_ICON_DIR}/entity.light.directional.svg
     ${CONJURE_EDITOR_ICON_DIR}/entity.light.point.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.light.skylight.svg
     ${CONJURE_EDITOR_ICON_DIR}/entity.light.spot.svg
     ${CONJURE_EDITOR_ICON_DIR}/entity.group.svg
     ${CONJURE_EDITOR_ICON_DIR}/entity.prefab.svg
@@ -732,6 +733,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/prompt.cpp
     ui/property_drawer.cpp
     ui/property_edit.h
+    ui/skylight_rows.cpp
+    ui/skylight_rows.h
     ui/volume_rows.cpp
     ui/volume_rows.h
     ui/scene_overlays.cpp

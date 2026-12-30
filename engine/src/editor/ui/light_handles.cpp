@@ -52,6 +52,7 @@ namespace conjure::editor::ui {
     };
 
     namespace {
+        constexpr light_field SUN_TURN{"Sun elevation", "transform.rotation", nullptr, true};
         constexpr light_field RANGE_FIELD{"Range", "conjure.renderer.light.lightData.range", &object_shape::range};
         constexpr light_field INNER_RANGE{"Inner Range", "conjure.renderer.light.lightData.innerRange",
           &object_shape::innerRange};
@@ -104,6 +105,25 @@ namespace conjure::editor::ui {
                 const object_shape &shape = target.shape;
                 const f32 aspect = picture.width() / picture.height();
                 const math::mat4 clip = camera.projection_matrix(aspect) * camera.view_matrix();
+                if (shape.kind == object_shape_kind::DIRECTION) {
+                    // Only a Skylight supplies a directional handle. When seen end-on, keep the
+                    // dot outside the icon rather than hiding it underneath the transform gizmo.
+                    const f32 length = LIGHT_ARROW_LENGTH * overlay_pixel_size(
+                      clip, shape.position, picture.height(), scale
+                    );
+                    const auto start = project_to_picture(clip, shape.position, picture);
+                    auto tip = project_to_picture(clip, shape.position + length * shape.forward, picture);
+                    if (start && tip) {
+                        const f32 gap = 24.0f * scale;
+                        if (glm::distance(*tip, *start) < gap) {
+                            *tip = *start + gap * math::safe_normalize(*tip - *start, math::vec2(0.0f, -1.0f));
+                        }
+                        if (picture.contains(*tip)) {
+                            dots[count++] = {&SUN_TURN, shape.forward, *tip};
+                        }
+                    }
+                    return;
+                }
                 const auto centre = gizmo.pivot_position();
                 const auto pivot = centre ? project_to_picture(clip, *centre, picture) : std::nullopt;
                 const math::vec2 middle = project_to_picture(clip, shape.position, picture).value_or(picture.centre());
@@ -253,13 +273,35 @@ namespace conjure::editor::ui {
             return std::max(value, std::max(shape->innerRange, 0.001f));
         }
 
+        [[nodiscard]] f32 sun_elevation(const math::vec3 &direction) {
+            return std::asin(std::clamp(-direction.y, -1.0f, 1.0f));
+        }
+
+        // Turn around world up and tilt in the vertical plane of the ray. Start from the
+        // original orientation every time so returning to the grab point is exact.
+        [[nodiscard]] math::quat turned_sun(
+          const skylight_pose &pose, const math::vec3 &direction, math::vec2 movement, f32 scale, f32 snap
+        ) {
+            auto angles = movement / (LIGHT_ARROW_LENGTH * scale);
+            if (snap > 0.0f && has_flag(kit::modifiers_held(), platform::key_modifier_flags::CONTROL)) {
+                angles = glm::round(angles / snap) * snap;
+            }
+            if (angles == math::vec2(0.0f)) {
+                return pose.local;
+            }
+            const math::vec3 up(0.0f, 1.0f, 0.0f);
+            const auto across = math::safe_normalize(glm::cross(up, direction), math::vec3(1.0f, 0.0f, 0.0f));
+            const auto turn = glm::angleAxis(angles.x, up) * glm::angleAxis(angles.y, across);
+            return glm::normalize(glm::conjugate(pose.parentRotation) * turn * pose.parentRotation * pose.local);
+        }
+
         void draw_value(
           const kit::painter &paint, const kit::rect &picture, math::vec2 mouse, const light_field &field, f32 value
         ) {
             std::array<char, 72> buffer = {};
             const f32 shown = field.angle ? math::degrees(value) : value;
             const int decimals = shown > 0.0f && shown < 0.05f ? 3 : 1;
-            const auto result = field.member == nullptr ?
+            const auto result = field.member == nullptr && !field.angle ?
               std::format_to_n(buffer.data(), std::ssize(buffer), "{}: {:.4g}", field.label, shown) :
               std::format_to_n(
                 buffer.data(), std::ssize(buffer), "{} {:.{}f}{}", field.label, shown, decimals,
@@ -296,6 +338,13 @@ namespace conjure::editor::ui {
           !context.world().has_raw(held.entity, held.component)) {
             return false;
         }
+        if (held.sun) {
+            const auto pose = sun_pose(context.world(), held.entity);
+            return light != nullptr && light->entity == held.entity && light->component == held.component &&
+              light->shape.kind == held.kind && light->shape.guid == held.guid &&
+              pose && pose->parent == held.sun->initial.parent &&
+              pose->parentRotation == held.sun->initial.parentRotation && pose->local == held.sun->last;
+        }
         if (!held.pin) {
             return light != nullptr && light->entity == held.entity && light->shape.kind == held.kind &&
               light->shape.*held.field->member == held.last;
@@ -324,7 +373,7 @@ namespace conjure::editor::ui {
 #endif
     }
 
-    bool light_handles::apply(editor_context &context, f32 value) {
+    bool light_handles::apply(editor_context &context, f32 value, const math::quat *rotation) {
         drag &held = *mDrag;
         if (held.transaction) {
             const undo_entry *open = context.undo().transaction_of(0);
@@ -332,7 +381,10 @@ namespace conjure::editor::ui {
                 return false;
             }
         }
-        if (value == held.last) {
+        if ((rotation != nullptr) != held.sun.has_value()) {
+            return false;
+        }
+        if (rotation ? *rotation == held.sun->last : value == held.last) {
             return true;
         }
         const edit_origin_scope gizmoEdits(context.play(), edit_origin::GIZMO);
@@ -349,7 +401,7 @@ namespace conjure::editor::ui {
             held.expectedRevision = context.revision();
             held.expectedEdits = context.scene_edits();
             ++mSession;
-        } else if (!held.pin && context.scene_edits() != held.expectedEdits) {
+        } else if (!held.pin && !held.sun && context.scene_edits() != held.expectedEdits) {
             // Another edit may have arrived after the Scene walk. Never write over it on Escape.
             const auto current = support::run_command(context, "component.get", core::json::object({
               {"entity", held.guid.to_string()}, {"path", held.field->path}
@@ -360,7 +412,20 @@ namespace conjure::editor::ui {
                 return false;
             }
         }
-        if (held.pin && held.pin->edits_box()) {
+        if (rotation) {
+            const auto result = support::run_command(context, "component.set", core::json::object({
+              {"entity", held.guid.to_string()}, {"path", held.field->path},
+              {"value", editor::support::quat_json(*rotation)}
+            }), mSession);
+            if (!result.has_value()) {
+                return false;
+            }
+            const auto stored = editor::support::read_rotation(result.value().root()["rotation"], "rotation", true);
+            if (!stored.has_value()) {
+                return false;
+            }
+            held.sun->last = stored.value();
+        } else if (held.pin && held.pin->edits_box()) {
             // Always include both fields. One coalesced command retains their first inverse, even
             // when only one value changed by enough to round to a different float this frame.
             const auto entity = held.guid.to_string();
@@ -419,7 +484,9 @@ namespace conjure::editor::ui {
             // A scene change can already have cleared the history and its open transactions.
             const undo_entry *open = context.undo().transaction_of(0);
             if (open != nullptr && open->label == mDrag->field->label) {
-                if (mDrag->last == mDrag->initial && mDrag->moment == context.moment()) {
+                const bool atStart = mDrag->sun ? mDrag->sun->last == mDrag->sun->initial.local :
+                  mDrag->last == mDrag->initial;
+                if (atStart && mDrag->moment == context.moment()) {
                     // Do this before closing. Even a no-op step would otherwise evict the redo tail.
                     // In Play the live edits were attributed to Gizmo but recording was frozen.
                     const bool restored = context.undo().frozen() ? open->undo.empty() && open->redo.empty() :
@@ -497,6 +564,9 @@ namespace conjure::editor::ui {
             }
         }
 #endif
+        if (hot && hot->field == &SUN_TURN && !kit::mouse_clicked(kit::mouse_button::LEFT)) {
+            kit::show_tooltip("Drag sideways to turn the sun or up and down to tilt it. Hold Ctrl to snap.");
+        }
         if (!mouse || (!held && ((!hot && !pin) || !kit::mouse_clicked(kit::mouse_button::LEFT)))) {
             return false;
         }
@@ -531,9 +601,19 @@ namespace conjure::editor::ui {
                 start.origin = shape.position;
                 start.forward = shape.forward;
                 start.range = shape.range;
-                start.initial = shape.*hot->field->member;
+                if (hot->field == &SUN_TURN) {
+                    const auto pose = sun_pose(context.world(), start.entity);
+                    if (!pose) {
+                        return true;
+                    }
+                    start.sun = sun_drag{*pose, pose->local, *mouse};
+                    start.initial = sun_elevation(shape.forward);
+                } else {
+                    start.initial = shape.*hot->field->member;
+                }
             }
-            const auto at = coordinate(ray, start.origin, start.forward, start.line, start.field->angle, start.range);
+            const auto at = start.sun ? std::optional(0.0f) :
+              coordinate(ray, start.origin, start.forward, start.line, start.field->angle, start.range);
             if (at && std::isfinite(*at) && !context.undo().has_transaction(0)) {
                 start.grab = *at;
                 start.last = start.initial;
@@ -541,8 +621,17 @@ namespace conjure::editor::ui {
                 kit::focus_window();
             }
         } else if (kit::key_pressed(platform::key::ESCAPE)) {
-            (void) apply(context, mDrag->initial);
+            (void) apply(context, mDrag->initial, mDrag->sun ? &mDrag->sun->initial.local : nullptr);
             end_drag(context);
+        } else if (mDrag->sun) {
+            const auto &sun = *mDrag->sun;
+            const auto turn = turned_sun(
+              sun.initial, mDrag->forward, *mouse - sun.mouse, scale, math::radians(gizmo.snap_rotate_degrees())
+            );
+            const auto direction = sun.initial.parentRotation * turn * math::vec3(0.0f, -1.0f, 0.0f);
+            if (!apply(context, sun_elevation(direction), &turn)) {
+                end_drag(context);
+            }
         } else {
             const drag &active = *mDrag;
             const auto at = coordinate(

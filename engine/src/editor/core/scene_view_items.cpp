@@ -71,7 +71,7 @@ namespace conjure::editor {
           ecs::component_id sound
         ) {
             icon_source first = {};
-            for (const auto id : std::array{ids.light, ids.camera, sound, ids.emitter}) {
+            for (const auto id : std::array{ids.skylight, ids.light, ids.camera, sound, ids.emitter}) {
                 if (!id.is_valid() || !mask.test(id)) {
                     continue;
                 }
@@ -93,6 +93,14 @@ namespace conjure::editor {
                 return icon;
             }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (source == ids.skylight) {
+                const auto *sun = static_cast<const renderer::skylight_component *>(world.get_raw(entity, source));
+                if (sun != nullptr) {
+                    icon.name = "entity.light.skylight";
+                    icon.tint = sun->colour;
+                }
+                return icon;
+            }
             if (source == ids.light) {
                 const auto *lamp = static_cast<const renderer::light_component *>(world.get_raw(entity, ids.light));
                 if (lamp != nullptr) {
@@ -315,7 +323,8 @@ namespace conjure::editor {
             };
             const bool renderable = (has(ids.mesh) && world.is_component_enabled(entity, ids.mesh)) ||
               (has(ids.sprite) && world.is_component_enabled(entity, ids.sprite));
-            const bool shown = renderable || has(ids.camera) || has(ids.light) || has(ids.emitter);
+            const bool shown = renderable || has(ids.camera) || has(ids.light) ||
+              has(ids.skylight) || has(ids.emitter);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             if (has(ids.mesh) && world.is_component_enabled(entity, ids.mesh)) {
                 const auto *model =
@@ -434,9 +443,10 @@ namespace conjure::editor {
                                         shape->guid = icon.guid;
                                         shape->active = icon.active;
                                         mShapes.push_back(*shape);
-                                        if (icon.guid == primary && (shape->kind == object_shape_kind::SPHERE ||
+                                        if (icon.guid == primary && (source.id == ids.skylight ||
+                                          shape->kind == object_shape_kind::SPHERE ||
                                           shape->kind == object_shape_kind::CONE)) {
-                                            mTarget = shape_target{*shape, entity, ids.light, shape_axes(*shape, pose)};
+                                            mTarget = shape_target{*shape, entity, source.id, shape_axes(*shape, pose)};
                                         }
                                     }
                                 }
@@ -447,6 +457,7 @@ namespace conjure::editor {
                     if (precise || marked) {
                         const bool framed = (ids.camera.is_valid() && mask.test(ids.camera)) ||
                           (ids.light.is_valid() && mask.test(ids.light)) ||
+                          (ids.skylight.is_valid() && mask.test(ids.skylight)) ||
                           (ids.emitter.is_valid() && mask.test(ids.emitter));
                         const bool drawn = (ids.mesh.is_valid() && mask.test(ids.mesh) &&
                             world.is_component_enabled(entity, ids.mesh)) ||
@@ -518,7 +529,7 @@ namespace conjure::editor {
         mColumns = {
           types.localTransform, types.localBounds, types.parent, types.children,
           mIcons.empty() && mBounds.empty() ? ecs::component_id{} : types.guid,
-          ids.mesh, ids.sprite, ids.camera, ids.light, ids.emitter, volume,
+          ids.mesh, ids.sprite, ids.camera, ids.light, ids.skylight, ids.emitter, volume,
         };
         // Mutable component access stamps the current version, even between two panel draws
         // in one frame. Open the next interval only after a full placement, never on a hit.

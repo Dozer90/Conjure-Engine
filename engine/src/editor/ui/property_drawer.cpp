@@ -11,6 +11,7 @@
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/property_edit.h"
+#include "editor/ui/skylight_rows.h"
 #include "editor/ui/volume_rows.h"
 
 #include "conjure/editor/editor_module_consumer.h"
@@ -2982,6 +2983,9 @@ namespace conjure::editor::ui {
       bool readOnly,
       field_walk &walk
     ) const {
+        if (type.name == skylight_rows::TYPE) {
+            return draw_skylight_rows(type, object, readOnly, walk);
+        }
         if (type.name == volume_rows::TYPE) {
             return draw_volume_rows(type, object, readOnly, walk);
         }

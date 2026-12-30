@@ -1153,7 +1153,19 @@ void upload_sprites(renderer_state &state, const render_scene &scene) {
         }
     }
     const bool ready = uploaded || (particleCount > 0 && state.frame.ensure_sprite_capacity(firstVertex, firstIndex));
-    if (vertexCount > 0 && (ready || state.frame.ensure_sprite_capacity(vertexCount, indexCount))) {
+    if (vertexCount > 0) {
+        if (!ready && !state.frame.ensure_sprite_capacity(vertexCount, indexCount)) {
+            // Neither the colour passes nor the selection mask can use last frame's streams.
+            for (auto &prepared : state.prepared_views()) {
+                prepared.worldSprites = false;
+                prepared.screenSprites = false;
+                prepared.selection.sprites.clear();
+                if (prepared.selection.meshes.batches.empty()) {
+                    prepared.selection.bounds = {};
+                }
+            }
+            return;
+        }
         state.commandList->writeBuffer(state.frame.sprite_vertices(), vertices.data(), vertices.size_bytes());
         state.commandList->writeBuffer(state.frame.sprite_indices(), indices.data(), indices.size_bytes());
     }
@@ -1197,7 +1209,12 @@ void upload_sprites(renderer_state &state, const render_scene &scene) {
     return view.exposureCamera != 0 ? view.exposureCamera : view.poseCamera;
 }
 
-void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITexture *backBuffer) {
+void prepare_frame(
+  renderer_state &state,
+  const render_scene &scene,
+  nvrhi::ITexture *backBuffer,
+  const skylight_resources *preparedSky
+) {
     state.preparedViewCount = 0;
     state.instanceData.clear();
     state.atlasTileData.clear();
@@ -1466,6 +1483,7 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
         viewport.width = std::min(viewport.width, stateOfView.targetSize.x - viewport.x);
         viewport.height = std::min(viewport.height, stateOfView.targetSize.y - viewport.y);
         stateOfView.viewport = viewport;
+        stateOfView.sky = preparedSky;
         prepare_view(state, stateOfView, scene);
         ++state.preparedViewCount;
     }
@@ -1703,8 +1721,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     // ambient-occlusion debug view) skips it; MSAA applies to every view.
     stateOfView.msaaSampleCount = state.frameMsaaSampleCount;
     stateOfView.fxaa = effective_anti_aliasing(state).post == post_anti_aliasing::FXAA && stateOfView.postProcess;
-    if (scene.skylight && !scene.lights.empty()) {
-        stateOfView.sky = state.sky.get();
+    if (stateOfView.sky) {
         stateOfView.hasEnvironment = true;
     } else if (scene.environment.environment.is_valid()) {
         stateOfView.environment = &state.resources->resolve_environment(scene.environment.environment);
@@ -2265,22 +2282,21 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     const auto step = exposure_for_view(state, stateOfView);
     shared.localExposure = state.exposureHistory.local();
     nvrhi::IBuffer *exposureBuffer = state.frame.view(step.slot).exposureState;
-    // A picture and a procedural sky can be many stops apart. Meter the incoming sky
-    // immediately, without transferring the outgoing EV or disturbing a second view's slot.
+    // Manual exposure leaves the GPU history untouched. Record only the source writing this
+    // buffer. Meter a switch immediately unless a volume reset already supplies a starting EV.
     bool sourceChanged = false;
-    if (state.sky && (step.advance || (stateOfView.postProcess &&
-      stateOfView.settings.postProcess.exposure == exposure_mode::MANUAL))) {
+    if (state.sky && (step.advance || step.reset)) {
         auto &sky = state.sky->meteredSky[step.slot];
-        sourceChanged = step.advance && sky != (stateOfView.sky != nullptr);
+        sourceChanged = !step.reset && sky != (stateOfView.sky != nullptr);
         sky = stateOfView.sky != nullptr;
     }
     if (step.reset || sourceChanged) {
         // MSAA resolve consumes the previous brightness before the meter runs. Seed both the
         // multiplier and the EV before either pass, without reading back or replacing the buffer.
         gpu::exposure_state initial = {};
-        initial.ev100 = sourceChanged ? 0.0f : step.seed.value_or(0.0f);
+        initial.ev100 = step.seed.value_or(0.0f);
         initial.exposure = exposure::exposure_from_ev100(initial.ev100);
-        initial.valid = !sourceChanged && step.seed ? 1u : 0u;
+        initial.valid = step.seed ? 1u : 0u;
         state.commandList->writeBuffer(exposureBuffer, &initial, sizeof(initial));
     }
     shared.graph.exposureState = graph.import_buffer(exposureBuffer, "exposure_state");
@@ -2326,7 +2342,8 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
         graph.add_pass(*state.forwardOpaque);
         multisampledHdr = true;
     }
-    if (lit && stateOfView.hasEnvironment) {
+    const bool hideSky = stateOfView.sky && has_flag(stateOfView.view->flags, view_flags::HIDE_SKYLIGHT_BACKGROUND);
+    if (lit && stateOfView.hasEnvironment && !hideSky) {
         graph.add_pass(*state.skybox);
         multisampledHdr = true;
     }
@@ -2587,12 +2604,28 @@ core::result<void> renderer::render(const render_scene &scene) {
         }
     }
 
-    const bool useSky = scene.skylight && !scene.lights.empty();
-    if (useSky) {
+    // Keep any resources already made for the next attempt. Only hand a complete set
+    // to this frame's views, even if a previous sample count worked. The sun is a normal light.
+    skylight_resources *preparedSky = nullptr;
+    if (scene.skylight && !scene.lights.empty()) {
         if (!state.sky) {
             state.sky = std::make_unique<skylight_resources>();
         }
-        CONJURE_TRY(state.sky->prepare(state));
+        const auto ready = state.sky->prepare(state);
+        if (!ready.has_value() && (ready.get_error().is(rhi::rhi_error::DEVICE_LOST) || state.desc.device->is_lost())) {
+            state.lost = true;
+            return device_lost_error();
+        }
+        if (state.skylightWarning.update(!ready.has_value())) {
+            CONJURE_LOG_WARN(
+              LOG_RENDERER,
+              "{}. Keeping sunlight and using the scene's sky picture if available. Retrying Skylight next frame.",
+              ready.get_error().message()
+            );
+        }
+        if (ready.has_value()) {
+            preparedSky = state.sky.get();
+        }
     }
 
     // As for MSAA, create every needed pipeline before opening the command list. On a device refusal
@@ -2679,10 +2712,10 @@ core::result<void> renderer::render(const render_scene &scene) {
     // 2. prepare and 3. the graphs. No cache lock is held here: resolve_* lock per call and the
     //    references they return live until the next collect(), so jobs the render thread helps with
     //    inside parallel_for may call upload_* / release_* without deadlocking (design 5).
-    if (useSky) {
-        state.sky->update(state, scene);
+    if (preparedSky) {
+        preparedSky->update(state, scene);
     }
-    prepare_frame(state, scene, backBuffer);
+    prepare_frame(state, scene, backBuffer, preparedSky);
     const u32 uiListsRefusedBeforeGraphs = state.stats.uiListsRefused;
     for (frame_view_state &view : state.prepared_views()) {
         if (view.uiOnly) {

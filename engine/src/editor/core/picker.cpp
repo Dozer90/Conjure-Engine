@@ -31,6 +31,7 @@ namespace conjure::editor {
         constexpr std::string_view MESH_RENDERER_NAME = "conjure.renderer.mesh_renderer";
         constexpr std::string_view SPRITE_NAME = "conjure.renderer.sprite";
         constexpr std::string_view CAMERA_NAME = "conjure.renderer.camera";
+        constexpr std::string_view SKYLIGHT_NAME = "conjure.renderer.skylight";
         constexpr std::string_view LIGHT_NAME = "conjure.renderer.light";
 
         struct broad_hit {
@@ -213,7 +214,7 @@ namespace conjure::editor {
             const bool meshShown = has(ids.mesh) && world.is_component_enabled(entity, ids.mesh);
             const bool spriteShown = has(ids.sprite) && world.is_component_enabled(entity, ids.sprite);
             const bool renderable = meshShown || spriteShown;
-            const bool framed = has(ids.camera) || has(ids.light) || has(ids.emitter);
+            const bool framed = has(ids.camera) || has(ids.light) || has(ids.skylight) || has(ids.emitter);
             if (!renderable && !framed) {
                 return std::nullopt;
             }
@@ -344,6 +345,7 @@ namespace conjure::editor {
         ids.sprite = registry.find(core::string_id(SPRITE_NAME));
         ids.camera = registry.find(core::string_id(CAMERA_NAME));
         ids.light = registry.find(core::string_id(LIGHT_NAME));
+        ids.skylight = registry.find(core::string_id(SKYLIGHT_NAME));
         ids.emitter = registry.find(core::string_id("conjure.renderer.particle_emitter"));
         return ids;
     }

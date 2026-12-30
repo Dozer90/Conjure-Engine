@@ -150,7 +150,7 @@ namespace conjure::editor {
             inputs mInputs = {};
             u64 mSince = 0;
             u32 mTransforms = 0;
-            std::array<ecs::component_id, 11> mColumns = {};
+            std::array<ecs::component_id, 12> mColumns = {};
             std::vector<publication> mMeshes = {};
             std::vector<origin> mOrigins = {};
             std::vector<placed_box> mPlaced = {};

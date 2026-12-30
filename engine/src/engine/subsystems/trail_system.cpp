@@ -123,12 +123,16 @@ void trail_system::step(ecs::system_context &context) {
           for (u32 depth = 0; depth <= scene::MAX_HIERARCHY_DEPTH && !node.is_null(); ++depth) {
               if (const auto *pose = world.get<scene::interpolated_transform>(node); pose != nullptr) {
                   body = node;
-                  // A teleport rebases both poses. A fast continuous step still starts
-                  // at the previous position, regardless of speed or world scale.
-                  if (trail.body == node && trail.lastBodyPosition != pose->previous.position) {
+                  // A continuous step starts at the last pose even for a fast turn. A teleport
+                  // can move a child emitter by rotation alone. Either quaternion sign is valid.
+                  const auto &previous = pose->previous;
+                  const bool sameRotation = trail.lastBodyRotation == previous.rotation ||
+                    trail.lastBodyRotation == -previous.rotation;
+                  if (trail.body == node && (trail.lastBodyPosition != previous.position || !sameRotation)) {
                       trail.count = 0;
                   }
                   trail.lastBodyPosition = pose->current.position;
+                  trail.lastBodyRotation = pose->current.rotation;
                   position = pose->current.transform_point(position);
                   break;
               }

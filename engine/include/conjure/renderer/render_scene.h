@@ -110,7 +110,9 @@ namespace conjure::renderer {
         CLEAR_TARGET = 1 << 5,
         // Submit before the game's UI update in SYNC to preview the HUD on another display-referred target.
         // The engine lays out the current game screens for this viewport without changing the player's surface.
-        GAME_UI = 1 << 6
+        GAME_UI = 1 << 6,
+        // Keep the Skylight for lighting and reflections, leaving the backdrop clear for the 2D Scene grid.
+        HIDE_SKYLIGHT_BACKGROUND = 1 << 7
     };
     CONJURE_ENUM_FLAGS(view_flags);
 

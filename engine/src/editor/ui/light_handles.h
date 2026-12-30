@@ -28,10 +28,16 @@ namespace conjure::editor::ui {
     class gizmo_controller;
     struct light_field;
 
-    // A Scene-only drag. A handle refers to a field and a line, never to component storage: an
-    // intervening command can move components or remove the light or volume altogether.
+    // A Scene-only drag keeps the field and grab geometry by value. An intervening command
+    // can move components or remove the light or volume altogether.
     class light_handles {
         private:
+            struct sun_drag {
+                skylight_pose initial = {};
+                math::quat last = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                math::vec2 mouse = math::vec2(0.0f);
+            };
+
             struct drag {
                 scene_moment moment = {};
                 core::uuid guid = {};
@@ -51,6 +57,7 @@ namespace conjure::editor::ui {
                 u64 expectedRevision = 0;
                 u64 expectedEdits = 0;
                 std::optional<volume_pin> pin = {};
+                std::optional<sun_drag> sun = {};
                 ecs::component_id component = {};
                 math::vec3 size = {};
                 math::vec3 offset = {};
@@ -100,7 +107,7 @@ namespace conjure::editor::ui {
             void end_drag(editor_context &context);
 
         private:
-            [[nodiscard]] bool apply(editor_context &context, f32 value);
+            [[nodiscard]] bool apply(editor_context &context, f32 value, const math::quat *rotation = nullptr);
             [[nodiscard]] bool matches(editor_context &context, const shape_target *light, bool showVolume) const;
     };
 }

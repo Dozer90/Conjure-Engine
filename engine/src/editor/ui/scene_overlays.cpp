@@ -173,6 +173,14 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Projection
 
+    f32 overlay_pixel_size(const math::mat4 &clipFromWorld, const math::vec3 &point, f32 height, f32 scale) noexcept {
+        // The clip height of a metre across the view, and the w that divides it at the point.
+        const math::vec4 row = glm::transpose(clipFromWorld)[1];
+        const f32 depth = std::max((clipFromWorld * math::vec4(point, 1.0f)).w, PROJECTION_MIN_W);
+        const f32 metre = glm::length(math::vec3(row)) * std::max(height, 1.0f) * 0.5f;
+        return metre > 0.0f ? scale * depth / metre : 1.0f;
+    }
+
     std::optional<math::vec2> project_to_picture(
       const math::mat4 &clipFromWorld,
       const math::vec3 &point,

@@ -1,6 +1,7 @@
 #include "editor/core/object_shapes.h"
 
 #include "conjure/ecs/world.h"
+#include "conjure/scene/components.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/components.h"
@@ -342,6 +343,29 @@ namespace conjure::editor {
 #endif
     }
 
+    std::optional<skylight_pose> sun_pose(const ecs::world &world, ecs::entity entity) {
+        skylight_pose pose = {};
+        for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
+            const auto *local = world.get<const scene::local_transform>(entity);
+            if (local == nullptr) {
+                return std::nullopt;
+            }
+            const auto *link = world.get<const scene::parent>(entity);
+            entity = link ? link->value : ecs::NULL_ENTITY;
+            if (depth == 0) {
+                pose.local = local->rotation;
+                pose.parent = entity;
+            } else {
+                pose.parentRotation = local->rotation * pose.parentRotation;
+            }
+            if (entity.is_null()) {
+                pose.parentRotation = glm::normalize(pose.parentRotation);
+                return pose;
+            }
+        }
+        return std::nullopt;
+    }
+
     std::optional<object_shape> object_shape_of(
       const ecs::world &world,
       ecs::entity entity,
@@ -355,6 +379,15 @@ namespace conjure::editor {
         const auto read = [&](ecs::component_id id) {
             return id.is_valid() && mask.test(id) ? world.get_raw(entity, id) : nullptr;
         };
+        if (const auto *sky = static_cast<const renderer::skylight_component *>(read(ids.skylight))) {
+            const auto turn = sun_pose(world, entity);
+            shape.kind = object_shape_kind::DIRECTION;
+            const math::vec3 down(0.0f, -1.0f, 0.0f);
+            shape.forward = turn ? math::safe_normalize(turn->parentRotation * (turn->local * down), down) :
+              -math::transform::from_matrix(pose).up();
+            shape.tint = sky->colour;
+            return shape;
+        }
         if (const auto *lamp = static_cast<const renderer::light_component *>(read(ids.light)); lamp != nullptr) {
             return describe_light(lamp->lightData, pose, shape) ? std::optional(shape) : std::nullopt;
         }

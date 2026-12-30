@@ -238,8 +238,12 @@ void skylight_resources::update(renderer_state &state, const render_scene &scene
     const auto &sun = scene.lights.front();
     const f32 horizon = math::radians(sky.horizonOffset);
     const f32 altitude = std::asin(std::clamp(-sun.direction.y, -1.0f, 1.0f)) - horizon;
+    // Direct scene submissions bypass extraction. Match its minimum 0.01 degree diameter
+    // so the disc shader never divides by the projected area of a zero-radius sun.
+    constexpr f32 MIN_SUN_RADIUS = math::radians(0.01f * 0.5f);
+    const f32 radius = std::isfinite(sun.sourceRadius) ? std::max(sun.sourceRadius, MIN_SUN_RADIUS) : MIN_SUN_RADIUS;
     const sky_parameters inputs = {
-      math::vec4(-sun.direction, sun.sourceRadius),
+      math::vec4(-sun.direction, radius),
       math::vec4(sky.colour * sky.strength, altitude),
       math::vec4(sun.colour * sky.strength, static_cast<f32>(SKY_REFLECTION_SIZE)),
       math::vec4(sky.air, sky.haze, sky.ozone, sky.planetRadius),
