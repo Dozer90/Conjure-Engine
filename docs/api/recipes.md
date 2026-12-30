@@ -196,15 +196,31 @@ Use this when you want to hide the change of level, even if the second scene tak
 1. Save two scenes with visibly different objects. Give the second the path `assets/scenes/two.scene.json`.
    Keep [the full path](exporting.md#what-goes-into-the-pack) in the script if you rename it.
 2. Save this black screen as `fade.ui.json`. Register it as `Fade` at `assets://ui/fade.ui.json`.
+   Set **Default font** under **Project Settings > UI** to `engine://fonts/inter/inter.font.json`
+   so the player can read the message if the level fails to open.
 
 ```json
 {
-  "format": "conjure.ui", "version": 1, "kind": "SCREEN", "nextNodeId": 2, "nextMemberId": 2,
+  "format": "conjure.ui", "version": 1, "kind": "SCREEN", "nextNodeId": 3, "nextMemberId": 3,
   "contract": {"name": "Curtain", "properties": [
-    {"id": 1, "name": "Shade", "kind": "FLOAT", "direction": "in", "default": 0}
+    {"id": 1, "name": "Shade", "kind": "FLOAT", "direction": "in", "default": 0},
+    {"id": 2, "name": "Notice", "kind": "STRING", "direction": "in", "default": "", "maxBytes": 64}
   ]},
-  "root": {"id": 1, "type": "panel", "colour": [0, 0, 0, 1]},
-  "bindings": [{"node": 1, "prop": "opacity", "source": "Shade"}]
+  "root": {
+    "id": 1, "type": "panel", "colour": [0, 0, 0, 1],
+    "children": [{
+      "id": 2, "type": "label", "size": 24, "colour": [1, 1, 1, 1],
+      "layout": {
+        "x": {"anchor": 0.5, "size": {"mode": "FIT"}},
+        "y": {"anchor": 0.5, "size": {"mode": "FIXED", "value": 40}},
+        "pivot": [0.5, 0.5]
+      }
+    }]
+  },
+  "bindings": [
+    {"node": 1, "prop": "opacity", "source": "Shade"},
+    {"node": 2, "prop": "text", "source": "Notice"}
+  ]
 }
 ```
 
@@ -218,33 +234,47 @@ namespace Game;
 public sealed class LevelFade : ScriptBehaviour
 {
     private const string Next = "assets://scenes/two.scene.json";
-    private double _deadline;
+    private SceneLoad? _load;
+    private float _messageTime;
     private float _shade;
     private bool _opening;
     protected override void OnCreate()
     {
         Scene.Keep(Entity);
-        UI.ShowScreen(UI.Instances.Fade);
+        var fade = UI.Instances.Fade;
+        fade.Notice = "";
+        UI.ShowScreen(fade);
     }
     protected override void OnUpdate(float dt)
     {
         var fade = UI.Instances.Fade;
         float step = Time.UnscaledDeltaTime;
+        if (_messageTime > 0f) { _messageTime -= step; return; }
         fade.Shade = _shade = Math.Clamp(_shade + (_opening ? -step : step), 0f, 1f);
         if (_opening && _shade == 0f) { UI.Hide(fade); Entity.Destroy(); }
         if (_opening || _shade < 1f) { return; }
-        if (_deadline == 0)
+        if (_load == null) { Scene.Load(Next, out _load); }
+        if (!_load.IsDone) { return; }
+        _opening = true;
+        if (_load.Error is string reason)
         {
-            _deadline = Time.UnscaledSeconds + 5;
-            try { Scene.Load(Next); }
-            catch (System.Collections.Generic.KeyNotFoundException) { Log.Warn("Unknown level."); }
+            Log.Warn(reason);
+            fade.Notice = "Could not open the level.";
+            _messageTime = 2f;
         }
-        _opening = Scene.IsLoaded(Next) || !Scene.IsLoadPending(Next) || Time.UnscaledSeconds >= _deadline;
     }
 }
 ```
 
-**Watch out.** A failure or a five-second wait reveals the current level. The level can still arrive after a timeout.
+To try the failure path, change `Next` to a path that does not exist. The player sees a message for two
+seconds, then the first level fades back in. Look in **Console** for the reason.
+
+Each call with `out` gives you a new answer, even when the level is already open. On success its objects
+exist and the active scripts waiting to start have had their chance to run `OnStart`. Other assets can
+still be streaming. To keep the first level open too, use `Scene.Load(Next, out _load, additive: true)`.
+
+**Watch out.** A script on a discarded object cannot finish the fade. Keep the root as above or share the
+answer with a script in the next level. Avoid placing a second copy of a kept object in that level.
 
 ## Hand the Camera to a Cutscene and Back
 

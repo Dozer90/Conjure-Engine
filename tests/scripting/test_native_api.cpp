@@ -208,7 +208,9 @@ TEST_SUITE("scripting/native_api") {
         CHECK(find_native_entry("window_set_fullscreen") == 163);
         CHECK(find_native_entry("render_mesh_set_colour") == 170);
         CHECK(find_native_entry("ui_present") == 171);
-        CHECK(find_native_entry("render_particles_emit") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
+        CHECK(find_native_entry("render_particles_emit") == 183);
+        CHECK(find_native_entry("scene_request_tracked") == 184);
+        CHECK(find_native_entry("scene_load_result") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("physics_raycast") > 0);
         CHECK(find_native_entry("no_such_entry") == -1);
         CHECK(find_native_entry("") == -1);

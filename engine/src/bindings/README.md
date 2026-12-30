@@ -181,6 +181,12 @@ duration, radius and box rotation even when there is no drawer. A box shares `sc
 `refuse_rotation` with transform writes and builds its twelve edges in one scratch buffer that keeps its capacity
 between calls.
 
+`scene_request_tracked` takes either a path or a UUID and queues the same work as an ordinary load.
+`scene_load_result` returns the UTF-8 byte count of a player-facing message, zero on success.
+The full diagnostic stays in the log. The done flag distinguishes success from waiting.
+A short buffer retains the answer for a second read.
+Only a complete read releases it. The result belongs to the request, independent of the last binding error.
+
 The read-only asset entries (`asset_ref_get` and prefab and audio clip resolution) use `asset_manager::find_slot`
 and `asset_manager::type_of`. Polling an asset costs no permanent slot. For an id without a slot, `asset_ref_get`
 returns `NOT_FOUND` if the sources have no such id and reports `UNLOADED` if they know it. A null uuid is

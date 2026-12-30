@@ -428,6 +428,187 @@ TEST_SUITE("scene/scene_manager") {
         }
     }
 
+    TEST_CASE("scene_manager - a tracked retry can only answer for its own generation") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        const auto old = manager.load(fixture.sceneA);
+        CONJURE_REQUIRE_OK(old);
+        const auto retry = manager.request_tracked_load(fixture.sceneA);
+        CHECK(manager.is_loaded(*old));
+        CHECK_FALSE(manager.load_result(retry).has_value());
+        manager.apply_pending_loads();
+        const auto answer = manager.load_result(retry);
+        REQUIRE(answer.has_value());
+        CONJURE_REQUIRE_OK(*answer);
+        CHECK(answer->value().index == old->index);
+        CHECK(answer->value().generation != old->generation);
+        CHECK(manager.is_loaded(answer->value()));
+        CHECK_FALSE(manager.is_loaded(*old));
+        manager.forget_load_result(retry);
+        const auto released = manager.load_result(retry);
+        REQUIRE(released.has_value());
+        CONJURE_CHECK_ERROR(*released, scene_error::SCENE_NOT_LOADED);
+        CHECK(manager.is_loaded(answer->value()));
+    }
+
+    TEST_CASE("scene_manager - tracked requests distinguish waiting, replacement and additive unload") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        const auto first = manager.request_tracked_load(fixture.sceneA);
+        const auto second = manager.request_tracked_load(fixture.sceneB);
+        const auto extra = manager.request_tracked_load(fixture.sceneA, scene::load_mode::ADDITIVE);
+        manager.apply_pending_loads();
+        CHECK_FALSE(manager.load_result(first).has_value());
+        CHECK_FALSE(manager.load_result(second).has_value());
+        fixture.base.assets.flush();
+        CHECK_FALSE(manager.load_result(first).has_value());
+        manager.apply_pending_loads();
+        const auto replaced = manager.load_result(first);
+        const auto current = manager.load_result(second);
+        const auto added = manager.load_result(extra);
+        REQUIRE(replaced.has_value());
+        REQUIRE(current.has_value());
+        REQUIRE(added.has_value());
+        CONJURE_CHECK_ERROR(*replaced, scene_error::SCENE_NOT_LOADED);
+        CONJURE_REQUIRE_OK(*current);
+        CONJURE_REQUIRE_OK(*added);
+        const auto loaded = manager.loaded_scenes();
+        REQUIRE(loaded.size() == 2);
+        CHECK(loaded[0].id == current->value());
+        CHECK(loaded[0].asset == fixture.sceneB);
+        CHECK(loaded[1].id == added->value());
+        CHECK(loaded[1].asset == fixture.sceneA);
+        manager.request_unload(added->value());
+        manager.apply_pending_loads();
+        const auto retired = manager.load_result(extra);
+        REQUIRE(retired.has_value());
+        CONJURE_CHECK_ERROR(*retired, scene_error::SCENE_NOT_LOADED);
+        CHECK(manager.is_loaded(current->value()));
+    }
+
+    TEST_CASE("scene_manager - load messages name the scene when known and never display a bare asset id") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        const auto next = manager.request_tracked_load(fixture.sceneB);
+        CHECK(manager.load_error_text(next).empty());
+        const auto missing = test_uuid(995);
+        const auto unnamed = manager.request_tracked_load(missing);
+        const auto byId = manager.request_tracked_load(missing, scene::load_mode::ADDITIVE, missing.to_string());
+        fixture.base.assets.flush();
+        manager.apply_pending_loads();
+        const auto loaded = manager.load_result(next);
+        REQUIRE(loaded.has_value());
+        CONJURE_REQUIRE_OK(*loaded);
+        CHECK(manager.load_error_text(next).empty());
+        CONJURE_REQUIRE_OK(manager.unload(loaded->value()));
+        CHECK(manager.load_error_text(next) == "The game closed 'beta' before it was ready. Try loading it again.");
+        CHECK(manager.load_error_text(unnamed) == "Could not open the level. Check the scene file and try again.");
+        CHECK(manager.load_error_text(byId) == manager.load_error_text(unnamed));
+        CHECK(logs.contains(core::log_level::ERR, "scene asset " + missing.to_string() + " failed to load:"));
+    }
+
+    TEST_CASE("scene_manager - tracked failures keep separate reasons and preserve the current level") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        const auto active = manager.load(fixture.sceneA);
+        CONJURE_REQUIRE_OK(active);
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        add_scene_blob(fixture.base, fixture.sceneB, "{", {});
+        const auto missing = manager.request_tracked_load(test_uuid(993));
+        const auto broken = manager.request_tracked_load(fixture.sceneB);
+        const auto other = manager.request_tracked_load(fixture.blob);
+        fixture.base.assets.flush();
+        manager.apply_pending_loads();
+        const auto check = [&](scene::load_request_id id, const assets::asset_id &asset) {
+            const auto result = manager.load_result(id);
+            REQUIRE(result.has_value());
+            REQUIRE_FALSE(result->has_value());
+            CHECK(result->get_error().is(scene_error::LOAD_FAILED));
+            CHECK(result->get_error().message().find(asset.to_string()) != std::string::npos);
+        };
+        check(other, fixture.blob);
+        check(missing, test_uuid(993));
+        check(broken, fixture.sceneB);
+        CHECK(manager.is_loaded(*active));
+        CHECK(fixture.scene().name() == "alpha");
+        CHECK(fixture.scene().roots().size() == 2);
+    }
+
+    TEST_CASE("scene_manager - a tracked load reports an unload during application to the failure listener") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        const auto request = manager.request_tracked_load(fixture.sceneA, scene::load_mode::ADDITIVE);
+        bool dropped = false;
+        const auto change = fixture.scene().on_structure_changed().subscribe([&]() {
+            if (!dropped) {
+                dropped = true;
+                manager.unload_all();
+            }
+        });
+        bool notified = false;
+        const auto failed = manager.on_load_failed().subscribe([&](auto id, const core::error &error) {
+            notified = true;
+            CHECK(id == request);
+            const auto answer = manager.load_result(id);
+            REQUIRE(answer.has_value());
+            REQUIRE_FALSE(answer->has_value());
+            CHECK(answer->get_error().is(scene_error::SCENE_NOT_LOADED));
+            CHECK(answer->get_error().message() == error.message());
+        });
+        fixture.base.assets.flush();
+        manager.apply_pending_loads();
+        CHECK(notified);
+    }
+
+    TEST_CASE("scene_manager - a missing prefab does not hide a tracked scene's saved objects") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        const auto missing = test_uuid(994);
+        const auto root = fixture.base.create("door");
+        const scene::prefab_instance instance{assets::asset_ref<scene::prefab_asset>(missing)};
+        CONJURE_REQUIRE_OK(fixture.base.world.add<scene::prefab_instance>(root, instance));
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene(fixture.scene(), out));
+        add_scene_blob(fixture.base, fixture.sceneB, out.finish(), {missing});
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        const auto request = manager.request_tracked_load(fixture.sceneB);
+        fixture.base.assets.flush();
+        manager.apply_pending_loads();
+        const auto answer = manager.load_result(request);
+        REQUIRE(answer.has_value());
+        CONJURE_REQUIRE_OK(*answer);
+        CHECK(logs.contains(core::log_level::WARN, missing.to_string()));
+        REQUIRE(fixture.scene().roots().size() == 1);
+        const auto door = fixture.scene().roots().front().entity;
+        CHECK(door != root);
+        CHECK(fixture.scene().name_of(door).view() == "door");
+        CHECK(fixture.scene().root_owner(door) == answer->value());
+    }
+
+    TEST_CASE("scene_manager - restoring Play discards both outstanding and uncollected answers") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        const auto arrived = manager.request_tracked_load(fixture.sceneA);
+        fixture.base.assets.flush();
+        manager.apply_pending_loads();
+        const auto waiting = manager.request_tracked_load(fixture.sceneB);
+        manager.restore_records(manager.capture_records());
+        for (const auto id : {arrived, waiting}) {
+            const auto answer = manager.load_result(id);
+            REQUIRE(answer.has_value());
+            CONJURE_CHECK_ERROR(*answer, scene_error::SCENE_NOT_LOADED);
+        }
+        fixture.base.assets.flush();
+        manager.apply_pending_loads();
+        CHECK(fixture.scene().name() == "alpha");
+    }
+
     TEST_CASE("scene_manager - requests apply in order") {
         manager_fixture fixture = {};
         scene::scene_manager &manager = fixture.manager();

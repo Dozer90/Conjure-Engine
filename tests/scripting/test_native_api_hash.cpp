@@ -64,7 +64,7 @@ namespace {
 TEST_SUITE("scripting/native_api_hash") {
 
     TEST_CASE("native_api_hash - the generated constants describe the table") {
-        CHECK(CONJURE_NATIVE_API_ENTRY_COUNT == 184);
+        CHECK(CONJURE_NATIVE_API_ENTRY_COUNT == 186);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 25);
         CHECK(NATIVE_API_ENTRY_COUNT == CONJURE_NATIVE_API_ENTRY_COUNT);
         CHECK(NATIVE_API_CORE_ENTRY_COUNT == CONJURE_NATIVE_API_CORE_ENTRY_COUNT);

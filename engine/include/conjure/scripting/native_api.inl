@@ -312,3 +312,7 @@ CONJURE_NATIVE_FN(render, particles_emit, int32_t, (uint64_t entity, int32_t cou
 // Temporary local points on a Line. Zero restores the authored path.
 CONJURE_NATIVE_FN(render, line_set_points, int32_t, (uint64_t entity, const conjure_vec3 *points, int32_t count))
 CONJURE_NATIVE_FN(render, trail_clear, int32_t, (uint64_t entity))
+// A tracked transition accepts a path or a scene id. A full read of a completed answer retires the request.
+CONJURE_NATIVE_FN(scene, request_tracked, int32_t,
+  (const char *path, int32_t length, const conjure_uuid *scene, int32_t additive, uint32_t *request))
+CONJURE_NATIVE_FN(scene, load_result, int32_t, (uint32_t request, int32_t *done, char *utf8, int32_t capacity))

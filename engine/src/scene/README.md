@@ -239,7 +239,11 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
 - **Scene manager.** `load` goes through `load_blocking` (dependencies first) and keeps the handle in the
   record's `asset_load_batch`; `load_file` parses from a `vfs::file_system` and loads the referenced assets
   as a batch; `request_load` queues a handle that `apply_pending_loads` (FRAME_BEGIN) applies once
-  LOADED, in request order, dropping FAILED ones with ERROR and `on_load_failed`. `unload` emits
+  LOADED, in request order, dropping FAILED ones with ERROR and `on_load_failed`. For a transition,
+  `request_tracked_load` also retains an answer by request ID. `load_result` stays empty until application
+  or failure, then checks the exact scene generation in case a second load already replaced it.
+  `load_error_text` names the path or scene for the player while the log keeps the full reason. Call
+  `forget_load_result` when finished. Restoring Play records discards every answer. `unload` emits
   `on_before_unload` with the roots still alive (scripting destroys the unloading subtrees' script instances
   there, R29), destroys them in reverse, drops the handles and runs `collect()`. Handlers may load and unload
   scenes, so neither `unload` nor `apply_document` holds a record pointer across an event: both look the

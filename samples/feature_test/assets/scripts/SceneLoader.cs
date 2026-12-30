@@ -12,7 +12,7 @@ namespace Game;
 /// (scene_is_load_pending) and applies at a later frame begin, not at once. Frame 60 finds it loaded
 /// (scene_is_loaded) beside the active scene and unloads it (scene_request_unload); frame 90 finds it gone and
 /// requests it again by path (scene_request_load); frame 150 finds it loaded and unloads it; frame 180 finds it
-/// gone. sub_scene must carry no script that reports checks: it is loaded twice.
+/// gone. A third, tracked load checks the individual result. sub_scene must carry no script that reports checks.
 /// </summary>
 public sealed class SceneLoader : FeatureScript
 {
@@ -27,7 +27,10 @@ public sealed class SceneLoader : FeatureScript
     private const int UnloadedFrame = 90;
     private const int LoadedByPathFrame = 150;
     private const int UnloadedByPathFrame = 180;
+    private const int TrackedFrame = 240;
+    private const int TrackedUnloadFrame = 270;
     private const int RootCapacity = 256;
+    private SceneLoad? _request;
 
     public AssetRef<SceneAsset> SubScene;
 
@@ -63,6 +66,20 @@ public sealed class SceneLoader : FeatureScript
                 break;
             case UnloadedByPathFrame:
                 ReportUnloaded("SceneLoader.unloaded_by_path");
+                FeatureCheck.Run("SceneLoader.tracked_request", () =>
+                {
+                    Scene.Load(SubScene, out _request, additive: true);
+                    return FeatureCheck.Equal("answered before application", _request.IsDone, false);
+                });
+                break;
+            case TrackedFrame:
+                FeatureCheck.Run("SceneLoader.tracked_answer", () =>
+                    FeatureCheck.That(_request is { IsDone: true, Error: null },
+                        _request?.Error ?? "the level did not answer"));
+                ReportLoaded("SceneLoader.tracked_loaded");
+                break;
+            case TrackedUnloadFrame:
+                ReportUnloaded("SceneLoader.tracked_unloaded");
                 break;
         }
     }

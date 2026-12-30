@@ -98,6 +98,7 @@ namespace conjure::editor::game_ui {
             "Conjure.Prefab", "Conjure.PrefabAsset", "Conjure.QueryFlags", "Conjure.RangeAttribute", "Conjure.Ray",
             "Conjure.RaycastHit", "Conjure.RenderSettings", "Conjure.RenderSettingsSource", "Conjure.Rendering",
             "Conjure.ResolvedRenderSettings", "Conjure.Rigidbody", "Conjure.Rng", "Conjure.Save", "Conjure.Scene",
+            "Conjure.SceneLoad",
             "Conjure.SceneAsset", "Conjure.Screen", "Conjure.ScriptBehaviour", "Conjure.SerializeFieldAttribute",
             "Conjure.SpawnOptions", "Conjure.TextureAsset", "Conjure.Time", "Conjure.Timer", "Conjure.TooltipAttribute",
             "Conjure.Transform", "Conjure.TransformData", "Conjure.UI", "Conjure.UiChangeMethod",

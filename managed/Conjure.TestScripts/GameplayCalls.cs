@@ -96,6 +96,89 @@ public sealed class SleepProbe : ScriptBehaviour
     }
 }
 
+/// <summary>Ask for a level and share the answer with a script that will appear there.</summary>
+public sealed class LevelRequestProbe : ScriptBehaviour
+{
+    internal static SceneLoad? Answer;
+    private SceneLoad? _first;
+    public int Keep;
+    public int Repeat;
+    public string EarlierReason = "";
+    public int Refusals;
+    public int Waiting;
+    public int Ready;
+    public string Reason = "";
+
+    protected override void OnStart()
+    {
+        if (Keep != 0)
+        {
+            Scene.Keep(Entity);
+        }
+        Scene.Load("assets://scenes/unknown.scene.json", out var missing);
+        Scene.Load(default(AssetRef<SceneAsset>), out var empty);
+        Scene.Load("00000000-0000-0000-0000-000000000000", out var unnamed);
+        if (missing.IsDone
+            && missing.Error == "Could not find 'assets://scenes/unknown.scene.json'. Check the path and try again."
+            && empty.IsDone && empty.Error == "No level selected. Choose a scene and try again."
+            && unnamed.IsDone && unnamed.Error == "Could not find the level. Choose a scene file and try again.")
+        {
+            Refusals = 1;
+        }
+        if (Repeat != 0)
+        {
+            Scene.Load("assets://scenes/a.scene.json", out _first);
+        }
+        Scene.Load("assets://scenes/a.scene.json", out var load);
+        Answer = load;
+        Waiting = !load.IsDone && load.Error == null ? 1 : 0;
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (_first is { IsDone: true, Error: string earlier })
+        {
+            EarlierReason = earlier;
+        }
+        if (Answer is { IsDone: true } done)
+        {
+            Reason = done.Error ?? "";
+            Ready = done.Error == null ? 1 : 0;
+        }
+    }
+}
+
+/// <summary>Observe a load on both sides of the first script start boundary.</summary>
+public sealed class LevelResultProbe : ScriptBehaviour
+{
+    public int WaitingAtStart;
+    public int ReadyAtFirstTick;
+    public string Reason = "";
+    private bool _read;
+
+    protected override void OnStart()
+    {
+        WaitingAtStart = LevelRequestProbe.Answer is { IsDone: false } ? 1 : 0;
+    }
+
+    protected override void OnFixedUpdate(float deltaTime) => Read();
+    protected override void OnUpdate(float deltaTime) => Read();
+
+    private void Read()
+    {
+        if (_read)
+        {
+            return;
+        }
+        _read = true;
+        if (LevelRequestProbe.Answer is { IsDone: true } done)
+        {
+            ReadyAtFirstTick = done.Error == null ? 1 : 0;
+            Reason = done.Error ?? "";
+        }
+    }
+}
+
 /// <summary>Keep this root through the host's next real replacement.</summary>
 public sealed class KeepRootProbe : ScriptBehaviour
 {

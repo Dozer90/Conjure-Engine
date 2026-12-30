@@ -256,6 +256,7 @@ public static unsafe class ScriptRuntime
         if (phase == ScriptPhase.FixedUpdate || phase == ScriptPhase.Update)
         {
             DrainPendingStart();
+            SceneLoad.Publish();
         }
         if (phase == ScriptPhase.Update && timers != 0)
         {
@@ -493,6 +494,7 @@ public static unsafe class ScriptRuntime
         }
         UiDispatcher.DropAll();
         Timer.Clear(reload: false);
+        SceneLoad.EndPlay();
         Save.Flush(force: true);
         Save.EndPlay();
         _assetFields.Clear();

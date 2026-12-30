@@ -9212,6 +9212,25 @@ class Spawner : ScriptBehaviour {
         CHECK(count_warnings(result.value(), "ignore.bytes") == 0);
     }
 
+    TEST_CASE("export_pipeline - tracked loads find the named path after either request or additive") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_tracked_paths");
+        write_unlisted_scene(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", R"cs(class Door {
+    void Open() {
+        Scene.Load(request: out var load, path: "assets://scenes/unlisted.scene.json");
+        Scene.Load(request: out _, additive: Check(1, 2), path: "assets://levels/gone.scene.json");
+        Scene.Load(additive: Check(1, 2), @request: out _, @path: "assets://levels/lost.scene.json");
+    }
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(exported_project_assets(directory) == "scenes/start.scene.json, scenes/unlisted.scene.json");
+        CHECK(count_warnings(result.value(), "Scene.Load builds an asset path") == 0);
+        CHECK(count_warnings(result.value(), "Scene.Load cannot use 'assets://levels/gone.scene.json'") == 1);
+        CHECK(count_warnings(result.value(), "Scene.Load cannot use 'assets://levels/lost.scene.json'") == 1);
+    }
+
     TEST_CASE("export_pipeline - only complete scene choices avoid a computed path warning") {
         log_capture logs = {};
         const temp_directory directory("engine_export_choices");

@@ -150,7 +150,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    history entry and one preflight of all destinations. Its restores run as an atomic batch.
    `asset.move` previews paths in scripts. A literal must fill the positional or named path argument of
    Scene.Load, Prefab.Find, or AssetRef<T>.Find, optionally qualified by Conjure or global::Conjure. A matching
-   fragment gets a warning only. Both answers use the same preview token. Only opting in to
+   fragment gets a warning only. For Scene.Load, both request and additive can come before path.
+   Both answers use the same preview token. Only opting in to
    updateScripts changes a script, and scriptPaths counts the replaceable literals.
    Replay requires the original script asset ID at the corresponding path. A new use in
    another script or a replacement with its own ID does not enter the write set.

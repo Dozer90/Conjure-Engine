@@ -102,6 +102,77 @@ int32_t conjure::bindings::entries::scene_request_load_asset(const conjure_uuid 
     return request.is_valid() ? 0 : fail_entry(ID, bindings_error::INTERNAL, "request refused");
 }
 
+int32_t conjure::bindings::entries::scene_request_tracked(
+  const char *path,
+  int32_t length,
+  const conjure_uuid *scene,
+  int32_t additive,
+  uint32_t *request
+) {
+    constexpr native_function_id ID = native_function_id::scene_request_tracked;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (request == nullptr || (scene != nullptr && (path != nullptr || length != 0))) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "expected one scene and a request output");
+    }
+    *request = 0;
+    if (scenes() == nullptr) {
+        return unavailable(ID, "scene manager");
+    }
+    assets::asset_id asset = {};
+    std::string label = {};
+    if (scene == nullptr) {
+        int32_t status = 0;
+        const auto resolved = resolve_path(ID, path, length, status);
+        if (!resolved) {
+            return status;
+        }
+        asset = *resolved;
+        if (length > 0) {
+            label.assign(path, static_cast<usize>(length));
+        }
+    } else {
+        asset = marshal::to_uuid(*scene);
+        if (asset.is_null()) {
+            return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "empty scene reference");
+        }
+        if (active_context().assetDatabase != nullptr) {
+            label = active_context().assetDatabase->asset_path_of(asset).value_or("");
+        }
+    }
+    const auto mode = additive != 0 ? scene::load_mode::ADDITIVE : scene::load_mode::REPLACE;
+    *request = scenes()->request_tracked_load(asset, mode, label).value;
+    return 0;
+}
+
+int32_t conjure::bindings::entries::scene_load_result(
+  uint32_t request,
+  int32_t *done,
+  char *utf8,
+  int32_t capacity
+) {
+    constexpr native_function_id ID = native_function_id::scene_load_result;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (request == 0 || done == nullptr || capacity < 0 || (capacity > 0 && utf8 == nullptr)) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "invalid request or result buffer");
+    }
+    if (scenes() == nullptr) {
+        return unavailable(ID, "scene manager");
+    }
+    const scene::load_request_id id{request};
+    const auto answer = scenes()->load_result(id);
+    *done = answer.has_value() ? 1 : 0;
+    if (!answer) {
+        return 0;
+    }
+    // The log and failure event retain the detailed diagnostic. Scripts can show this text to a player.
+    const int32_t needed =
+      answer->has_value() ? 0 : marshal::write_utf8(scenes()->load_error_text(id), utf8, capacity);
+    if (needed <= capacity) {
+        scenes()->forget_load_result(id);
+    }
+    return needed;
+}
+
 int32_t conjure::bindings::entries::scene_request_unload(const char *utf8Path, int32_t length) {
     constexpr native_function_id ID = native_function_id::scene_request_unload;
     CONJURE_BINDINGS_GUARD_STATUS(ID);

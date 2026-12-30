@@ -299,7 +299,8 @@ namespace conjure::editor::moving {
                     return false;
                 }
                 if (take(",")) {
-                    // Scene.Load(additive: Check(a, b), path: ...). Only the outer argument list counts.
+                    // Scene.Load(request: out answer, additive: Check(a, b), path: ...).
+                    // Only the outer argument list counts.
                     usize depth = 0;
                     const auto before = tokens;
                     while (!tokens.empty()) {
@@ -315,7 +316,11 @@ namespace conjure::editor::moving {
                         tokens = tokens.first(tokens.size() - 1);
                     }
                     const auto first = before.subspan(tokens.size());
-                    if (first.size() < 3 || (first[0] != "additive" && first[0] != "@additive") || first[1] != ":") {
+                    if (first.size() < 3 || first[1] != ":") {
+                        return false;
+                    }
+                    const bool request = (first[0] == "request" || first[0] == "@request") && first[2] == "out";
+                    if (!request && first[0] != "additive" && first[0] != "@additive") {
                         return false;
                     }
                     reordered = true;

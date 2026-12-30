@@ -152,6 +152,30 @@ TEST_SUITE("editor/asset_move") {
         CHECK(read_text_file(file) == source("Art"));
     }
 
+    TEST_CASE("asset.move - tracked scene paths follow Move, Undo and Redo in either named order") {
+        const auto source = [](std::string_view folder) {
+            return std::format(
+              "Scene.Load(request: out _, path: \"assets://{0}/Stone.png\");\n"
+              "global::Conjure.Scene.Load(@request: out var load, additive: Check(1, 2), @path: "
+              "@\"assets://{0}/Stone.png\");\n"
+              "Scene.Load(additive: Check(1, 2), request: out _, path: \"assets://{0}/Stone.png\");\n"
+              "Scene.Load(\"assets://{0}/Stone.png\", out _);\n"
+              "Other.Scene.Load(request: out _, path: \"assets://Art/Stone.png\");\n"
+              "Scene.Load(request: out _, flag ? path : \"assets://Art/Stone.png\");\n",
+              folder
+            );
+        };
+        headless_editor editor(with_scripts(source("Art")));
+        const auto file = editor.project_directory() / "assets/Doors.cs";
+        const auto moved = update_paths(editor, move_args("assets://Art", "assets://Wall"));
+        CHECK(moved.root()["scriptPaths"].as_u64() == 4);
+        CHECK(read_text_file(file) == source("Wall"));
+        (void) editor.ok("history.undo");
+        CHECK(read_text_file(file) == source("Art"));
+        (void) editor.ok("history.redo");
+        CHECK(read_text_file(file) == source("Wall"));
+    }
+
     TEST_CASE("asset.move - replay ignores a read-only bystander and a new script at the recorded path") {
         const std::string before = "Scene.Load(\"assets://Art/Stone.png\");\n";
         const std::string after = "Scene.Load(\"assets://Wall/Stone.png\");\n";

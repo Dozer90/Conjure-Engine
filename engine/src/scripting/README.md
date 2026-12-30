@@ -272,6 +272,10 @@ The managed table ends in `game_event`. A runtime starting in Play and each edit
 `BEGIN_PLAY` before scripts run, even in an empty scene. This gives the managed SDK one fresh `Rng` stream per
 game. Script reload and scene changes keep the stream. Seed it with `Rng.Seed` for a repeatable sequence.
 
+For a tracked level change, the SDK polls queued answers after pending starts at the first Fixed Update
+or Update that sees the result. Only the answer stays referenced, so a script in a kept root can finish
+the fade after the caller disappears. End Play and shutdown cancel any remaining answers.
+
 After pending starts and before Update, managed code visits the existing timers in registration order.
 Inactive owners and editor Pause suspend both clocks. Step advances once. Only the unscaled clock advances
 at a game time scale of zero. A stopped timer drops its owner and delegate immediately. Script destruction

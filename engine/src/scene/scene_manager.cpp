@@ -8,10 +8,12 @@
 #include "conjure/assets/asset_slot.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/log.h"
+#include "conjure/core/uuid.h"
 #include "conjure/ecs/archetype.h"
 
 #include <algorithm>
 #include <atomic>
+#include <format>
 #include <utility>
 
 namespace conjure::scene {
@@ -141,16 +143,68 @@ core::result<scene_id> scene_manager::load_file(core::vfs::file_system &fs, std:
 
 load_request_id scene_manager::request_load(const assets::asset_id &id, load_mode mode) {
     pending_load request = {};
-    request.id = load_request_id{mNextRequest};
-    ++mNextRequest;
-    if (mNextRequest == 0) {
-        mNextRequest = 1;
-    }
+    // A caller can hold an answer across a wrap of the request counter.
+    do {
+        request.id = load_request_id{mNextRequest++};
+    } while (!request.id.is_valid() || mLoadResults.contains(request.id.value));
     request.asset = id;
     request.mode = mode;
     request.handle = mAssets->load(id);
     mPending.push_back(std::move(request));
     return mPending.back().id;
+}
+
+load_request_id scene_manager::request_tracked_load(
+  const assets::asset_id &id,
+  load_mode mode,
+  std::string_view path
+) {
+    const load_request_id request = request_load(id, mode);
+    mLoadResults[request.value].label = path;
+    return request;
+}
+
+std::optional<core::result<scene_id>> scene_manager::load_result(load_request_id request) const {
+    const auto found = mLoadResults.find(request.value);
+    if (found == mLoadResults.end()) {
+        return core::make_error(scene_error::SCENE_NOT_LOADED, "This level request is no longer available.");
+    }
+    const auto &answer = found->second.answer;
+    if (answer && answer->has_value() && !is_loaded(answer->value())) {
+        return core::make_error(scene_error::SCENE_NOT_LOADED, "Level unloaded or replaced before it was ready.");
+    }
+    return answer;
+}
+
+std::string scene_manager::load_error_text(load_request_id request) const {
+    const auto found = mLoadResults.find(request.value);
+    if (found == mLoadResults.end()) {
+        return "This request has ended. Try loading the level again.";
+    }
+    const auto &answer = found->second.answer;
+    if (!answer || (answer->has_value() && is_loaded(answer->value()))) {
+        return {};
+    }
+    const std::string &label = found->second.label;
+    const auto level = label.empty() || core::uuid::parse(label).has_value() ?
+      std::string("the level") : std::format("'{}'", label);
+    if (answer->has_value() || answer->get_error().is(scene_error::SCENE_NOT_LOADED)) {
+        return std::format("The game closed {} before it was ready. Try loading it again.", level);
+    }
+    return std::format("Could not open {}. Check the scene file and try again.", level);
+}
+
+void scene_manager::forget_load_result(load_request_id request) {
+    mLoadResults.erase(request.value);
+}
+
+void scene_manager::finish_load(load_request_id request, const core::result<scene_id> &result) {
+    if (const auto found = mLoadResults.find(request.value); found != mLoadResults.end()) {
+        found->second.answer = result;
+    }
+    if (!result.has_value()) {
+        mOnLoadFailed.emit(request, result.get_error());
+    }
 }
 
 void scene_manager::request_unload(scene_id id) {
@@ -364,7 +418,7 @@ void scene_manager::apply_pending_loads() {
             CONJURE_LOG_ERROR(LOG_SCENE, "{}", failure.message());
             const load_request_id id = request.id;
             mPending.erase(mPending.begin());
-            mOnLoadFailed.emit(id, failure);
+            finish_load(id, failure);
             continue;
         }
         if (state != assets::asset_state::LOADED) {
@@ -377,7 +431,7 @@ void scene_manager::apply_pending_loads() {
             CONJURE_LOG_ERROR(LOG_SCENE, "{}", failure.message());
             const load_request_id id = request.id;
             mPending.erase(mPending.begin());
-            mOnLoadFailed.emit(id, failure);
+            finish_load(id, failure);
             continue;
         }
         std::vector<assets::asset_handle> handles = {};
@@ -385,14 +439,18 @@ void scene_manager::apply_pending_loads() {
         const assets::asset_id asset = request.asset;
         const load_mode mode = request.mode;
         const load_request_id id = request.id;
+        // The next load can retire this record before the script reads its answer.
+        if (const auto it = mLoadResults.find(id.value); it != mLoadResults.end() && it->second.label.empty()) {
+            it->second.label = document->name;
+        }
         mPending.erase(mPending.begin());
         const core::result<scene_id> applied =
           apply_document(*document, mode, assets::asset_load_batch(std::move(handles)), asset, std::string());
         if (!applied.has_value()) {
             CONJURE_LOG_ERROR(LOG_SCENE, "scene asset {} could not be applied: {}", asset,
               applied.get_error().to_string());
-            mOnLoadFailed.emit(id, applied.get_error());
         }
+        finish_load(id, applied);
     }
 }
 
@@ -425,6 +483,7 @@ void scene_manager::restore_records(const scene_records &records) {
     // take it away.
     mPending.clear();
     mPendingUnloads.clear();
+    mLoadResults.clear();
     // The batches of now are released once the copies are in place, so an asset both hold is never let go between.
     std::vector<assets::asset_load_batch> released = {};
     for (loaded_record &record : mRecords) {

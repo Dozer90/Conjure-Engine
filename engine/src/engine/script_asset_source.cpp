@@ -228,27 +228,32 @@ namespace {
         return nullptr;
     }
 
-    // Scene.Load can name additive before path. Skip its expression, including any nested calls.
+    // Scene.Load can name request and additive before path or scene, in either order.
     [[nodiscard]] usize path_value(tokens words, usize arg) {
-        if ((at(words, arg) == "additive" || at(words, arg) == "@additive") && at(words, arg + 1) == ":") {
+        while (at(words, arg + 1) == ":") {
+            const auto name = words[arg].text;
+            const bool request = (name == "request" || name == "@request") && at(words, arg + 2) == "out";
+            if (!request && name != "additive" && name != "@additive") {
+                return arg + 2;
+            }
             usize depth = 0;
             for (arg += 2; arg < words.size(); ++arg) {
                 const auto text = words[arg].text;
                 if (depth == 0 && text == "," && at(words, arg + 2) == ":") {
-                    return arg + 3;
+                    ++arg;
+                    break;
                 }
                 if (text == "(" || text == "[") {
                     ++depth;
                 } else if (text == ")" || text == "]") {
                     if (depth == 0) {
-                        break;
+                        return words.size();
                     }
                     --depth;
                 }
             }
-            return words.size();
         }
-        return at(words, arg + 1) == ":" ? arg + 2 : arg;
+        return arg;
     }
 
     void collect_call(

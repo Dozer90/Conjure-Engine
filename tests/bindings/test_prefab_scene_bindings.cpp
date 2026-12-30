@@ -4,6 +4,8 @@
 #include "conjure/testing/test_environment.h"
 #include "bindings_test_support.h"
 
+#include "conjure/assets/asset_source.h"
+#include "conjure/assets/cooked_blob.h"
 #include "conjure/bindings/bindings_error.h"
 #include "conjure/bindings/marshal.h"
 #include "conjure/core/vfs/memory_file_system.h"
@@ -13,11 +15,15 @@
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/scene/scene_serializer.h"
+#include "conjure/scripting/script_runtime.h"
 #include "engine/subsystems/script_asset_holds.h"
 
 #include <array>
 #include <memory>
+#include <span>
 #include <string>
+#include <utility>
 
 // scene_* and prefab_* (docs/design/15_bindings.md 10): deferred scene loads, additive loads, the path and
 // root protocols, and prefab instantiation of resident assets with its failure paths.
@@ -43,6 +49,29 @@ namespace {
             sceneB = base.publish_scene("beta", 3, 20, SCENE_B);
         }
     };
+
+    // Drive exactly one phase at a time so a second Update cannot hide a late answer.
+    constexpr std::string_view LEVEL_REQUEST = "Conjure.TestScripts.LevelRequestProbe";
+    constexpr std::string_view LEVEL_RESULT = "Conjure.TestScripts.LevelResultProbe";
+
+    void supply_level(managed_app &fixture, bool broken = false) {
+        const std::string_view text = broken ? "{" :
+          R"({"format":"conjure.scene","version":1,"name":"Next","settings":{},"roots":[],"archive":{"entities":[]}})";
+        assets::cooked_blob_header header = {};
+        header.type = assets::asset_type_traits<scene::scene_asset>::id();
+        header.typeVersion = 1;
+        header.importerVersion = 1;
+        header.id = test_uuid(40);
+        const auto bytes = std::as_bytes(std::span(text.data(), text.size()));
+        auto source = std::make_unique<assets::memory_asset_source>();
+        source->add(assets::make_cooked_blob(header, {}, {bytes.begin(), bytes.end()}), SCENE_A);
+        fixture.app().context().assets->add_source(std::move(source));
+    }
+
+    void tick_scripts(managed_app &fixture, scripting::script_phase phase = scripting::script_phase::UPDATE) {
+        fixture.runtime().flush_pending();
+        fixture.runtime().run_phase(phase, 0.016f);
+    }
 
     struct prefab_fixture {
         bare_fixture base = {};
@@ -172,6 +201,177 @@ TEST_SUITE("bindings/prefab_scene_bindings") {
         REQUIRE(app.context().world->is_alive(root));
         CHECK(fixture.field_i64(probe, "Creates") == 1);
         CHECK(fixture.field_i64(probe, "Updates") > before);
+    }
+
+    TEST_CASE("scene - a kept C# transition gets its answer after starts and before the first tick [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        supply_level(fixture);
+        auto &context = fixture.app().context();
+        const auto root = fixture.create("fade");
+        const auto caller = fixture.attach(root, LEVEL_REQUEST, 0, R"({"Keep":1})");
+        tick_scripts(fixture);
+        CHECK(fixture.field_i64(caller, "Refusals") == 1);
+        CHECK(fixture.field_i64(caller, "Waiting") == 1);
+        REQUIRE(context.scenes->pending_count() == 1);
+        context.assets->flush();
+        tick_scripts(fixture);
+        CHECK(fixture.field_i64(caller, "Ready") == 0);
+        context.scenes->apply_pending_loads();
+        REQUIRE(context.world->is_alive(root));
+        const auto next = fixture.attach(fixture.create("receiver"), LEVEL_RESULT, 0);
+        tick_scripts(fixture, scripting::script_phase::FIXED_UPDATE);
+        CHECK(fixture.field_i64(next, "WaitingAtStart") == 1);
+        CHECK(fixture.field_i64(next, "ReadyAtFirstTick") == 1);
+        tick_scripts(fixture);
+        CHECK(fixture.field_i64(caller, "Ready") == 1);
+        CHECK(fixture.field_string(caller, "Reason").empty());
+    }
+
+    TEST_CASE("scene - C# gets both replacements in one tick and keeps the answers after unload [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        supply_level(fixture);
+        auto &context = fixture.app().context();
+        const auto caller = fixture.attach(fixture.create("fade"), LEVEL_REQUEST, 0, R"({"Keep":1,"Repeat":1})");
+        tick_scripts(fixture);
+        REQUIRE(context.scenes->pending_count() == 2);
+        context.assets->flush();
+        context.scenes->apply_pending_loads();
+        tick_scripts(fixture);
+        const auto first = fixture.field_string(caller, "EarlierReason");
+        CHECK(first == "The game closed 'assets://scenes/a.scene.json' before it was ready. Try loading it again.");
+        CHECK(fixture.field_i64(caller, "Ready") == 1);
+        const auto loaded = context.scenes->loaded_scenes();
+        REQUIRE(loaded.size() == 1);
+        context.scenes->request_unload(loaded[0].id);
+        context.scenes->apply_pending_loads();
+        CHECK(context.scenes->loaded_scenes().empty());
+        tick_scripts(fixture);
+        CHECK(fixture.field_string(caller, "EarlierReason") == first);
+        CHECK(fixture.field_i64(caller, "Ready") == 1);
+    }
+
+    TEST_CASE("scene - a new C# script can read a shared answer after the requester dies [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        supply_level(fixture);
+        auto &context = fixture.app().context();
+        const auto old = fixture.create("door");
+        static_cast<void>(fixture.attach(old, LEVEL_REQUEST, 0));
+        tick_scripts(fixture);
+        context.assets->flush();
+        context.scenes->apply_pending_loads();
+        CHECK_FALSE(context.world->is_alive(old));
+        const auto next = fixture.attach(fixture.create("receiver"), LEVEL_RESULT, 0);
+        tick_scripts(fixture);
+        CHECK(fixture.field_i64(next, "WaitingAtStart") == 1);
+        CHECK(fixture.field_i64(next, "ReadyAtFirstTick") == 1);
+    }
+
+    TEST_CASE("scene - C# sees the damaged level reason and the original scene stays [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        logs.allow_errors();
+        managed_app fixture = {};
+        supply_level(fixture, true);
+        auto &context = fixture.app().context();
+        const auto old = fixture.create("door");
+        const auto caller = fixture.attach(old, LEVEL_REQUEST, 0);
+        tick_scripts(fixture);
+        context.assets->flush();
+        context.scenes->apply_pending_loads();
+        REQUIRE(context.world->is_alive(old));
+        tick_scripts(fixture);
+        CHECK(fixture.field_i64(caller, "Ready") == 0);
+        CHECK(fixture.field_string(caller, "Reason") ==
+          "Could not open 'assets://scenes/a.scene.json'. Check the scene file and try again.");
+        CHECK(logs.contains(core::log_level::ERR, "scene asset " + test_uuid(40).to_string() + " failed to load:"));
+    }
+
+    TEST_CASE("scene - Stop cancels a shared C# request before the next Play [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        supply_level(fixture);
+        auto &context = fixture.app().context();
+        const auto old = fixture.create("door");
+        static_cast<void>(fixture.attach(old, LEVEL_REQUEST, 0));
+        tick_scripts(fixture);
+        REQUIRE(context.scenes->pending_count() == 1);
+        fixture.runtime().set_mode(scripting::script_mode::EDIT);
+        CONJURE_REQUIRE_OK(context.scenes->active().destroy_now(old));
+        context.scenes->restore_records({});
+        fixture.runtime().set_mode(scripting::script_mode::PLAY);
+        const auto next = fixture.attach(fixture.create("receiver"), LEVEL_RESULT, 0);
+        tick_scripts(fixture);
+        CHECK(fixture.field_i64(next, "WaitingAtStart") == 0);
+        CHECK(fixture.field_i64(next, "ReadyAtFirstTick") == 0);
+        CHECK(fixture.field_string(next, "Reason") ==
+          "Play ended before 'assets://scenes/a.scene.json' was ready. Start Play and try again.");
+    }
+
+    TEST_CASE("scene - tracked path and reference keep separate answers through unload and a short read") {
+        scene_fixture_pair fixture = {};
+        auto &base = fixture.base;
+        auto &api = base.api();
+        const auto path = utf8(SCENE_A);
+        const auto asset = uuid_of(fixture.sceneB);
+        uint32_t first = 0;
+        uint32_t second = 0;
+        REQUIRE(api.scene_request_tracked(path.data, path.length, nullptr, 0, &first) == 0);
+        REQUIRE(api.scene_request_tracked(nullptr, 0, &asset, 1, &second) == 0);
+        REQUIRE(first != 0);
+        REQUIRE(second != first);
+        // Not yet loaded, so this does not cancel the pending replacement.
+        REQUIRE(api.scene_request_unload(path.data, path.length) == 0);
+        int32_t done = -1;
+        CHECK(api.scene_load_result(first, &done, nullptr, 0) == 0);
+        CHECK(done == 0);
+        base.assets.flush();
+        base.step();
+        REQUIRE(api.scene_loaded_count() == 2);
+        REQUIRE(api.scene_request_unload(path.data, path.length) == 0);
+        base.step();
+        char prefix = 0;
+        const int32_t size = api.scene_load_result(first, &done, &prefix, 1);
+        CHECK(done == 1);
+        CHECK(size > 1);
+        done = 0;
+        CHECK(api.scene_load_result(second, &done, nullptr, 0) == 0);
+        CHECK(done == 1);
+        const auto reason = read_string([&](char *buffer, int32_t capacity) {
+            return api.scene_load_result(first, &done, buffer, capacity);
+        });
+        REQUIRE_FALSE(reason.empty());
+        CHECK(reason.front() == prefix);
+        CHECK(reason.size() == static_cast<usize>(size));
+        CHECK(reason == "The game closed 'assets://scenes/a.scene.json' before it was ready. Try loading it again.");
+        const auto retired = read_string([&](char *buffer, int32_t capacity) {
+            return api.scene_load_result(first, &done, buffer, capacity);
+        });
+        CHECK(retired == "This request has ended. Try loading the level again.");
+    }
+
+    TEST_CASE("scene - invalid tracked load arguments never enqueue a request") {
+        scene_fixture_pair fixture = {};
+        auto &api = fixture.base.api();
+        const auto path = utf8(SCENE_A);
+        const auto asset = uuid_of(fixture.sceneB);
+        const auto invalid = to_status(bindings_error::INVALID_ARGUMENT);
+        uint32_t request = 0;
+        int32_t done = 0;
+        CHECK(api.scene_request_tracked(path.data, path.length, &asset, 0, &request) == invalid);
+        CHECK(api.scene_request_tracked(nullptr, 0, &asset, 0, nullptr) == invalid);
+        CHECK(api.scene_request_tracked(nullptr, 3, nullptr, 0, &request) == invalid);
+        CHECK(api.scene_load_result(0, &done, nullptr, 0) == invalid);
+        CHECK(api.scene_load_result(1, nullptr, nullptr, 0) == invalid);
+        CHECK(api.scene_load_result(1, &done, nullptr, 1) == invalid);
+        CHECK(api.scene_load_result(1, &done, nullptr, -1) == invalid);
+        CHECK(fixture.base.scenes.pending_count() == 0);
     }
 
     TEST_CASE("scene - keep accepts a live root and follows deferred replacement until unmarked") {

@@ -132,6 +132,11 @@ namespace conjure::scene {
                 assets::asset_handle handle = {};
             };
 
+            struct tracked_load {
+                std::optional<core::result<scene_id>> answer = {};
+                std::string label = {};
+            };
+
             ecs::world *mWorld = nullptr;
             assets::asset_manager *mAssets = nullptr;
             scene mScene;                                  // no default: bound to the world in the constructor
@@ -142,6 +147,7 @@ namespace conjure::scene {
             bool mUnloadingAll = false;
             std::vector<pending_load> mPending = {};
             std::vector<scene_id> mPendingUnloads = {};
+            std::unordered_map<u32, tracked_load> mLoadResults = {};
             std::unordered_set<u64> mKept = {};
             std::unordered_set<u64> mUnmarkAfterChange = {};
             std::unordered_map<u64, assets::asset_load_batch> mSurvivorAssets = {};
@@ -232,6 +238,34 @@ namespace conjure::scene {
               const assets::asset_id &id,
               load_mode mode = load_mode::REPLACE
             );
+
+            /// <summary>
+            /// Queues the same load as request_load, retaining its individual answer until forget_load_result
+            /// or restore_records. A retry has a new request even if the scene is already resident.
+            /// Supply the path if known. Otherwise the level's name is used once the file can be read.
+            /// </summary>
+            [[nodiscard]] load_request_id request_tracked_load(
+              const assets::asset_id &id,
+              load_mode mode = load_mode::REPLACE,
+              std::string_view path = {}
+            );
+
+            /// <summary>
+            /// Empty while waiting. Otherwise returns the exact live instance or the load failure.
+            /// A forgotten request or a scene already replaced or unloaded gives SCENE_NOT_LOADED.
+            /// </summary>
+            [[nodiscard]] std::optional<core::result<scene_id>> load_result(load_request_id request) const;
+
+            /// <summary>
+            /// A short explanation and next step for a player, empty while waiting or on success.
+            /// The full diagnostic remains in load_result and the log.
+            /// </summary>
+            [[nodiscard]] std::string load_error_text(load_request_id request) const;
+
+            /// <summary>
+            /// Releases the answer without cancelling the load or unloading the scene.
+            /// </summary>
+            void forget_load_result(load_request_id request);
 
             /// <summary>
             /// Queues an unload applied at the next apply_pending_loads; unknown ids are ignored.
@@ -389,6 +423,7 @@ namespace conjure::scene {
               std::string path
             );
             void hold_kept_assets();
+            void finish_load(load_request_id request, const core::result<scene_id> &result);
             void finish_change(bool nested);
             void retire_record(scene_id id);
             void retire_scenes();
