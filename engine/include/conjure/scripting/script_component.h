@@ -94,6 +94,11 @@ namespace conjure::scripting {
         // Its place when Play began. Survives compaction and reload, never copied into a clone or into JSON.
         std::optional<u8> playIndex = {};
 
+        // Runtime identity of this attachment, even before creation or when a managed slot is reused.
+        // Only a continuing entry keeps it across a write. Never written to the component or its JSON.
+        [[nodiscard]] static CONJURE_API u64 next_identity() noexcept;
+        u64 identity = next_identity();
+
         /// <summary>
         /// True when a managed instance exists for the entry.
         /// </summary>

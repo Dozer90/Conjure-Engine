@@ -62,6 +62,9 @@ namespace conjure::editor {
         std::optional<core::json::document> after = std::nullopt;
         std::optional<bool> enabled = std::nullopt;     // own switch alongside a component value
         std::vector<std::string> switchedOff = {};      // switches alongside a whole entity's values
+        // The slot order when 'after' was recorded, and the exact attachment if the pointer names one.
+        std::vector<u64> scripts = {};
+        u64 scriptIdentity = 0;
         bool removed = false;                           // an edit of the entity as a whole that removed the entity
     };
 
@@ -146,7 +149,8 @@ namespace conjure::editor {
             [[nodiscard]] const play_edit *latest(
               const core::uuid &entity,
               std::string_view component,
-              std::string_view pointer
+              std::string_view pointer,
+              u64 scriptIdentity = 0
             ) const noexcept;
     };
 
@@ -183,6 +187,7 @@ namespace conjure::editor {
       std::string_view component,
       const core::json::document &live,
       const core::json::document &before,
-      std::string_view pointer
+      std::string_view pointer,
+      std::optional<u8> playIndex = {}
     );
 }

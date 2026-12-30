@@ -454,7 +454,7 @@ namespace conjure::editor::ui {
     }
 
     std::string persist_panel::before_summary(editor_context &context, const persist_entry &entry, usize maxLength) {
-        if (entry.scope != persist_scope::FIELD || !context.has_scene()) {
+        if (entry.scope != persist_scope::FIELD || !context.has_scene() || entry.play_only_script()) {
             return {};
         }
         const ecs::component_id id = context.components().find(core::string_id(entry.component));

@@ -2899,6 +2899,39 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("inspector_panel - a Mover changing slots marks Speed against its own starting value") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Mover", {"speed"});
+        const auto guid = editor.create_entity("Drone");
+        for (const int speed : {1, 9}) {
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", guid}, {"className", "Game.Mover"}, {"fields", core::json::object({{"speed", speed}})},
+            }));
+        }
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto entity = editor.scene().find_guid(uuid_of(guid));
+        runtime.remove_script(entity, runtime.scripts_of(entity).front());
+        const auto marked = [&]() {
+            draw(editor, panel, scope);
+            const auto *row = row_in(SCRIPT_SECTION, "/scripts/0/fields/speed");
+            REQUIRE(row != nullptr);
+            return inside(kit::widget_kind::DOT, row->bounds) != nullptr;
+        };
+        CHECK_FALSE(marked());
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "script.scripts[0].fields.speed"}, {"value", 1},
+        }));
+        CHECK(marked());
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("inspector_panel - a running script shows no dot until play changes one of its fields") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Tuned", {"speed", "count"});

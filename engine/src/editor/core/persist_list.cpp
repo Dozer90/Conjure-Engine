@@ -959,6 +959,17 @@ namespace conjure::editor {
             return true;
         }
 
+        [[nodiscard]] core::error missing_place(const persist_entry &entry) {
+            return core::make_error(
+              protocol_error_code::PATH_NOT_FOUND,
+              std::format(
+                "'{}' has no place in the '{}' component the restore brought back",
+                entry.path,
+                entry.component
+              )
+            );
+        }
+
         /// <summary>
         /// Applies a FIELD pin whose path the restored component does not hold. A script field left at its class
         /// default while editing is absent from the edit form, which a running script fills with every field of its
@@ -990,14 +1001,7 @@ namespace conjure::editor {
                 });
             }
             if (!writable_by_members(whole.root(), entry.pointer) || !whole.set_pointer(entry.pointer, field)) {
-                return core::make_error(
-                  protocol_error_code::PATH_NOT_FOUND,
-                  std::format(
-                    "'{}' has no place in the '{}' component the restore brought back",
-                    entry.path,
-                    entry.component
-                  )
-                );
+                return missing_place(entry);
             }
             core::json::document args = core::json::object({
               {"entity", entry.entity.to_string()},
@@ -1082,6 +1086,9 @@ namespace conjure::editor {
             CONJURE_TRY_ASSIGN(const core::json::document wanted, current_form(scene, captured.value));
             CONJURE_TRY_ASSIGN(core::json::document current, access::read_component(scene, entity, id));
             CONJURE_TRY(check_same_script(entry, current, wanted));
+            if (entry.play_only_script()) {
+                return missing_place(entry);
+            }
             if (const auto index = pinned_script(entry)) {
                 const bool enabled = captured.value.enabled.value_or(true);
                 if (current.root()["scripts"][*index]["enabled"].as_bool(true) != enabled) {
@@ -1926,7 +1933,8 @@ namespace conjure::editor {
       const persist_entry &entry,
       const core::uuid &entity,
       std::string_view component,
-      std::string_view pointer
+      std::string_view pointer,
+      u64 scriptIdentity
     ) noexcept {
         if (entry.entity != entity) {
             return false;
@@ -1937,6 +1945,15 @@ namespace conjure::editor {
             case persist_scope::COMPONENT:
                 return !component.empty() && component == entry.component;
             case persist_scope::FIELD:
+                if (scriptIdentity != 0 && entry.scriptIdentity != 0) {
+                    // Compare within the same attachment, even across a compaction.
+                    const auto inside = [](std::string_view path) {
+                        const auto slash = path.find('/', SCRIPT_PREFIX.size());
+                        return slash == path.npos ? std::string_view() : path.substr(slash);
+                    };
+                    return scriptIdentity == entry.scriptIdentity &&
+                      pointer_within(inside(pointer), inside(entry.pointer));
+                }
                 // A FIELD pin's pointer is never empty (a path naming a whole component pins it as COMPONENT), so a
                 // whole-component place is never within it.
                 return !component.empty() && component == entry.component && !pointer.empty() &&
@@ -1977,7 +1994,7 @@ namespace conjure::editor {
         const auto &scene = context.scene();
         for (auto it = mEntries.begin(); it != mEntries.end();) {
             auto &pin = *it;
-            if (!pin.playIndex) {
+            if (pin.scriptIdentity == 0) {
                 ++it;
                 continue;
             }
@@ -1992,7 +2009,7 @@ namespace conjure::editor {
             std::optional<u32> found = {};
             if (set != nullptr) {
                 for (usize index = 0; index < set->entries.size(); ++index) {
-                    if (set->entries[index].playIndex == pin.playIndex) {
+                    if (set->entries[index].identity == pin.scriptIdentity) {
                         found = static_cast<u32>(index);
                         break;
                     }
@@ -2098,7 +2115,8 @@ namespace conjure::editor {
             const auto *component = std::as_const(scene).world().get<scripting::script_component>(request.entity);
             if (runtime != nullptr && component != nullptr && *index < scripting::MAX_SCRIPTS_PER_ENTITY) {
                 const auto *script = runtime->entry({component->setHandle, static_cast<u8>(*index)});
-                if (script != nullptr && script->playIndex) {
+                if (script != nullptr) {
+                    entry.scriptIdentity = script->identity;
                     entry.playIndex = script->playIndex;
                     const auto *type = runtime->classes().find(script->classHash);
                     entry.scriptName = type != nullptr ? type->fullName : script->className;
@@ -2183,18 +2201,15 @@ namespace conjure::editor {
 
     persist_capture persist_list::capture(editor_context &context, const scene::scene_snapshot &snapshot) const {
         persist_capture captured = {};
-        std::unordered_map<core::uuid, u32> reported = {};
+        std::unordered_set<u64> reported = {};
         for (const auto &pin : mRemovedScripts) {
             const auto &scene = context.scene();
             const auto entity = scene.find_guid(pin.entity);
             const auto owner = entity.is_null() ? pin.scriptOwner : access::describe_entity(scene, entity);
             const auto message = std::format("Skipped pins for {} on {}. The script was removed during Play.",
               pin.scriptName, owner);
-            auto &places = reported[pin.entity];
-            const u32 mask = 1u << *pin.playIndex;
-            if ((places & mask) == 0) {
+            if (reported.insert(pin.scriptIdentity).second) {
                 CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
-                places |= mask;
             }
             const auto id = scene.world().registry().find(core::string_id(pin.component));
             auto reason = REASON_PATH_NOT_FOUND;
@@ -2348,11 +2363,15 @@ namespace conjure::editor {
             }
         }
 
+        std::unordered_set<u64> warned = {};
         for (usize index = 0; index < captured.entries.size(); ++index) {
             const persist_captured_entry &one = captured.entries[index];
             if (!failures[index].has_value()) {
                 report.applied += 1 + one.covered.size();
                 continue;
+            }
+            if (one.entry.play_only_script() && warned.insert(one.entry.scriptIdentity).second) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", failures[index]->message);
             }
             skip_with_covered(one, *failures[index], report.skipped);
         }

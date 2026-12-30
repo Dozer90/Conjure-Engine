@@ -13,6 +13,7 @@
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/ecs/component_type_desc.h"
 
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <utility>
@@ -23,6 +24,11 @@ using namespace conjure::scripting;
 /*===========================================================================*/
 /*===========================================================================*/
 // script_store
+
+u64 script_entry::next_identity() noexcept {
+    static std::atomic<u64> next = 1;
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
 
 script_store::script_store() {}
 

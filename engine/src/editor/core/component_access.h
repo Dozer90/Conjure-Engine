@@ -33,6 +33,7 @@ namespace conjure::editor {
             u32 handle = 0;
             u8 place = 0;
             std::vector<std::optional<u8>> origins = {};
+            std::vector<u64> identities = {};
         };
 
         u64 hash = 0;

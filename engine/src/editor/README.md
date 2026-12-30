@@ -512,7 +512,9 @@ restarting the editor.
 
 The Inspector and protocol share `component.set_enabled`. Component values remain editable while off. Whole
 component and script section pins keep their own switches, including an explicit on when the saved script
-has no enabled key. Field pins keep just their value. Picking ignores off geometry but keeps the light and
+has no enabled key. Pins and command comparisons follow the same attachment through compaction. A field
+on a Play-only attachment cannot overwrite a restored script, even one of the same class in the same slot.
+Field pins keep just their value. Picking ignores off geometry but keeps the light and
 camera boxes.
 
 ## Collider Queries In Edit

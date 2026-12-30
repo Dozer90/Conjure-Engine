@@ -2607,14 +2607,18 @@ namespace conjure::editor::ui {
             // An entry with no counterpart at play.start (attached in play), or whose class there was another, is new
             // in play: every row of it says so, as a component new in play does (an open section leaves its dot to its
             // rows, which no comparison with another class's entry would mark).
+            const scripting::script_entry *instance = component != nullptr && runtime != nullptr ?
+              runtime->entry({component->setHandle, static_cast<u8>(index)}) : nullptr;
+            const auto original = instance != nullptr ? instance->playIndex : std::optional<u8>();
+            const auto movedFrom = original && *original != index ? original : std::optional<u8>();
             bool entryChanged = false;
             bool entryNew = false;
             if (marker != nullptr) {
-                const core::json::value then = before->has_value() ? (*before)->root()["scripts"][index] :
+                const auto then = original && before->has_value() ? (*before)->root()["scripts"][*original] :
                   core::json::value();
                 entryNew = !then.is_valid() || then["class"].as_string("") != entry["class"].as_string("");
                 entryChanged = entryNew ||
-                  changed_from_edited(context, typeName, live, **before, std::format("/scripts/{}", index));
+                  changed_from_edited(context, typeName, live, **before, std::format("/scripts/{}", index), movedFrom);
             }
 
             kit::property_section_props props = {};
@@ -2693,8 +2697,6 @@ namespace conjure::editor::ui {
                 }
                 drop_unshared_values(rows, type, fieldsPointer, *selected);
             }
-            const scripting::script_entry *instance = component != nullptr && runtime != nullptr ?
-              runtime->entry({component->setHandle, static_cast<u8>(index)}) : nullptr;
             const bool runs = multi ? mSelection->runs_on_all(script) : instance != nullptr && instance->is_live();
             if (missing) {
                 const bool prefab = multi ? mSelection->any_in_prefab(scene) :
@@ -2770,7 +2772,7 @@ namespace conjure::editor::ui {
                     property_field_marks out = {};
                     out.changeLabel = CHANGED_TEXT;
                     out.marks.changedByPlay = entryNew ||
-                      (before != nullptr && field_changed(context, typeName, live, *before, field.pointer));
+                      changed_from_edited(context, typeName, live, **before, field.pointer, movedFrom);
                     if (!missing && pinnable && pinnable_field(typeName, field.pointer)) {
                         const pin_state fieldState =
                           field_pin_state(context, guid, componentState, typeName, field.pointer);

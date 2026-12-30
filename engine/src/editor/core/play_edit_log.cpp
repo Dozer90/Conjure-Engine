@@ -21,6 +21,8 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <format>
 #include <utility>
 
 namespace conjure::editor {
@@ -51,6 +53,45 @@ namespace conjure::editor {
         /// </summary>
         [[nodiscard]] bool overlaps(std::string_view left, std::string_view right) noexcept {
             return play_edit_log_pointer_within(left, right) || play_edit_log_pointer_within(right, left);
+        }
+
+        // These paths are below a known script entry. Its array index belongs to one moment only.
+        [[nodiscard]] std::string_view inside_script(std::string_view pointer) noexcept {
+            const auto slash = pointer.find('/', std::string_view("/scripts/").size());
+            return slash == pointer.npos ? std::string_view() : pointer.substr(slash);
+        }
+
+        void remember_scripts(editor_context &context, ecs::entity entity, play_edit &edit) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            const auto *runtime = context.scripting();
+            if (runtime == nullptr || entity.is_null() ||
+              (!edit.component.empty() && edit.component != scripting::SCRIPT_COMPONENT_NAME)) {
+                return;
+            }
+            const auto &world = std::as_const(context.scene()).world();
+            const auto *component = world.get<scripting::script_component>(entity);
+            const auto *set = component != nullptr ? runtime->store().find(component->setHandle) : nullptr;
+            if (set == nullptr) {
+                return;
+            }
+            edit.scripts.reserve(set->entries.size());
+            for (const auto &entry : set->entries) {
+                edit.scripts.push_back(entry.identity);
+            }
+            constexpr std::string_view PREFIX = "/scripts/";
+            if (edit.pointer.starts_with(PREFIX)) {
+                const auto slot = std::string_view(edit.pointer).substr(PREFIX.size());
+                usize index = 0;
+                const auto parsed = std::from_chars(slot.data(), slot.data() + slot.size(), index);
+                if (parsed.ec == std::errc{} && index < edit.scripts.size()) {
+                    edit.scriptIdentity = edit.scripts[index];
+                }
+            }
+#else
+            (void) context;
+            (void) entity;
+            (void) edit;
+#endif
         }
 
         [[nodiscard]] std::optional<core::uuid> guid_in(const core::json::value &value) noexcept {
@@ -335,6 +376,7 @@ namespace conjure::editor {
             edit.pointer = std::move(pointer);
             edit.origin = origin;
             edit.after = current_component(context, *guid, id, edit.component);
+            remember_scripts(context, scene.find_guid(*guid), edit);
             if (edit.after.has_value() && context.components().info(id).is_switchable()) {
                 edit.enabled = scene.world().is_component_enabled(scene.find_guid(*guid), id);
             }
@@ -382,6 +424,7 @@ namespace conjure::editor {
                 }
             }
             edit.after = std::move(components);
+            remember_scripts(context, alive, edit);
             keep(std::move(edit));
         };
 
@@ -485,7 +528,7 @@ namespace conjure::editor {
         const bool wholeEntity = entry.scope == persist_scope::ENTITY;
         const std::string_view component = wholeEntity ? std::string_view() : std::string_view(entry.component);
         const std::string_view pointer = entry.scope == persist_scope::FIELD ? std::string_view(entry.pointer) : "";
-        const play_edit *last = latest(entry.entity, component, pointer);
+        const play_edit *last = latest(entry.entity, component, pointer, entry.scriptIdentity);
         if (entity.is_null()) {
             // Destroyed in play: by the command whose edit removed it, when that is the entity's latest edit; a later
             // edit left it alive, so then, as with no edit at all, the game destroyed it.
@@ -511,10 +554,23 @@ namespace conjure::editor {
             if (entry.scope == persist_scope::COMPONENT && switch_changed(id, component, last)) {
                 return edit_origin::GAME;
             }
+            std::string priorPath = {};
+            std::string_view priorPointer = pointer;
+            std::optional<usize> previousSlot = {};
+            if (last != nullptr && entry.scriptIdentity != 0) {
+                const auto &slots = last->scripts;
+                const auto slot = std::find(slots.begin(), slots.end(), entry.scriptIdentity);
+                if (slot == slots.end()) {
+                    return edit_origin::GAME;
+                }
+                previousSlot = static_cast<usize>(slot - slots.begin());
+                priorPath = std::format("/scripts/{}{}", *previousSlot, inside_script(pointer));
+                priorPointer = priorPath;
+            }
             if (const auto index = pinned_script(entry); index.has_value() && now.has_value()) {
                 const bool current = now->root()["scripts"][*index]["enabled"].as_bool(true);
                 const auto prior = last == nullptr ? play.pin_enabled(entry, true) : std::optional<bool>(
-                  left_by(*last, component, "")["scripts"][*index]["enabled"].as_bool(true)
+                  left_by(*last, component, "")["scripts"][previousSlot.value_or(*index)]["enabled"].as_bool(true)
                 );
                 if (prior.has_value() && *prior != current) {
                     return edit_origin::GAME;
@@ -522,15 +578,17 @@ namespace conjure::editor {
             }
             if (last != nullptr) {
                 // Held against what the edit left there, a whole-entity edit's component included.
-                return holds_same(now, left_by(*last, component, pointer), pointer) ? last->origin : edit_origin::GAME;
+                return holds_same(now, left_by(*last, component, priorPointer), pointer) ?
+                  last->origin : edit_origin::GAME;
             }
             const core::result<core::json::document> before = play.snapshot_component_json(entry.entity, component);
             if (!before.has_value() || !now.has_value()) {
                 // Only one of the two has the component: no command added or removed it, so the game did.
                 return before.has_value() == now.has_value() ? edit_origin::NONE : edit_origin::GAME;
             }
-            return changed_from_edited(context, component, now.value(), before.value(), pointer) ? edit_origin::GAME :
-              edit_origin::NONE;
+            const bool changed = entry.play_only_script() ||
+              changed_from_edited(context, component, now.value(), before.value(), pointer, entry.playIndex);
+            return changed ? edit_origin::GAME : edit_origin::NONE;
         }
 
         // A whole entity: every component it has now or had when play started holds what its last edit left, or,
@@ -575,6 +633,10 @@ namespace conjure::editor {
     bool play_edit_log::keep(play_edit edit) {
         // One edit per place: the latest.
         const usize replaced = std::erase_if(mEdits, [&edit](const play_edit &kept) {
+            if (kept.scriptIdentity != 0 || edit.scriptIdentity != 0) {
+                return kept.scriptIdentity == edit.scriptIdentity &&
+                  inside_script(kept.pointer) == inside_script(edit.pointer);
+            }
             return kept.entity == edit.entity && kept.component == edit.component && kept.pointer == edit.pointer;
         });
         edit.order = mNextOrder;
@@ -594,7 +656,8 @@ namespace conjure::editor {
     const play_edit *play_edit_log::latest(
       const core::uuid &entity,
       std::string_view component,
-      std::string_view pointer
+      std::string_view pointer,
+      u64 scriptIdentity
     ) const noexcept {
         const play_edit *found = nullptr;
         for (const play_edit &edit : mEdits) {
@@ -603,8 +666,10 @@ namespace conjure::editor {
             }
             // A whole-entity edit reaches every place of the entity; an edit of a component every place inside it
             // that its own place overlaps. Asked for the whole entity, every edit of it counts.
-            const bool reaches = component.empty() || edit.component.empty() ||
-              (edit.component == component && overlaps(edit.pointer, pointer));
+            const bool reaches = scriptIdentity != 0 && edit.scriptIdentity != 0 ?
+              scriptIdentity == edit.scriptIdentity && overlaps(inside_script(edit.pointer), inside_script(pointer)) :
+              component.empty() || edit.component.empty() ||
+                (edit.component == component && overlaps(edit.pointer, pointer));
             if (reaches && (found == nullptr || edit.order > found->order)) {
                 found = &edit;
             }
@@ -684,12 +749,18 @@ namespace conjure::editor {
       std::string_view component,
       const core::json::document &live,
       const core::json::document &before,
-      std::string_view pointer
+      std::string_view pointer,
+      std::optional<u8> playIndex
     ) {
         if (pointer.empty()) {
             return !same_as_edited(context, component, live.root(), before.root());
         }
         const core::json::value now = live.at_pointer(pointer);
+        std::string original = {};
+        if (playIndex) {
+            original = std::format("/scripts/{}{}", *playIndex, inside_script(pointer));
+            pointer = original;
+        }
         const core::json::value then = before.at_pointer(pointer);
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         if (component == scripting::SCRIPT_COMPONENT_NAME && script_entry_of(pointer) && now.is_valid() &&

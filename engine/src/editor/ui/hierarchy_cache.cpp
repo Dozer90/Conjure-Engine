@@ -92,7 +92,7 @@ namespace conjure::editor::ui {
         /// </summary>
         [[nodiscard]] bool kept_by(std::span<const live_pin> pins, const play_edit &edit) noexcept {
             for (const live_pin &pin : pins) {
-                if (persist_covers(*pin.entry, edit.entity, edit.component, edit.pointer)) {
+                if (persist_covers(*pin.entry, edit.entity, edit.component, edit.pointer, edit.scriptIdentity)) {
                     return true;
                 }
             }

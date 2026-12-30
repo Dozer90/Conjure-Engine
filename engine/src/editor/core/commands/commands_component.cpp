@@ -433,6 +433,7 @@ namespace conjure::editor::support {
                         return invalid_args("The script has gone away.");
                     }
                     before.origins.push_back(current->playIndex);
+                    before.identities.push_back(current->identity);
                     if (current->classHash == remove->hash && turn++ == remove->turn) {
                         target = entry;
                     }

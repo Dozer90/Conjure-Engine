@@ -785,6 +785,7 @@ namespace conjure::editor::ui {
                 for (usize index = 0; index < entries.size(); ++index) {
                     if (auto *entry = runtime->store().find_entry(entries[index])) {
                         entry->playIndex = before.origins[index];
+                        entry->identity = before.identities[index];
                     }
                 }
             }

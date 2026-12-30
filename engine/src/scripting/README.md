@@ -74,7 +74,9 @@ beside the project's `.cnjr` file when needed. The editor embeds `Behaviour` and
 `assets/**/*.cs` except `assets/**/bin/**` and `assets/**/obj/**`. The engine substitutes the project's
 assets folder. `conjure_managed_sources_match` recognises this template wildcard alongside explicit source paths.
 
-`script_entry::className` keeps the readable name when the class is unloaded. The hash still decides identity.
+`script_entry::className` keeps the readable name when the class is unloaded. The hash still identifies the class.
+Each attachment also gets a process-local identity on creation. It follows compaction and in-place edits,
+never enters the saved form or class hash, and is fresh on a clone. There is no per-frame assignment.
 An editor with no .NET runtime can use the null host to preserve and remap the component's entity references.
 The editor's `set_load_check` callback guards both initial load and reload. See `docs/design/03_scripting.md`
 for the source list and build inputs.

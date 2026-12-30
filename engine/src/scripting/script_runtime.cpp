@@ -3194,6 +3194,7 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
         }
         target.managedSlot = live.managedSlot;
         target.playIndex = live.playIndex;
+        target.identity = live.identity;
         constexpr auto off = script_entry_flags::SWITCHED_OFF;
         switchChanged = switchChanged || target.has_flag(off) != live.has_flag(off);
         target.flags = (live.flags & ~off) | (target.flags & off);
@@ -3210,6 +3211,7 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
         if (!previous.is_live() && index < parsed.size() && !parsed[index].is_live() &&
           previous.classHash == parsed[index].classHash) {
             parsed[index].playIndex = previous.playIndex;
+            parsed[index].identity = previous.identity;
         }
         if (!previous.pendingFileFields.has_value()) {
             continue;

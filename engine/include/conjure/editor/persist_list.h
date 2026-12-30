@@ -64,6 +64,13 @@ namespace conjure::editor {
         std::string scriptName = {};                    // retained even after the last instance is gone
         std::string scriptOwner = {};                   // fallback for a destroyed object
 
+        u64 scriptIdentity = 0;                         // nonzero also for a Play-only attachment
+
+        /// <summary>A script field with no counterpart at Play start, even if the slot held the same class.</summary>
+        [[nodiscard]] bool play_only_script() const noexcept {
+            return scriptIdentity != 0 && !playIndex;
+        }
+
         /// <summary>The path in the snapshot, before Play moved or removed neighbouring scripts.</summary>
         [[nodiscard]] persist_entry at_start() const;
 
@@ -92,7 +99,8 @@ namespace conjure::editor {
       const persist_entry &entry,
       const core::uuid &entity,
       std::string_view component,
-      std::string_view pointer
+      std::string_view pointer,
+      u64 scriptIdentity = 0
     ) noexcept;
 
     /// <summary>

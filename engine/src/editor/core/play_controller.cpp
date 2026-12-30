@@ -847,6 +847,9 @@ namespace conjure::editor {
     }
 
     std::optional<bool> play_controller::pin_enabled(const persist_entry &entry, bool before) {
+        if (before && entry.play_only_script()) {
+            return std::nullopt;
+        }
         const auto script = pinned_script(entry);
         if (!script.has_value() && entry.scope != persist_scope::COMPONENT) {
             return std::nullopt;
