@@ -2190,6 +2190,63 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fields["Sent"].as_string() == "none");
     }
 
+    TEST_CASE("bindings_managed - script replaces and resets Line and clears Trail [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        const auto assembly = test_scripts_assembly();
+        headless_engine_options options = {};
+        options.jobThreadCount = 0;
+        options.enablePhysics = false;
+        options.enableAudio = false;
+        options.enableScripting = true;
+        options.gameAssembly = &assembly;
+        options.addSubsystems = &add_bindings;
+        headless_engine game(options);
+        REQUIRE(game.renderer_enabled());
+        auto &context = game.context();
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.scripting);
+        REQUIRE(runtime.is_assembly_loaded());
+        const auto made = game.active_scene().create_entity(core::string_id("Stroke"));
+        CONJURE_REQUIRE_OK(made);
+        const auto owner = made.value();
+        CONJURE_REQUIRE_OK(context.world->add<renderer::line_component>(owner));
+        CONJURE_REQUIRE_OK(context.world->add<renderer::trail_component>(owner));
+        auto &subsystem = CONJURE_REQUIRE_NOT_NULL(engine::renderer_subsystem::find(game.application().subsystems()));
+        engine::render_extract_runner extract(context, subsystem);
+        renderer::render_scene frame = {};
+        game.step_frames(1, 0.025);
+        scene::local_transform moved = {};
+        moved.position.x = 2.0f;
+        CONJURE_REQUIRE_OK(game.active_scene().set_local_transform(owner, moved));
+        game.step_frames(1, 0.025);
+        extract.run(frame);
+        REQUIRE(frame.ribbons.size() == 2);
+        const auto probe = runtime.add_script(owner, scripting::script_name_hash("Conjure.TestScripts.RibbonProbe"),
+          core::json::document::object().root());
+        REQUIRE(probe.is_valid());
+        game.step_frames(1);
+        extract.run(frame);
+        const auto collected = runtime.collect_entry_fields(probe);
+        CONJURE_REQUIRE_OK(collected);
+        const auto fields = collected.value().root();
+        REQUIRE(fields["Error"].as_string().empty());
+        CHECK(fields["Warm"].as_i64() == 1);
+        CHECK(fields["Saved"].as_i64() == 1);
+        CHECK(fields["Stopped"].as_i64() == 1);
+        CHECK(fields["NotFinite"].as_string() == "ArgumentException");
+        CHECK(fields["Oversize"].as_string().starts_with("ArgumentOutOfRangeException"));
+        CHECK(fields["Oversize"].as_string().find("1025") != std::string_view::npos);
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(context.world->get<renderer::trail_component>(owner)).emitting);
+        REQUIRE(frame.ribbons.size() == 1);
+        REQUIRE(frame.ribbonPoints.size() == 1024);
+        CHECK(frame.ribbonPoints.front().position == math::vec3(2, 2, 3));
+        CHECK(frame.ribbonPoints.back().position == math::vec3(1025, 2, 3));
+        game.step_frames(1);
+        extract.run(frame);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(context.world->get<renderer::trail_component>(owner)).emitting);
+        REQUIRE(frame.ribbonPoints.size() == 64);
+        CHECK(frame.ribbonPoints.back().position == math::vec3(2, 63, 0));
+    }
+
     TEST_CASE(
       "bindings_managed - Rendering.AntiAliasing round-trips, refuses bad values and reports the counts [dotnet]" *
       doctest::timeout(120)

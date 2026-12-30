@@ -124,6 +124,7 @@ set(CONJURE_EDITOR_TEST_DEPS
     conjure::ui
 )
 if(TARGET conjure::renderer)
+    list(APPEND CONJURE_EDITOR_TEST_SOURCES test_line_and_trail.cpp)
     list(APPEND CONJURE_EDITOR_TEST_DEPS conjure::renderer conjure::rhi)
 endif()
 if(TARGET conjure::physics)

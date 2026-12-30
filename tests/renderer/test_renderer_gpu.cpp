@@ -3991,6 +3991,46 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("ribbon - a solid wall hides a stroke but glass is drawn before it [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        render_scene scene = exposure_scene(target, exposure_mode::MANUAL);
+        scene.views.front().flags = view_flags::NO_POST_PROCESS;
+        const auto centre = [&] {
+            return render_and_read(*fixture, scene, target).pixel(TARGET_SIZE.x / 2, TARGET_SIZE.y / 2);
+        };
+        scene.ribbonPoints = {{{-1, 0, -1}, 0.0f}, {{1, 0, -1}, 1.0f}};
+        auto &strip = scene.ribbons.emplace_back();
+        strip.count = 2;
+        strip.startColour = math::vec4(0, 1, 0, 1);
+        strip.endColour = strip.startColour;
+        strip.startWidth = 0.5f;
+        strip.endWidth = 0.5f;
+        const auto bare = centre();
+        REQUIRE(bare.g > bare.r);
+
+        auto surface = unlit_emissive(math::vec3(1, 0, 0), 1.0f);
+        const auto quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const auto wall = fixture->upload_material(test_asset_id(2), surface);
+        scene.meshes.push_back(slanted_quad(quad, wall, 1.0f, 0.0f, 0.0f));
+        const auto hidden = centre();
+        CHECK(hidden.r > hidden.g);
+
+        surface.desc().alphaMode = alpha_mode::BLEND;
+        surface.desc().baseColourFactor.a = 0.5f;
+        const auto glass = fixture->upload_material(test_asset_id(3), surface);
+        scene.meshes.front() = slanted_quad(quad, glass, 1.0f, 0.0f, 0.0f);
+        const auto visible = centre();
+        CHECK(visible.g == bare.g);
+        CHECK(visible.r == bare.r);
+        scene.ribbons.clear();
+        const auto glassOnly = centre();
+        CHECK(glassOnly.r > glassOnly.g);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("particle - dim additive dust preserves Game and Scene coverage beside a metered surface [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         log_capture logs = {};

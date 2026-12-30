@@ -800,6 +800,62 @@ public sealed class ParticleEmitProbe : ScriptBehaviour
     }
 }
 
+/// <summary>Replace a saved path for one frame and clear the moving object's existing trail.</summary>
+public sealed class RibbonProbe : ScriptBehaviour
+{
+    public string Error = "";
+    public string Oversize = "";
+    public string NotFinite = "";
+    public int Stopped;
+    public int Saved;
+    public int Warm;
+    private int _frame;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        try
+        {
+            Trail trail = Entity.Trail;
+            if (++_frame == 1)
+            {
+                LineData line = LineData.Default;
+                line.PointCount = 64;
+                for (int i = 0; i < 64; ++i)
+                {
+                    line.Points[i] = new Vector3(0, i, 0);
+                }
+                SetComponent(line);
+                Vector3[] path = new Vector3[1024];
+                for (int i = 0; i < path.Length; ++i)
+                {
+                    path[i] = new Vector3(i, 2, 3);
+                }
+                Entity.Line.SetPoints(path);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                Entity.Line.SetPoints(path);
+                Warm = GC.GetAllocatedBytesForCurrentThread() == before ? 1 : 0;
+                Oversize = ProbeSupport.CatchWithMessage(() => Entity.Line.SetPoints(new Vector3[1025]));
+                path[0].Z = float.NaN;
+                NotFinite = ProbeSupport.Catch(() => Entity.Line.SetPoints(path));
+                LineData saved = GetComponent<LineData>();
+                Saved = saved.PointCount == 64 && saved.Points[63].Y == 63 ? 1 : 0;
+                trail.Emitting = false;
+                Stopped = trail.Emitting ? 0 : 1;
+                trail.Clear();
+            }
+            else if (_frame == 2)
+            {
+                Entity.Line.SetPoints(ReadOnlySpan<Vector3>.Empty);
+                trail.Emitting = true;
+            }
+        }
+        catch (Exception exception)
+        {
+            Error = exception.ToString();
+        }
+    }
+}
+
 /// <summary>
 /// A deliberately wrong mirror of conjure.renderer.camera_data for NativeStructHashProbe only: the near and far
 /// planes are swapped, the same size and kinds, so the size check and a component lookup (which hashes only the

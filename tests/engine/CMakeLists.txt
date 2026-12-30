@@ -78,7 +78,7 @@ set(CONJURE_ENGINE_TEST_DEPS
     conjure::ui
 )
 if(TARGET conjure::renderer)
-    list(APPEND CONJURE_ENGINE_TEST_SOURCES test_model_prefab.cpp test_renderer_subsystem.cpp)
+    list(APPEND CONJURE_ENGINE_TEST_SOURCES test_model_prefab.cpp test_renderer_subsystem.cpp test_ribbons.cpp)
     list(APPEND CONJURE_ENGINE_TEST_DEPS conjure::renderer)
 endif()
 if(TARGET conjure::audio)

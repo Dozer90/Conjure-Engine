@@ -63,6 +63,7 @@ set(CONJURE_RENDERER_TEST_SOURCES
     test_renderer_failures.cpp
     test_renderer_gpu.cpp
     test_renderer_null_frame.cpp
+    test_ribbon_batch.cpp
     test_shader_asset.cpp
     test_shadow_atlas_allocator.cpp
     test_shadow_lookup_reference.cpp
