@@ -26,6 +26,7 @@
 #include "conjure/editor/ui/property_drawer.h"
 #include "conjure/editor/undo_stack.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -364,11 +365,22 @@ TEST_SUITE("editor/ui/inspector_selection") {
         (void) view.editor.ok("play.stop");
     }
 
-    TEST_CASE("inspector_selection - a thousand objects retain comparisons until an edit or fifteen Play frames") {
+    TEST_CASE("inspector_selection - objects retain comparisons until an edit or their share of Play frames") {
+        usize count = 0;
+        u64 frames = 0;
+        // Each full 250 objects add another fifteen frames.
+        SUBCASE("fewer than 250 objects, fifteen frames") {
+            count = 249;
+            frames = 15;
+        }
+        SUBCASE("a thousand objects, seventy-five frames") {
+            count = 1000;
+            frames = 75;
+        }
         editor_test::headless_editor editor = {};
         auto &context = editor.context();
         std::vector<core::uuid> ids = {};
-        for (usize i = 0; i < 1000; ++i) {
+        for (usize i = 0; i < count; ++i) {
             const auto created = editor.scene().create_entity(core::string_id("Cell"));
             REQUIRE(created.has_value());
             ids.push_back(editor.scene().guid_of(created.value()).value());
@@ -380,7 +392,7 @@ TEST_SUITE("editor/ui/inspector_selection") {
             REQUIRE(selection.prepare(context, scope));
             auto *values = selection.read(context, editor.scene().ids().localTransform);
             REQUIRE(values != nullptr);
-            REQUIRE(values->samples.size() == 1000);
+            REQUIRE(values->samples.size() == count);
             const bool retained = values->fields.contains("/position");
             (void) values->difference("/position");
             return retained;
@@ -392,10 +404,11 @@ TEST_SUITE("editor/ui/inspector_selection") {
         editor.pump(2);
         CHECK_FALSE(cached());
         const auto frame = context.play().simulation_frame();
-        for (u64 offset = 1; offset <= 15; ++offset) {
+        for (u64 offset = 1; offset <= frames; ++offset) {
+            CAPTURE(offset);
             editor.pump(1);
             REQUIRE(context.play().simulation_frame() == frame + offset);
-            CHECK(cached() == (offset < 15));
+            CHECK(cached() == (offset < frames));
         }
         (void) editor.ok("play.pause");
         CHECK_FALSE(cached());
@@ -411,19 +424,23 @@ TEST_SUITE("editor/ui/inspector_selection") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("inspector_selection - a script on just the primary stays visible and follows selection order") {
+    TEST_CASE("inspector_selection - a script on one object alone is hidden and counted in either order") {
         inspector view = {};
         (void) view.editor.ok("script.attach", core::json::object({
           {"entity", view.last}, {"className", "Game.OnlyHere"},
         }));
+        const auto check = [&] {
+            view.refresh();
+            CHECK(view.find(kind::SECTION, "conjure.scripting.script_component[0]") == nullptr);
+            CHECK(view.title() == "2 objects");
+            CHECK(std::ranges::any_of(view.record().items(), [&](const kit::record_item &item) {
+                return view.record().text_of(item) == "1 component not on all objects";
+            }));
+        };
         view.select();
-        view.refresh();
-        constexpr std::string_view SCRIPT = "conjure.scripting.script_component[0]";
-        CHECK(view.find(kind::SECTION, SCRIPT) != nullptr);
+        check();
         view.editor.context().selection().set(std::array{guid(view.last), guid(view.first)});
-        view.refresh();
-        CHECK(view.find(kind::SECTION, SCRIPT) == nullptr);
-        CHECK(view.title() == "2 objects");
+        check();
     }
 #endif
 

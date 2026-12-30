@@ -548,8 +548,9 @@ from 0 to 10 seconds. Lists and arrays use the same controls.
 - Right-click the list name for **Copy value**, **Paste value**, and **Reset to default**.
   These act on the whole list.
 
-With several entities selected, you see and edit only the last one's list, even if the others have
-different lengths. Outside Play, one Undo reverses one addition, removal, or move.
+With several entities selected, you edit the list on all of them, as long as their lists are the same.
+Lists that differ [show a dash](editor-tour.md#editing-several-entities) instead of their items. Outside
+Play, one Undo reverses one addition, removal, or move.
 
 During Play, [pin a value](#tune-values-and-keep-them) to keep it after Stop. Pin the list's own row
 to keep an addition, a removal, or a move. If you move or remove a pinned item, or shift its position

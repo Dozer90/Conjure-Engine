@@ -139,7 +139,8 @@ which is its real state plus what a `state_preview_scope` shows, and acts on its
   false makes a frame that never takes the hover from its parts.
 - **Field marks.** `field_mark_flags` says what a field shows about its value: `PERSISTED` (the value survives
   Stop), `INVALID` (an error edge), `READ_ONLY` (no fill, muted text; it can be selected and copied) and `MIXED`
-  (the values of a multiple selection differ: a faint dash instead of a value).
+  (the values of a multiple selection differ: a faint dash instead of a value). A `text_field` with both of the last
+  two has no text to select, so it starts no edit.
 - **Shortcuts and state.** `shortcut(key, modifiers, route)` is true in the frame a key goes down with exactly
   those modifiers, honouring a `FOCUSED` or `GLOBAL` route; submit it every frame. `stored_f32`, `store_f32`,
   `stored_bool` and `store_bool` keep a value per window across frames. `set_clipboard_text(text)` puts text on
@@ -243,9 +244,9 @@ which are rows laid out in a grid (a click selects, a double click opens, a drag
 header keeps it too, since a header cell sorts as a row selects; the resize grips at its column edges show the
 horizontal resize arrows, as do the column lines of a resizable `list_view` and a resizable grid's dividers
 ([Property rows](#property-rows)). The arrow also stays on the Hierarchy's row markers, a read-only `checkbox`, a
-read-only or mixed `colour_swatch`, a covered pin (a wider pin holds its target, so the covered one never presses) and
-disabled text and number fields. A covering window, an item that holds the mouse, and a resize grip or text field that
-set the pointer earlier in the frame take priority over the control underneath.
+read-only or mixed `colour_swatch`, a `text_field` that is both, a covered pin (a wider pin holds its target, so the
+covered one never presses) and disabled text and number fields. A covering window, an item that holds the mouse, and a
+resize grip or text field that set the pointer earlier in the frame take priority over the control underneath.
 
 | Control | What it is | Returns |
 |---|---|---|

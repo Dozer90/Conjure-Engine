@@ -3811,7 +3811,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
-    TEST_CASE("inspector_panel - #308 numeric script ranges constrain edits only on the last selected object") {
+    TEST_CASE("inspector_panel - #308 numeric script ranges constrain edits on every selected object") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
         auto type = declared_class("Game.Tuning", {
@@ -3844,50 +3844,55 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         draw(editor, panel, scope);
         constexpr std::string_view STEPS = "/scripts/0/fields/steps";
+        // What both hold: an edit leaves the two alike.
+        const auto held = [&] {
+            const auto own = own_fields(editor, last);
+            CHECK(own_fields(editor, first) == own);
+            return own;
+        };
         CHECK(editor.context().undo().size() == before);
-        CHECK(own_fields(editor, last).root()["steps"].as_i64() == 45);
+        CHECK(held().root()["steps"].as_i64() == 45);
         CHECK(text_of(number_in(SCRIPT_SECTION, STEPS, 0)) == "45");
         CHECK(row_in(SCRIPT_SECTION, "/scripts/0/fields/secret") == nullptr);
         // Both the old value and the typed one exceed the same limit. Enter must still write that limit.
         type_into(editor, panel, scope, number_in(SCRIPT_SECTION, STEPS, 0).id, "46");
-        CHECK(own_fields(editor, last).root()["steps"].as_i64() == 3);
-        CHECK(own_fields(editor, first).root()["steps"].as_i64() == 45);
+        CHECK(held().root()["steps"].as_i64() == 3);
         type_into(editor, panel, scope, number_in(SCRIPT_SECTION, STEPS, 0).id, "-10");
-        CHECK(own_fields(editor, last).root()["steps"].as_i64() == -2);
+        CHECK(held().root()["steps"].as_i64() == -2);
         // The value itself scrubs as before, held at the limit. The middle of the field is the track's.
         const auto &scrubbed = number_in(SCRIPT_SECTION, STEPS, 0);
         drag_number(editor, panel, scope, scrubbed, 10.0f - scrubbed.bounds.width() * 0.5f);
-        CHECK(own_fields(editor, last).root()["steps"].as_i64() == 3);
+        CHECK(held().root()["steps"].as_i64() == 3);
         const auto typeField = [&](std::string_view name, const char *text) {
             const std::string row = std::format("/scripts/0/fields/{}", name);
             type_into(editor, panel, scope, number_in(SCRIPT_SECTION, row, 0).id, text);
         };
         typeField("length", "7000000000");
         typeField("weight", "-2");
-        const f32 minimum = own_fields(editor, last).root()["weight"].as_f32();
+        const f32 minimum = held().root()["weight"].as_f32();
         CHECK(minimum == -0.6f);
         CHECK(minimum < -0.59f);
         typeField("weight", "2");
         typeField("speed", "-3");
-        const auto held = own_fields(editor, last);
-        CHECK(held.root()["length"].as_i64() == 6000000000);
-        CHECK(held.root()["weight"].as_f32() == 0.6f);
-        CHECK(held.root()["weight"].as_f32() > 0.59f);
-        CHECK(held.root()["speed"].as_f64() == -0.123456789012);
+        const auto typed = held();
+        CHECK(typed.root()["length"].as_i64() == 6000000000);
+        CHECK(typed.root()["weight"].as_f32() == 0.6f);
+        CHECK(typed.root()["weight"].as_f32() > 0.59f);
+        CHECK(typed.root()["speed"].as_f64() == -0.123456789012);
 
         capture_clipboard();
         open_field_menu(editor, panel, scope, SCRIPT_SECTION, kit::widget_kind::PROPERTY_ROW, STEPS);
         REQUIRE(can_choose(RESET_VALUE_ITEM));
         click_menu_item(editor, panel, scope, RESET_VALUE_ITEM);
-        CHECK_FALSE(own_fields(editor, last).root().contains("steps"));
+        CHECK_FALSE(held().root().contains("steps"));
         CHECK(text_of(number_in(SCRIPT_SECTION, STEPS, 0)) == "77");
-        CHECK(own_fields(editor, last).root()["secret"].as_i64() == 42);
+        CHECK(held().root()["secret"].as_i64() == 42);
         type.fields[0].meta = core::json::object({{"min", 11}, {"max", 12}});
         load_script_classes(editor, {type});
         draw(editor, panel, scope);
         type_into(editor, panel, scope, number_in(SCRIPT_SECTION, STEPS, 0).id, "0");
-        CHECK(own_fields(editor, last).root()["steps"].as_i64() == 11);
-        CHECK(own_fields(editor, last).root()["secret"].as_i64() == 42);
+        CHECK(held().root()["steps"].as_i64() == 11);
+        CHECK(held().root()["secret"].as_i64() == 42);
     }
 
     TEST_CASE("inspector_panel - #308 float endpoints and small script ranges keep their precision") {
@@ -4942,7 +4947,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }) == 1);
     }
 
-    TEST_CASE("inspector_panel - unequal list lengths show and edit only the last selection") {
+    TEST_CASE("inspector_panel - unequal lists show one dash and no items to edit") {
         script_list_rig rig = {};
         rig.numbers();
         const auto first = rig.editor.create_entity("First");
@@ -4953,9 +4958,16 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) rig.editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, rig.guid})}}));
         rig.refresh();
         rig.refresh();
-        REQUIRE(script_row_names(SCRIPT_SECTION).size() == 3);
-        rig.add();
-        CHECK(rig.items() == core::json::array({2, 5, 8, 0}));
+        // An item of the last object's list has no counterpart in the other, so neither can be edited by its place.
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"Items"});
+        CHECK(record().find("add_item") == nullptr);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items"));
+        const auto &field = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::TEXT_FIELD, row.bounds));
+        CHECK(text_of(field).empty());
+        const auto before = rig.editor.context().undo().size();
+        type_into(rig.editor, rig.panel, rig.scope, field.id, "[1]");
+        CHECK(rig.editor.context().undo().size() == before);
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
         CHECK(own_fields(rig.editor, first).root()["Items"] == core::json::array({7}).root());
     }
 

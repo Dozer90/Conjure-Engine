@@ -3298,6 +3298,38 @@ TEST_SUITE("editor/kit/fields") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("text_field - values that differ in a read-only field take no caret and keep the arrow pointer") {
+        kit_test::kit_test_frame frame;
+        std::string value = "[2,5,8]";
+        edit_log log = {};
+        const rect bounds = rect::at(math::vec2(106.0f, 60.0f), math::vec2(198.0f, 22.0f));
+        field_mark_flags marks = field_mark_flags::READ_ONLY;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                log.add(text_field("items", value, {.marks = marks}, bounds));
+            });
+        };
+        const auto owned = [&] { return frame.kit().edits().owns(recorded(frame, "##items").id); };
+        // One value nobody may change is still text to select and to copy.
+        click_at(frame, bounds.centre(), draw);
+        CHECK(owned());
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput);
+        tap(ImGuiKey_Escape, draw);
+        REQUIRE_FALSE(owned());
+        // Several have no one text, so neither a click nor the keyboard finds any.
+        marks |= field_mark_flags::MIXED;
+        log = {};
+        click_at(frame, bounds.centre(), draw);
+        CHECK_FALSE(owned());
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+        enter_on(recorded(frame, "##items").id);
+        draw();
+        draw();
+        CHECK_FALSE(owned());
+        CHECK(log == edit_log{});
+        CHECK(value == "[2,5,8]");
+    }
+
     TEST_CASE("number_field - MIXED: a typed value commits, a drag writes from the value given and shows it") {
         kit_test::kit_test_frame frame;
         const fixed_text_metrics metrics;

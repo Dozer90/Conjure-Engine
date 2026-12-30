@@ -2223,7 +2223,9 @@ date below, and since then the approved editor, not the mockup, is the reference
     request waits 3 frames of its grid for the target;
   - MIXED shows a faint dash (`ICON_TINY` by 1 px; the baked fonts have no em dash), and an edit of mixed values
     starts empty. Amended 2026-12-30 (#461): the edit of a mixed number starts with `—` (`detail::OWN_VALUE`) in it, all
-    selected, so typing replaces it and End lets a person type behind it. Texts still start empty;
+    selected, so typing replaces it and End lets a person type behind it. Texts still start empty. A text field that is
+    both MIXED and READ_ONLY (lists that differ in the Inspector) has no text to select or to copy, so it starts no edit
+    and keeps the arrow pointer;
   - a number field works a sum out (2026-12-30, owner, #461): `+ - * /` and brackets, left to right, with `*` and `/`
     first, at most one sign before a number or a bracket, and the field's unit after a number. Only what stands in the
     field counts, so `+200` alone sets 200, and `*2` alone is refused. `—` stands for the value the field holds,

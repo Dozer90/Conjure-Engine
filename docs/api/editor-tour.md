@@ -379,9 +379,9 @@ editor cannot work out the text, such as `5-4sdf` or a division by zero, the fie
 
 #### Editing Several Entities
 
-Select several entities and the Inspector says how many, such as **3 objects**. It shows the components that all of them
-have. A line below counts the others, such as **2 components not on all objects**: rest the pointer on it to read their
-names.
+Select several entities and the Inspector says how many, such as **3 objects**. It shows the components and scripts that
+all of them have. A line below counts the others, such as **2 components not on all objects**: rest the pointer on it to
+read their names.
 
 - **A dash means that the entities differ.** A property shows `—` where its values are not the same. A position shows it
   for each axis alone, and a checkbox shows it when it is on for only some of them.
@@ -391,8 +391,16 @@ names.
   entity's own value, and `— * 2` doubles each. If the sum cannot be worked out for one of them, none changes.
 
 Some actions need a single entity and are greyed out: renaming, **Add Component**, everything that copies, and the
-prefab buttons. During Play, so are the pins. Scripts still belong to the entity you selected last: you see its scripts, and
-a change to them reaches that entity alone.
+prefab buttons. During Play, so are the pins.
+
+Scripts work the same way, wherever a script stands among the others on its entity:
+
+- **The same script twice.** When every selected entity has a script twice, you see two sections. The first changes the
+  first one on each entity, and the second changes the second.
+- **Fields you never set** keep following your code until you change them. **Reset to default** makes a field follow the
+  code again.
+- **Lists that differ** show one dash and no items. Right-click the list's name and choose **Paste value** or **Reset to
+  default** to give every entity the same list. After that you can edit its items on all of them.
 
 #### Settings of a Post Process Volume
 

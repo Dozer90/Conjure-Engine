@@ -1906,18 +1906,17 @@ As built (2026-12-28), what the first games asked for:
   the order of the last one selected, and an edit goes to all of them as one `component.set_many` and one Undo step.
   What some objects lack is hidden and counted in a line below, so everything on screen changes every object. Two
   scripts are the same when they have the same class and the same turn on their object, the first with the first;
-  their places may differ. A dash marks a difference. A typed text gives each object what it would give with only that
-  object selected, and when one object refuses it, none is changed. In Edit a script's field without a value of its
-  own goes on following the code unless it is edited, and Reset takes the own value away. During Play Reset writes the
-  code's value. Pins, Copy, and the prefab actions need one object.
+  their places may differ. A dash marks a difference, for a vector per axis. An edit changes only the members a person
+  changed. A typed text gives each object what it would give with only that object selected, so `— + 5` adds 5 to each
+  own value (04b 3.16.4), and when one object refuses it, none is changed. A value that the script of one object could
+  not read is refused too. Lists that differ show one dash that takes no edit; Reset and Paste still replace the whole
+  list. In Edit a script's field without a value of its own goes on following the code unless it is edited, and Reset
+  takes the own value away. During Play Reset writes the code's value, and values are compared every 15 frames, more
+  rarely from 250 objects on (15 frames more for each 250), and after each step of a paused game. Rename, pins, Copy,
+  Add Component, and the prefab actions need one object.
 - **Scene settings** (#493). The Inspector shows the scene's own settings while the scene's row is selected in the
   Hierarchy: the sky's picture, brightness, and rotation (the scene's `environment` component, whose entity is made at
   the first edit when there is none) and the gravity, which may follow the project's (`scene.set_settings`).
-- **Several entities in the Inspector** (2026-12-30, #461). It shows the components that all of them have and counts the
-  others in one line. Values that differ show a dash, for a vector per axis. An edit is one `component.set_many`, one
-  Undo step, and changes only the members a person changed. A typed text gives each entity what the same text gives with
-  that entity alone, so `— + 5` adds 5 to each own value (04b 3.16.4), and if one refuses, none changes. Scripts are the
-  last selected entity's. Rename, copying, pins, Add Component, and the prefab buttons need one entity.
 - **Export** (#315, #449, #460). The window takes the folder, the game's name, the graphics choice, whether the export
   goes into a subfolder with the time in its name, and Check Game Startup, on at first and kept per user. While an
   export runs it shows its steps with the log of each, also for an export that a client started. When the finished game

@@ -845,17 +845,26 @@ width the user gave that type.
 
 With several entities selected, the Inspector draws the last one's values in the sections that all of them have, and a
 private `inspector_selection` compares the others with it. A row whose values differ carries
-`field_mark_flags::MIXED`.
+`field_mark_flags::MIXED`. A line below counts what only some of them have, each script as one component, and its
+tooltip names them.
 
 - **Edits.** Each edit becomes one `component.set_many` on the members that changed, in one Undo group. It patches each
   entity's value as it is at that moment, so the members a person left alone keep their own values. If one entity refuses
   the value, nothing is written.
 - **Identity.** The entities are held by guid and handle. An edit in progress ends when one of them is destroyed or
   others are selected. What happens to other entities, such as a spawn during Play, does not end it.
-- **Cost.** A still editor compares nothing again. While the game runs, values are compared again after at most
-  `inspector_panel::OVERRIDE_RECOUNT_FRAMES` simulated frames, and at once after a command.
-- **Not for several.** Scripts belong to the last selected entity. Pins, copying, Add Component, and the prefab buttons
-  are disabled.
+- **Scripts.** One component holds all the scripts of an entity, so a script's section goes by class and turn: the first
+  script of a class with the first on each other entity, the second with the second, wherever each stands in the list
+  of its entity. A field without a value of its own is compared by its class default. An edit writes only the fields that
+  changed, into what each entity holds itself. Reset takes the own value away, and during Play it writes the default.
+- **What a script refuses.** No entity is changed when one of them no longer has the script, when the script could not
+  read the new value, or when the game has changed the list of the edited item since the lists were compared.
+- **Lists that differ.** They share no order to edit by index, so the row is one dash in a field that takes no edit.
+  Reset to default and Paste value in its menu replace the whole list on each entity.
+- **Cost.** A still editor compares nothing again. While the game runs, values are compared again after
+  `inspector_panel::OVERRIDE_RECOUNT_FRAMES` simulated frames, twice as many with 250 entities, three times as many with
+  500, and so on. They are compared at once after a command, and after each step of a paused game.
+- **Not for several.** Pins, copying, Add Component, and the prefab buttons are disabled.
 
 A **Post Process Volume** has rows of its own (`draw_volume_rows`, private to the registry), in the order and under the
 headings of the table `VOLUME_ROWS` in `editor/ui/volume_rows.cpp`. A row with a tick edits two fields:
@@ -958,14 +967,17 @@ a number as a number field, a string as a text field, a list of two to four numb
 is loaded, the Inspector also says which fields are lists and which hold integers: a list is a group with a row per
 element, whatever its length, and an `int` or enum field takes no number outside the range of an `int`. A script field
 spells an infinity or NaN as reflection does, `"inf"`, `"-inf"` or `null`
-([Scripts, components and the runtime](../../../engine/scripting/guides/scripts-and-components.md#fields)), so such a
-value does not draw as a number:
+([Scripts, components and the runtime](../../../engine/scripting/guides/scripts-and-components.md#fields)). How such a
+value draws depends on where it stands:
 
-- `"inf"` and `"-inf"` show as text in a text field, and NaN as `none`, read only.
-- A vector with such a component is a group with a row per component, each drawn by its own shape.
-- Text typed over `"inf"` is stored as a string. The script takes only `"inf"` and `"-inf"`: any other text, a
-  number typed there included, does not fit the field, so the row shows the class default and the script starts with
-  it, with a warning. The number typed into the row after that is stored as one.
+- In a `float` or `double` field, and in a list of them, `"inf"` and `"-inf"` show in the number field. A number typed
+  there is stored as one.
+- A vector with an infinite component is a group with a row per component, and the infinite one is a text field. Text
+  typed there is stored as a string, and the script takes only `"inf"` and `"-inf"`. Any other text, a number included,
+  does not fit the field, so the row shows the class default and the script starts with it, with a warning. The numbers
+  typed into the row after that are stored as numbers.
+- With several entities selected, a text that does not fit is refused with a warning, and every entity keeps its vector.
+- NaN shows as `none`, read only.
 - A number field never produces one of these values: set them with `component.set` and the spelling.
 
 For tools of your own, `draw_object(type, object, readOnly, section, walk)` and `draw_json(label, value, readOnly,

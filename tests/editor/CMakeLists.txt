@@ -189,6 +189,7 @@ if(TARGET conjure::editor_ui)
         ui/panels/test_hierarchy_panel.cpp
         ui/panels/test_history_panel.cpp
         ui/panels/test_inspector_panel.cpp
+        ui/panels/test_inspector_scripts.cpp
         ui/panels/test_persist_panel.cpp
         ui/panels/test_preferences_panel.cpp
         ui/panels/test_profiler_panel.cpp
