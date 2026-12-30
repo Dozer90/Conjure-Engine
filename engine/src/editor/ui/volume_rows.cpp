@@ -68,16 +68,6 @@ namespace conjure::editor::ui {
             return pointer != (sphere ? "/size" : "/radius");
         }
 
-        void volume_heading(kit::property_section &section, std::string_view text) {
-            const auto &tokens = kit::require_kit().tokens();
-            const f32 gap = tokens.px(kit::metric::GAP_SECTION_ROW);
-            // A full line breaks the divider. Align the heading with the labels below, past the pin column.
-            auto area = section.place(math::vec2(0.0f, tokens.px(kit::metric::ROW) + gap));
-            area.min.x = kit::arrange_property_row(area, tokens).label.min.x;
-            area.min.y += gap;
-            kit::label({.text = text, .role = kit::type_role::HEADING, .colour = kit::colour_token::STRONG}, area);
-        }
-
         [[nodiscard]] property_field_marks paired_marks(
           property_field_marks value,
           const property_field_marks &tick
@@ -145,6 +135,16 @@ namespace conjure::editor::ui {
         }
     }
 
+    void volume_rows::heading(kit::property_section &section, std::string_view text) {
+        const auto &tokens = kit::require_kit().tokens();
+        const f32 gap = tokens.px(kit::metric::GAP_SECTION_ROW);
+        // A full line breaks the divider. Align the heading with the labels below, past the pin column.
+        auto area = section.place(math::vec2(0.0f, tokens.px(kit::metric::ROW) + gap));
+        area.min.x = kit::arrange_property_row(area, tokens).label.min.x;
+        area.min.y += gap;
+        kit::label({.text = text, .role = kit::type_role::HEADING, .colour = kit::colour_token::STRONG}, area);
+    }
+
     std::string_view volume_rows::reveal_key(std::string_view pointer) noexcept {
         for (const auto &row : VOLUME_ROWS) {
             if (!row.tick.empty() && pointer == row.tick) {
@@ -182,7 +182,7 @@ namespace conjure::editor::ui {
                 continue;
             }
             if (!spec.heading.empty()) {
-                volume_heading(*walk.section, spec.heading);
+                volume_rows::heading(*walk.section, spec.heading);
             }
             property_draw_context context = {};
             context.field = field;

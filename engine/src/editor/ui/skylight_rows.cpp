@@ -1,9 +1,11 @@
 #include "editor/ui/skylight_rows.h"
 
 #include "editor/core/property_help.h"
+#include "editor/ui/volume_rows.h"
 
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/ui/property_drawer.h"
 
@@ -17,8 +19,9 @@
     #include "engine/subsystems/renderer_components.h"
 #endif
 
+#include <algorithm>
+#include <cmath>
 #include <format>
-#include <span>
 #include <string_view>
 #include <utility>
 
@@ -27,22 +30,33 @@ namespace conjure::editor::ui {
         struct sky_row {
             std::string_view field = {};
             std::string_view label = {};
+            std::string_view heading = {};
         };
 
-        constexpr sky_row SUN_ROWS[] = {
-            {"sunSize", "Sun size"}, {"colour", "Colour"}, {"strength", "Strength"}
-        };
-        constexpr sky_row SHADOW_ROWS[] = {{"shadows", "Cast shadows"}};
-        constexpr sky_row ATMOSPHERE_ROWS[] = {
-            {"air", "Air"},
+        constexpr sky_row SKY_ROWS[] = {
+            {"sunSize", "Size", "Sun"},
+            {"colour", "Colour"},
+            {"strength", "Strength"},
+            {"shadows", "Shadows"},
+            {"air", "Air", "Atmosphere"},
             {"haze", "Haze"},
             {"ozone", "Ozone"},
             {"groundColour", "Ground colour"},
             {"horizonOffset", "Horizon offset"},
             {"planetRadius", "Planet radius"},
-            {"nightColour", "Night colour"},
-            {"nightStrength", "Night strength"},
+            {"nightColour", "Colour", "Night"},
+            {"nightStrength", "Strength"},
         };
+    }
+
+    f32 skylight_rows::label_width() {
+        const auto &current = kit::require_kit();
+        f32 widest = 0.0f;
+        for (const auto &row : SKY_ROWS) {
+            widest = std::max(widest, current.metrics().measure(kit::type_role::BODY, row.label).x);
+        }
+        // Leave half a pixel for the divider's rounding at the current scale.
+        return std::ceil((widest + 0.5f) / current.tokens().scale);
     }
 
     void skylight_rows::draw_source(editor_context &context, kit::property_section &section) {
@@ -85,55 +99,34 @@ namespace conjure::editor::ui {
     ) const {
         // A heading is presentation only. Keep the actual member pointers for multi-edit, Reset and Persist.
         bool changed = false;
-        const auto drawRows = [&](std::span<const sky_row> rows) {
-            for (const auto &row : rows) {
-                const auto *field = type.find_field(row.field);
-                if (field == nullptr || field->attributes.hidden) {
-                    continue;
-                }
-                property_draw_context context = {};
-                context.field = field;
-                context.label = row.label;
-                if (row.field == "planetRadius") {
-                    context.numberUnit = "km";
-                }
-                context.help = help::field_text(type, *field);
-                context.readOnly = readOnly || field->attributes.readOnly;
-                const auto mark = walk.enter_member(field->name);
-                const auto current = object.root()[field->name];
-                auto value = core::json::document::from_value(current);
-                if (!current.is_valid() && field->kind == core::reflect::field_kind::F32) {
-                    (void) value.set_pointer("", 0.0f);
-                }
-                if (draw_leaf(field->kind, std::move(context), value, walk, field)) {
-                    object.set(field->name, value);
-                    changed = true;
-                }
-                walk.leave(mark);
+        for (const auto &row : SKY_ROWS) {
+            const auto *field = type.find_field(row.field);
+            if (field == nullptr || field->attributes.hidden) {
+                continue;
             }
-        };
-        const auto group = [&](std::string_view label, std::span<const sky_row> rows) {
-            kit::property_group_props props = {};
-            props.category = true;
-            props.label = label;
-            for (const auto &row : rows) {
-                const auto mark = walk.enter_member(row.field);
-                props.revealChild = props.revealChild || walk.section->revealing(walk.pointer);
-                const auto status = walk.marks_of(type.find_field(row.field), false);
-                if (status.marks.changedByPlay) {
-                    props.marks.changedByPlay = true;
-                    props.changeLabel = status.changeLabel;
-                }
-                walk.leave(mark);
+            if (!row.heading.empty()) {
+                volume_rows::heading(*walk.section, row.heading);
             }
-            kit::property_group heading(*walk.section, label, props);
-            if (heading.open()) {
-                drawRows(rows);
+            property_draw_context context = {};
+            context.field = field;
+            context.label = row.label;
+            if (row.field == "planetRadius") {
+                context.numberUnit = "km";
             }
-        };
-        drawRows(SUN_ROWS);
-        group("Shadows", SHADOW_ROWS);
-        group("Atmosphere", ATMOSPHERE_ROWS);
+            context.help = help::field_text(type, *field);
+            context.readOnly = readOnly || field->attributes.readOnly;
+            const auto mark = walk.enter_member(field->name);
+            const auto current = object.root()[field->name];
+            auto value = core::json::document::from_value(current);
+            if (!current.is_valid() && field->kind == core::reflect::field_kind::F32) {
+                (void) value.set_pointer("", 0.0f);
+            }
+            if (draw_leaf(field->kind, std::move(context), value, walk, field)) {
+                object.set(field->name, value);
+                changed = true;
+            }
+            walk.leave(mark);
+        }
         return changed;
     }
 }

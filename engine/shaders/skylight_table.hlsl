@@ -45,7 +45,8 @@ float3 atmosphere(float cosine, float elevation) {
     }
 
     float3 sky = radiance * gSky[1].rgb;
-    float3 night = gSky[5].rgb * (1.0 - smoothstep(-0.20944, 0.035, gSky[1].w));
+    // Whole by 4.5 degrees below the horizon, so the sky never gets darker at dusk than it is at night.
+    float3 night = gSky[5].rgb * (1.0 - smoothstep(-0.07854, 0.035, gSky[1].w));
     if (ground) {
         // Use the ground-level beam already integrated for the directional light.
         float coverage = saturate((solar - tangent_cosine(0.001)) / SUN_PENUMBRA + 0.5);

@@ -2361,6 +2361,7 @@ namespace conjure::editor::ui {
             props.hint = "Blend checked values as the camera enters. The camera's own overrides take precedence.";
         } else if (typeName == skylight_rows::TYPE) {
             props.hint = "The sun and the sky of this scene. Turn the object to change the time of day.";
+            props.initialLabelWidth = skylight_rows::label_width();
         }
         props.marks.changedByPlay = marker != nullptr && marker->changed;
         std::string hint = {};

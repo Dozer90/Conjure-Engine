@@ -1557,6 +1557,8 @@ namespace conjure::editor::kit {
         bool problem = false;                   // tint the header and put an error sign beside the title
         bool partlyChecked = false;             // show a tick for a partially enabled group
         std::optional<u64> checkScope = {};     // end a press when its targets change, keeping the section open state
+        f32 initialLabelWidth = 0.0f;           // resizable grid only, at 100 % scale. Zero uses the grid's label slot.
+                                                // A width chosen by the user always takes precedence.
     };
 
     /// <summary>
@@ -1701,7 +1703,7 @@ namespace conjure::editor::kit {
 
             /// <summary>
             /// The rows' label slot in pixels at the kit's scale: in a resizable grid this section's own (its width
-            /// key's) as dragged, the grid's label_width() until it is; the grid's otherwise. A label wider than this
+            /// key's) as dragged, initialLabelWidth or the grid's label_width() until then. A label wider than this
             /// is cut at a character (property_row).
             /// </summary>
             [[nodiscard]] f32 label_width() const noexcept {

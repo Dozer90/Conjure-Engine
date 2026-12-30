@@ -1208,7 +1208,9 @@ namespace {
             const auto *local = world.get<const scene::local_transform>(current);
             if (!local) {
                 const auto *pose = world.get<const scene::render_world_transform>(source);
-                return -math::transform::from_matrix(pose->matrix).up();
+                // Apply the same finite direction check to a pose supplied without local transforms.
+                direction = -math::transform::from_matrix(pose->matrix).up();
+                break;
             }
             direction = local->rotation * direction;
             const auto *link = world.get<const scene::parent>(current);

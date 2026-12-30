@@ -183,6 +183,11 @@ without a guid follow in entity order. The extractor keeps the Environment pictu
 Skylight switches off, and skips the Skylight query while the switch count is zero. The directional
 light uses the renderer's atmospheric transmission and the same 40-degree white balance as the sky.
 
+Scripts can edit `Conjure.Components.Skylight` and rotate the object in one update. The extractor sees
+the switches after the script phase has closed its queries. It limits a copy of the winning settings
+and uses straight down for a non-finite or degenerate sun direction, including a direction taken from
+a render pose alone. All cameras use the same result.
+
 The renderer extracts the entity index and generation with each mesh and sprite. A selection queued by
 the Scene panel can therefore distinguish an entity from one created later in the same slot.
 

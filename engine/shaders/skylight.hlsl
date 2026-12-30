@@ -4,8 +4,9 @@
 #include "fullscreen.hlsli"
 #include "skylight.hlsli"
 
-// Limit the visible source before atmospheric extinction so bloom stays close to
-// the disc. The directional light on surfaces still receives the full illuminance.
+// At the horizon the noon limit drives even the green of a red beam into the
+// shoulder of the tone curve. Open the limit in stops from unity to the usual
+// bloom cap at the 40 degree white point. Only scale the transmitted disc.
 static const float MAX_DISC_RADIANCE_PER_LUX = 64.0;
 
 fullscreen_output vs_main(uint vertexId : SV_VertexID) {
@@ -20,13 +21,18 @@ float4 ps_main(fullscreen_output input) : SV_Target0 {
     float3 sky = sky_radiance(ray);
     float radius = 2.0 * sin(0.5 * gSky[0].w);
     float separation = length(ray - gSky[0].xyz);
-    float edge = max(0.00001, 0.5 * fwidth(separation));
+    // Measure a pixel in the same chord units as the disc. The derivative of separation
+    // alone can vanish across the middle of a small sun and leave a hard stair step.
+    float pixel = max(length(ddx(ray)), length(ddy(ray)));
+    float edge = max(0.00001, 0.75 * pixel);
     float disc = 1.0 - smoothstep(radius - edge, radius + edge, separation);
-    float height = sky_height(ray);
-    float limb = max(0.0001, 0.5 * fwidth(height));
+    float height = sky_height_above_horizon(ray);
+    float limb = max(0.00001, 0.5 * fwidth(height));
     disc *= smoothstep(-limb, limb, height);
     float projected = sin(gSky[0].w);
-    float factor = min(1.0 / (SKY_PI * projected * projected), MAX_DISC_RADIANCE_PER_LUX);
+    float rise = smoothstep(0.0, radians(40.0), gSky[1].w);
+    float limit = exp2(log2(MAX_DISC_RADIANCE_PER_LUX) * rise);
+    float factor = min(1.0 / (SKY_PI * projected * projected), limit);
     sky += gSky[2].rgb * (disc * factor);
     // Stable, approximately one display code of noise in dark gradients. Leave true black alone.
     float noise = frac(52.982 * frac(dot(input.position.xy, float2(0.06711, 0.00584)))) - 0.5;

@@ -315,6 +315,144 @@ public struct Light : IComponent
 }
 
 /// <summary>
+/// Lights the scene with the sun and sky. Rotate the object to aim its local down axis along the rays.
+/// Change a copy from GetComponent and pass it back with SetComponent. Use SetComponentEnabled to switch skies.
+/// Among active Skylights, the lowest saved object ID wins. Objects without one follow in entity order.
+/// Each setting stays within its range when you assign it. A number that is infinite or NaN takes its
+/// default value, separately for each colour channel.
+/// </summary>
+[NativeComponent("conjure.renderer.skylight")]
+[StructLayout(LayoutKind.Sequential)]
+public struct Skylight : IComponent
+{
+    // LayoutHash reads these fields by name in declaration order. Keep the checks on the properties
+    // so edits through writable queries have the same limits as edits made on a copy.
+    private float sunSize;
+    private Vector3 colour;
+    private float strength;
+    private NativeBool shadows;
+    private float air;
+    private float haze;
+    private float ozone;
+    private Vector3 groundColour;
+    private float horizonOffset;
+    private float planetRadius;
+    private Vector3 nightColour;
+    private float nightStrength;
+
+    private static readonly Skylight Initial = new Skylight
+    {
+        sunSize = 0.53f,
+        colour = Vector3.One,
+        strength = 3.0f,
+        shadows = true,
+        air = 1.0f,
+        haze = 1.0f,
+        ozone = 1.0f,
+        groundColour = new Vector3(0.2f),
+        horizonOffset = 0.0f,
+        planetRadius = 6371.0f,
+        nightColour = new Vector3(0.12f, 0.24f, 0.60f),
+        nightStrength = 0.04f,
+    };
+
+    /// <summary>Start here for the same settings as a new Skylight in the editor.</summary>
+    public static Skylight Default => Initial;
+
+    /// <summary>Width of the sun in degrees, from 0.01 to 90.</summary>
+    public float SunSize
+    {
+        readonly get => sunSize;
+        set => sunSize = Limit(value, 0.01f, 90.0f, Initial.sunSize);
+    }
+
+    /// <summary>Tint of the sunlight and sky in linear red, green and blue, each from 0 to 1.</summary>
+    public Vector3 Colour
+    {
+        readonly get => colour;
+        set => colour = Tint(value, Initial.colour);
+    }
+
+    /// <summary>Brightness of the sun at noon in lux, from 0 to 100,000.</summary>
+    public float Strength
+    {
+        readonly get => strength;
+        set => strength = Limit(value, 0.0f, 100000.0f, Initial.strength);
+    }
+
+    /// <summary>Let the sun cast shadows.</summary>
+    public bool Shadows
+    {
+        readonly get => shadows;
+        set => shadows = value;
+    }
+
+    /// <summary>Amount of air, from 0 to 16. More air deepens the blue sky and reddens the sunset.</summary>
+    public float Air
+    {
+        readonly get => air;
+        set => air = Limit(value, 0.0f, 16.0f, Initial.air);
+    }
+
+    /// <summary>Haze around the sun, from 0 to 16. Raise it for a stronger glow.</summary>
+    public float Haze
+    {
+        readonly get => haze;
+        set => haze = Limit(value, 0.0f, 16.0f, Initial.haze);
+    }
+
+    /// <summary>Amount of ozone, from 0 to 16. More ozone gives twilight a deeper blue.</summary>
+    public float Ozone
+    {
+        readonly get => ozone;
+        set => ozone = Limit(value, 0.0f, 16.0f, Initial.ozone);
+    }
+
+    /// <summary>Tint below the horizon in linear red, green and blue, each from 0 to 1.</summary>
+    public Vector3 GroundColour
+    {
+        readonly get => groundColour;
+        set => groundColour = Tint(value, Initial.groundColour);
+    }
+
+    /// <summary>Degrees to raise the horizon, from -90 to 90. A higher horizon brings sunset earlier.</summary>
+    public float HorizonOffset
+    {
+        readonly get => horizonOffset;
+        set => horizonOffset = Limit(value, -90.0f, 90.0f, Initial.horizonOffset);
+    }
+
+    /// <summary>Radius of the planet in kilometres, from 1 to 1,000,000.</summary>
+    public float PlanetRadius
+    {
+        readonly get => planetRadius;
+        set => planetRadius = Limit(value, 1.0f, 1000000.0f, Initial.planetRadius);
+    }
+
+    /// <summary>Tint after twilight in linear red, green and blue, each from 0 to 1.</summary>
+    public Vector3 NightColour
+    {
+        readonly get => nightColour;
+        set => nightColour = Tint(value, Initial.nightColour);
+    }
+
+    /// <summary>Brightness of the night sky, from 0 to 1,000. Zero gives a black sky after twilight.</summary>
+    public float NightStrength
+    {
+        readonly get => nightStrength;
+        set => nightStrength = Limit(value, 0.0f, 1000.0f, Initial.nightStrength);
+    }
+
+    private static float Limit(float value, float low, float high, float initial) =>
+        float.IsFinite(value) ? System.Math.Clamp(value, low, high) : initial;
+
+    private static Vector3 Tint(Vector3 value, Vector3 initial) => new Vector3(
+        Limit(value.X, 0.0f, 1.0f, initial.X),
+        Limit(value.Y, 0.0f, 1.0f, initial.Y),
+        Limit(value.Z, 0.0f, 1.0f, initial.Z));
+}
+
+/// <summary>
 /// A pose or clip from the object's Sprite sheet. Frame and Clip are names on that sheet.
 /// </summary>
 [NativeComponent("conjure.renderer.sprite_animation")]

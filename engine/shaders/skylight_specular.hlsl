@@ -15,6 +15,20 @@ float3 sky_face(uint face, float2 st) {
     return float3(-st.x, -st.y, -1.0);
 }
 
+// Point samples stepping across the ground together leave a series of false horizons.
+// Split a crossing footprint at the tangent, sampling each part at its midpoint.
+float3 sky_footprint(float3 ray, float radius) {
+    float angle = sky_scattering_angle(ray);
+    float h = sky_height_above_horizon(ray);
+    [branch]
+    if (abs(h) >= radius) {
+        return sky_table_radiance(angle, h);
+    }
+    float3 ground = sky_table_radiance(angle, 0.5 * (h - radius));
+    float3 air = sky_table_radiance(angle, 0.5 * (h + radius));
+    return lerp(ground, air, smoothstep(-radius, radius, h));
+}
+
 float3 sky_reflection(float3 normal, float roughness) {
     if (roughness <= 0.0) {
         return sky_radiance(normal);
@@ -25,16 +39,25 @@ float3 sky_reflection(float3 normal, float roughness) {
     float3 bitangent = cross(normal, tangent);
     float3 sum = 0.0;
     float weight = 0.0;
-    // Split-sum GGX with V = N, same parameterisation as the material BRDF lookup.
-    for (uint i = 0; i < 16; ++i) {
-        float phi = (2.0 * SKY_PI / 16.0) * float(i);
-        float v = float(reversebits(i)) * 2.3283064365386963e-10;
-        float cosTheta = sqrt((1.0 - v) / (1.0 + (alpha * alpha - 1.0) * v));
+    // Split-sum GGX with V = N. Only v below 1 / (1 + alpha^2) reflects above the surface.
+    // Spiral through equal probability intervals without putting a tap on the central ray.
+    const uint SAMPLES = 32;
+    float interval = 1.0 / (float(SAMPLES) * (1.0 + alpha * alpha));
+    float pole = max(0.0, 0.5 * SKY_PI - abs(gSky[4].w + sky_edge()));
+    [loop]
+    for (uint i = 0; i < SAMPLES; ++i) {
+        float phi = 2.39996323 * float(i);
+        float v = (float(i) + 0.5) * interval;
+        float denominator = 1.0 + (alpha * alpha - 1.0) * v;
+        float cosTheta = sqrt((1.0 - v) / denominator);
         float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
         float3 halfVector = normal * cosTheta + (tangent * cos(phi) + bitangent * sin(phi)) * sinTheta;
         float3 ray = 2.0 * cosTheta * halfVector - normal;
         float nDotL = saturate(dot(normal, ray));
-        sum += nDotL * sky_radiance(ray);
+        // Match a disc of area pi*r^2 to the solid angle of the interval:
+        // 2*pi * |d(N.L)/dv| * interval. Stop at the pole if the horizon is shifted.
+        float radius = min(pole, 2.0 * alpha * sqrt(interval) / denominator);
+        sum += nDotL * sky_footprint(ray, radius);
         weight += nDotL;
     }
     return sum / max(weight, 0.0001);

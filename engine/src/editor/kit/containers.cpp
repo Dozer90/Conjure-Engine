@@ -2989,6 +2989,9 @@ namespace conjure::editor::kit {
         mLabelWidth = grid.mLabelWidth;
         const std::string_view widthName = props.widthKey.empty() ? key : props.widthKey;
         if (grid.mResizable) {
+            if (props.initialLabelWidth > 0.0f) {
+                mLabelWidth = std::min(property_label_width(props.initialLabelWidth, tokens), grid.mMostLabel);
+            }
             // The width key's id in the grid's scope, which the grid pushed (the section's own id when it has none).
             resolve_width(props.widthKey.empty() ? mId : widget_id(props.widthKey), widthName);
         }
