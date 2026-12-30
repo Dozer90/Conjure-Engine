@@ -376,5 +376,7 @@ core::result<void> conjure::renderer::register_components(core::reflect::type_re
     CONJURE_TRY(register_struct<particle_emitter_component>(registry));
     CONJURE_TRY(register_enum<volume_shape>(registry));
     CONJURE_TRY(register_struct<post_process_volume_component>(registry));
+    CONJURE_TRY(register_struct<line_component>(registry));
+    CONJURE_TRY(register_struct<trail_component>(registry));
     return core::result<void>();
 }

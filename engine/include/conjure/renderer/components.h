@@ -30,7 +30,7 @@
 
 // Component data for the ECS (docs/design/02_renderer.md 4.2, R7). Plain reflected structs; this module
 // never includes ecs. The engine's renderer_subsystem registers the mesh renderer, sprite, camera, light,
-// environment, render_settings, post_process, sprite_animation, particle_emitter, and post_process_volume.
+// environment, render_settings, post_process, sprite_animation, particle_emitter, post_process_volume, line, and trail.
 // It maps the first five onto the render_scene structs, resolving asset references through renderer::find_*,
 // and resolves scene settings, local volumes, and camera overrides through the pure functions below.
 
@@ -294,6 +294,49 @@ namespace conjure::renderer {
         [[nodiscard]] bool operator==(const particle_emitter_component &other) const noexcept = default;
     };
 
+    inline constexpr u32 SAVED_LINE_POINTS = 64;
+    inline constexpr u32 MAX_LINE_POINTS = 1024;
+
+    /// <summary>Local points kept in the scene. A script can temporarily replace the whole path.</summary>
+    struct line_component {
+        assets::asset_ref<material_asset> material = {};
+        math::vec4 startColour = math::vec4(1.0f);
+        math::vec4 endColour = math::vec4(1.0f);
+        f32 startWidth = 0.05f;
+        f32 endWidth = 0.05f;
+        i16 layer = 0;
+        i16 order = 0;
+        bool flat = false;
+        bool roundStart = false;
+        bool roundEnd = false;
+        bool closed = false;
+        u32 pointCount = 2;
+        std::array<math::vec3, SAVED_LINE_POINTS> points = {math::vec3(0.0f), math::vec3(1.0f, 0.0f, 0.0f)};
+
+        [[nodiscard]] bool operator==(const line_component &other) const noexcept = default;
+    };
+    static_assert(std::is_trivially_copyable_v<line_component>);
+
+    /// <summary>Authored trail settings. History belongs to the running world.</summary>
+    struct trail_component {
+        assets::asset_ref<material_asset> material = {};
+        math::vec4 startColour = math::vec4(1.0f);
+        math::vec4 endColour = math::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+        f32 startWidth = 0.05f;
+        f32 endWidth = 0.0f;
+        i16 layer = 0;
+        i16 order = 0;
+        bool flat = false;
+        bool roundStart = false;
+        bool roundEnd = false;
+        bool emitting = true;
+        f32 lifetime = 1.0f;
+        f32 minDistance = 0.05f;
+
+        [[nodiscard]] bool operator==(const trail_component &other) const noexcept = default;
+    };
+    static_assert(std::is_trivially_copyable_v<trail_component>);
+
     static_assert(std::is_trivially_copyable_v<mesh_renderer_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<sprite_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<camera_component>, "components are memcpy relocated");
@@ -518,6 +561,30 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_volume_component, "conjur
     CONJURE_FIELD(ssaoEnabled));
 CONJURE_REFLECT_STRUCT(conjure::renderer::sprite_animation_component, "conjure.renderer.sprite_animation",
     CONJURE_FIELD(frame), CONJURE_FIELD(clip), CONJURE_FIELD(speed, .min = 0.0, .max = 16.0), CONJURE_FIELD(loop));
+CONJURE_REFLECT_STRUCT(conjure::renderer::line_component, "conjure.renderer.line",
+    CONJURE_FIELD(material, .tooltip = "Use the base colour and texture, or leave empty for plain colour."),
+    CONJURE_FIELD(startColour, .min = 0.0, .max = 1.0),
+    CONJURE_FIELD(endColour, .min = 0.0, .max = 1.0),
+    CONJURE_FIELD(startWidth, .min = 0.0, .tooltip = "Width at the start in metres."),
+    CONJURE_FIELD(endWidth, .min = 0.0, .tooltip = "Width at the end in metres."),
+    CONJURE_FIELD(layer), CONJURE_FIELD(order),
+    CONJURE_FIELD(flat, .tooltip = "Lie in the world XY plane instead of facing the camera."),
+    CONJURE_FIELD(roundStart), CONJURE_FIELD(roundEnd),
+    CONJURE_FIELD(closed),
+    CONJURE_FIELD(pointCount, .min = 0.0, .max = 64.0, .tooltip = "How many local points to draw, in order."),
+    CONJURE_FIELD(points));
+CONJURE_REFLECT_STRUCT(conjure::renderer::trail_component, "conjure.renderer.trail",
+    CONJURE_FIELD(material, .tooltip = "Use the base colour and texture, or leave empty for plain colour."),
+    CONJURE_FIELD(startColour, .min = 0.0, .max = 1.0),
+    CONJURE_FIELD(endColour, .min = 0.0, .max = 1.0),
+    CONJURE_FIELD(startWidth, .min = 0.0, .tooltip = "Width at the start in metres."),
+    CONJURE_FIELD(endWidth, .min = 0.0, .tooltip = "Width at the end in metres."),
+    CONJURE_FIELD(layer), CONJURE_FIELD(order),
+    CONJURE_FIELD(flat, .tooltip = "Lie in the world XY plane instead of facing the camera."),
+    CONJURE_FIELD(roundStart), CONJURE_FIELD(roundEnd),
+    CONJURE_FIELD(emitting, .tooltip = "Turn off to let the existing trail fade without leaving new points."),
+    CONJURE_FIELD(lifetime, .min = 0.0, .tooltip = "Seconds before a point disappears."),
+    CONJURE_FIELD(minDistance, .min = 0.0, .tooltip = "Minimum metres between saved samples of the trail."));
 CONJURE_REFLECT_STRUCT(conjure::renderer::particle_emitter_component, "conjure.renderer.particle_emitter",
     CONJURE_FIELD(texture),
     CONJURE_FIELD(startColour, .min = 0.0, .max = 1.0),

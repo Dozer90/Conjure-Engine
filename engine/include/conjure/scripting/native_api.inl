@@ -309,3 +309,6 @@ CONJURE_NATIVE_FN(sprite_animation, stop, int32_t, (uint64_t entity))
 CONJURE_NATIVE_FN(sprite_animation, is_playing, int32_t, (uint64_t entity))
 // Particle Emitter. Queue one burst at the next fixed step.
 CONJURE_NATIVE_FN(render, particles_emit, int32_t, (uint64_t entity, int32_t count))
+// Temporary local points on a Line. Zero restores the authored path.
+CONJURE_NATIVE_FN(render, line_set_points, int32_t, (uint64_t entity, const conjure_vec3 *points, int32_t count))
+CONJURE_NATIVE_FN(render, trail_clear, int32_t, (uint64_t entity))

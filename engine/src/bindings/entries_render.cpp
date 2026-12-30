@@ -8,6 +8,8 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "engine/volume_settings.h"
 
+    #include "conjure/core/error.h"
+    #include "conjure/core/math.h"
     #include "conjure/core/reflect/type_info.h"
     #include "conjure/core/reflect/type_registry.h"
     #include "conjure/core/string_id.h"
@@ -19,6 +21,7 @@
     #include "conjure/renderer/renderer.h"
     #include "conjure/scene/components.h"
 
+    #include <array>
     #include <cstring>
     #include <span>
     #include <vector>
@@ -453,6 +456,59 @@ int32_t conjure::bindings::entries::render_particles_emit(uint64_t entity, int32
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "emit between 1 and 4096 particles");
     }
     const auto result = context.app->emit_particles(ecs::entity::from_u64(entity), static_cast<u32>(count));
+    if (!result.has_value()) {
+        return fail_entry(ID, result.get_error());
+    }
+    return 0;
+}
+
+int32_t conjure::bindings::entries::render_line_set_points(
+  uint64_t entity,
+  const conjure_vec3 *points,
+  int32_t count
+) {
+    constexpr native_function_id ID = native_function_id::render_line_set_points;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    auto *app = active_context().app;
+    if (app == nullptr) {
+        return unavailable(ID, "application");
+    }
+    if (count < 0 || count > static_cast<int32_t>(renderer::MAX_LINE_POINTS)) {
+        return fail_entry(ID, core::make_error(
+          core::error_code::INVALID_ARGUMENT, "Line received {} points, expected 0 to {}", count,
+          renderer::MAX_LINE_POINTS
+        ));
+    }
+    if (points == nullptr && count != 0) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "missing Line points");
+    }
+    std::array<math::vec3, renderer::MAX_LINE_POINTS> local = {};
+    const auto input = std::span(local).first(static_cast<usize>(count));
+    for (usize i = 0; i < input.size(); ++i) {
+        input[i] = marshal::to_vec3(points[i]);
+    }
+    const auto result = app->set_line_points(ecs::entity::from_u64(entity), input);
+    if (!result.has_value()) {
+        return fail_entry(ID, result.get_error());
+    }
+    return 0;
+#else
+    CONJURE_UNUSED(entity);
+    CONJURE_UNUSED(points);
+    CONJURE_UNUSED(count);
+    return unavailable(ID, "renderer");
+#endif
+}
+
+int32_t conjure::bindings::entries::render_trail_clear(uint64_t entity) {
+    constexpr native_function_id ID = native_function_id::render_trail_clear;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    auto *app = active_context().app;
+    if (app == nullptr) {
+        return unavailable(ID, "application");
+    }
+    const auto result = app->clear_trail(ecs::entity::from_u64(entity));
     if (!result.has_value()) {
         return fail_entry(ID, result.get_error());
     }

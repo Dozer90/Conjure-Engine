@@ -154,6 +154,9 @@ a refused present, or a render without a swapchain.
    texture. The batcher keeps `SCREEN` sprites first at `MAX_SPRITES_PER_FRAME` and drops the last `WORLD`
    sprites in sort order. The renderer allocates the local-light shadow atlas across the scene. Importance
    comes from view 0 and casters use `atlasLayerMask`, the union of view masks without `SKIP_SHADOWS`.
+   `ribbon_batch.cpp` expands Line and Trail paths into unlit strips per camera. The world sprite pass draws them after
+   blended meshes, after sprites of the same layer and order, and before particles. Strips use separate ranges
+   in the same buffers, leaving the sprite budget and the selection mask's original quad indices intact.
    For each view, the renderer culls on jobs and builds draw lists. Opaque and masked items sort by material and
    mesh. Blended items sort far to near, whatever the camera's Far is. At equal layer and depth the low 24 bits of the
    entity index break ties, so parts of one entity keep mesh order. A perspective view with world sprites beyond its Far

@@ -11,7 +11,9 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
+#include "engine/subsystems/line_system.h"
 #include "engine/subsystems/particle_system.h"
+#include "engine/subsystems/trail_system.h"
 
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/image.h"
@@ -114,6 +116,8 @@ namespace conjure::engine {
             clock_transfer mSwitch = {};
             render_extract_stats mStats = {};
             particle_system mParticles = {};
+            line_system mLines = {};
+            trail_system mTrails = {};
             renderer::render_defaults mDefaults = {};       // project.json "rendering.defaults" (renderDefaults)
             // Emptied after every extraction so it never holds a component pointer across frames.
             std::vector<renderer::scene_settings_candidate> mSettingsCandidates = {};
@@ -148,6 +152,16 @@ namespace conjure::engine {
             ) override;
             void begin_frame(engine_context &context) override;
             void shutdown(engine_context &context) override;
+
+            /// <summary>Replace a live line without writing script points into its scene.</summary>
+            [[nodiscard]] core::result<void> set_line_points(ecs::entity owner, std::span<const math::vec3> points) {
+                return mLines.set_points(*mServices->world, owner, points);
+            }
+
+            /// <summary>Start the next trail at the object's new position.</summary>
+            [[nodiscard]] core::result<void> clear_trail(ecs::entity owner) {
+                return mTrails.clear(*mServices->world, owner);
+            }
 
             /// <summary>Queue the game's explicit burst without editing the emitter component.</summary>
             [[nodiscard]] core::result<void> emit_particles(ecs::entity owner, u32 count, bool running) {

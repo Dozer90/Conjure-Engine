@@ -416,6 +416,8 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     CONJURE_TRY(components.register_component<renderer::sprite_animation_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::particle_emitter_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::post_process_volume_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::line_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::trail_component>(SWITCHABLE, "Rendering"));
     renderer::gltf_collision_cooker cooker = nullptr;
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     cooker = &cook_model_collision;
@@ -523,7 +525,9 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
 
     if (mObservers.empty() && mServices->world != nullptr) {
         auto &world = *mServices->world;
-        mObservers.reserve(7);
+        mObservers.reserve(13);
+        mLines.connect(world, mObservers);
+        mTrails.connect(world, mObservers);
         // ADDED and REMOVED include the component switch. Count independently of parent activity
         // so re-enabling a parent needs neither a rescan nor an observer on every entity.
         using volume = renderer::post_process_volume_component;
@@ -643,6 +647,8 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
     ecs::system_desc particles = ecs::make_system<
       const renderer::particle_emitter_component,
       const scene::local_transform,
+      const renderer::trail_component,
+      const scene::interpolated_transform,
       const scene::parent,
       const scene::name,
       const scene::disabled,
@@ -653,6 +659,7 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
           const bool presenting = mServices->renderer != nullptr && !mServices->forcedFixedSteps &&
             mApplication != nullptr && mApplication->current_simulation_mode() == simulation_mode::RUNNING;
           mParticles.step(step, mServices->scenes->active(), presenting);
+          mTrails.step(step);
       }
     );
     particles.flags = ecs::system_flags::MAIN_THREAD;
@@ -687,6 +694,8 @@ void renderer_subsystem::shutdown(engine_context &context) {
         mServices->world->unobserve(observer);
     }
     mObservers.clear();
+    mLines.reset();
+    mTrails.reset();
     mVolumeCount = 0;
     mVolumes.clear();
     mVolumeOrder.clear();
@@ -755,6 +764,8 @@ ecs::system_desc renderer_subsystem::describe_extract() {
       const renderer::post_process_component,
       const renderer::post_process_volume_component,
       const renderer::particle_emitter_component,
+      const renderer::line_component,
+      const renderer::trail_component,
       const scene::disabled,
       const scene::inactive,
       const scene::render_world_transform,
@@ -1084,6 +1095,10 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
       mApplication->current_simulation_mode() == simulation_mode::RUNNING &&
       mServices->scenes->transforms().interpolation_enabled(time->fixedStepIndex);
     const f32 lag = interpolate ? (1.0f - time->interpolationAlpha) * time->fixedDeltaTime : 0.0f;
+    mLines.extract(context, instance, target, mServices->world.get() == &world);
+    if (mServices->world.get() == &world) {
+        mTrails.extract(context, instance, target, lag);
+    }
     mParticles.extract(world, instance, target, lag);
 
     // Environment: the first enabled component wins.

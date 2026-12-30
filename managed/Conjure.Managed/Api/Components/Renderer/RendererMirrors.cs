@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Conjure.Components;
@@ -395,5 +396,110 @@ public struct ParticleEmitter : IComponent
         Seed = 1,
         MaxParticles = 256,
         Additive = true,
+    };
+}
+
+/// <summary>The 64 local point slots saved with a Line.</summary>
+[InlineArray(64)]
+public struct LinePoints
+{
+    private Vector3 _element;
+}
+
+/// <summary>An unlit line. Use Entity.Line.SetPoints for a temporary path at runtime.</summary>
+[NativeComponent("conjure.renderer.line")]
+[StructLayout(LayoutKind.Sequential)]
+public struct LineData : IComponent
+{
+    /// <summary>Leave empty for plain colour, or tint the material's base colour and texture.</summary>
+    public AssetRef<MaterialAsset> Material;
+    /// <summary>Linear colour at the start.</summary>
+    public Vector4 StartColour;
+    /// <summary>Linear colour at the end.</summary>
+    public Vector4 EndColour;
+    /// <summary>Full width in metres at the start.</summary>
+    public float StartWidth;
+    /// <summary>Full width in metres at the end.</summary>
+    public float EndWidth;
+    /// <summary>Draw on this sprite layer, after sprites with the same order.</summary>
+    public short Layer;
+    /// <summary>Draw higher values later, within the layer.</summary>
+    public short Order;
+    /// <summary>Use the world XY plane instead of facing each camera.</summary>
+    public NativeBool Flat;
+    /// <summary>Round the start of an open path.</summary>
+    public NativeBool RoundStart;
+    /// <summary>Round the end of an open path.</summary>
+    public NativeBool RoundEnd;
+    /// <summary>Join the last point to the first instead of drawing caps.</summary>
+    public NativeBool Closed;
+    /// <summary>How many saved points to draw, up to 64.</summary>
+    public uint PointCount;
+    /// <summary>Local positions in drawing order.</summary>
+    public LinePoints Points;
+
+    /// <summary>An open, white line one metre long and five centimetres wide.</summary>
+    public static LineData Default
+    {
+        get
+        {
+            LineData line = new LineData
+            {
+                StartColour = Vector4.One,
+                EndColour = Vector4.One,
+                StartWidth = 0.05f,
+                EndWidth = 0.05f,
+                PointCount = 2,
+            };
+            line.Points[1] = Vector3.UnitX;
+            return line;
+        }
+    }
+}
+
+/// <summary>
+/// A strip behind a moving object. Keeps the latest 256 samples in world space.
+/// Switching off the component or object removes the strip. Turn off Emitting to fade it out.
+/// </summary>
+[NativeComponent("conjure.renderer.trail")]
+[StructLayout(LayoutKind.Sequential)]
+public struct TrailData : IComponent
+{
+    /// <summary>Leave empty for plain colour, or tint the material's base colour and texture.</summary>
+    public AssetRef<MaterialAsset> Material;
+    /// <summary>Linear colour at birth.</summary>
+    public Vector4 StartColour;
+    /// <summary>Linear colour at expiry.</summary>
+    public Vector4 EndColour;
+    /// <summary>Full width in metres at birth.</summary>
+    public float StartWidth;
+    /// <summary>Full width in metres at expiry.</summary>
+    public float EndWidth;
+    /// <summary>Draw on this sprite layer, after sprites with the same order.</summary>
+    public short Layer;
+    /// <summary>Draw higher values later, within the layer.</summary>
+    public short Order;
+    /// <summary>Use the world XY plane instead of facing each camera.</summary>
+    public NativeBool Flat;
+    /// <summary>Round the start of an open path.</summary>
+    public NativeBool RoundStart;
+    /// <summary>Round the end of an open path.</summary>
+    public NativeBool RoundEnd;
+    /// <summary>Leave new points as the object moves. Existing points age either way.</summary>
+    public NativeBool Emitting;
+    /// <summary>Seconds before each sample expires.</summary>
+    public float Lifetime;
+    /// <summary>Minimum distance in metres between samples.</summary>
+    public float MinDistance;
+
+    /// <summary>A white strip that tapers and fades over one second.</summary>
+    public static TrailData Default => new TrailData
+    {
+        StartColour = Vector4.One,
+        EndColour = new Vector4(1.0f, 1.0f, 1.0f, 0.0f),
+        StartWidth = 0.05f,
+        Emitting = true,
+        Lifetime = 1.0f,
+        MinDistance = 0.05f,
     };
 }

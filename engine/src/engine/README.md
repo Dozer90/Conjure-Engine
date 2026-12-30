@@ -195,6 +195,12 @@ Disabled and inactive entities are kept up to date; a steady state changes nothi
 nothing beyond the growth of that set.
 `test_renderer_subsystem.cpp` runs the cases on the null device and with rendering disabled.
 
+`subsystems/line_system.cpp` extracts each enabled Line using its render pose. It keeps temporary script
+points by entity until the component leaves or switches off. An empty override restores the saved path.
+`subsystems/trail_system.cpp` samples movement at FIXED_END. EXTRACT uses the displayed pose for the
+head and skips samples ahead of it. Disabling the component or object clears its history. Stopping
+emission lets the existing strips fade.
+
 `convert_model_to_prefab` in `conjure/engine/model_prefab.h` turns a model into a scene prefab with the
 game's component registry. The archive borrows the registry. Each node keeps its name, including an empty
 name, its local transform with signed scale, its mesh and material ids and its light.

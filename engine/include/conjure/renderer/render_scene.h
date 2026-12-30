@@ -30,6 +30,33 @@
 
 namespace conjure::renderer {
 
+    /// <summary>Position in metres and progress along a path, from zero to one.</summary>
+    struct ribbon_point {
+        math::vec3 position = math::vec3(0.0f);
+        f32 progress = 0.0f;
+
+        [[nodiscard]] bool operator==(const ribbon_point &other) const noexcept = default;
+    };
+
+    /// <summary>A strip over a range in render_scene::ribbonPoints, expanded for each camera.</summary>
+    struct ribbon {
+        gpu_texture_id texture = {};
+        math::vec4 startColour = math::vec4(1.0f);
+        math::vec4 endColour = math::vec4(1.0f);
+        f32 startWidth = 0.0f;
+        f32 endWidth = 0.0f;
+        i16 layer = 0;
+        i16 order = 0;
+        bool flat = false;
+        bool roundStart = false;
+        bool roundEnd = false;
+        bool closed = false;
+        u32 first = 0;
+        u32 count = 0;
+
+        [[nodiscard]] bool operator==(const ribbon &other) const noexcept = default;
+    };
+
     /// <summary>
     /// A world-space centre and full width. Each camera builds its own billboard and alpha order.
     /// </summary>
@@ -246,6 +273,8 @@ namespace conjure::renderer {
         std::vector<mesh_instance> meshes = {};
         std::vector<light> lights = {};
         std::vector<sprite> sprites = {};
+        std::vector<ribbon> ribbons = {};
+        std::vector<ribbon_point> ribbonPoints = {};
         std::vector<particle> particles = {};
         std::vector<particle_group> particleGroups = {};
         environment_settings environment = {};

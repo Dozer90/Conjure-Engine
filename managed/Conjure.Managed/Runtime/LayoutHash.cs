@@ -84,6 +84,7 @@ public static class LayoutHash
     private const byte KindTransform = 19;
     private const byte KindEnum = 20;
     private const byte KindStruct = 21;
+    private const byte KindArray = 22;
     private const byte KindEntity = 23;
     private const byte KindAssetRef = 24;
 
@@ -110,6 +111,15 @@ public static class LayoutHash
         if (type == typeof(Components.StringId)) { typeName = "string_id"; kind = KindStringId; size = 8; alignment = 8; return true; }
         if (type == typeof(AssetId)) { typeName = "uuid"; kind = KindUuid; size = 16; alignment = 8; return true; }
         if (type == typeof(Components.EntityHandle)) { typeName = "conjure.ecs.entity"; kind = KindEntity; size = 8; alignment = 4; return true; }
+        // One native reflected field covers all the saved points. The runtime override has no mirror.
+        if (type == typeof(Components.LinePoints))
+        {
+            typeName = "vec3";
+            kind = KindArray;
+            size = Unsafe.SizeOf<Components.LinePoints>();
+            alignment = 4;
+            return true;
+        }
         if (type.IsEnum)
         {
             if (!TryDescribe(Enum.GetUnderlyingType(type), out _, out _, out size, out alignment))
@@ -435,7 +445,7 @@ public static class LayoutHash
         {
             Type fieldType = kept[index].FieldType;
             byte kind = layout[index].Kind;
-            if (kind == KindAssetRef || kind == KindStruct)
+            if (kind == KindAssetRef || kind == KindStruct || kind == KindArray)
             {
                 string shownType = fieldType.IsGenericType ? fieldType.Name.Split('`')[0] : fieldType.Name;
                 refusal = structType.FullName + "." + kept[index].Name + ": " + shownType + " fields cannot be " +

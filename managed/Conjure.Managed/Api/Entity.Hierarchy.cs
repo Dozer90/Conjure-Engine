@@ -328,4 +328,10 @@ public readonly partial struct Entity
     /// Plays and stops clips from this object's sprite sheet.
     /// </summary>
     public SpriteAnimation SpriteAnimation => new SpriteAnimation(this);
+
+    /// <summary>Replace or restore this object's Line points.</summary>
+    public Line Line => new Line(this);
+
+    /// <summary>Control the trail left by this object.</summary>
+    public Trail Trail => new Trail(this);
 }

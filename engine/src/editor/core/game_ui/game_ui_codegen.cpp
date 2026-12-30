@@ -106,7 +106,12 @@ namespace conjure::editor::game_ui {
             "Conjure.Components.SpriteAnimationData",
             "Conjure.SpriteAnimation",
             "Conjure.Components.ParticleEmitter",
-            "Conjure.Particles"
+            "Conjure.Particles",
+            "Conjure.Components.LinePoints",
+            "Conjure.Components.LineData",
+            "Conjure.Line",
+            "Conjure.Components.TrailData",
+            "Conjure.Trail"
         });
 
         // Names that cannot name the facade's file on Windows, whatever the extension.

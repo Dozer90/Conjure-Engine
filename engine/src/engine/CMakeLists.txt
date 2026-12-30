@@ -141,6 +141,11 @@ if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
         subsystems/model_prefab_converter.cpp
         subsystems/model_prefab_converter.h
         subsystems/renderer_components.h
+        subsystems/line_system.cpp
+        subsystems/line_system.h
+        subsystems/ribbon_style.h
+        subsystems/trail_system.cpp
+        subsystems/trail_system.h
         subsystems/particle_system.cpp
         subsystems/particle_system.h
         subsystems/renderer_subsystem.cpp

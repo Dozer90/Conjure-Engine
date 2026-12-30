@@ -712,6 +712,33 @@ core::result<void> application::emit_particles(ecs::entity owner, u32 count) {
     return core::make_error(core::error_code::UNSUPPORTED, "no particle renderer is available");
 }
 
+core::result<void> application::set_line_points(ecs::entity owner, std::span<const math::vec3> points) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "set_line_points() off the main thread");
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    auto *subsystem = renderer_subsystem::find(mSubsystems);
+    if (subsystem != nullptr && mContext.world != nullptr) {
+        return subsystem->set_line_points(owner, points);
+    }
+#else
+    CONJURE_UNUSED(owner);
+    CONJURE_UNUSED(points);
+#endif
+    return core::make_error(core::error_code::UNSUPPORTED, "no line renderer is available");
+}
+
+core::result<void> application::clear_trail(ecs::entity owner) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "clear_trail() off the main thread");
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    auto *subsystem = renderer_subsystem::find(mSubsystems);
+    if (subsystem != nullptr && mContext.world != nullptr) {
+        return subsystem->clear_trail(owner);
+    }
+#else
+    CONJURE_UNUSED(owner);
+#endif
+    return core::make_error(core::error_code::UNSUPPORTED, "no trail renderer is available");
+}
+
 void application::restore_configured_time_scale() noexcept {
     // As initialise() sets it; engine_config::validate and set_time_scale keep the configured scale finite.
     mPendingTimeScale = std::max(mDesc.config.time.timeScale, 0.0f);

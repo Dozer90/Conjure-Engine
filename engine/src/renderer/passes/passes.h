@@ -9,6 +9,7 @@
 #include "renderer/particle_batch.h"
 #include "renderer/pipeline_cache.h"
 #include "renderer/render_graph.h"
+#include "renderer/ribbon_batch.h"
 
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_settings.h"
@@ -143,6 +144,8 @@ namespace conjure::renderer {
         // in place of the frame's.
         std::vector<sprite_run> worldRuns = {};
         bool ownWorldRuns = false;
+        ribbon_batch ribbons = {};
+        bool hasRibbons = false;
         bool postProcess = true;
         bool autoExposure = false;
         bool bloom = false;
@@ -246,6 +249,7 @@ namespace conjure::renderer {
             farLimit = std::nullopt;
             worldRuns.clear();
             ownWorldRuns = false;
+            hasRibbons = false;
             postProcess = true;
             autoExposure = false;
             bloom = false;
@@ -688,7 +692,8 @@ namespace conjure::renderer {
       u32 group,
       nvrhi::ITexture *sceneDepth,
       u32 firstVertex = 0,
-      const sprite_binding *prepared = nullptr
+      const sprite_binding *prepared = nullptr,
+      bool ribbonDraw = false
     );
 
     /// <summary>

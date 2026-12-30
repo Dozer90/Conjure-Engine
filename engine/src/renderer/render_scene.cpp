@@ -142,6 +142,8 @@ void conjure::renderer::render_scene::clear() noexcept {
     meshes.clear();
     lights.clear();
     sprites.clear();
+    ribbons.clear();
+    ribbonPoints.clear();
     particles.clear();
     particleGroups.clear();
     regions.clear();

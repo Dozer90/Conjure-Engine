@@ -18,6 +18,7 @@
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
 #include "conjure/core/image.h"
+#include "conjure/core/math.h"
 #include "conjure/core/result.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/types.h"
@@ -302,6 +303,12 @@ namespace conjure::engine {
             /// A dead entity or a missing component is an error. Main thread only.
             /// </summary>
             [[nodiscard]] core::result<void> emit_particles(ecs::entity owner, u32 count);
+
+            /// <summary>Override local points until reset with an empty span. Main thread only.</summary>
+            [[nodiscard]] core::result<void> set_line_points(ecs::entity owner, std::span<const math::vec3> points);
+
+            /// <summary>Forget this object's live trail, for instance after a warp. Main thread only.</summary>
+            [[nodiscard]] core::result<void> clear_trail(ecs::entity owner);
 
             /// <summary>
             /// Requests the configured scale (engine_config::time.timeScale) for the frames from the next one on,

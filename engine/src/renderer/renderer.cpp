@@ -1115,13 +1115,49 @@ void upload_sprites(renderer_state &state, const render_scene &scene) {
       : std::span<const u32>(state.spriteIndices);
     const u32 vertexCount = static_cast<u32>(vertices.size());
     const u32 indexCount = static_cast<u32>(indices.size());
-    const bool ready = particleCount > 0 &&
-      state.frame.ensure_sprite_capacity(vertexCount + particleCount * 4, indexCount + particleCount * 6);
+    // Reserve the particle ranges first. Ribbon indices start after them, even if culling
+    // leaves holes. A failure to grow for ribbons must not cost any sprites or particles.
+    u32 firstVertex = vertexCount + particleCount * 4;
+    u32 firstIndex = indexCount + particleCount * 6;
+    bool uploaded = false;
+    if (!scene.ribbons.empty()) {
+        usize endVertex = firstVertex;
+        usize endIndex = firstIndex;
+        for (auto &prepared : state.prepared_views()) {
+            prepared.ribbons.build(scene, prepared);
+            endVertex += prepared.ribbons.vertices().size();
+            endIndex += prepared.ribbons.indices().size();
+        }
+        if (endIndex > firstIndex && endVertex <= std::numeric_limits<u32>::max() / sizeof(sprite_vertex) &&
+            endIndex <= std::numeric_limits<u32>::max() / sizeof(u32) &&
+            state.frame.ensure_sprite_capacity(static_cast<u32>(endVertex), static_cast<u32>(endIndex))) {
+            for (auto &prepared : state.prepared_views()) {
+                auto &batch = prepared.ribbons;
+                if (batch.indices().empty()) {
+                    continue;
+                }
+                state.commandList->writeBuffer(
+                  state.frame.sprite_vertices(), batch.vertices().data(), batch.vertices().size_bytes(),
+                  firstVertex * sizeof(sprite_vertex)
+                );
+                state.commandList->writeBuffer(
+                  state.frame.sprite_indices(), batch.indices().data(), batch.indices().size_bytes(),
+                  firstIndex * sizeof(u32)
+                );
+                batch.merge(prepared, scene, state.sprites, indices, firstVertex, firstIndex);
+                prepared.hasRibbons = true;
+                firstVertex += static_cast<u32>(batch.vertices().size());
+                firstIndex += static_cast<u32>(batch.indices().size());
+            }
+            uploaded = true;
+        }
+    }
+    const bool ready = uploaded || (particleCount > 0 && state.frame.ensure_sprite_capacity(firstVertex, firstIndex));
     if (vertexCount > 0 && (ready || state.frame.ensure_sprite_capacity(vertexCount, indexCount))) {
         state.commandList->writeBuffer(state.frame.sprite_vertices(), vertices.data(), vertices.size_bytes());
         state.commandList->writeBuffer(state.frame.sprite_indices(), indices.data(), indices.size_bytes());
     }
-    if (!ready) {
+    if (!ready || particleCount == 0) {
         return;
     }
     u32 firstQuad = state.sprites.sprite_count();

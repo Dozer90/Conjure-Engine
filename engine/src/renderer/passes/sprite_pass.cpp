@@ -74,7 +74,12 @@ void sprite_pass::execute(pass_context &context) {
         if (run.space != mSpace || run.indexCount == 0) {
             continue;
         }
-        draw_sprite_run(context, mShared, framebuffer, pipeline, viewport, run, 0, nullptr);
+        const auto &view = *mShared.view;
+        const bool ribbonDraw = mSpace == sprite_space::WORLD && view.hasRibbons && view.ribbons.contains(run);
+        draw_sprite_run(
+          context, mShared, framebuffer, pipeline, viewport, run, 0, nullptr,
+          ribbonDraw ? view.ribbons.first_vertex(run) : 0, nullptr, ribbonDraw
+        );
     }
     if (mSpace == sprite_space::WORLD) {
         // Bindings reference this view's constants. Never reuse them after switching cameras.
@@ -172,7 +177,8 @@ void conjure::renderer::draw_sprite_run(
   u32 group,
   nvrhi::ITexture *sceneDepth,
   u32 firstVertex,
-  const sprite_binding *prepared
+  const sprite_binding *prepared,
+  bool ribbonDraw
 ) {
     const auto binding = prepared != nullptr ? *prepared : prepare_sprite_binding(shared, run, sceneDepth);
     if (binding.set == nullptr) {
@@ -208,7 +214,7 @@ void conjure::renderer::draw_sprite_run(
     arguments.startVertexLocation = firstVertex;
     context.command_list().drawIndexed(arguments);
     ++context.stats().drawCalls;
-    if (group == 0) {
+    if (group == 0 && !ribbonDraw) {
         context.stats().spritesDrawn += run.indexCount / 6;
     }
     context.stats().trianglesDrawn += run.indexCount / 3;
