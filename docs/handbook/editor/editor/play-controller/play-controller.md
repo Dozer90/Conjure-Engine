@@ -63,6 +63,7 @@ class CONJURE_API play_controller
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Records</code></td><td><code class="signature"><a href="../../../engine/scene/scene-manager/scene-records.html">scene::scene_records</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Selected</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Backup</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Changes</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Start<wbr>Fixed<wbr>Step</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Start<wbr>Fixed<wbr>Time</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Start<wbr>Frame</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -209,6 +210,12 @@ class CONJURE_API play_controller
 <div class="function-declaration" id="function-resume-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; resume();</code></pre></div>
 
 <p><code>PAUSED</code> -&gt; <code>PLAYING</code>.</p>
+
+#### `session_changes` {#function-session-changes}
+
+<div class="function-declaration" id="function-session-changes-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> session_changes() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Counts starts and stops, even between draws. Pause and Resume keep the session.</p>
 
 #### `set_ui_origin` {#function-set-ui-origin}
 

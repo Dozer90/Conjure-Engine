@@ -3,6 +3,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
 #include "editor/core/property_help.h"
+#include "editor/kit/edit_session.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/clip_kinds.h"
@@ -1411,6 +1412,7 @@ namespace conjure::editor::ui {
         };
         // Its edits are the Inspector's: the Persist panel's "Changed by" names it (play_edit_log.h).
         const edit_origin_scope inspectorEdits(context.play(), edit_origin::INSPECTOR);
+        const kit::edit_session::scene_scope sceneEdits(kit::require_kit().edits());
         if (!shell.begin_content()) {
             return;
         }

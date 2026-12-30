@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/kit/edit_session.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/entity_menu.h"
@@ -308,6 +309,8 @@ namespace conjure::editor::ui {
         }
         scene::scene &scene = context.scene();
         mRenaming = entity;
+        mRenameScene = context.scene_generation();
+        mRenameSession = context.play().session_changes();
         mRenameBuffer.assign(scene.name_of(entity).view());
         mRenameStart = true;
         mRenameRowKnown = false;
@@ -450,6 +453,7 @@ namespace conjure::editor::ui {
     void hierarchy_panel::draw_rows(editor_context &context, kit::tree_view_events &events, bool &keys) {
         scene::scene &scene = context.scene();
         const std::span<const hierarchy_row> rows = mCache.rows();
+        const kit::edit_session::scene_scope sceneEdits(kit::require_kit().edits());
         // The scene's own heading row first, then the cache's rows one deeper while the scene row is expanded.
         const usize count = mSceneExpanded ? rows.size() + 1 : 1;
         // The keyboard never lands on the scene's row, which is no entity: Up from the first root, Home and Page Up
@@ -496,7 +500,9 @@ namespace conjure::editor::ui {
             }
         }
         if (!mRenaming.is_null()) {
-            const usize row = renamed_row();
+            const bool sameScene = mRenameScene == context.scene_generation() &&
+              mRenameSession == context.play().session_changes();
+            const usize row = sameScene ? renamed_row() : rows.size();
             if (row < rows.size() && mSceneExpanded) {
                 tree.rename(row + 1, mRenameBuffer, mRenameStart);
             } else {

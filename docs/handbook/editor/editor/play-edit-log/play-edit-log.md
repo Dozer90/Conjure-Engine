@@ -108,7 +108,8 @@ class CONJURE_API play_edit_log
 <div class="function-declaration" id="function-latest-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="play-edit.html">play_edit</a> *latest(
     <span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;entity,
     std::string_view component,
-    std::string_view pointer) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+    std::string_view pointer,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> scriptIdentity = <span class="mi">0</span>) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 ## Operator Overloads
 

@@ -758,6 +758,9 @@ namespace conjure::editor {
         }
         entry.undo.erase(entry.undo.begin() + static_cast<isize>(first), entry.undo.end());
         entry.redo.erase(entry.redo.begin() + static_cast<isize>(std::min(first, entry.redo.size())), entry.redo.end());
+        if (entry.recordedLabels.size() > first) {
+            entry.recordedLabels.resize(first);
+        }
     }
 
     template<typename Request, typename Opposite>

@@ -73,7 +73,7 @@ namespace conjure::scripting {
     static_assert(sizeof(script_component) == 4, "script_component is a 4-byte handle (D6)");
     static_assert(std::is_trivially_copyable_v<script_component>, "script_component relocates with memcpy (D6)");
 
-    struct script_entry {
+    struct CONJURE_API script_entry {
         u64 classHash = 0;
         // The C# class's full name, or "" when only the hash is known. It keeps the name in the JSON form while the
         // class is not loaded; the name of a loaded class comes from the class registry.
@@ -96,7 +96,7 @@ namespace conjure::scripting {
 
         // Runtime identity of this attachment, even before creation or when a managed slot is reused.
         // Only a continuing entry keeps it across a write. Never written to the component or its JSON.
-        [[nodiscard]] static CONJURE_API u64 next_identity() noexcept;
+        [[nodiscard]] static u64 next_identity() noexcept;
         u64 identity = next_identity();
 
         /// <summary>

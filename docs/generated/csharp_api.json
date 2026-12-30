@@ -1672,7 +1672,7 @@
             " velocity)"
           ],
           "doc": {
-            "summary": "Sets the velocity the next fixed step tries to achieve. It is the character's own velocity: while the\ncharacter is grounded, the step adds the horizontal velocity of the ground under it, so on a moving\nplatform Vector3.Zero stands still on the platform and a jump keeps the platform's speed until the\ncharacter touches ground again."
+            "summary": "Sets the character's own velocity for the next fixed step. With RideMovingGround on, the ground\nadds its sideways speed, so Vector3.Zero lets a platform carry the character. WhenLeavingAPlatform\nchooses how much speed a jump keeps. KeepSidewaysSpeed is the default. KeepAllSpeed includes a\nlift's rise and fall, KeepAllButDownwardSpeed leaves out the fall, and DropSpeed keeps none.\nTurning RideMovingGround off stops the carry regardless of that choice."
           }
         },
         {
@@ -1725,7 +1725,7 @@
             " Velocity { get; }"
           ],
           "doc": {
-            "summary": "The velocity the last step achieved, without the horizontal velocity the ground added to it: relative to the\nground while the character is grounded, and in the air relative to the motion the ground it left gave it (the\nsame as the world velocity after leaving ground that stood still). On a moving platform a character that stands\nstill reads Vector3.Zero. The vertical part is not made relative: on a lift that rises, or sinks slower than\n0.1 m/s, it reads the lift's vertical velocity. On a lift that sinks faster the vertical part is left unchanged\n(zero for a character that stands still) and CharacterFlags.StickToFloor steps the character down after the\nlift, one step of the lift's motion behind."
+            "summary": "The velocity the last step achieved, excluding any sideways speed the ground added or the character\nkept on leaving it. With RideMovingGround on, standing still on a platform moving horizontally reads\nVector3.Zero. With the default settings, a character standing on a rising lift or one sinking slower\nthan 0.1 m/s reads the lift's vertical velocity. If it sinks faster, the vertical part stays unchanged\n(zero at rest) and CharacterFlags.StickToFloor follows the lift down one step behind."
           }
         },
         {
@@ -20875,7 +20875,7 @@
         "public static class Scene"
       ],
       "doc": {
-        "summary": "Scene loading and the loaded set through the scene_* entries. Loads and unloads are requests the scene manager\napplies at the next FRAME_BEGIN, never immediately; a path the asset sources do not know is KeyNotFoundException.\nIsLoaded and IsLoadPending never throw for an unknown path."
+        "summary": "Load and unload levels and check which ones are ready. Requests take effect at the start of a later frame.\nA scene can take several frames to arrive. IsLoaded and IsLoadPending both return false for an unknown path."
       },
       "members": [
         {
@@ -20906,7 +20906,7 @@
             "public static void Load(\n    string path,\n    bool additive = false)"
           ],
           "doc": {
-            "summary": "Requests a scene by asset path; replaces the loaded scenes unless 'additive'."
+            "summary": "Requests a scene by asset path. An unknown path throws KeyNotFoundException straight away.\nThe new scene replaces the loaded scenes at the start of a later frame once ready.\nPass additive: true to keep the other scenes. If the file fails to load, the current level stays\nand Conjure logs the error. For a new level, check IsLoaded before fading in.\nIsLoadPending turns false on failure too."
           }
         },
         {
@@ -20929,7 +20929,7 @@
             "> scene,\n    bool additive = false)"
           ],
           "doc": {
-            "summary": "Requests a scene by asset reference; replaces the loaded scenes unless 'additive'."
+            "summary": "Requests a scene by asset reference. An empty reference throws ArgumentException straight away.\nThe new scene replaces the loaded scenes at the start of a later frame once ready.\nPass additive: true to keep the other scenes. If the file fails to load, the current level stays\nand Conjure logs the error. IsLoadPending turns false on failure too."
           }
         },
         {

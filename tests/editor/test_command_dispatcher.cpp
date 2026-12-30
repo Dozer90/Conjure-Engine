@@ -437,6 +437,40 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK(editor.context().undo().size() == entries);
     }
 
+    TEST_CASE("command_dispatcher - a partial rollback keeps the next command's Undo label") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Before");
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        command_dispatcher &dispatcher = editor.context().dispatcher();
+        command_dispatcher::batch_state batch = {};
+        command_request blob = {};
+        blob.name = "test.blob";
+        blob.args = blob_of(4 * KIB);
+        CONJURE_REQUIRE_OK(dispatcher.run_step(blob, batch));
+
+        command_request rename = {};
+        rename.name = "entity.rename";
+        rename.args = core::json::object({{"entity", guid}, {"name", "Rolled back"}});
+        CONJURE_REQUIRE_OK(dispatcher.run_step(rename, batch));
+        rename.args = core::json::object({{"entity", "Nobody"}, {"name", "X"}});
+        CONJURE_CHECK_ERROR(dispatcher.run_step(rename, batch), protocol_error_code::ENTITY_NOT_FOUND);
+        dispatcher.rollback_steps(batch.entry, 1);
+        CHECK(editor.ok("entity.get", core::json::object({{"entity", guid}})).root()["name"].as_string() == "Before");
+        CONJURE_REQUIRE_OK(dispatcher.run_step(blob, batch));
+
+        // Only the last step fits, and only with its own name. The discarded rename occupied its slot.
+        undo_stack &stack = editor.context().undo();
+        stack.set_size_limit(6 * KIB);
+        CONJURE_REQUIRE_OK(stack.begin_transaction(std::string(8 * KIB, 'x'), blob.clientId));
+        dispatcher.commit_steps(std::move(batch));
+        const core::result<undo_push> ended = stack.end_transaction(blob.clientId);
+        CONJURE_REQUIRE_OK(ended);
+        CHECK(ended.value() == undo_push::SPLIT);
+        CHECK(undo_labels(editor) == std::vector<std::string>{"Blob"});
+        CHECK(*value == 2);
+    }
+
     TEST_CASE("command_dispatcher - a scene edit while playing names the entities it touched") {
         editor_test::headless_editor editor = {};
         const std::string moved = editor.create_entity("Moved");

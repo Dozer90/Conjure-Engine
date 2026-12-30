@@ -39,6 +39,8 @@ struct play_edit
 <tr><td>public</td><td><code class="signature">origin</code></td><td><code class="signature"><a href="../play-edit-log.html#symbol-edit-origin">edit_origin</a></code></td><td><code class="signature">edit_<wbr>origin::<wbr>EDITOR</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">removed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">script<wbr>Identity</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">scripts</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">switchedOff</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>

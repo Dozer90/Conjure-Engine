@@ -73,7 +73,8 @@ struct scene_snapshot;
     <span class="k">const</span> <a href="persist-list/persist-entry.html">persist_entry</a> &amp;entry,
     <span class="k">const</span> <a href="../../engine/core/uuid/uuid.html">core::uuid</a> &amp;entity,
     std::string_view component,
-    std::string_view pointer) <span class="k">noexcept</span>;</code></pre></div>
+    std::string_view pointer,
+    <a href="../../engine/core/types.html#symbol-u64">u64</a> scriptIdentity = <span class="mi">0</span>) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when the pin keeps a place of its own entity, by the list&#x27;s rules: <code>component</code> is the registered name (&quot;&quot; = the entity as a whole) and <code>pointer</code> the place inside it (&quot;&quot; = all of it). An <code>ENTITY</code> pin keeps every place of its entity; a <code>COMPONENT</code> pin every place of its component; a <code>FIELD</code> pin the places within its pointer, so a whole component is kept only by a <code>COMPONENT</code> or an <code>ENTITY</code> pin and the entity as a whole only by an <code>ENTITY</code> pin. A place of another entity is <code>false</code>: what a children pin keeps below its entity depends on the tree, which the caller walks.</p>
 

@@ -143,15 +143,27 @@ namespace conjure::editor::kit {
         }
     }
 
+    edit_session::scene_scope::scene_scope(edit_session &session, bool scene) noexcept :
+        mSession(session),
+        mPrevious(session.mInScene) {
+        mSession.mInScene = scene;
+    }
+
+    edit_session::scene_scope::~scene_scope() {
+        mSession.mInScene = mPrevious;
+    }
+
     void edit_session::begin(u32 id, std::string_view text, bool unbounded) {
         follow_context();
         if (mOwner != 0 && mOwner != id) {
             mPendingOwner = mOwner;
+            mPendingInScene = mOwnerInScene;
             mPendingText.assign(mBuffer.data());
             mPendingInitialText.assign(mInitialText);
             mPendingCut = mCut;
         }
         mOwner = id;
+        mOwnerInScene = mInScene;
         mUnbounded = unbounded;
         if (unbounded && text.size() + 1 > mBuffer.size()) {
             mBuffer.resize(text.size() + 1, '\0');
@@ -189,10 +201,7 @@ namespace conjure::editor::kit {
             if (changed) {
                 text = mPendingText;
             }
-            mPendingOwner = 0;
-            mPendingText.clear();
-            mPendingInitialText.clear();
-            mPendingCut = false;
+            clear_pending();
             return true;
         }
         finish(result);
@@ -486,24 +495,39 @@ namespace conjure::editor::kit {
     }
 
     void edit_session::discard_text() noexcept {
-        if (mOwner != 0 && mContext != nullptr && ImGui::GetCurrentContext() == mContext &&
-          mContext->ActiveId == mOwner) {
-            ImGui::ClearActiveID();
+        if (mOwnerInScene) {
+            if (mOwner != 0 && mContext != nullptr && ImGui::GetCurrentContext() == mContext &&
+              mContext->ActiveId == mOwner) {
+                ImGui::ClearActiveID();
+            }
+            clear_owner();
         }
+        if (mPendingInScene) {
+            clear_pending();
+        }
+    }
+
+    void edit_session::clear_owner() noexcept {
         mOwner = 0;
-        mPendingOwner = 0;
+        mOwnerInScene = false;
         mBuffer[0] = '\0';
         mInitialText.clear();
+        mCut = false;
+        mUnbounded = false;
+    }
+
+    void edit_session::clear_pending() noexcept {
+        mPendingOwner = 0;
+        mPendingInScene = false;
         mPendingText.clear();
         mPendingInitialText.clear();
-        mCut = false;
         mPendingCut = false;
-        mUnbounded = false;
-        mEscapedUnchangedFrame = -1;
     }
 
     void edit_session::reset() noexcept {
-        discard_text();
+        clear_owner();
+        clear_pending();
+        mEscapedUnchangedFrame = -1;
         mPasteRow = 0;
         mHeldNumber = 0;
         mDragItem = 0;
@@ -520,6 +544,7 @@ namespace conjure::editor::kit {
         result.committed = changed;
         result.cancelled = !changed;
         mOwner = 0;
+        mOwnerInScene = false;
         mCut = false;
     }
 

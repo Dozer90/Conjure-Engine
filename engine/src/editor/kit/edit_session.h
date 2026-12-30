@@ -125,6 +125,9 @@ namespace conjure::editor::kit {
             f64 mPastePressed = 0.0;            // when ImGui saw that press (ImGuiIO::MouseClickedTime)
             bool mCut = false;                  // the owner's text did not fit the buffer: its edit is read-only
             bool mPendingCut = false;
+            bool mInScene = false;              // current drawing scope, independent of both stored edits
+            bool mOwnerInScene = false;
+            bool mPendingInScene = false;
             bool mUnbounded = false;            // the owner's edit grows the buffer as its text does
             typed_text_reader *mReader = nullptr;   // the row being drawn, where it edits several objects
             u8 mTypedPart = 0;                  // the component being drawn, of a vector or a colour
@@ -358,7 +361,23 @@ namespace conjure::editor::kit {
             /// <summary>Releases the value held across a scene change without restoring the old value.</summary>
             void release_held_value() noexcept;
 
-            /// <summary>Forget both the active and displaced text without committing either.</summary>
+            /// <summary>
+            /// Marks text edits begun here as writes to this scene. A nested filter can opt out.
+            /// </summary>
+            class scene_scope {
+                private:
+                    edit_session &mSession;
+                    bool mPrevious = false;
+
+                public:
+                    explicit scene_scope(edit_session &session, bool scene = true) noexcept;
+                    ~scene_scope();
+
+                    scene_scope(const scene_scope &) = delete;
+                    scene_scope &operator=(const scene_scope &) = delete;
+            };
+
+            /// <summary>Discard scene edits only, whether still typing or displaced by another field.</summary>
             void discard_text() noexcept;
 
             /// <summary>
@@ -392,6 +411,9 @@ namespace conjure::editor::kit {
             void reset() noexcept;
 
         private:
+            void clear_owner() noexcept;
+            void clear_pending() noexcept;
+
             /// <summary>
             /// number_press, whatever part of the number the pointer holds.
             /// </summary>

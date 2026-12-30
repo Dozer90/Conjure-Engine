@@ -105,6 +105,8 @@ namespace conjure::editor::ui {
             std::string mFooterStart = "";              // "67 entities", kept so steady frames allocate nothing
             std::string mFooterEnd = "";                // "1 selected"
             ecs::entity mRenaming = {};
+            u64 mRenameScene = 0;
+            u64 mRenameSession = 0;
             core::uuid mAnchor = {};                    // the row a shift-click range starts from
             core::uuid mLastPrimary = {};               // the primary selection the last update saw
             core::uuid mScrollTarget = {};              // scroll this entity's row into view: asked each draw until

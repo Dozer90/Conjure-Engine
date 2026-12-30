@@ -510,8 +510,8 @@ entry. Earlier commands in the same entry still count as a partial replay. A sta
 follows the startup failure path below. Repair or rebuild the module and open the scene again without
 restarting the editor.
 
-The workspace drops active and displaced field text across scene and project changes, Play and Stop.
-Pause and Resume leave unfinished typing in the same session.
+The workspace drops active and displaced scene edits across scene and project changes, Play and Stop.
+Other text, including filters and prompts, keeps its caret. Pause and Resume keep the same editing session.
 
 The Inspector and protocol share `component.set_enabled`. Component values remain editable while off. Whole
 component and script section pins keep their own switches, including an explicit on when the saved script

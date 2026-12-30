@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>Scene loading and the loaded set through the <code>scene_*</code> entries. Loads and unloads are requests the scene manager applies at the next FRAME_BEGIN, never immediately; a path the asset sources do not know is <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code>. <code><a href="Scene.html#function-isloaded">IsLoaded</a></code> and <code><a href="Scene.html#function-isloadpending">IsLoadPending</a></code> never throw for an unknown path.</p>
+<p>Load and unload levels and check which ones are ready. Requests take effect at the start of a later frame. A scene can take several frames to arrive. <code><a href="Scene.html#function-isloaded">IsLoaded</a></code> and <code><a href="Scene.html#function-isloadpending">IsLoadPending</a></code> both return <code>false</code> for an unknown path.</p>
 
 ## Syntax
 
@@ -104,13 +104,13 @@ your scripts loaded once you no longer need them.
     <span class="k">string</span> path,
     <span class="k">bool</span> additive = <span class="k">false</span>)</code></pre></div>
 
-<p>Requests a scene by asset path; replaces the loaded scenes unless <code>additive</code>.</p>
+<p>Requests a scene by asset path. An unknown path throws <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code> straight away. The new scene replaces the loaded scenes at the start of a later frame once ready. Pass additive: <code>true</code> to keep the other scenes. If the file fails to load, the current level stays and Conjure logs the error. For a new level, check <code><a href="Scene.html#function-isloaded">IsLoaded</a></code> before fading in. <code><a href="Scene.html#function-isloadpending">IsLoadPending</a></code> turns <code>false</code> on failure too.</p>
 
 <div class="function-declaration" id="function-load-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> Load(
     <a href="AssetRef-1.html">AssetRef</a>&lt;<a href="SceneAsset.html">SceneAsset</a>&gt; scene,
     <span class="k">bool</span> additive = <span class="k">false</span>)</code></pre></div>
 
-<p>Requests a scene by asset reference; replaces the loaded scenes unless <code>additive</code>.</p>
+<p>Requests a scene by asset reference. An empty reference throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> straight away. The new scene replaces the loaded scenes at the start of a later frame once ready. Pass additive: <code>true</code> to keep the other scenes. If the file fails to load, the current level stays and Conjure logs the error. <code><a href="Scene.html#function-isloadpending">IsLoadPending</a></code> turns <code>false</code> on failure too.</p>
 
 #### `LoadedPath` {#function-loadedpath}
 

@@ -43,7 +43,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`RenderSettings`](RenderSettings.md) | The rendering settings the renderer applies, resolved now through <code>render_resolve_settings</code>: the project defaults, then per group the scene's winning <code><a href="../Conjure.Components/RenderSettingsData.html">RenderSettingsData</a></code> (the highest Priority among the enabled ones that override the group, a tie going to the lowest scene guid), then for Resolve(camera) the local volumes, the camera's <code><a href="../Conjure.Components/PostProcessData.html">PostProcessData</a></code> groups, and its <code><a href="../Conjure.Components/CameraSettings.html#field-postprocess">CameraSettings.PostProcess</a></code> switch. |
 | [`Rng`](Rng.md) | One random stream for the game. |
 | [`Save`](Save.md) | The game's settings and UTF-8 files. |
-| [`Scene`](Scene.md) | Scene loading and the loaded set through the <code>scene_*</code> entries. |
+| [`Scene`](Scene.md) | Load and unload levels and check which ones are ready. |
 | [`Screen`](Screen.md) | The game screen, the picture the player sees, read straight from the shared frame block (no native call): its size in pixels, written by the engine before every frame. |
 | [`ScriptBehaviour`](ScriptBehaviour.md) | Base class of every script. |
 | [`SerializeFieldAttribute`](SerializeFieldAttribute.md) | Serialises a private field of a <code><a href="ScriptBehaviour.html">ScriptBehaviour</a></code> (public fields are serialised by default). |

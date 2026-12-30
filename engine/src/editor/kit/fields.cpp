@@ -1718,6 +1718,8 @@ namespace conjure::editor::kit {
         look.padding = metric::PAD_SEARCH;
         look.takeFocus = props.takeFocus;
         look.live = props.live;
+        // A filter inside an Inspector picker edits the search, never the scene.
+        const edit_session::scene_scope filter(kit.edits(), false);
         const widget_options options = detail::field_options(widget_kind::SEARCH_FIELD);
         return detail::with_scope(label.view(), bounds, size, options, [&](widget_scope &scope) {
             return edit_text(scope, value, look, label.c_str());

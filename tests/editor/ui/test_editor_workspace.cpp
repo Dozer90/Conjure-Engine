@@ -1405,6 +1405,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 ImGui::SetNextWindowSize(ImVec2(300.0f, 160.0f));
                 ImGui::SetNextWindowFocus();
                 ImGui::Begin("Intensity");
+                const kit::edit_session::scene_scope sceneEdits(kit::require_kit().edits());
                 const auto area = kit::rect::at(math::vec2(120.0f, 200.0f), math::vec2(200.0f, 22.0f));
                 const auto &guid = other ? b : a;
                 const auto edit = kit::number_field(guid, other ? second : first, {.takeFocus = focus}, area);
@@ -1434,7 +1435,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             (void) editor.ok("play.stop");
             (void) editor.ok("play.start");
         } else if (std::string_view(change) == "scene.new") {
-            (void) editor.ok(change, core::json::object({{"name", "Other"}}));
+            (void) editor.ok(change, core::json::object({{"name", "Other"}, {"discard", true}}));
         } else {
             (void) editor.ok(change);
         }
@@ -1443,6 +1444,89 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(second == 4.0f);
         CHECK(edits.pending_owner() == 0);
         CHECK(edits.owner() == 0);
+    }
+
+    TEST_CASE("editor_workspace - a name outside the Inspector keeps its text and caret when Play starts") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        auto &context = editor.context();
+        workspace.create_default_panels(context);
+        imgui_frame_scope scope(math::vec2(1200.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        std::string name = "Old";
+        std::string object = "Lamp";
+        const auto frame = [&](bool inScene, bool focus) {
+            workspace.update(context);
+            scope.begin_frame();
+            kit::edit_result edit = {};
+            {
+                const editor_test::kit_frame active(context);
+                workspace.draw(context);
+                ImGui::SetNextWindowPos(ImVec2(100.0f, 150.0f));
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 160.0f));
+                ImGui::SetNextWindowFocus();
+                ImGui::Begin("Names");
+                const auto area = kit::rect::at(math::vec2(120.0f, 200.0f), math::vec2(200.0f, 22.0f));
+                if (inScene) {
+                    const kit::edit_session::scene_scope sceneEdits(kit::require_kit().edits());
+                    edit = kit::text_field("object", object, {.takeFocus = focus}, area);
+                } else {
+                    edit = kit::text_field("name", name, {.takeFocus = focus}, area);
+                }
+                ImGui::End();
+            }
+            scope.end_frame();
+            return edit;
+        };
+        auto &io = ImGui::GetIO();
+        auto &edits = uiKit.kit().edits();
+        frame(false, false);
+        SUBCASE("the scene edit is displaced and the caret is in the name") {
+            frame(true, true);
+            io.AddInputCharactersUTF8("Discard");
+            frame(true, false);
+            REQUIRE(edits.buffer() == "Discard");
+            frame(false, true);
+            REQUIRE(edits.pending_owner() != 0);
+            const auto owner = edits.owner();
+            REQUIRE(owner != 0);
+            io.AddInputCharactersUTF8("Roe");
+            frame(false, false);
+            io.AddKeyEvent(ImGuiKey_LeftArrow, true);
+            frame(false, false);
+            io.AddKeyEvent(ImGuiKey_LeftArrow, false);
+            frame(false, false);
+            REQUIRE(edits.buffer() == "Roe");
+            (void) editor.ok("play.start");
+            frame(false, false);
+            CHECK(edits.pending_owner() == 0);
+            REQUIRE(ImGui::GetActiveID() == owner);
+            io.AddInputCharactersUTF8("s");
+            frame(false, false);
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            CHECK(frame(false, false).committed);
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            frame(true, false);
+            CHECK(name == "Rose");
+        }
+        SUBCASE("the displaced name still commits but the active scene edit is discarded") {
+            frame(false, true);
+            io.AddInputCharactersUTF8("Rose");
+            frame(false, false);
+            REQUIRE(edits.buffer() == "Rose");
+            frame(true, true);
+            REQUIRE(edits.pending_owner() != 0);
+            io.AddInputCharactersUTF8("Discard");
+            frame(true, false);
+            REQUIRE(edits.buffer() == "Discard");
+            (void) editor.ok("play.start");
+            CHECK(frame(false, false).committed);
+            CHECK(name == "Rose");
+            CHECK(edits.owner() == 0);
+            frame(true, false);
+        }
+        CHECK(object == "Lamp");
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("editor_workspace - an agent cannot split a held number drag while the pointer rests") {
