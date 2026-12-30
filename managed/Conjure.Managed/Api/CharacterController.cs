@@ -43,10 +43,11 @@ public readonly struct CharacterController
     }
 
     /// <summary>
-    /// Sets the velocity the next fixed step tries to achieve. It is the character's own velocity: while the
-    /// character is grounded, the step adds the horizontal velocity of the ground under it, so on a moving
-    /// platform Vector3.Zero stands still on the platform and a jump keeps the platform's speed until the
-    /// character touches ground again.
+    /// Sets the character's own velocity for the next fixed step. With RideMovingGround on, the ground
+    /// adds its sideways speed, so Vector3.Zero lets a platform carry the character. WhenLeavingAPlatform
+    /// chooses how much speed a jump keeps. KeepSidewaysSpeed is the default. KeepAllSpeed includes a
+    /// lift's rise and fall, KeepAllButDownwardSpeed leaves out the fall, and DropSpeed keeps none.
+    /// Turning RideMovingGround off stops the carry regardless of that choice.
     /// </summary>
     public unsafe void Move(Vector3 velocity)
     {
@@ -74,13 +75,11 @@ public readonly struct CharacterController
     }
 
     /// <summary>
-    /// The velocity the last step achieved, without the horizontal velocity the ground added to it: relative to the
-    /// ground while the character is grounded, and in the air relative to the motion the ground it left gave it (the
-    /// same as the world velocity after leaving ground that stood still). On a moving platform a character that stands
-    /// still reads Vector3.Zero. The vertical part is not made relative: on a lift that rises, or sinks slower than
-    /// 0.1 m/s, it reads the lift's vertical velocity. On a lift that sinks faster the vertical part is left unchanged
-    /// (zero for a character that stands still) and CharacterFlags.StickToFloor steps the character down after the
-    /// lift, one step of the lift's motion behind.
+    /// The velocity the last step achieved, excluding any sideways speed the ground added or the character
+    /// kept on leaving it. With RideMovingGround on, standing still on a platform moving horizontally reads
+    /// Vector3.Zero. With the default settings, a character standing on a rising lift or one sinking slower
+    /// than 0.1 m/s reads the lift's vertical velocity. If it sinks faster, the vertical part stays unchanged
+    /// (zero at rest) and CharacterFlags.StickToFloor follows the lift down one step behind.
     /// </summary>
     public unsafe Vector3 Velocity
     {

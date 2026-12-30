@@ -896,6 +896,8 @@ explains it.
 In [Characters, Moving Platforms, and Crates](characters-moving-platforms-and-crates.md), one script
 lets you ride a deck, jump, and push a crate onto a pressure plate.
 
+[Recipes for Common Tasks](recipes.md) shows how to pause the game, collect a pickup, and change levels.
+
 The [C# reference](csharp/index.md) lists every class and method your scripts can use, such as `Rng` for random numbers,
 `JointData` for joints between bodies, and `Application.Quit()` to end the game. Try another short script there:
 

@@ -54,6 +54,9 @@ Press **F5**. The player falls through the gem and lands on the ground. Look for
 the Console. The gem disappears because `Entity` is the object carrying the script. `other` is the
 object that touched it. Press **Shift+F5** to stop.
 
+To hear the chime after the gem disappears, try [Let a Pickup's Sound Finish](recipes.md#let-a-pickups-sound-finish).
+For a key the player aims at, see [Pick Up What's Under the Crosshair](recipes.md#pick-up-whats-under-the-crosshair).
+
 ## Choose What Reacts
 
 Give both objects a collider and turn on **Is trigger** on at least one of them. Two static colliders

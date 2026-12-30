@@ -127,6 +127,7 @@ fixed step. The deck travels one metre per second, so each step adds `dt` metres
 velocity in metres per second. Pressing W asks for 2 metres per second towards negative Z. With no key down,
 the ground still carries the rider along X. Adding the deck's speed yourself would count it twice.
 In the air, the script keeps the vertical speed from the last step so gravity can bring the rider down.
+For a jump that accepts an early or late tap, try [A Jump That Feels Right](recipes.md#a-jump-that-feels-right).
 
 ## Try the crossing
 

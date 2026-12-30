@@ -464,6 +464,7 @@ Save the scene, press Play, and give **Game** the focus. Try these steps.
 
 `Time.TimeScale = 0f` stops the round clock. The UI still handles input and repeats held directions on real time.
 Use the game's **Pause** for this exercise. The editor's own Pause stops the game loop from advancing normally.
+To stop movement and sound together, try [Pause the Game](recipes.md#pause-the-game).
 
 The volume lasts for this session. The script writes no preferences file. Without a `Music` group it warns once
 per script instance. A build without audio still keeps the value. If you reload scripts, `OnReload` subscribes

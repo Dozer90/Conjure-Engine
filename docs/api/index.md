@@ -15,6 +15,7 @@ the engine itself.
 - [What Changes for Existing Projects](what-changes-for-existing-projects.md) explains what to check after an update.
 - **The editor tour**: the panels, the viewport and the toolbar, and what each is for.
 - **Your first C# script**: from an empty project to something moving on screen.
+- [Recipes for Common Tasks](recipes.md) has seven short scripts, from a forgiving jump to a level change.
 - [Sprite Sheets And Clips](sprite-sheets.md) shows how to name poses and play a clip from C#.
 - **Grid Sweeper** is a 2D game you can build in the editor or with an agent.
     1. [First Flight Project](grid-sweeper-first-flight-project.md) puts one tile in front of a camera.

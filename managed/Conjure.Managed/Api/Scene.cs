@@ -4,9 +4,8 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// Scene loading and the loaded set through the scene_* entries. Loads and unloads are requests the scene manager
-/// applies at the next FRAME_BEGIN, never immediately; a path the asset sources do not know is KeyNotFoundException.
-/// IsLoaded and IsLoadPending never throw for an unknown path.
+/// Load and unload levels and check which ones are ready. Requests take effect at the start of a later frame.
+/// A scene can take several frames to arrive. IsLoaded and IsLoadPending both return false for an unknown path.
 /// </summary>
 public static unsafe class Scene
 {
@@ -26,7 +25,11 @@ public static unsafe class Scene
     }
 
     /// <summary>
-    /// Requests a scene by asset path; replaces the loaded scenes unless 'additive'.
+    /// Requests a scene by asset path. An unknown path throws KeyNotFoundException straight away.
+    /// The new scene replaces the loaded scenes at the start of a later frame once ready.
+    /// Pass additive: true to keep the other scenes. If the file fails to load, the current level stays
+    /// and Conjure logs the error. For a new level, check IsLoaded before fading in.
+    /// IsLoadPending turns false on failure too.
     /// </summary>
     public static void Load(string path, bool additive = false)
     {
@@ -41,7 +44,10 @@ public static unsafe class Scene
     }
 
     /// <summary>
-    /// Requests a scene by asset reference; replaces the loaded scenes unless 'additive'.
+    /// Requests a scene by asset reference. An empty reference throws ArgumentException straight away.
+    /// The new scene replaces the loaded scenes at the start of a later frame once ready.
+    /// Pass additive: true to keep the other scenes. If the file fails to load, the current level stays
+    /// and Conjure logs the error. IsLoadPending turns false on failure too.
     /// </summary>
     public static void Load(AssetRef<SceneAsset> scene, bool additive = false)
     {

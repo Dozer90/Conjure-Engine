@@ -283,6 +283,7 @@ The export also reads the C# files the project compiles. A whole asset path in a
 `Scene.Load("assets://scenes/bonus.scene.json")` or `Prefab.Find("assets://prefabs/coin.prefab.json")`, can bring a
 file into the game even when you have never picked it in the Inspector. The export also looks for asset fields in
 C# components and starting values in your scripts.
+See [Fade Between Two Levels](recipes.md#fade-between-two-levels) for a script that uses a whole scene path.
 
 A name built while the game runs, such as `"assets://scenes/" + level + ".scene.json"`, can escape that search.
 List each file the code could choose in [Always include](project-settings.md#assets). A warning may name the script

@@ -304,8 +304,12 @@ A binding makes an element follow a property: whenever the property changes, the
 | `enabled` | a button or a slider | `BOOL` |
 | `text` | a label | `STRING` |
 | `image` | an image | `ASSET` |
+| `layout.x.anchor.start` | an element whose x axis stretches | `FLOAT` from 0 to 1 |
 | `layout.x.anchor.end` | an element whose x axis stretches | `FLOAT` from 0 to 1 |
+| `layout.y.anchor.start` | an element whose y axis stretches | `FLOAT` from 0 to 1 |
 | `layout.y.anchor.end` | an element whose y axis stretches | `FLOAT` from 0 to 1 |
+
+For a [bar fixed at the right](recipes.md#a-health-bar), leave the x end at 1 and bind the start to `1f - fraction`.
 
 The property's kind, after its converters, must be what `prop` takes; otherwise the binding is `UI_KIND_MISMATCH`.
 An element that is not in the document is `UI_UNKNOWN_NODE`, a `prop` the element does not have is

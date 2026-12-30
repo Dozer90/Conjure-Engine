@@ -81,7 +81,8 @@ existing folders alone and keeps any new folder that now contains other files.
 
 The two games use [C# scripts](first-csharp-script.md#install-the-net-sdk). Once you have the .NET SDK,
 press **Play**, then click inside the **Game** panel so that the game gets the keyboard. Press R during
-either game to start it again.
+either game to restart the open scene. If you've never saved the scene, the Console asks you to save it
+first and the game keeps running.
 
 ### While your files are imported
 
@@ -1119,6 +1120,8 @@ the view's orthographic height. Undo reverses the whole change in one step.
 
 Use this command while editing, outside Safe Mode. If it's dimmed, hover to see why. For example, a parent
 with zero scale can prevent the camera from reaching the shot.
+
+Try that shot in [Hand the Camera to a Cutscene and Back](recipes.md#hand-the-camera-to-a-cutscene-and-back).
 
 ### Selecting
 
