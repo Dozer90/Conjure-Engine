@@ -410,6 +410,42 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(editor.context().undo().size() == count);
     }
 
+    TEST_CASE("ui.registry.edit - a refusal names every missing screen and leaves all files alone") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        const auto file = editor.project_directory() / "assets/ui/project.uiregistry.json";
+        write_file(file, R"({"format":"conjure.ui_registry","version":1,"instances":[)"
+          R"({"name":"Status","asset":"assets://ui/old.ui.json"},)"
+          R"({"name":"Flight","asset":"assets://ui/hud.ui.json"},)"
+          R"({"name":"Score","asset":"assets://ui/lost.ui.json","create":"STARTUP"}]})");
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto count = editor.context().undo().size();
+        std::string_view command = "ui.registry.edit";
+        auto args = set_registration("Extra");
+        SUBCASE("register an existing screen") {}
+        SUBCASE("register a new screen") {
+            command = "ui.create";
+            args = core::json::object({{"path", "ui/map"}, {"kind", "SCREEN"}, {"register", true}});
+        }
+        const auto response = editor.send(command, args);
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        const auto diagnostics = response.errorDetails.root()["diagnostics"];
+        REQUIRE(diagnostics.size() == 2);
+        CHECK(diagnostics[0]["pointer"].as_string() == "/instances/0/asset");
+        CHECK(diagnostics[1]["pointer"].as_string() == "/instances/2/asset");
+        for (const auto item : diagnostics) {
+            CHECK(item["code"].as_string() == "UI_ASSET_NOT_FOUND");
+            const auto message = item["message"].as_string();
+            CHECK(contains(response.errorMessage, message));
+            const bool first = item["pointer"].as_string() == "/instances/0/asset";
+            CHECK(contains(message, first ? "Status" : "Score"));
+            CHECK(contains(message, first ? "assets://ui/old.ui.json" : "assets://ui/lost.ui.json"));
+        }
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(editor.context().undo().size() == count);
+    }
+
     TEST_CASE("ui.create - register at startup is opt-in and never takes another screen's name") {
         editor_test::headless_editor editor = {};
         const auto before = editor_test::capture_snapshot(editor);

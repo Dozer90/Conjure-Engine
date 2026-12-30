@@ -392,12 +392,21 @@ namespace conjure::editor::support {
                       .code = "UI_ASSET_NOT_FOUND",
                       .file = registry.path,
                       .pointer = std::format("/instances/{}/asset", position),
-                      .message = std::format("No UI document has the path '{}'.", asset),
+                      .message = std::format(
+                        "Registration '{}' needs the missing UI document '{}'.", after.instances[position].name, asset
+                      ),
                     });
                 }
             }
             if (!missing.empty()) {
-                return diagnostics_error(invocation, invalid_args(missing.front().message), missing);
+                std::string message = {};
+                for (const auto &problem : missing) {
+                    if (!message.empty()) {
+                        message += '\n';
+                    }
+                    message += problem.message;
+                }
+                return diagnostics_error(invocation, invalid_args(std::move(message)), missing);
             }
             return core::status::success();
         }
