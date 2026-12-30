@@ -289,6 +289,80 @@ TEST_SUITE("ui/ui_runtime") {
         CHECK(rig.runtime.draw_data_of(context_id::NONE) == nullptr);
     }
 
+    TEST_CASE("ui_runtime - a late resize keeps the published HUD and leaves pending changes for the next update") {
+        runtime_rig rig = {};
+        const math::rect small = {.min = {0.0f, 0.0f}, .max = {960.0f, 720.0f}};
+        rig.images.known = {{BAR_ID, {.width = 8, .height = 8}}};
+        rig.runtime.set_surface(GAME_CONTEXT, small);
+        const instance_handle hud = rig.create_shown();
+        CONJURE_REQUIRE_OK(rig.set_int(hud, RUNTIME_TEST_HEALTH, 25));
+        rig.frame();
+        const math::rect large = runtime_test_surface();
+        const auto barEnd = [&rig]() {
+            const draw_data &data = *rig.runtime.draw_data_of(GAME_CONTEXT);
+            for (const draw_command &command : data.commands) {
+                if (command.material == draw_material::IMAGE && command.texture == BAR_ID) {
+                    return data.vertices[data.indices[command.firstIndex] + 2].position.x;
+                }
+            }
+            return 0.0f;
+        };
+        const runtime_counters before = rig.runtime.counters();
+        CONJURE_REQUIRE_OK(rig.set_int(hud, RUNTIME_TEST_HEALTH, 75));
+
+        rig.runtime.refit_surface(context_id::NONE, large);
+        rig.runtime.refit_surface(GAME_CONTEXT, {});
+        rig.runtime.refit_surface(GAME_CONTEXT, small);
+        CHECK(rig.runtime.counters().paintsRun == before.paintsRun);
+        rig.runtime.refit_surface(GAME_CONTEXT, large);
+        const auto &after = rig.runtime.counters();
+        CHECK(after.instancesPublished == before.instancesPublished);
+        CHECK(after.changesPublished == before.changesPublished);
+        CHECK(after.bindingsEvaluated == before.bindingsEvaluated);
+        CHECK(after.occurrencesQueued == before.occurrencesQueued);
+        CHECK(after.managerOperations == before.managerOperations);
+        CHECK(after.layoutsRun == before.layoutsRun + 1);
+        CHECK(after.paintsRun == before.paintsRun + 1);
+        const draw_data &live = *rig.runtime.draw_data_of(GAME_CONTEXT);
+        CHECK(live.viewport == math::urect{.width = 1920, .height = 1080});
+        CHECK(barEnd() == 464.0f);     // 25% of 1920 less the 16-pixel inset
+        // The pause button's new location is live for the very next press, before the next layout.
+        rig.subscribe(hud, RUNTIME_TEST_PAUSE_CLICKED, 1);
+        CHECK(rig.click(RUNTIME_TEST_BUTTON));
+        rig.frame();
+        CHECK(after.bindingsEvaluated == before.bindingsEvaluated + 2);
+        CHECK(barEnd() == 1424.0f);
+    }
+
+    TEST_CASE("ui_runtime - text survives a late resize without another glyph frame") {
+        runtime_rig rig = {};
+        const auto label = fixed_node(2, "label", {0.0f, 0.0f, 1000.0f, 400.0f}, R"("text":"a0x","size":120)");
+        const auto cooked = rig.documents.cook("late.ui.json", screen_json(label));
+        const auto document = rig.documents.load<ui_document>(cooked.payload);
+        CONJURE_REQUIRE_OK(document);
+        rig.hud = document.value();
+        rig.runtime.set_surface(GAME_CONTEXT, {.min = {0.0f, 0.0f}, .max = {480.0f, 270.0f}});
+        (void) rig.create_shown();
+        const auto &pool = rig.runtime.glyph_pool();
+        const auto before = pool.stats();
+        REQUIRE_FALSE(pool.dirty_pages().empty());
+        const auto count = pool.dirty_pages().size();
+        rig.runtime.refit_surface(GAME_CONTEXT, runtime_test_surface());
+        CHECK(pool.stats() == before);
+        CHECK(pool.dirty_pages().size() == count);
+        const auto &data = *rig.runtime.draw_data_of(GAME_CONTEXT);
+        CHECK(data.viewport == math::urect{.width = 1920, .height = 1080});
+        u32 letters = 0;
+        for (const draw_command &command : data.commands) {
+            if (command.material == draw_material::COVERAGE_TEXT) {
+                letters += command.indexCount / 6;
+            }
+        }
+        CHECK(letters == 3);
+        rig.frame();
+        CHECK(pool.stats().glyphsRasterised > before.glyphsRasterised);
+    }
+
     TEST_CASE("ui_runtime - a second surface uses published values without stealing a live press") {
         runtime_rig rig = {};
         const math::rect narrow = {.min = {0.0f, 0.0f}, .max = {960.0f, 720.0f}};

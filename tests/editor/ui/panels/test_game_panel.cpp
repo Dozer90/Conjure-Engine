@@ -44,6 +44,12 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "editor/core/scene_view.h"
 
+    #include "conjure/assets/asset_manager.h"
+    #include "conjure/core/image.h"
+    #include "conjure/testing/test_environment.h"
+    #include "conjure/ui/draw_data.h"
+    #include "conjure/ui/ui_document.h"
+
     #include "conjure/editor/editor_error.h"
     #include "conjure/editor/protocol/protocol_message.h"
     #include "conjure/editor/screenshot_service.h"
@@ -250,6 +256,184 @@ namespace {
         }
         return false;
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // Measure in the real layer callback between SYNC and EXTRACT. Drawing before pump() would give the
+    // earlier UI update the new size and miss the strip on the very first frame.
+    class game_resize_layer final : public engine::layer {
+        private:
+            editor_context &mEditor;
+            imgui_frame_scope &mScope;
+
+        public:
+            game_panel mPanel = {};
+            math::vec2 mSize = {384.0f, 280.0f};
+            u32 mMoves = 0;
+            u32 mUpdates = 0;
+            u32 mDraws = 0;
+            conjure::ui::runtime_counters mSync = {};
+            text::glyph_pool_stats mGlyphs = {};
+            math::urect mViewport = {};
+
+        public:
+            game_resize_layer(editor_context &editor, imgui_frame_scope &scope) :
+                layer("resize Game"),
+                mEditor(editor),
+                mScope(scope) {}
+
+        public:
+            bool on_event(engine::engine_context &, const platform::event &event) override {
+                if (platform::event_as<platform::mouse_move_event>(event) != nullptr) {
+                    ++mMoves;
+                }
+                return false;
+            }
+
+            void on_update(engine::engine_context &) override {
+                ++mUpdates;
+            }
+
+            void on_imgui(engine::engine_context &context) override {
+                ++mDraws;
+                const auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.ui);
+                mSync = runtime.counters();
+                mGlyphs = runtime.glyph_pool().stats();
+                mViewport = CONJURE_REQUIRE_NOT_NULL(runtime.draw_data_of(conjure::ui::GAME_CONTEXT)).viewport;
+                draw_placed(mEditor, mPanel, mScope, math::vec2(0.0f), mSize);
+            }
+    };
+
+    void check_game_growth(bool camera, f32 scale, bool readPixels) {
+        constexpr std::string_view SETTINGS = R"("ui":{"registry":"assets://ui/game.uiregistry.json",
+          "default_font":"engine://fonts/inter/inter.font.json"})";
+        constexpr std::string_view HUD = R"({"format":"conjure.ui","version":1,"kind":"SCREEN",
+          "nextNodeId":3,"nextMemberId":2,"contract":{"name":"ResizeHud","properties":[
+          {"id":1,"name":"Score","kind":"INT","direction":"in","default":0}],"events":[]},
+          "root":{"id":1,"type":"panel","colour":[1,0,0,1],"children":[
+            {"id":2,"type":"label","text":"Score","size":96,"layout":{"pivot":[0,0],
+              "x":{"anchor":0,"position":20,"size":{"mode":"FIT"}},"y":{"anchor":0,"position":20}}}]},
+          "bindings":[{"node":2,"prop":"text","source":"Score","convert":[{"fmt":"Score {0, number}"}]}],
+          "routes":[]})";
+        auto options = editor_test::offscreen_options(SETTINGS);
+        if (readPixels) {
+            options.engineArguments = {"--software-adapter", "--gpu-validation", "off"};
+        }
+        editor_test::headless_editor editor(options);
+        editor_test::add_hud(editor, HUD);
+        editor_context &context = editor.context();
+        if (camera) {
+            const auto cameraId = editor.create_entity("Main");
+            (void) editor.ok("component.add", core::json::object({{"entity", cameraId}, {"type", "camera"}}));
+        }
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        auto &drawing = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.engine_context().ui);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(context.engine_context().assets);
+        const auto id = manager.find("assets://ui/hud.ui.json");
+        REQUIRE(id.has_value());
+        const auto held = manager.load_blocking(*id, assets::blocking_load_warning::EXPECTED);
+        CONJURE_REQUIRE_OK(held);
+        const auto &document = CONJURE_REQUIRE_NOT_NULL(held->get<conjure::ui::ui_document>());
+        const auto hud = runtime.find_registered(conjure::ui::GAME_CONTEXT, editor_test::HUD_INSTANCE);
+        REQUIRE(hud.is_valid());
+
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+        auto probe = std::make_unique<game_resize_layer>(context, scope);
+        auto &game = *probe;
+        context.engine().layers().push_layer(std::move(probe));
+        editor.pump(4);
+        const auto old = game_surface(context);
+        REQUIRE(old.pictureTarget != 0);
+        REQUIRE(game.mPanel.status() == (camera ? game_view_status::CAMERA : game_view_status::NO_CAMERA));
+
+        const auto check_frame = [&]() {
+            const auto surface = game_surface(context);
+            REQUIRE(surface.pictureTarget == old.pictureTarget);
+            const math::vec2 logical = game.mPanel.rect_size();
+            const math::uvec2 pixels(
+              static_cast<u32>(std::lround(logical.x * scale)), static_cast<u32>(std::lround(logical.y * scale))
+            );
+            REQUIRE(surface.surfaceSize == math::vec2(pixels));
+            const auto target = renderer::render_target_id::from_u64(surface.pictureTarget);
+            REQUIRE(CONJURE_REQUIRE_NOT_NULL(drawing.get_render_target(target)).size() == pixels);
+            const auto &paint = CONJURE_REQUIRE_NOT_NULL(runtime.draw_data_of(conjure::ui::GAME_CONTEXT));
+            CHECK(paint.viewport == math::urect{.width = pixels.x, .height = pixels.y});
+            REQUIRE_FALSE(paint.commands.empty());
+            CHECK(paint.commands.front().clip == math::rect{math::vec2(0.0f), surface.surfaceSize});
+            REQUIRE(paint.vertices.size() >= 4);
+            CHECK(paint.vertices[2].position == surface.surfaceSize);
+            CHECK(drawing.stats().uiListsDrawn == 1);
+            CHECK(drawing.stats().uiOnlyViews == (camera ? 0u : 1u));
+            if (readPixels) {
+                const auto image = drawing.read_back(target);
+                CONJURE_REQUIRE_OK(image);
+                REQUIRE(image->width() == pixels.x);
+                REQUIRE(image->height() == pixels.y);
+                const auto red = [](core::rgba8 pixel) {
+                    CHECK(pixel.r > 240);
+                    CHECK(pixel.g < 16);
+                    CHECK(pixel.b < 16);
+                };
+                red(image->pixel(pixels.x - 1, pixels.y / 2));
+                red(image->pixel(pixels.x / 2, pixels.y - 1));
+                red(image->pixel(pixels.x - 1, pixels.y - 1));
+            }
+        };
+        const auto before = runtime.counters();
+        const u32 updates = game.mUpdates;
+        const u32 moves = game.mMoves;
+        const u32 draws = game.mDraws;
+        auto &window = CONJURE_REQUIRE_NOT_NULL(context.engine_context().window);
+        auto &events = CONJURE_REQUIRE_NOT_NULL(window.as_null());
+        events.push_event(platform::mouse_move_event{.position = {80.0f, 100.0f}});
+        CONJURE_REQUIRE_OK(runtime.set_value(hud, document.contract_hash(), 0, conjure::ui::value_view::of_int(7)));
+        game.mSize = {712.0f, 504.0f};
+        editor.pump(1);
+
+        const auto grown = game_surface(context);
+        REQUIRE(grown.surfaceSize.x > old.surfaceSize.x);
+        REQUIRE(grown.surfaceSize.y > old.surfaceSize.y);
+        CHECK(math::vec2(game.mViewport.width, game.mViewport.height) == old.surfaceSize);
+        CHECK(game.mMoves == moves + 1);
+        CHECK(game.mUpdates == updates + 1);
+        CHECK(game.mDraws == draws + 1);
+        // One move, update, score publication and binding. The only repeat work is one layout and paint.
+        const auto &after = runtime.counters();
+        CHECK(after.instancesPublished == before.instancesPublished + 1);
+        CHECK(after.changesPublished == before.changesPublished + 1);
+        CHECK(after.bindingsEvaluated == before.bindingsEvaluated + 1);
+        CHECK(after.occurrencesQueued == game.mSync.occurrencesQueued);
+        CHECK(after.layoutsRun == game.mSync.layoutsRun + 1);
+        CHECK(after.paintsRun == game.mSync.paintsRun + 1);
+        CHECK(runtime.glyph_pool().stats() == game.mGlyphs);
+        check_frame();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const auto &block = CONJURE_REQUIRE_NOT_NULL(context.scripting()).frame_block();
+        CHECK(math::vec2(block.screen_width, block.screen_height) == old.surfaceSize);
+#endif
+        editor.pump(1);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        CHECK(math::vec2(block.screen_width, block.screen_height) == grown.surfaceSize);
+#endif
+        CHECK(after.paintsRun == game.mSync.paintsRun);
+        (void) editor.ok("play.pause");
+        game.mSize = {400.0f, 320.0f};
+        editor.pump(1);
+        const auto smaller = game_surface(context);
+        REQUIRE(smaller.surfaceSize.x < grown.surfaceSize.x);
+        check_frame();
+        game.mSize = {600.0f, 440.0f};
+        editor.pump(1);
+        REQUIRE(game_surface(context).surfaceSize.x > smaller.surfaceSize.x);
+        check_frame();
+        context.engine().layers().pop(game);
+        editor.pump(1);
+        (void) editor.ok("play.stop");
+    }
+#endif
 }
 
 TEST_SUITE("editor/ui/panels/game_panel") {
@@ -2057,6 +2241,27 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         CHECK(cameras() == std::vector<long>{10, 4});
         context.unregister_response_sink(client);
         context.events().unregister_client(client);
+    }
+
+    TEST_CASE("game_panel - resizing during Play adds only layout and paint in the growing frame") {
+        check_game_growth(true, 1.0f, false);
+        check_game_growth(false, 1.5f, false);
+    }
+
+    TEST_CASE("game_panel - the HUD over a camera reaches the new edges immediately [gpu]") {
+        CONJURE_TEST_REQUIRE(testing::precondition::SOFTWARE_GPU_ADAPTER);
+        check_game_growth(true, 1.0f, true);
+    }
+
+    TEST_CASE("game_panel - the HUD alone fills the enlarged picture immediately [gpu]") {
+        CONJURE_TEST_REQUIRE(testing::precondition::SOFTWARE_GPU_ADAPTER);
+        check_game_growth(false, 1.0f, true);
+    }
+
+    TEST_CASE("game_panel - the first enlarged frame fills every edge at 150 percent [gpu]") {
+        CONJURE_TEST_REQUIRE(testing::precondition::SOFTWARE_GPU_ADAPTER);
+        check_game_growth(true, 1.5f, true);
+        check_game_growth(false, 1.5f, true);
     }
 
     TEST_CASE("game_panel - with no camera the game UI draws on the kept target, cleared, and no notice shows") {

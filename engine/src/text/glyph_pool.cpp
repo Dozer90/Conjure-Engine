@@ -313,6 +313,18 @@ namespace conjure::text {
             return best;
         }
 
+        [[nodiscard]] glyph_lookup fallback(const glyph_key &key) const {
+            const u32 nearest = nearest_size(key);
+            if (nearest == GLYPH_POOL_NO_ENTRY) {
+                return {};
+            }
+            const entry &held = entries[nearest];
+            const f32 ratio = static_cast<f32>(key.sizeQuarterPx) / static_cast<f32>(held.key.sizeQuarterPx);
+            return {
+              .status = glyph_lookup_status::FALLBACK, .placement = held.placement, .scale = ratio * held.scale,
+            };
+        }
+
         // Frees the EMPTY and TOFU entries 'pick' chooses. CACHED ones stay to age out with their page.
         template <typename Pick>
         void free_answers(Pick pick) {
@@ -999,17 +1011,11 @@ namespace conjure::text {
         }
 
         if (pool.requests.size() >= pool.desc.rasterisePerFrame) {
-            const u32 nearest = pool.nearest_size(normal);
-            if (nearest != GLYPH_POOL_NO_ENTRY) {
-                const state::entry &cached = pool.entries[nearest];
-                pool.pages[cached.placement.page].lastDrawnFrame = pool.frame;
+            const auto answer = pool.fallback(normal);
+            if (answer.status == glyph_lookup_status::FALLBACK) {
+                pool.pages[answer.placement.page].lastDrawnFrame = pool.frame;
                 ++pool.stats.budgetFallbacks;
-                const f32 sizes = static_cast<f32>(normal.sizeQuarterPx) / static_cast<f32>(cached.key.sizeQuarterPx);
-                return {
-                  .status = glyph_lookup_status::FALLBACK,
-                  .placement = cached.placement,
-                  .scale = sizes * cached.scale,
-                };
+                return answer;
             }
         }
         if (pool.requests.size() >= pool.desc.requestCapacity) {
@@ -1032,6 +1038,24 @@ namespace conjure::text {
         asked.data = family.data().get();
         asked.hinting = family.hinting();
         return {.status = glyph_lookup_status::REQUESTED, .request = requestIndex};
+    }
+
+    glyph_lookup glyph_pool::cached(const glyph_key &key) const {
+        const state &pool = *mState;
+        const auto found = pool.index.find(key);
+        if (found != pool.index.end()) {
+            const state::entry &held = pool.entries[found->second];
+            if (held.status == glyph_pool_entry_state::CACHED) {
+                return {.status = glyph_lookup_status::CACHED, .placement = held.placement, .scale = held.scale};
+            }
+            if (held.status == glyph_pool_entry_state::EMPTY) {
+                return {.status = glyph_lookup_status::EMPTY};
+            }
+            if (held.status == glyph_pool_entry_state::TOFU) {
+                return {.status = glyph_lookup_status::TOFU};
+            }
+        }
+        return pool.fallback(key);
     }
 
     void glyph_pool::rasterise(core::jobs::job_system *jobs) {

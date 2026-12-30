@@ -463,7 +463,7 @@ namespace conjure::ui {
         void bind();
         void lay_out(context_state &shown);
         void keep_glyph_pages(const context_state &shown) noexcept;
-        void paint(context_state &shown);
+        void paint(context_state &shown, bool refit = false);
         [[nodiscard]] bool prewarm_scales_settled() noexcept;
         void prewarm();
         void click(element_handle clicked, u8 player);
@@ -754,7 +754,7 @@ namespace conjure::ui {
         }
     }
 
-    void ui_runtime::state::paint(context_state &shown) {
+    void ui_runtime::state::paint(context_state &shown, bool refit) {
         const ui_context &context = shown.context;
         presented.clear();
         const auto &stack = shown.manager.current();
@@ -774,9 +774,10 @@ namespace conjure::ui {
         };
         const detail::paint_services paintServices = {
           .layouts = &layouts,
-          .pool = &pool,
+          .pool = refit ? nullptr : &pool,
           .jobs = jobs,
           .fonts = &fonts,
+          .resident = refit ? &pool : nullptr,
         };
         if (shown.rebuildHits) {
             painter.collect_hits(presented, paintFrame, shown.router.hits());
@@ -788,6 +789,9 @@ namespace conjure::ui {
                       (hit.element.instance != supporting && !hit.target.is_valid());
                 });
             }
+        }
+        // Refit moves the hit rectangles for the next pump. Focus, held controls and hover belong to update.
+        if (shown.rebuildHits && !refit) {
             shown.router.forget_lost_press();
             if (instance_entry *screen = shown.owner()) {
                 screen->focus.refresh(*screen->tree, shown.router.hits(), screen->resetFocus);
@@ -819,7 +823,8 @@ namespace conjure::ui {
         counters.paintsRun += presented.size();
         // A glyph past the frame's rasterise budget or turned away by a full pool drew a stand-in, and one past its
         // request list nothing: paint again.
-        shown.repaint = stand_ins() != standInsBefore;
+        // After refitting, next frame's regular paint settles focus and requests any newly visible glyph sizes.
+        shown.repaint = refit || stand_ins() != standInsBefore;
     }
 
     // False while a tree's scale, its context's or its aspect frame's in it, is another than it was. The waiting glyphs
@@ -2223,6 +2228,22 @@ namespace conjure::ui {
             }
         }
         owner.prewarm();
+    }
+
+    void ui_runtime::refit_surface(context_id context, const math::rect &surface) {
+        state &owner = *mState;
+        CONJURE_ASSERT(owner.on_thread(), "ui_runtime::refit_surface: not the owner thread");
+        state::context_state *shown = owner.find_context(context);
+        if (shown == nullptr || surface.is_empty() || shown->context.surface_is_empty() ||
+            shown->context.layout_surface().size() == surface.size()) {
+            return;
+        }
+        shown->context.set_surface(surface);
+        if (shown->manager.current().top().is_valid()) {
+            shown->repaint = true;
+            owner.lay_out(*shown);
+            owner.paint(*shown, true);
+        }
     }
 
     const draw_data *ui_runtime::draw_data_of(context_id context) const noexcept {

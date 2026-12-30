@@ -253,7 +253,7 @@ namespace conjure::ui::detail {
                     slot.lookup = {.status = text::glyph_lookup_status::TOFU};
                 } else if (!source.atlas.empty()) {
                     slot.lookup = label_baked_glyph(source.atlas, source.baked, glyph.glyph, phase, glyph.face);
-                } else if (services.pool != nullptr) {
+                } else if (services.pool != nullptr || services.resident != nullptr) {
                     const text::glyph_key key = {
                       .family = from.identity(),
                       .sizeQuarterPx = sizeQuarterPx,
@@ -261,7 +261,8 @@ namespace conjure::ui::detail {
                       .face = static_cast<u8>(glyph.face),
                       .phase = phase,
                     };
-                    slot.lookup = services.pool->lookup(from, key);
+                    slot.lookup = services.pool != nullptr ? services.pool->lookup(from, key)
+                      : services.resident->cached(key);
                 }
                 glyphs.push_back(slot);
                 if (source.baked.miss && !source.missReported && services.pool != nullptr) {

@@ -217,6 +217,13 @@ namespace conjure::text {
             [[nodiscard]] glyph_lookup lookup(const font_family &family, const glyph_key &key);
 
             /// <summary>
+            /// For a last layout change after rasterisation, reuse this frame's pages without queuing, evicting or
+            /// keeping anything. A missing size can use the nearest cached one (FALLBACK). With no image available
+            /// the answer is REQUESTED with NO_GLYPH_REQUEST. Paint normally next frame for the exact size.
+            /// </summary>
+            [[nodiscard]] glyph_lookup cached(const glyph_key &key) const;
+
+            /// <summary>
             /// Rasterises the requests queued since the frame started or the last rasterise() across 'jobs' (null: on
             /// this thread), each worker through its own rasteriser context, then packs them in request order on this
             /// thread, so a context that looks up after another context's rasterise() calls it again. Glyphs the

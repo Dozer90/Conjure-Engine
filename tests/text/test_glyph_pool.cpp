@@ -265,6 +265,33 @@ TEST_SUITE("text/glyph_pool") {
         CHECK(pool.stats().glyphsRasterised == 1);
     }
 
+    TEST_CASE("glyph_pool - late layout reuses the closest resident image without requesting any glyphs") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        glyph_pool pool = {};
+        const std::vector<glyph_key> keys = {key_of(family, 5, 16.0f), key_of(family, 5, 32.0f)};
+        const auto drawn = run_frame(pool, family, keys);
+        REQUIRE(drawn[0].status == glyph_lookup_status::CACHED);
+        REQUIRE(drawn[1].status == glyph_lookup_status::CACHED);
+        pool.begin_frame();
+        const auto before = pool.stats();
+        const auto exact = pool.cached(keys.front());
+        CHECK(exact.status == glyph_lookup_status::CACHED);
+        CHECK(exact.placement == drawn.front().placement);
+        const auto larger = pool.cached(key_of(family, 5, 48.0f));
+        CHECK(larger.status == glyph_lookup_status::FALLBACK);
+        CHECK(larger.placement == drawn.back().placement);
+        CHECK(larger.scale == 1.5f);
+        const auto absent = pool.cached(key_of(family, 6, 16.0f));
+        CHECK(absent.status == glyph_lookup_status::REQUESTED);
+        CHECK(absent.request == NO_GLYPH_REQUEST);
+        pool.rasterise(nullptr);
+        CHECK(pool.dirty_pages().empty());
+        CHECK(pool.stats() == before);
+        CHECK(fake.counters().glyphsRendered == 2);
+    }
+
     TEST_CASE("glyph_pool - a glyph of another face is rasterised from that face's program") {
         const scoped_fake_rasteriser fake = {};
         text_import_fixture fixture = {};

@@ -19,6 +19,7 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/renderer.h"
+    #include "conjure/ui/ui_runtime.h"
 #endif
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/script_runtime.h"
@@ -237,8 +238,18 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     if (mServices->renderer != nullptr) {
         mServices->extractTarget = &mServices->renderer->begin_extract();
+        // The editor learns the Game panel's pixel size when laying out the dock, after the HUD's SYNC.
+        // Follow a resize of that same picture before extraction. Scripts still see it at the next frame begin.
+        const game_ui_surface &surface = app.current_game_ui_surface();
+        const math::vec2 previousSize = surface.surfaceSize;
+        const u64 previousTarget = surface.pictureTarget;
         app.mLayers.imgui(context);
         app.mLayers.imgui_end(context);
+        if (config.editor && context.ui != nullptr && surface.surfaceSize != previousSize &&
+            surface.mode == game_ui_surface_mode::PICTURE && !surface.is_empty() &&
+            previousTarget != 0 && surface.pictureTarget == previousTarget) {
+            context.ui->refit_surface(ui::GAME_CONTEXT, {math::vec2(0.0f), surface.surfaceSize});
+        }
         run_phase(ecs::system_phase::EXTRACT);
         mServices->renderer->end_extract();
         mServices->extractTarget = nullptr;

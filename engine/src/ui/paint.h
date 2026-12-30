@@ -120,14 +120,15 @@ namespace conjure::ui::detail {
     };
 
     /// <summary>
-    /// What paint reads: the layout cache measure shares, the DYNAMIC pool (null: only baked text is drawn), the
-    /// jobs it rasterises on (null: this thread) and the font provider.
+    /// The shared layout cache, dynamic glyphs, rasterisation jobs (null for this thread) and font provider.
+    /// Late layouts read the resident pages instead of requesting glyphs. With neither pool, only baked text draws.
     /// </summary>
     struct paint_services {
         text::layout_cache *layouts = nullptr;
         text::glyph_pool *pool = nullptr;
         core::jobs::job_system *jobs = nullptr;
         const font_provider *fonts = nullptr;
+        const text::glyph_pool *resident = nullptr;     // after rasterisation, in place of the writable pool
     };
 
     /// <summary>

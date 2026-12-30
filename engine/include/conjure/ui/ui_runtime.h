@@ -544,6 +544,13 @@ namespace conjure::ui {
             void update(f32 deltaSeconds);
 
             /// <summary>
+            /// Fit the screens already presented to a host's new surface between update and extraction. Reuses the
+            /// controls and glyph pages of this frame without advancing input, bindings or the glyph pool. Only
+            /// between two non-empty surfaces of different sizes. Owner thread.
+            /// </summary>
+            void refit_surface(context_id context, const math::rect &surface);
+
+            /// <summary>
             /// The context's paint of the last update, or nullptr for an unknown context.
             /// </summary>
             [[nodiscard]] const draw_data *draw_data_of(context_id context) const noexcept;
