@@ -260,6 +260,13 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         view.frame();
         CHECK(view.shows("test.scene.json"));
         CHECK_FALSE(view.shows(NONE));
+        // An answer that names a scene must survive the next drag too.
+        for (int edit = 0; edit < 3; ++edit) {
+            editor.context().set_scene_dirty(true);
+            view.frame();
+            CHECK(view.shows("test.scene.json"));
+            CHECK_FALSE(view.shows(NONE));
+        }
     }
 
     TEST_CASE("asset_properties_panel - Used By lists each saved user once and reveals the right file") {
@@ -322,6 +329,11 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         (void) editor.ok("component.add", core::json::object({
           {"entity", sprite}, {"type", "sprite"}, {"value", core::json::object({{"texture", image.to_string()}})}
         }));
+        view.wait_for("test.scene.json");
+        // Before a save, one search follows both edits and has already listed the open scene.
+        (void) editor.ok("history.undo");
+        view.wait_for(NONE);
+        (void) editor.ok("history.redo");
         view.wait_for("test.scene.json");
         (void) editor.ok("scene.save");
         view.wait_for("test.scene.json");
