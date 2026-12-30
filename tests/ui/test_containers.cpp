@@ -809,12 +809,13 @@ TEST_SUITE("ui/containers") {
         const std::string slice = R"("image": "assets://ui/bar.png", "slice": [10, 4, 20, 6])";
         static_cast<void>(rig.show(screen_json(fixed_node(2, "image", {100.0f, 100.0f, 200.0f, 100.0f}, slice))));
         rig.frame();
+        const std::vector<draw_command> images = rig.commands_of(draw_material::IMAGE);
+        REQUIRE(images.size() == 1);
         // The rectangle and the texture coordinates of one of the nine parts, row by row.
-        const auto part = [&rig](u32 index) {
-            const u32 first = rig.commands_of(draw_material::IMAGE)[0].firstIndex + index * 6;
+        const auto part = [&rig, start = images[0].firstIndex](u32 index) {
+            const u32 first = start + index * 6;
             return std::pair<math::rect, math::rect>(rig.quad_rect(first), rig.quad_uv(first));
         };
-        REQUIRE(rig.commands_of(draw_material::IMAGE).size() == 1);
         REQUIRE(rig.quads_of(draw_material::IMAGE) == 9);
         CHECK(part(0).first == math::rect{.min = {100.0f, 100.0f}, .max = {110.0f, 104.0f}});
         CHECK(part(0).second.max.x == doctest::Approx(0.25f));

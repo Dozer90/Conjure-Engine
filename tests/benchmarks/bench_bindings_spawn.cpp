@@ -65,6 +65,7 @@
     #include "engine/subsystems/script_asset_holds.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <span>
@@ -530,8 +531,8 @@ CONJURE_BENCHMARK(bindings.script_assets_5k) {
     pcm.frameCount = 1;
     pcm.dataBytes = sizeof(f32);
     const auto bytes = std::as_bytes(std::span(&pcm, 1));
-    std::vector<std::byte> payload(bytes.begin(), bytes.end());
-    payload.resize(sizeof(pcm) + sizeof(f32));
+    std::vector<std::byte> payload(sizeof(pcm) + sizeof(f32));
+    std::ranges::copy(bytes, payload.begin());
     const assets::cooked_blob_header header = {
       .type = assets::asset_type_traits<audio::audio_clip>::id(),
       .typeVersion = 1,

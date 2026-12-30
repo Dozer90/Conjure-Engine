@@ -3409,13 +3409,14 @@ namespace conjure::editor::ui {
             return true;
         }
         // A boundary is an index in the original list. Inserting before or after the source is a no-op.
-        std::optional<usize> boundary = {};
+        // Without a move it lies past every index and past the end, so nothing is inserted.
+        const usize noMove = count + 1;
+        usize boundary = noMove;
         if (edit.owner == owner && edit.grip != 0 && edit.startCount == 0) {
-            boundary = group.carry(edit.grip, edit.title, edit.icon);
-            if (boundary && !changed && *boundary != edit.from && *boundary != edit.from + 1) {
+            const std::optional<usize> carried = group.carry(edit.grip, edit.title, edit.icon);
+            if (carried && !changed && *carried != edit.from && *carried != edit.from + 1) {
+                boundary = *carried;
                 remove = edit.from;
-            } else {
-                boundary.reset();
             }
             if (edit.grip == 0 || changed) {
                 edit = {};
@@ -3442,8 +3443,8 @@ namespace conjure::editor::ui {
         // An append above leaves existing indices intact. A bin shifts the tail, a move just the
         // intervening items. Include the source itself, even when it was the last item removed.
         if (walk.marks != nullptr && walk.marks->itemsShifted && reordered != value) {
-            const usize first = boundary ? std::min(*remove, *boundary) : *remove;
-            const usize end = boundary ? std::max(*remove + 1, *boundary) : count;
+            const usize first = std::min(*remove, boundary);
+            const usize end = boundary != noMove ? std::max(*remove + 1, boundary) : count;
             walk.marks->itemsShifted(walk.here(nullptr, true), first, end);
         }
         value = std::move(reordered);
