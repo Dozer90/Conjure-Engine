@@ -9308,6 +9308,47 @@ class Menu {
             "prefabs/chest.prefab.json, scenes/start.scene.json");
     }
 
+    TEST_CASE("export_pipeline - folder constants follow their block and retain ambiguous matches") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_local_folders");
+        constexpr auto LEVEL =
+          R"({"format":"conjure.scene","version":1,"name":"Exit","settings":{},"roots":[],"archive":{"entities":[]}})";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/one/exit.scene.json", LEVEL));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/two/exit.scene.json", LEVEL));
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/one/unused.scene.json", LEVEL));
+        SUBCASE("a local belongs to the enclosing method including its nested blocks") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/Menu.cs", R"cs(class Menu {
+    void One() { const string Folder = "assets://one/"; Scene.Load(Folder + "exit.scene.json"); }
+    void Two() {
+        const string Folder = "assets://two/";
+        if (Ready()) { Scene.Load(Folder + "exit.scene.json"); }
+    }
+})cs"));
+        }
+        SUBCASE("a local shadow ends at the closing brace") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/Menu.cs", R"cs(class Menu {
+    const string Folder = "assets://one/";
+    void One() { Scene.Load(Folder + "exit.scene.json"); }
+    void Two() {
+        const string Folder = "assets://two/";
+        const string Exit = Folder + "exit.scene.json";
+        Scene.Load(Exit);
+    }
+})cs"));
+        }
+        SUBCASE("an unqualified name with two possible owners keeps both files") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/Menu.cs", R"cs(using static One;
+class One { public const string Folder = "assets://one/"; }
+class Two { public const string Folder = "assets://two/"; }
+class Menu { void Go() { Scene.Load(Folder + "exit.scene.json"); } })cs"));
+        }
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(exported_project_assets(directory) ==
+          "one/exit.scene.json, scenes/start.scene.json, two/exit.scene.json");
+    }
+
     TEST_CASE("export_pipeline - an interpolated constant and an unknown scene name use different coverage") {
         log_capture logs = {};
         const temp_directory directory("engine_export_interpolated");

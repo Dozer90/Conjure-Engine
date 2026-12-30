@@ -406,6 +406,8 @@ string that is the id or the path of a project asset a root. An id or an asset p
 the report. Step 2 scans the database before it looks anything up, and warns about a listed file of a type that is never
 packed (`unpacked_type_warning`). The content of every module step 4 ships is a root of the cook (`add_module_content`, `cook_settings::rootPrefixes`),
 since a module loads its files by paths the cook cannot see; the content of any other module is not.
+For calls in C# source, a local constant stays in its own block. If an unqualified class constant can
+name several folders, the exporter keeps every match for a fixed file name.
 
 Missing scripts (#424). The source reader and `script_section_status` in `script_source.h` serve both the editor and
 the export. Once the cook has its final closure, `script_asset_use` checks every script entry in the shipped scenes

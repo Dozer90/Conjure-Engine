@@ -215,8 +215,19 @@ namespace {
         return std::string(text.substr(quote + 2, end - quote - 2));
     }
 
-    // Resolve a typed argument or a path constant only after reading the other sources.
-    void collect_call(tokens words, usize arg, const std::string &owner, source_assets &assets) {
+    // A local shadows a field only to the end of its block. Never publish it to another method or file.
+    using scopes = std::vector<asset_members>;
+
+    [[nodiscard]] const asset_names *local_paths(const scopes &locals, std::string_view name) {
+        for (auto scope = locals.rbegin(); scope != locals.rend(); ++scope) {
+            if (const auto found = scope->find(name); found != scope->end()) {
+                return &found->second;
+            }
+        }
+        return nullptr;
+    }
+
+    void collect_call(tokens words, usize arg, const std::string &owner, const scopes &locals, source_assets &assets) {
         const auto use = words[arg - 2].text == "Load" ? source_use::SCENE_LOAD :
           at(words, arg - 4) == "Prefab" ? source_use::PREFAB_FIND : source_use::ASSET_FIND;
         asset_site site = {
@@ -265,6 +276,19 @@ namespace {
                 site.prefixOnly = !site.symbol.empty();
             }
         }
+        if (!site.symbol.empty() && site.alternative.empty()) {
+            if (const auto *paths = local_paths(locals, site.symbol)) {
+                // Whole constants were already collected at the declaration.
+                if (site.prefixOnly) {
+                    site.symbol.clear();
+                    for (const auto &path : *paths) {
+                        site.path = path;
+                        assets.sites.push_back(site);
+                    }
+                }
+                return;
+            }
+        }
         assets.sites.push_back(std::move(site));
     }
 
@@ -311,7 +335,13 @@ namespace {
     }
 
     void collect_declaration(
-      tokens words, usize begin, usize equals, const std::string &owner, bool member, source_assets &assets
+      tokens words,
+      usize begin,
+      usize equals,
+      const std::string &owner,
+      bool member,
+      scopes &locals,
+      source_assets &assets
     ) {
         bool isAsset = false;
         bool list = false;
@@ -343,27 +373,35 @@ namespace {
         const auto &field = words[equals - 1];
         if (isText && (isConst || (isStatic && readOnly))) {
             bool computed = false;
-            std::string path = {};
-            const std::string key = owner + "." + std::string(field.text);
+            const std::string name(field.text);
+            const auto remember = [&](std::string path) {
+                auto &values = member ? assets.constants[owner + "." + name] : locals.back()[name];
+                values.insert(std::move(path));
+            };
             if (at(words, equals + 2) == ";") {
-                path = literal(at(words, equals + 1), computed);
+                auto path = literal(at(words, equals + 1), computed);
+                if (!computed) {
+                    remember(std::move(path));
+                }
             } else if (at(words, equals + 2) == "+" && at(words, equals + 4) == ";") {
-                // One hop within a class, for example Coin = Folder + "coin.prefab.json".
-                const auto base = assets.constants.find(owner + "." + std::string(at(words, equals + 1)));
-                if (base == assets.constants.end()) {
+                // One hop within a block or class, for example Coin = Folder + "coin.prefab.json".
+                const std::string prefix(at(words, equals + 1));
+                const auto *paths = local_paths(locals, prefix);
+                if (paths == nullptr) {
+                    const auto base = assets.constants.find(owner + "." + prefix);
+                    if (base == assets.constants.end()) {
+                        return;
+                    }
+                    paths = &base->second;
+                }
+                const auto suffix = literal(at(words, equals + 3), computed);
+                if (computed || prefix == name) {
                     return;
                 }
-                path = base->second + literal(at(words, equals + 3), computed);
-                if (!computed) {
-                    assets.sites.push_back({.line = field.line, .name = std::string(field.text), .path = path});
-                }
-            } else {
-                return;
-            }
-            if (!computed) {
-                assets.constants.emplace(key, std::move(path));
-                if (!member) {
-                    assets.locals[owner].emplace(field.text);
+                for (const auto &base : *paths) {
+                    auto path = base + suffix;
+                    assets.sites.push_back({.line = field.line, .name = name, .path = path});
+                    remember(std::move(path));
                 }
             }
         }
@@ -390,12 +428,13 @@ void conjure::engine::csharp::collect_source_assets(
     };
     const body top = {};
     std::vector<body> bodies = {};
+    scopes locals = {};
     for (usize i = 0; i < words.size(); ++i) {
         const auto text = words[i].text;
         const auto &current = bodies.empty() ? top : bodies.back();
         collect_literal(words, i, assets);
         if (const usize arg = path_argument(words, i); arg != 0) {
-            collect_call(words, arg, current.owner, assets);
+            collect_call(words, arg, current.owner, locals, assets);
         }
         if (text == "AssetRef" && at(words, i + 1) == "<") {
             usize next = after_type_arguments(words, i + 1);
@@ -426,6 +465,7 @@ void conjure::engine::csharp::collect_source_assets(
             --grouping;
         } else if (text == "{") {
             ++depth;
+            locals.emplace_back();
             const auto type = types.find(i);
             if (type != types.end()) {
                 body nested = {depth, type->second, false};
@@ -441,6 +481,7 @@ void conjure::engine::csharp::collect_source_assets(
             begin = i + 1;
         } else if (text == "}" || text == ";") {
             if (text == "}" && depth > 0) {
+                locals.pop_back();
                 if (!bodies.empty() && current.depth == depth) {
                     bodies.pop_back();
                 }
@@ -462,7 +503,7 @@ void conjure::engine::csharp::collect_source_assets(
             }
             if (text == "=" && i > begin + 1 && words[i - 1].name &&
                 at(words, i + 1) != "=" && at(words, i + 1) != ">") {
-                collect_declaration(words, begin, i, current.owner, member, assets);
+                collect_declaration(words, begin, i, current.owner, member, locals, assets);
             }
         }
     }

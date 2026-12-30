@@ -34,14 +34,14 @@ namespace conjure::engine::csharp {
         bool prefixOnly = false;
     };
 
-    using asset_members = std::map<std::string, std::set<std::string, std::less<>>, std::less<>>;
+    using asset_names = std::set<std::string, std::less<>>;
+    using asset_members = std::map<std::string, asset_names, std::less<>>;
 
     struct source_assets {
         asset_members components = {};
         asset_members references = {};
         asset_members strings = {};
-        asset_members locals = {};      // method constants stay in the declaring class
-        std::map<std::string, std::string, std::less<>> constants = {};
+        asset_members constants = {};   // class members only, local constants are resolved within their block
         std::vector<asset_site> sites = {};
     };
 

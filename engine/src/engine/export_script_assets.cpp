@@ -405,7 +405,7 @@ namespace {
     // The source spells a nested type with dots. The runtime keeps '+' in the class key.
     class source_names {
         private:
-            std::map<std::string, std::optional<std::string>, std::less<>> mConstants = {};
+            csharp::asset_members mConstants = {};
             csharp::asset_members mBases = {};
             csharp::asset_members mReferences = {};
             csharp::asset_members mStrings = {};
@@ -447,20 +447,13 @@ namespace {
                     mStrings[owner].insert(names.begin(), names.end());
                     mDottedStrings.insert(names.begin(), names.end());
                 }
-                for (const auto &[qualified, valueText] : code.constants) {
-                    const auto dotAtField = qualified.rfind('.');
-                    const auto locals = code.locals.find(qualified.substr(0, dotAtField));
-                    const bool local = locals != code.locals.end() &&
-                      locals->second.contains(qualified.substr(dotAtField + 1));
+                for (const auto &[qualified, values] : code.constants) {
                     const auto key = code_owner(qualified);
                     std::string_view name = key;
                     for (;;) {
-                        auto [it, added] = mConstants.try_emplace(std::string(name), valueText);
-                        if (!added && it->second != valueText) {
-                            it->second.reset();
-                        }
+                        mConstants[std::string(name)].insert(values.begin(), values.end());
                         const auto dot = name.find('.');
-                        if (dot == std::string_view::npos || local) {
+                        if (dot == std::string_view::npos) {
                             break;
                         }
                         name.remove_prefix(dot + 1);
@@ -468,7 +461,7 @@ namespace {
                 }
             }
 
-            [[nodiscard]] bool resolved(csharp::asset_site &site) const {
+            [[nodiscard]] bool resolved(csharp::asset_site &site, const auto &pack) const {
                 if (site.symbol.empty() || in_scope(mStrings, site.owner, site.symbol)) {
                     return false;
                 }
@@ -484,10 +477,24 @@ namespace {
                 if (constant == mConstants.end()) {
                     constant = mConstants.find(site.symbol);
                 }
-                if (constant == mConstants.end() || !constant->second) {
+                if (constant == mConstants.end()) {
                     return false;
                 }
-                site.path = *constant->second;
+                const auto &paths = constant->second;
+                if (paths.size() != 1) {
+                    // The receiver is unclear. Try every possible file, even after a miss.
+                    if (site.suffix.empty()) {
+                        return false;
+                    }
+                    bool complete = true;
+                    for (const auto &prefix : paths) {
+                        if (!pack(prefix + site.suffix)) {
+                            complete = false;
+                        }
+                    }
+                    return complete;
+                }
+                site.path = *paths.begin();
                 return !site.prefixOnly;
             }
 
@@ -603,7 +610,11 @@ engine::detail::script_asset_use::script_asset_use(
             }
             continue;
         }
-        if (names.resolved(site)) {
+        const auto pack = [&](std::string_view file) {
+            const auto id = database.find_by_path(file);
+            return id && keep(path, site, *id);
+        };
+        if (names.resolved(site, pack)) {
             continue;
         }
         // Even a whole-project cook omits engine shapes and skies unless something asks for them.
@@ -611,10 +622,8 @@ engine::detail::script_asset_use::script_asset_use(
         if ((includeAll && !enginePath) || (!enginePath && !site.path.empty() && !is_in_a_mount(database, site.path))) {
             continue;
         }
-        if (!site.path.empty() && !site.suffix.empty()) {
-            if (const auto id = database.find_by_path(site.path + site.suffix); id && keep(path, site, *id)) {
-                continue;
-            }
+        if (!site.path.empty() && !site.suffix.empty() && pack(site.path + site.suffix)) {
+            continue;
         }
         if (listed.covers(site.path, site.use) || names.repeated_overload(site)) {
             continue;
