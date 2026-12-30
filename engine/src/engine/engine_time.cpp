@@ -6,7 +6,7 @@
 using namespace conjure;
 using namespace conjure::engine;
 
-void conjure::engine::begin_frame(engine_time &time, const time_settings &settings, f64 rawDeltaSeconds) noexcept {
+f64 conjure::engine::begin_frame(engine_time &time, const time_settings &settings, f64 rawDeltaSeconds) noexcept {
     time.fixedDeltaTime = settings.fixedDeltaSeconds;
     // NaN and infinity would poison every later time value; they stop time like a negative scale does.
     time.timeScale = std::isfinite(settings.timeScale) && settings.timeScale > 0.0f ? settings.timeScale : 0.0f;
@@ -22,15 +22,17 @@ void conjure::engine::begin_frame(engine_time &time, const time_settings &settin
     }
     const f64 clamped = std::min(raw, static_cast<f64>(std::max(settings.maxFrameDeltaSeconds, 0.0f)));
 
+    const f64 scaled = clamped * static_cast<f64>(time.timeScale);
     time.unscaledDeltaTime = static_cast<f32>(clamped);
-    time.deltaTime = static_cast<f32>(clamped * static_cast<f64>(time.timeScale));
+    time.deltaTime = static_cast<f32>(scaled);
     time.unscaledTime += clamped;
-    time.time += clamped * static_cast<f64>(time.timeScale);
+    time.time += scaled;
     time.frameIndex += 1;
     time.fixedStepsThisFrame = 0;
     time.inFixedStep = false;
     time.droppedFixedTime = false;
     time.simulatedThisFrame = false;
+    return scaled;
 }
 
 void conjure::engine::advance_fixed_step(engine_time &time) noexcept {

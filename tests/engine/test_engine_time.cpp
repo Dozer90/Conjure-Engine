@@ -195,7 +195,7 @@ TEST_SUITE("engine/engine_time") {
         CHECK(make_frame_info(time).fixedStepIndex == 2);
     }
 
-    TEST_CASE("engine_time - headless 60 Hz steps every frame with under ten ms drift at thirty hours") {
+    TEST_CASE("engine_time - headless 60 Hz steps every frame and adds under 100 ns drift in the next second") {
         const engine_config config = engine_test::inline_config();
         application app(engine_test::make_desc(config));
         CONJURE_REQUIRE_OK(app.initialise());
@@ -213,16 +213,61 @@ TEST_SUITE("engine/engine_time") {
         time.time = 108000.0;
         time.unscaledTime = time.time;
         time.fixedTime = static_cast<f64>(time.fixedStepIndex) * static_cast<f64>(time.fixedDeltaTime);
-        REQUIRE(std::abs(time.fixedTime - time.time) < 0.010);
+        REQUIRE(std::abs(time.fixedTime - time.time) < 0.006);
+        const f64 initialLead = time.fixedTime - time.time;
         fixed_step_clock clock(config.time.fixedDeltaSeconds, config.time.maxFixedStepsPerFrame);
         for (u32 frame = 0; frame < 60; ++frame) {
-            begin_frame(time, config.time, 1.0 / 60.0);
-            const fixed_step_result result = clock.advance(time.deltaTime);
+            const f64 delta = begin_frame(time, config.time, 1.0 / 60.0);
+            const fixed_step_result result = clock.advance(delta);
             REQUIRE(result.stepCount == 1);
             advance_fixed_step(time);
             REQUIRE(time.fixedStepIndex == time.frameIndex);
-            REQUIRE(std::abs(time.fixedTime - time.time) < 0.010);
+            REQUIRE(std::abs(time.fixedTime - time.time) < 0.006);
+            REQUIRE(std::abs(time.fixedTime - time.time - initialLead) < 1.0e-7);
         }
+    }
+
+    TEST_CASE("engine_time - after thirty hours at 60 and 144 Hz fixed time trails by less than one step") {
+        const time_settings settings = sixty_hz();
+        for (const u32 hz : {60u, 144u}) {
+            CAPTURE(hz);
+            engine_time time = {};
+            fixed_step_clock clock(settings.fixedDeltaSeconds, settings.maxFixedStepsPerFrame);
+            const u32 frames = 30 * 3600 * hz;
+            const f64 frameDelta = 1.0 / hz;
+            // Exercise the whole run without rendering it. Seeding from the frame count would assume agreement.
+            for (u32 frame = 0; frame < frames; ++frame) {
+                const f64 delta = begin_frame(time, settings, frameDelta);
+                const fixed_step_result result = clock.advance(delta);
+                for (u32 index = 0; index < result.stepCount; ++index) {
+                    advance_fixed_step(time);
+                }
+            }
+            const f64 step = static_cast<f64>(time.fixedDeltaTime);
+            CHECK(time.fixedTime <= time.time);
+            CHECK(time.time - time.fixedTime < step);
+            // Frame zero uses the configured step. Check the fraction too, so rounding each delta to a float
+            // cannot pass just because it did not yet change the number of whole steps.
+            const f64 elapsed = step + (frames - 1) * frameDelta;
+            CHECK(std::abs(time.fixedTime + clock.accumulator() - elapsed) < 1.0e-6);
+        }
+    }
+
+    TEST_CASE("engine_time - the frame loop gives the fixed clock the unrounded scaled delta") {
+        engine_config config = engine_test::inline_config();
+        config.time = sixty_hz();
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        // A half step and a slightly shorter input round to the same float. A float clock
+        // would already have taken a second step.
+        const f64 step = static_cast<f64>(config.time.fixedDeltaSeconds);
+        CONJURE_REQUIRE_OK(app.step_frame(step * 0.5));
+        CONJURE_REQUIRE_OK(app.step_frame(step * 0.5 - 1.0e-10));
+        CHECK(app.time().fixedStepIndex == 1);
+        CONJURE_REQUIRE_OK(app.step_frame(2.0e-10));
+        CHECK(app.time().fixedStepIndex == 2);
+        app.shutdown();
     }
 
     TEST_CASE("engine_time - at thirty hours half speed takes a step every other frame") {
@@ -238,7 +283,7 @@ TEST_SUITE("engine/engine_time") {
         fixed_step_clock clock(settings.fixedDeltaSeconds, settings.maxFixedStepsPerFrame);
         for (u32 frame = 0; frame < 120; ++frame) {
             begin_frame(time, settings, 1.0 / 60.0);
-            const fixed_step_result result = clock.advance(time.deltaTime);
+            const fixed_step_result result = clock.advance(static_cast<f64>(time.deltaTime));
             REQUIRE(result.stepCount == frame % 2);
             for (u32 step = 0; step < result.stepCount; ++step) {
                 advance_fixed_step(time);

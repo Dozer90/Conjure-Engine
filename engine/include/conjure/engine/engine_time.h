@@ -43,14 +43,16 @@ namespace conjure::engine {
     /// advances time and unscaledTime, increments frameIndex and resets the per-frame fields
     /// (fixedStepsThisFrame, inFixedStep, droppedFixedTime, simulatedThisFrame). The first frame (frameIndex 0 on
     /// entry) ignores rawDeltaSeconds and uses fixedDeltaTime; negative or non-finite deltas count as zero, and so
-    /// does a negative or non-finite time scale.
+    /// does a negative or non-finite time scale. Returns the scaled delta added to time, before the rounding to
+    /// deltaTime, for the fixed-step accumulator.
     /// </summary>
-    CONJURE_API void begin_frame(engine_time &time, const time_settings &settings, f64 rawDeltaSeconds) noexcept;
+    CONJURE_API f64 begin_frame(engine_time &time, const time_settings &settings, f64 rawDeltaSeconds) noexcept;
 
     /// <summary>
     /// Advances fixedTime by fixedDeltaTime and fixedStepIndex by one. The time scale is not applied again: it
     /// already decided how many fixed steps a frame runs. Over a run of ordinary frames, or of forced frames,
-    /// fixedTime trails time by less than one fixed step at any scale, except that fixedTime falls further behind
+    /// fixedTime trails time by less than one fixed step at any scale. Rounding a frame to a whole step can put
+    /// fixedTime ahead by at most one float epsilon in seconds. The fixed clock falls further behind
     /// when: a PAUSED frame runs no step but still advances time; the spiral-of-death guard drops the leftover
     /// (droppedFixedTime); a forced frame above a time scale of one whose scaled step count exceeds the larger of
     /// its request and MAX_SCALED_FIXED_STEPS stops there and drops the rest and the carried fraction

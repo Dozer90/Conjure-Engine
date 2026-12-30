@@ -125,13 +125,14 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
         rawDelta = forcedDelta;
         timeSettings.maxFrameDeltaSeconds = std::max(timeSettings.maxFrameDeltaSeconds, static_cast<f32>(forcedDelta));
     }
-    if (fixedStepsForced && app.mTime.frameIndex == 0) {
+    const bool firstForcedFrame = fixedStepsForced && app.mTime.frameIndex == 0;
+    if (firstForcedFrame) {
         // Frame 0 would otherwise force one fixed step whatever the request says.
         app.mTime.frameIndex = 1;
-        begin_frame(app.mTime, timeSettings, rawDelta);
+    }
+    const f64 scaledDelta = begin_frame(app.mTime, timeSettings, rawDelta);
+    if (firstForcedFrame) {
         app.mTime.frameIndex = 1;
-    } else {
-        begin_frame(app.mTime, timeSettings, rawDelta);
     }
 
     // 2. Frame memory.
@@ -185,7 +186,7 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
         } else {
             // Resuming drops the carried fraction of a forced step: the accumulator restarts from zero.
             app.mForcedStepCarry = 0.0;
-            const fixed_step_result advanced = app.mFixedClock.advance(app.mTime.deltaTime);
+            const fixed_step_result advanced = app.mFixedClock.advance(scaledDelta);
             steps = advanced.stepCount;
             app.mTime.interpolationAlpha = advanced.interpolationAlpha;
             app.mTime.droppedFixedTime = advanced.droppedTime;

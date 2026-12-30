@@ -142,6 +142,9 @@ open) the requests wait for the next frame. The modules subsystem's shutdown hol
 
 `frame_loop::run_frame()` is 06 3.1 verbatim. The scheduler receives one `ecs::frame_info` per phase built by
 `make_frame_info(engine_time)`; `inFixedStep` is true only inside FIXED_UPDATE / PHYSICS_STEP / FIXED_END.
+`begin_frame` returns the same double it adds to `time` for the fixed clock. Using the float `deltaTime` here
+would accumulate its rounding error over long sessions. A frame such as 1/60 s that rounds up to the configured
+step can complete that step early by at most one float ulp at one second. The clock carries the difference.
 PAUSED runs UPDATE / LATE_UPDATE through `run_phase_filtered(RUNS_WHILE_PAUSED)`; STEP_ONCE and
 `step_fixed(n)` leave the mode PAUSED afterwards (R13). A `step_fixed` request runs even while PAUSED, so
 `cancel_fixed_steps()` drops one the next frame has not consumed (the editor's `play.stop`), and

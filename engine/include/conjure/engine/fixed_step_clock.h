@@ -36,9 +36,10 @@ namespace conjure::engine {
             /// to use after them. When the step cap is hit the leftover is discarded so a slow frame cannot
             /// snowball (acc += delta; steps = floor(acc / dt); if steps &gt; max { steps = max; acc = 0;
             /// dropped } else { acc -= steps * dt }; alpha = acc / dt). Negative or non-finite deltas add
-            /// nothing.
+            /// nothing. A frame that rounds to one configured step may borrow a fraction of a microsecond
+            /// to complete the step. Later frames repay it.
             /// </summary>
-            [[nodiscard]] fixed_step_result advance(f32 scaledDeltaSeconds);
+            [[nodiscard]] fixed_step_result advance(f64 scaledDeltaSeconds);
 
             /// <summary>
             /// Zeroes the accumulator; the fixed delta and step cap are kept.
@@ -68,7 +69,7 @@ namespace conjure::engine {
             /// Seconds accumulated and not yet consumed by a step.
             /// </summary>
             [[nodiscard]] f64 accumulator() const noexcept {
-                return mAccumulatorSeconds;
+                return mAccumulatorSeconds > 0.0 ? mAccumulatorSeconds : 0.0;
             }
     };
 }
