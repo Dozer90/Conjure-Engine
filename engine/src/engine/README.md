@@ -410,6 +410,7 @@ For calls in C# source, a local constant stays in its own block. If an unqualifi
 name several folders, the exporter keeps every match for a fixed file name.
 Named and positional path arguments count alike. Unreadable arguments and missing files in recognised
 calls name the script and line. A path in unrelated text can add an asset but raises no warning.
+The computed-path warning also covers prefixes that stop partway through a known mount or its separator.
 
 Missing scripts (#424). The source reader and `script_section_status` in `script_source.h` serve both the editor and
 the export. Once the cook has its final closure, `script_asset_use` checks every script entry in the shipped scenes

@@ -597,7 +597,7 @@ engine::detail::script_asset_use::script_asset_use(
             const auto id = site.id.is_null() ? database.find_by_path(site.path) : std::optional(site.id);
             if ((!id || !keep(script.assetPath, site, *id)) && called) {
                 mSourceWarnings.push_back(std::format(
-                  "{}, line {}, {} cannot find a packable asset at '{}'. Check the path and import.",
+                  "{}, line {}, {} cannot use '{}' in the export. Check the path, and that the file is imported.",
                   script.assetPath, site.line, site.name, site.path
                 ));
             }
@@ -629,8 +629,14 @@ engine::detail::script_asset_use::script_asset_use(
             continue;
         }
         // Even a whole-project cook omits engine shapes and skies unless something asks for them.
-        const bool enginePath = site.path.starts_with("engine://");
-        if ((includeAll && !enginePath) || (!enginePath && !site.path.empty() && !is_in_a_mount(database, site.path))) {
+        // The computed part can start inside the mount, even in the middle of "://".
+        const auto partial = [prefix = std::string_view(site.path)](std::string_view mount) {
+            return !prefix.empty() && (mount.starts_with(prefix) ||
+              (prefix.starts_with(mount) && std::string_view("://").starts_with(prefix.substr(mount.size()))));
+        };
+        const bool enginePath = site.path.starts_with("engine://") || partial("engine");
+        if (!enginePath && (includeAll || (!site.path.empty() && !is_in_a_mount(database, site.path) &&
+          std::ranges::none_of(database.mounts(), partial, &assets::asset_mount::name)))) {
             continue;
         }
         if (!site.path.empty() && !site.suffix.empty() && pack(site.path + site.suffix)) {

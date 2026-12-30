@@ -9206,7 +9206,8 @@ class Spawner : ScriptBehaviour {
         CHECK(count_warnings(result.value(), "Door.cs, line 10, Scene.Load") == 1);
         CHECK(count_warnings(result.value(), "Door.cs, line 11, Scene.Load") == 1);
         CHECK(count_warnings(result.value(), "cannot read the path") == 1);
-        CHECK(count_warnings(result.value(), "cannot find a packable asset") == 5);
+        CHECK(count_warnings(result.value(), "in the export. Check the path, and that the file is imported.") == 5);
+        CHECK(count_warnings(result.value(), "Scene.Load cannot use 'assets://levels/gone.scene.json'") == 1);
         CHECK(count_warnings(result.value(), "gone.scene.json") == 1);
         CHECK(count_warnings(result.value(), "ignore.bytes") == 0);
     }
@@ -9880,6 +9881,28 @@ class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); 
         const auto result = export_content(loaded, directory.path() / "out");
         CONJURE_REQUIRE_OK(result);
         CHECK(exported_project_assets(directory) == "data/listed.bytes, start.scene.json");
+    }
+
+    TEST_CASE("export_pipeline - a computed mount warns like a computed file name") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_computed_mount");
+        write_unlisted_scene(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Menu.cs", R"cs(class Menu {
+    void Go(string end) {
+        Scene.Load("assets" + "://scenes/unlisted.scene.json");
+        Prefab.Find("asse" + end);
+        AssetRef<Sound>.Find(path: "assets:/" + end);
+        Scene.Load("save" + end);
+        Prefab.Find("https://" + end);
+    }
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        CHECK(count_warnings(result.value(), "Menu.cs, line 3, Scene.Load builds an asset path from 'assets'") == 1);
+        CHECK(count_warnings(result.value(), "Prefab.Find builds an asset path from 'asse'") == 1);
+        CHECK(count_warnings(result.value(), "AssetRef.Find builds an asset path from 'assets:/'") == 1);
+        CHECK(count_warnings(result.value(), "Always Include") == 3);
+        CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
     }
 
     TEST_CASE("export_pipeline - computed paths warn once unless Always Include covers the known prefix") {
