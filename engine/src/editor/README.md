@@ -324,6 +324,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
 5. `editor.batch` runs children atomically (inverses rolled back on failure) into one undo entry; the children's
    inverses are collected even while playing or while the batch is itself an undo / redo step, so the rollback
    always works, and only then is it decided whether the entry reaches the stack.
+   A transaction or batch keeps the individual labels until close. If the group name or a split suffix alone
+   would put a step over the Undo limit, that step keeps its first command's recorded label.
    `editor.begin_transaction` / `end_transaction` group commands per client; `history.undo`, `redo` and `clear`
    and `scene.new`, `open` and `close`, which clear the history, are refused (`INVALID_REQUEST`) while any client's
    transaction is open, the sender's own included (`support::require_no_transaction`, F509). `editor.exec_file` runs

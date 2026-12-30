@@ -73,6 +73,8 @@ namespace conjure::editor {
         // true for an entry whose inverses do not depend on each other (the files of a drop): history.undo goes on past
         // one that fails, names what stayed, and then lets the redo steps go (dispatch_independent_inverses)
         bool independent = false;
+        // Only while collecting commands, so a longer group name cannot put a step over the limit.
+        std::vector<std::string> recordedLabels = {};
 
         /// <summary>
         /// The name of the only redo command, or "" when the entry holds several (coalescing needs one).

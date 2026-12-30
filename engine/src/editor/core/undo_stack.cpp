@@ -226,6 +226,7 @@ namespace conjure::editor {
             }
             transaction->undo.push_back(std::move(inverse));
             transaction->redo.push_back(std::move(replay));
+            transaction->recordedLabels.emplace_back(label);
             if (transaction->label.empty()) {
                 transaction->label = std::string(label);
             }
@@ -705,7 +706,25 @@ namespace conjure::editor {
         } else {
             entry.source = entry.clientId == 0 ? undo_source::EDITOR : undo_source::CLIENT;
         }
-        if (fits(with_links(size_of(entry), entry.undo, entry.redo))) {
+        // Charge the displayed label, including any split suffix. Each command was admitted with
+        // its own name. Try that name before splitting or treating it as a command that no longer fits.
+        auto labels = std::move(entry.recordedLabels);
+        const auto fitsStep = [&](undo_entry &step, usize index) {
+            if (fits(with_links(size_of(step), step.undo, step.redo))) {
+                return true;
+            }
+            if (index >= labels.size() || labels[index].size() >= step.label.size()) {
+                return false;
+            }
+            undo_size size = size_of(step);
+            size.memory -= step.label.size() - labels[index].size();
+            if (!fits(with_links(size, step.undo, step.redo))) {
+                return false;
+            }
+            step.label = std::move(labels[index]);
+            return true;
+        };
+        if (fitsStep(entry, 0)) {
             append(std::move(entry));
             evict();
             return undo_push::RECORDED;
@@ -726,7 +745,7 @@ namespace conjure::editor {
             step.clientId = entry.clientId;
             step.source = entry.source;
             step.independent = entry.independent;
-            if (fits(with_links(size_of(step), step.undo, step.redo))) {
+            if (fitsStep(step, index)) {
                 append(std::move(step));
             } else {
                 // The limits were lowered after the command ran.

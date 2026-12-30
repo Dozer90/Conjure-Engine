@@ -610,6 +610,29 @@ TEST_SUITE("editor/undo_stack") {
         CHECK(labels_of(stack) == std::vector<std::string>{"d"});
     }
 
+    TEST_CASE("undo_stack - a long group name keeps the recorded step and earlier Undo history") {
+        undo_stack stack = {};
+        stack.push(entry_of("before", 200));
+        stack.set_size_limit(1000);
+        CONJURE_REQUIRE_OK(stack.begin_transaction(std::string(1024, 'x'), 1));
+        undo_entry group = group_of("", {600, 600});
+        stack.record(std::move(group.redo[0]), std::move(group.undo[0]), "First", 1, 0);
+        SUBCASE("a single command") {
+            const auto ended = stack.end_transaction(1);
+            CONJURE_REQUIRE_OK(ended);
+            CHECK(ended.value() == undo_push::RECORDED);
+            CHECK(labels_of(stack) == std::vector<std::string>{"before", "First"});
+            CHECK(stack.cursor() == 2);
+        }
+        SUBCASE("separate names when split") {
+            stack.record(std::move(group.redo[1]), std::move(group.undo[1]), "Second", 1, 0);
+            const auto ended = stack.end_transaction(1);
+            CONJURE_REQUIRE_OK(ended);
+            CHECK(ended.value() == undo_push::SPLIT);
+            CHECK(labels_of(stack) == std::vector<std::string>{"Second"});
+        }
+    }
+
     TEST_CASE("undo_stack - a group stays one step as long as it fits alone") {
         undo_stack stack = {};
         stack.push(entry_of("before", 200));

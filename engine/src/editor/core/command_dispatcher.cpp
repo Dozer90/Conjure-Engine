@@ -656,7 +656,7 @@ namespace conjure::editor {
                     mUndo->record(
                       batch.entry.redo[entryIndex],
                       batch.entry.undo[entryIndex],
-                      batch.entry.label,
+                      batch.entry.recordedLabels[entryIndex],
                       clientId,
                       0
                     );
@@ -1561,6 +1561,7 @@ namespace conjure::editor {
             }
             mBatch->entry.undo.push_back(std::move(*outcome.inverse));
             mBatch->entry.redo.push_back(std::move(replay));
+            mBatch->entry.recordedLabels.push_back(outcome.label);
             mBatch->fileCommands.push_back(onDisk ? request.command : std::string());
             if (mBatch->entry.label.empty()) {
                 mBatch->entry.label = outcome.label;
