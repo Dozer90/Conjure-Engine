@@ -423,6 +423,33 @@ tries again when the game ends. It reads settings once. If two copies of the gam
 write wins. If Conjure cannot read the settings, it uses your defaults and sets the old file aside as
 `settings.damaged.json` before replacing it.
 
+#### Showing “Saved” at a checkpoint
+
+`Save.GetInt("best")` sees a new score as soon as you call `Save.Set`, even if the disk is full.
+Before you show “Saved”, call `Save.TryFlush` on the main thread. It writes all pending settings
+together and waits for the result. Use it at a checkpoint or when the player chooses **Save**.
+Calling it every frame can slow the game down.
+
+Add this method inside your script. After setting the score, call `ConfirmSave()` and use the
+returned text for your save message.
+
+```csharp
+private static string ConfirmSave()
+{
+    return Save.TryFlush(out string reason) ? "Saved" : $"Could not save. {reason}";
+}
+```
+
+If the write fails, the game keeps the changes in memory. Offer **Retry** and call `ConfirmSave()`
+again. You can do this immediately, even if the score has stayed the same. The next attempt includes
+any changes made since the failure. If you quit before a write succeeds, you can lose those changes.
+
+With nothing pending, `TryFlush` usually returns `true` with an empty reason without checking the
+disk again. If Conjure skipped the settings file because it could not read it, for example because
+the file exceeded 1 MiB, the same call returns `false` and leaves the file alone.
+
+#### Where the files go
+
 Play keeps its files in `.conjure/play-data` inside the project. To try the game as a new player, stop Play
 and move that folder aside. Exported games use the player's own folder and share saved data by project name.
 Renaming the project starts a new set of saves.

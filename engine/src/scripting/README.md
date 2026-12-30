@@ -285,6 +285,9 @@ SmoothDamp takes a persistent velocity and defaults to the current step's Time.D
 the file in place. The first write moves it to `settings.damaged.json`. Invalid JSON moves there at
 once. END_FRAME combines writes, at most once per second. Scene unload, load, Stop, reload, and
 shutdown force dirty settings to disk. Failed writes stay dirty until retry or the end of Play.
+`Save.TryFlush(out string reason)` calls the same writer immediately on the main thread. Success confirms
+all pending settings or a clean cache, without reopening the file. An unread file with no changes returns
+false and stays in place. A later change still needs the backup to succeed before replacement.
 The final flush always releases the cache. Worker calls are ignored with one warning per Play.
 Settings are limited to 1 MiB, independent text files to 8 MiB. Text writes are immediate.
 Each write flushes a private sibling before replacement. Resolve links below the game folder

@@ -56,6 +56,10 @@ namespace {
         [[nodiscard]] script_entry_id add() {
             return host.add_script(host.create_entity(), SAVE_PROBE);
         }
+
+        [[nodiscard]] script_entry_id confirm(std::string_view fields) {
+            return host.add_script(host.create_entity(), "Conjure.TestScripts.SaveResultProbe", fields);
+        }
     };
 
     [[nodiscard]] std::string saved_bytes(const std::filesystem::path &file) {
@@ -266,6 +270,115 @@ TEST_SUITE("scripting/script_basics") {
         saves.host.runtime.set_mode(script_mode::PLAY);
         CHECK(saves.host.field_i64(id, "Before") == 43);
         CHECK(saves.host.field_string(id, "Stored") == "Río");
+    }
+
+    TEST_CASE("Save.TryFlush - confirm only pending settings and bypass the frame delay [dotnet]" *
+              doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        CONJURE_REQUIRE_OK(saves.directory.write_text(".conjure/play-data/settings.json", R"({"old":1})"));
+        const auto first = saves.confirm(R"({"Score":42})");
+        CHECK(saved_bytes(saves.settings) == R"({"old":1})");
+        // run_frame calls the scripts without sending END_FRAME. Only TryFlush can write here.
+        saves.host.run_frame();
+        CHECK(saves.host.field_i64(first, "Saved") == 1);
+        CHECK(saves.host.field_string(first, "Reason").empty());
+        CHECK(saved_bytes(saves.settings) == R"({"best":42})");
+
+        // No new changes. A second call neither reopens nor overwrites the file.
+        CONJURE_REQUIRE_OK(saves.directory.write_text(".conjure/play-data/settings.json", R"({"outside":1})"));
+        const u32 reads = sSaveDirectoryReads;
+        saves.host.run_frame();
+        CHECK(saves.host.field_i64(first, "Saved") == 1);
+        CHECK(saves.host.field_string(first, "Reason").empty());
+        CHECK(sSaveDirectoryReads == reads);
+        CHECK(saved_bytes(saves.settings) == R"({"outside":1})");
+
+        const auto second = saves.confirm(R"({"Score":73})");
+        saves.host.run_frame();
+        CHECK(saves.host.field_i64(second, "Saved") == 1);
+        CHECK(saves.host.field_string(second, "Reason").empty());
+        CHECK(saved_bytes(saves.settings) == R"({"best":73})");
+    }
+
+    TEST_CASE("Save.TryFlush - a failed replacement has a reason and retries without another Set [dotnet]" *
+              doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        const auto id = saves.confirm(R"({"Score":42})");
+        // Block only the final replacement, after the initial read and before the first explicit save.
+        REQUIRE(std::filesystem::create_directories(saves.settings));
+        const log_capture logs = {};
+        for (u32 attempt = 0; attempt < 2; ++attempt) {
+            saves.host.run_frame();
+            CHECK(saves.host.field_i64(id, "Saved") == 0);
+            CHECK_FALSE(saves.host.field_string(id, "Reason").empty());
+            CHECK(saves.host.field_i64(id, "Cached") == 42);
+            CHECK(std::filesystem::is_directory(saves.settings));
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        REQUIRE(std::filesystem::remove(saves.settings));
+        CHECK(std::filesystem::is_empty(saves.root));
+        saves.host.run_frame();
+        CHECK(saves.host.field_i64(id, "Saved") == 1);
+        CHECK(saves.host.field_string(id, "Reason").empty());
+        CHECK(saved_bytes(saves.settings) == R"({"best":42})");
+    }
+
+    TEST_CASE("Save.TryFlush - oversized settings leave the previous save intact [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        constexpr std::string_view BEFORE = R"({"best":8})";
+        CONJURE_REQUIRE_OK(saves.directory.write_text(".conjure/play-data/settings.json", BEFORE));
+        const auto id = saves.confirm(R"({"Score":42,"Oversize":true})");
+        saves.host.run_frame();
+        CHECK(saves.host.field_i64(id, "Saved") == 0);
+        CHECK(saves.host.field_string(id, "Reason").find("1 MiB") != std::string::npos);
+        CHECK(saves.host.field_i64(id, "Cached") == 42);
+        CHECK(saved_bytes(saves.settings) == BEFORE);
+    }
+
+    TEST_CASE("Save.TryFlush - an unread file is never confirmed or replaced without a backup [dotnet]" *
+              doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        const std::string original = R"({"large":")" + std::string(1024 * 1024, 'x') + R"("})";
+        CONJURE_REQUIRE_OK(saves.directory.write_text(".conjure/play-data/settings.json", original));
+        const auto backup = saves.root / "settings.damaged.json";
+        const auto id = saves.confirm("{}");
+        saves.host.run_frame();
+        CHECK(saves.host.field_i64(id, "Saved") == 0);
+        CHECK(saves.host.field_string(id, "Reason").find("read") != std::string::npos);
+        CHECK(saved_bytes(saves.settings) == original);
+        CHECK_FALSE(std::filesystem::exists(backup));
+
+        REQUIRE(std::filesystem::create_directory(backup));
+        const auto changed = saves.confirm(R"({"Score":17})");
+        saves.host.run_frame();
+        CHECK(saves.host.field_i64(changed, "Saved") == 0);
+        CHECK_FALSE(saves.host.field_string(changed, "Reason").empty());
+        CHECK(saved_bytes(saves.settings) == original);
+        REQUIRE(std::filesystem::remove(backup));
+        saves.host.run_frame();
+        CHECK(saves.host.field_i64(changed, "Saved") == 1);
+        CHECK(saves.host.field_string(changed, "Reason").empty());
+        CHECK(saved_bytes(backup) == original);
+        CHECK(saved_bytes(saves.settings) == R"({"best":17})");
+    }
+
+    TEST_CASE("Save.TryFlush - a worker cannot confirm or consume a pending save [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        const log_capture logs = {};
+        const auto id = saves.confirm(R"({"Score":35,"Worker":true})");
+        saves.host.run_frame();
+        saves.host.run_frame();
+        CHECK(saves.host.field_i64(id, "Saved") == 0);
+        CHECK(saves.host.field_string(id, "Reason").find("main thread") != std::string::npos);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK_FALSE(std::filesystem::exists(saves.settings));
+        saves.host.runtime.set_mode(script_mode::EDIT);
+        CHECK(saved_bytes(saves.settings) == R"({"best":35})");
     }
 
     TEST_CASE("Save - shutdown saves changes from OnDestroy without a frame [dotnet]" * doctest::timeout(60)) {

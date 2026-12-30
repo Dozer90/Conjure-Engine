@@ -123,6 +123,27 @@ public static class Save
         }
     }
 
+    /// <summary>
+    /// Write all pending settings now on the main thread. Returns true with an empty reason after the
+    /// write succeeds or when nothing is pending. A failed initial read with no changes returns false.
+    /// On failure, reason explains why. Pending changes stay in memory so you can call TryFlush again.
+    /// Use this at a checkpoint, since the game waits for the write to finish.
+    /// </summary>
+    public static bool TryFlush(out string reason)
+    {
+        if (!OnMainThread())
+        {
+            reason = "Save settings on the main thread.";
+            return false;
+        }
+        if (!_dirty)
+        {
+            reason = _damaged ? "Could not read settings.json. The file was left alone." : "";
+            return !_damaged;
+        }
+        return WriteSettings(Time.UnscaledSeconds, out reason);
+    }
+
     /// <summary>Read a UTF-8 file by name. For example, Save.ReadText("map.json", "{}").</summary>
     public static string ReadText(string name, string fallback = "")
     {
@@ -338,6 +359,11 @@ public static class Save
         {
             return;
         }
+        WriteSettings(now, out _);
+    }
+
+    private static bool WriteSettings(double now, out string reason)
+    {
         _lastAttempt = now;
         try
         {
@@ -379,10 +405,16 @@ public static class Save
             SaveFiles.Write(SaveFiles.Location(Settings), stream.GetBuffer().AsSpan(0, (int)stream.Length));
             _dirty = false;
             Warnings.Remove(Settings);
+            reason = "";
+            return true;
         }
         catch (Exception exception)
         {
             Warn(Settings, exception.Message);
+            reason = string.IsNullOrWhiteSpace(exception.Message)
+                ? "Could not write settings.json."
+                : exception.Message;
+            return false;
         }
     }
 }

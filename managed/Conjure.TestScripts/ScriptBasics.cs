@@ -258,6 +258,44 @@ public sealed class SaveProbe : ScriptBehaviour
     }
 }
 
+/// <summary>Queue changes once. Each update asks for confirmation, including retries with no new Set.</summary>
+public sealed class SaveResultProbe : ScriptBehaviour
+{
+    public int Score;
+    public bool Oversize;
+    public bool Worker;
+    public int Saved = -1;
+    public int Cached;
+    public string Reason = "";
+
+    protected override void OnCreate()
+    {
+        if (Score > 0)
+        {
+            Save.Set("best", Score);
+            Save.Delete("old");
+        }
+        if (Oversize)
+        {
+            Save.Set("large", new string('x', 1024 * 1024));
+        }
+    }
+
+    private static (bool Saved, string Reason) Confirm()
+    {
+        bool saved = Save.TryFlush(out string reason);
+        return (saved, reason);
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Cached = Save.GetInt("best", -1);
+        (bool saved, string reason) = Worker ? Task.Run(Confirm).GetAwaiter().GetResult() : Confirm();
+        Saved = saved ? 1 : 0;
+        Reason = reason;
+    }
+}
+
 /// <summary>Both calls finish their callback before the game or Play stops.</summary>
 public sealed class QuitProbe : ScriptBehaviour
 {
