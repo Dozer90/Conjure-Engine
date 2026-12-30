@@ -60,9 +60,13 @@ You can set both on the **UI** page of [Project Settings](project-settings.md#ui
 **Default font**. An empty `registry` means the game has no UI. [Fonts](fonts.md#text-with-no-font) explains the
 default font.
 
-When an agent makes your project's first UI document with `ui.create`, the editor also writes an empty registry,
-`assets://ui/project.uiregistry.json`, and sets `ui.registry` to it
-([Authoring UI with an agent](authoring-ui-with-an-agent.md)).
+If you haven't chosen a registry, `ui.create` selects `assets://ui/project.uiregistry.json` and creates
+it if needed. By default the new document has no entry. Add `"register":true` to
+[register a screen](authoring-ui-with-an-agent.md#register-a-screen) under its contract name in the same
+Undo step.
+
+For an existing document, use [Edit One Registration](authoring-ui-with-an-agent.md#edit-one-registration).
+For example, you can change which file `Hud` uses without moving `SecondHud` or changing its values.
 
 ## When the screens are created
 
@@ -80,9 +84,19 @@ cannot be found or read stops Play from starting
 
 ## After you change the registry
 
-Your scripts reach each entry through a C# property that the editor generates from the registry. After you add,
-rename or remove an entry, generate the code again ([Generated UI code](generated-ui-code.md)) and compile your
-scripts.
+Your scripts reach each entry through a C# property that the editor generates from the registry.
+After you add, rename, remove, or change an entry, [generate the code](generated-ui-code.md) again
+and compile your scripts.
+
+## Repair Missing Screens
+
+When `ui.registry.edit` or `ui.create` with `register` checks your changes, every entry left in the
+registry must point to a UI document. A refusal lists each missing document by screen name and path.
+The editor leaves the files alone.
+
+If one link is broken, use `set_instance` to point it at the right document, or `remove_instance` if
+you no longer want that screen. If several are broken, restore the missing documents or correct all
+their paths together in the registry file. Then repeat the change.
 
 ## When a registry has a problem
 

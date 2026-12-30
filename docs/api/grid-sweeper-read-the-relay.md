@@ -220,8 +220,10 @@ last brace to finish the class, then save.
    If a line needs fixing, [open the error](first-csharp-script.md#compile-errors) before going on.
 2. Select **Drone**, choose **Entity > Attach Script...**, choose **Flight**, and press **Attach**.
    Check that **Flight** appears once in the Inspector. Save with Ctrl+S.
-3. In **Console**, clear **Filter by category**, tick **Info** under **Levels**, and untick
-   **Group duplicates** so you can read repeated flights in order.
+3. In the [Console](editor-tour.md#console), clear **Search messages** and **Category**. In a narrow
+   panel, click the magnifying glass to slide the search open, then click outside the empty search
+   to close it. Tick **Info** under **Levels** and untick **Group duplicates** to read repeated flights
+   in order.
 4. Press **Play** and give **Game** focus. Look for Relay in the Console. You start on `A6` with a reading
    of zero, 16 charge, and no relics. Tap Space. You already know both neighbours, so nothing is spent.
 5. Press Right once, then Up. The first step takes you to `B6`. The square above, `B5`, is still

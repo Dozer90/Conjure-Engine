@@ -26,7 +26,9 @@ the engine itself.
 - [Characters, Moving Platforms, and Crates](characters-moving-platforms-and-crates.md) takes a rider across
   a gap to push a crate onto a pressure plate.
 - [Triggers](triggers.md) shows how to collect a gem when the player touches it.
+- [Skylight](skylight.md) shows how to light a scene and run a day and night cycle.
 - [Post Processing](post-processing.md) shows how to brighten one camera or smooth edges across the game.
+- [Lines and Trails](lines-and-trails.md) shows how to draw a route or trace a sword swing.
 - [Driving the Editor from an Agent](driving-the-editor-from-an-agent.md) shows how to play a scene, send
   input, and check what happened without opening a window.
 - **Make it yours**: themes, layouts and the settings you can change.

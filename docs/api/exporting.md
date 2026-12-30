@@ -279,17 +279,34 @@ Field 'Sound' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/star
 
 Pick another asset for the field, or clear it, and export again.
 
-The export also reads the C# files the project compiles. A whole asset path in a string, as in
-`Scene.Load("assets://scenes/bonus.scene.json")` or `Prefab.Find("assets://prefabs/coin.prefab.json")`, can bring a
-file into the game even when you have never picked it in the Inspector. The export also looks for asset fields in
-C# components and starting values in your scripts.
-See [Fade Between Two Levels](recipes.md#fade-between-two-levels) for a script that uses a whole scene path.
+The export also reads the C# files the project compiles. It looks for asset fields in C# components,
+starting values in your scripts, and paths in the code itself. A script can bring a file into the game
+even when you have never picked it in the Inspector.
 
-A name built while the game runs, such as `"assets://scenes/" + level + ".scene.json"`, can escape that search.
-List each file the code could choose in [Always include](project-settings.md#assets). A warning may name the script
-and the line to check, but the editor cannot predict every name.
+### Paths in Scripts
 
-A listed path that names no asset is a warning:
+You can use a whole path, as in [Fade Between Two Levels](recipes.md#fade-between-two-levels), or join
+a constant folder to a fixed file name. For example, the export can find the chest in this call.
+
+```csharp
+const string Folder = "assets://prefabs/";
+Prefab.Find(Folder + "chest.prefab.json");
+```
+
+Named arguments work too. In `Scene.Load(additive: true, path: "assets://scenes/bonus.scene.json")`,
+the export follows `path` even though it comes second. If a call names a file the export cannot use,
+look for the script, line number, and path in the warning. For example, a warning that includes
+`Door.cs, line 6, Scene.Load cannot use 'assets://levels/gone.scene.json'` tells you where to correct
+the call. If the path is right, check that the file has been imported.
+
+When a name depends on the game, as in `"assets://scenes/" + level + ".scene.json"`, list each
+possible file in [Always include](project-settings.md#assets). Keep the start of the path together.
+Even splitting the mount, as in `"assets" + "://scenes/bonus.scene.json"`, can give you a warning
+that the script builds a path. Write `"assets://scenes/bonus.scene.json"` instead.
+
+### Always Include and Other Content
+
+If a file in **Always include** is missing, the export warns you.
 
 ```text
 always_include 'assets://scenes/bonus.scene.json' is not a known asset

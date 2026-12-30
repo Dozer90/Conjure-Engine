@@ -307,7 +307,10 @@ public sealed class Mover : ScriptBehaviour
 }
 ```
 
-- `OnStart` writes a line to the Console with `Log.Info`. `Log.Warn` and `Log.Error` write warnings and errors.
+- `OnStart` writes a line to the [Console](editor-tour.md#console) with `Log.Info`. To find it, press
+  Ctrl+F in the Console and type `Mover started`. The search stays open in a wide panel and slides open
+  in a narrow one. Clear the search afterwards so you can see warnings from `Log.Warn` and errors
+  from `Log.Error` too.
 - `OnUpdate` turns the entity about the up axis, then moves it along its own forward axis, so it always drives the
   way it faces.
 
@@ -423,7 +426,7 @@ tries again when the game ends. It reads settings once. If two copies of the gam
 write wins. If Conjure cannot read the settings, it uses your defaults and sets the old file aside as
 `settings.damaged.json` before replacing it.
 
-#### Showing “Saved” at a checkpoint
+#### Showing “Saved” at a Checkpoint
 
 `Save.GetInt("best")` sees a new score as soon as you call `Save.Set`, even if the disk is full.
 Before you show “Saved”, call `Save.TryFlush` on the main thread. It writes all pending settings
@@ -443,6 +446,9 @@ private static string ConfirmSave()
 If the write fails, the game keeps the changes in memory. Offer **Retry** and call `ConfirmSave()`
 again. You can do this immediately, even if the score has stayed the same. The next attempt includes
 any changes made since the failure. If you quit before a write succeeds, you can lose those changes.
+
+`Save.TryFlush` confirms settings only. For a separate text file, check the result of
+`Save.WriteText` when you write it.
 
 With nothing pending, `TryFlush` usually returns `true` with an empty reason without checking the
 disk again. If Conjure skipped the settings file because it could not read it, for example because
@@ -574,9 +580,10 @@ from 0 to 10 seconds. Lists and arrays use the same controls.
   append it. Dropping on a folded heading keeps it folded.
 - Right-click the list name for **Copy value**, **Paste value**, and **Reset to default**.
   These act on the whole list.
-- Right-click an item number such as `[0]` to copy, paste, or reset just that item
-  (**Reset to default** uses the script's default at that position or, if there isn't one, the
-  value **Add** gives you).
+- Right-click an item number such as `[0]` for **Copy value**, **Paste value**, or **Reset to default**
+  on just that item. Reset uses the script's default at that position or, if there isn't one, the
+  value **Add** gives you. You can also Shift+right-click a number to copy the item and Shift+click
+  another number to paste it there.
 
 With several entities selected, you edit the list on all of them, as long as their lists are the same.
 Lists that differ [show a dash](editor-tour.md#editing-several-entities) instead of their items. Outside
@@ -584,8 +591,8 @@ Play, one Undo reverses one addition, removal, or move.
 
 During Play, [pin a value](#tune-values-and-keep-them) to keep it after Stop. Pin the list's own row
 to keep an addition, a removal, or a move. If you move or remove a pinned item, or shift its position
-by moving or removing another item, the Inspector pins the whole list. Adding an item leaves existing
-pins alone.
+by moving or removing another item, the Inspector pins the whole list. The same happens if pasting or
+resetting the list removes a pinned item. Adding an item leaves existing pins alone.
 
 ### When An Asset Loads
 
@@ -765,11 +772,12 @@ does not start again, so its other fields keep their values. A dot marks the fie
 stop, it goes back to its value from before Play, unless you pin it.
 
 - To keep one field, point at its row and click the pin at its left, or hold Alt and click the row.
-- To keep every field of the script, click the pin on the script's section header.
+- To keep every field and the script's on/off switch, click the pin on its section header.
 
-The **Persist** panel lists what you pinned. When you stop, Conjure puts the pinned values into your scene as one
-undo step, **Persist from play**, with the number of values kept. Save the scene to keep them in its file. A field you
-pinned becomes this entity's own value. [The editor tour](editor-tour.md) covers pins and the Persist panel in full.
+The **Persist** panel lists what you pinned. A pin follows the copy of the script you edited, even
+if removing another copy moves it up the list. At Stop, Conjure applies the values it can keep in one
+Undo step, **Persist from play**, and lists any it skipped. Save the scene to keep the changes in
+its file. See [Keeping values with Persist](editor-tour.md#keeping-values-with-persist) for an example.
 
 ## When something goes wrong
 

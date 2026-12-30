@@ -193,9 +193,10 @@ What you can do here:
   to them, stay in the tree. Letter case does not matter.
 - **Fill an object slot.** Drag a row onto a slot in the Inspector that takes another entity. The Inspector keeps
   showing the entity you started from while you drag.
-- **Add an entity.** The **+** button in the panel's header (**Add an entity**) opens a menu: **Empty**, **Shape** with
-  **Cube**, **Sphere**, **Plane**, **Cylinder**, and **Capsule**, **Light** with **Directional**, **Point**, and
-  **Spot**, **Camera**, **Sprite**, and **Sound**. A shape comes with a collider. The new entity goes under the one you
+- **Add an entity.** Click **+** in the panel's header (**Add an entity**). Choose **Empty**, **Camera**,
+  **Sprite**, or **Sound**, or open **Shape** or **Light**. **Shape** offers **Cube**, **Sphere**, **Plane**,
+  **Cylinder**, and **Capsule**. **Light** offers **Directional**, **Point**, **Spot**, and
+  [**Skylight**](skylight.md). A shape comes with a collider. The new entity goes under the one you
   selected last, or at the root when nothing is selected.
   If a script removed that entity during Play, the new one goes at the root even when others are still selected.
 - **Delete.** Press Del while the tree or the Scene view has the keyboard to delete the selection. In the Assets panel
@@ -354,8 +355,10 @@ change in the car's prefab, or change a wheel that you placed in the scene on it
 A prefab can't contain itself, directly or through another prefab. If you put a car, which has wheels in it, below a wheel
 and press **Apply** on that wheel, nothing is written. The reason names both prefabs and the one to take out first.
 
-The Inspector shows your scripts and their fields as well. [Your first C# script](first-csharp-script.md) covers
-them.
+For a [script list](first-csharp-script.md#group-fields-and-edit-lists), right-click an item number
+such as `[0]` and choose **Copy value**, **Paste value**, or **Reset to default**. These commands act on
+that item alone. Right-click the list name to work on the whole list. Select just one object to copy
+a value. You can paste or reset an item on several objects together when their lists match.
 
 #### Math in Number Fields
 
@@ -454,8 +457,9 @@ the two ends side by side and duplicate them, the copied joint stays connected t
 
 Click the scene's own row in the Hierarchy, and the Inspector shows what belongs to the whole scene:
 
-- **Sky.** Choose a sky picture in the slot, and set its **Brightness** and its **Rotation**. Without a picture the sky
-  is grey. The first change adds an entity named **Environment**, which holds the sky.
+- **Sky.** Choose a sky picture in the slot and set its **Brightness** and **Rotation**. The first change
+  adds an **Environment** entity if needed. An active [Skylight](skylight.md) takes precedence, and
+  **Sky** names the object supplying it. With neither a Skylight nor a picture, the sky is grey.
 - **Physics.** **Gravity** pulls everything in this scene. Right-click it and choose **Use Project Default** to follow
   the [project's setting](project-settings.md#physics) again.
 
@@ -497,6 +501,11 @@ The choice stays with your editor. It leaves the project and exported game alone
   tells you why.
 - **Apple** and **Android** offer each model in portrait and landscape. These are the panels' sizes. Some phones
   run games at a lower resolution.
+
+While you play, drag the edge of the Game panel. If the preview changes size, the picture and your
+game's UI fit the new size in that frame, even in a menu with no camera. Scripts see the new screen
+size from the next frame. During the drag, letters can look softer for a frame, and a newly visible
+letter may appear a frame later.
 
 The project's [aspect ratio](project-settings.md#aspect-ratio) applies inside that screen. For example, with a
 square picture on a 1920 × 1080 screen, your game and its UI get the middle 1080 × 1080 pixels.
@@ -573,7 +582,7 @@ Right-click a file for its menu:
 
 | Item | What it does |
 |---|---|
-| **Properties** | shows what the file is and how it is imported ([Properties](#properties)) |
+| **Properties** | shows the file's [details](#properties), including **Used By**. Check here before replacing a texture to see which materials use it. |
 | **Rename** (F2), **Cut** (Ctrl+X), **Duplicate** (Ctrl+D), **Paste** (Ctrl+V) | renames, moves, or copies the file. **Paste** appears on folders once you have cut something ([Renaming, moving, and deleting files](#renaming-moving-and-deleting-files)) |
 | **Open script** | opens the script, as a double-click does (scripts only) |
 | **Reimport** | imports the asset again from its source file. What uses it picks up the new version once that has loaded, and an asset that had failed to load is tried again; prefab copies already placed in a scene stay as they are (**Revert** on one rebuilds it from the prefab). For a model it also renews [its prefab](#models-and-their-prefabs) |
@@ -581,10 +590,10 @@ Right-click a file for its menu:
 | **Open scene** | opens it (scenes only) |
 | **Create prefab** | makes a prefab from the model, beside it (models only; [Models and their prefabs](#models-and-their-prefabs)) |
 | **Instantiate** | adds an instance of the prefab to the scene (prefabs only) |
-| **Open in Explorer** (**Show in folder** on Linux and macOS) | shows the file you right-clicked in your file manager. If the file is missing, you can still copy its paths and UUID |
-| **Copy Path** | copies the full path on your computer |
-| **Copy Relative Path** | copies the path you see when you hover over the file, such as `assets://textures/brick.png` |
-| **Copy UUID** | copies the asset's UUID, to paste into an asset slot in the Inspector |
+| **Open in Explorer** (**Show in folder** on Linux and macOS) | shows the file you right-clicked in your file manager. If the file is missing, this option is dimmed. You can still copy its paths and UUID. |
+| **Copy Path** | copies the full path on your computer, for example to open the file in a paint program |
+| **Copy Relative Path** | copies the path to use in a script, including the `assets://` prefix, as in `assets://textures/brick.png` |
+| **Copy UUID** | copies the asset's identifier to paste into a matching asset slot in the Inspector |
 | **Delete** (Del) | deletes the asset's file; **Undo** brings it back, unless [another file has taken its place](#files-you-changed-outside-the-editor) or the file was [too large to undo](#changes-too-large-to-undo) |
 
 You can also open a folder in your file manager or copy its path from the tree, list, or tiles. The top folder's
@@ -852,10 +861,11 @@ From top to bottom you see:
   for example, a stereo file has one channel here.
 - **File:** its folder, size, the time it was last changed, in UTC, and its UUID. Right-click a row here or among the
   facts above it and choose **Copy value** to copy it.
-- **Used By** lists the scenes, prefabs, and other files that use this asset. For example, select a texture to see
-  which materials use it. You can keep working while **Searching...** is shown. Each file appears once. Hover over a
-  name for its path, or click to show the file in [Assets](#assets). The open scene counts your unsaved changes.
-  A scene you have yet to give a file name appears by name only.
+- **Used By** lists the scenes, prefabs, materials, and other files that use this asset. Each appears
+  once. Keep working while **Searching...** is shown. The list includes unsaved changes to the open scene.
+  During a drag you may see the previous result until the scene settles. Hover over a file name for its
+  path, or click a project file to reveal it in [Assets](#assets). An unsaved scene with no file shows
+  just its name.
 
 #### Import settings
 
@@ -954,8 +964,10 @@ level or the category to resize that column; the message takes the rest.
 
 - **Levels** has a tick for each level: **Trace**, **Debug**, **Info**, **Warning**, **Error**, and **Fatal**. The list
   shows the levels you tick; at the start, **Info** and the ones after it. The editor remembers your choice.
-- **Filter by category** shows only the lines whose category contains what you type, in any letter case: `script` finds
-  `scripting`.
+- **Search messages** filters the text of each line as you type. Press Ctrl+F in the Console to start typing.
+  **Category** narrows the results further. For example, enter `started` in **Search messages** and
+  `script` in **Category** to find messages such as `Mover started on Player` from `scripting`.
+  Both fields ignore letter case and work with the levels you tick.
 - **Group duplicates** puts matching messages together at the time of the latest one. Click the row to
   see the individual times. While you read an expanded group, another copy keeps your place. Grouping
   is on at the start.
@@ -963,6 +975,11 @@ level or the category to resize that column; the message takes the rest.
 - **Clear** empties the Console.
 
 The Console's tab shows a badge with the number of warnings and errors since the last **Clear**.
+
+In a wide Console both search fields stay open. The **×** in **Search messages** clears just the
+message filter. In a narrow Console, click the magnifying glass or press Ctrl+F. Search slides open
+over the other controls. It stays open while either filter has text. The shared **×** clears both.
+Click outside the empty search to close it. Widen the panel if **Category** doesn't fit.
 
 ### Persist
 
@@ -1472,8 +1489,18 @@ While playing, the Inspector shows:
 
 You can also hold Alt and click anywhere on a row to pin or unpin its value, or right-click the row and choose **Pin
 value** or **Unpin value**. Alt+click on one number of a vector, such as the Y of a position, pins that number alone.
-Of a script, only its fields can be pinned. On an entity created during play, any pin keeps the whole entity, and on a
-component added during play, any pin keeps the whole component; the menu there says **Pin component**.
+Pin a script field to keep that value, or pin the script's header to keep its fields and its on/off
+switch. On an entity created during Play, any pin keeps the whole entity. On a component added during
+Play, any pin keeps the whole component. The menu there says **Pin component**.
+
+Suppose an entity has two copies of a script. During Play, change **Speed** on the second copy, pin it,
+and remove the first copy. The second moves up, and its pin, original value, and **Changed by** entry
+follow it. If the game changes the speed again after your Inspector edit, **Changed by** shows **game**.
+At Stop, both copies return to their starting places and only the second keeps the new speed.
+
+If you remove the pinned script itself, Stop skips its pins and explains why. Adding another copy
+doesn't transfer the pins. If you attach an extra script to an entity that already had scripts at
+the start of Play, a pin on the extra script's field has no original to return to and is skipped too.
 
 The Hierarchy shows two marks at the right edge of each row while playing. The pin means something on the entity is
 pinned, and the dot means it has a change you made that no pin keeps. Hover over them for what they mean.
@@ -1563,8 +1590,8 @@ goes for the lists in [Project Settings](#project-settings).
 The [History](#history) panel shows every step and lets you jump to any of them. Opening, creating or closing a scene
 clears the history.
 
-The history keeps your last 1024 steps, and at most 4 GiB with the files they need. When it is full, each new change
-drops the oldest step. You can [change both limits](make-it-yours.md#the-undo-history).
+By default, the history keeps up to 1,024 steps and up to 4 GiB including the files they need. Older
+steps drop out to make room. You can [change both limits](make-it-yours.md#the-undo-history).
 
 #### Changes too large to undo
 
@@ -1586,6 +1613,10 @@ Importing new files never asks and can always be undone, however large they are.
 Files that you delete together are one step, so their sizes count together. When the changes you made to files while
 playing need too much room for one step, the History panel shows a step for each of them instead, such as
 **File changes during play (2 of 3)**, and the Console says so.
+
+The name of a group also takes up space. If just the name would put a group over the limit, History
+uses the first change's shorter name to keep the group in one step. When a group has to split, a step
+can appear under its own name if the numbered group name won't fit.
 
 #### Files the editor kept for you
 
@@ -1760,6 +1791,7 @@ yours](make-it-yours.md) covers your layouts, themes, and the other ways to set 
 | Enter | frame the entity (Hierarchy); open the asset (Assets) | Hierarchy, Assets |
 | arrow keys | move through the tree; Left and Right collapse and expand | Hierarchy |
 | arrow keys | move the selection through the files | Assets |
+| Ctrl+F | search messages | Console |
 | Shift+right click, Shift+click | copy a value, paste it | Inspector |
 | Alt+click | pin or unpin a value | Inspector, while playing or paused |
 

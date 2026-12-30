@@ -83,7 +83,9 @@ nav:
       - api/recipes.md
       - api/characters-moving-platforms-and-crates.md
       - api/triggers.md
+      - api/skylight.md
       - api/post-processing.md
+      - api/lines-and-trails.md
       - api/sprite-sheets.md
       - Grid Sweeper:
           - api/grid-sweeper-first-flight-project.md

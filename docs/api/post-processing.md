@@ -13,8 +13,9 @@ one area, or change it for just one camera.
 ## Try One Change at a Time
 
 Start a project with the **Simple** scene and select **Camera**. Its **Post process** component already sets
-**Exposure compensation** to **1.5**. Untick **Override post process** in that component to see
-what the project settings do. Leave the **Post process** switch in **Camera** on.
+**Exposure compensation** to **1** and **Min EV100** to **−3** for
+[day and night](skylight.md#set-exposure-for-day-and-night). Untick **Override post process** in that
+component to see what the project settings do. Leave the **Post process** switch in **Camera** on.
 
 Add something to look at. Right-click the scene name in the Hierarchy, choose **Shape > Cube**, and set its
 **Position** to **0, 0.5, 0** so it stands on the ground.

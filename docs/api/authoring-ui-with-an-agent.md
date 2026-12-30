@@ -4,14 +4,15 @@
 <!-- doc-template:chapter -->
 
 <!-- doc-content:purpose:start -->
-An AI agent connected to the editor can write your game's UI for you. The editor has four commands for
-[UI documents](ui-documents.md):
+An AI agent connected to the editor can write your game's [UI documents](ui-documents.md) and
+register the screens your game needs. These five commands work together.
 
 | Command | What it does |
 |---|---|
 | `ui.create` | Makes a new UI document. |
 | `ui.get` | Reads a document, and its revision. |
 | `ui.edit` | Changes a document, given the revision it read. |
+| `ui.registry.edit` | Adds, changes, or removes one screen in the project's [UI registry](ui-registry.md). |
 | `ui.generate` | Writes the [C# code](generated-ui-code.md) for every document and the registry. |
 
 You can send them yourself too: type a command in the **AI Session** panel (**Window** > **AI Session**), such as
@@ -32,6 +33,7 @@ ui.create {"path": "ui/hud", "kind": "SCREEN"}
 | `path` | yes | Where the document goes. `.ui.json` is added when the path does not end in it. |
 | `kind` | yes | `"SCREEN"`, the only kind this version makes. |
 | `contract` | no | The contract's name. By default, the file's name in PascalCase: `gameplay_hud` gives `GameplayHud`. |
+| `register` | no | Set to `true` to register a screen under the contract name. Defaults to `false`. |
 
 The new document has an empty contract and one element, a panel named `Root` that fills the screen and draws
 nothing:
@@ -61,15 +63,15 @@ project's `registry` and `defaultFont`.
 
 ### The project's first document
 
-When the project has no UI registry yet, `ui.create` also sets the project up for UI:
+When the project has no registry selected, `ui.create` also sets the project up for UI.
 
-- It writes an empty [registry](ui-registry.md), `assets://ui/project.uiregistry.json`, unless that file exists, and
-  sets `ui.registry` in the project file to it. The answer's `registryCreated` says whether it wrote the file.
+- It selects `assets://ui/project.uiregistry.json` and creates the file if needed. The answer's
+  `registryCreated` tells you whether the editor made a new file.
 - If `ui.default_font` is empty, it sets it to the font that comes with the engine,
   `engine://fonts/inter/inter.font.json` ([The engine font](fonts.md#the-engine-font)).
 
-Later documents keep both settings as they are. The new document is not added to the registry: add an entry for it
-yourself ([The UI registry](ui-registry.md)).
+Once the project names a registry, later documents keep both settings. By default, you get a document
+without a screen. To make both at once, use [Register a Screen](#register-a-screen).
 
 [Exporting](exporting.md#what-goes-into-the-pack) picks up the new registry immediately.
 **Undo** takes back everything `ui.create` wrote in one step, including the
@@ -83,6 +85,50 @@ a Conjure type your scripts use, such as `Log`, `Time` or `Light`
 ([Name problems](generated-ui-code.md#name-problems)). The contract name comes from the file name unless you pass
 `contract`, so a file named `log.ui.json` is refused: pass `contract` to keep the file name and give the document
 another name.
+
+## Register a Screen
+
+For a new pause menu, give `ui.create` the extra argument `register`.
+
+```text
+ui.create {"path":"ui/pause","kind":"SCREEN","contract":"PauseMenu","register":true}
+```
+
+This creates the document and adds a `STARTUP` entry called `PauseMenu` in one Undo step. If another
+entry has that name, the editor names its document and refuses the request. Choose another contract.
+The screen starts hidden the next time you play. [Generate the code](#generating-the-code) and compile
+your scripts to use `UI.Instances.PauseMenu` from C#.
+
+## Edit One Registration
+
+For the existing HUD document from [Making a document](#making-a-document), send this command instead.
+
+```text
+ui.registry.edit {"op":"set_instance","name":"Hud","asset":"assets://ui/hud.ui.json"}
+```
+
+The name must match exactly. `set_instance` changes the matching entry in place or adds a new one at
+the end. The only creation option is `"create":"STARTUP"`, which is the default. If the registry file
+is missing, the editor creates it at the project's chosen path or uses the
+[first document settings](#the-projects-first-document).
+
+To take the screen out of the game and keep its document, send just the operation and name.
+
+```text
+ui.registry.edit {"op":"remove_instance","name":"Hud"}
+```
+
+A missing name is refused. Removing the last entry leaves an empty registry. Each change takes one
+Undo step. A reply with `changed: false` means nothing needed writing. After a change, run
+`ui.generate` and compile the scripts again.
+
+For a second edit, pass the last reply's `registryRevision` as `expectedRevision`. If the registry has
+changed, the editor returns `STALE_STATE` and the current `details.revision`. Review the file before
+trying again. The document revision from `ui.get` belongs to `ui.edit` only.
+
+Both commands check the resulting list when you register a screen. If any document is missing, the
+editor names every affected entry and path in `details.diagnostics` and leaves the files alone.
+[Repair the missing entries](ui-registry.md#repair-missing-screens) before trying again.
 
 ## Reading a document
 
