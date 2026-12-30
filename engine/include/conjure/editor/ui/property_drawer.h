@@ -334,6 +334,7 @@ namespace conjure::editor::ui {
         std::string_view category = {};         // adjacent members with the same heading fold together
         std::string_view elementType = {};      // the declaration that supplies the new item
         std::optional<core::json::document> newItem = std::nullopt;     // no value for a fixed-size collection
+        u32 declaredType = 0;                  // identity of the field and element kinds across a script reload
     };
 
     /// <summary>

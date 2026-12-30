@@ -23,7 +23,7 @@ kind: header
 | [`mesh_renderer_component`](components/mesh-renderer-component.md) |  |
 | [`particle_emitter_component`](components/particle-emitter-component.md) | Settings for a spray of camera-facing particles. Only these settings travel with a scene or prefab. |
 | [`post_process_component`](components/post-process-component.md) | The camera layer of the rendering settings, for the entity of a <code><a href="components/camera-component.html">camera_component</a></code> (56 bytes): each override flag replaces that whole group for the camera&#x27;s view (<code>resolve_camera_settings</code>, <code>make_camera_view</code>). Shadows are shared by every view and are not overridable here. |
-| [`post_process_volume_component`](components/post-process-volume-component.md) | Local numeric changes to the picture, sampled at the camera. Only checked fields contribute. Larger priorities blend later. The camera&#x27;s own group overrides take precedence. Dimensions are local metres. The transition outside the boundary is in world metres. |
+| [`post_process_volume_component`](components/post-process-volume-component.md) | Local changes to the picture, sampled at the camera. Only checked fields contribute. Numbers fade continuously. Modes, looks and on/off controls switch at half weight. Larger priorities blend later. The camera&#x27;s own group overrides take precedence. Dimensions are local metres. The transition outside the boundary is in world metres. |
 | [`render_settings_component`](components/render-settings-component.md) | The scene layer of the rendering settings, for any entity (100 bytes). Each override flag makes this component a candidate for that whole group, all three anti-aliasing fields included under the one <code>overrideAntiAliasing</code>; per group, the highest priority among the candidates wins (<code>choose_scene_settings</code>). A component with no flag set takes part in no group. The anti-aliasing group&#x27;s winner renders every view (<code>render_scene::antiAliasing</code>) unless <code>renderer::set_anti_aliasing</code> holds an override (<code><a href="render-settings/render-settings.html">render_settings</a>.h</code>). |
 | [`resolved_render_settings`](components/resolved-render-settings.md) | Rendering settings with where each group came from, indexed by <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code>. |
 | [`scene_settings_candidate`](components/scene-settings-candidate.md) | One entity carrying a <code><a href="components/render-settings-component.html">render_settings_component</a></code>, as the caller gathered it. The caller leaves out disabled and inactive entities. |
@@ -41,7 +41,8 @@ kind: header
 enum class render_settings_source : u8 {
     PROJECT = 0,
     SCENE = 1,
-    CAMERA = 2
+    CAMERA = 2,
+    VOLUME = 3
 };
 ```
 
@@ -117,6 +118,14 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::camera, "conjure.renderer.camera_data"
     <span class="k">const</span> <a href="../core/math/glm-types.html#symbol-mat4">math::mat4</a> &amp;world) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Converts the enabled values and interpolated pose once for all views. A collapsed or empty volume has no region.</p>
+
+#### `make_post_process_shape` {#function-make-post-process-shape}
+
+<div class="function-declaration" id="function-make-post-process-shape-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="render-scene/post-process-shape.html">post_process_shape</a> make_post_process_shape(
+    <span class="k">const</span> <a href="components/post-process-volume-component.html">post_process_volume_component</a> &amp;volume,
+    <span class="k">const</span> <a href="../core/math/transform/transform.html">math::transform</a> &amp;pose) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Places the shape independently of its settings, so a volume can be edited before its first override.</p>
 
 #### `register_components` {#function-register-components}
 

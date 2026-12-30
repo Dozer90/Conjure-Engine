@@ -609,8 +609,9 @@ keyboard focused.
   `pin_pressed()` reports the click with `alt_pin_at()` giving its point (a vector's component is found from it). A
   `property_group` does the same for a whole struct or list without toggling. A section's header shows its pin at its
   right edge while the grid has `property_grid_props::pinColumn` (pins exist: play). `property_row_props` holds
-  `label`, `hint`, `valuesHint`, `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed`, and `valueClicks`,
-  with which Shift + right click and Shift + left click on the row ask to copy the value and to paste over it.
+  `label`, `hint`, `valuesHint`, `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed`, `valueClicks`,
+  with which Shift + right click and Shift + left click on the row ask to copy the value and to paste over it, and
+  `pasteScope`, the owner that a paste click must be pressed and released over.
 - **A cut property label.** A row's or a group's label is one line, cut after the last character that fits. While the
   pointer rests on the slot of a cut one, the private `detail::reveal_label` shows it whole in place. It draws in a
   window of its own with ImGui's tooltip flag and no inputs, so the window lies over every panel, no panel's clip cuts

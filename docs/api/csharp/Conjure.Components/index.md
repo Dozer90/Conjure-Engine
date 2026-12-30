@@ -46,6 +46,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`PhysicsMaterialData`](PhysicsMaterialData.md) | Surface properties for the entity's colliders: Friction and Restitution (bounciness). |
 | [`PostProcessData`](PostProcessData.md) | The camera layer of the rendering settings, read only on an entity that carries <code><a href="CameraSettings.html">CameraSettings</a></code>. |
 | [`PostProcessSettings`](PostProcessSettings.md) | Exposure, bloom and the tonemap operator. |
+| [`PostProcessVolumeData`](PostProcessVolumeData.md) | Changes the picture near this object. |
 | [`PrefabInstance`](PrefabInstance.md) | On the root of a prefab instance: the prefab asset it was made from. |
 | [`RenderSettingsData`](RenderSettingsData.md) | The scene layer of the rendering settings, on any entity. |
 | [`RigidBodyData`](RigidBodyData.md) | A rigid body: how the entity moves (<code><a href="MotionType.html">MotionType</a></code>), its mass, damping, gravity factor and speed limit. |
@@ -85,3 +86,4 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`ShadowFilter`](ShadowFilter.md) | The per-light shadow filter. |
 | [`SpriteSpace`](SpriteSpace.md) | Where a sprite is drawn. |
 | [`TonemapOperator`](TonemapOperator.md) | The curve that maps HDR to the display. |
+| [`VolumeShape`](VolumeShape.md) | The boundary where a Post Process Volume reaches full strength. |

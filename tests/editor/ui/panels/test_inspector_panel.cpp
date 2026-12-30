@@ -16,6 +16,7 @@
 #include "editor/core/property_help.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
+#include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/panels/asset_parts.h"
 
@@ -187,7 +188,6 @@ namespace {
     };
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     constexpr std::string_view SCRIPT = "conjure.scripting.script_component";
-    constexpr std::string_view SCRIPT_SECTION = "conjure.scripting.script_component[0]";
 #endif
     constexpr std::string_view POSITION_PATH = "conjure.scene.local_transform.position";
 
@@ -1049,6 +1049,9 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/inspector_panel") {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    constexpr std::string_view SCRIPT_SECTION = "conjure.scripting.script_component[0]";
+#endif
 
     TEST_CASE("inspector_panel - an unreadable component names the section and gives the reason") {
         editor_test::headless_editor editor = {};
@@ -3043,6 +3046,100 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector_panel - a script menu closes when its slot changes class or turn") {
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.A", {}), declared_class("Game.B", {})});
+        const auto first = editor.create_entity("First");
+        const auto last = editor.create_entity("Last");
+        for (const auto &target : {first, last}) {
+            for (const auto *name : {"Game.A", "Game.A", "Game.B"}) {
+                (void) editor.ok("script.attach", core::json::object({{"entity", target}, {"className", name}}));
+            }
+        }
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, last})}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view SECOND = "conjure.scripting.script_component[1]";
+        auto section = SCRIPT_SECTION;
+        SUBCASE("another class in the first slot") {}
+        SUBCASE("same class but now its first turn") {
+            section = SECOND;
+        }
+        REQUIRE(section_of(section) != nullptr);
+        right_click(editor, panel, scope, centre_of(*section_of(section)));
+        REQUIRE(record().find(inspector_panel::REMOVE_ITEM) != nullptr);
+        const auto got = editor.ok("component.get", core::json::object({{"entity", last}, {"path", "script"}}));
+        const auto entries = got.root()["value"]["scripts"];
+        REQUIRE(entries.size() == 3);
+        auto moved = core::json::document::array();
+        moved.push_back(entries[2]);
+        moved.push_back(entries[0]);
+        moved.push_back(entries[1]);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", last}, {"path", "script.scripts"}, {"value", moved},
+        }));
+        draw(editor, panel, scope);
+        CHECK(record().find(inspector_panel::REMOVE_ITEM) == nullptr);
+    }
+
+    TEST_CASE("inspector_panel - mixed Reset releases even an explicit default on the primary") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Run", {
+          {"Speed", kind::INT32, "5"}, {"Count", kind::INT32, "2"},
+        })});
+        const auto first = editor.create_entity("First");
+        const auto last = editor.create_entity("Last");
+        for (const auto &target : {first, last}) {
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", target}, {"className", "Game.Run"},
+              {"fields", core::json::object({{"Speed", target == first ? 9 : 5}, {"Count", 2}})},
+            }));
+        }
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, last})}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        bool play = false;
+        bool paste = false;
+        SUBCASE("Reset in Edit") {}
+        SUBCASE("Reset in Play") {
+            play = true;
+            (void) editor.ok("play.start");
+            editor.pump(2);
+        }
+        SUBCASE("pasting the same number is not Reset") {
+            paste = true;
+        }
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        capture_clipboard();
+        gClipboard = "5";
+        const auto depth = editor.context().undo().cursor();
+        constexpr std::string_view SPEED = "/scripts/0/fields/Speed";
+        open_field_menu(editor, panel, scope, SCRIPT_SECTION, kit::widget_kind::PROPERTY_ROW, SPEED);
+        const auto action = paste ? PASTE_VALUE_ITEM : RESET_VALUE_ITEM;
+        REQUIRE(can_choose(action));
+        click_menu_item(editor, panel, scope, action);
+        for (const auto &target : {first, last}) {
+            const auto fields = own_fields(editor, target);
+            CHECK(fields.root()["Count"].as_i64() == 2);
+            CHECK(fields.root().contains("Speed") == (play || paste));
+            if (play || paste) {
+                CHECK(fields.root()["Speed"].as_i64() == 5);
+            }
+        }
+        CHECK(editor.context().undo().cursor() == depth + (play ? 0u : 1u));
+        (void) editor.ok(play ? "play.stop" : "history.undo");
+        CHECK(own_fields(editor, first).root()["Speed"].as_i64() == 9);
+        CHECK(own_fields(editor, last).root()["Speed"].as_i64() == 5);
+    }
+
     TEST_CASE("inspector_panel - #430 a script's field reset holds no value of its own and follows the code again") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
@@ -4533,6 +4630,15 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             start(declared_class("Game.Squad", {{"Items", scripting::script_field_kind::LIST, "[2,5,8]"}}));
         }
 
+        [[nodiscard]] std::string pair_with_squad() {
+            const auto other = editor.create_entity("Other");
+            (void) editor.ok("script.attach", core::json::object({{"entity", other}, {"className", "Game.Squad"}}));
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other, guid})}}));
+            refresh();
+            refresh();
+            return other;
+        }
+
         [[nodiscard]] core::json::document items() {
             return core::json::document::from_value(own_fields(editor, guid).root()["Items"]);
         }
@@ -4969,6 +5075,221 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(rig.editor.context().undo().size() == before);
         CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
         CHECK(own_fields(rig.editor, first).root()["Items"] == core::json::array({7}).root());
+    }
+
+    TEST_CASE("inspector_panel - Tab keeps the next shared item after committing the first") {
+        script_list_rig rig = {};
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        rig.numbers();
+        const auto other = rig.pair_with_squad();
+        bool refused = false;
+        SUBCASE("the first number was accepted") {}
+        SUBCASE("the first number was rolled back") {
+            rig.editor.context().undo().set_size_limit(1);
+            refused = true;
+        }
+        const auto first = number_in(SCRIPT_SECTION, "/scripts/0/fields/Items/0", 0).id;
+        const auto second = number_in(SCRIPT_SECTION, "/scripts/0/fields/Items/1", 0).id;
+        ImGui::ActivateItemByID(first);
+        auto &imgui = *ImGui::GetCurrentContext();
+        imgui.NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        rig.refresh();
+        rig.refresh();
+        kit_test::type_text("11");
+        rig.refresh();
+        // Tab may also visit the Remove button on the way to the next number.
+        for (int press = 0; press < 4 && imgui.NavId != second; ++press) {
+            kit_test::key(ImGuiKey_Tab, true);
+            rig.refresh();
+            kit_test::key(ImGuiKey_Tab, false);
+            rig.refresh();
+        }
+        rig.refresh();
+        REQUIRE(imgui.NavId == second);
+        CHECK(number_in(SCRIPT_SECTION, "/scripts/0/fields/Items/1", 0).id == second);
+        if (refused) {
+            CHECK(rig.editor.log().contains(core::log_level::WARN, "The change exceeds the Undo budget."));
+            CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+            CHECK_FALSE(own_fields(rig.editor, other).root().contains("Items"));
+        } else {
+            CHECK(rig.items() == core::json::array({11, 5, 8}));
+            CHECK(own_fields(rig.editor, other).root()["Items"] == rig.items().root());
+        }
+    }
+
+    TEST_CASE("inspector_panel - a shared grip press keeps the rounded item it just committed") {
+        using kind = scripting::script_field_kind;
+        script_list_rig rig = {};
+        rig.start(declared_class("Game.Squad", {{"Items", kind::LIST, "[1,2,3]", false, kind::FLOAT}}));
+        const auto other = rig.pair_with_squad();
+        const auto id = number_in(SCRIPT_SECTION, "/scripts/0/fields/Items/2", 0).id;
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        rig.refresh();
+        rig.refresh();
+        kit_test::type_text("3.1");
+        rig.refresh();
+        const auto to = rig.move_last_to_front();
+        REQUIRE(rig.items().root()[2].as_f32() == 3.1f);
+        CHECK(number_in(SCRIPT_SECTION, "/scripts/0/fields/Items/2", 0).id == id);
+        rig.mouse(to, false);
+        const auto moved = rig.items();
+        CHECK(moved.root()[0].as_f32() == 3.1f);
+        CHECK(moved.root()[1].as_f32() == 1.0f);
+        CHECK(moved.root()[2].as_f32() == 2.0f);
+        CHECK(own_fields(rig.editor, other).root()["Items"] == moved.root());
+        (void) rig.editor.ok("history.undo");
+        CHECK(rig.items().root()[2].as_f32() == 3.1f);
+        CHECK(own_fields(rig.editor, other).root()["Items"] == rig.items().root());
+    }
+
+    TEST_CASE("inspector_panel - a secondary list changed after comparison refuses the whole edit") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto other = rig.pair_with_squad();
+        auto &context = rig.editor.context();
+        u64 scope = 0;
+        inspector_selection selection = {};
+        REQUIRE(selection.prepare(context, scope));
+        const auto scripts = selection.scripts();
+        REQUIRE(scripts.size() == 1);
+        constexpr std::string_view BASE = "/scripts/0/fields";
+        auto &values = CONJURE_REQUIRE_NOT_NULL(selection.read_script(context, scripts.front(), BASE.size()));
+        const script_edit edit{.script = scripts.front(), .shown = values.samples[values.primary]};
+        values.replace("script.scripts[0].fields.Items[0]", "/scripts/0/fields/Items/0",
+          core::json::init_value(9).to_document());
+        (void) rig.editor.ok("component.set", core::json::object({
+          {"entity", other}, {"path", "script.scripts[0].fields"},
+          {"value", core::json::object({{"Items", core::json::array({3, 5, 8})}})},
+        }));
+        const auto before = context.undo().cursor();
+        CHECK_FALSE(selection.apply_script(context, edit));
+        CHECK(context.undo().cursor() == before);
+        CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+        CHECK(own_fields(rig.editor, other).root()["Items"][0].as_i64() == 3);
+    }
+
+    TEST_CASE("inspector_panel - a shared item edit belongs to the list it began in") {
+        using kind = scripting::script_field_kind;
+        script_list_rig rig = {};
+        rig.start(declared_class("Game.Squad", {{"Items", kind::LIST, R"(["","blue"])", false, kind::STRING}}));
+        const auto other = rig.pair_with_squad();
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/0"));
+        const auto id = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::TEXT_FIELD, row.bounds)).id;
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        rig.refresh();
+        rig.refresh();
+        kit_test::type_text("gold");
+        rig.refresh();
+        const auto swapItems = [&](const std::string &target) {
+            (void) rig.editor.ok("component.set", core::json::object({
+              {"entity", target}, {"path", "script.scripts[0].fields"},
+              {"value", core::json::object({{"Items", core::json::array({"blue", ""})}})},
+            }));
+        };
+        bool changed = false;
+        SUBCASE("both lists have the same new order") {
+            swapItems(other);
+            swapItems(rig.guid);
+            changed = true;
+        }
+        SUBCASE("only the secondary list changed") {
+            swapItems(other);
+            changed = true;
+        }
+        SUBCASE("the original lists are still there") {}
+        const auto depth = rig.editor.context().undo().cursor();
+        rig.refresh();
+        kit_test::key(ImGuiKey_Enter, true);
+        rig.refresh();
+        kit_test::key(ImGuiKey_Enter, false);
+        rig.refresh();
+        if (changed) {
+            CHECK(rig.editor.context().undo().cursor() == depth);
+            CHECK(own_fields(rig.editor, other).root()["Items"][0].as_string() == "blue");
+        } else {
+            CHECK(rig.editor.context().undo().cursor() == depth + 1);
+            CHECK(rig.items() == core::json::array({"gold", "blue"}));
+        }
+    }
+
+    TEST_CASE("inspector_panel - pending numeric text follows the declaration through reload") {
+        using kind = scripting::script_field_kind;
+        script_list_rig rig = {};
+        const auto build = [](kind scalar, kind element) {
+            return declared_class("Game.Squad", {
+              {"Speed", scalar, "1"}, {"Items", kind::LIST, "[2,5]", false, element},
+            });
+        };
+        rig.start(build(kind::INT32, kind::INT32));
+        const auto other = rig.pair_with_squad();
+        bool list = false;
+        bool keep = false;
+        SUBCASE("new scalar kind") {}
+        SUBCASE("new item kind") {
+            list = true;
+        }
+        SUBCASE("unchanged declaration") {
+            keep = true;
+        }
+        const auto path = list ? "/scripts/0/fields/Items/0" : "/scripts/0/fields/Speed";
+        const auto id = number_in(SCRIPT_SECTION, path, 0).id;
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        rig.refresh();
+        rig.refresh();
+        kit_test::type_text("42");
+        rig.refresh();
+        const auto depth = rig.editor.context().undo().cursor();
+        load_script_classes(rig.editor, {build(keep || list ? kind::INT32 : kind::INT64,
+          list ? kind::INT64 : kind::INT32)});
+        rig.refresh();
+        CHECK((number_in(SCRIPT_SECTION, path, 0).id == id) == keep);
+        kit_test::key(ImGuiKey_Enter, true);
+        rig.refresh();
+        kit_test::key(ImGuiKey_Enter, false);
+        rig.refresh();
+        CHECK(rig.editor.context().undo().cursor() == depth + (keep ? 1u : 0u));
+        for (const auto &target : {other, rig.guid}) {
+            const auto fields = own_fields(rig.editor, target);
+            CHECK_FALSE(fields.root().contains("Items"));
+            CHECK(fields.root()["Speed"].as_i64(1) == (keep ? 42 : 1));
+        }
+    }
+
+    TEST_CASE("inspector_panel - a list paste belongs to the objects under the press") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto first = rig.pair_with_squad();
+        const auto next = rig.pair_with_squad();
+        auto kind = kit::widget_kind::PROPERTY_GROUP;
+        SUBCASE("equal lists") {}
+        SUBCASE("different lists") {
+            (void) rig.editor.ok("component.set", core::json::object({
+              {"entity", rig.guid}, {"path", "script.scripts[0].fields"},
+              {"value", core::json::object({{"Items", core::json::array({1})}})},
+            }));
+            kind = kit::widget_kind::PROPERTY_ROW;
+            rig.refresh();
+        }
+        capture_clipboard();
+        gClipboard = "[3,4,5]";
+        const auto depth = rig.editor.context().undo().cursor();
+        const auto at = label_at(SCRIPT_SECTION, kind, "/scripts/0/fields/Items");
+        kit_test::key(ImGuiMod_Shift, true);
+        rig.mouse(at, false);
+        rig.mouse(at, true);
+        (void) rig.editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, rig.guid})}}));
+        rig.mouse(at, false);
+        kit_test::key(ImGuiMod_Shift, false);
+        rig.refresh();
+        CHECK(rig.editor.context().undo().cursor() == depth);
+        CHECK_FALSE(own_fields(rig.editor, first).root().contains("Items"));
+        CHECK_FALSE(own_fields(rig.editor, next).root().contains("Items"));
+        shift_click(rig.editor, rig.panel, rig.scope, at, ImGuiMouseButton_Left);
+        CHECK(rig.items() == core::json::array({3, 4, 5}));
+        CHECK(own_fields(rig.editor, first).root()["Items"].size() == 3);
     }
 
     TEST_CASE("inspector_panel - script list actions still copy paste and reset the entire field") {

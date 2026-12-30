@@ -1786,6 +1786,7 @@ namespace conjure::editor::kit {
         bool valueClicks = false;               // Shift + right click asks to copy the value (copy_requested())
                                                 // instead of the menu, Shift + left click to paste over it
                                                 // (paste_requested()); off, both stay the values' own
+        std::string_view pasteScope = {};       // the owner the press and release must share
     };
 
     /// <summary>
@@ -1965,6 +1966,7 @@ namespace conjure::editor::kit {
         std::string_view changeLabel = {};      // the change dot's tooltip
         bool defaultOpen = false;
         bool valueClicks = false;               // as a property_row's, for the whole group
+        std::string_view pasteScope = {};       // as a property_row's
         bool canAdd = false;                    // reserve an Add button in the values
         bool emptyList = false;                 // no rows to fold yet
         std::string_view actionScope = {};      // a press on Add must end on the same owner

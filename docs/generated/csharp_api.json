@@ -6297,6 +6297,621 @@
       ]
     },
     {
+      "id": "T:Conjure.Components.PostProcessVolumeData",
+      "namespace": "Conjure.Components",
+      "name": "PostProcessVolumeData",
+      "kind": "struct",
+      "declaration": [
+        "public struct PostProcessVolumeData : ",
+        {
+          "ref": "T:Conjure.IComponent",
+          "text": "IComponent"
+        }
+      ],
+      "interfaces": [
+        "T:Conjure.IComponent"
+      ],
+      "doc": {
+        "summary": "Changes the picture near this object. Start with Default, set the values you want, and turn on their\nOverride flags. Numbers fade outside the shape. Modes, looks, and switches change at half strength.\nThe camera's own PostProcessData can replace either group after the volumes blend."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.Shape",
+          "kind": "field",
+          "name": "Shape",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.VolumeShape",
+              "text": "VolumeShape"
+            },
+            " Shape"
+          ],
+          "doc": {
+            "summary": "Use a box for a room or a sphere around a point of interest."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.Size",
+          "kind": "field",
+          "name": "Size",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " Size"
+          ],
+          "doc": {
+            "summary": "Full box dimensions in local metres. Use a positive size on all three axes."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.Radius",
+          "kind": "field",
+          "name": "Radius",
+          "access": "public",
+          "declaration": [
+            "public float Radius"
+          ],
+          "doc": {
+            "summary": "Sphere radius in local metres. Use a positive value."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.Offset",
+          "kind": "field",
+          "name": "Offset",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " Offset"
+          ],
+          "doc": {
+            "summary": "The centre relative to the object, in local metres. It follows the object's rotation and scale."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.Priority",
+          "kind": "field",
+          "name": "Priority",
+          "access": "public",
+          "declaration": [
+            "public int Priority"
+          ],
+          "doc": {
+            "summary": "Higher priorities blend later. At equal priority the lowest scene GUID blends last."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.FadeDistance",
+          "kind": "field",
+          "name": "FadeDistance",
+          "access": "public",
+          "declaration": [
+            "public float FadeDistance"
+          ],
+          "doc": {
+            "summary": "Distance in world metres outside the boundary over which the effect fades to zero. Use zero for a hard edge."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideManualEv100",
+          "kind": "field",
+          "name": "OverrideManualEv100",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideManualEv100"
+          ],
+          "doc": {
+            "summary": "Let this volume change manual exposure."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.ManualEv100",
+          "kind": "field",
+          "name": "ManualEv100",
+          "access": "public",
+          "declaration": [
+            "public float ManualEv100"
+          ],
+          "doc": {
+            "summary": "Fixed exposure in manual mode, from -16 to 24 EV100. Raising it by one halves the brightness."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideExposureCompensation",
+          "kind": "field",
+          "name": "OverrideExposureCompensation",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideExposureCompensation"
+          ],
+          "doc": {
+            "summary": "Let this volume change exposure compensation."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.ExposureCompensation",
+          "kind": "field",
+          "name": "ExposureCompensation",
+          "access": "public",
+          "declaration": [
+            "public float ExposureCompensation"
+          ],
+          "doc": {
+            "summary": "Brightness change in either mode, from -10 to 10 EV. Use -1 to halve brightness or 1 to double it."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideAdaptationSpeedUp",
+          "kind": "field",
+          "name": "OverrideAdaptationSpeedUp",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideAdaptationSpeedUp"
+          ],
+          "doc": {
+            "summary": "Let this volume change adaptation to brighter light."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.AdaptationSpeedUp",
+          "kind": "field",
+          "name": "AdaptationSpeedUp",
+          "access": "public",
+          "declaration": [
+            "public float AdaptationSpeedUp"
+          ],
+          "doc": {
+            "summary": "How fast automatic exposure responds to brighter light, from 0 to 100 per second."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideAdaptationSpeedDown",
+          "kind": "field",
+          "name": "OverrideAdaptationSpeedDown",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideAdaptationSpeedDown"
+          ],
+          "doc": {
+            "summary": "Let this volume change adaptation to darker light."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.AdaptationSpeedDown",
+          "kind": "field",
+          "name": "AdaptationSpeedDown",
+          "access": "public",
+          "declaration": [
+            "public float AdaptationSpeedDown"
+          ],
+          "doc": {
+            "summary": "How fast automatic exposure responds to darker light, from 0 to 100 per second."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideMinEv100",
+          "kind": "field",
+          "name": "OverrideMinEv100",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideMinEv100"
+          ],
+          "doc": {
+            "summary": "Let this volume change the minimum automatic exposure value."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.MinEv100",
+          "kind": "field",
+          "name": "MinEv100",
+          "access": "public",
+          "declaration": [
+            "public float MinEv100"
+          ],
+          "doc": {
+            "summary": "Lower limit in automatic mode, from -16 to 24 EV100."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideMaxEv100",
+          "kind": "field",
+          "name": "OverrideMaxEv100",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideMaxEv100"
+          ],
+          "doc": {
+            "summary": "Let this volume change the maximum automatic exposure value."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.MaxEv100",
+          "kind": "field",
+          "name": "MaxEv100",
+          "access": "public",
+          "declaration": [
+            "public float MaxEv100"
+          ],
+          "doc": {
+            "summary": "Upper limit in automatic mode, from -16 to 24 EV100. Keep it at least as high as MinEv100."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideBloomIntensity",
+          "kind": "field",
+          "name": "OverrideBloomIntensity",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideBloomIntensity"
+          ],
+          "doc": {
+            "summary": "Let this volume change the strength of bloom."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.BloomIntensity",
+          "kind": "field",
+          "name": "BloomIntensity",
+          "access": "public",
+          "declaration": [
+            "public float BloomIntensity"
+          ],
+          "doc": {
+            "summary": "Strength of the glow when bloom is on, from 0 to 1."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideReinhardWhitePoint",
+          "kind": "field",
+          "name": "OverrideReinhardWhitePoint",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideReinhardWhitePoint"
+          ],
+          "doc": {
+            "summary": "Let this volume change the Reinhard white point."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.ReinhardWhitePoint",
+          "kind": "field",
+          "name": "ReinhardWhitePoint",
+          "access": "public",
+          "declaration": [
+            "public float ReinhardWhitePoint"
+          ],
+          "doc": {
+            "summary": "Brightness that reaches white with ReinhardExtended, from 1 to 100."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideSsaoRadius",
+          "kind": "field",
+          "name": "OverrideSsaoRadius",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideSsaoRadius"
+          ],
+          "doc": {
+            "summary": "Let this volume change the ambient occlusion radius."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.SsaoRadius",
+          "kind": "field",
+          "name": "SsaoRadius",
+          "access": "public",
+          "declaration": [
+            "public float SsaoRadius"
+          ],
+          "doc": {
+            "summary": "Distance in metres to search for nearby surfaces, from 0.05 to 10, when ambient occlusion is on."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideSsaoIntensity",
+          "kind": "field",
+          "name": "OverrideSsaoIntensity",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideSsaoIntensity"
+          ],
+          "doc": {
+            "summary": "Let this volume change the strength of ambient occlusion."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.SsaoIntensity",
+          "kind": "field",
+          "name": "SsaoIntensity",
+          "access": "public",
+          "declaration": [
+            "public float SsaoIntensity"
+          ],
+          "doc": {
+            "summary": "Darkening around nearby surfaces when ambient occlusion is on, from 0 to 8."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideSsaoThickness",
+          "kind": "field",
+          "name": "OverrideSsaoThickness",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideSsaoThickness"
+          ],
+          "doc": {
+            "summary": "Let this volume change the thickness used for ambient occlusion."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.SsaoThickness",
+          "kind": "field",
+          "name": "SsaoThickness",
+          "access": "public",
+          "declaration": [
+            "public float SsaoThickness"
+          ],
+          "doc": {
+            "summary": "How much surfaces near the search radius darken corners, from 0 to 1."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideExposure",
+          "kind": "field",
+          "name": "OverrideExposure",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideExposure"
+          ],
+          "doc": {
+            "summary": "Let this volume change the exposure mode."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.Exposure",
+          "kind": "field",
+          "name": "Exposure",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.ExposureMode",
+              "text": "ExposureMode"
+            },
+            " Exposure"
+          ],
+          "doc": {
+            "summary": "Choose between automatic and manual exposure."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideTonemap",
+          "kind": "field",
+          "name": "OverrideTonemap",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideTonemap"
+          ],
+          "doc": {
+            "summary": "Let this volume change the tone mapping curve."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.Tonemap",
+          "kind": "field",
+          "name": "Tonemap",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.TonemapOperator",
+              "text": "TonemapOperator"
+            },
+            " Tonemap"
+          ],
+          "doc": {
+            "summary": "How bright colours fit onto the screen."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideAgxLook",
+          "kind": "field",
+          "name": "OverrideAgxLook",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideAgxLook"
+          ],
+          "doc": {
+            "summary": "Let this volume change the AgX look."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.AgxLook",
+          "kind": "field",
+          "name": "AgxLook",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.AgxLook",
+              "text": "AgxLook"
+            },
+            " AgxLook"
+          ],
+          "doc": {
+            "summary": "Colour and contrast style when the curve is AgX."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideBloomEnabled",
+          "kind": "field",
+          "name": "OverrideBloomEnabled",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideBloomEnabled"
+          ],
+          "doc": {
+            "summary": "Let this volume change the bloom switch."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.BloomEnabled",
+          "kind": "field",
+          "name": "BloomEnabled",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " BloomEnabled"
+          ],
+          "doc": {
+            "summary": "Turn bloom on or off. The view needs a model or an environment for bloom."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.OverrideSsaoEnabled",
+          "kind": "field",
+          "name": "OverrideSsaoEnabled",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " OverrideSsaoEnabled"
+          ],
+          "doc": {
+            "summary": "Let this volume change the ambient occlusion switch."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.PostProcessVolumeData.SsaoEnabled",
+          "kind": "field",
+          "name": "SsaoEnabled",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " SsaoEnabled"
+          ],
+          "doc": {
+            "summary": "Turn ambient occlusion on or off for this view."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.PostProcessVolumeData.Default",
+          "kind": "property",
+          "name": "Default",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.Components.PostProcessVolumeData",
+              "text": "PostProcessVolumeData"
+            },
+            " Default { get; }"
+          ],
+          "doc": {
+            "summary": "A two-metre box with a one-metre fade and no overrides. Its stored values match the engine defaults."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.Components.PrefabInstance",
       "namespace": "Conjure.Components",
       "name": "PrefabInstance",
@@ -8139,6 +8754,46 @@
             },
             " Key"
           ]
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.VolumeShape",
+      "namespace": "Conjure.Components",
+      "name": "VolumeShape",
+      "kind": "enum",
+      "declaration": [
+        "public enum VolumeShape : byte"
+      ],
+      "doc": {
+        "summary": "The boundary where a Post Process Volume reaches full strength."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.VolumeShape.Box",
+          "kind": "enum_member",
+          "name": "Box",
+          "access": "public",
+          "declaration": [
+            "Box = 0"
+          ],
+          "value": "0",
+          "doc": {
+            "summary": "A box that rotates with its object. Size gives the full length along each local axis."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.VolumeShape.Sphere",
+          "kind": "enum_member",
+          "name": "Sphere",
+          "access": "public",
+          "declaration": [
+            "Sphere = 1"
+          ],
+          "value": "1",
+          "doc": {
+            "summary": "A sphere whose radius follows the object's largest absolute scale."
+          }
         }
       ]
     },
@@ -19268,7 +19923,7 @@
         "public static class RenderSettings"
       ],
       "doc": {
-        "summary": "The rendering settings the renderer applies, resolved now through render_resolve_settings: the project\ndefaults, then per group the scene's winning RenderSettingsData (the highest Priority among the enabled ones\nthat override the group, a tie going to the lowest scene guid), then for Resolve(camera) the camera's\nPostProcessData groups and its CameraSettings.PostProcess switch. The anti-aliasing group has no camera layer,\nand a value set through Rendering.AntiAliasing replaces it in the picture (not in this report). Changes made by\nSetComponent earlier in the frame are included. An AddComponent made inside an open ComponentQuery scope, and a\nSetComponent on an entity created in it, are applied when the scope ends and are seen by Resolve only after that.\nSeed a new override from it, so ticking an override flag does not change the picture:\n\n  ResolvedRenderSettings now = RenderSettings.Resolve(camera);\n  PostProcessData pp = new PostProcessData { PostProcess = now.PostProcess, Ssao = now.Ssao };\n  pp.OverridePostProcess = true;\n  pp.PostProcess.ExposureCompensation = 2.0f;\n  camera.AddComponent(pp);\n\nFailures: EntityNotAliveException for a dead or null camera; InvalidOperationException when the camera entity\nhas no CameraSettings, or off the main thread; NotSupportedException in a build without the renderer or when\nthe engine publishes no project rendering defaults."
+        "summary": "The rendering settings the renderer applies, resolved now through render_resolve_settings: the project\ndefaults, then per group the scene's winning RenderSettingsData (the highest Priority among the enabled ones\nthat override the group, a tie going to the lowest scene guid), then for Resolve(camera) the local volumes,\nthe camera's PostProcessData groups, and its CameraSettings.PostProcess switch. Anti-aliasing is shared,\nand a value set through Rendering.AntiAliasing replaces it in the picture (not in this report). Changes made by\nSetComponent earlier in the frame are included. An AddComponent made inside an open ComponentQuery scope, and a\nSetComponent on an entity created in it, are applied when the scope ends and are seen by Resolve only after that.\nSeed a new override from it, so ticking an override flag does not change the picture:\n\n  ResolvedRenderSettings now = RenderSettings.Resolve(camera);\n  PostProcessData pp = new PostProcessData { PostProcess = now.PostProcess, Ssao = now.Ssao };\n  pp.OverridePostProcess = true;\n  pp.PostProcess.ExposureCompensation = 2.0f;\n  camera.AddComponent(pp);\n\nFailures: EntityNotAliveException for a dead or null camera; InvalidOperationException when the camera entity\nhas no CameraSettings, or off the main thread; NotSupportedException in a build without the renderer or when\nthe engine publishes no project rendering defaults."
       },
       "members": [
         {
@@ -19286,7 +19941,7 @@
             " Resolve()"
           ],
           "doc": {
-            "summary": "The project and scene layers: what every view renders before its camera's overrides."
+            "summary": "The project and scene settings before local volumes and camera overrides."
           }
         },
         {
@@ -19309,7 +19964,7 @@
             " camera)"
           ],
           "doc": {
-            "summary": "The settings of the view of 'camera' (an entity carrying CameraSettings): the scene layer with the camera's\nPostProcessData groups applied (source Camera) and PostProcessDisabled set when the camera turns\npost-processing off."
+            "summary": "Sample enabled Post Process Volumes at the camera's current world position, including moves and edits\nalready made this frame. A changed group reports Volume until the camera replaces it with PostProcessData.\nPostProcessDisabled tells you when the camera skips the configured effects."
           }
         }
       ]
@@ -19363,6 +20018,19 @@
           "value": "2",
           "doc": {
             "summary": "The camera's PostProcessData."
+          }
+        },
+        {
+          "id": "F:Conjure.RenderSettingsSource.Volume",
+          "kind": "enum_member",
+          "name": "Volume",
+          "access": "public",
+          "declaration": [
+            "Volume = 3"
+          ],
+          "value": "3",
+          "doc": {
+            "summary": "Local Post Process Volumes changed this group at the camera's position."
           }
         }
       ]
@@ -19421,7 +20089,7 @@
         "public readonly struct ResolvedRenderSettings"
       ],
       "doc": {
-        "summary": "The rendering settings of the project, scene and camera layers, with the layer each group came from and whether\nthe scene layer's choice of that group was a tie. They are the settings in effect, except the anti-aliasing group\nwhile a script has set Rendering.AntiAliasing (see AntiAliasing). The values are the configured ones, unsanitised:\nan out-of-range value a component carries is reported as it is, while the renderer clamps it."
+        "summary": "The rendering settings of the project, scene, volume, and camera layers, with each group's source and whether\nthe scene layer's choice of that group was a tie. They are the settings in effect, except the anti-aliasing group\nwhile a script has set Rendering.AntiAliasing (see AntiAliasing). Local volumes blend towards targets\nwithin each field's allowed range. Other configured values are reported before the renderer clamps them."
       },
       "members": [
         {
@@ -19539,7 +20207,7 @@
             " AntiAliasingSource { get; }"
           ],
           "doc": {
-            "summary": "Project or Scene, never Camera."
+            "summary": "Project or Scene. All cameras share this group."
           }
         },
         {

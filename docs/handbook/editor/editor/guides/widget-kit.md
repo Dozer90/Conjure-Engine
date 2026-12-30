@@ -396,6 +396,7 @@ props so they take the row's persisted, read-only, and mixed marks.
 | `lines` | how many value lines the row has (a matrix's four) |
 | `readOnly`, `mixed` | the values take `READ_ONLY` or `MIXED` (`field_marks()`) |
 | `valueClicks` | Shift + right click and Shift + left click ask to copy the value and to paste over it |
+| `pasteScope` | what the row edits; a paste click pressed over one owner and released over another is dropped |
 
 A label is always one line. One wider than its slot ends in an ellipsis after the last character that fits, and
 shows whole while the pointer rests on it: in place, over the values, on a popup's surface. It takes no input, so the

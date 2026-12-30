@@ -70,6 +70,12 @@ namespace conjure::editor::ui {
     };
 
     struct inspector_values {
+        struct list_picture {
+            core::json::document items = {};
+            u64 version = 0;
+        };
+
+        std::map<std::string, list_picture, std::less<>> lists = {};
         std::vector<core::json::document> samples = {};
         std::vector<core::uuid> objects = {};       // whose samples they are
         usize primary = 0;                          // the last selected one's sample
@@ -113,7 +119,7 @@ namespace conjure::editor::ui {
     struct script_edit {
         script_key script = {};
         core::json::document shown = {};    // before the edit
-        bool reset = false;                 // back to the code's value
+        std::string resetField = {};        // the field whose own value should be removed in Edit
     };
 
     // One Inspector's selection. Handles are checked as well as guids, including on a return from Play.

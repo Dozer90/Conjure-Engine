@@ -58,15 +58,6 @@ namespace conjure::editor::ui {
             return {};
         }
 
-        // A field's type as one number; 0 for a value the class does not have.
-        [[nodiscard]] u32 field_shape(const scripting::script_field_info *field) noexcept {
-            if (field == nullptr) {
-                return 0;
-            }
-            const bool list = field->kind == scripting::script_field_kind::LIST;
-            return 1 + static_cast<u32>(field->kind) * 256 + (list ? static_cast<u32>(field->elementKind) : 0);
-        }
-
         // What a script's section of one object alone lets a person edit. A field without a known value has a row
         // there too, but takes no edit, so it is none here.
         [[nodiscard]] core::json::document editable_rows(
@@ -662,9 +653,8 @@ namespace conjure::editor::ui {
         };
         auto *runtime = context.scripting();
         const auto *type = script_class_of(context, edit.script.hash);
-        const auto defaults = script_defaults(type);
-        // A running script holds every field, so there a Reset writes the code's value.
-        const auto *codeValues = edit.reset && context.play().is_editing() ? &defaults : nullptr;
+        const bool release = !edit.resetField.empty() && context.play().is_editing();
+        const auto defaults = release ? script_defaults(type) : core::json::document();
         auto sets = core::json::document::array();
         for (const auto &item : mTargets) {
             // This object's own place of the script, and its values of now. The samples only describe the picture.
@@ -703,7 +693,12 @@ namespace conjure::editor::ui {
                     return refused();
                 }
             }
-            const auto kept = own_fields_after(type, own.value().root(), shown, edited, codeValues);
+            auto kept = own_fields_after(type, own.value().root(), shown, edited, nullptr);
+            // Reset also releases an explicit default. An equal paste, another row committed in
+            // this frame or a running instance must keep its own value.
+            if (release && same_json_value(edited.root()[edit.resetField], defaults.root()[edit.resetField])) {
+                (void) kept.erase(edit.resetField);
+            }
             if (kept != own.value()) {
                 sets.push_back(core::json::object({
                   {"entity", item.guid.to_string()},
@@ -716,7 +711,30 @@ namespace conjure::editor::ui {
             return false;
         }
         const std::array steps = {command_request{"component.set_many", core::json::object({{"sets", sets}})}};
-        return entity_menu::edit_selection(context, "Edit selected objects", steps);
+        if (!entity_menu::edit_selection(context, "Edit selected objects", steps)) {
+            return false;
+        }
+        // Tab and a press on a grip commit the old item as the next control takes focus.
+        // Remember exactly what came back (including any rounding) without retiring that control.
+        // A refusal leaves the old picture intact. A later change by the game still ends the edit.
+        for (const auto &write : writes) {
+            const auto end = write.pointer.find('/', base + 1);
+            if (end == std::string::npos) {
+                continue;
+            }
+            const auto list = std::string_view(write.pointer).substr(0, end);
+            auto &pictures = group->values.lists;
+            const auto picture = pictures.find(list);
+            if (picture != pictures.end()) {
+                const auto id = entry_on(*runtime, context.scene().find_guid(mPrimary), edit.script);
+                const auto own = runtime->collect_entry_fields(id);
+                if (own.has_value()) {
+                    const auto fields = editable_rows(context, edit.script, type, own.value().root());
+                    picture->second.items = core::json::document::from_value(fields.at_pointer(list.substr(base)));
+                }
+            }
+        }
+        return true;
     }
 
     void inspector_selection::set_script_enabled(editor_context &context, bool enabled, const script_key &script) {

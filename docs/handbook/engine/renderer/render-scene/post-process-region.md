@@ -17,10 +17,13 @@ kind: struct
 ## Syntax
 
 ```cpp
-struct post_process_region
+struct post_process_region : post_process_shape
 ```
 
+## Inheritance Hierarchy
 
+
+[`post_process_shape`](post-process-shape.md) → `post_process_region`
 
 
 
@@ -33,20 +36,20 @@ struct post_process_region
 <tbody>
 <tr><td>public</td><td><code class="signature">adaptation<wbr>Speed<wbr>Down</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">adaptation<wbr>Speed<wbr>Up</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">agxLook</code></td><td><code class="signature">std::optional&lt;<a href="../render-settings.html#symbol-agx-look">agx_look</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">bloomEnabled</code></td><td><code class="signature">std::optional&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">bloom<wbr>Intensity</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">centre</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">exposure</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../render-settings.html#symbol-exposure-mode">exposure_<wbr>mode</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">exposure<wbr>Compensation</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">fadeDistance</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">halfSize</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">manualEv100</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">maxEv100</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">minEv100</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">radius</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">reinhard<wbr>White<wbr>Point</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ssaoEnabled</code></td><td><code class="signature">std::optional&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">ssao<wbr>Intensity</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">ssaoRadius</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">ssao<wbr>Thickness</code></td><td><code class="signature">std::optional&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">worldToBox</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-mat3">math::mat3</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-mat3">math::mat3</a>(<span class="mi">1.0</span>f)</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">tonemap</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../render-settings.html#symbol-tonemap-operator">tonemap_<wbr>operator</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 </tbody>
 </table>
 

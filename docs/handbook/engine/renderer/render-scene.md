@@ -21,7 +21,8 @@ kind: header
 | [`outline_member`](render-scene/outline-member.md) | One entity in a view&#x27;s silhouette mask. Give the members of a hierarchy the same nonzero group (numbered consecutively from one) to outline its union. An entity slot reused since selection has a different generation and does not join the group. |
 | [`particle`](render-scene/particle.md) | A world-space centre and full width. Each camera builds its own billboard and alpha order. |
 | [`particle_group`](render-scene/particle-group.md) | Conservative world bounds covering the particles from the previous end up to this end. |
-| [`post_process_region`](render-scene/post-process-region.md) | World-space bounds and local targets shared by every view of one extracted scene. A positive radius denotes a sphere, otherwise <code>halfSize</code> gives the box extents along the three rotated axes. |
+| [`post_process_region`](render-scene/post-process-region.md) | A placed volume with the enabled settings shared by all views of one extracted scene. |
+| [`post_process_shape`](render-scene/post-process-shape.md) | World-space bounds of a Post Process Volume. A positive radius denotes a sphere, otherwise <code>halfSize</code> gives the box extents along the three rotated axes. |
 | [`render_scene`](render-scene/render-scene.md) |  |
 | [`render_view`](render-scene/render-view.md) |  |
 | [`selection_outline`](render-scene/selection-outline.md) | An optional selection overlay for an individual view. Members are unique and ordered by <code>entityId</code>. Colour is straight-alpha display sRGB and width is measured in pixels of the view&#x27;s target. |
@@ -102,6 +103,14 @@ CONJURE_ENUM_FLAGS(view_flags)
     <span class="k">const</span> <a href="render-settings/post-process-settings.html">post_process_settings</a> &amp;source) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Copies only the exposure controls, leaving the destination&#x27;s bloom and tone mapping intact.</p>
+
+#### `region_weight` {#function-region-weight}
+
+<div class="function-declaration" id="function-region-weight-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-f32">f32</a> region_weight(
+    <span class="k">const</span> <a href="render-scene/post-process-shape.html">post_process_shape</a> &amp;region,
+    <span class="k">const</span> <a href="../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;point) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Blend strength at a world point, including the rounded transition along box edges.</p>
 
 <!-- doc-content:notes:start -->
 

@@ -32,5 +32,6 @@ public enum RenderSettingsSource : byte
 <tr id="member-project"><td><code>Project</code></td><td><code>0</code></td><td><p>The project defaults (project.json "rendering.defaults", engine defaults for the keys it leaves out).</p></td></tr>
 <tr id="member-scene"><td><code>Scene</code></td><td><code>1</code></td><td><p>The winning <code><a href="../Conjure.Components/RenderSettingsData.html">RenderSettingsData</a></code> of the scene for that group.</p></td></tr>
 <tr id="member-camera"><td><code>Camera</code></td><td><code>2</code></td><td><p>The camera's <code><a href="../Conjure.Components/PostProcessData.html">PostProcessData</a></code>.</p></td></tr>
+<tr id="member-volume"><td><code>Volume</code></td><td><code>3</code></td><td><p>Local Post Process Volumes changed this group at the camera's position.</p></td></tr>
 </tbody>
 </table>

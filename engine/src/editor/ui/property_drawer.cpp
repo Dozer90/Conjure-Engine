@@ -2758,6 +2758,7 @@ namespace conjure::editor::ui {
         }
         props.readOnly = context.readOnly || absent;
         props.valueClicks = hasMenu;
+        props.pasteScope = valueScope;
         props.item = walk != nullptr ? walk->item : nullptr;
         kit::property_row row(section, key, props);
         property_draw_context inner = context;
@@ -3214,6 +3215,11 @@ namespace conjure::editor::ui {
         context.help = known.help;
         context.range = known.range;
         if (!container) {
+            // An unsubmitted number lives in the kit, before the Inspector has a draft to invalidate.
+            std::optional<kit::id_scope> declaration = {};
+            if (known.declaredType != 0) {
+                declaration.emplace(known.declaredType);
+            }
             // A null (or anything else without a field) shows its short text, read only.
             return draw_leaf(leafKind.value_or(field_kind::COUNT), std::move(context), value, walk, nullptr);
         }
@@ -3320,6 +3326,25 @@ namespace conjure::editor::ui {
           walk.assetParts->picker != nullptr && known.assetType == asset_picker::TEXTURE;
         const u32 lines = known.choices ? enum_lines(&*known.choices) : texture ? 2u : 1u;
         const auto range = group.list_rows(walk.pointer, count, lines, focus);
+        // An index still refers to the intended item only while this list is unchanged. Retire the
+        // value widgets on a change, even when all objects made the same change. The per-object check
+        // at commit also catches changes to another object after the last comparison.
+        const auto previousScope = walk.valueScope;
+        std::string itemScope = {};
+        if (walk.values != nullptr && walk.values->selection != nullptr) {
+            auto &selection = *walk.values->selection;
+            auto &picture = selection.lists[walk.pointer];
+            if (picture.items != value) {
+                picture.items = value;
+                ++picture.version;
+                const auto &path = selection.draft.path;
+                if (path.starts_with(walk.path) && path.size() > walk.path.size() && path[walk.path.size()] == '[') {
+                    selection.draft = {};
+                }
+            }
+            itemScope = std::format("{}/{}", previousScope, picture.version);
+            walk.valueScope = itemScope;
+        }
         bool changed = false;
         std::optional<usize> remove = {};
         json_member_info element = known;
@@ -3369,6 +3394,7 @@ namespace conjure::editor::ui {
         if (range.editing && *range.editing >= range.end) {
             drawItem(*range.editing);
         }
+        walk.valueScope = previousScope;
         if (append) {
             value.push_back(next.root().is_null() ? *known.newItem : next);
             edit = {};
@@ -3442,11 +3468,13 @@ namespace conjure::editor::ui {
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
         props.valueClicks = true;
+        props.pasteScope = walk.valueScope;
         if (compared && selection->difference(walk.pointer).mixed) {
             // A list with different contents has no common order to edit by index. Its menu
             // still replaces the whole list with the default or a compatible clipboard value.
             const kit::property_row row(*walk.section, walk.pointer, {
               .label = props.label, .hint = props.hint, .marks = props.marks, .valueClicks = true,
+              .pasteScope = walk.valueScope,
             });
             std::string empty = {};
             const auto flags = kit::field_mark_flags::MIXED | kit::field_mark_flags::READ_ONLY;

@@ -248,6 +248,7 @@ nav:
               - "PlatformLeave": api/csharp/Conjure.Components/PlatformLeave.md
               - "PostProcessData": api/csharp/Conjure.Components/PostProcessData.md
               - "PostProcessSettings": api/csharp/Conjure.Components/PostProcessSettings.md
+              - "PostProcessVolumeData": api/csharp/Conjure.Components/PostProcessVolumeData.md
               - "PrefabInstance": api/csharp/Conjure.Components/PrefabInstance.md
               - "ProjectionType": api/csharp/Conjure.Components/ProjectionType.md
               - "RenderSettingsData": api/csharp/Conjure.Components/RenderSettingsData.md
@@ -267,6 +268,7 @@ nav:
               - "TonemapOperator": api/csharp/Conjure.Components/TonemapOperator.md
               - "TransformDirty": api/csharp/Conjure.Components/TransformDirty.md
               - "VoiceId": api/csharp/Conjure.Components/VoiceId.md
+              - "VolumeShape": api/csharp/Conjure.Components/VolumeShape.md
               - "WorldTransform": api/csharp/Conjure.Components/WorldTransform.md
           - "Conjure.Dod":
               - api/csharp/Conjure.Dod/index.md
@@ -1415,6 +1417,7 @@ nav:
                   - "particle": handbook/engine/renderer/render-scene/particle.md
                   - "particle_group": handbook/engine/renderer/render-scene/particle-group.md
                   - "post_process_region": handbook/engine/renderer/render-scene/post-process-region.md
+                  - "post_process_shape": handbook/engine/renderer/render-scene/post-process-shape.md
                   - "render_scene": handbook/engine/renderer/render-scene/render-scene.md
                   - "render_scene_pair": handbook/engine/renderer/render-scene/render-scene-pair.md
                   - "render_view": handbook/engine/renderer/render-scene/render-view.md

@@ -235,6 +235,7 @@ namespace conjure::editor::ui {
             props.marks.differs = checked || partly || marks.marks.differs;
             props.readOnly = context.readOnly;
             props.valueClicks = true;
+            props.pasteScope = walk.valueScope;
             kit::property_row row(*walk.section, walk.pointer, props);
             context.marks = row.field_marks();
             context.name = walk.field_name();

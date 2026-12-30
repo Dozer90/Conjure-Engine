@@ -145,7 +145,7 @@ class CONJURE_API undo_stack
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
     <a href="../../../engine/core/types.html#symbol-u64">u64</a> coalesceKey);</code></pre></div>
 
-<p>After a drag restored its original number, forget the client&#x27;s sole staged <code>component.set</code> pair only if its session key and both directions match. The transaction stays open. Ending it empty keeps the cursor, the redo tail, and both history budgets untouched.</p>
+<p>Forget a drag that restored one number or the same volume&#x27;s size and offset. Require the sole staged pair to match in both directions and session. The transaction stays open. Ending it empty keeps the cursor, the redo tail, and both history budgets untouched.</p>
 
 #### `disk_size` {#function-disk-size}
 

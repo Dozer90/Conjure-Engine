@@ -731,7 +731,7 @@ namespace conjure::editor::kit {
             {"pinned", "The header's pin pressed."},
         }};
 
-        constexpr std::array<prop_desc, 12> PROPERTY_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 13> PROPERTY_ROW_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label slot's text."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
             {"valuesHint", STRING, "", {}, BOUND, "The tooltip over the values, where it is another."},
@@ -746,6 +746,7 @@ namespace conjure::editor::kit {
             {"item", RECORD, "none", {}, FIXED_NULLABLE, "The list item's grip, focus request, and bin."},
             {"mixed", BOOL, "false", {}, BOUND, "The values take the mixed mark."},
             {"valueClicks", BOOL, "false", {}, FIXED, "Shift+right click copies the value, Shift+click pastes."},
+            {"pasteScope", STRING, "", {}, FIXED, "The owner on which a Shift+click must finish."},
         }};
 
         constexpr std::array<event_desc, 3> ROW_EVENTS = {{
@@ -754,7 +755,7 @@ namespace conjure::editor::kit {
             {"pasted", "Shift+click on the row: paste over its value."},
         }};
 
-        constexpr std::array<prop_desc, 13> PROPERTY_GROUP_PROPS = {{
+        constexpr std::array<prop_desc, 14> PROPERTY_GROUP_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The group row's label."},
             {"detail", STRING, "", {}, BOUND, "A muted summary in the values (\"3 items\")."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
@@ -763,6 +764,7 @@ namespace conjure::editor::kit {
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"defaultOpen", BOOL, "false", {}, FIXED, "The open state of a group never toggled."},
             {"valueClicks", BOOL, "false", {}, FIXED, "Shift+right click copies the value, Shift+click pastes."},
+            {"pasteScope", STRING, "", {}, FIXED, "The owner on which a Shift+click must finish."},
             {"canAdd", BOOL, "false", {}, BOUND, "Offers Add at the end of the heading."},
             {"emptyList", BOOL, "false", {}, BOUND, "An empty list has no rows to fold."},
             {"actionScope", STRING, "", {}, FIXED, "The owner on which an Add press must finish."},

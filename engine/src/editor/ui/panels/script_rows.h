@@ -37,6 +37,9 @@ namespace conjure::editor::ui {
     /// </summary>
     [[nodiscard]] u64 script_class_revision(editor_context &context);
 
+    // Stable across reloads that leave a field's kind and list element kind unchanged.
+    [[nodiscard]] u32 field_shape(const scripting::script_field_info *field) noexcept;
+
     /// <summary>
     /// True where a field without a value of the entity's own has the one of the script's code: in a stopped scene,
     /// unless the script is missing.

@@ -141,6 +141,13 @@ class CONJURE_API renderer
 <div class="function-declaration" id="function-find-texture-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../gpu-ids.html#symbol-gpu-texture-id">gpu_texture_id</a> find_texture(
     <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `forget_camera_exposure` {#function-forget-camera-exposure}
+
+<div class="function-declaration" id="function-forget-camera-exposure-1"><pre><code><span class="k">void</span> forget_camera_exposure(
+    <a href="../../core/types.html#symbol-u64">u64</a> camera) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Discards the adaptation of a removed camera on every destination. Use before reusing the same nonzero <code>render_view::exposureCamera</code> identity. Render thread only.</p>
+
 #### `frame_count` {#function-frame-count}
 
 <div class="function-declaration" id="function-frame-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> frame_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

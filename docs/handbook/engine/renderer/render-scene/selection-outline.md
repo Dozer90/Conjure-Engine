@@ -33,6 +33,8 @@ struct selection_outline
 <tbody>
 <tr><td>public</td><td><code class="signature">colour</code></td><td><code class="signature"><a href="../../core/image/rgba8.html">core::rgba8</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">members</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="outline-member.html">outline_<wbr>member</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">tint<wbr>From<wbr>Inside</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">volumes</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="post-process-shape.html">post_<wbr>process_<wbr>shape</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">width</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">2.0</span>f</code></td><td></td></tr>
 </tbody>
 </table>

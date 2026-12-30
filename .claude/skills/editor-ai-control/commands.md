@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `4d107edae46ee9e8`
+- schemaHash: `4d0b44dc51ecba9f`
 - commands: 139
 
 ## `asset.create_folder`
@@ -383,9 +383,9 @@ Flags: `mutates`, `requires_scene`
 Adds a component (by registered name or alias) with an optional initial value. Without one (absent or null) the
 component has its defaults, except render_settings, which starts as the scene-level rendering settings in effect
 (all four groups) with priority 0, and post_process, which starts with the post-process and SSAO groups in effect.
-post_process_volume starts with their numeric controls. All override flags start off, so adding one never changes
-the picture. entity.create and entity.create_many seed the same way while the engine publishes rendering defaults.
-Otherwise the component starts with its type's defaults.
+post_process_volume starts with their values. All override flags start off, so adding one never changes the picture.
+entity.create and entity.create_many seed the same way while the engine publishes rendering defaults. Otherwise the
+component starts with its type's defaults.
 
 Arguments:
 
@@ -992,7 +992,7 @@ Flags: `mutates`, `requires_scene`
 
 Creates an entity. Use kind for a ready-made object at an optional local position, or supply components. For a
 sprite, pass texture (path or uuid) to use the picture's size or one sheet cell. A new camera is main if no active
-main camera exists. A render_settings, post_process or post_process_volume given without a value (null or not an
+main camera exists. A render_settings, post_process, or post_process_volume given without a value (null or not an
 object) is seeded as component.add seeds it, from the settings in effect when it is added; redo puts back the value
 it was given.
 
@@ -1021,7 +1021,7 @@ Result:
 Flags: `mutates`, `requires_scene`
 
 Creates count entities sharing the components, named by nameFormat ({i} = index), with per-entity overrides.
-render_settings, post_process and post_process_volume given without a value are seeded as entity.create seeds them.
+render_settings, post_process, and post_process_volume given without a value are seeded as entity.create seeds them.
 
 Arguments:
 
@@ -2291,16 +2291,17 @@ Flags: `read_only`
 
 Returns the rendering settings and source of each group, including anti-aliasing. Omitting camera or using "editor"
 gives the Scene panel's settings from engine defaults, the project's rendering.defaults and each group's winning
-render_settings component. In 2D the Scene panel skips post-processing, so postProcessDisabled is true for the
-editor camera. For "game" or a camera entity (guid, path or name), the camera's post_process groups apply on top and
-its own post-processing switch determines postProcessDisabled. The settings retain their configured values in both
-cases. sources name the layer of each group ("project", "scene" or "camera"; shadows and antiAliasing have no camera
-layer), sceneEntities the guid of the scene layer's winner per group (null when none wins or it has no guid),
-ambiguous whether two components share that group's top priority. The antiAliasing group is the layers' value: a
-script's run-time override (renderer::set_anti_aliasing) is not reflected here. The MSAA sample count actually in
-use, after a script override and the device's fallback, shows as profiler.frame_stats renderer.msaaSampleCount.
-Without a scene the omitted or editor camera gives the project level, any other SCENE_NOT_OPEN; NOT_AVAILABLE
-without the renderer or before the engine has published its rendering defaults.
+render_settings component. For every view, local Post Process Volumes blend at the current camera position. In 2D
+the Scene panel skips post-processing, so postProcessDisabled is true for the editor camera. For "game" or a camera
+entity (guid, path or name), the camera's post_process groups apply on top and its own post-processing switch
+determines postProcessDisabled. The settings retain their configured values in both cases. sources name each group's
+layer ("project", "scene", "volume", or "camera"). Only postProcess and ssao can change through volumes or camera
+overrides. sceneEntities gives the scene winner per group (null if absent or without a guid). ambiguous flags ties
+at a group's top priority. The antiAliasing group is the layers' value: a script's run-time override
+(renderer::set_anti_aliasing) is not reflected here. The MSAA sample count actually in use, after a script override
+and the device's fallback, shows as profiler.frame_stats renderer.msaaSampleCount. Without a scene the omitted or
+editor camera gives the project level, any other SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the
+engine has published its rendering defaults.
 
 Arguments:
 

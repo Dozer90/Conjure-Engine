@@ -88,7 +88,7 @@ class CONJURE_API property_drawer_registry
     <a href="../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
     <span class="k">const</span> <a href="ui-property-walk.html">property_walk</a> &amp;walk = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>Draws a whole reflected object into an open section: a row per field of the description, a nested struct or a list as a group of rows, a list&#x27;s elements as rows (or groups, for structs) labelled by their index; a struct (a member or an element) of a type a module draws (<code>set_module_drawers</code>) is one row drawn by the module&#x27;s callback. Every row and group is keyed by its JSON pointer (<code>walk.basePointer</code>, then &quot;/name&quot; and &quot;/index&quot;) and has the marks <code>walk.marks</code> gives it for its property path (<code>walk.basePath</code>, then &quot;.name&quot; and &quot;[index]&quot;); hidden fields are neither drawn nor marked. Its tooltip is the field&#x27;s help (the built-in text, else the field&#x27;s tooltip attribute; a list&#x27;s elements show the list&#x27;s), and a right click offers to copy the field&#x27;s name in the component (&quot;<code>cameraData.nearPlane</code>&quot;). Returns <code>true</code> when any field changed; <code>object</code> is updated in place. A float member <code>object</code> does not hold is drawn as 0; it is NaN only where <code>object</code> holds <code>null</code>.</p>
+<p>Draws a whole reflected object into an open section: a row per field of the description (a Post Process Volume setting and its tick share the value&#x27;s row and menu), a nested struct or a list as a group of rows, a list&#x27;s elements as rows (or groups, for structs) labelled by their index; a struct (a member or an element) of a type a module draws (<code>set_module_drawers</code>) is one row drawn by the module&#x27;s callback. Every row and group is keyed by its JSON pointer (<code>walk.basePointer</code>, then &quot;/name&quot; and &quot;/index&quot;) and has the marks <code>walk.marks</code> gives it for its property path (<code>walk.basePath</code>, then &quot;.name&quot; and &quot;[index]&quot;); hidden fields are neither drawn nor marked. Its tooltip is the field&#x27;s help (the built-in text, else the field&#x27;s tooltip attribute; a list&#x27;s elements show the list&#x27;s), and a right click offers to copy the field&#x27;s name in the component (&quot;<code>cameraData.nearPlane</code>&quot;). Returns <code>true</code> when any field changed; <code>object</code> is updated in place. A float member <code>object</code> does not hold is drawn as 0; it is NaN only where <code>object</code> holds <code>null</code>.</p>
 
 #### `draw_row` {#function-draw-row}
 
@@ -213,6 +213,14 @@ class CONJURE_API property_drawer_registry
     <span class="k">const</span> <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> *walk) <span class="k">const</span>;</code></pre></div>
 
 <p><code>draw_row</code> with the value drawn by <code>module</code> (a module&#x27;s drawer) when it is not <code>null</code>, else by the drawer of <code>kind</code>. <code>walk</code> is at the value, for its menu; without one the row has none.</p>
+
+#### `draw_volume_rows` {#function-draw-volume-rows}
+
+<div class="function-declaration" id="function-draw-volume-rows-1"><pre><code><span class="k">bool</span> draw_volume_rows(
+    <span class="k">const</span> <a href="../../../../engine/core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a> &amp;type,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;object,
+    <span class="k">bool</span> readOnly,
+    <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk) <span class="k">const</span>;</code></pre></div>
 
 #### `install_defaults` {#function-install-defaults}
 

@@ -2671,13 +2671,17 @@ namespace conjure::editor::kit {
         /// without having moved past the drag threshold. A press in the field being typed in, or one another item took
         /// first (the divider), is not the row's.
         /// </summary>
-        [[nodiscard]] bool claim_paste_click(u32 id, const rect &area) {
+        [[nodiscard]] bool claim_paste_click(u32 id, const rect &area, std::string_view target) {
             const ImGuiContext &context = *ImGui::GetCurrentContext();
             if (id == 0 || (context.CurrentItemFlags & ImGuiItemFlags_Disabled) != 0) {
                 return false;
             }
             const ImGuiIO &io = context.IO;
             edit_session &edits = require_kit().edits();
+            // Keep the row's own id stable for reveals. Only a held click belongs to particular objects.
+            if (!target.empty()) {
+                id = ImHashData(target.data(), target.size(), id);
+            }
             const ImGuiID owner = ImHashStr("#paste_click", 0, id);
             const bool over = area.contains(math::vec2(io.MousePos.x, io.MousePos.y)) &&
               ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
@@ -3636,7 +3640,8 @@ namespace conjure::editor::kit {
         mPinPressed = mAltPinAt.has_value();
         mValueClicks = props.valueClicks;
         if (mValueClicks) {
-            mPasteRequested = claim_paste_click(id, rect{math::vec2(mSlots.status.max.x, area.min.y), area.max});
+            const rect values{math::vec2(mSlots.status.max.x, area.min.y), area.max};
+            mPasteRequested = claim_paste_click(id, values, props.pasteScope);
         }
         property_reveal *reveal = grid.mReveal;
         // A row draws its value whole (a vector's components, a matrix's cells), so a request for a part of it (a pin
@@ -3792,7 +3797,8 @@ namespace conjure::editor::kit {
         mAltPinAt = claim_alt_click(id, area, area, props.marks.pinnable && !props.marks.pinDisabled);
         mPinPressed = mAltPinAt.has_value();
         if (props.valueClicks) {
-            mPasteRequested = claim_paste_click(id, rect{math::vec2(slots.status.max.x, area.min.y), area.max});
+            const rect values{math::vec2(slots.status.max.x, area.min.y), area.max};
+            mPasteRequested = claim_paste_click(id, values, props.pasteScope);
         }
         property_reveal *reveal = grid.mReveal;
         mOpen = stored_open(id, props.defaultOpen);

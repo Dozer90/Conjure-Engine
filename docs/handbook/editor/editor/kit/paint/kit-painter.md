@@ -209,6 +209,14 @@ class CONJURE_API painter final
 
 <p>A convex shape through <code>points</code>, clockwise on the screen: filled with <code>fill</code>, then outlined with <code>edge</code>, <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>) centred on its sides, with sharp corners. <code>CLEAR</code> leaves either out. Nothing for fewer than three points, more than 16, or a point that is not finite.</p>
 
+<div class="function-declaration" id="function-polygon-2"><pre><code><span class="k">void</span> polygon(
+    std::span&lt;<span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>&gt; points,
+    <span class="k">const</span> <a href="../../theme/theme-colour.html">theme_colour</a> &amp;fill,
+    <span class="k">const</span> <a href="../../theme/theme-colour.html">theme_colour</a> &amp;edge,
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> thickness = <span class="mi">0.0</span>f) <span class="k">const</span>;</code></pre></div>
+
+<p>A convex polygon with literal colours, for Scene handles shaded from the current accent.</p>
+
 #### `polyline` {#function-polyline}
 
 <div class="function-declaration" id="function-polyline-1"><pre><code><span class="k">void</span> polyline(

@@ -1077,6 +1077,41 @@ TEST_SUITE("editor/ui/panels/volume_rows") {
         CHECK(view.number_of("fadeDistance", SHOWN) == 1.0f);
     }
 
+    TEST_CASE("volume_rows - a paste press cannot follow a change of selection") {
+        inspector view(3);
+        const auto selectPair = [&](usize first) {
+            (void) view.editor.ok("selection.set", core::json::object({
+              {"entities", core::json::array({view.volumes[first], view.volumes[2]})},
+            }));
+            view.refresh();
+        };
+        selectPair(0);
+        bool ordinary = false;
+        SUBCASE("paired tick and value") {}
+        SUBCASE("ordinary number") {
+            ordinary = true;
+        }
+        const auto at = view.label_at(ordinary ? "fadeDistance" : "exposureCompensation");
+        const auto before = view.component(0);
+        const auto depth = view.editor.context().undo().cursor();
+        editor_ui_test::use_panel_clipboard("1.5");
+        kit_test::key(ImGuiMod_Shift, true);
+        view.mouse(at, false);
+        view.mouse(at, true);
+        selectPair(1);
+        view.mouse(at, false);
+        kit_test::key(ImGuiMod_Shift, false);
+        view.draw();
+        for (usize i = 0; i < 3; ++i) {
+            CHECK(view.component(i) == before);
+        }
+        CHECK(view.editor.context().undo().cursor() == depth);
+        view.shift_click(ordinary ? "fadeDistance" : "exposureCompensation", ImGuiMouseButton_Left);
+        CHECK(view.editor.context().undo().cursor() == depth + 1);
+        CHECK(view.number_of(ordinary ? "fadeDistance" : "exposureCompensation", 1) == 1.5f);
+        CHECK(view.component(0) == before);
+    }
+
     TEST_CASE("volume_rows - Paste ticks and sets every volume in one step") {
         inspector view(2);
         view.set("overrideExposureCompensation", true, OTHER);

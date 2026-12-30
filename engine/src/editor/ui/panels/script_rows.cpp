@@ -245,6 +245,14 @@ namespace conjure::editor::ui {
         return true;
     }
 
+    u32 field_shape(const scripting::script_field_info *field) noexcept {
+        if (field == nullptr) {
+            return 0;
+        }
+        const bool list = field->kind == scripting::script_field_kind::LIST;
+        return 1 + static_cast<u32>(field->kind) * 256 + (list ? static_cast<u32>(field->elementKind) : 0);
+    }
+
     json_member_info script_member_info(
       const scripting::script_field_info *field, const engine::project *project
     ) {
@@ -252,6 +260,7 @@ namespace conjure::editor::ui {
         if (field == nullptr) {
             return known;
         }
+        known.declaredType = field_shape(field);
         known.list = field->kind == scripting::script_field_kind::LIST;
         if (known.list) {
             known.newItem = new_script_item(field->elementKind);

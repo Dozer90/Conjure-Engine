@@ -2869,8 +2869,12 @@ namespace conjure::editor::ui {
                 core::json::document next = rows.shown;
                 return next.set_pointer(place, pasted) && fits_script_field(*declared, next.root()[declared->name]);
             };
-            values.reset = [&reset](const property_field &) {
+            std::string resetField = {};
+            values.reset = [&](const property_field &field) {
                 reset = true;
+                if (const auto *declared = declaration(field.pointer.substr(fieldsPointer.size()))) {
+                    resetField = declared->name;
+                }
             };
             walk.values = &values;
             const bool drawnEdit = mDrawers->draw_json(title, fields, missing, section, walk);
@@ -2879,9 +2883,9 @@ namespace conjure::editor::ui {
                     if (moved.has_value()) {
                         moved->objects = selected->objects;
                     }
-                    edits.emplace_back(
-                      script_edit{.script = script, .shown = std::move(rows.shown), .reset = reset}, std::move(moved)
-                    );
+                    edits.emplace_back(script_edit{
+                      .script = script, .shown = std::move(rows.shown), .resetField = std::move(resetField),
+                    }, std::move(moved));
                 }
                 continue;
             }
@@ -2957,6 +2961,21 @@ namespace conjure::editor::ui {
         std::optional<kit::id_scope> targets = {};
         if (multi) {
             targets.emplace(mSelectionScope);
+        }
+        // A slot can stay put through a reorder while a different class or occurrence takes its place.
+        std::optional<kit::id_scope> scriptClass = {};
+        std::optional<kit::id_scope> occurrence = {};
+        if (scriptEntry && value != nullptr) {
+            const auto entries = value->root()["scripts"];
+            const auto hash = entries[*scriptEntry]["hash"].as_u64();
+            usize turn = 0;
+            for (usize index = 0; index < *scriptEntry; ++index) {
+                if (entries[index]["hash"].as_u64() == hash) {
+                    ++turn;
+                }
+            }
+            scriptClass.emplace(hash);
+            occurrence.emplace(turn);
         }
         if (section.menu_requested()) {
             mMenuAnchor = kit::rect{section.menu_at(), section.menu_at()};
