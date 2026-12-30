@@ -5,6 +5,8 @@
 
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -49,6 +51,45 @@ namespace conjure::editor {
         };
 
         using inventory = std::map<std::string, item, std::less<>>;
+
+        struct user_file {
+            std::string path = {};
+            std::string importer = {};
+            bool untitled = false;
+        };
+
+        // One per search. Count from the first changed revision, even if importing more files keeps
+        // resetting the quiet period. Only called while the index is newer than the one searched.
+        class usage_refresh {
+            private:
+                u64 mRevision = 0;
+                u32 mAge = 0;
+                u32 mQuiet = 0;
+
+            public:
+                [[nodiscard]] bool due(u64 revision) noexcept {
+                    mQuiet = mAge != 0 && mRevision == revision ? mQuiet + 1 : 0;
+                    mRevision = revision;
+                    ++mAge;
+                    return mQuiet >= 15 || mAge >= 60;
+                }
+        };
+
+        // Owned by the Properties panel, whose workspace is detached before the project's database goes away.
+        // Keep a complete answer through a refresh, but never through a change of asset or project.
+        class usage_search {
+            private:
+                struct work;
+                std::unique_ptr<work> mWork{};
+                std::optional<std::vector<user_file>> mLast = {};
+
+            public:
+                usage_search();
+                ~usage_search();
+
+                void cancel();
+                [[nodiscard]] const std::vector<user_file> *poll(editor_context &context, assets::asset_id id);
+        };
 
         // A model may name its side files in another letter case, which a case-insensitive volume finds as well.
         // Finds the one listed file such a spelling stands for, unless a file of its own has that spelling.

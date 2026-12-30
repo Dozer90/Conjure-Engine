@@ -175,6 +175,7 @@ namespace {
     /// what it copied and never the system's clipboard.
     /// </summary>
     std::string sClipboard = {};
+    constexpr auto REVEAL_LABEL = CONJURE_PLATFORM_WINDOWS ? "Open in Explorer" : "Show in folder";
 
     void capture_clipboard() {
         sClipboard.clear();
@@ -1702,6 +1703,82 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "blank", "cells", "music", "prefabs", "scenes"}));
     }
 
+    TEST_CASE("asset_browser_panel - copying follows the selection and revealing follows the clicked file") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        for (const std::string_view path : {"a.png", "b.png", "c.png"}) {
+            (void) editor_test::write_tiny_png(root / path);
+            (void) editor.ok("asset.import", core::json::object({{"source", path}}));
+        }
+        std::vector<std::filesystem::path> shown = {};
+        editor.context().set_file_opener([&](const std::filesystem::path &file, bool showInFolder) {
+            CHECK(showInFolder);
+            shown.push_back(file);
+            return core::result<void>::success();
+        });
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        capture_clipboard();
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto first = row_of(editor, panel, scope, "a.png");
+        const auto second = row_of(editor, panel, scope, "b.png");
+        auto &io = ImGui::GetIO();
+        const auto control = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        const auto add = [&](usize row) {
+            io.AddKeyEvent(control, true);
+            click(editor, panel, scope, row);
+            io.AddKeyEvent(control, false);
+            frames(scope, panel, editor, 2);
+        };
+        click(editor, panel, scope, second);
+        SUBCASE("three files in row order") {
+            add(first);
+            add(row_of(editor, panel, scope, "c.png"));
+            click_asset_menu(editor, panel, scope, second, "copy_relative_path");
+            CHECK(sClipboard == "assets://a.png\nassets://b.png\nassets://c.png");
+            click_asset_menu(editor, panel, scope, first, "copy_path");
+            CHECK(sClipboard == dropped_path((root / "a.png").make_preferred()) + "\n" +
+              dropped_path((root / "b.png").make_preferred()) + "\n" + dropped_path((root / "c.png").make_preferred()));
+            click_asset_menu(editor, panel, scope, second, "copy_uuid");
+            CHECK(sClipboard == uuid_of(editor, "a.png") + "\n" + uuid_of(editor, "b.png") + "\n" +
+              uuid_of(editor, "c.png"));
+            click_asset_menu(editor, panel, scope, second, "show_in_folder");
+            CHECK(shown == std::vector<std::filesystem::path>{root / "b.png"});
+        }
+        SUBCASE("a folder and a file") {
+            add(row_of(editor, panel, scope, "scenes"));
+            click_asset_menu(editor, panel, scope, second, "copy_relative_path");
+            CHECK(sClipboard == "assets://scenes\nassets://b.png");
+            right_click(editor, panel, scope, second);
+            const auto &copy = CONJURE_REQUIRE_NOT_NULL(record().find("copy_uuid"));
+            CHECK(has_flag(copy.state, kit::item_state_flags::DISABLED));
+        }
+        SUBCASE("a source removed outside the editor") {
+            const auto id = uuid_of(editor, "b.png");
+            REQUIRE(std::filesystem::remove(root / "b.png"));
+            right_click(editor, panel, scope, second);
+            const auto disabled = [](std::string_view key) {
+                return has_flag(CONJURE_REQUIRE_NOT_NULL(record().find(key)).state, kit::item_state_flags::DISABLED);
+            };
+            CHECK(disabled("show_in_folder"));
+            CHECK_FALSE(disabled("copy_relative_path"));
+            CHECK_FALSE(disabled("copy_path"));
+            CHECK_FALSE(disabled("copy_uuid"));
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("copy_uuid")).id);
+            frames(scope, panel, editor, 2);
+            CHECK(sClipboard == id);
+        }
+        SUBCASE("the tree root") {
+            const auto tree = items_of(kit::widget_kind::TREE_ROW);
+            REQUIRE_FALSE(tree.empty());
+            right_click_at(editor, panel, scope, tree.front().bounds.centre());
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("copy_relative_path")).id);
+            frames(scope, panel, editor, 2);
+            CHECK(sClipboard == "assets://");
+        }
+    }
+
     TEST_CASE("regression - an open row menu never acts on the asset that a new row puts in its place") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path assets = editor.project_directory() / "assets";
@@ -1714,7 +1791,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
         right_click(editor, panel, scope, row_of(editor, panel, scope, "b.png"));
-        REQUIRE(menu_labels().size() == 7);
+        REQUIRE(menu_labels().size() == 10);
         CHECK(panel.selected_path() == "assets://b.png");
         const kit::record_item *item = record().find(asset_browser_panel::DELETE_ITEM);
         REQUIRE(item != nullptr);
@@ -1734,7 +1811,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::is_regular_file(assets / "a.png"));
         // Opened again, it is b.png's.
         right_click(editor, panel, scope, row_of(editor, panel, scope, "b.png"));
-        CHECK(menu_labels().size() == 7);
+        CHECK(menu_labels().size() == 10);
         ImGui::ActivateItemByID(record().find(asset_browser_panel::DELETE_ITEM)->id);
         frames(scope, panel, editor, 3);
         CHECK_FALSE(std::filesystem::exists(assets / "b.png"));
@@ -2088,7 +2165,10 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const std::optional<usize> scenes = listed_row("scenes");
         REQUIRE(scenes.has_value());
         right_click(editor, panel, scope, *scenes);
-        CHECK(menu_labels() == std::vector<std::string>{"Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Delete Del"});
+        CHECK(menu_labels() == std::vector<std::string>{
+          "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", REVEAL_LABEL,
+          "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
+        });
         ImGui::ClosePopupsExceptModals();
         frames(scope, panel, editor, 2);
         CHECK(menu_labels().empty());
@@ -3292,12 +3372,12 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         for (const std::string_view key : {"open_script", "show_in_folder"}) {
             right_click_at(editor, panel, scope, point);
             CHECK(menu_labels() == std::vector<std::string>{
-              "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Properties", "Open script", "Show in folder",
-              "Reimport", "Copy UUID", "Delete Del",
+              "Properties", "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Open script", "Reimport",
+              REVEAL_LABEL, "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
             });
             const auto items = items_of(kit::widget_kind::MENU_ITEM);
-            REQUIRE(items.size() == 9);
-            CHECK(has_flag(items[2].state, kit::item_state_flags::DISABLED));
+            REQUIRE(items.size() == 11);
+            CHECK(has_flag(items[3].state, kit::item_state_flags::DISABLED));
             const auto separators = items_of(kit::widget_kind::SEPARATOR);
             CHECK(std::any_of(separators.begin(), separators.end(), [&](const kit::record_item &item) {
                 return item.bounds.centre().y > items[5].bounds.max.y &&
@@ -3350,7 +3430,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         double_click(editor, panel, scope, row);
         right_click(editor, panel, scope, row);
         CHECK(menu_labels() == std::vector<std::string>{
-          "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Properties", "Reimport", "Copy UUID", "Delete Del",
+          "Properties", "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Reimport",
+          REVEAL_LABEL, "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
         });
         CHECK(attempts == 1);
     }
@@ -3941,8 +4022,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         right_click(editor, panel, scope, row_of(editor, panel, scope, "scenes/test.scene.json"));
         CHECK(panel.selected_path() == TEST_SCENE);
         CHECK(menu_labels() == std::vector<std::string>{
-          "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Properties", "Reimport", "Open scene",
-          "Copy UUID", "Delete Del",
+          "Properties", "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Reimport", "Open scene",
+          REVEAL_LABEL, "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
         });
         // Delete is the error tone's: a destructive action.
         const kit::record_item *remove = record().find(asset_browser_panel::DELETE_ITEM);
@@ -3956,8 +4037,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         // On a prefab: Instantiate instead.
         right_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
         CHECK(menu_labels() == std::vector<std::string>{
-          "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Properties", "Reimport", "Instantiate",
-          "Copy UUID", "Delete Del",
+          "Properties", "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Reimport", "Instantiate",
+          REVEAL_LABEL, "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
         });
         frames(scope, panel, editor, 1);
 
@@ -4686,7 +4767,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         if (menu) {
             right_click_at(editor, panel, scope, point);
             REQUIRE(menu_labels() == std::vector<std::string>{
-              "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Delete Del",
+              "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", REVEAL_LABEL,
+              "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
             });
             ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::DELETE_ITEM)).id);
         } else {
@@ -5666,8 +5748,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
                 return std::find(labels.begin(), labels.end(), item) != labels.end();
             }));
             CHECK(menu_labels() == std::vector<std::string>{
-              "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Properties", "Reimport", std::string(item),
-              "Copy UUID", "Delete Del",
+              "Properties", "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Reimport", std::string(item),
+              REVEAL_LABEL, "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
             });
         };
         frames(scope, panel, editor, 3);
@@ -5770,14 +5852,18 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         right_click_at(editor, panel, scope, tile_at("two").bounds.centre());
         CHECK(panel.selected_path() == "assets://two.png");
         CHECK(menu_labels() == std::vector<std::string>{
-          "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Properties", "Reimport", "Copy UUID", "Delete Del",
+          "Properties", "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Reimport",
+          REVEAL_LABEL, "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
         });
         ImGui::ActivateItemByID(record().find(asset_browser_panel::COPY_UUID_ITEM)->id);
         frames(scope, panel, editor, 2);
         CHECK(std::string_view(ImGui::GetClipboardText()) == uuid_of(editor, "two.png"));
         // A folder offers Delete only.
         right_click_at(editor, panel, scope, tile_at("scenes").bounds.centre());
-        CHECK(menu_labels() == std::vector<std::string>{"Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Delete Del"});
+        CHECK(menu_labels() == std::vector<std::string>{
+          "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", REVEAL_LABEL,
+          "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
+        });
         ImGui::ClosePopupsExceptModals();
         frames(scope, panel, editor, 2);
         CHECK(menu_labels().empty());
@@ -6541,8 +6627,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const usize before = editor.context().undo().size();
         right_click_at(editor, panel, scope, point);
         REQUIRE(menu_labels() == std::vector<std::string>{
-          "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Properties", "Reimport", "Create prefab",
-          "Copy UUID", "Delete Del",
+          "Properties", "Rename F2", "Cut Ctrl+X", "Duplicate Ctrl+D", "Reimport", "Create prefab",
+          REVEAL_LABEL, "Copy Path", "Copy Relative Path", "Copy UUID", "Delete Del",
         });
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("create_prefab")).id);
         frames(scope, panel, editor, 2);

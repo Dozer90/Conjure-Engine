@@ -32,7 +32,8 @@ core/themes/           the built-in themes (*.conjure-theme.json) and embed_buil
 core/commands/         one file per command group (session, editor, theme, history, console, project, scene,
                        entity, component, asset, prefab, script, play, input, view, render, physics, selection,
                        reflection, modules, profiler, game_ui) plus command_support.{h,cpp}; asset_usage (who names an
-                       asset), asset_resolution* (deleting with those users rewritten), asset_move*, asset_duplicate*,
+                       asset, also the background Used By search in Properties), asset_resolution* (deleting with
+                       those users rewritten), asset_move*, asset_duplicate*,
                        asset_undo_files, material_edit and model_prefab hold the larger asset commands
 core/game_ui/          game_ui_codegen (private): the C# facades of the project's UI documents (below)
 core/commands/commands_project  project.create writes an optional Simple or Empty startup scene in a private world

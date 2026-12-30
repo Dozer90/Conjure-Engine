@@ -573,20 +573,26 @@ Right-click a file for its menu:
 
 | Item | What it does |
 |---|---|
-| **Rename** (F2), **Cut** (Ctrl+X), **Duplicate** (Ctrl+D), **Paste** (Ctrl+V) | renames, moves, or copies the file; **Paste** is there for a folder, once you have cut something ([Renaming, moving, and deleting files](#renaming-moving-and-deleting-files)) |
 | **Properties** | shows what the file is and how it is imported ([Properties](#properties)) |
+| **Rename** (F2), **Cut** (Ctrl+X), **Duplicate** (Ctrl+D), **Paste** (Ctrl+V) | renames, moves, or copies the file. **Paste** appears on folders once you have cut something ([Renaming, moving, and deleting files](#renaming-moving-and-deleting-files)) |
 | **Open script** | opens the script, as a double-click does (scripts only) |
-| **Show in folder** | shows the script's file in your file manager (scripts only) |
 | **Reimport** | imports the asset again from its source file. What uses it picks up the new version once that has loaded, and an asset that had failed to load is tried again; prefab copies already placed in a scene stay as they are (**Revert** on one rebuilds it from the prefab). For a model it also renews [its prefab](#models-and-their-prefabs) |
 | **Change to music** or **Change to sound** | changes what an audio file is ([Music and sounds](#music-and-sounds)) |
 | **Open scene** | opens it (scenes only) |
 | **Create prefab** | makes a prefab from the model, beside it (models only; [Models and their prefabs](#models-and-their-prefabs)) |
 | **Instantiate** | adds an instance of the prefab to the scene (prefabs only) |
+| **Open in Explorer** (**Show in folder** on Linux and macOS) | shows the file you right-clicked in your file manager. If the file is missing, you can still copy its paths and UUID |
+| **Copy Path** | copies the full path on your computer |
+| **Copy Relative Path** | copies the path you see when you hover over the file, such as `assets://textures/brick.png` |
 | **Copy UUID** | copies the asset's UUID, to paste into an asset slot in the Inspector |
 | **Delete** (Del) | deletes the asset's file; **Undo** brings it back, unless [another file has taken its place](#files-you-changed-outside-the-editor) or the file was [too large to undo](#changes-too-large-to-undo) |
 
-A folder has **Rename**, **Cut**, **Duplicate**, **Paste**, and **Delete** in its menu, in the tree as well as beside
-it. The keys work while the tree, the list, or the tiles have the keyboard. A click gives it to them, and the arrow keys
+You can also open a folder in your file manager or copy its path from the tree, list, or tiles. The top folder's
+relative path is `assets://`. Select several items and right-click one of them to copy one path or UUID per line.
+Folders have no UUID, so **Copy UUID** is dimmed if you select even one folder.
+
+A folder's menu also has **Rename**, **Cut**, **Duplicate**, **Paste**, and **Delete**.
+The keys work while the tree, the list, or the tiles have the keyboard. A click gives it to them, and the arrow keys
 then move the selection. **Edit > Delete Selection** always means the entities selected in the scene.
 
 <!-- screenshot: editor-tour/assets-menu: the Assets panel's row menu open over a prefab row, pointer on Instantiate; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
@@ -846,6 +852,10 @@ From top to bottom you see:
   for example, a stereo file has one channel here.
 - **File:** its folder, size, the time it was last changed, in UTC, and its UUID. Right-click a row here or among the
   facts above it and choose **Copy value** to copy it.
+- **Used By** lists the scenes, prefabs, and other files that use this asset. For example, select a texture to see
+  which materials use it. You can keep working while **Searching...** is shown. Each file appears once. Hover over a
+  name for its path, or click to show the file in [Assets](#assets). The open scene counts your unsaved changes.
+  A scene you have yet to give a file name appears by name only.
 
 #### Import settings
 

@@ -33,6 +33,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -2815,20 +2816,18 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
-        mMove->actions(context, *this, row.selection_key(), false, true, row.script);
         if (row.folder) {
+            mMove->actions(context, *this, row.path, false, true);
             draw_folder_delete(context, row.path);
             return;
         }
         if (kit::menu_item(PROPERTIES_ITEM, {.label = "Properties"})) {
             mPropertiesRequest = properties_request{row.uuid, true};
         }
+        mMove->actions(context, *this, row.uuid, false, true, row.script);
         if (row.script) {
             if (kit::menu_item(OPEN_SCRIPT_ITEM, {.label = "Open script"})) {
                 open_asset_script(context, row.path, false);
-            }
-            if (kit::menu_item(SHOW_IN_FOLDER_ITEM, {.label = "Show in folder"})) {
-                open_asset_script(context, row.path, true);
             }
             kit::menu_separator();
         }
@@ -2870,16 +2869,85 @@ namespace conjure::editor::ui {
                 instantiate_prefab(context, row.uuid);
             }
         }
-        if (kit::menu_item(COPY_UUID_ITEM, {.label = "Copy UUID"})) {
-            kit::set_clipboard_text(row.uuid);
-        }
-        kit::menu_separator();
+        draw_location(context, row.path, &row);
         if (kit::menu_item(DELETE_ITEM, {.label = "Delete", .shortcut = "Del", .emphasis = kit::tone::ERR})) {
             request_delete(context, row.uuid, row.path);
         }
     }
 
+    void asset_browser_panel::draw_location(editor_context &context, const std::string &path, const asset_row *file) {
+        const auto &picked = mMove->picked;
+        const bool multiple = picked.size() > 1 && picked.contains(file ? file->uuid : path);
+        const bool hasFolder = !file || (multiple && std::ranges::any_of(picked, [](const std::string &key) {
+            return key.starts_with(ASSET_PATH_SCHEME);
+        }));
+        const auto *project = context.project();
+        const auto root = project ? project->assets_directory() : std::filesystem::path();
+        const auto relative = std::string_view(path).substr(ASSET_PATH_SCHEME.size());
+        const auto source = root / support::path_from_utf8(relative);
+        std::error_code error = {};
+        const bool present = project && (file ? std::filesystem::is_regular_file(source, error) :
+          std::filesystem::is_directory(source, error));
+        if (file || path != ASSET_PATH_SCHEME || !mMove->cut.empty()) {
+            kit::menu_separator();
+        }
+        constexpr auto REVEAL = CONJURE_PLATFORM_WINDOWS ? "Open in Explorer" : "Show in folder";
+        if (kit::menu_item(SHOW_IN_FOLDER_ITEM, {.label = REVEAL, .enabled = present})) {
+            if (!file) {
+                open_asset_folder(context, relative);
+            } else if (file->script) {
+                open_asset_script(context, path, true);
+            } else if (const auto &open = context.file_opener()) {
+                const auto shown = open(source, true);
+                if (!shown.has_value()) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR, "{}", support::failure_text("Couldn't show the file.", shown.get_error().message())
+                    );
+                }
+            } else {
+                CONJURE_LOG_WARN(LOG_EDITOR, "This session has no desktop to show files on.");
+            }
+        }
+        const bool disk = kit::menu_item(COPY_PATH_ITEM, {.label = "Copy Path", .enabled = project != nullptr});
+        const bool asset = kit::menu_item(COPY_RELATIVE_ITEM, {.label = "Copy Relative Path"});
+        const bool uuid = kit::menu_item(COPY_UUID_ITEM, {.label = "Copy UUID", .enabled = !hasFolder});
+        kit::menu_separator();
+        if (!disk && !asset && !uuid) {
+            return;
+        }
+
+        std::string lines = {};
+        const auto append = [&](std::string_view name, std::string_view id) {
+            if (!lines.empty()) {
+                lines += '\n';
+            }
+            if (disk) {
+                name.remove_prefix(ASSET_PATH_SCHEME.size());
+                lines += support::native_path_text(name.empty() ? root : root / support::path_from_utf8(name));
+            } else {
+                lines += uuid ? id : name;
+            }
+        };
+        if (multiple) {
+            // Match display order. The tree also allows picking folders outside the table's current directory.
+            for (const auto &folder : mFolders) {
+                if (picked.contains(folder.full)) {
+                    append(folder.full, {});
+                }
+            }
+            for (const auto &row : mRows) {
+                if (!row.folder && picked.contains(row.uuid)) {
+                    append(row.path, row.uuid);
+                }
+            }
+        } else {
+            append(path, file ? std::string_view(file->uuid) : std::string_view());
+        }
+        kit::set_clipboard_text(lines);
+    }
+
     void asset_browser_panel::draw_folder_delete(editor_context &context, const std::string &path) {
+        draw_location(context, path, nullptr);
         const auto reason = folder_delete_block(context, path);
         if (kit::menu_item(DELETE_ITEM, {
               .label = "Delete", .shortcut = "Del", .emphasis = kit::tone::ERR, .enabled = reason.empty()

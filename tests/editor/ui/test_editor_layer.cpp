@@ -14,10 +14,13 @@
 #include "editor/kit/text/baked_characters.h"
 #include "editor/kit/typography.h"
 
+#include "conjure/assets/asset_database.h"
+#include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/json.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_error.h"
@@ -37,6 +40,7 @@
 #include "conjure/editor/ui/editor_panel.h"
 #include "conjure/editor/ui/editor_workspace.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/start_screen.h"
 #include "conjure/editor/undo_stack.h"
@@ -74,10 +78,13 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <semaphore>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 // editor_layer.h: the engine layer that owns the workspace and is the context's UI host while attached.
 
@@ -216,6 +223,95 @@ namespace {
         }));
         pump_frames(application, 2);
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // Hold the lookup of the model using the selected image. Only the background reader waits. The
+    // test restores the project's mount table in the context before it requests the next project.
+    struct held_model final : core::vfs::file_system {
+        core::vfs::file_system *files = nullptr;
+        std::binary_semaphore resume{0};
+        std::atomic<bool> claimed = false;
+        std::atomic<bool> waiting = false;
+        std::atomic<bool> exited = false;
+        bool heldAtDetach = false;
+        bool joinedBeforeShutdown = false;
+
+        core::result<core::vfs::file_stat> stat(std::string_view path) override {
+            if (path == "assets://tree.gltf" && !core::jobs::is_main_thread() && !claimed.exchange(true)) {
+                auto file = files->open_read(path);
+                if (file.has_value()) {
+                    struct exit_signal {
+                        std::atomic<bool> &done;
+                        ~exit_signal() { done.store(true); }
+                    };
+                    // A returned file call alone would not prove that the worker has finished.
+                    thread_local const exit_signal onExit{exited};
+                    (void) onExit;
+                    waiting.store(true);
+                    resume.acquire();
+                }
+            }
+            return files->stat(path);
+        }
+
+        core::result<void> enumerate(
+          std::string_view directory,
+          core::vfs::enumerate_flags flags,
+          const core::vfs::enumerate_callback &callback
+        ) override {
+            return files->enumerate(directory, flags, callback);
+        }
+
+        core::result<std::vector<std::byte>> read_file(std::string_view path) override {
+            return files->read_file(path);
+        }
+
+        core::result<void> write_file(std::string_view path, std::span<const std::byte> data) override {
+            return files->write_file(path, data);
+        }
+
+        core::result<void> write_file_atomic(std::string_view path, std::span<const std::byte> data) override {
+            return files->write_file_atomic(path, data);
+        }
+
+        core::result<void> rename(std::string_view from, std::string_view to) override {
+            return files->rename(from, to);
+        }
+
+        core::result<void> remove(std::string_view path) override {
+            return files->remove(path);
+        }
+
+        core::result<void> create_directories(std::string_view path) override {
+            return files->create_directories(path);
+        }
+
+        core::result<std::unique_ptr<core::vfs::file>> open_read(std::string_view path) override {
+            return files->open_read(path);
+        }
+    };
+
+    // Reverse detach order brackets the real editor layer with these two observations.
+    struct lookup_witness final : engine::layer {
+        held_model &model;
+        editor_layer *ui = nullptr;
+
+        explicit lookup_witness(held_model &file, editor_layer *panel = nullptr) :
+            layer("lookup witness"),
+            model(file),
+            ui(panel) {}
+
+        void on_detach(engine::engine_context &context) override {
+            if (!ui) {
+                model.heldAtDetach = model.waiting.load() && !model.exited.load();
+                model.resume.release();
+                return;
+            }
+            model.joinedBeforeShutdown = ui->workspace() == nullptr && model.exited.load() &&
+              context.assetDatabase && context.assetDatabase->find_by_path("assets://tree.gltf").has_value();
+        }
+    };
+#endif
 
     // Keep the last activity after close so a missed stage or an early reveal is visible to the test.
     struct layer_startup_window final : startup_window {
@@ -757,6 +853,63 @@ TEST_SUITE("editor/ui/editor_layer") {
         }
         layer.on_detach(live_context());
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_layer - switching projects joins a held Used By lookup before the old database closes") {
+        const testing::temp_directory config = {};
+        const testing::temp_directory parent = {};
+        held_model model;
+        editor_application application = {};
+        auto options = editor_test::scratch_editor_options(config.path());
+        options.headless = false;
+        options.engineArguments.emplace_back("--headless");
+        CONJURE_REQUIRE_OK(application.initialise(options, [&](editor_context &context) {
+            auto ui = std::make_unique<editor_layer>(context);
+            if (context.has_project() && !model.files) {
+                context.engine().layers().push_layer(std::make_unique<lookup_witness>(model, ui.get()));
+            }
+            return ui;
+        }));
+        pump_frames(application, 2);
+        create_and_open(application, parent.path(), "ProjectA");
+        auto &context = application.context();
+        const auto assets = context.project()->assets_directory();
+        (void) editor_test::write_tiny_png(assets / "leaf.png");
+        editor_test::write_file_with_folders(assets / "tree.gltf",
+          R"({"asset":{"version":"2.0"},"images":[{"uri":"leaf.png"}],"textures":[{"source":0}]})");
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto leaf = database.add_file("assets://leaf.png");
+        const auto tree = database.add_file("assets://tree.gltf");
+        CONJURE_REQUIRE_OK(leaf);
+        CONJURE_REQUIRE_OK(tree);
+        const std::array ids = {leaf.value(), tree.value()};
+        auto &jobs = CONJURE_REQUIRE_NOT_NULL(context.engine_context().jobs);
+        CONJURE_REQUIRE_OK(database.import(ids, jobs));
+        REQUIRE(database.owners_of_side_file("assets://leaf.png") == std::vector{tree.value()});
+        application.engine().layers().push_overlay(std::make_unique<lookup_witness>(model));
+        pump_frames(application, 2);
+        auto &ui = CONJURE_REQUIRE_NOT_NULL(live_layer<editor_layer>(application));
+        auto &workspace = CONJURE_REQUIRE_NOT_NULL(ui.workspace());
+        constexpr auto PANEL = asset_properties_panel::REGISTRY_NAME;
+        REQUIRE(workspace.show_panel(PANEL));
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_properties_panel *>(workspace.find_panel(PANEL)));
+        model.files = &context.filesystem();
+        context.engine_context().filesystem = &model;
+        panel.show(leaf.value(), true);
+        const bool entered = editor_test::step_until([&] { pump_frames(application, 1); }, [&] {
+            return model.waiting.load();
+        });
+        context.engine_context().filesystem = model.files;
+        REQUIRE(entered);
+        create_and_open(application, parent.path(), "ProjectB");
+        CHECK(model.heldAtDetach);
+        CHECK(model.joinedBeforeShutdown);
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(application.context().asset_database()).find_by_path(
+          "assets://tree.gltf"
+        ).has_value());
+        application.shutdown();
+    }
+#endif
 
     TEST_CASE("editor_layer - after two project opens a file dropped on the window reaches the Assets panel of the "
       "engine that runs now") {

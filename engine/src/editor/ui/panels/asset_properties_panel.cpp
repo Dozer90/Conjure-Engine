@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
 
+#include "editor/core/commands/asset_usage.h"
 #include "editor/core/import_facts.h"
 #include "editor/core/import_help.h"
 #include "editor/kit/widget_look.h"
@@ -311,6 +312,51 @@ namespace conjure::editor::ui {
             .kind = kit::widget_kind::CONTAINER, .interactive = false, .hoverable = false, .focusable = false,
         };
 
+        void property_users(
+          kit::property_grid &grid,
+          kit::rect body,
+          const std::vector<resolving::user_file> *users
+        ) {
+            kit::property_section section(grid, "used_by", {.title = "Used By"});
+            if (!section.open()) {
+                return;
+            }
+            if (!users || users->empty()) {
+                section.note(users ? "Not used by any scene or prefab" : "Searching...");
+                return;
+            }
+            auto &kit = kit::require_kit();
+            const auto height = kit.tokens().px(kit::metric::CONTROL_SMALL);
+            const auto list = section.place({0.0f, height * static_cast<f32>(users->size())});
+            const auto offset = std::max(0.0f, body.min.y - list.min.y);
+            const auto first = static_cast<usize>(offset / height);
+            for (usize index = first; index < users->size(); ++index) {
+                const auto top = list.min.y + height * static_cast<f32>(index);
+                if (top >= body.max.y) {
+                    break;
+                }
+                const auto &file = (*users)[index];
+                const auto path = std::string_view(file.path);
+                const auto name = file.untitled ? path : path.substr(path.rfind('/') + 1);
+                const kit::button_props props = {
+                  .label = name,
+                  .icon = look_of_asset(file.importer).icon,
+                  .look = kit::button_look::GHOST,
+                  .height = kit::control_height::SMALL,
+                  .compact = true,
+                };
+                const auto width = std::min(list.width(), kit::measure(props, kit.metrics(), kit.tokens()).x);
+                const kit::disabled_scope disabled(file.untitled || !path.starts_with("assets://"));
+                if (kit::button(path, props, kit::rect::at({list.min.x, top}, {width, height}))) {
+                    // The workspace routes links as assets/folder/file. Keep the hover in Assets' URI spelling.
+                    kit.follow_link(std::format("assets/{}", path.substr(std::string_view("assets://").size())));
+                }
+                if (!file.untitled) {
+                    (void) kit::tooltip(path);
+                }
+            }
+        }
+
         void property_head(std::string_view name, std::string_view kind, asset_tile_look look, bool &locked) {
             auto &kit = kit::require_kit();
             // Private to the file head, like a module's own glyph. The general icon catalogue is unchanged.
@@ -448,6 +494,7 @@ namespace conjure::editor::ui {
     }
 
     struct asset_properties_panel::state {
+        resolving::usage_search users{};
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         material_properties paint = {};
         sprite_sheet_window cutting{};
@@ -908,7 +955,8 @@ namespace conjure::editor::ui {
     asset_properties_panel::~asset_properties_panel() = default;
 
     void asset_properties_panel::show(const assets::asset_id &id, bool explicitOpen) {
-        if (!id.is_null() && (explicitOpen || (is_open() && !mState->locked))) {
+        if (!id.is_null() && id != shown() && (explicitOpen || (is_open() && !mState->locked))) {
+            mState->users.cancel();
             mState->id = id;
         }
     }
@@ -1073,6 +1121,9 @@ namespace conjure::editor::ui {
 
     void asset_properties_panel::update(editor_context &context) {
         auto &data = *mState;
+        if (!is_open()) {
+            data.users.cancel();
+        }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         data.paint.update(context, is_open() ? shown() : assets::asset_id{});
         if (!is_open()) {
@@ -1164,6 +1215,7 @@ namespace conjure::editor::ui {
         }
 #endif
         if (!file) {
+            data.users.cancel();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             if (!data.shownPart.is_null() && data.shownPart == shown() && database &&
               database->find(data.listedModel)) {
@@ -1288,6 +1340,7 @@ namespace conjure::editor::ui {
                 property_notice(data.paint.problem(), kit::colour_token::WARNING);
             }
             if (part) {
+                property_users(grid, shell.body(), data.users.poll(context, file->id));
                 return;
             }
         }
@@ -1306,5 +1359,6 @@ namespace conjure::editor::ui {
             }
         }
         property_file(grid, *file, path);
+        property_users(grid, shell.body(), data.users.poll(context, file->id));
     }
 }

@@ -141,6 +141,8 @@ namespace conjure::editor::ui {
             static constexpr std::string_view OPEN_SCENE_ITEM = "open_scene";
             static constexpr std::string_view CREATE_PREFAB_ITEM = "create_prefab";
             static constexpr std::string_view INSTANTIATE_ITEM = "instantiate";
+            static constexpr std::string_view COPY_PATH_ITEM = "copy_path";
+            static constexpr std::string_view COPY_RELATIVE_ITEM = "copy_relative_path";
             static constexpr std::string_view COPY_UUID_ITEM = "copy_uuid";
             static constexpr std::string_view DELETE_ITEM = "delete";
             static constexpr std::string_view MISSING_DIALOG_KEY = "remove_missing";
@@ -521,6 +523,11 @@ namespace conjure::editor::ui {
             /// The tree of folders, 'width' wide, and what a click or a key in it asks for.
             /// </summary>
             void draw_folders(editor_context &context, f32 width, bool deletePressed);
+
+            /// <summary>
+            /// Shows the clicked entry in the file manager or copies the selected paths or identifiers.
+            /// </summary>
+            void draw_location(editor_context &context, const std::string &path, const asset_row *file);
 
             /// <summary>
             /// One folder action for the tree, the table and the tiles. The preview supplies the token and the

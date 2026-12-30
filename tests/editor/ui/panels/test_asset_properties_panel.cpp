@@ -7,6 +7,8 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/core/commands/asset_usage.h"
+
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/jobs/job_system.h"
@@ -19,10 +21,13 @@
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/widget.h"
+#include "conjure/editor/ui/editor_workspace.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "gltf_test_builder.h"
@@ -36,6 +41,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -175,7 +181,231 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/asset_properties_panel") {
+    TEST_CASE("asset_properties_panel - Used By waits for 15 quiet polls but starts again on poll 60 at latest") {
+        resolving::usage_refresh quiet;
+        CHECK_FALSE(quiet.due(100));
+        for (int poll = 1; poll < 15; ++poll) {
+            CHECK_FALSE(quiet.due(100));
+        }
+        CHECK(quiet.due(100));
+
+        resolving::usage_refresh busy;
+        for (u64 poll = 1; poll < 60; ++poll) {
+            CHECK_FALSE(busy.due(100 + poll / 10));
+        }
+        CHECK(busy.due(106));
+    }
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset_properties_panel - Used By reaches object 2048 in one frame with up to 64 scripts") {
+        properties_view view;
+        auto &editor = view.editor;
+        const auto image = view.add("brick.png");
+        view.panel.show(image, true);
+        constexpr auto NONE = "Not used by any scene or prefab";
+        view.wait_for(NONE);
+        u32 scripted = 0;
+        SUBCASE("ordinary objects") {}
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        SUBCASE("the first 64 have scripts") { scripted = 64; }
+        SUBCASE("the 65th waits until the next frame") { scripted = 65; }
+#endif
+        for (u32 index = 0; index < scripted; ++index) {
+            const auto entity = editor.create_entity("Actor");
+            const auto fields = index == 64 ? core::json::object({{"Map", image.to_string()}}) :
+              core::json::document::object();
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", entity}, {"className", "Game.Actor"}, {"fields", fields}
+            }));
+        }
+        const u32 plain = 2047 - scripted;
+        std::vector<ecs::entity> roots(plain);
+        CONJURE_REQUIRE_OK(editor.scene().create_entities(plain, ecs::NULL_ENTITY, ecs::NULL_ENTITY, roots));
+        const auto last = editor.create_entity("Last");
+        if (scripted != 65) {
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", last}, {"type", "sprite"}, {"value", core::json::object({{"texture", image.to_string()}})}
+            }));
+        }
+        REQUIRE(editor.scene().roots().size() == 2048);
+        view.frame();
+        if (scripted == 65) {
+            CHECK(view.shows(NONE));
+            CHECK_FALSE(view.shows("test.scene.json"));
+            view.frame();
+        }
+        CHECK(view.shows("test.scene.json"));
+    }
+
+    TEST_CASE("asset_properties_panel - Used By keeps the last answer through a drag until the same scene settles") {
+        properties_view view;
+        auto &editor = view.editor;
+        const auto image = view.add("brick.png");
+        view.panel.show(image, true);
+        constexpr auto NONE = "Not used by any scene or prefab";
+        view.wait_for(NONE);
+        std::vector<ecs::entity> roots(2048);
+        CONJURE_REQUIRE_OK(editor.scene().create_entities(2048, ecs::NULL_ENTITY, ecs::NULL_ENTITY, roots));
+        const auto sprite = editor.create_entity("Last");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sprite}, {"type", "sprite"}, {"value", core::json::object({{"texture", image.to_string()}})}
+        }));
+        for (int edit = 0; edit < 3; ++edit) {
+            editor.context().set_scene_dirty(true);
+            view.frame();
+            CHECK(view.shows(NONE));
+            CHECK_FALSE(view.shows("Searching..."));
+            CHECK_FALSE(view.shows("test.scene.json"));
+        }
+        view.frame();
+        CHECK(view.shows("test.scene.json"));
+        CHECK_FALSE(view.shows(NONE));
+    }
+
+    TEST_CASE("asset_properties_panel - Used By lists each saved user once and reveals the right file") {
+        properties_view view;
+        auto &editor = view.editor;
+        const auto image = view.add("brick.png");
+        const auto root = editor.project_directory() / "assets";
+        const auto texture = image.to_string();
+        const auto material = "{\"textures\":{\"baseColour\":\"" + texture + "\",\"emissive\":\"" + texture + "\"}}";
+        editor_test::write_file_with_folders(root / "paint.cmat", material);
+        (void) editor.ok("asset.import", core::json::object({{"source", "paint.cmat"}}));
+        const auto sprite = editor.create_entity("Sprite");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sprite}, {"type", "sprite"}, {"value", core::json::object({{"texture", texture}})}
+        }));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", sprite}, {"path", "prefabs/brick"}}));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", core::json::object({{"name", "Next"}}));
+        view.panel.show(image, true);
+        view.frame();
+        CHECK(view.shows("Searching..."));
+        view.wait_for("brick.prefab.json");
+        CHECK(view.shows("test.scene.json"));
+        CHECK(view.shows("paint.cmat"));
+        auto &kit = view.uiKit.kit();
+        const auto &record = kit.record();
+        CHECK(std::ranges::count_if(record.items(), [&](const auto &item) {
+            return record.text_of(item) == "paint.cmat";
+        }) == 1);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(record.find("assets://prefabs/brick.prefab.json"));
+        view.scope.set_mouse(row.bounds.centre(), false);
+        view.frame();
+        view.activate("assets://prefabs/brick.prefab.json");
+        const auto link = kit.take_link();
+        CHECK(link == "assets/prefabs/brick.prefab.json");
+        // Give the link back to the workspace. It brings Assets forward and selects the file.
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        kit.follow_link(link);
+        workspace.update(editor.context());
+        view.scope.begin_frame();
+        {
+            const editor_test::kit_frame frame(editor.context());
+            workspace.draw(editor.context());
+        }
+        view.scope.end_frame();
+        auto &browser = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_browser_panel *>(workspace.find_panel("assets")));
+        CHECK(browser.is_open());
+        CHECK(browser.selected_path() == "assets://prefabs/brick.prefab.json");
+    }
+
+    TEST_CASE("asset_properties_panel - Used By follows unsaved additions and removals including Undo") {
+        properties_view view;
+        auto &editor = view.editor;
+        const auto image = view.add("brick.png");
+        const auto sprite = editor.create_entity("User");
+        view.panel.show(image, true);
+        constexpr auto NONE = "Not used by any scene or prefab";
+        view.wait_for(NONE);
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sprite}, {"type", "sprite"}, {"value", core::json::object({{"texture", image.to_string()}})}
+        }));
+        view.wait_for("test.scene.json");
+        (void) editor.ok("scene.save");
+        view.wait_for("test.scene.json");
+        (void) editor.ok("component.remove", core::json::object({{"entity", sprite}, {"type", "sprite"}}));
+        view.wait_for(NONE);
+        CHECK_FALSE(view.shows("test.scene.json"));
+        (void) editor.ok("history.undo");
+        view.wait_for("test.scene.json");
+        (void) editor.ok("scene.new", core::json::object({{"name", "Sketch"}, {"discard", true}}));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", editor.create_entity("Second")}, {"type", "sprite"},
+          {"value", core::json::object({{"texture", image.to_string()}})}
+        }));
+        view.wait_for("Sketch");
+        CHECK(view.shows("test.scene.json"));
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(view.uiKit.kit().record().find("Sketch"));
+        CHECK(row.has(kit::item_state_flags::DISABLED));
+        view.activate("Sketch");
+        CHECK(view.uiKit.kit().take_link().empty());
+    }
+
+    TEST_CASE("asset_properties_panel - Used By follows a model part in a saved array and a live child") {
+        properties_view view;
+        auto &editor = view.editor;
+        editor_test::write_file_with_folders(
+          editor.project_directory() / "assets/tree.gltf",
+          R"({"asset":{"version":"2.0"},"materials":[{"name":"Bark"},{"name":"Leaf"}]})"
+        );
+        (void) editor.ok("asset.import", core::json::object({{"source", "tree.gltf"}}));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto model = database.find_by_path("assets://tree.gltf");
+        const auto leaf = database.find_by_path("assets://tree.gltf#material/1");
+        REQUIRE(model.has_value());
+        REQUIRE(leaf.has_value());
+        const auto parent = editor.create_entity("Forest");
+        const auto child = editor.create_entity("Tree", parent);
+        const auto materials = core::json::array({leaf->to_string()});
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", child}, {"type", "mesh_renderer"}, {"value", core::json::object({{"materials", materials}})}
+        }));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", parent}, {"path", "trees"}}));
+        for (const auto id : {*model, *leaf}) {
+            view.panel.show(id, true);
+            view.wait_for("trees.prefab.json");
+            CHECK(view.shows("test.scene.json"));
+        }
+    }
+
+    TEST_CASE("asset_properties_panel - Used By drops older answers and searches again on a database revision") {
+        properties_view view;
+        auto &editor = view.editor;
+        const auto image = view.add("brick.png");
+        const auto other = view.add("other.png");
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto file = editor.project_directory() / "assets/tree.gltf";
+        editor_test::write_file_with_folders(file, R"({"asset":{"version":"2.0"},"images":[{"uri":"brick.png"}]})");
+        CONJURE_REQUIRE_OK(database.add_file("assets://tree.gltf"));
+        view.panel.show(image, true);
+        view.frame();
+        CHECK(view.shows("Searching..."));
+        view.panel.show(other, true);
+        view.frame();
+        CHECK(view.shows("Searching..."));
+        constexpr auto NONE = "Not used by any scene or prefab";
+        view.wait_for(NONE);
+        CHECK_FALSE(view.shows("tree.gltf"));
+        view.panel.show(image, true);
+        view.wait_for("tree.gltf");
+        editor_test::write_file_with_folders(file, R"({"asset":{"version":"2.0"},"images":[{"uri":"other.png"}]})");
+        // No change reported by the database yet. Repeated frames must keep the previous answer.
+        for (int i = 0; i < 3; ++i) {
+            view.frame();
+            CHECK(view.shows("tree.gltf"));
+            CHECK_FALSE(view.shows("Searching..."));
+        }
+        (void) view.add("third.png");
+        view.frame();
+        CHECK_FALSE(view.shows("Searching..."));
+        CHECK(view.shows("tree.gltf"));
+        view.wait_for(NONE);
+        view.panel.show(other, true);
+        view.wait_for("tree.gltf");
+    }
+
     TEST_CASE("asset_properties_panel - Glow keeps its intensity with a packed default and copies its preview") {
         properties_view view = {};
         view.paint();

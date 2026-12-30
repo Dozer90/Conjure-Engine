@@ -5,13 +5,16 @@
 #include "editor/core/component_access.h"
 #include "editor/core/script_source.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/play_controller.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/engine/project.h"
@@ -23,7 +26,11 @@
 #endif
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
 #include <format>
+#include <stop_token>
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
@@ -69,8 +76,40 @@ namespace conjure::editor::resolving {
             std::string folded = "";
         };
 
+        // Only keep the paths that store asset IDs. No pointers into a module or a script assembly may
+        // survive a reload on the editor thread. As in reflected(), expand fixed arrays and nested structs.
+        void asset_paths(
+          const core::reflect::type_info &type, const std::string &prefix, std::vector<std::string> &paths
+        ) {
+            using kind = core::reflect::field_kind;
+            for (const auto &field : type.fields) {
+                const auto path = prefix + "/" + token(field.name);
+                const auto add = [&](const std::string &key) {
+                    if (field.value_kind() == kind::ASSET_REF) {
+                        paths.push_back(key);
+                    } else if (field.value_kind() == kind::STRUCT && field.structType != nullptr) {
+                        asset_paths(*field.structType, key, paths);
+                    }
+                };
+                if (field.kind == kind::ARRAY) {
+                    for (u32 index = 0; index < field.arrayCount; ++index) {
+                        add(std::format("{}/{}", path, index));
+                    }
+                } else {
+                    add(path);
+                }
+            }
+        }
+
         struct reader {
-            editor_context &context;
+            const assets::asset_database &database;
+            core::vfs::file_system &files;
+            usize assetsMount = 0;
+            moving::location location = {};
+            editor_context *editor = nullptr;   // synchronous delete only
+            std::map<std::string, std::vector<std::string>, std::less<>> components = {};
+            std::map<u64, std::map<std::string, bool, std::less<>>> fields = {};
+            std::unordered_set<assets::asset_id> targets = {};
             inventory items = {};
             std::map<std::string, std::string, std::less<>> keys = {};
             std::multimap<u64, std::string> classes = {};
@@ -78,9 +117,61 @@ namespace conjure::editor::resolving {
             std::vector<search_path> paths = {};
             std::unordered_map<const item *, std::unordered_set<std::string>> owners = {};    // the files in its sites
             site here = {};
+            bool liveMatch = false;
+
+            explicit reader(editor_context &context, bool background = false) :
+                database(*context.asset_database()),
+                files(context.filesystem()),
+                location{context.project()->root_directory(), context.project()->assets_directory(),
+                  context.project()->file_name()},
+                editor(background ? nullptr : &context) {
+                // mounts() returns an unlocked span. Resolve it here on the editor thread, before
+                // starting the reader. The end index matches no current mount.
+                const auto mounts = database.mounts();
+                const auto found = std::ranges::find(mounts, "assets", &assets::asset_mount::name);
+                assetsMount = static_cast<usize>(found - mounts.begin());
+                if (!background) {
+                    return;
+                }
+                for (const auto &info : context.components().types()) {
+                    if (!info.assetRefFieldOffsets.empty() && info.reflection != nullptr) {
+                        asset_paths(*info.reflection, "", components[info.name.to_string()]);
+                    }
+                }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                if (const auto *runtime = context.scripting()) {
+                    using type = scripting::script_field_kind;
+                    for (const auto &schema : runtime->classes().classes()) {
+                        for (const auto &field : schema.fields) {
+                            fields[schema.hash][field.name] = field.kind == type::ASSET ||
+                              (field.kind == type::LIST && field.elementKind == type::ASSET);
+                        }
+                    }
+                }
+#endif
+            }
+
+            [[nodiscard]] bool present(assets::asset_id id) const {
+                if (editor) {
+                    return support::has_source(*editor, id);
+                }
+                const auto record = database.find(id);
+                if (record && record->is_sub_asset()) {
+                    id = record->parentId;
+                }
+                const auto path = database.asset_path_of(id);
+                // asset_path_of returns a URI. The database's own file system takes disk-relative names.
+                return path && !database.is_shadowed(id) && files.exists(*path);
+            }
 
             void add(item &asset, const std::string &pointer, storage kind, std::string_view reason = {}) {
-                owners[&asset].insert(here.owner);
+                if (!editor && !here.entity.empty()) {
+                    liveMatch = true;
+                    return;
+                }
+                if (!owners[&asset].insert(here.owner).second && !editor) {
+                    return;  // Properties lists users, not individual fields.
+                }
                 auto &entry = asset.sites.emplace_back(here);
                 entry.pointer = pointer;
                 entry.kind = kind;
@@ -114,7 +205,13 @@ namespace conjure::editor::resolving {
                     }
                     auto kind = storage::UNCERTAIN;
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-                    const auto *runtime = context.scripting();
+                    if (const auto schema = fields.find(hash); schema != fields.end()) {
+                        const auto field = schema->second.find(member.key);
+                        if (field != schema->second.end() && !field->second) {
+                            continue;
+                        }
+                    }
+                    const auto *runtime = editor ? editor->scripting() : nullptr;
                     const auto *schema = runtime ? runtime->classes().find(hash) : nullptr;
                     if (const auto *field = schema ? schema->find_field(member.key) : nullptr) {
                         using type = scripting::script_field_kind;
@@ -180,7 +277,15 @@ namespace conjure::editor::resolving {
                     scalar(value["prefab"], prefix + "/prefab", storage::INSTANCE);
                     return;
                 }
-                const auto &registry = context.components();
+                if (!editor) {
+                    if (const auto found = components.find(name); found != components.end()) {
+                        for (const auto &path : found->second) {
+                            scalar(value.at_pointer(path), prefix + path, storage::ASSET);
+                        }
+                    }
+                    return;
+                }
+                const auto &registry = editor->components();
                 const auto id = registry.find(core::string_id(name));
                 if (id.is_valid()) {
                     if (const auto *type = access::reflection_of(registry, id)) {
@@ -254,7 +359,7 @@ namespace conjure::editor::resolving {
                 if (name.empty() || moving::editable(name) || core::str::iends_with(name, ".cs")) {
                     const bool model = core::str::iends_with(name, ".gltf");
                     moving::changes probe = {};
-                    probe.root.projectFile = context.project()->file_name();
+                    probe.root.projectFile = location.projectFile;
                     std::unordered_set<std::string> required = {};
                     probe.required = [&](std::string_view pointer) { required.emplace(pointer); };
                     probe.observe = [&](std::string_view path, std::string_view pointer) {
@@ -264,10 +369,10 @@ namespace conjure::editor::resolving {
                         const auto full = "assets://" + core::vfs::path_utils::normalize(path);
                         auto found = keys.find(full);
                         // Startup Scene also permits another spelling of the same file on this volume.
-                        if (found == keys.end() && pointer == "/startup_scene") {
+                        if (editor && found == keys.end() && pointer == "/startup_scene") {
                             found = std::find_if(keys.begin(), keys.end(), [&](const auto &pair) {
                                 const auto id = core::uuid::parse(pair.second);
-                                return id && context.names_asset(full, *id);
+                                return id && editor->names_asset(full, *id);
                             });
                         }
                         if (found == keys.end() && model) {
@@ -291,7 +396,7 @@ namespace conjure::editor::resolving {
                             add(items.at(found->second), std::string(base), storage::INHERITED);
                         }
                     };
-                    const auto result = moving::visit_paths(probe, name, source.text, context.asset_database());
+                    const auto result = moving::visit_paths(probe, name, source.text, &database);
                     if (!result.has_value()) {
                         skipped(result.get_error().message(), &source);
                     }
@@ -323,14 +428,43 @@ namespace conjure::editor::resolving {
                 return true;
             }
 
-            void live() {
+            // Properties needs only a yes or no. Walk the mask without allocating a component list or
+            // serialising values. Script fields go through live() separately, under a smaller budget.
+            [[nodiscard]] bool references(const ecs::world &world, ecs::entity entity) const {
+                bool match = false;
+                const auto &registry = world.registry();
+                world.mask_of(entity).for_each_set([&](ecs::component_id id) {
+                    if (match || !registry.is_registered(id)) {
+                        return;
+                    }
+                    const auto &info = registry.info(id);
+                    if (info.assetRefFieldOffsets.empty() || !access::is_editable(info)) {
+                        return;
+                    }
+                    const auto *data = static_cast<const std::byte *>(world.get_raw(entity, id));
+                    for (const auto offset : info.assetRefFieldOffsets) {
+                        assets::asset_id asset = {};
+                        if (data && offset + sizeof(asset) <= info.size) {
+                            std::memcpy(&asset, data + offset, sizeof(asset));
+                            if (targets.contains(asset)) {
+                                match = true;
+                                return;
+                            }
+                        }
+                    }
+                });
+                return match;
+            }
+
+            void live(editor_context &context, std::span<const ecs::entity> entities) {
                 const auto &scene = context.scene();
-                std::vector<ecs::entity> entities = {};
-                scene::scene_serializer::collect_hierarchy_order(scene, entities);
                 const auto unresolved = context.components().find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
                 here = {.owner = context.scene_path().empty() ? std::string(scene.name()) :
                   std::string(context.scene_path())};
                 for (const auto entity : entities) {
+                    if (liveMatch) {
+                        return;
+                    }
                     here.entity = scene.guid_of(entity).value_or(core::uuid::null()).to_string();
                     if (unresolved.is_valid() && scene.world().has_raw(entity, unresolved)) {
                         const auto *unknown = static_cast<const ecs::unresolved_components *>(
@@ -352,7 +486,7 @@ namespace conjure::editor::resolving {
                     for (const auto id : access::components_of(scene.world(), entity)) {
                         const auto &info = context.components().info(id);
                         const auto name = access::component_name(context.components(), id);
-                        if (info.assetRefFieldOffsets.empty() && name != SCRIPT_TYPE) {
+                        if (name != SCRIPT_TYPE && (!editor || info.assetRefFieldOffsets.empty())) {
                             continue;
                         }
                         const auto json = access::read_component(scene, entity, id);
@@ -399,151 +533,184 @@ namespace conjure::editor::resolving {
         return entry->second;
     }
 
+    namespace {
+        void inspect_files(
+          reader &scan,
+          std::span<const assets::asset_id> ids,
+          const std::set<std::string> &files,
+          std::span<const assets::asset_record> records,
+          std::stop_token stop = {}
+        ) {
+            const auto &database = scan.database;
+            const auto &root = scan.location;
+            for (const auto &id : ids) {
+                if (stop.stop_requested()) {
+                    return;
+                }
+                const auto record = database.find(id);
+                if (!record || record->mountIndex != scan.assetsMount) {
+                    continue;
+                }
+                const auto key = id.to_string();
+                const auto path = "assets://" + record->relativePath;
+                const auto *type = scan.editor ? database.types().find(record->type) : nullptr;
+                auto &entry = scan.items[key];
+                if (!scan.editor) {
+                    scan.targets.insert(id);
+                }
+                entry.key = key;
+                entry.path = path;
+                entry.type = type ? type->name : "";
+                entry.part = record->subPath;
+                entry.missing = scan.editor && !scan.present(id);
+                scan.keys[database.asset_path_of(id).value_or(path)] = key;
+            }
+            for (const auto &path : files) {
+                if (!scan.keys.contains(path) && !core::str::iends_with(path, ".meta")) {
+                    scan.keys[path] = path;
+                    scan.items[path] = {.key = path, .path = path};
+                }
+            }
+            if (scan.items.empty()) {
+                return;
+            }
+            scan.spellings.assets = root.assets;
+            for (const auto &[path, key] : scan.keys) {
+                scan.spellings.add(path);
+            }
+            scan.paths.reserve(scan.items.size());
+            for (auto &[key, entry] : scan.items) {
+                scan.paths.push_back({entry, core::str::fold_case_unicode(std::string_view(entry.path).substr(9))});
+                if (!entry.part.empty()) {
+                    continue;
+                }
+                if (core::str::iends_with(entry.path, ".cs")) {
+                    const auto text = moving::read_document(root, std::string_view(entry.path).substr(9));
+                    if (text.has_value()) {
+                        for (const auto &type : csharp::read_source(text.value()).classes) {
+                            if (!type.isFileLocal) {
+                                scan.classes.emplace(core::hash::fnv1a64(type.fullName), key);
+                            }
+                        }
+                    }
+                }
+                for (const auto &owner : database.owners_of_side_file(entry.path)) {
+                    const auto path = database.asset_path_of(owner);
+                    if (path && scan.present(owner)) {
+                        scan.here = {.owner = *path};
+                        scan.add(entry, "", storage::UNCERTAIN, NEEDED_BY_SOURCE);
+                    }
+                }
+            }
+            for (const auto &record : records) {
+                if (stop.stop_requested()) {
+                    return;
+                }
+                if (record.is_sub_asset()) {
+                    continue;
+                }
+                for (const auto &side : database.side_files_of(record.id)) {
+                    const auto file = scan.keys.contains(side) ? std::string{} : scan.spellings.find(side);
+                    const auto found = scan.keys.find(file);
+                    const auto path = found == scan.keys.end() ? std::nullopt : database.asset_path_of(record.id);
+                    if (path && scan.present(record.id)) {
+                        scan.here = {.owner = *path};
+                        scan.add(scan.items.at(found->second), "", storage::UNCERTAIN, NEEDED_BY_SOURCE);
+                    }
+                }
+            }
+            if (scan.editor) {
+                auto projectText = moving::read_document(root, "");
+                if (projectText.has_value()) {
+                    scan.here = {.owner = root.projectFile, .stamp = core::hash::fnv1a64(projectText.value())};
+                    source_text projectSource = {.text = std::move(projectText).value()};
+                    (void) scan.document("", projectSource);
+                } else if (projectText.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                    scan.here = {.owner = root.projectFile};
+                    scan.skipped(projectText.get_error().message());
+                }
+            }
+            // Delete reads ahead in parallel. Properties streams the same scan one file at a time so the
+            // working set does not grow with all the source text, and can stop between files.
+            std::vector<source_text> sources(scan.editor ? records.size() : 1);
+            const auto read = [&](usize begin, usize end) {
+                for (usize index = begin; index < end; ++index) {
+                    const auto &record = records[index];
+                    const auto &name = record.relativePath;
+                    const bool holdsIds = holds_ids(name);
+                    if (record.is_sub_asset() || record.mountIndex != scan.assetsMount ||
+                        (!holdsIds && !core::str::iends_with(name, ".cs") && !moving::editable(name))) {
+                        continue;
+                    }
+                    auto &source = sources[scan.editor ? index : 0];
+                    auto text = moving::read_document(root, name);
+                    if (!text.has_value()) {
+                        if (text.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                            source.problem = text.get_error().message();
+                        }
+                        continue;
+                    }
+                    source_text file = {.text = std::move(text).value()};
+                    source.stamp = core::hash::fnv1a64(file.text);
+                    source.namesNone = holdsIds && !scan.may_use(file.text);
+                    source.used = !source.namesNone || moving::editable(name) || scan.mentions_path(file.search_text());
+                    if (source.used) {
+                        source.text = std::move(file.text);
+                        source.folded = std::move(file.folded);
+                    }
+                }
+            };
+            if (scan.editor) {
+                // Opening the files takes longest, a few thousand of them in a large project.
+                if (auto *jobs = scan.editor->engine_context().jobs; jobs != nullptr) {
+                    constexpr usize FILES_AT_ONCE = 16;
+                    jobs->parallel_for(records.size(), FILES_AT_ONCE, read);
+                } else {
+                    read(0, records.size());
+                }
+            }
+            for (usize index = 0; index < records.size(); ++index) {
+                if (stop.stop_requested()) {
+                    return;
+                }
+                if (!scan.editor) {
+                    sources[0] = {};
+                    read(index, index + 1);
+                }
+                auto &source = sources[scan.editor ? index : 0];
+                const auto &record = records[index];
+                const auto &name = record.relativePath;
+                if (record.mountIndex != scan.assetsMount) {
+                    continue;
+                }
+                scan.here = {.owner = "assets://" + name, .stamp = source.stamp};
+                if (!source.problem.empty()) {
+                    scan.skipped(source.problem);
+                    continue;
+                }
+                if (source.used && !scan.document(name, source)) {
+                    continue;
+                }
+                // A scene that was just saved is imported again a moment later.
+                if (source.namesNone) {
+                    continue;
+                }
+                for (const auto &id : database.dependencies_of(record.id)) {
+                    const auto found = scan.items.find(id.to_string());
+                    if (found != scan.items.end() && !scan.owners[&found->second].contains(scan.here.owner) &&
+                        scan.present(record.id)) {
+                        scan.add(found->second, "", storage::UNCERTAIN, "The importer needs this file.");
+                    }
+                }
+            }
+        }
+    }
+
     inventory inspect(
       editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files
     ) {
         reader scan{context};
-        const auto &database = *context.asset_database();
-        const auto &project = *context.project();
-        const moving::location root{project.root_directory(), project.assets_directory(), project.file_name()};
-        for (const auto &id : ids) {
-            const auto record = database.find(id);
-            if (!record || database.mounts()[record->mountIndex].name != "assets") {
-                continue;
-            }
-            const auto key = id.to_string();
-            const auto path = "assets://" + record->relativePath;
-            const auto *type = database.types().find(record->type);
-            auto &entry = scan.items[key];
-            entry.key = key;
-            entry.path = path;
-            entry.type = type ? type->name : "";
-            entry.part = record->subPath;
-            entry.missing = !support::has_source(context, id);
-            scan.keys[database.asset_path_of(id).value_or(path)] = key;
-        }
-        for (const auto &path : files) {
-            if (!scan.keys.contains(path) && !core::str::iends_with(path, ".meta")) {
-                scan.keys[path] = path;
-                scan.items[path] = {.key = path, .path = path};
-            }
-        }
-        if (scan.items.empty()) {
-            return {};
-        }
-        scan.spellings.assets = root.assets;
-        for (const auto &[path, key] : scan.keys) {
-            scan.spellings.add(path);
-        }
-        scan.paths.reserve(scan.items.size());
-        for (auto &[key, entry] : scan.items) {
-            scan.paths.push_back({entry, core::str::fold_case_unicode(std::string_view(entry.path).substr(9))});
-            if (!entry.part.empty()) {
-                continue;
-            }
-            if (core::str::iends_with(entry.path, ".cs")) {
-                const auto text = moving::read_document(root, std::string_view(entry.path).substr(9));
-                if (text.has_value()) {
-                    for (const auto &type : csharp::read_source(text.value()).classes) {
-                        if (!type.isFileLocal) {
-                            scan.classes.emplace(core::hash::fnv1a64(type.fullName), key);
-                        }
-                    }
-                }
-            }
-            for (const auto &owner : database.owners_of_side_file(entry.path)) {
-                const auto path = database.asset_path_of(owner);
-                if (path && support::has_source(context, owner)) {
-                    scan.here = {.owner = *path};
-                    scan.add(entry, "", storage::UNCERTAIN, NEEDED_BY_SOURCE);
-                }
-            }
-        }
-        const auto records = database.records();
-        for (const auto &record : records) {
-            if (record.is_sub_asset()) {
-                continue;
-            }
-            for (const auto &side : database.side_files_of(record.id)) {
-                const auto file = scan.keys.contains(side) ? std::string{} : scan.spellings.find(side);
-                const auto found = scan.keys.find(file);
-                const auto path = found == scan.keys.end() ? std::nullopt : database.asset_path_of(record.id);
-                if (path && support::has_source(context, record.id)) {
-                    scan.here = {.owner = *path};
-                    scan.add(scan.items.at(found->second), "", storage::UNCERTAIN, NEEDED_BY_SOURCE);
-                }
-            }
-        }
-        auto projectText = moving::read_document(root, "");
-        if (projectText.has_value()) {
-            scan.here = {.owner = project.file_name(), .stamp = core::hash::fnv1a64(projectText.value())};
-            source_text projectSource = {.text = std::move(projectText).value()};
-            (void) scan.document("", projectSource);
-        } else if (projectText.get_error().generic_code() != core::error_code::NOT_FOUND) {
-            scan.here = {.owner = project.file_name()};
-            scan.skipped(projectText.get_error().message());
-        }
-        std::vector<source_text> sources(records.size());
-        const auto read = [&](usize begin, usize end) {
-            for (usize index = begin; index < end; ++index) {
-                const auto &record = records[index];
-                const auto &name = record.relativePath;
-                const bool holdsIds = holds_ids(name);
-                if (record.is_sub_asset() || database.mounts()[record.mountIndex].name != "assets" ||
-                    (!holdsIds && !core::str::iends_with(name, ".cs") && !moving::editable(name))) {
-                    continue;
-                }
-                auto &source = sources[index];
-                auto text = moving::read_document(root, name);
-                if (!text.has_value()) {
-                    if (text.get_error().generic_code() != core::error_code::NOT_FOUND) {
-                        source.problem = text.get_error().message();
-                    }
-                    continue;
-                }
-                source_text file = {.text = std::move(text).value()};
-                source.stamp = core::hash::fnv1a64(file.text);
-                source.namesNone = holdsIds && !scan.may_use(file.text);
-                source.used = !source.namesNone || moving::editable(name) || scan.mentions_path(file.search_text());
-                if (source.used) {
-                    source.text = std::move(file.text);
-                    source.folded = std::move(file.folded);
-                }
-            }
-        };
-        // Opening the files takes longest, a few thousand of them in a large project.
-        if (core::jobs::job_system *jobs = context.engine_context().jobs; jobs != nullptr) {
-            constexpr usize FILES_AT_ONCE = 16;
-            jobs->parallel_for(records.size(), FILES_AT_ONCE, read);
-        } else {
-            read(0, records.size());
-        }
-        for (usize index = 0; index < records.size(); ++index) {
-            const auto &record = records[index];
-            const auto &name = record.relativePath;
-            if (database.mounts()[record.mountIndex].name != "assets") {
-                continue;
-            }
-            scan.here = {.owner = "assets://" + name, .stamp = sources[index].stamp};
-            if (!sources[index].problem.empty()) {
-                scan.skipped(sources[index].problem);
-                continue;
-            }
-            if (sources[index].used && !scan.document(name, sources[index])) {
-                continue;
-            }
-            // A scene that was just saved is imported again a moment later.
-            if (sources[index].namesNone) {
-                continue;
-            }
-            for (const auto &id : database.dependencies_of(record.id)) {
-                const auto found = scan.items.find(id.to_string());
-                if (found != scan.items.end() && !scan.owners[&found->second].contains(scan.here.owner) &&
-                    support::has_source(context, record.id)) {
-                    scan.add(found->second, "", storage::UNCERTAIN, "The importer needs this file.");
-                }
-            }
-        }
+        inspect_files(scan, ids, files, scan.database.records());
         // The base may come later in the scan. Only a direct editable site for this very asset can
         // stand in for an inherited use. In particular, an engine widget cannot be rewritten here.
         for (auto &[key, entry] : scan.items) {
@@ -564,9 +731,247 @@ namespace conjure::editor::resolving {
             }
         }
         if (context.has_scene()) {
-            scan.live();
+            std::vector<ecs::entity> entities = {};
+            scene::scene_serializer::collect_hierarchy_order(context.scene(), entities);
+            scan.live(context, entities);
         }
         return std::move(scan.items);
+    }
+
+    struct usage_search::work {
+        struct cursor {
+            ecs::entity parent = {};
+            usize next = 0;
+        };
+
+        reader scan;
+        const assets::asset_id selected;
+        const u64 revision;
+        const u32 registry;
+        const u64 scripts;
+        usage_refresh refresh = {};
+        std::vector<user_file> saved = {};
+        std::string ownPath = {};
+        std::atomic<bool> ready = false;
+
+        // The scene stays on the editor thread. Keep only handles and indices between frames.
+        std::vector<cursor> stack = {};
+        std::vector<user_file> answer = {};
+        std::string scenePath = {};
+        u64 generation = 0;
+        u64 edits = 0;
+        u64 play = 0;
+        bool started = false;
+        bool finished = false;
+        bool listed = false;
+        bool listedLive = false;
+        std::string listedPath = {};
+
+        // Last so that it joins before any of the above can go away, including at project close.
+        core::jobs::dedicated_thread thread;
+
+        work(editor_context &context, assets::asset_id id, u64 version, u64 scriptVersion) :
+            scan(context, true),
+            selected(id),
+            revision(version),
+            registry(context.components().serial()),
+            scripts(scriptVersion),
+            thread("asset-users", [this](std::stop_token stop) {
+                find_files(stop);
+                ready.store(true, std::memory_order_release);
+            }) {}
+
+        void find_files(std::stop_token stop) {
+            const auto records = scan.database.records();
+            std::vector<assets::asset_id> family = {selected};
+            for (const auto &record : records) {
+                if (record.parentId == selected) {
+                    family.push_back(record.id);
+                }
+            }
+            inspect_files(scan, family, {}, records, stop);
+            std::set<std::string> paths = {};
+            for (auto &[key, entry] : scan.items) {
+                ownPath = entry.path;
+                for (const auto &use : entry.sites) {
+                    if (use.kind != storage::UNCHECKED && use.owner != ownPath && use.owner.starts_with("assets://")) {
+                        paths.insert(use.owner);
+                    }
+                }
+                entry.sites.clear();
+            }
+            scan.owners.clear();
+            for (const auto &path : paths) {
+                if (stop.stop_requested()) {
+                    return;
+                }
+                const auto id = scan.database.find_by_path(path);
+                const auto record = id ? scan.database.find(*id) : std::nullopt;
+                if (record) {
+                    saved.push_back({path, record->importerId});
+                }
+            }
+        }
+
+        void visit_scene(editor_context &context) {
+            const auto &scene = context.scene();
+            const auto &world = scene.world();
+            const auto roots = scene.roots();
+            const auto script = context.components().find(core::string_id(SCRIPT_TYPE));
+            const auto unresolved = context.components().find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
+            const auto hasScripts = [&](ecs::entity entity) {
+                if (script.is_valid() && world.has_raw(entity, script)) {
+                    return true;
+                }
+                if (!unresolved.is_valid() || !world.has_raw(entity, unresolved)) {
+                    return false;
+                }
+                const auto *unknown = static_cast<const ecs::unresolved_components *>(
+                  world.get_raw(entity, unresolved)
+                );
+                return unknown && std::ranges::any_of(unknown->entries, [](const auto &entry) {
+                    return entry.name == SCRIPT_TYPE;
+                });
+            };
+            constexpr usize OBJECTS_PER_POLL = 2048;
+            std::array<ecs::entity, 64> scripted = {};
+            usize scriptsFound = 0;
+            usize visited = 0;
+            while (!stack.empty()) {
+                auto &position = stack.back();
+                ecs::entity next = {};
+                if (stack.size() == 1) {
+                    if (position.next >= roots.size()) {
+                        stack.clear();
+                        break;
+                    }
+                    next = roots[position.next].entity;
+                } else {
+                    const auto children = scene.tree().children_of(position.parent);
+                    if (position.next >= children.size()) {
+                        stack.pop_back();
+                        continue;
+                    }
+                    next = children[position.next];
+                }
+                if (visited == OBJECTS_PER_POLL) {
+                    break;
+                }
+                if (hasScripts(next)) {
+                    if (scriptsFound == scripted.size()) {
+                        break;  // Leave the cursor on this object for the next poll.
+                    }
+                    scripted[scriptsFound++] = next;
+                }
+                if (scan.references(world, next)) {
+                    scan.liveMatch = true;
+                    return;
+                }
+                ++visited;
+                ++position.next;
+                stack.push_back({next});
+            }
+            if (scriptsFound != 0) {
+                scan.live(context, std::span(scripted).first(scriptsFound));
+            }
+        }
+
+        // True only when there is a new, complete answer to publish.
+        [[nodiscard]] bool advance(editor_context &context) {
+            if (!started || generation != context.scene_generation() || edits != context.scene_edits() ||
+              play != context.play().state_changes() || scenePath != context.scene_path()) {
+                generation = context.scene_generation();
+                edits = context.scene_edits();
+                play = context.play().state_changes();
+                scenePath = context.scene_path();
+                started = true;
+                finished = false;
+                scan.liveMatch = false;
+                stack.clear();
+                if (context.has_scene() && scenePath != ownPath) {
+                    stack.emplace_back();
+                }
+            }
+            if (finished) {
+                return false;
+            }
+            if (!stack.empty()) {
+                visit_scene(context);
+                if (!scan.liveMatch && !stack.empty()) {
+                    return false;
+                }
+            }
+            // A saved scene on disk can both omit a new user and still name a reference just cleared.
+            finished = true;
+            if (listed && listedLive == scan.liveMatch && listedPath == scenePath && !scenePath.empty()) {
+                return false;
+            }
+            listed = true;
+            listedLive = scan.liveMatch;
+            listedPath = scenePath;
+            answer.clear();
+            if (scan.liveMatch) {
+                const bool untitled = scenePath.empty();
+                answer.push_back({untitled ? std::string(context.scene().name()) : scenePath,
+                  "conjure.scene.scene", untitled});
+            }
+            for (const auto &file : saved) {
+                if (file.path != scenePath) {
+                    answer.push_back(file);
+                }
+            }
+            return true;
+        }
+    };
+
+    usage_search::usage_search() = default;
+    usage_search::~usage_search() = default;
+
+    void usage_search::cancel() {
+        mLast.reset();
+        if (mWork) {
+            mWork->thread.request_stop();
+            if (mWork->ready.load(std::memory_order_acquire)) {
+                mWork.reset();
+            }
+        }
+    }
+
+    const std::vector<user_file> *usage_search::poll(editor_context &context, assets::asset_id id) {
+        const auto *database = context.asset_database();
+        if (!database || !context.project() || id.is_null()) {
+            cancel();
+            return nullptr;
+        }
+        const auto version = database->revision();
+        u64 scripts = 0;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (const auto *runtime = context.scripting()) {
+            scripts = runtime->classes().revision();
+        }
+#endif
+        if (mWork && (mWork->selected != id || &mWork->scan.database != database)) {
+            cancel();
+            if (mWork) {
+                return nullptr;
+            }
+        }
+        if (mWork && (mWork->revision != version || mWork->registry != context.components().serial() ||
+          mWork->scripts != scripts || mWork->thread.stop_requested())) {
+            mWork->thread.request_stop();
+            if ((mWork->revision != version && !mWork->refresh.due(version)) ||
+              !mWork->ready.load(std::memory_order_acquire)) {
+                return mLast ? &*mLast : nullptr;
+            }
+            mWork.reset();
+        }
+        if (!mWork) {
+            mWork = std::make_unique<work>(context, id, version, scripts);
+        } else if (mWork->ready.load(std::memory_order_acquire) && mWork->advance(context) &&
+          version == database->revision()) {
+            mLast = std::move(mWork->answer);
+        }
+        return mLast ? &*mLast : nullptr;
     }
 
     core::json::document broken_users(const inventory &items, std::span<const std::string> otherOwners) {
