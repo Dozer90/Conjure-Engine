@@ -28,6 +28,8 @@ namespace conjure::ui::detail {
     inline constexpr u32 UI_CONTRACTS_IMPORTER_VERSION = 1;
     inline constexpr u32 UI_REGISTRY_COOKED_MAGIC = 0x52495543u;     // "CUIR"
     inline constexpr u32 UI_REGISTRY_COOKED_VERSION = 1;
+    // Only a registry with a start screen appends its name (u32 byte count, then UTF-8).
+    inline constexpr u32 UI_REGISTRY_WITH_START = 2;
 
     struct parsed_document;
 

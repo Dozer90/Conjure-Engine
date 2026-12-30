@@ -55,6 +55,16 @@ TEST_SUITE("ui/ui_registry") {
         CHECK(document.find("Missing") == nullptr);
     }
 
+    TEST_CASE("ui_registry - a start name survives a round trip even when its screen is missing") {
+        std::vector<ui_diagnostic> diagnostics = {};
+        registry_document document = {};
+        document.startScreen = "Inventory";
+        const auto parsed = parse_registry_document(write_registry_document(document), diagnostics);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value() == document);
+        CHECK(diagnostics.empty());
+    }
+
     TEST_CASE("ui_registry - an empty registry is valid") {
         std::vector<ui_diagnostic> diagnostics = {};
         const core::result<registry_document> parsed = parse_registry_document(registry_test_document(""), diagnostics);

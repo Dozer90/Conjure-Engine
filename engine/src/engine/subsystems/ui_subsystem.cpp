@@ -497,6 +497,17 @@ core::result<void> ui_subsystem::start_game(const ui_project_settings &settings)
         }
         mDocuments.push_back(loaded.value());
     }
+    if (!entries->startScreen.empty()) {
+        const auto first = mRuntime->find_registered(ui::GAME_CONTEXT, entries->startScreen);
+        if (!first.is_valid() || !mRuntime->show_start_screen(first).has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_ENGINE,
+              "ui: '{}' cannot start with '{}'. Choose a registered screen. Starting without one.",
+              registryPath,
+              entries->startScreen
+            );
+        }
+    }
     mRegistry = std::move(registry);
     mGameStarted = true;
     // The rule counts from here: a surface the frames before Play had (the editor's first frame on the window, or an

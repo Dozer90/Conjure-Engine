@@ -15,7 +15,9 @@ namespace conjure::ui {
 
     namespace {
 
-        constexpr std::array<std::string_view, 3> REGISTRY_ROOT_MEMBERS = {"format", "version", "instances"};
+        constexpr std::array<std::string_view, 4> REGISTRY_ROOT_MEMBERS = {
+          "format", "version", "instances", "startScreen"
+        };
         constexpr std::array<std::string_view, 2> REGISTRY_ROOT_LATER = {"profiles", "dragTypes"};
         constexpr std::array<std::string_view, 3> REGISTRY_ENTRY_MEMBERS = {"name", "asset", "create"};
 
@@ -215,6 +217,12 @@ namespace conjure::ui {
             if (!registry_read_header(reader, members)) {
                 return document;
             }
+            if (const auto *start = detail::find_member(members, "startScreen")) {
+                if (const auto text = reader.read_string(*start, "/startScreen")) {
+                    // A missing registration is recoverable. Game startup warns once and keeps the others usable.
+                    document.startScreen = *text;
+                }
+            }
             const detail::json_member *instances = detail::find_member(members, "instances");
             if (instances == nullptr) {
                 reader.fail("UI_SCHEMA", "/instances", 1, "a UI registry needs \"instances\"");
@@ -268,7 +276,12 @@ namespace conjure::ui {
         std::string out = {};
         out += "{\n  \"format\": ";
         registry_write_string(out, REGISTRY_FORMAT);
-        out += std::format(",\n  \"version\": {},\n  \"instances\": [", REGISTRY_VERSION);
+        out += std::format(",\n  \"version\": {}", REGISTRY_VERSION);
+        if (!document.startScreen.empty()) {
+            out += ",\n  \"startScreen\": ";
+            registry_write_string(out, document.startScreen);
+        }
+        out += ",\n  \"instances\": [";
         for (usize index = 0; index < document.instances.size(); ++index) {
             const registry_entry &entry = document.instances[index];
             out += index == 0 ? "\n    {\n      \"name\": " : ",\n    {\n      \"name\": ";

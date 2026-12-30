@@ -471,6 +471,7 @@ namespace conjure::ui {
         void advance(context_state &shown, instance_entry &entry, u8 player, detail::direction way);
         void slide_pointer(context_state &shown);
         void publish_sliders(context_state &shown);
+        void apply_manager(context_state &shown);
         using operation = detail::screen_manager::operation;
         core::result<void> queue(operation what, instance_handle handle);
         void present(const detail::occurrence &place, const detail::program_action &action, bool &popped) override;
@@ -1877,6 +1878,49 @@ namespace conjure::ui {
     /*===========================================================================*/
     // Screens and input
 
+    void ui_runtime::state::apply_manager(context_state &shown) {
+        auto &manager = shown.manager;
+        if (manager.pending()) {
+            const auto before = manager.current();
+            counters.managerOperations += manager.apply();
+            const auto &after = manager.current();
+            if (before.top() != after.top()) {
+                shown.cancel_navigation();
+                shown.router.cancel_press();
+            }
+            for (usize i = 0; i < after.count; ++i) {
+                if (!before.contains(after.entries[i])) {
+                    if (auto *entry = shown.find(after.entries[i])) {
+                        entry->resetFocus = true;
+                        entry->warnedExit = false;
+                    }
+                }
+            }
+            shown.repaint = shown.repaint || before.count != after.count ||
+              !std::equal(before.entries.begin(), before.entries.begin() + static_cast<isize>(before.count),
+                after.entries.begin());
+        }
+    }
+
+    core::result<void> ui_runtime::show_start_screen(instance_handle instance) {
+        state &owner = *mState;
+        if (!owner.on_thread()) {
+            return ui_runtime_wrong_thread();
+        }
+        const auto *entry = owner.find(instance);
+        if (entry == nullptr) {
+            return ui_runtime_not_alive(instance);
+        }
+        auto &shown = *owner.find_context(instance.context());
+        if (entry->tree->program()->widget || shown.manager.pending() || shown.manager.current().top().is_valid()) {
+            return core::make_error(ui_error::WRONG_PRESENTATION, "choose a screen before opening any other UI");
+        }
+        CONJURE_TRY(show_screen(instance));
+        // OnCreate can read or replace this base. Do not publish staged values or touch another context.
+        owner.apply_manager(shown);
+        return {};
+    }
+
     core::result<void> ui_runtime::show_screen(instance_handle instance) {
         state &owner = *mState;
         if (!owner.on_thread()) {
@@ -2166,27 +2210,7 @@ namespace conjure::ui {
         owner.settle_sticks();
         u32 changes = 0;
         for (const std::unique_ptr<state::context_state> &each : owner.contexts) {
-            auto &manager = each->manager;
-            if (manager.pending()) {
-                const auto before = manager.current();
-                owner.counters.managerOperations += manager.apply();
-                const auto &after = manager.current();
-                if (before.top() != after.top()) {
-                    each->cancel_navigation();
-                    each->router.cancel_press();
-                }
-                for (usize i = 0; i < after.count; ++i) {
-                    if (!before.contains(after.entries[i])) {
-                        if (auto *entry = each->find(after.entries[i])) {
-                            entry->resetFocus = true;
-                            entry->warnedExit = false;
-                        }
-                    }
-                }
-                each->repaint = each->repaint || before.count != after.count ||
-                  !std::equal(before.entries.begin(), before.entries.begin() + static_cast<isize>(before.count),
-                    after.entries.begin());
-            }
+            owner.apply_manager(*each);
             each->backPending = false;
             owner.publish_sliders(*each);
             owner.counters.instancesPublished += each->context.dirty_instances().size();

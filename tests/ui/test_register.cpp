@@ -9,6 +9,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/enum_flags.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,26 @@ TEST_CASE("register - the generated code's contracts manifest is a source no pac
 TEST_CASE("register - registering twice fails") {
     ui_import_fixture fixture;
     CHECK_FALSE(register_asset_types(fixture.types, fixture.importers).has_value());
+}
+
+TEST_CASE("register - only a chosen start screen extends the original cooked bytes") {
+    ui_import_fixture fixture;
+    const auto old = fixture.cook("project.uiregistry.json", read_fixture("project.uiregistry.json"));
+    REQUIRE(old.payload.size() == 12 + 2 * 21 + 3 + 9);
+    CHECK(old.payload[4] == std::byte{1});
+    const auto hidden = fixture.load<registry_asset>(old.payload);
+    CONJURE_REQUIRE_OK(hidden);
+    CHECK(hidden->startScreen.empty());
+
+    std::string text = read_fixture("project.uiregistry.json");
+    text.insert(text.find('{') + 1, R"("startScreen":"SecondHud",)");
+    auto chosen = fixture.cook("project.uiregistry.json", text);
+    const auto shown = fixture.load<registry_asset>(chosen.payload);
+    CONJURE_REQUIRE_OK(shown);
+    CHECK(shown->startScreen == "SecondHud");
+    CHECK(shown->instances == hidden->instances);
+    chosen.payload.pop_back();
+    CONJURE_CHECK_ERROR(fixture.load<registry_asset>(chosen.payload), ui_error::DOCUMENT_INVALID);
 }
 
 TEST_CASE("register - a registry with two registrations of one document cooks one dependency and loads both") {

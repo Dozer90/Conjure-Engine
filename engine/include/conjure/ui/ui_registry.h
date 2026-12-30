@@ -62,6 +62,7 @@ namespace conjure::ui {
     /// </summary>
     struct CONJURE_API registry_document {
         std::vector<registry_entry> instances = {};
+        std::string startScreen = {};    // Registration name of the initial base screen. Empty starts hidden.
 
         /// <summary>
         /// The entry registered under 'name', or nullptr.

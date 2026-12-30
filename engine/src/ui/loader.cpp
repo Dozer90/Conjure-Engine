@@ -72,7 +72,10 @@ namespace conjure::ui::detail {
 
     core::result<registry_asset> decode_registry(std::span<const std::byte> payload) {
         loader_registry_reader reader(payload);
-        if (reader.read_u32() != UI_REGISTRY_COOKED_MAGIC || reader.read_u32() != UI_REGISTRY_COOKED_VERSION) {
+        const u32 magic = reader.read_u32();
+        const u32 version = reader.read_u32();
+        if (magic != UI_REGISTRY_COOKED_MAGIC ||
+          (version != UI_REGISTRY_COOKED_VERSION && version != UI_REGISTRY_WITH_START)) {
             return core::make_error(ui_error::DOCUMENT_INVALID, "the payload is not a cooked UI registry");
         }
         const u32 count = reader.read_u32();
@@ -94,7 +97,11 @@ namespace conjure::ui::detail {
             instance.create = registry_create::STARTUP;
             registry.instances.push_back(std::move(instance));
         }
-        if (reader.failed() || reader.remaining() != 0) {
+        if (version == UI_REGISTRY_WITH_START) {
+            registry.startScreen = reader.read_string(reader.read_u32());
+        }
+        if (reader.failed() || reader.remaining() != 0 ||
+          (version == UI_REGISTRY_WITH_START && registry.startScreen.empty())) {
             return core::make_error(ui_error::DOCUMENT_INVALID, "the cooked UI registry is damaged: cook it again");
         }
         return registry;

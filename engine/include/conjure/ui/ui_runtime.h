@@ -463,6 +463,12 @@ namespace conjure::ui {
             [[nodiscard]] core::result<void> show_screen(instance_handle instance);
 
             /// <summary>
+            /// Presents the registry's initial SCREEN immediately, before the first OnCreate. The context must be
+            /// empty of screens, modals, and queued operations. Use show_screen for subsequent changes.
+            /// </summary>
+            [[nodiscard]] core::result<void> show_start_screen(instance_handle instance);
+
+            /// <summary>
             /// The instance shown as its context's base screen, or the null handle.
             /// </summary>
             [[nodiscard]] instance_handle active_screen(context_id context) const noexcept;

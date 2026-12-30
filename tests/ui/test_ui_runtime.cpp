@@ -2185,6 +2185,26 @@ namespace {
     }
 }
 
+TEST_CASE("ui_runtime - only a screen can open at startup and it cannot replace pending work") {
+    runtime_rig rig = {};
+    const auto screen = rig.create();
+    const auto modal = make_modal(rig);
+    CONJURE_CHECK_ERROR(rig.runtime.show_start_screen(modal), ui_error::WRONG_PRESENTATION);
+    constexpr std::string_view source = R"({"format":"conjure.ui","version":1,"kind":"WIDGET","nextNodeId":2,
+      "nextMemberId":1,"contract":{"name":"Badge"},"root":{"id":1,"type":"panel"}})";
+    const auto cooked = rig.documents.cook("badge.ui.json", source);
+    const auto document = rig.documents.load<ui_document>(cooked.payload);
+    CONJURE_REQUIRE_OK(document);
+    rig.hud = document.value();
+    const auto widget = rig.create();
+    CONJURE_CHECK_ERROR(rig.runtime.show_start_screen(widget), ui_error::WRONG_PRESENTATION);
+    CONJURE_REQUIRE_OK(rig.runtime.show_screen(screen));
+    CONJURE_CHECK_ERROR(rig.runtime.show_start_screen(screen), ui_error::WRONG_PRESENTATION);
+    CHECK_FALSE(rig.runtime.active_screen(GAME_CONTEXT).is_valid());
+    rig.frame();
+    CHECK(rig.runtime.active_screen(GAME_CONTEXT) == screen);
+}
+
 TEST_CASE("menus - a second surface paints the same focus ring and modal stack") {
     runtime_rig rig = {};
     (void) focus_menu(rig);

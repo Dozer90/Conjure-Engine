@@ -505,6 +505,52 @@ TEST_SUITE("engine/ui_subsystem") {
         CHECK(app.context().ui == nullptr);
     }
 
+    TEST_CASE("ui_subsystem - Play presents the chosen screen before scripts and a script can replace it") {
+        temp_directory directory("engine_ui_play_screen");
+        constexpr std::string_view registry = R"({"format":"conjure.ui_registry","version":1,"startScreen":"Menu",
+          "instances":[{"name":"Hud","asset":"assets://ui/hud.ui.json"},
+                       {"name":"Menu","asset":"assets://ui/hud.ui.json"}]})";
+        auto config = engine_test::inline_config();
+        config.editor = true;
+        application app(ui_subsystem_project(directory, config, UI_SUBSYSTEM_SETTINGS, registry));
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        CHECK_FALSE(runtime.active_screen(ui::GAME_CONTEXT).is_valid());
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        const auto menu = runtime.find_registered(ui::GAME_CONTEXT, "Menu");
+        REQUIRE(menu.is_valid());
+        CHECK(runtime.active_screen(ui::GAME_CONTEXT) == menu);
+        CHECK_FALSE(runtime.top_modal(ui::GAME_CONTEXT).is_valid());
+        CONJURE_REQUIRE_OK(runtime.show_screen(ui_subsystem_hud(app)));
+        runtime.publish(1);
+        CHECK(runtime.active_screen(ui::GAME_CONTEXT) == ui_subsystem_hud(app));
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        CHECK(runtime.active_screen(ui::GAME_CONTEXT) == ui_subsystem_hud(app));
+        app.stop_game_ui();
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        REQUIRE(runtime.active_screen(ui::GAME_CONTEXT).is_valid());
+        CHECK(runtime.active_screen(ui::GAME_CONTEXT) == runtime.find_registered(ui::GAME_CONTEXT, "Menu"));
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - a stale start name warns once with its file and leaves registered screens hidden") {
+        log_capture logs = {};
+        temp_directory directory("engine_ui_missing_start");
+        constexpr std::string_view registry = R"({"format":"conjure.ui_registry","version":1,"startScreen":"Gone",
+          "instances":[{"name":"Hud","asset":"assets://ui/hud.ui.json"}]})";
+        application app(ui_subsystem_project(directory, engine_test::inline_config(), UI_SUBSYSTEM_SETTINGS, registry));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        CHECK(ui_subsystem_hud(app).is_valid());
+        CHECK_FALSE(app.context().ui->active_screen(ui::GAME_CONTEXT).is_valid());
+        const auto warnings = logs.messages(core::log_level::WARN);
+        CHECK(std::ranges::count_if(warnings, [](const std::string &message) {
+                  return message.find("Gone") != std::string::npos &&
+                    message.find(UI_SUBSYSTEM_REGISTRY_PATH) != std::string::npos;
+              }) == 1);
+        app.shutdown();
+    }
+
     TEST_CASE("ui_subsystem - a runtime creates the registry's STARTUP instances during initialise, hidden") {
         log_capture logs = {};
         temp_directory directory("engine_ui_subsystem_startup");

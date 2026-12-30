@@ -5343,6 +5343,28 @@ TEST_SUITE("engine/export") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("export_pipeline - the exported game opens its registered start screen before the first frame") {
+        temp_directory directory("engine_export_start_screen");
+        const auto output = directory.path() / "out";
+        const project loaded = export_ui_project(directory, EXPORT_UI_TITLE, EXPORT_UI_INTER);
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/ui/game.uiregistry.json",
+          R"({"format":"conjure.ui_registry","version":1,"startScreen":"Hud",
+          "instances":[{"name":"Hud","asset":"assets://ui/hud.ui.json"}]})"
+        ));
+        std::string interId = {};
+        CONJURE_REQUIRE_OK(export_ui_run(loaded, output, interId, export_ui_distribution(directory)));
+        auto exported = project::load(output);
+        CONJURE_REQUIRE_OK(exported);
+        application cooked(project_desc(std::move(exported).value(), 0));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        const auto &runtime = CONJURE_REQUIRE_NOT_NULL(cooked.context().ui);
+        const auto hud = runtime.find_registered(ui::GAME_CONTEXT, "Hud");
+        REQUIRE(hud.is_valid());
+        CHECK(runtime.active_screen(ui::GAME_CONTEXT) == hud);
+        cooked.shutdown();
+    }
+
     TEST_CASE("export_pipeline - labels that name a project family cook no engine asset and leave the default empty") {
         log_capture logs = {};
         temp_directory directory("engine_export_ui_project_font");

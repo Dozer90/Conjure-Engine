@@ -158,6 +158,7 @@ namespace conjure::ui::detail {
         }
 
         registry_asset registry = {};
+        registry.startScreen = std::move(parsed.value().startScreen);
         // Read again only to place a missing document's diagnostic, once, the first time one is missing.
         std::vector<ui_diagnostic> lineDiagnostics = {};
         std::optional<json_reader> lineReader = std::nullopt;
@@ -210,7 +211,7 @@ namespace conjure::ui::detail {
     std::vector<std::byte> encode_registry(const registry_asset &registry) {
         std::vector<std::byte> bytes = {};
         importer_write_u32(bytes, UI_REGISTRY_COOKED_MAGIC);
-        importer_write_u32(bytes, UI_REGISTRY_COOKED_VERSION);
+        importer_write_u32(bytes, registry.startScreen.empty() ? UI_REGISTRY_COOKED_VERSION : UI_REGISTRY_WITH_START);
         importer_write_u32(bytes, static_cast<u32>(registry.instances.size()));
         for (const registry_instance &instance : registry.instances) {
             importer_write_u32(bytes, static_cast<u32>(instance.name.size()));
@@ -220,6 +221,12 @@ namespace conjure::ui::detail {
             importer_write_u64(bytes, instance.document.high());
             importer_write_u64(bytes, instance.document.low());
             bytes.push_back(static_cast<std::byte>(instance.create));
+        }
+        if (!registry.startScreen.empty()) {
+            importer_write_u32(bytes, static_cast<u32>(registry.startScreen.size()));
+            for (const char character : registry.startScreen) {
+                bytes.push_back(static_cast<std::byte>(character));
+            }
         }
         return bytes;
     }
