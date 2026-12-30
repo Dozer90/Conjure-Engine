@@ -1304,6 +1304,37 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(editor_test::read_text_file(folder / "hud.ui.json") == document);
     }
 
+    TEST_CASE("asset.delete - clearing a UI file only clears the start choice if that file supplied it") {
+        editor_test::headless_editor editor = {};
+        for (const auto *path : {"ui/hud", "ui/menu"}) {
+            (void) editor.ok("ui.create", core::json::object({
+              {"path", path}, {"kind", "SCREEN"}, {"register", true}, {"showOnStart", true}
+            }));
+        }
+        const auto file = editor.project_directory() / "assets/ui/project.uiregistry.json";
+        const auto before = editor_test::read_text_file(file);
+        for (const auto *path : {"assets://ui/hud.ui.json", "assets://ui/menu.ui.json"}) {
+            const auto asset = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database()).find_by_path(path);
+            REQUIRE(asset.has_value());
+            const auto id = asset->to_string();
+            auto args = core::json::object({
+              {"asset", id}, {"dryRun", true},
+              {"resolutions", core::json::array({core::json::object({{"asset", id}, {"action", "clear"}})})}
+            });
+            const auto preview = editor.ok("asset.delete", args);
+            REQUIRE(preview.root()["ready"].as_bool());
+            args.set("dryRun", false);
+            args.set("expected", preview.root()["expected"]);
+            (void) editor.ok("asset.delete", args);
+            const auto registry = core::json::document::parse(editor_test::read_text_file(file));
+            CONJURE_REQUIRE_OK(registry);
+            const auto remaining = registry->root()["instances"][0]["name"].as_string();
+            CHECK(registry->root()["startScreen"].as_string() == (remaining == "Menu" ? "Menu" : ""));
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == before);
+        }
+    }
+
     TEST_CASE("asset.delete - clearing a registration removes it and leaves a registry Conjure can read") {
         editor_test::headless_editor editor = {};
         for (const auto *path : {"assets://ui/hud.ui.json", "assets://ui/menu.ui.json"}) {

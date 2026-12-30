@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/commands/command_support.h"
 #include "editor/core/project_rename.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
@@ -116,10 +117,10 @@ namespace conjure::editor::ui {
         constexpr dialog_text SAVE_AS_DIALOG = {.key = "save_scene_as", .title = "Save Scene As"};
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
-        // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, WHICH_SCRIPT, COPY_SCRIPT,
+        // CREATE_UI, IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, WHICH_SCRIPT, COPY_SCRIPT,
         // CREATE_PREFAB, UNSAVED_CHANGES, STOP_EXPORT, IMPORT_SETTINGS, ABOUT, MESSAGE
         // (draw_dialogs asserts the count).
-        constexpr std::array<dialog_text, 20> DIALOGS = {{
+        constexpr std::array<dialog_text, 21> DIALOGS = {{
             {},
             {.key = "open_project", .title = "Open Project"},
             {.key = "new_project", .title = "New Project"},
@@ -127,6 +128,7 @@ namespace conjure::editor::ui {
             {.key = "import_asset", .title = "Import Asset"},
             {.key = "new_folder", .title = "New Folder"},
             {.key = "new_material", .title = "New Material"},
+            {.key = "new_ui", .title = "New UI"},
             {.key = "new_music", .title = "New Music"},
             {.key = "new_sound", .title = "New Sound"},
             {.key = "new_script", .title = "New Script"},
@@ -1208,6 +1210,9 @@ namespace conjure::editor::ui {
             if (item("Script...", {}, hasProject)) {
                 open_dialog(context, dialog_kind::NEW_SCRIPT);
             }
+            if (item("UI...", {}, hasProject)) {
+                open_dialog(context, dialog_kind::CREATE_UI);
+            }
             // An audio file of the project's, and what it is there: its kind decides its icon, not how it plays (#383).
             if (const kit::menu audio("Audio", {.label = "Audio", .enabled = hasProject}); audio.open()) {
                 if (item("Music...", {}, hasProject)) {
@@ -1476,6 +1481,12 @@ namespace conjure::editor::ui {
         if (kind == dialog_kind::NEW_SCRIPT) {
             mScriptTemplate = 0;
             mLocation->reset(context, "scripts", true);
+        } else if (kind == dialog_kind::CREATE_UI) {
+            mLocation->reset(context, "ui", true);
+            mShowUiOnStart = false;
+            const auto registry = editor::support::read_ui_registry(context);
+            mPreviousStartScreen = registry.has_value() ? registry->startScreen : std::string{};
+            mUiRegistryRevision = registry.has_value() ? registry->revision : std::string{};
         } else if (kind == dialog_kind::CREATE_PREFAB) {
             mLocation->reset(context, "prefabs", true);
         } else if (kind == dialog_kind::CREATE_MATERIAL || kind == dialog_kind::CREATE_FOLDER ||
@@ -1806,20 +1817,38 @@ namespace conjure::editor::ui {
                 break;
             }
             case dialog_kind::CREATE_FOLDER:
+            case dialog_kind::CREATE_UI:
             case dialog_kind::CREATE_MATERIAL: {
                 const bool folder = kind == dialog_kind::CREATE_FOLDER;
-                const auto item = folder ? support::new_item::FOLDER : support::new_item::MATERIAL;
+                const bool screen = kind == dialog_kind::CREATE_UI;
+                const auto item = screen ? support::new_item::UI :
+                  (folder ? support::new_item::FOLDER : support::new_item::MATERIAL);
                 question.add_widgets([&] {
                     const bool valid = mLocation->named(
                       context, dialog, open_assets_folder(context), item, mDialogField, mDialogProblem
                     );
                     question.set_button_enabled("Create", valid);
                 });
+                if (screen) {
+                    question.add_checkbox("Show this screen when the game starts", mShowUiOnStart, [this](bool show) {
+                        mShowUiOnStart = show;
+                    });
+                    if (mShowUiOnStart && !mPreviousStartScreen.empty()) {
+                        question.add_text_line(std::format("Replaces {} as the start screen.", mPreviousStartScreen));
+                    }
+                }
                 question.add_button("Create", button_look::PRIMARY, [&] {
-                    const std::string_view command = folder ? "asset.create_folder" : "asset.create_material";
+                    const std::string_view command = screen ? "ui.create" :
+                      (folder ? "asset.create_folder" : "asset.create_material");
                     const auto name = core::str::trim(mDialogField, " ");
                     const std::string target = spelled_asset_path(context, mLocation->child(name));
                     core::json::document args = core::json::object({{"path", std::string_view(target)}});
+                    if (screen) {
+                        args.set("kind", "SCREEN");
+                        args.set("register", true);
+                        args.set("showOnStart", mShowUiOnStart);
+                        args.set("expectedRevision", mUiRegistryRevision);
+                    }
                     return support::succeeded(support::run_status(context, command, std::move(args)), mDialogProblem);
                 });
                 question.add_button("Cancel");

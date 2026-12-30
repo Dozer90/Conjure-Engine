@@ -2070,6 +2070,117 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(panel.edits_sent() == 0);
     }
 
+    TEST_CASE("project_settings_panel - Generate UI reports progress and updates stale names in one Undo") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/hud"}, {"kind", "SCREEN"}, {"register", true}
+        }));
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        show_row(editor, panel, scope, "/ui/registry");
+        const auto note = [](kit::colour_token colour) {
+            return joined(note_lines(row_index("/ui/registry"), colour));
+        };
+        CHECK(note(kit::colour_token::WARNING) == "Your UI names are out of date. Generate them for your scripts.");
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui"));
+        CHECK(record().text_of(button) == "Generate UI");
+        CHECK(button.bounds.min.x > CONJURE_REQUIRE_NOT_NULL(field_in("/ui/registry")).bounds.max.x);
+        const auto count = editor.context().undo().size();
+        const auto file = editor.project_directory() / "assets/scripts/Generated/UI/UiInstances.g.cs";
+        ImGui::ActivateItemByID(button.id);
+        frames(editor, panel, scope, 2);
+        const auto &working = CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui"));
+        CHECK(record().text_of(working) == "Generating...");
+        CHECK(working.has(kit::item_state_flags::DISABLED));
+        CHECK(note(kit::colour_token::MUTED) == "Writing C# names for the screens in this registry.");
+        CHECK_FALSE(std::filesystem::exists(file));
+        frames(editor, panel, scope, 2);
+        CHECK(note(kit::colour_token::PLAY) == "UI names updated. Compile your scripts to use them.");
+        CHECK(note(kit::colour_token::WARNING).empty());
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui")).has(kit::item_state_flags::DISABLED));
+        REQUIRE(std::filesystem::is_regular_file(file));
+        CHECK(editor_test::read_text_file(file).find("Hud") != std::string::npos);
+        CHECK(editor.context().undo().size() == count + 1);
+        (void) editor.ok("history.undo");
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(std::filesystem::exists(file));
+        CHECK_FALSE(note(kit::colour_token::WARNING).empty());
+        (void) editor.ok("history.redo");
+        draw_pinned(editor, panel, scope);
+        CHECK(note(kit::colour_token::WARNING).empty());
+        (void) editor.ok("ui.registry.edit", core::json::object({
+          {"op", "rename_instance"}, {"name", "Hud"}, {"newName", "Points"}
+        }));
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(note(kit::colour_token::WARNING).empty());
+    }
+
+    TEST_CASE("project_settings_panel - a missing screen explains how to recover and keeps the last generation") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/HealthBar"}, {"kind", "SCREEN"}, {"register", true}
+        }));
+        (void) editor.ok("ui.generate");
+        const auto root = editor.project_directory();
+        const auto file = root / "assets/scripts/Generated/UI/UiInstances.g.cs";
+        const auto previous = editor_test::read_text_file(file);
+        const auto count = editor.context().undo().size();
+        REQUIRE(std::filesystem::remove(root / "assets/ui/HealthBar.ui.json"));
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        show_row(editor, panel, scope, "/ui/registry");
+        const auto before = editor_test::capture_snapshot(editor);
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui")).id);
+        frames(editor, panel, scope, 4);
+        CHECK(joined(note_lines(row_index("/ui/registry"), kit::colour_token::ERR)) ==
+              "HealthBar is missing. Restore its UI file and try again.");
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui")).has(kit::item_state_flags::DISABLED));
+        CHECK(editor_test::read_text_file(file) == previous);
+        CHECK(editor.context().undo().size() == count);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
+
+    TEST_CASE("project_settings_panel - Start screen lists registered screens and None with one Undo per choice") {
+        editor_test::headless_editor editor = {};
+        for (const auto *path : {"ui/hud", "ui/menu", "ui/popup", "ui/loose"}) {
+            (void) editor.ok("ui.create", core::json::object({
+              {"path", path}, {"kind", "SCREEN"}, {"register", std::string_view(path) != "ui/loose"}
+            }));
+        }
+        const auto folder = editor.project_directory() / "assets/ui";
+        editor_test::write_file_with_folders(folder / "popup.ui.json", R"({"kind":"MODAL"})");
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        constexpr std::string_view key = "/ui/startScreen";
+        show_row(editor, panel, scope, key);
+        CHECK(row_index(key) > row_index("/ui/registry"));
+        const auto &field = CONJURE_REQUIRE_NOT_NULL(field_in(key));
+        CHECK(record().text_of(field) == "None");
+        ImGui::ActivateItemByID(field.id);
+        frames(editor, panel, scope, 2);
+        CHECK(list_rows() == std::vector<std::string>{"None", "Hud", "Menu"});
+        close_popups(editor, panel, scope);
+        const auto file = folder / "project.uiregistry.json";
+        const auto before = editor_test::read_text_file(file);
+        const auto count = editor.context().undo().size();
+        choose(editor, panel, scope, key, "Menu");
+        const auto chosen = editor_test::read_text_file(file);
+        const auto parsed = core::json::document::parse(chosen);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed->root()["startScreen"].as_string() == "Menu");
+        CHECK(editor.context().undo().size() == count + 1);
+        choose(editor, panel, scope, key, "None");
+        CHECK(editor_test::read_text_file(file).find("startScreen") == std::string::npos);
+        CHECK(editor.context().undo().size() == count + 2);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == chosen);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == before);
+    }
+
     TEST_CASE("project_settings_panel - the game UI section edits its registry, default font and text limits") {
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};

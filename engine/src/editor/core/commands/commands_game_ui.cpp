@@ -288,6 +288,8 @@ namespace conjure::editor::support {
             std::string_view create = "STARTUP";
             bool remove = false;
             bool newScreen = false;
+            bool selectStart = false;
+            std::optional<std::string_view> rename = {};
         };
 
         struct registry_change {
@@ -324,6 +326,15 @@ namespace conjure::editor::support {
             return parsed;
         }
 
+        [[nodiscard]] bool is_ui_screen(const assets::asset_database &database, std::string_view path) {
+            const auto text = database.vfs().read_text_file(path);
+            if (!text.has_value()) {
+                return false;
+            }
+            const auto source = core::json::document::parse(*text);
+            return source.has_value() && source->root()["kind"].as_string() == "SCREEN";
+        }
+
         // Read the original before copying any JSON. In particular, never drop duplicate or unknown members
         // through a round trip of the typed registry. Validate references on the result so a bad link can be
         // removed or repaired. The screen that ui.create is about to publish is the only prospective asset.
@@ -349,7 +360,7 @@ namespace conjure::editor::support {
                   "The name '{}' is already registered for '{}'. Choose another contract.", entry.name, found->asset
                 ));
             }
-            if (entry.remove && found == nullptr) {
+            if ((entry.remove || entry.rename || (entry.selectStart && !entry.name.empty())) && found == nullptr) {
                 return invalid_args(std::format("There is no registration named '{}'.", entry.name));
             }
             auto parsed = core::json::document::parse(registry.text);
@@ -359,8 +370,21 @@ namespace conjure::editor::support {
             auto instances = core::json::document::from_value(parsed->root()["instances"]);
             const usize index = found == nullptr ? before.instances.size() :
               static_cast<usize>(found - before.instances.data());
-            if (entry.remove) {
+            std::string_view start = before.startScreen;
+            if (entry.selectStart) {
+                start = entry.name;
+            } else if (entry.rename) {
+                if (!instances.set_pointer(std::format("/{}/name", index), *entry.rename)) {
+                    return internal("The registry entry could not be renamed.");
+                }
+                if (start == entry.name) {
+                    start = *entry.rename;
+                }
+            } else if (entry.remove) {
                 instances.erase(index);
+                if (start == entry.name) {
+                    start = {};
+                }
             } else if (found == nullptr) {
                 instances.push_back(core::json::object({
                   {"name", entry.name}, {"asset", entry.asset}, {"create", entry.create}
@@ -372,12 +396,28 @@ namespace conjure::editor::support {
                     return internal("The registry entry could not be changed.");
                 }
             }
-            registry.write = instances.root() != parsed->root()["instances"];
+            if (entry.newScreen && bool_or(invocation.args, "showOnStart", false)) {
+                start = entry.name;
+            }
+            if (start != before.startScreen) {
+                if (start.empty()) {
+                    parsed->erase("startScreen");
+                } else {
+                    parsed->set("startScreen", start);
+                }
+            }
+            registry.write = start != before.startScreen || instances.root() != parsed->root()["instances"];
             if (registry.write) {
                 parsed->set("instances", instances);
                 registry.text = parsed->to_string(true) + "\n";
             }
             CONJURE_TRY_ASSIGN(const auto after, check_registry(invocation, registry.path, registry.text));
+            if (!start.empty() && !entry.newScreen && (entry.selectStart || start == entry.name)) {
+                const auto *selected = after.find(start);
+                if (selected == nullptr || !is_ui_screen(database, selected->asset)) {
+                    return invalid_args(std::format("'{}' must be a screen to open when the game starts.", start));
+                }
+            }
             std::vector<ui::ui_diagnostic> missing = {};
             for (usize position = 0; position < after.instances.size(); ++position) {
                 const auto &asset = after.instances[position].asset;
@@ -655,13 +695,17 @@ namespace conjure::editor::support {
             if (op == "set_instance") {
                 CONJURE_TRY_ASSIGN(entry.asset, require_string(invocation.args, "asset"));
                 entry.create = string_or(invocation.args, "create", "STARTUP");
+            } else if (op == "rename_instance") {
+                CONJURE_TRY_ASSIGN(entry.rename, require_string(invocation.args, "newName"));
+            } else if (op == "set_start_screen") {
+                entry.selectStart = true;
             } else if (op == "remove_instance") {
                 if (invocation.args.contains("asset") || invocation.args.contains("create")) {
                     return invalid_args("remove_instance takes a name without asset or create.");
                 }
                 entry.remove = true;
             } else {
-                return invalid_args("Use set_instance or remove_instance.");
+                return invalid_args("Use set_instance, rename_instance, remove_instance, or set_start_screen.");
             }
             return publish_ui(invocation, session, entry, nullptr);
         }
@@ -718,6 +762,8 @@ namespace conjure::editor::support {
             std::optional<ui_registration> entry = std::nullopt;
             if (bool_or(invocation.args, "register", false)) {
                 entry = ui_registration{.name = contract, .asset = path, .newScreen = true};
+            } else if (bool_or(invocation.args, "showOnStart", false)) {
+                return invalid_args("Register the screen before choosing it as the start screen.");
             }
             return publish_ui(invocation, session, entry, &screen);
         }
@@ -1573,6 +1619,65 @@ namespace conjure::editor::support {
         }
     }
 
+    core::result<ui_registry_view> read_ui_registry(editor_context &context) {
+        CONJURE_TRY_ASSIGN(const auto session, require_open_project(context));
+        const auto &path = session.project->description().ui.registry;
+        ui_registry_view view = {};
+        if (path.empty()) {
+            return view;
+        }
+        CONJURE_TRY_ASSIGN(const auto text, ui_source_bytes(context, path));
+        std::vector<ui::ui_diagnostic> diagnostics = {};
+        CONJURE_TRY_ASSIGN(const auto registry, ui::parse_registry_document(text, diagnostics, path));
+        view.revision = revision_of(text);
+        view.startScreen = registry.startScreen;
+        for (const auto &entry : registry.instances) {
+            const auto id = session.database->find_by_path(entry.asset);
+            const auto record = id ? session.database->find(*id) : std::nullopt;
+            if (!record || record->status == assets::asset_record_status::MISSING_SOURCE ||
+              !context.filesystem().stat(entry.asset).has_value()) {
+                if (view.missing.empty()) {
+                    view.missing = entry.name;
+                }
+            } else if (record->importerId == ui::UI_DOCUMENT_IMPORTER_ID &&
+              is_ui_screen(*session.database, entry.asset)) {
+                view.screens.push_back(entry.name);
+            }
+        }
+        return view;
+    }
+
+    // Match ui.generate, including a moved folder and the script project's reference. The settings panel caches
+    // this read-only comparison. A position or colour edit alone need not change a single C# name.
+    bool ui_names_current(editor_context &context) {
+        const auto project = require_script_project(context);
+        if (!project.has_value()) {
+            return false;
+        }
+        const auto folder = find_generated_folder(*project, std::string(game_ui::GENERATED_UI_FOLDER));
+        std::vector<ui::ui_diagnostic> diagnostics = {};
+        const auto input = game_ui::collect_project_sources(*project->database, *project->project, diagnostics);
+        if (!folder.has_value() || !input.has_value()) {
+            return false;
+        }
+        const auto files = game_ui::generate_game_ui(*input, diagnostics, document_resolver(*project->database));
+        if (!files.has_value()) {
+            return false;
+        }
+        for (const auto &file : *files) {
+            const auto current = read_file_if_there(folder->directory / file.name);
+            if (!current.has_value() || *current != file.text) {
+                return false;
+            }
+        }
+        const auto text = read_file_if_there(project->project_file());
+        if (!text.has_value() || !text->has_value()) {
+            return text.has_value();
+        }
+        const auto reference = engine::game_project_with_ui_reference(**text);
+        return reference.has_value() && !reference->has_value();
+    }
+
     void register_game_ui_commands(command_registry &registry) {
         add_command(
           registry,
@@ -1586,11 +1691,13 @@ namespace conjure::editor::support {
             "another document of the project uses, UiLibrary, a name the generated code takes, Conjure, System or the "
             "name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the engine's or a "
             "module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. With register "
-            "true (default false) the screen is also registered under its contract name, created hidden at the "
-            "next Play or game startup. A name in use is refused. Run ui.generate and compile scripts to use it "
+            "true (default false) the screen is also registered under its contract name. It starts hidden unless "
+            "showOnStart is true, replacing the previous start screen. Pass expectedRevision to guard the registry. "
+            "A name in use is refused. Run ui.generate and compile scripts to use it "
             "from C#. Undo takes back all the files together.",
             R"({"type":"object","properties":{"path":{"type":"string"},)"
-            R"("kind":{"type":"string","enum":["SCREEN"]},"contract":{"type":"string"},"register":{"type":"boolean"}},)"
+            R"("kind":{"type":"string","enum":["SCREEN"]},"contract":{"type":"string"},"register":{"type":"boolean"},)"
+            R"("showOnStart":{"type":"boolean"},"expectedRevision":{"type":"string"}},)"
             R"("required":["path","kind"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"uuid":{"type":"string"},)"
             R"("contract":{"type":"string"},"documentRevision":{"type":"string"},"registry":{"type":"string"},)"
@@ -1605,13 +1712,16 @@ namespace conjure::editor::support {
             "ui.registry.edit",
             "Edit UI registry",
             "Edit one registration by exact name. Use op set_instance with asset (a UI document path) and "
-            "optional create (STARTUP) to change it in place or append it. The screen starts hidden at the next "
-            "Play or game startup. A missing registry is created at the configured path or set up as for ui.create. "
+            "optional create (STARTUP) to change it in place or append it. Use rename_instance with newName "
+            "to rename it. Use set_start_screen with a registered screen name or an empty name for none. "
+            "Changes take effect next start. A missing registry is created as for ui.create. "
             "Use op remove_instance with name alone to remove an entry. A missing name is refused. The last "
             "removal leaves the empty registry. Pass the previous registryRevision as expectedRevision to reject "
             "outside changes (STALE_STATE, details.revision). Invalid registries are left alone. Undo takes back "
             "the whole change. Run ui.generate and compile scripts to update UI.Instances.",
-            R"({"type":"object","properties":{"op":{"type":"string","enum":["set_instance","remove_instance"]},)"
+            R"({"type":"object","properties":{"op":{"type":"string",)"
+            R"("enum":["set_instance","remove_instance","rename_instance","set_start_screen"]},)"
+            R"("newName":{"type":"string"},)"
             R"("name":{"type":"string"},"asset":{"type":"string"},"create":{"type":"string"},)"
             R"("expectedRevision":{"type":"string"}},"required":["op","name"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},)"

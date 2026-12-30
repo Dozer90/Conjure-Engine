@@ -205,6 +205,7 @@ namespace conjure::editor::ui {
                 IMPORT_ASSET,
                 CREATE_FOLDER,
                 CREATE_MATERIAL,
+                CREATE_UI,
                 IMPORT_MUSIC,
                 IMPORT_SOUND,
                 NEW_SCRIPT,
@@ -323,6 +324,9 @@ namespace conjure::editor::ui {
             bool mRecoverySaving = false;               // Save Scene As is up for the scene the prompt tells about
             std::string mDialogField = "";
             std::string mDialogSecondField = "";
+            bool mShowUiOnStart = false;
+            std::string mPreviousStartScreen = {};
+            std::string mUiRegistryRevision = {};
             std::unique_ptr<new_project_form> mNewProject{};    // File > New project's fields
             std::string mDialogProblem = "";
             struct import_replacement;

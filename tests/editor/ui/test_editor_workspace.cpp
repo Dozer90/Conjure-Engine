@@ -5832,6 +5832,56 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor_test::read_text_file(taken) == "mine");
     }
 
+    TEST_CASE("editor_workspace - New UI registers immediately and starts unticked each time") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto file = editor.project_directory() / "assets/ui/project.uiregistry.json";
+        const auto create = [&](const char *name, bool tick, std::string_view expected) {
+            click_menu(editor, workspace, scope, "Assets", "Create > UI...");
+            type_into_dialog(editor, workspace, scope, "new_ui", "path", name, false);
+            const auto &record = uiKit.kit().record();
+            const auto &box = CONJURE_REQUIRE_NOT_NULL(record.find("check"));
+            CHECK(record.text_of(box) == "Show this screen when the game starts");
+            if (tick) {
+                click_dialog_item(editor, workspace, scope, box.id);
+            }
+            if (std::string_view(name) == "Menu") {
+                CHECK(label_contains("Replaces Hud as the start screen."));
+            } else if (std::string_view(name) == "Options") {
+                CHECK_FALSE(label_contains("Replaces Hud as the start screen."));
+                for (const bool shown : {true, false}) {
+                    const auto id = CONJURE_REQUIRE_NOT_NULL(record.find("check")).id;
+                    click_dialog_item(editor, workspace, scope, id);
+                    draw_frame(editor, workspace, scope);
+                    CHECK(label_contains("Replaces Hud as the start screen.") == shown);
+                }
+            }
+            const auto count = editor.context().undo().size();
+            click_dialog_button(editor, workspace, scope, "new_ui", "confirm");
+            CHECK_FALSE(popup_open(editor, workspace, scope, "new_ui"));
+            CHECK(editor.context().undo().size() == count + 1);
+            const auto registry = core::json::document::parse(editor_test::read_text_file(file));
+            CONJURE_REQUIRE_OK(registry);
+            const auto entries = registry->root()["instances"];
+            REQUIRE(entries.size() > 0);
+            const auto last = entries[entries.size() - 1];
+            CHECK(last["name"].as_string() == name);
+            CHECK(last["asset"].as_string() == std::format("assets://ui/{}.ui.json", name));
+            CHECK(registry->root()["startScreen"].as_string() == expected);
+        };
+        create("Inventory", false, "");
+        create("Hud", true, "Hud");
+        const auto before = editor_test::read_text_file(file);
+        create("Menu", true, "Menu");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == before);
+        create("Options", false, "Hud");
+    }
+
     TEST_CASE("editor_workspace - a material keeps the next word separate and trims the finished name") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};

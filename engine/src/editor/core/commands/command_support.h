@@ -978,6 +978,16 @@ namespace conjure::editor::support {
     void register_profiler_commands(command_registry &registry);
     void register_theme_commands(command_registry &registry);
     void register_preference_commands(command_registry &registry);
+    struct ui_registry_view {
+        std::string revision = {};
+        std::string startScreen = {};
+        std::vector<std::string> screens = {};
+        std::string missing = {};
+    };
+
+    [[nodiscard]] core::result<ui_registry_view> read_ui_registry(editor_context &context);
+    [[nodiscard]] bool ui_names_current(editor_context &context);
+
     void register_game_ui_commands(command_registry &registry);
 
     /*-----------------------------------------------------------------------*/

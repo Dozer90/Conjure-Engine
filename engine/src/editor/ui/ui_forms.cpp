@@ -164,11 +164,21 @@ namespace conjure::editor::ui::support {
         }
     }
 
-    void section_note(kit::property_section &section, std::string_view text, kit::colour_token colour) {
+    void section_note(
+      kit::property_section &section,
+      std::string_view text,
+      kit::colour_token colour,
+      std::string_view icon,
+      f32 left
+    ) {
         const kit::kit_context &kit = kit::require_kit();
         const kit::text_metrics &metrics = kit.metrics();
         const f32 padding = kit.tokens().px(kit::metric::PAD_CONTROL);
-        const f32 width = std::max(1.0f, section.header().width() - 2.0f * padding);
+        const f32 body = section.header().min.x + padding;
+        const f32 inset = icon.empty() ? 0.0f : std::max(0.0f, left - body);
+        const f32 mark = icon.empty() ? 0.0f : kit.tokens().px(kit::metric::ICON);
+        const f32 gap = icon.empty() ? 0.0f : kit.tokens().px(kit::metric::GAP_ROW);
+        const f32 width = std::max(1.0f, section.header().width() - 2.0f * padding - inset - mark - gap);
         const f32 lineHeight = metrics.measure(kit::type_role::CAPTION, std::string_view()).y;
         usize lines = 0;
         for_each_line(text, width, kit::type_role::CAPTION, metrics, [&lines](std::string_view) {
@@ -179,8 +189,16 @@ namespace conjure::editor::ui::support {
         }
         const kit::rect area = section.place(math::vec2(0.0f, lineHeight * static_cast<f32>(lines)));
         f32 top = area.min.y;
+        if (!icon.empty()) {
+            const auto origin = math::vec2(left, top + (lineHeight - mark) * 0.5f);
+            const kit::widget_scope badge("note_icon", kit::rect::at(origin, math::vec2(mark)), PARAGRAPH_OPTIONS);
+            if (badge.visible()) {
+                badge.paint().icon(icon, origin, mark, colour);
+            }
+        }
+        const f32 start = icon.empty() ? area.min.x : std::min(area.max.x, left + mark + gap);
         for_each_line(text, width, kit::type_role::CAPTION, metrics, [&](std::string_view shown) {
-            const kit::rect line{math::vec2(area.min.x, top), math::vec2(area.max.x, top + lineHeight)};
+            const kit::rect line{math::vec2(start, top), math::vec2(area.max.x, top + lineHeight)};
             kit::label({shown, kit::type_role::CAPTION, colour}, line);
             if (kit::cuts_text(metrics.measure(kit::type_role::CAPTION, shown).x, line.width())) {
                 // A word wider than the body: the line is cut, so the note reads whole in its tooltip.

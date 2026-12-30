@@ -24,6 +24,7 @@
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene.h"
 #include "conjure/ui/ui_document.h"
+#include "conjure/ui/ui_runtime.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/game_ui/game_ui_codegen.h"
 
@@ -302,6 +303,80 @@ TEST_SUITE("editor/game_ui/commands") {
         (void) editor.ok("history.redo");
         CHECK(editor_test::read_text_file(root / "assets" / "ui" / "gameplay_hud.ui.json") == text);
         CHECK(editor.context().project()->description().ui.defaultFont == ENGINE_FONT);
+    }
+
+    TEST_CASE("ui.create - choosing a new start screen replaces the old one in the same Undo") {
+        editor_test::headless_editor editor = {};
+        auto args = core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}, {"showOnStart", true}});
+        CHECK_FALSE(editor.send("ui.create", args).ok);
+        args.set("register", true);
+        (void) editor.ok("ui.create", args);
+        const auto file = editor.project_directory() / "assets/ui/project.uiregistry.json";
+        const auto before = editor_test::read_text_file(file);
+        const auto original = core::json::document::parse(before);
+        CONJURE_REQUIRE_OK(original);
+        CHECK(original->root()["startScreen"].as_string() == "Hud");
+        const auto count = editor.context().undo().size();
+        args.set("path", "ui/menu");
+        (void) editor.ok("ui.create", args);
+        CHECK(editor.context().undo().size() == count + 1);
+        const auto after = editor_test::read_text_file(file);
+        const auto updated = core::json::document::parse(after);
+        CONJURE_REQUIRE_OK(updated);
+        CHECK(updated->root()["startScreen"].as_string() == "Menu");
+        CHECK(updated->root()["instances"].size() == 2);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK_FALSE(std::filesystem::exists(file.parent_path() / "menu.ui.json"));
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == after);
+        CHECK(std::filesystem::exists(file.parent_path() / "menu.ui.json"));
+    }
+
+    TEST_CASE("ui.registry.edit - the start screen follows a rename and clears on removal with one Undo each") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/hud"}, {"kind", "SCREEN"}, {"register", true}, {"showOnStart", true}
+        }));
+        const auto file = editor.project_directory() / "assets/ui/project.uiregistry.json";
+        const auto before = editor_test::read_text_file(file);
+        const auto rename = core::json::object({{"op", "rename_instance"}, {"name", "Hud"}, {"newName", "Score"}});
+        (void) editor.ok("ui.registry.edit", rename);
+        const auto renamed = editor_test::read_text_file(file);
+        const auto changed = core::json::document::parse(renamed);
+        CONJURE_REQUIRE_OK(changed);
+        CHECK(changed->root()["instances"][0]["name"].as_string() == "Score");
+        CHECK(changed->root()["startScreen"].as_string() == "Score");
+        (void) editor.ok("ui.registry.edit", remove_registration("Score"));
+        const auto empty = core::json::document::parse(editor_test::read_text_file(file));
+        CONJURE_REQUIRE_OK(empty);
+        CHECK_FALSE(empty->root().contains("startScreen"));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == renamed);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == before);
+    }
+
+    TEST_CASE("ui.registry.edit - a stale choice or a non-screen leaves files and history alone") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/hud"}, {"kind", "SCREEN"}, {"register", true}
+        }));
+        const auto file = editor.project_directory() / "assets/ui/project.uiregistry.json";
+        const auto before = editor_test::read_text_file(file);
+        const auto count = editor.context().undo().size();
+        auto args = core::json::object({{"op", "set_start_screen"}, {"name", "Missing"}});
+        CHECK_FALSE(editor.send("ui.registry.edit", args).ok);
+        args.set("name", "Hud");
+        args.set("expectedRevision", "old");
+        CHECK_FALSE(editor.send("ui.registry.edit", args).ok);
+        args.erase("expectedRevision");
+        for (const auto *kind : {"WIDGET", "MODAL", "OVERLAY"}) {
+            write_file(file.parent_path() / "hud.ui.json", core::json::object({{"kind", kind}}).to_string());
+            CHECK_FALSE(editor.send("ui.registry.edit", args).ok);
+        }
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(editor.context().undo().size() == count);
     }
 
     TEST_CASE("ui.registry.edit - change one entry in place, remove it and undo both edits exactly") {
@@ -584,6 +659,35 @@ TEST_SUITE("editor/game_ui/commands") {
         (void) editor.ok("history.redo");
         CHECK(read_registrations(editor) == both);
         CHECK(editor.context().filesystem().exists("assets://ui/pause.ui.json"));
+    }
+
+    TEST_CASE("ui.registry.edit - changing the start screen during Play waits for the next start") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/hud"}, {"kind", "SCREEN"}, {"register", true}, {"showOnStart", true}
+        }));
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/menu"}, {"kind", "SCREEN"}, {"register", true}
+        }));
+        const auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().ui);
+        const auto expect_screen = [&](std::string_view name) {
+            const auto expected = runtime.find_registered(conjure::ui::GAME_CONTEXT, name);
+            REQUIRE(expected.is_valid());
+            CHECK(runtime.active_screen(conjure::ui::GAME_CONTEXT) == expected);
+        };
+        (void) editor.ok("play.start");
+        expect_screen("Hud");
+        (void) editor.ok("ui.registry.edit", core::json::object({{"op", "set_start_screen"}, {"name", "Menu"}}));
+        editor.pump(2);
+        expect_screen("Hud");
+        (void) editor.ok("play.stop");
+        (void) editor.ok("play.start");
+        expect_screen("Menu");
+        (void) editor.ok("play.stop");
+        (void) editor.ok("history.undo");
+        (void) editor.ok("play.start");
+        expect_screen("Hud");
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("ui.registry.edit - Play retains a registration for Undo after Stop") {

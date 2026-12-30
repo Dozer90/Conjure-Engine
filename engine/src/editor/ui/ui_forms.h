@@ -75,7 +75,13 @@ namespace conjure::editor::ui::support {
     /// the note is read whole however narrow the panel. A word wider than the body ends in an ellipsis, and that line's
     /// tooltip shows the whole note. Nothing for a text without a word.
     /// </summary>
-    void section_note(kit::property_section &section, std::string_view text, kit::colour_token colour);
+    void section_note(
+      kit::property_section &section,
+      std::string_view text,
+      kit::colour_token colour,
+      std::string_view icon = {},
+      f32 left = 0.0f
+    );
 
     /// <summary>
     /// A sentence that says what went wrong, wrapped (BODY in ERR, under the field it is about); nothing for an empty

@@ -106,10 +106,12 @@ namespace conjure::editor::ui {
             /// build).
             /// </summary>
             struct default_row;
+            struct ui_settings;
 
             std::unique_ptr<settings_window> mWindow{};
             std::unique_ptr<project_list_sections> mLists{};
             std::unique_ptr<project_icon> mIcon{};
+            std::unique_ptr<ui_settings> mUi{};
             usize mIconShape = 0;                           // of the icon's preview, never saved
             bool mFocused = false;
 
@@ -163,6 +165,11 @@ namespace conjure::editor::ui {
             void decorate(editor_context &context, kit::panel_shell &shell) override;
 
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
+
+            /// <summary>
+            /// Run a requested generation once the working state has had a frame to display.
+            /// </summary>
+            void update(editor_context &context) override;
 
             /// <summary>
             /// Sends project.set_settings with 'value' at 'key' of the settings object 'section' ("window", "width"),

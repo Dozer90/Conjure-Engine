@@ -91,12 +91,15 @@ namespace conjure::editor::resolving {
                 return support::invalid_args(std::format("Repair {} before clearing its references.", registry.name));
             }
             ui::registry_document kept = {};
+            kept.startScreen = listed->startScreen;
             usize index = 0;
             for (const auto entry : entries) {
                 auto &item = listed.value().instances[index++];
                 item.asset = entry["asset"].as_string();
                 if (!item.asset.empty()) {
                     kept.instances.push_back(std::move(item));
+                } else if (item.name == kept.startScreen) {
+                    kept.startScreen.clear();
                 }
             }
             registry.after.replace(registry.after.size() - text.size(), text.size(), ui::write_registry_document(kept));

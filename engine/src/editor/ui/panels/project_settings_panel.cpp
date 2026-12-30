@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/panels/project_settings_panel.h"
 
+#include "editor/core/commands/command_support.h"
 #include "editor/core/property_help.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/copy_name_menu.h"
@@ -40,6 +41,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
 #include <format>
 #include <limits>
 #include <memory>
@@ -732,11 +734,155 @@ namespace conjure::editor::ui {
     };
 #endif
 
+    struct project_settings_panel::ui_settings {
+        enum class phase : u8 { CURRENT, STALE, REQUESTED, WORKING, FINISHED, FAILED };
+
+        phase state = phase::CURRENT;
+        std::filesystem::path project = {};
+        std::string path = {};
+        u64 revision = 0;
+        u64 assets = 0;
+        bool seen = false;
+        bool refresh = true;
+        editor::support::ui_registry_view registry = {};
+        std::string problem = {};
+        std::string choiceProblem = {};
+        f32 left = 0.0f;
+
+        void read(editor_context &context) {
+            seen = true;
+            if (busy()) {
+                return;
+            }
+            const auto *database = context.asset_database();
+            const u64 latest = database != nullptr ? database->revision() : 0;
+            const auto *opened = context.project();
+            const auto &configured = opened->description().ui.registry;
+            if (!refresh && revision == context.revision() && assets == latest && path == configured) {
+                return;
+            }
+            refresh = false;
+            revision = context.revision();
+            assets = latest;
+            path = configured;
+            project = opened->file_path();
+            choiceProblem.clear();
+            const auto view = editor::support::read_ui_registry(context);
+            registry = view.has_value() ? *view : editor::support::ui_registry_view{};
+            const bool stale = !path.empty() && !editor::support::ui_names_current(context);
+            state = stale ? phase::STALE : phase::CURRENT;
+        }
+
+        void advance(editor_context &context) {
+            refresh = refresh || !seen;
+            seen = false;
+            if (state != phase::REQUESTED && state != phase::WORKING) {
+                return;
+            }
+            const auto *opened = context.project();
+            if (opened == nullptr || opened->file_path() != project || opened->description().ui.registry != path) {
+                state = phase::CURRENT;
+                refresh = true;
+                return;
+            }
+            if (state == phase::REQUESTED) {
+                // The command is synchronous. Present its disabled button before starting the disk work.
+                state = phase::WORKING;
+                return;
+            }
+            const auto result = support::run_status(context, "ui.generate", core::json::document::object());
+            state = phase::CURRENT;
+            refresh = true;
+            read(context);
+            if (result.has_value()) {
+                state = phase::FINISHED;
+            } else {
+                state = phase::FAILED;
+                if (!registry.missing.empty()) {
+                    problem = std::format("{} is missing. Restore its UI file and try again.", registry.missing);
+                } else {
+                    problem = std::format("Could not generate UI names. {}", result.get_error().message());
+                }
+            }
+        }
+
+        [[nodiscard]] bool busy() const {
+            return state == phase::REQUESTED || state == phase::WORKING;
+        }
+
+        void generate(const kit::rect &area) {
+            const bool primary = state == phase::STALE || state == phase::FAILED;
+            const kit::disabled_scope disabled(path.empty() || busy());
+            const kit::button_props props = {
+              .label = busy() ? "Generating..." : "Generate UI",
+              .look = primary ? kit::button_look::PRIMARY : kit::button_look::FRAMED,
+            };
+            if (kit::button("generate_ui", props, area)) {
+                state = phase::REQUESTED;
+            }
+        }
+
+        void below(editor_context &context, kit::property_section &section) {
+            using colour = kit::colour_token;
+            if (state == phase::STALE) {
+                support::section_note(
+                  section, "Your UI names are out of date. Generate them for your scripts.",
+                  colour::WARNING, "asset.problem", left
+                );
+            } else if (busy()) {
+                support::section_note(
+                  section, "Writing C# names for the screens in this registry.", colour::MUTED, "view.info", left
+                );
+            } else if (state == phase::FINISHED) {
+                support::section_note(
+                  section, "UI names updated. Compile your scripts to use them.", colour::PLAY, "check.tick", left
+                );
+            } else if (state == phase::FAILED) {
+                support::section_note(section, problem, colour::ERR, "asset.problem", left);
+            }
+            {
+                const kit::property_row row(section, "/ui/startScreen", {
+                  .label = "Start screen",
+                  .hint = "The screen to show before scripts run at the next game start.",
+                });
+                std::vector<std::string_view> names = {"None"};
+                usize selected = registry.startScreen.empty() ? 0 : registry.screens.size() + 1;
+                for (const auto &name : registry.screens) {
+                    if (name == registry.startScreen) {
+                        selected = names.size();
+                    }
+                    names.emplace_back(name == "None" ? std::string_view("None (screen)") : std::string_view(name));
+                }
+                const kit::disabled_scope disabled(registry.revision.empty() || busy());
+                const kit::enum_field_props props = {.names = names, .placeholder = "None"};
+                const auto edit = kit::enum_field(VALUE_KEY, selected, props, setting_slot(row, TEXT_WIDTH));
+                if (edit.committed && selected < names.size()) {
+                    const std::string_view chosen =
+                      selected == 0 ? "" : std::string_view(registry.screens[selected - 1]);
+                    const auto result = support::run_status(context, "ui.registry.edit", core::json::object({
+                      {"op", "set_start_screen"}, {"name", chosen}, {"expectedRevision", registry.revision}
+                    }));
+                    if (!result.has_value()) {
+                        choiceProblem = result.get_error().message();
+                    }
+                }
+            }
+            if (!choiceProblem.empty()) {
+                support::section_note(section, choiceProblem, colour::ERR);
+            }
+        }
+    };
+
     project_settings_panel::project_settings_panel() :
         editor_panel("Project Settings"),
         mWindow(std::make_unique<settings_window>()),
         mLists(std::make_unique<project_list_sections>()),
-        mIcon(std::make_unique<project_icon>()) {}
+        mIcon(std::make_unique<project_icon>()),
+        mUi(std::make_unique<ui_settings>()) {}
+
+    void project_settings_panel::update(editor_context &context) {
+        mUi->advance(context);
+    }
 
     project_settings_panel::~project_settings_panel() = default;
 
@@ -951,6 +1097,11 @@ namespace conjure::editor::ui {
     // Private methods
 
     settings_match project_settings_panel::match_member(std::string_view section, std::string_view key) const {
+        if (section == "ui" && key == "registry") {
+            return mWindow->match_row(
+              {"Registry", "ui.registry", "Generate UI", "Start screen"}, help::setting_text(section, key)
+            );
+        }
         return mWindow->match_row(
           {label_of(section, key), file_key(section, key)}, help::setting_text(section, key)
         );
@@ -1293,7 +1444,14 @@ namespace conjure::editor::ui {
                 draw_includes(context, body, item);
                 continue;
             }
+            const bool registry = section == "ui" && key == "registry";
+            if (registry) {
+                mUi->read(context);
+            }
             draw_row(context, body, section, key, item, editable);
+            if (registry) {
+                mUi->below(context, body);
+            }
         }
         if (renderDefaults) {
             draw_render_defaults(context, body, members[DEFAULTS_KEY]);
@@ -1593,7 +1751,17 @@ namespace conjure::editor::ui {
             const asset_setting asset = asset_setting_of(section, key);
             bool committed = false;
             const bool isShort = section.empty() && key == "version";
-            const kit::rect field = setting_slot(row, isShort ? SHORT_TEXT_WIDTH : TEXT_WIDTH);
+            kit::rect field = setting_slot(row, isShort ? SHORT_TEXT_WIDTH : TEXT_WIDTH);
+            const bool registry = section == "ui" && key == "registry";
+            f32 gap = 0.0f;
+            f32 button = 0.0f;
+            if (registry) {
+                const auto &tokens = kit::require_kit().tokens();
+                gap = std::min(tokens.px(kit::metric::GAP_ROW), slot.width());
+                button = std::min(105.0f * tokens.scale, (slot.width() - gap) * 0.5f);
+                field.max.x = std::min(field.max.x, slot.max.x - gap - button);
+                mUi->left = field.min.x;
+            }
             if (!asset.type.empty()) {
                 // The asset by its name, as its tile has it. An edit starts from the path, which is what is stored.
                 const std::string_view icon = look_of_asset(asset.type).icon;
@@ -1607,6 +1775,10 @@ namespace conjure::editor::ui {
                   VALUE_KEY, text, props, field, {.type = asset.type, .path = true}
                 );
                 committed = edit != asset_picker::change::NONE;
+                if (registry) {
+                    const math::vec2 at(field.max.x + gap, slot.min.y);
+                    mUi->generate(kit::rect::at(at, math::vec2(button, slot.height())));
+                }
             } else {
                 committed = kit::text_field(VALUE_KEY, text, {}, field).committed;
             }

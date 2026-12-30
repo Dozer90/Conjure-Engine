@@ -17,6 +17,7 @@ namespace conjure::editor::ui::support {
     enum class new_item : u8 {
         FOLDER,
         MATERIAL,
+        UI,
         SCRIPT,
         EMPTY_SCRIPT,
         PREFAB,

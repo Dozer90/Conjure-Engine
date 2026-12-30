@@ -284,6 +284,7 @@ namespace conjure::editor::ui::support {
             switch (item) {
                 case new_item::FOLDER: return {};
                 case new_item::MATERIAL: return ".cmat";
+                case new_item::UI: return ".ui.json";
                 case new_item::SCRIPT:
                 case new_item::EMPTY_SCRIPT: return ".cs";
                 case new_item::PREFAB: return ".prefab.json";
@@ -338,6 +339,7 @@ namespace conjure::editor::ui::support {
                 switch (item) {
                     case new_item::FOLDER: return "There is already a folder with this name";
                     case new_item::MATERIAL: return "There is already a material with this name";
+                    case new_item::UI: return "There is already a UI with this name";
                     case new_item::SCRIPT:
                     case new_item::EMPTY_SCRIPT: return "There is already a script with this name";
                     case new_item::PREFAB: return "There is already a prefab with this name";
@@ -352,7 +354,7 @@ namespace conjure::editor::ui::support {
                         return "Choose a folder outside bin and obj.";
                     }
                 }
-            } else if (item == new_item::MATERIAL || item == new_item::PREFAB) {
+            } else if (item == new_item::MATERIAL || item == new_item::PREFAB || item == new_item::UI) {
                 if ((database != nullptr && database->find_by_path("assets://" + file).has_value()) ||
                     !missing(context.project()->assets_directory() / path_from_utf8(file + ".meta"))) {
                     return "There is already an asset with this name";
