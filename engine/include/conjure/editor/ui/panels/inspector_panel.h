@@ -155,7 +155,13 @@ namespace conjure::editor::ui {
             void draw_scene(editor_context &context);
 
             kit::rect mMenuAnchor = {};                         // where the open section menu was asked for
-            core::uuid mNameEditEntity = {};                    // the entity the open name edit began on
+            struct name_edit {
+                core::uuid guid = {};
+                u64 handle = 0;
+                u64 generation = 0;
+                u64 session = 0;
+            };
+            name_edit mNameEdit = {};
             std::vector<component_marker> mMarkers = {};        // valid for the key below
             core::uuid mMarkerEntity = {};
             u64 mMarkerRevision = 0;

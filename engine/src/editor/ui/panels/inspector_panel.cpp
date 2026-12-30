@@ -1442,7 +1442,6 @@ namespace conjure::editor::ui {
         if (context.selection().size() > 1) {
             if (!mSelection) {
                 mSelection = std::make_unique<inspector_selection>();
-                mNameEditEntity = {};
                 forget_apply();
             }
             if (!mSelection->prepare(context, mSelectionScope)) {
@@ -1766,22 +1765,24 @@ namespace conjure::editor::ui {
         const kit::edit_result edited = kit::text_field(NAME_KEY, name, nameProps, nameArea);
         if (mSelection) {
             (void) kit::tooltip(SINGLE_OBJECT_HINT);
-        } else if (edited.started) {
-            mNameEditEntity = guid;
-        }
-        if (!mSelection && (edited.committed || edited.cancelled)) {
-            // The name goes to the entity the edit began on (code sweep F525): another selected meanwhile (an agent,
-            // the Hierarchy) shows this one field too, and its name must not take the text typed for the first.
-            const core::uuid target = mNameEditEntity.is_null() ? guid : mNameEditEntity;
-            mNameEditEntity = {};
-            const ecs::entity renamed = scene.find_guid(target);
-            if (edited.committed && !renamed.is_null() && name != scene.name_of(renamed).view()) {
+        } else if (edited.committed || edited.cancelled) {
+            // The single name field can return after a shared selection displaced its text. Never
+            // substitute the current object, even when the original guid has been restored by Undo.
+            const auto target = mNameEdit;
+            mNameEdit = {};
+            const ecs::entity renamed = scene.find_guid(target.guid);
+            if (edited.committed && !renamed.is_null() && renamed.to_u64() == target.handle &&
+              context.scene_generation() == target.generation && context.play().session_changes() == target.session &&
+              name != scene.name_of(renamed).view()) {
                 support::fire_command(
                   context,
                   "entity.rename",
-                  core::json::object({{"entity", target.to_string()}, {"name", name}})
+                  core::json::object({{"entity", target.guid.to_string()}, {"name", name}})
                 );
             }
+        }
+        if (!mSelection && edited.started) {
+            mNameEdit = {guid, entity.to_u64(), context.scene_generation(), context.play().session_changes()};
         }
         targets.reset();
         if (playing) {

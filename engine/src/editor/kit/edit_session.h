@@ -358,6 +358,9 @@ namespace conjure::editor::kit {
             /// <summary>Releases the value held across a scene change without restoring the old value.</summary>
             void release_held_value() noexcept;
 
+            /// <summary>Forget both the active and displaced text without committing either.</summary>
+            void discard_text() noexcept;
+
             /// <summary>
             /// Notes that a drag writes a value in this frame, 'started' with its first: a number field's, or one of a
             /// surface that keeps its drag itself (the colour picker's, a gradient's handle, a module's

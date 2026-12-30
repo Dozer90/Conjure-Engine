@@ -308,6 +308,20 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::draw(editor_context &context) {
+        // A displaced field can return much later with the same id. Drop both texts before any
+        // field from a different project, scene or Play session can collect them.
+        const auto syncText = [&]() {
+            if (auto *kit = kit::current()) {
+                const auto scene = context.scene_generation();
+                const auto session = context.play().session_changes();
+                if (mTextScene && (*mTextScene != scene || mTextSession != session)) {
+                    kit->edits().discard_text();
+                }
+                mTextScene = scene;
+                mTextSession = session;
+            }
+        };
+        syncText();
         // Component fields can have the same id after Play or Stop. A drag belongs to its original scene.
         if (mValueMoment && *mValueMoment != context.moment()) {
             if (auto *kit = kit::current(); kit != nullptr) {
@@ -387,6 +401,7 @@ namespace conjure::editor::ui {
         // The bars after the dockspace: each side bar reserves its strip of the work area from the next frame on.
         draw_menu_bar(context);
         mToolbar.draw(context, scene_gizmo());
+        syncText();     // the menu or toolbar can start or stop Play before the Inspector draws
         if (context.safe_mode() && safe_mode_bar::draw()) {
             trust_and_reload(context);
         }
@@ -422,6 +437,7 @@ namespace conjure::editor::ui {
         }
         // By index, never by iterator: a panel may open another one while it draws (open_panel appends).
         for (usize index = 0; index < mInstances.size(); ++index) {
+            syncText();     // an earlier panel can open another scene
             draw_panel(context, mInstances[index]);
         }
         // Opening the Inspector or Assets can append a panel. Handle the requests after drawing all current panels.

@@ -1364,6 +1364,87 @@ TEST_SUITE("editor/ui/editor_workspace") {
     /*===========================================================================*/
     // Panels
 
+    TEST_CASE("editor_workspace - unfinished Intensity calculations stay in their own scene and Play session") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1200.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        auto &context = editor.context();
+        const auto a = editor.create_entity("First lamp");
+        const auto b = editor.create_entity("Second lamp");
+        for (const auto &id : {a, b}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", id}, {"type", "light"}}));
+        }
+        select_only(editor, a);
+        const char *change = "play.stop";
+        SUBCASE("Stop") {}
+        SUBCASE("Play") {
+            change = "play.start";
+        }
+        SUBCASE("a new scene") {
+            change = "scene.new";
+        }
+        SUBCASE("Stop and Play between draws") {
+            change = "restart";
+        }
+        if (std::string_view(change) == "play.stop" || std::string_view(change) == "restart") {
+            (void) editor.ok("play.start");
+        }
+
+        // Each object's Intensity has its own key, reused when the original selection is restored.
+        f32 first = 1.0f;
+        f32 second = 4.0f;
+        const auto frame = [&](bool other, bool focus) {
+            workspace.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame active(context);
+                workspace.draw(context);
+                ImGui::SetNextWindowPos(ImVec2(100.0f, 150.0f));
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 160.0f));
+                ImGui::SetNextWindowFocus();
+                ImGui::Begin("Intensity");
+                const auto area = kit::rect::at(math::vec2(120.0f, 200.0f), math::vec2(200.0f, 22.0f));
+                const auto &guid = other ? b : a;
+                const auto edit = kit::number_field(guid, other ? second : first, {.takeFocus = focus}, area);
+                if (edit.committed && std::string_view(change) != "scene.new") {
+                    (void) editor.ok("component.set", core::json::object({
+                      {"entity", guid}, {"path", "light.lightData.intensity"}, {"value", other ? second : first},
+                    }));
+                }
+                ImGui::End();
+            }
+            scope.end_frame();
+        };
+        frame(false, false);
+        frame(false, true);
+        frame(false, false);
+        ImGui::GetIO().AddInputCharactersUTF8("2+3");
+        frame(false, false);
+        auto &edits = kit::current()->edits();
+        REQUIRE(edits.buffer() == "2+3");
+        const auto displaced = edits.owner();
+        REQUIRE(displaced != 0);
+        select_only(editor, b);
+        frame(true, true);
+        REQUIRE(edits.pending_owner() == displaced);
+        REQUIRE(edits.owner() != 0);
+        if (std::string_view(change) == "restart") {
+            (void) editor.ok("play.stop");
+            (void) editor.ok("play.start");
+        } else if (std::string_view(change) == "scene.new") {
+            (void) editor.ok(change, core::json::object({{"name", "Other"}}));
+        } else {
+            (void) editor.ok(change);
+        }
+        frame(false, false);
+        CHECK(first == 1.0f);
+        CHECK(second == 4.0f);
+        CHECK(edits.pending_owner() == 0);
+        CHECK(edits.owner() == 0);
+    }
+
     TEST_CASE("editor_workspace - an agent cannot split a held number drag while the pointer rests") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};

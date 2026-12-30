@@ -284,6 +284,7 @@ namespace conjure::editor {
         mState = play_state::PLAYING;
         update_audio_starts();
         ++mStateChanges;
+        ++mSessionChanges;
         mSessionStartFrame = mContext->frame_index();
         mSimulationFrames = 0;
         mSessionStartFixedStep = mContext->engine().time().fixedStepIndex;
@@ -399,6 +400,7 @@ namespace conjure::editor {
         update_interpolation();
         update_audio_starts();
         ++mStateChanges;
+        ++mSessionChanges;
         mLastPersist = {};
         if (applyPins) {
             if (restoreFailure.empty()) {

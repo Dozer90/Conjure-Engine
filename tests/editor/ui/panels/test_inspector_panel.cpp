@@ -2013,6 +2013,36 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(name_of(first) == "Typed");
     }
 
+    TEST_CASE("inspector_panel - a name typed before selecting both objects stays with the first") {
+        editor_test::headless_editor editor = {};
+        const auto [first, second] = create_pair(editor);
+        const auto secondName = std::string(editor.scene().name_of(editor.scene().find_guid(uuid_of(second))).view());
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto nameId = CONJURE_REQUIRE_NOT_NULL(record().find("##name")).id;
+        ImGui::ActivateItemByID(nameId);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        kit_test::type_text("Typed");
+        draw(editor, panel, scope);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, second})}}));
+        draw(editor, panel, scope);
+        ImGui::ActivateItemByID(number_in(TRANSFORM, "/position", 0).id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw(editor, panel, scope);
+        REQUIRE(kit::current()->edits().pending_owner() == nameId);
+        select(editor, second);
+        draw(editor, panel, scope);
+        CHECK(editor.scene().name_of(editor.scene().find_guid(uuid_of(first))).view() == "Typed");
+        CHECK(editor.scene().name_of(editor.scene().find_guid(uuid_of(second))).view() == secondName);
+    }
+
     TEST_CASE("inspector_panel - several selected show their count and keep the last as primary") {
         editor_test::headless_editor editor = {};
         const std::string first = editor.create_entity("First");

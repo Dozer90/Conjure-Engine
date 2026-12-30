@@ -485,7 +485,11 @@ namespace conjure::editor::kit {
         return held && io.MouseClickedTime[ImGuiMouseButton_Left] == mPastePressed ? mPasteRow : 0;
     }
 
-    void edit_session::reset() noexcept {
+    void edit_session::discard_text() noexcept {
+        if (mOwner != 0 && mContext != nullptr && ImGui::GetCurrentContext() == mContext &&
+          mContext->ActiveId == mOwner) {
+            ImGui::ClearActiveID();
+        }
         mOwner = 0;
         mPendingOwner = 0;
         mBuffer[0] = '\0';
@@ -496,6 +500,10 @@ namespace conjure::editor::kit {
         mPendingCut = false;
         mUnbounded = false;
         mEscapedUnchangedFrame = -1;
+    }
+
+    void edit_session::reset() noexcept {
+        discard_text();
         mPasteRow = 0;
         mHeldNumber = 0;
         mDragItem = 0;
@@ -595,8 +603,8 @@ namespace conjure::editor::kit {
     void edit_session::context_shutdown(ImGuiContext *context, ImGuiContextHook *hook) {
         (void) context;
         edit_session *session = static_cast<edit_session *>(hook->UserData);
-        session->reset();
         session->mContext = nullptr;
+        session->reset();
         session->mContextHook = 0;
     }
 }

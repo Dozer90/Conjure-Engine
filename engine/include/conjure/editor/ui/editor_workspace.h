@@ -353,6 +353,8 @@ namespace conjure::editor::ui {
             bool mDialogOpenRequested = false;          // open mDialog's popup on the next draw
             bool mLayoutLoaded = false;
             std::optional<scene_moment> mValueMoment = std::nullopt;
+            std::optional<u64> mTextScene = {};
+            u64 mTextSession = 0;
             bool mGameOwnsF5 = false;                   // decided on key down, before scripts can switch mode
             bool mInPlay = false;                       // pausing and resuming do not start another game
             bool mRevealGame = false;                   // opening a new window can interrupt a text edit or dialog

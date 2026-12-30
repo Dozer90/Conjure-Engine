@@ -103,6 +103,7 @@ namespace conjure::editor {
             f64 mSessionStartFixedTime = 0.0;
             u64 mEndedFixedSteps = 0;
             u64 mStateChanges = 0;
+            u64 mSessionChanges = 0;
             u64 mPinsAdded = 0;                         // pin() calls that added an entry, over every session
             f64 mEndedSimulationTime = 0.0;
             bool mWarnedUnrecordedEdit = false;
@@ -285,6 +286,11 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] u64 state_changes() const noexcept {
                 return mStateChanges;
+            }
+
+            /// <summary>Counts starts and stops, even between draws. Pause and Resume keep the session.</summary>
+            [[nodiscard]] u64 session_changes() const noexcept {
+                return mSessionChanges;
             }
 
             /// <summary>
