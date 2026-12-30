@@ -2840,8 +2840,12 @@ namespace conjure::editor::ui {
             const std::string valueScope = instance != nullptr ?
               std::format("{}/attachment/{}", guid.to_string(), instance->identity) :
               std::format("{}/{}", guid.to_string(), mSelectionScope);
-            const std::string listScope =
-              std::format("{}/{}/{}/{}", mObjects.scene, mObjects.play, valueScope, hash);
+            // A command can select away and back, or reload the very same declaration between press and release.
+            // Keep those generations off valueScope so an unchanged declaration still keeps pending numeric text.
+            const std::string listScope = std::format(
+              "{}/{}/{}/{}/{}/{}/{}", mObjects.scene, mObjects.play, valueScope, hash,
+              mActionScope, mSelectionScope, script_class_revision(context)
+            );
             walk.listScope = listScope;
             walk.listEdit = &mListEdit;
             walk.basePath = fieldsPath;

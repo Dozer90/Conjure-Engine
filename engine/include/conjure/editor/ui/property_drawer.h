@@ -353,6 +353,7 @@ namespace conjure::editor::ui {
         usize from = 0;
         usize startCount = 0;                   // nonzero only between the press and the next frame
         bool focusLast = false;
+        bool choosing = false;                  // a row menu or a Shift + click owns 'from' and 'original'
         core::json::document original = {};
         std::string title = {};
         std::string icon = {};
@@ -421,6 +422,9 @@ namespace conjure::editor::ui {
                 property_list_edit *listEdit = nullptr;
                 std::string_view listScope = {};
                 kit::property_list_item *item = nullptr;
+                const core::json::document *items = nullptr;
+                usize itemIndex = 0;
+                core::json::value emptyItem = {};
 
                 /// <summary>
                 /// What the menu or a Shift + click of the row did: its pin's entry was chosen, and the value to write.
@@ -461,6 +465,14 @@ namespace conjure::editor::ui {
                 /// The field the walk is at, as its caller sees it.
                 /// </summary>
                 [[nodiscard]] property_field here(const core::reflect::field_info *field, bool container) const;
+
+                /// <summary>
+                /// The class default at this path, or the value Add would supply beyond its last item.
+                /// </summary>
+                [[nodiscard]] core::json::value reset_value() const;
+
+                /// <summary>Keep a list menu or shortcut on the item under the original press.</summary>
+                [[nodiscard]] bool owns_action(const kit::property_row &row, bool pressed) const;
 
                 /// <summary>
                 /// True when 'value', the walk's place now, differs from its default and may be edited: Reset to

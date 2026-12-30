@@ -4871,6 +4871,30 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             return core::json::document::from_value(own_fields(editor, guid).root()["Items"]);
         }
 
+        void set_items(const core::json::document &values) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", guid}, {"path", "script.scripts[0].fields"},
+              {"value", core::json::object({{"Items", values}})},
+            }));
+        }
+
+        void item_menu(usize index) {
+            const auto path = std::format("/scripts/0/fields/Items/{}", index);
+            open_field_menu(editor, panel, scope, SCRIPT_SECTION, kit::widget_kind::PROPERTY_ROW, path);
+        }
+
+        void item_action(usize index, std::string_view action) {
+            item_menu(index);
+            REQUIRE(can_choose(action));
+            click_menu_item(editor, panel, scope, action);
+        }
+
+        void shift_item(usize index, ImGuiMouseButton button) {
+            const auto path = std::format("/scripts/0/fields/Items/{}", index);
+            const auto at = label_at(SCRIPT_SECTION, kit::widget_kind::PROPERTY_ROW, path);
+            shift_click(editor, panel, scope, at, button);
+        }
+
         [[nodiscard]] const kit::record_item &control(usize index, std::string_view key) {
             const auto path = std::format("/scripts/0/fields/Items/{}", index);
             const auto bounds = CONJURE_REQUIRE_NOT_NULL(row_in(SCRIPT_SECTION, path)).bounds;
@@ -5534,6 +5558,279 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         rig.refresh();
         CHECK(menu_item(COPY_VALUE_ITEM) == nullptr);
         CHECK(menu_item(PASTE_VALUE_ITEM) == nullptr);
+    }
+
+    TEST_CASE("inspector_panel - item actions use the field value and Add default for every script type") {
+        using kind = scripting::script_field_kind;
+        struct example {
+            kind element = kind::BOOL;
+            std::string_view source = {};
+            std::string_view empty = {};
+        };
+        // A list longer than the declaration. Reset has no class value for the second slot.
+        for (const auto &sample : {
+          example{kind::BOOL, "true", "false"},
+          example{kind::INT32, "-5", "0"},
+          example{kind::INT64, "5000000000", "0"},
+          example{kind::FLOAT, "1.5", "0.0"},
+          example{kind::DOUBLE, "-1.125", "0.0"},
+          example{kind::STRING, R"("red \"hat\"")", R"("")"},
+          example{kind::VEC2, "[3,4]", "[0,0]"},
+          example{kind::VEC3, "[1,2,3]", "[0,0,0]"},
+          example{kind::VEC4, "[4,3,2,1]", "[0,0,0,0]"},
+          example{kind::COLOR, "[1,0.25,0,0.5]", "[0,0,0,0]"},
+          example{kind::QUAT, "[0,0,0,1]", "[0,0,0,0]"},
+          example{kind::ENUM, "7", "0"},
+          example{kind::ASSET, R"("44112233-4455-6677-8899-aabbccddeeff")", R"("")"},
+          example{kind::ENTITY, "", "0"},
+        }) {
+            CAPTURE(scripting::to_string(sample.element));
+            auto type = declared_class("Game.Squad", {{"Items", kind::LIST, "[]", false, sample.element}});
+            if (sample.element == kind::ENUM) {
+                type.fields[0].meta = core::json::object({
+                  {"enumNames", core::json::array({"Off", "On"})}, {"enumValues", core::json::array({0, 7})},
+                });
+            } else if (sample.element == kind::ASSET) {
+                type.fields[0].meta = core::json::object({{"assetType", "conjure.audio.clip"}});
+            }
+            script_list_rig rig = {};
+            rig.start(type);
+            const auto target = rig.editor.scene().find_guid(uuid_of(rig.guid));
+            const std::string source = sample.element == kind::ENTITY ?
+              std::to_string(target.to_u64()) : std::string(sample.source);
+            const auto parsed = core::json::document::parse(std::format("[{},{}]", source, sample.empty));
+            CONJURE_REQUIRE_OK(parsed);
+            const auto &original = parsed.value();
+            rig.set_items(original);
+            rig.refresh();
+            REQUIRE(same_json_value(rig.items().root(), original.root()));
+            capture_clipboard();
+            const auto depth = rig.editor.context().undo().cursor();
+            rig.item_action(0, COPY_VALUE_ITEM);
+            CHECK(same_json_value(clipboard_json().root(), original.root()[0]));
+            CHECK(rig.editor.context().undo().cursor() == depth);
+            rig.item_action(1, PASTE_VALUE_ITEM);
+            const auto after = rig.items();
+            REQUIRE(after.root().size() == 2);
+            CHECK(same_json_value(after.root()[0], original.root()[0]));
+            CHECK(same_json_value(after.root()[1], original.root()[0]));
+            CHECK(rig.editor.context().undo().cursor() == depth + 1);
+            rig.item_action(1, RESET_VALUE_ITEM);
+            CHECK(same_json_value(rig.items().root(), original.root()));
+            CHECK(rig.editor.context().undo().cursor() == depth + 2);
+        }
+    }
+
+    TEST_CASE("inspector_panel - list item shortcuts and Reset honour the indexed default and one Undo each") {
+        script_list_rig rig = {};
+        rig.numbers();
+        capture_clipboard();
+        const auto depth = rig.editor.context().undo().cursor();
+        rig.shift_item(2, ImGuiMouseButton_Right);
+        CHECK(clipboard_json().root().as_i64() == 8);
+        rig.shift_item(1, ImGuiMouseButton_Left);
+        CHECK(rig.items() == core::json::array({2, 8, 8}));
+        CHECK(rig.editor.context().undo().cursor() == depth + 1);
+        gClipboard = "10";
+        rig.shift_item(0, ImGuiMouseButton_Left);
+        rig.item_action(1, RESET_VALUE_ITEM);
+        CHECK(rig.items() == core::json::array({10, 5, 8}));
+        CHECK(rig.editor.context().undo().cursor() == depth + 3);
+        (void) rig.editor.ok("history.undo");
+        CHECK(rig.items() == core::json::array({10, 8, 8}));
+        (void) rig.editor.ok("history.undo");
+        CHECK(rig.items() == core::json::array({2, 8, 8}));
+        (void) rig.editor.ok("history.redo");
+        CHECK(rig.items() == core::json::array({10, 8, 8}));
+        (void) rig.editor.ok("history.redo");
+        CHECK(rig.items() == core::json::array({10, 5, 8}));
+    }
+
+    TEST_CASE("inspector_panel - list item Paste clamps just its own number and refuses incompatible values") {
+        using kind = scripting::script_field_kind;
+        script_list_rig rig = {};
+        auto type = declared_class("Game.Squad", {{"Items", kind::LIST, "[20,1,8]"}});
+        type.fields[0].meta = core::json::object({{"min", -2}, {"max", 7}});
+        rig.start(type);
+        capture_clipboard();
+        gClipboard = "100";
+        rig.shift_item(1, ImGuiMouseButton_Left);
+        CHECK(rig.items() == core::json::array({20, 7, 8}));
+        const auto depth = rig.editor.context().undo().cursor();
+        for (const auto *invalid : {"[1,2]", "1.5", "false", "not JSON"}) {
+            gClipboard = invalid;
+            rig.shift_item(1, ImGuiMouseButton_Left);
+            CHECK(rig.items() == core::json::array({20, 7, 8}));
+            CHECK(rig.editor.context().undo().cursor() == depth);
+        }
+        gClipboard = "[4,5,6]";
+        rig.item_menu(1);
+        CHECK_FALSE(can_choose(PASTE_VALUE_ITEM));
+    }
+
+    TEST_CASE("inspector_panel - an item of equal lists changes together and stops at the first difference") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto other = rig.pair_with_squad();
+        capture_clipboard();
+        gClipboard = "26";
+        const auto depth = rig.editor.context().undo().cursor();
+        rig.item_menu(1);
+        CHECK_FALSE(can_choose(COPY_VALUE_ITEM));
+        REQUIRE(can_choose(PASTE_VALUE_ITEM));
+        click_menu_item(rig.editor, rig.panel, rig.scope, PASTE_VALUE_ITEM);
+        const auto same = [&] {
+            for (const auto &target : {other, rig.guid}) {
+                const auto fields = own_fields(rig.editor, target);
+                CHECK(fields.root()["Items"] == core::json::array({2, 26, 8}).root());
+            }
+        };
+        same();
+        CHECK(rig.editor.context().undo().cursor() == depth + 1);
+        rig.item_action(1, RESET_VALUE_ITEM);
+        for (const auto &target : {other, rig.guid}) {
+            CHECK_FALSE(own_fields(rig.editor, target).root().contains("Items"));
+        }
+        CHECK(rig.editor.context().undo().cursor() == depth + 2);
+        (void) rig.editor.ok("history.undo");
+        same();
+        rig.refresh();
+        rig.item_menu(1);
+        rig.set_items(core::json::array({9, 26, 8}));
+        rig.refresh();
+        CHECK(row_in(SCRIPT_SECTION, "/scripts/0/fields/Items/1") == nullptr);
+        CHECK(menu_item(RESET_VALUE_ITEM) == nullptr);
+        CHECK(own_fields(rig.editor, other).root()["Items"][0].as_i64() == 2);
+    }
+
+    TEST_CASE("inspector_panel - an item menu retires with the original list and attachment") {
+        script_list_rig rig = {};
+        rig.numbers();
+        const auto other = rig.editor.create_entity("Other");
+        capture_clipboard();
+        gClipboard = "91";
+        rig.item_menu(1);
+        REQUIRE(can_choose(PASTE_VALUE_ITEM));
+        SUBCASE("reordered with the same middle item") {
+            rig.set_items(core::json::array({8, 5, 2}));
+        }
+        SUBCASE("removed before this index") {
+            rig.set_items(core::json::array({5, 8}));
+        }
+        SUBCASE("selected away and back between draws") {
+            select(rig.editor, other);
+            select(rig.editor, rig.guid);
+        }
+        SUBCASE("reloaded with the same declaration") {
+            load_script_classes(rig.editor, {declared_class("Game.Squad", {
+              {"Items", scripting::script_field_kind::LIST, "[2,5,8]"},
+            })});
+        }
+        const auto depth = rig.editor.context().undo().cursor();
+        rig.refresh();
+        CHECK(menu_item(COPY_VALUE_ITEM) == nullptr);
+        CHECK(menu_item(PASTE_VALUE_ITEM) == nullptr);
+        CHECK(menu_item(RESET_VALUE_ITEM) == nullptr);
+        CHECK(rig.editor.context().undo().cursor() == depth);
+    }
+
+    TEST_CASE("inspector_panel - held list shortcuts never follow a row to its replacement") {
+        script_list_rig rig = {};
+        rig.numbers();
+        (void) rig.editor.ok("play.start");
+        rig.editor.pump(2);
+        rig.refresh();
+        rig.refresh();
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(rig.editor.context().scripting());
+        const auto entity = rig.editor.scene().find_guid(uuid_of(rig.guid));
+        const auto scripts = runtime.scripts_of(entity);
+        REQUIRE(scripts.size() == 1);
+        capture_clipboard();
+        gClipboard = "41";
+        auto button = ImGuiMouseButton_Left;
+        SUBCASE("paste") {}
+        SUBCASE("copy") {
+            button = ImGuiMouseButton_Right;
+        }
+        const auto at = label_at(SCRIPT_SECTION, kit::widget_kind::PROPERTY_ROW, "/scripts/0/fields/Items/1");
+        auto &io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        kit_test::key(ImGuiMod_Shift, true);
+        rig.refresh();
+        io.AddMouseButtonEvent(button, true);
+        rig.refresh();
+        const auto replacement = core::json::array({8, 2, 5});
+        const auto revision = rig.editor.context().revision();
+        CONJURE_REQUIRE_OK(runtime.set_field(scripts[0], scripting::script_name_hash("Items"), replacement.root()));
+        REQUIRE(rig.editor.context().revision() == revision);
+        REQUIRE(rig.items() == replacement);
+        const auto depth = rig.editor.context().undo().cursor();
+        io.AddMouseButtonEvent(button, false);
+        rig.refresh();
+        kit_test::key(ImGuiMod_Shift, false);
+        rig.refresh();
+        CHECK(gClipboard == "41");
+        CHECK(rig.items() == replacement);
+        CHECK(rig.editor.context().undo().cursor() == depth);
+        (void) rig.editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - held item Paste does not move to an identical twin at the same script slot") {
+        script_list_rig rig = {};
+        rig.numbers();
+        auto &editor = rig.editor;
+        (void) editor.ok("script.attach", core::json::object({{"entity", rig.guid}, {"className", "Game.Squad"}}));
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        rig.refresh();
+        rig.refresh();
+        capture_clipboard();
+        gClipboard = "67";
+        const auto at = label_at(SCRIPT_SECTION, kit::widget_kind::PROPERTY_ROW, "/scripts/0/fields/Items/0");
+        kit_test::key(ImGuiMod_Shift, true);
+        rig.mouse(at, false);
+        rig.mouse(at, true);
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto entity = editor.scene().find_guid(uuid_of(rig.guid));
+        REQUIRE(runtime.scripts_of(entity).size() == 2);
+        runtime.remove_script(entity, runtime.scripts_of(entity).front());
+        REQUIRE(runtime.scripts_of(entity).size() == 1);
+        rig.mouse(at, false);
+        kit_test::key(ImGuiMod_Shift, false);
+        rig.refresh();
+        CHECK(rig.items() == core::json::array({2, 5, 8}));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - an item action in Play preserves the whole list pin through Stop") {
+        script_list_rig rig = {};
+        rig.numbers();
+        auto &editor = rig.editor;
+        const auto depth = editor.context().undo().cursor();
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        rig.refresh();
+        capture_clipboard();
+        gClipboard = "17";
+        constexpr std::string_view LIST = "/scripts/0/fields/Items";
+        (void) editor.ok("play.persist", core::json::object({
+          {"entity", rig.guid}, {"path", std::format("{}.scripts[0].fields.Items", SCRIPT)},
+        }));
+        rig.refresh();
+        rig.shift_item(0, ImGuiMouseButton_Left);
+        REQUIRE(rig.items() == core::json::array({17, 5, 8}));
+        gClipboard = "34";
+        rig.item_action(2, PASTE_VALUE_ITEM);
+        rig.item_action(0, RESET_VALUE_ITEM);
+        CHECK(rig.items() == core::json::array({2, 5, 34}));
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].pointer == LIST);
+        CHECK(editor.context().undo().cursor() == depth);
+        (void) editor.ok("play.stop");
+        CHECK(rig.items() == core::json::array({2, 5, 34}));
+        CHECK(editor.context().undo().cursor() == depth + 1);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(own_fields(editor, rig.guid).root().contains("Items"));
     }
 
     TEST_CASE("inspector_panel - script list actions still copy paste and reset the entire field") {

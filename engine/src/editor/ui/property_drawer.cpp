@@ -2570,11 +2570,40 @@ namespace conjure::editor::ui {
         return current;
     }
 
+    core::json::value property_drawer_registry::field_walk::reset_value() const {
+        const auto start = values->defaults->at_pointer(std::string_view(pointer).substr(basePointer));
+        return start.is_valid() ? start : emptyItem;
+    }
+
+    bool property_drawer_registry::field_walk::owns_action(const kit::property_row &row, bool pressed) const {
+        auto &edit = *listEdit;
+        const auto at = pressed ? kit::mouse_position() : std::nullopt;
+        if (at && row.bounds().contains(*at) && !kit::any_popup_open() && edit.grip == 0) {
+            // Capture only on the press. draw_list checks the snapshot and revision on each subsequent frame.
+            edit = {};
+            edit.choosing = true;
+            edit.owner = item->owner;
+            edit.from = itemIndex;
+            edit.original = *items;
+            edit.revision = objects != nullptr ? objects->revision : 0;
+        }
+        if (!edit.choosing || edit.owner != item->owner || edit.from != itemIndex) {
+            kit::close_popup(COPY_NAME_MENU_KEY);
+            return false;
+        }
+        // A row that scrolls out of view must not resume its action later. A paste owns the mouse until release.
+        if (pressed || kit::mouse_down(kit::mouse_button::RIGHT) || kit::require_kit().edits().paste_row() != 0 ||
+          row.menu_requested() || kit::is_popup_open(COPY_NAME_MENU_KEY)) {
+            edit.frame = kit::require_kit().frame();
+        }
+        return true;
+    }
+
     bool property_drawer_registry::field_walk::resets(const core::json::value &value, bool readOnly) const {
         if (readOnly || values == nullptr || values->defaults == nullptr) {
             return false;
         }
-        const core::json::value start = values->defaults->at_pointer(std::string_view(pointer).substr(basePointer));
+        const core::json::value start = reset_value();
         return start.is_valid() && (!same_json_value(value, start) ||
           (values->selection != nullptr && values->selection->difference(pointer).mixed));
     }
@@ -2638,9 +2667,7 @@ namespace conjure::editor::ui {
             values->chooseForm(form_key(), reply.form == fallback ? std::string_view() : reply.form);
         }
         if (reply.reset && menu.resets) {
-            answer.value = core::json::document::from_value(
-              values->defaults->at_pointer(std::string_view(pointer).substr(basePointer))
-            );
+            answer.value = core::json::document::from_value(reset_value());
             if (values->reset) {
                 values->reset(field);
             }
@@ -2760,6 +2787,10 @@ namespace conjure::editor::ui {
         props.valueClicks = hasMenu;
         props.pasteScope = valueScope;
         props.item = walk != nullptr ? walk->item : nullptr;
+        // Read before the row claims Shift + left for Paste.
+        const bool itemPress = props.item != nullptr &&
+          (kit::mouse_clicked(kit::mouse_button::RIGHT) || (kit::mouse_clicked(kit::mouse_button::LEFT) &&
+            kit::modifiers_held() == platform::key_modifier_flags::SHIFT));
         kit::property_row row(section, key, props);
         property_draw_context inner = context;
         // The row is the layout host while it lives: the drawer's fields land in its values slot.
@@ -2812,7 +2843,7 @@ namespace conjure::editor::ui {
             (void) module->draw(&row, &shown, module->userData);
         }
         reply.pinPressed = row.pin_pressed();
-        if (hasMenu) {
+        if (hasMenu && (props.item == nullptr || walk->owns_action(row, itemPress))) {
             const property_field field = walk->here(context.field, false);
             field_walk::menu_answer answer =
               walk->answer_menu(clicks_of(row), field, marks, value.root(), props.readOnly, forms, inner.form, hdr);
@@ -3298,7 +3329,7 @@ namespace conjure::editor::ui {
                 walk.describe_drag(known, value.root()[edit.from]);
             }
         }
-        if (edit.owner == owner) {
+        if (edit.owner == owner && !edit.choosing) {
             edit.frame = frame;
         }
         bool append = group.added();
@@ -3361,8 +3392,13 @@ namespace conjure::editor::ui {
             auto item = core::json::document::from_value(value.root()[index]);
             const auto mark = walk.enter_element(index);
             walk.item = &controls;
+            walk.items = &value;
+            walk.itemIndex = index;
+            walk.emptyItem = known.newItem->root();
             const bool written = draw_json_value(element_label(index), item, element, walk, label);
             walk.item = nullptr;
+            walk.items = nullptr;
+            walk.emptyItem = {};
             walk.leave(mark);
             if (session.owner() != 0 && session.owner() != before) {
                 group.keep_list_edit(index);
@@ -3370,7 +3406,7 @@ namespace conjure::editor::ui {
             if (written) {
                 changed = value.set_pointer(std::format("/{}", index), item) || changed;
             }
-            if (controls.takeFocus) {
+            if (controls.takeFocus && edit.focusLast) {
                 edit = {};
             }
             if (controls.remove) {

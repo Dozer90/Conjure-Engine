@@ -547,6 +547,9 @@ from 0 to 10 seconds. Lists and arrays use the same controls.
   append it. Dropping on a folded heading keeps it folded.
 - Right-click the list name for **Copy value**, **Paste value**, and **Reset to default**.
   These act on the whole list.
+- Right-click an item number such as `[0]` to copy, paste, or reset just that item
+  (**Reset to default** uses the script's default at that position or, if there isn't one, the
+  value **Add** gives you).
 
 With several entities selected, you edit the list on all of them, as long as their lists are the same.
 Lists that differ [show a dash](editor-tour.md#editing-several-entities) instead of their items. Outside
