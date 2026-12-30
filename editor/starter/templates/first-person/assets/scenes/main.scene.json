@@ -55,6 +55,13 @@
           },
           "conjure.renderer.camera": {
             "isMain": true
+          },
+          "conjure.renderer.post_process": {
+            "overridePostProcess": true,
+            "postProcess": {
+              "exposureCompensation": 1.0,
+              "minEv100": -3.0
+            }
           }
         }
       },

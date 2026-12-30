@@ -488,6 +488,29 @@ TEST_SUITE("editor/starter_content") {
         const auto scene = "assets/scenes/main.scene.json";
         CHECK(editor_test::read_text_file(root / scene) == editor_test::read_text_file(installed / scene));
         CHECK(editor_test::read_text_file(root / scene).find("Game.Starter." + script) != std::string::npos);
+        const auto saved = core::json::document::parse(editor_test::read_text_file(root / scene));
+        CONJURE_REQUIRE_OK(saved);
+        const auto entities = saved.value().root()["archive"]["entities"];
+        usize mainCameras = 0;
+        for (usize index = 0; index < entities.size(); ++index) {
+            const auto components = entities[index]["components"];
+            const auto camera = components["conjure.renderer.camera"];
+            if (!camera["isMain"].as_bool()) {
+                continue;
+            }
+            ++mainCameras;
+            const auto look = components["conjure.renderer.post_process"];
+            if (game == "first-person") {
+                CHECK(camera["postProcess"].as_bool(true));
+                CHECK(look["overridePostProcess"].as_bool());
+                CHECK(look["postProcess"]["exposureCompensation"].as_f32() == 1.0f);
+                CHECK(look["postProcess"]["minEv100"].as_f32() == -3.0f);
+            } else {
+                CHECK_FALSE(camera["postProcess"].as_bool(true));
+                CHECK_FALSE(look.is_valid());
+            }
+        }
+        CHECK(mainCameras == 1);
     }
 
 #if defined(CONJURE_EDITOR_TEST_HAS_BINDINGS)
