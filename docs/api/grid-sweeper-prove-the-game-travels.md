@@ -48,8 +48,9 @@ Use the installed editor on the same operating system as your friend. Keep the
 [.NET 10 SDK](getting-conjure.md#the-net-10-sdk) you used for the drone scripts.
 The export builds them again.
 
-1. Close Project Settings. Choose **File > Export...**. Set **Folder** to a new folder called
-   `First Flight` outside your project. Leave **Name** empty and **Append Current Timecode** off.
+1. Close Project Settings if it's open. Choose **File > Export...**. In **Folder**, enter the
+   full path of a new folder called `First Flight` outside your project.
+   Leave **Name** empty and **Append Current Timecode** off.
    This puts the game directly in `First Flight` under its project name.
 2. Tick **Check Game Startup** and press **Export**. Watch for the startup check. It runs the
    game for 60 frames without a window or sound. It can't tell you whether the controls feel
@@ -98,8 +99,9 @@ Start with the saved scene open in the installed editor. Ask your agent to
 
 Check that `result.total` in the first reply is `36` and Play starts successfully. The editor
 pause lets the agent advance the game one step at a time. Use the
-[press and release sequence](grid-sweeper-give-the-flight-a-voice.md#add-the-menus-with-an-agent)
-for each key below.
+[four-line command file](grid-sweeper-read-the-relay.md#send-one-key-press) for each key below.
+Set the same key for the press and release, save the file, and wait for all four commands to
+succeed before sending the next key.
 
 1. Use `ENTER` to choose Relay. Send `RIGHT` and `LEFT` eight times each, alternating the two.
    Use `ENTER` again to choose **Retry**.

@@ -13,16 +13,18 @@ your drone will use later.
 ## Gather the Pictures
 
 Open the [Grid Sweeper sample folder](https://github.com/Dozer90/Conjure-Engine/tree/main/samples/games/grid_sweeper).
-If you already have the samples, look in `samples/games/grid_sweeper`. Keep the sample separate from the
-new game you're about to make. Take these two files from `inputs`.
+If you already have the samples, look in `samples/games/grid_sweeper`. Otherwise, download the
+two files below from `inputs` and keep their original names. If you downloaded a ZIP, extract it
+first. Keep the sample separate from the new game you're about to make.
 
 | Picture | What to look for |
 |---|---|
 | `Dishes.jxl` | A 1280 × 720 background that fills the camera's view |
 | `Relay.jxl` | A 1024 × 1024 sheet of small pictures, starting with the stitched tile at the top left |
 
-You'll need the sample's `assets/scripts` and `inputs/ui` folders in later lessons. For now, leave them
-where they are.
+You'll need the sample's `assets/scripts` and `inputs/ui` folders in later lessons. Leave them
+out of your game for now. Before lesson three, install the
+[.NET 10 SDK](first-csharp-script.md#install-the-net-sdk) so Conjure can compile your scripts.
 
 ## Start With an Empty Scene
 
@@ -85,7 +87,8 @@ is 16 metres wide and 9 high, exactly the view you set up. Moving both camera an
 
 Choose **File > Save scene as...**. Use `relay` for **Name**, choose `scenes` for **Location**, and
 press **Save**. Under **Window > Project Settings > Project**, set **Startup scene** to
-`scenes/relay.scene.json`. Close Project Settings. The next time you open the project, check that the
+`scenes/relay.scene.json`. Close Project Settings. The original `main.scene.json` from **Empty**
+stays in `scenes`. Keep working in `relay.scene.json`. The next time you open the project, check that the
 **Hierarchy** contains the camera, Dishes, and `A1`. Continue with
 [One Tile, Many Positions](grid-sweeper-one-tile-many-positions.md) to fill the board.
 
@@ -93,7 +96,8 @@ press **Save**. Under **Window > Project Settings > Project**, set **Startup sce
 
 Use [Driving the Editor from an Agent](driving-the-editor-from-an-agent.md) for the connection. Give
 the agent a fresh project folder and the two picture paths. Have it wait for each successful reply.
-These are the commands and arguments for the first part of the sample's `commands/build_drone_relay.json`.
+The sample's `commands/build_drone_relay.json` also names the frames. You can leave those names
+out here because the game picks each frame by position.
 
 1. Send `project.create` with `name` set to `Grid Sweeper`, `path` set to a new folder, and
    `starter` set to `["sounds.step","sounds.switch","sounds.pickup","sounds.win","sounds.lose"]`.

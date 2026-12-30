@@ -1928,6 +1928,7 @@ nav:
                   - "persist_captured_entry": handbook/editor/editor/persist-list/persist-captured-entry.md
                   - "persist_entry": handbook/editor/editor/persist-list/persist-entry.md
                   - "persist_list": handbook/editor/editor/persist-list/persist-list.md
+                  - "persist_list::level_source": handbook/editor/editor/persist-list/persist-list-level-source.md
                   - "persist_member": handbook/editor/editor/persist-list/persist-member.md
                   - "persist_pin_result": handbook/editor/editor/persist-list/persist-pin-result.md
                   - "persist_reference": handbook/editor/editor/persist-list/persist-reference.md

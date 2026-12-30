@@ -49,9 +49,12 @@ class CONJURE_API persist_list
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">mDisplaced</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="persist-entry.html">persist_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="persist-entry.html">persist_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLevels</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="persist-list-level-source.html">level_<wbr>source</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Removed<wbr>Scripts</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="persist-entry.html">persist_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Revision</code></td><td><code class="signature">std::optional&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mStructure</code></td><td><code class="signature">std::optional&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mVersion</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">UNDO_<wbr>LABEL_<wbr>FORMAT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Persist from play ({})"</span></code></td><td>The undo label of the applied pins; {} is their number.</td></tr>
 </tbody>
@@ -135,10 +138,35 @@ class CONJURE_API persist_list
 
 ### Private
 
-#### `follow_scripts` {#function-follow-scripts}
+#### `check_destinations` {#function-check-destinations}
 
-<div class="function-declaration" id="function-follow-scripts-1"><pre><code><span class="k">void</span> follow_scripts(
+<div class="function-declaration" id="function-check-destinations-1"><pre><code><span class="k">void</span> check_destinations(
+    <a href="../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../engine/scene/scene-snapshot/scene-snapshot.html">scene::scene_snapshot</a> &amp;snapshot);</code></pre></div>
+
+#### `follow_pins` {#function-follow-pins}
+
+<div class="function-declaration" id="function-follow-pins-1"><pre><code><span class="k">void</span> follow_pins(
     <a href="../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `level_of` {#function-level-of}
+
+<div class="function-declaration" id="function-level-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/scene/scene/scene-id.html">scene::scene_id</a> level_of(
+    <a href="../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../engine/ecs/entity/entity.html">ecs::entity</a> target);</code></pre></div>
+
+#### `remember_levels` {#function-remember-levels}
+
+<div class="function-declaration" id="function-remember-levels-1"><pre><code><span class="k">void</span> remember_levels(
+    <a href="../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../engine/scene/scene-manager/scene-records.html">scene::scene_records</a> &amp;records);</code></pre></div>
+
+#### `same_level` {#function-same-level}
+
+<div class="function-declaration" id="function-same-level-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> same_level(
+    <a href="../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../engine/scene/scene/scene-id.html">scene::scene_id</a> a,
+    <a href="../../../engine/scene/scene/scene-id.html">scene::scene_id</a> b) <span class="k">const</span>;</code></pre></div>
 
 ## Operator Overloads
 
@@ -152,3 +180,8 @@ class CONJURE_API persist_list
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-follow-scripts"></a>
+<a id="function-follow-scripts-1"></a>
+<!-- doc-legacy-anchors:end -->

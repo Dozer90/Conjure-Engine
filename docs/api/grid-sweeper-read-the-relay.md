@@ -220,9 +220,11 @@ last brace to finish the class, then save.
    If a line needs fixing, [open the error](first-csharp-script.md#compile-errors) before going on.
 2. Select **Drone**, choose **Entity > Attach Script...**, choose **Flight**, and press **Attach**.
    Check that **Flight** appears once in the Inspector. Save with Ctrl+S.
-3. Press **Play** and give **Game** focus. Look for Relay in the Console. You start on `A6` with a reading
+3. In **Console**, clear **Filter by category**, tick **Info** under **Levels**, and untick
+   **Group duplicates** so you can read repeated flights in order.
+4. Press **Play** and give **Game** focus. Look for Relay in the Console. You start on `A6` with a reading
    of zero, 16 charge, and no relics. Tap Space. You already know both neighbours, so nothing is spent.
-4. Press Right once, then Up. The first step takes you to `B6`. The square above, `B5`, is still
+5. Press Right once, then Up. The first step takes you to `B6`. The square above, `B5`, is still
    unknown, so the drone stays on `B6` with 15 charge. Now press Space. Charge drops to 12.
    You can see that `B5` is safe and `C6` is broken.
 
@@ -244,8 +246,9 @@ Tap each key once. In this table, **Ping** means Space.
 | Right, Up, Up | You're at `E3` with both relics and 3 charge. |
 | Right, Up, Up | You reach `F1`. The Console says `Docked` even though charge is zero. |
 
-Try Relay again. From `B6`, replace the first Ping and Up with Left, Up, Right. The zero on `A5`
-reveals `B5` for free. Follow the rest of the route to dock with one charge to spare.
+Press **R** to restart Relay, then Right to reach `B6`. Replace the first Ping and Up with Left,
+Up, Right. The zero on `A5` reveals `B5` for free. Follow the rest of the route to dock with
+one charge to spare.
 
 Use **2** and **3** to try the other boards. Both start at `C6`. Compare each group of presses with the sample's
 `tests/flights.md` if you want to see which clue made a move safe.
@@ -286,14 +289,33 @@ pieces on this page. Send `script.compile` with `{}`, check `succeeded` is true,
 {"id":81,"cmd":"scene.save","args":{}}
 {"id":82,"cmd":"play.start","args":{"requireScripts":true}}
 {"id":83,"cmd":"play.pause","args":{}}
-{"id":84,"cmd":"input.inject","args":{"key":"RIGHT","action":"press"}}
-{"id":85,"cmd":"play.step","args":{"fixedSteps":1}}
-{"id":86,"cmd":"input.inject","args":{"key":"RIGHT","action":"release"}}
-{"id":87,"cmd":"play.step","args":{"fixedSteps":1}}
-{"id":88,"cmd":"entity.get","args":{"entity":"Drone"}}
+{"id":84,"cmd":"play.step","args":{"fixedSteps":1}}
 ```
 
-Check that the drone moved one metre right from `A6` to `B6` at `-1.45, -2.575, 0`. Repeat the press,
-step, release, and step with `SPACE` for a ping. Its position should stay the same. Send `play.stop`
+### Send One Key Press
+
+The last request gives the drone a frame to start. While the editor is paused, the game
+can miss a key press if you wait for a reply before stepping. Save these four lines together
+in `right.jsonl` beside your `.cnjr` file. The editor can then step as soon as it gets the
+press and again when it gets the release.
+
+```text
+{"id":85,"cmd":"input.inject","args":{"key":"RIGHT","action":"press"}}
+{"id":86,"cmd":"play.step","args":{"fixedSteps":1}}
+{"id":87,"cmd":"input.inject","args":{"key":"RIGHT","action":"release"}}
+{"id":88,"cmd":"play.step","args":{"fixedSteps":1}}
+```
+
+Send the file as one request. Check that `result.succeeded` is `4` and `result.failed` is `0`
+before asking for the drone's position.
+
+```text
+{"id":89,"cmd":"editor.exec_file","args":{"path":"right.jsonl"}}
+{"id":90,"cmd":"entity.get","args":{"entity":"Drone"}}
+```
+
+Check that the drone moved one metre right from `A6` to `B6` at `-1.45, -2.575, 0`. For a ping,
+change both occurrences of `RIGHT` to `SPACE` in the file, save it, and send the last two requests
+again with new IDs. The drone's position should stay the same. Send `play.stop`
 with `{}` and read Drone again. It should be back over `A6`, with X at `-2.45`.
 <!-- doc-content:body:end -->

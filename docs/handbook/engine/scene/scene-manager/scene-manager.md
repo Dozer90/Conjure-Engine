@@ -108,7 +108,7 @@ class CONJURE_API scene_manager
 <div class="function-declaration" id="function-find-loaded-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../scene/scene-id.html">scene_id</a>&gt; find_loaded(
     <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;asset) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The loaded scene created from an asset, or nullopt.</p>
+<p>The oldest loaded scene with this asset id or a file path registered to it, or nullopt.</p>
 
 #### `info` {#function-info}
 

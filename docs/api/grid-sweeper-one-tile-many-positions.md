@@ -85,18 +85,19 @@ You'll put the drone there in [Read the Relay](grid-sweeper-read-the-relay.md).
 ## Place the Cells With an Agent
 
 Start from the saved one-tile scene. Ask `entity.get` for `A1`.
-In the first line below, replace `TILE_GUID` with its `guid`. The second line places `E1`.
+In the first line below, replace `TILE_GUID` with its `guid`. The second line places the next tile, so
+replace `TILE_NAME` with `B1`.
 Send each line as a separate request as in
 [Driving the Editor from an Agent](driving-the-editor-from-an-agent.md). Wait for success before
 placing the next copy.
 
 ```text
 {"id":20,"cmd":"prefab.create","args":{"entity":"TILE_GUID","path":"prefabs/Cell.prefab.json"}}
-{"id":21,"cmd":"prefab.instantiate","args":{"prefab":"prefabs/Cell.prefab.json","name":"E1","transform":{"position":[1.5,2.5,0]}}}
+{"id":21,"cmd":"prefab.instantiate","args":{"prefab":"prefabs/Cell.prefab.json","name":"TILE_NAME","transform":{"position":[-1.5,2.5,0]}}}
 ```
 
 Repeat the second request for every other empty place, using a new request ID, name, and position
-each time. Start with `B1` at `[-1.5,2.5,0]`. Skip `A1` and `E1` because they're already in place.
+each time. Continue with `C1` at `[-0.5,2.5,0]`. Finish the top row, then fill rows 2 to 6 from left to right.
 There should be 35 `prefab.instantiate` requests altogether.
 
 The command takes two corners for `sprite.uvRect`. Add the width to X and the height to Y to get

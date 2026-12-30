@@ -215,8 +215,8 @@ send `script.reload`. Drone already has `Game.Flight` attached.
 
 1. Send `play.start` with `{"requireScripts":true}`, then `play.pause`. Use `play.step` with
    `{"fixedSteps":1}` to show the title.
-2. Use `input.inject` with `{"key":"ENTER","action":"press"}`, step once, send the matching
-   `release`, and step again to choose Relay.
+2. Use the [four-line command file](grid-sweeper-read-the-relay.md#send-one-key-press) from
+   the previous lesson. Set both keys to `ENTER` and send `editor.exec_file` to choose Relay.
 3. Repeat with `RIGHT`. Use `entity.get` for `Drone`. Check for `-1.45, -2.575, 0` over `B6`.
    After `play.stop`, the same request should show `-2.45, -2.575, 0` over `A6`.
 <!-- doc-content:body:end -->

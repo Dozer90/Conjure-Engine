@@ -20,6 +20,7 @@ kind: header
 | [`persist_capture`](persist-list/persist-capture.md) | The pinned values read at <code>play.stop</code>, in the order <code>apply()</code> takes them (<code>ENTITY</code> in hierarchy order, then <code>COMPONENT</code>, then <code>FIELD</code>), and the pins that could not be read. |
 | [`persist_captured_entry`](persist-list/persist-captured-entry.md) | What <code>capture()</code> read for one pin. |
 | [`persist_entry`](persist-list/persist-entry.md) | One pin. |
+| [`persist_list::level_source`](persist-list/persist-list-level-source.md) |  |
 | [`persist_member`](persist-list/persist-member.md) | One entity an <code>ENTITY</code> pin keeps: the entity, or with children each entity of its subtree at the stop. |
 | [`persist_pin_result`](persist-list/persist-pin-result.md) | What <code>pin()</code> did. |
 | [`persist_reference`](persist-list/persist-reference.md) | An entity reference inside a captured component value. |
@@ -55,6 +56,12 @@ What a pin keeps.
 
 ```cpp
 class editor_context;
+```
+
+### `scene_records` {#symbol-scene-records}
+
+```cpp
+struct scene_records;
 ```
 
 ### `scene_snapshot` {#symbol-scene-snapshot}
