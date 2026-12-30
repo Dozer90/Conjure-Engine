@@ -54,6 +54,7 @@ class CONJURE_API scene_manager
 <tr><td>private</td><td><code class="signature">mKept</code></td><td><code class="signature">std::unordered_set&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayers</code></td><td><code class="signature"><a href="layer-table.html">layer_table</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLoadOrder</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLoadResults</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>u32,<wbr> <a href="scene-manager-tracked-load.html">tracked_<wbr>load</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Next<wbr>Generation</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">2</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNextRequest</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Before<wbr>Unload</code></td><td><code class="signature"><a href="../../core/event/event.html">core::<wbr>event</a>&lt;<wbr>scene_<wbr>id,<wbr> std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::<wbr>entity</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -110,6 +111,13 @@ class CONJURE_API scene_manager
 
 <p>The oldest loaded scene with this asset id or a file path registered to it, or nullopt.</p>
 
+#### `forget_load_result` {#function-forget-load-result}
+
+<div class="function-declaration" id="function-forget-load-result-1"><pre><code><span class="k">void</span> forget_load_result(
+    <a href="load-request-id.html">load_request_id</a> request);</code></pre></div>
+
+<p>Releases the answer without cancelling the load or unloading the scene.</p>
+
 #### `info` {#function-info}
 
 <div class="function-declaration" id="function-info-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="loaded-scene-info.html">loaded_scene_info</a>&gt; info(
@@ -155,6 +163,13 @@ class CONJURE_API scene_manager
 
 <p>Loads a scene asset synchronously (<code>load_blocking</code>, dependencies included) and applies it. Returns <code>LOAD_FAILED</code> when the asset is not a scene, failed to load or still lacks component values after a code module changed. The open scene stays intact. Retry after a successful reread. Returns <code>SCENE_NOT_LOADED</code> when an <code>on_structure_changed</code> handler unloads the scene during loading.</p>
 
+#### `load_error_text` {#function-load-error-text}
+
+<div class="function-declaration" id="function-load-error-text-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string load_error_text(
+    <a href="load-request-id.html">load_request_id</a> request) <span class="k">const</span>;</code></pre></div>
+
+<p>A short explanation and next step for a player, empty while waiting or on success. The full diagnostic remains in <code>load_result</code> and the log.</p>
+
 #### `load_file` {#function-load-file}
 
 <div class="function-declaration" id="function-load-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../scene/scene-id.html">scene_id</a>&gt; load_file(
@@ -163,6 +178,13 @@ class CONJURE_API scene_manager
     <a href="../scene-manager.html#symbol-load-mode">load_mode</a> mode = load_mode::REPLACE);</code></pre></div>
 
 <p>Parses a scene file from the file system, applies it and loads the referenced assets as a batch (the record keeps the handles). <code>SCENE_NOT_LOADED</code> as for load.</p>
+
+#### `load_result` {#function-load-result}
+
+<div class="function-declaration" id="function-load-result-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../core/result/result.html">core::result</a>&lt;<a href="../scene/scene-id.html">scene_id</a>&gt;&gt; load_result(
+    <a href="load-request-id.html">load_request_id</a> request) <span class="k">const</span>;</code></pre></div>
+
+<p>Empty while waiting. Otherwise returns the exact live instance or the load failure. A forgotten request or a scene already replaced or unloaded gives <code>SCENE_NOT_LOADED</code>.</p>
 
 #### `loaded_scenes` {#function-loaded-scenes}
 
@@ -201,6 +223,15 @@ class CONJURE_API scene_manager
     <a href="../scene-manager.html#symbol-load-mode">load_mode</a> mode = load_mode::REPLACE);</code></pre></div>
 
 <p>Queues an asynchronous load applied by <code>apply_pending_loads</code> once the asset is resident. Like load and <code>load_file</code> it replaces the loaded scenes and the authored entities unless mode is <code>ADDITIVE</code>.</p>
+
+#### `request_tracked_load` {#function-request-tracked-load}
+
+<div class="function-declaration" id="function-request-tracked-load-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="load-request-id.html">load_request_id</a> request_tracked_load(
+    <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id,
+    <a href="../scene-manager.html#symbol-load-mode">load_mode</a> mode = load_mode::REPLACE,
+    std::string_view path = {});</code></pre></div>
+
+<p>Queues the same load as <code>request_load</code>, retaining its individual answer until <code>forget_load_result</code> or <code>restore_records</code>. A retry has a new request even if the scene is already resident. Supply the path if known. Otherwise the level&#x27;s name is used once the file can be read.</p>
 
 #### `request_unload` {#function-request-unload}
 
@@ -288,6 +319,12 @@ class CONJURE_API scene_manager
 
 <div class="function-declaration" id="function-finish-change-1"><pre><code><span class="k">void</span> finish_change(
     <span class="k">bool</span> nested);</code></pre></div>
+
+#### `finish_load` {#function-finish-load}
+
+<div class="function-declaration" id="function-finish-load-1"><pre><code><span class="k">void</span> finish_load(
+    <a href="load-request-id.html">load_request_id</a> request,
+    <span class="k">const</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="../scene/scene-id.html">scene_id</a>&gt; &amp;result);</code></pre></div>
 
 #### `hold_kept_assets` {#function-hold-kept-assets}
 

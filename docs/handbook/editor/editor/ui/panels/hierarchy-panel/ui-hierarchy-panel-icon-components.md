@@ -33,6 +33,7 @@ struct icon_components
 <tbody>
 <tr><td>public</td><td><code class="signature">camera</code></td><td><code class="signature"><a href="../../../../../engine/ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">script</code></td><td><code class="signature"><a href="../../../../../engine/ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">skylight</code></td><td><code class="signature"><a href="../../../../../engine/ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

@@ -64,6 +64,13 @@ public readonly struct SpriteAnimation
 
 <p>Plays the named clip. An active clip continues unless restart is <code>true</code>. An empty name or a clip missing from a loaded sheet throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> without switching clips. If the texture is still loading, the name is checked when it arrives.</p>
 
+#### `ReadFrame` {#function-readframe}
+
+<div class="function-declaration" id="function-readframe-1"><pre><code><span class="k">public</span> <span class="k">void</span> ReadFrame(
+    <span class="k">ref</span> <a href="SpriteFrame.html">SpriteFrame</a> frame)</code></pre></div>
+
+<p>Reads the last completed picture's pose. All fixed steps, Update and LateUpdate see the same pose. The next picture is chosen after LateUpdate. Read once each OnUpdate to catch every clip change. A fresh listener gets the latest advance. Reading again into the same field reports no new entries.</p>
+
 #### `Stop` {#function-stop}
 
 <div class="function-declaration" id="function-stop-1"><pre><code><span class="k">public</span> <span class="k">void</span> Stop()</code></pre></div>

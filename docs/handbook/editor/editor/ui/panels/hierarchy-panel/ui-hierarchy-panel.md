@@ -133,7 +133,7 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <div class="function-declaration" id="function-icon-components-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="ui-hierarchy-panel-icon-components.html">icon_components</a> icon_components_of(
     <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>The camera and script components in the context&#x27;s registry, by their registered names; an invalid id for a module that is not loaded, or without a scene.</p>
+<p>The camera, Skylight and script components by registered name. IDs are invalid for unloaded modules or when there is no scene.</p>
 
 #### `is_renaming` {#function-is-renaming}
 
@@ -159,14 +159,14 @@ class CONJURE_API hierarchy_panel final : public editor_panel
     <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../hierarchy-cache/ui-hierarchy-row.html">hierarchy_row</a> &amp;row);</code></pre></div>
 
-<p>The type icon a row of the tree shows: &quot;<code>entity.prefab</code>&quot; for a prefab instance, &quot;<code>entity.camera</code>&quot; for an entity with a camera, &quot;<code>entity.script</code>&quot; for one with scripts, &quot;<code>entity.group</code>&quot; for one with children, in that order; &quot;&quot; for an entity of no particular type (its name keeps the icon&#x27;s column). The camera and script components are looked up by their registered names, so a module that is not loaded gives none.</p>
+<p>The first matching icon in order of priority. A prefab instance uses &quot;<code>entity.prefab</code>&quot;, a camera &quot;<code>entity.camera</code>&quot;, a Skylight &quot;<code>entity.light.skylight</code>&quot;, a scripted entity &quot;<code>entity.script</code>&quot; and a parent &quot;<code>entity.group</code>&quot;. Otherwise the name keeps the icon column and the result is empty.</p>
 
 <div class="function-declaration" id="function-type-icon-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string_view type_icon(
     <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../hierarchy-cache/ui-hierarchy-row.html">hierarchy_row</a> &amp;row,
     <span class="k">const</span> <a href="ui-hierarchy-panel-icon-components.html">icon_components</a> &amp;ids);</code></pre></div>
 
-<p><code>type_icon</code> with the camera and script components already looked up (<code>icon_components_of</code>): what each drawn row uses, so a frame looks them up once whatever the rows. An invalid id gives no icon of that type.</p>
+<p><code>type_icon</code> with the icon components already looked up (<code>icon_components_of</code>): what each drawn row uses, so a frame looks them up once whatever the rows. An invalid id gives no icon of that type.</p>
 
 #### `update` {#function-update}
 

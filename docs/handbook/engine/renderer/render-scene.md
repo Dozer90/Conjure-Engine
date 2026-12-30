@@ -25,6 +25,8 @@ kind: header
 | [`post_process_shape`](render-scene/post-process-shape.md) | World-space bounds of a Post Process Volume. A positive radius denotes a sphere, otherwise <code>halfSize</code> gives the box extents along the three rotated axes. |
 | [`render_scene`](render-scene/render-scene.md) |  |
 | [`render_view`](render-scene/render-view.md) |  |
+| [`ribbon`](render-scene/ribbon.md) | A strip over a range in <code>render_scene::ribbonPoints</code>, expanded for each camera. |
+| [`ribbon_point`](render-scene/ribbon-point.md) | Position in metres and progress along a path, from zero to one. |
 | [`selection_outline`](render-scene/selection-outline.md) | An optional selection overlay for an individual view. Members are unique and ordered by <code>entityId</code>. Colour is straight-alpha display sRGB and width is measured in pixels of the view&#x27;s target. |
 | [`view_render_settings`](render-scene/view-render-settings.md) | The post-process and <code>SSAO</code> groups one view renders with. |
 
@@ -70,7 +72,9 @@ enum class view_flags : u8 {
     CLEAR_TARGET = 1 << 5,
     // Submit before the game's UI update in SYNC to preview the HUD on another display-referred target.
     // The engine lays out the current game screens for this viewport without changing the player's surface.
-    GAME_UI = 1 << 6
+    GAME_UI = 1 << 6,
+    // Keep the Skylight for lighting and reflections, leaving the backdrop clear for the 2D Scene grid.
+    HIDE_SKYLIGHT_BACKGROUND = 1 << 7
 };
 ```
 

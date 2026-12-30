@@ -104,13 +104,27 @@ your scripts loaded once you no longer need them.
     <span class="k">string</span> path,
     <span class="k">bool</span> additive = <span class="k">false</span>)</code></pre></div>
 
-<p>Requests a scene by asset path. An unknown path throws <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code> straight away. The new scene replaces the loaded scenes at the start of a later frame once ready. Pass additive: <code>true</code> to keep the other scenes. If the file fails to load, the current level stays and Conjure logs the error. For a new level, check <code><a href="Scene.html#function-isloaded">IsLoaded</a></code> before fading in. <code><a href="Scene.html#function-isloadpending">IsLoadPending</a></code> turns <code>false</code> on failure too.</p>
+<p>Requests a scene by asset path. An unknown path throws <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code> straight away. The new scene replaces the loaded scenes at the start of a later frame once ready. Pass additive: <code>true</code> to keep the other scenes. If the file fails to load, the current level stays and Conjure logs the error. To wait before fading in, use the overload with an out parameter. <code><a href="Scene.html#function-isloadpending">IsLoadPending</a></code> turns <code>false</code> on failure too.</p>
 
 <div class="function-declaration" id="function-load-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> Load(
     <a href="AssetRef-1.html">AssetRef</a>&lt;<a href="SceneAsset.html">SceneAsset</a>&gt; scene,
     <span class="k">bool</span> additive = <span class="k">false</span>)</code></pre></div>
 
 <p>Requests a scene by asset reference. An empty reference throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> straight away. The new scene replaces the loaded scenes at the start of a later frame once ready. Pass additive: <code>true</code> to keep the other scenes. If the file fails to load, the current level stays and Conjure logs the error. <code><a href="Scene.html#function-isloadpending">IsLoadPending</a></code> turns <code>false</code> on failure too.</p>
+
+<div class="function-declaration" id="function-load-3"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> Load(
+    <span class="k">string</span> path,
+    <span class="k">out</span> <a href="SceneLoad.html">SceneLoad</a> request,
+    <span class="k">bool</span> additive = <span class="k">false</span>)</code></pre></div>
+
+<p>Requests a level by path and gives you its own answer. An unknown path completes immediately with an error. Check IsDone and then Error in OnUpdate. Pass additive: <code>true</code> to keep other levels.</p>
+
+<div class="function-declaration" id="function-load-4"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> Load(
+    <a href="AssetRef-1.html">AssetRef</a>&lt;<a href="SceneAsset.html">SceneAsset</a>&gt; scene,
+    <span class="k">out</span> <a href="SceneLoad.html">SceneLoad</a> request,
+    <span class="k">bool</span> additive = <span class="k">false</span>)</code></pre></div>
+
+<p>Requests a level by reference and gives you its own answer. An empty reference completes immediately with an error. Pass additive: <code>true</code> to keep other levels. A request replaced or unloaded before its answer arrives reports an error even if another copy of the same level is open.</p>
 
 #### `LoadedPath` {#function-loadedpath}
 

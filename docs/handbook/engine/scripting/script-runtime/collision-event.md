@@ -37,6 +37,7 @@ struct collision_event
 <tr><td>public</td><td><code class="signature">kind</code></td><td><code class="signature"><a href="../native-api.html#symbol-collision-kind">collision_kind</a></code></td><td><code class="signature">collision_<wbr>kind::<wbr>COLLISION_<wbr>ENTER</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">normal</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">point</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">stepEnd</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>
 

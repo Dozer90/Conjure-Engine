@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`light`](light/light.md) |  |
+| [`skylight_component`](light/skylight-component.md) | A single sun and its atmosphere. Linear colours, angular diameter and horizon shift in degrees, noon illuminance in lux and planet radius in kilometres. The local negative Y axis shines down. |
 
 ## Enumerations
 
@@ -72,6 +73,21 @@ Per-light shadow filter. <code>DEFAULT</code> resolves to <code>shadow_settings:
     <a href="../core/types.html#symbol-u16">u16</a> requested) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Rounds a requested tile size to the nearest allowed size (256, 512 or 1024).</p>
+
+#### `skylight_incident_colour` {#function-skylight-incident-colour}
+
+<div class="function-declaration" id="function-skylight-incident-colour-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/math/glm-types.html#symbol-vec3">math::vec3</a> skylight_incident_colour(
+    <span class="k">const</span> <a href="light/skylight-component.html">skylight_component</a> &amp;sky) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sun colour outside the atmosphere. Default air at 40 degrees transmits the authored colour. Strength is applied separately, in lux.</p>
+
+#### `skylight_sun_colour` {#function-skylight-sun-colour}
+
+<div class="function-declaration" id="function-skylight-sun-colour-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/math/glm-types.html#symbol-vec3">math::vec3</a> skylight_sun_colour(
+    <span class="k">const</span> <a href="light/skylight-component.html">skylight_component</a> &amp;sky,
+    <a href="../core/types.html#symbol-f32">f32</a> altitude) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Transmitted sun colour at ground level for an elevation above the local horizon in radians. The directional <code><a href="light/light.html">light</a></code> handles visibility of the disc separately through its intensity.</p>
 
 #### `to_string` {#function-to-string}
 

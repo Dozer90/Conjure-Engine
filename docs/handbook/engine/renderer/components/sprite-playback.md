@@ -33,13 +33,19 @@ struct CONJURE_API sprite_playback
 <tbody>
 <tr><td>public</td><td><code class="signature">authored</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">cursor</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">entered<wbr>This<wbr>Sync</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">entries</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">first</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">fps</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">index</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">last</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">lastSync</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">playing</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">requested</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">restart<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">runStart</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">selected</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">shownName</code></td><td><code class="signature"><a href="../../core/string-id/string-id.html">core::string_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">stopped</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">textureKey</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">usingClip</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -56,9 +62,10 @@ struct CONJURE_API sprite_playback
 <div class="function-declaration" id="function-advance-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view advance(
     <span class="k">const</span> <a href="sprite-animation-component.html">sprite_animation_component</a> &amp;data,
     <span class="k">const</span> <a href="sprite-component.html">sprite_component</a> *sprite,
-    <a href="../../core/types.html#symbol-f32">f32</a> delta) <span class="k">noexcept</span>;</code></pre></div>
+    <a href="../../core/types.html#symbol-f32">f32</a> delta,
+    <a href="../../core/types.html#symbol-u64">u64</a> syncNumber = <span class="mi">0</span>) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Resolves changes and advances by simulated seconds. A diagnostic is returned once per invalid choice.</p>
+<p>Resolves changes and advances by simulated seconds. A diagnostic is returned once per invalid choice. Pass the world&#x27;s sync number, or zero for an independent clock that counts its own syncs.</p>
 
 #### `is_playing` {#function-is-playing}
 
@@ -76,6 +83,12 @@ struct CONJURE_API sprite_playback
     <span class="k">bool</span> restart) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Empty on success. An invalid request leaves the previous choice alone.</p>
+
+#### `position` {#function-position}
+
+<div class="function-declaration" id="function-position-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-f64">f64</a> position() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Seconds into the shown clip, including a fractional pose. A finished clip holds its full duration.</p>
 
 #### `stop` {#function-stop}
 

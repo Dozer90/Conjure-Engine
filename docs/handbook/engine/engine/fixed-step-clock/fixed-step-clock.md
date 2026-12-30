@@ -67,9 +67,9 @@ class CONJURE_API fixed_step_clock
 #### `advance` {#function-advance}
 
 <div class="function-declaration" id="function-advance-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="fixed-step-result.html">fixed_step_result</a> advance(
-    <a href="../../core/types.html#symbol-f32">f32</a> scaledDeltaSeconds);</code></pre></div>
+    <a href="../../core/types.html#symbol-f64">f64</a> scaledDeltaSeconds);</code></pre></div>
 
-<p>Adds a scaled frame delta and returns how many fixed steps to run this frame plus the alpha to use after them. When the step cap is hit the leftover is discarded so a slow frame cannot snowball (acc += delta; steps = <code>floor(acc / dt)</code>; if steps &gt; max { steps = max; acc = 0; dropped } else { acc -= steps * dt }; alpha = acc / dt). Negative or non-finite deltas add nothing.</p>
+<p>Adds a scaled frame delta and returns how many fixed steps to run this frame plus the alpha to use after them. When the step cap is hit the leftover is discarded so a slow frame cannot snowball (acc += delta; steps = <code>floor(acc / dt)</code>; if steps &gt; max { steps = max; acc = 0; dropped } else { acc -= steps * dt }; alpha = acc / dt). Negative or non-finite deltas add nothing. A frame that rounds to a whole number of steps may finish its last step early if the total lead stays within one millisecond. Later frames repay the difference.</p>
 
 #### `fixed_delta` {#function-fixed-delta}
 

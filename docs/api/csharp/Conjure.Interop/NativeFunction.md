@@ -213,6 +213,13 @@ public enum NativeFunction
 <tr id="member-spriteanimationstop"><td><code>SpriteAnimationStop</code></td><td><code>181</code></td><td><p>The stop function of the <code>sprite_animation</code> group.</p></td></tr>
 <tr id="member-spriteanimationisplaying"><td><code>SpriteAnimationIsPlaying</code></td><td><code>182</code></td><td><p>The is playing function of the <code>sprite_animation</code> group.</p></td></tr>
 <tr id="member-renderparticlesemit"><td><code>RenderParticlesEmit</code></td><td><code>183</code></td><td><p>The particles emit function of the render group.</p></td></tr>
+<tr id="member-renderlinesetpoints"><td><code>RenderLineSetPoints</code></td><td><code>184</code></td><td><p>The line set points function of the render group.</p></td></tr>
+<tr id="member-rendertrailclear"><td><code>RenderTrailClear</code></td><td><code>185</code></td><td><p>The trail clear function of the render group.</p></td></tr>
+<tr id="member-scenerequesttracked"><td><code>SceneRequestTracked</code></td><td><code>186</code></td><td><p>The request tracked function of the scene group.</p></td></tr>
+<tr id="member-sceneloadresult"><td><code>SceneLoadResult</code></td><td><code>187</code></td><td><p>The load result function of the scene group.</p></td></tr>
+<tr id="member-cameradrawnray"><td><code>CameraDrawnRay</code></td><td><code>188</code></td><td><p>The drawn ray function of the camera group.</p></td></tr>
+<tr id="member-spriteanimationreadframe"><td><code>SpriteAnimationReadFrame</code></td><td><code>189</code></td><td><p>The read frame function of the <code>sprite_animation</code> group.</p></td></tr>
+<tr id="member-physicscharactertryjump"><td><code>PhysicsCharacterTryJump</code></td><td><code>190</code></td><td><p>The character try jump function of the physics group.</p></td></tr>
 </tbody>
 </table>
 

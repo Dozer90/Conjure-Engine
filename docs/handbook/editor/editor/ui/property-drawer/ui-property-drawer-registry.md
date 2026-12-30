@@ -214,6 +214,14 @@ class CONJURE_API property_drawer_registry
 
 <p><code>draw_row</code> with the value drawn by <code>module</code> (a module&#x27;s drawer) when it is not <code>null</code>, else by the drawer of <code>kind</code>. <code>walk</code> is at the value, for its menu; without one the row has none.</p>
 
+#### `draw_skylight_rows` {#function-draw-skylight-rows}
+
+<div class="function-declaration" id="function-draw-skylight-rows-1"><pre><code><span class="k">bool</span> draw_skylight_rows(
+    <span class="k">const</span> <a href="../../../../engine/core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a> &amp;type,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;object,
+    <span class="k">bool</span> readOnly,
+    <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk) <span class="k">const</span>;</code></pre></div>
+
 #### `draw_volume_rows` {#function-draw-volume-rows}
 
 <div class="function-declaration" id="function-draw-volume-rows-1"><pre><code><span class="k">bool</span> draw_volume_rows(

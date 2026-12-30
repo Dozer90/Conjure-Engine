@@ -36,6 +36,8 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`Layer`](Layer.md) | The entity's layer, 0..31: a grouping index for scripts and the editor. |
 | [`Light`](Light.md) | A light, shining from its entity; its settings are in <code><a href="LightData.html">LightData</a></code>. |
 | [`LightData`](LightData.md) | A light's settings. |
+| [`LineData`](LineData.md) | An unlit line. |
+| [`LinePoints`](LinePoints.md) | The 64 local point slots saved with a <code><a href="../Conjure/Line.html">Line</a></code>. |
 | [`LocalTransform`](LocalTransform.md) | An entity's transform relative to its parent: position, rotation (x, y, z, w) and scale. |
 | [`MeshColliderData`](MeshColliderData.md) | A mesh collider: the triangles of Mesh, a collision mesh asset. |
 | [`MovingPlatformData`](MovingPlatformData.md) | Helps loose objects ride this body when it starts, turns, or stops. |
@@ -51,6 +53,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`RenderSettingsData`](RenderSettingsData.md) | The scene layer of the rendering settings, on any entity. |
 | [`RigidBodyData`](RigidBodyData.md) | A rigid body: how the entity moves (<code><a href="MotionType.html">MotionType</a></code>), its mass, damping, gravity factor and speed limit. |
 | [`ShadowSettings`](ShadowSettings.md) | The shadow settings every light and every view share. |
+| [`Skylight`](Skylight.md) | Lights the scene with the sun and sky. |
 | [`SlotKey`](SlotKey.md) | A key into one of the engine's slot tables: the slot's index and the generation the slot had when the key was issued, so a key to a reused slot is told apart. |
 | [`SourceHandle`](SourceHandle.md) | The link between an audio source and its voice, owned by the engine. |
 | [`SphereColliderData`](SphereColliderData.md) | A sphere collider of Radius metres, centred at Offset in the entity's space. |
@@ -59,6 +62,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`SsaoSettings`](SsaoSettings.md) | Ground-truth ambient occlusion. |
 | [`StringId`](StringId.md) | A 64-bit FNV-1a hash for comparing names. |
 | [`Tag`](Tag.md) | The entity's gameplay tag as a <code><a href="StringId.html">StringId</a></code>; <code><a href="../Conjure/Entity.html#property-tag">Entity.Tag</a></code> reads and sets its text, and <code><a href="../Conjure/Entity.html#property-tagid">Entity.TagId</a></code> compares it fast. |
+| [`TrailData`](TrailData.md) | A strip behind a moving object. |
 | [`TransformDirty`](TransformDirty.md) | A tag the engine sets after structural changes and clears when it recomputes world matrices. |
 | [`VoiceId`](VoiceId.md) | The id of a voice, one sound the engine is playing: its key in the engine's voice table. |
 | [`WorldTransform`](WorldTransform.md) | The entity's world matrix: its local transform combined with those of all its parents. |

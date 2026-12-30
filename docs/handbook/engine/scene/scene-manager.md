@@ -22,6 +22,7 @@ kind: header
 | [`loaded_scene_info`](scene-manager/loaded-scene-info.md) | One loaded scene asset. |
 | [`scene_manager::loaded_record`](scene-manager/scene-manager-loaded-record.md) |  |
 | [`scene_manager::pending_load`](scene-manager/scene-manager-pending-load.md) |  |
+| [`scene_manager::tracked_load`](scene-manager/scene-manager-tracked-load.md) |  |
 | [`scene_records`](scene-manager/scene-records.md) | The load records of a <code><a href="scene-manager/scene-manager.html">scene_manager</a></code> at one moment, in load order (<code>scene_manager::capture_records</code>). Empty stands for no loaded scene. |
 
 ## Classes

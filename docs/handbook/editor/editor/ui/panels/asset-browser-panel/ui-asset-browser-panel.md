@@ -49,6 +49,8 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">CLIP_<wbr>KIND_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"clip_kind"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">COPY_<wbr>PATH_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"copy_path"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">COPY_<wbr>RELATIVE_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"copy_<wbr>relative_<wbr>path"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">COPY_<wbr>UUID_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"copy_uuid"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">CREATE_<wbr>PREFAB_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"create_prefab"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">DELETE_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete_<wbr>open_<wbr>scene"</span></code></td><td></td></tr>
@@ -380,6 +382,15 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <div class="function-declaration" id="function-draw-import-question-1"><pre><code><span class="k">void</span> draw_import_question(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_location` {#function-draw-location}
+
+<div class="function-declaration" id="function-draw-location-1"><pre><code><span class="k">void</span> draw_location(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> std::string &amp;path,
+    <span class="k">const</span> <a href="ui-asset-browser-panel-asset-row.html">asset_row</a> *file);</code></pre></div>
+
+<p>Shows the clicked entry in the file manager or copies the selected paths or identifiers.</p>
 
 #### `draw_menu_items` {#function-draw-menu-items}
 

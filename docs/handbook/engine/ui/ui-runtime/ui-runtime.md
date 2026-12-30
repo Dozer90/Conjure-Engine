@@ -276,6 +276,14 @@ class CONJURE_API ui_runtime
 
 <p>Queues a modal over this context&#x27;s screen. Duplicates and a seventeenth modal are refused.</p>
 
+#### `refit_surface` {#function-refit-surface}
+
+<div class="function-declaration" id="function-refit-surface-1"><pre><code><span class="k">void</span> refit_surface(
+    <a href="../handles.html#symbol-context-id">context_id</a> context,
+    <span class="k">const</span> <a href="../../core/math/rect/rect.html">math::rect</a> &amp;surface);</code></pre></div>
+
+<p>Fit the screens already presented to a host&#x27;s new surface between update and extraction. Reuses the controls and glyph pages of this frame without advancing input, bindings or the glyph pool. Only between two non-empty surfaces of different sizes. Owner thread.</p>
+
 #### `register_instance` {#function-register-instance}
 
 <div class="function-declaration" id="function-register-instance-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_instance(

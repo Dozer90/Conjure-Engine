@@ -178,6 +178,14 @@ class CONJURE_API physics_world
 
 <p>Sets the desired velocity of a character for the next step (it replaces the component&#x27;s velocity for that step; the pull then writes the achieved velocity back). Like the component&#x27;s velocity it is the character&#x27;s own: the step adds the horizontal velocity of the ground that carries the character (<code><a href="../character-controller/character-controller.html">character_controller</a>.h</code>). <code>NOT_A_CHARACTER</code>, in place of <code>NO_BODY</code> and <code>WRONG_BODY_KIND</code>, when the entity has no body and is not pending or has a body that is no character; the other refusals are those of the body commands, in their order.</p>
 
+#### `character_try_jump` {#function-character-try-jump}
+
+<div class="function-declaration" id="function-character-try-jump-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> character_try_jump(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
+    <a href="../../core/types.html#symbol-f32">f32</a> speed) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Requests an upward speed in m/s for the next character sweep. Owner thread only. Returns <code>false</code> for a non-positive or non-finite speed, a duplicate, or no live, grounded character. A <code>true</code> result reserves the request. Losing support, dropping through, switching off, or teleporting cancels it. Steering still comes from <code>character_move</code> or the component. Platform speed is added at take-off according to rideMovingGround and whenLeavingAPlatform.</p>
+
 #### `collect_contact_events` {#function-collect-contact-events}
 
 <div class="function-declaration" id="function-collect-contact-events-1"><pre><code><span class="k">void</span> collect_contact_events();</code></pre></div>
@@ -195,6 +203,12 @@ class CONJURE_API physics_world
 <div class="function-declaration" id="function-contact-events-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../contact-events/contact-event.html">contact_event</a>&gt; contact_events() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The events of the last step, valid until the next <code>push_transforms</code>.</p>
+
+#### `contact_step_end` {#function-contact-step-end}
+
+<div class="function-declaration" id="function-contact-step-end-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> contact_step_end() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Completed step count of the latest sample, including trigger stays without a contact event.</p>
 
 #### `debug_draw` {#function-debug-draw}
 
@@ -429,6 +443,12 @@ class CONJURE_API physics_world
     <a href="../../core/types.html#symbol-f32">f32</a> fixedDeltaTime);</code></pre></div>
 
 <p>Updates the characters, then <code>PhysicsSystem::Update</code> once. Owner thread.</p>
+
+<div class="function-declaration" id="function-step-2"><pre><code><span class="k">void</span> step(
+    <a href="../../core/types.html#symbol-f32">f32</a> fixedDeltaTime,
+    <a href="../../core/types.html#symbol-u64">u64</a> stepEnd);</code></pre></div>
+
+<p>As above, dating contacts by the application&#x27;s completed step count including this step. Zero or the one-argument overload advances the world&#x27;s own count by one.</p>
 
 #### `teleport` {#function-teleport}
 

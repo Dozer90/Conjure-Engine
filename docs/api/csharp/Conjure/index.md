@@ -44,6 +44,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Rng`](Rng.md) | One random stream for the game. |
 | [`Save`](Save.md) | The game's settings and UTF-8 files. |
 | [`Scene`](Scene.md) | Load and unload levels and check which ones are ready. |
+| [`SceneLoad`](SceneLoad.md) | The answer to one <code><a href="Scene.html#function-load">Scene.Load</a></code> call, even when reloading the current level. |
 | [`Screen`](Screen.md) | The game screen, the picture the player sees, read straight from the shared frame block (no native call): its size in pixels, written by the engine before every frame. |
 | [`ScriptBehaviour`](ScriptBehaviour.md) | Base class of every script. |
 | [`SerializeFieldAttribute`](SerializeFieldAttribute.md) | Serialises a private field of a <code><a href="ScriptBehaviour.html">ScriptBehaviour</a></code> (public fields are serialised by default). |
@@ -64,7 +65,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`AudioClipAsset`](AudioClipAsset.md) |  |
 | [`AudioSource`](AudioSource.md) | The audio source facade of an entity: playback commands land in <code><a href="../Conjure.Components/AudioSourceData.html#field-playbackrequest">AudioSourceData.PlaybackRequest</a></code> and the engine's audio sync system applies them at the end of the frame; IsPlaying is what the engine wrote back last frame and never throws. |
 | [`Camera`](Camera.md) | The facade of an entity's camera (<code><a href="../Conjure.Components/CameraSettings.html">CameraSettings</a></code>) and screen picking through the <code>camera_*</code> entries. |
-| [`CharacterController`](CharacterController.md) | The character controller facade of an entity: the desired velocity and the step's ground report through <code>physics_character_*</code>, which need a <code><a href="../Conjure.Components/CharacterControllerData.html">CharacterControllerData</a></code> on the entity (<code><a href="../Conjure.Interop/ConjureNativeException.html">ConjureNativeException</a></code>(ComponentMissing) otherwise; Data goes through <code><a href="Entity.html#function-getcomponent">Entity.GetComponent</a></code> / SetComponent and throws <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> instead). |
+| [`CharacterController`](CharacterController.md) | Controls an entity's movement and reports the ground under its feet. |
 | [`Collision`](Collision.md) | One contact as delivered to OnCollisionEnter / OnCollisionExit: the other entity, the contact point, the normal pointing away from this entity and the impulse. |
 | [`CollisionMeshAsset`](CollisionMeshAsset.md) | The collision mesh asset, "<code>conjure.physics.collision_mesh</code>": triangle geometry for mesh and convex colliders. |
 | [`Color`](Color.md) | An RGBA colour with float channels (the COLOR field kind). |
@@ -73,6 +74,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`FaultCounters`](FaultCounters.md) | Per-callback consecutive fault counters (one byte per ScriptCallback). |
 | [`FrameStats`](FrameStats.md) | One frame's timing sample. |
 | [`LayerMask`](LayerMask.md) | A set of physics layers as a 32-bit mask (bit i = layer i); the filter of the physics queries. |
+| [`Line`](Line.md) | Controls the path of the <code><a href="Line.html">Line</a></code> on one object. |
 | [`MaterialAsset`](MaterialAsset.md) |  |
 | [`MeshAsset`](MeshAsset.md) |  |
 | [`MeshRenderer`](MeshRenderer.md) | The mesh, material slots, and shadow switches of one object. |
@@ -87,8 +89,10 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Rigidbody`](Rigidbody.md) | The rigid body facade of an entity: velocities, forces and kinematic moves through the <code>physics_*</code> entries, which need a <code><a href="../Conjure.Components/RigidBodyData.html">RigidBodyData</a></code> on the entity (<code><a href="../Conjure.Interop/ConjureNativeException.html">ConjureNativeException</a></code>(ComponentMissing) otherwise; Data goes through <code><a href="Entity.html#function-getcomponent">Entity.GetComponent</a></code> / SetComponent and throws <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> instead) and a physics world (<code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> when physics is off). |
 | [`SceneAsset`](SceneAsset.md) |  |
 | [`SpriteAnimation`](SpriteAnimation.md) | Plays the named clips on an entity's sprite sheet. |
+| [`SpriteFrame`](SpriteFrame.md) | The pose last chosen for drawing and the clip frames entered since this listener last read it. |
 | [`TextureAsset`](TextureAsset.md) |  |
 | [`Timer`](Timer.md) | A call scheduled by a script with After or Every. |
+| [`Trail`](Trail.md) | Controls the trail left by one moving object. |
 | [`Transform`](Transform.md) | The transform facade of an entity: the local pose through <code>transform_get_local</code> / <code>set_local</code>, the world pose through <code>transform_get_world</code> / <code>set_world</code> (composed up the parent chain by native) and the hierarchy edits of <code>transform_set_parent_ex</code>. |
 | [`TransformData`](TransformData.md) | A pose: position, rotation as x,y,z,w, scale. |
 | [`UiEvent<TArgs>`](UiEvent-1.md) | One event of one UI instance, as a generated facade exposes it (hud.PauseClicked). |

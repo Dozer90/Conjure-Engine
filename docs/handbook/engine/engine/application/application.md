@@ -118,6 +118,13 @@ class CONJURE_API application
 
 <p>Drops waiting events and releases controls in both the game UI and gameplay. Main thread only.</p>
 
+#### `clear_trail` {#function-clear-trail}
+
+<div class="function-declaration" id="function-clear-trail-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; clear_trail(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> owner);</code></pre></div>
+
+<p>Forget this object&#x27;s live trail, for instance after a warp. Main thread only.</p>
+
 #### `clock` {#function-clock}
 
 <div class="function-declaration" id="function-clock-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/clock/clock.html">core::clock</a> &amp;clock() <span class="k">noexcept</span>;</code></pre></div>
@@ -340,6 +347,14 @@ class CONJURE_API application
     <span class="k">const</span> <a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a> &amp;surface) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Sets where the game&#x27;s picture sits in the window and how window coordinates map to its pixels: the editor&#x27;s Game panel sets a <code>PICTURE</code> surface every frame it draws while a game runs (<code>PLAYING</code> or <code>PAUSED</code>) and a <code>HIDDEN</code> one while it is hidden or closed, has no area, or no game runs (editing). A runtime never sets it and keeps the <code>WINDOW</code> surface, the game&#x27;s whole picture (<code>current_game_screen</code>); <code><a href="#function-shutdown-1">shutdown</a>()</code> restores <code>WINDOW</code>. Main thread only.</p>
+
+#### `set_line_points` {#function-set-line-points}
+
+<div class="function-declaration" id="function-set-line-points-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_line_points(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> owner,
+    std::span&lt;<span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>&gt; points);</code></pre></div>
+
+<p>Override local points until reset with an empty span. Main thread only.</p>
 
 #### `set_simulation_mode` {#function-set-simulation-mode}
 

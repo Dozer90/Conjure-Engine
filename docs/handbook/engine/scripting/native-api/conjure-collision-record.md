@@ -37,6 +37,7 @@ struct conjure_collision_record
 <tr><td>public</td><td><code class="signature">other</code></td><td><code class="signature">uint64_t</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">point</code></td><td><code class="signature"><a href="conjure-vec3.html">conjure_vec3</a></code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">slot</code></td><td><code class="signature">int32_t</code></td><td>—</td><td></td></tr>
+<tr><td>public</td><td><code class="signature">step_end</code></td><td><code class="signature">uint64_t</code></td><td>—</td><td></td></tr>
 </tbody>
 </table>
 

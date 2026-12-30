@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `93f73783283a1cc8`
-- commands: 139
+- schemaHash: `554db1b951209be9`
+- commands: 140
 
 ## `asset.create_folder`
 
@@ -1003,7 +1003,7 @@ Arguments:
 | `name` | `string` | no | |
 | `parent` | `string \| null` | no | guid or hierarchy path; null = scene root |
 | `guid` | `string` | no | |
-| `kind` | `"cube" \| "sphere" \| "plane" \| "cylinder" \| "capsule" \| "directional" \| "point" \| "spot" \| "camera" \| "sprite" \| "sound"` | no | |
+| `kind` | `"cube" \| "sphere" \| "plane" \| "cylinder" \| "capsule" \| "directional" \| "point" \| "spot" \| "skylight" \| "camera" \| "sprite" \| "sound"` | no | |
 | `texture` | `string` | no | For kind sprite, a picture path or uuid |
 | `position` | `array<number>` | no | A local position requires kind.; exactly 3 items |
 | `switchedOff` | `array<any>` | no | Component names and zero-based script indices |
@@ -2292,17 +2292,19 @@ Flags: `read_only`
 
 Returns the rendering settings and source of each group, including anti-aliasing. Omitting camera or using "editor"
 gives the Scene panel's settings from engine defaults, the project's rendering.defaults and each group's winning
-render_settings component. For every view, local Post Process Volumes blend at the current camera position. In 2D
-the Scene panel skips post-processing, so postProcessDisabled is true for the editor camera. For "game" or a camera
-entity (guid, path or name), the camera's post_process groups apply on top and its own post-processing switch
-determines postProcessDisabled. The settings retain their configured values in both cases. sources name each group's
-layer ("project", "scene", "volume", or "camera"). Only postProcess and ssao can change through volumes or camera
-overrides. sceneEntities gives the scene winner per group (null if absent or without a guid). ambiguous flags ties
-at a group's top priority. The antiAliasing group is the layers' value: a script's run-time override
-(renderer::set_anti_aliasing) is not reflected here. The MSAA sample count actually in use, after a script override
-and the device's fallback, shows as profiler.frame_stats renderer.msaaSampleCount. Without a scene the omitted or
-editor camera gives the project level, any other SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the
-engine has published its rendering defaults.
+render_settings component. For every view, local Post Process Volumes blend at the current camera position. With
+Match Game Exposure on, the lit 3D Scene takes the game camera's exposure or skips post-processing if the camera
+does. Group sources still describe the editor's own layers. In 2D the Scene panel skips post-processing, so
+postProcessDisabled is true for the editor camera. For "game" or a camera entity (guid, path or name), the camera's
+post_process groups apply on top and its own post-processing switch determines postProcessDisabled. The settings
+retain their configured values in both cases. sources name each group's layer ("project", "scene", "volume", or
+"camera"). Only postProcess and ssao can change through volumes or camera overrides. sceneEntities gives the scene
+winner per group (null if absent or without a guid). ambiguous flags ties at a group's top priority. The
+antiAliasing group is the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not reflected
+here. The MSAA sample count actually in use, after a script override and the device's fallback, shows as
+profiler.frame_stats renderer.msaaSampleCount. Without a scene the omitted or editor camera gives the project level,
+any other SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the engine has published its rendering
+defaults.
 
 Arguments:
 
@@ -2881,8 +2883,10 @@ one). When ui.registry is empty it also writes the empty registry assets://ui/pr
 file exists) and sets ui.registry to it, and sets ui.default_font to the engine font when that is empty too; values
 already set are kept. A contract name another document of the project uses, UiLibrary, a name the generated code
 takes, Conjure, System or the name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the
-engine's or a module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes
-what it wrote.
+engine's or a module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. With register
+true (default false) the screen is also registered under its contract name, created hidden at the next Play or game
+startup. A name in use is refused. Run ui.generate and compile scripts to use it from C#. Undo takes back all the
+files together.
 
 Arguments:
 
@@ -2891,6 +2895,7 @@ Arguments:
 | `path` | `string` | yes | |
 | `kind` | `"SCREEN"` | yes | |
 | `contract` | `string` | no | |
+| `register` | `boolean` | no | |
 
 Result:
 
@@ -2978,6 +2983,34 @@ Result:
 - `form`: `string`
 - `tree`: `object`
 - `source`: `string`
+
+## `ui.registry.edit`
+
+Flags: `mutates`, `requires_project`, `on_disk`
+
+Edit one registration by exact name. Use op set_instance with asset (a UI document path) and optional create
+(STARTUP) to change it in place or append it. The screen starts hidden at the next Play or game startup. A missing
+registry is created at the configured path or set up as for ui.create. Use op remove_instance with name alone to
+remove an entry. A missing name is refused. The last removal leaves the empty registry. Pass the previous
+registryRevision as expectedRevision to reject outside changes (STALE_STATE, details.revision). Invalid registries
+are left alone. Undo takes back the whole change. Run ui.generate and compile scripts to update UI.Instances.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `op` | `"set_instance" \| "remove_instance"` | yes | |
+| `name` | `string` | yes | |
+| `asset` | `string` | no | |
+| `create` | `string` | no | |
+| `expectedRevision` | `string` | no | |
+
+Result:
+
+- `path`: `string`
+- `name`: `string`
+- `changed`: `boolean`
+- `registryRevision`: `string`
 
 ## `view.debug_draw`
 

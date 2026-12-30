@@ -108,6 +108,13 @@ public static class Save
 
 <p>Set a string. Use <code><a href="Save.html#function-delete">Delete</a></code> to remove a setting.</p>
 
+#### `TryFlush` {#function-tryflush}
+
+<div class="function-declaration" id="function-tryflush-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> TryFlush(
+    <span class="k">out</span> <span class="k">string</span> reason)</code></pre></div>
+
+<p>Write all pending settings now on the main thread. Returns <code>true</code> with an empty reason after the write succeeds or when nothing is pending. A failed initial read with no changes returns <code>false</code>. On failure, reason explains why. Pending changes stay in memory so you can call <code><a href="Save.html#function-tryflush">TryFlush</a></code> again. Use this at a checkpoint, since the game waits for the write to finish.</p>
+
 #### `WriteText` {#function-writetext}
 
 <div class="function-declaration" id="function-writetext-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> WriteText(

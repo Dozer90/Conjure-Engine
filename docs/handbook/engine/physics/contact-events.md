@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`contact_event`](contact-events/contact-event.md) | One contact event. 48 bytes, trivially copyable. |
+| [`contact_event`](contact-events/contact-event.md) | One contact event. 56 bytes, trivially copyable. |
 
 ## Enumerations
 

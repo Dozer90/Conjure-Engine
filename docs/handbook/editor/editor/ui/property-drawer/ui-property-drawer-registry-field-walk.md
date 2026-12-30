@@ -45,8 +45,11 @@ struct CONJURE_API field_walk
 <tr><td>public</td><td><code class="signature">assetParts</code></td><td><code class="signature"><a href="ui-asset-part-source.html">asset_part_source</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">basePath</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">basePointer</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">emptyItem</code></td><td><code class="signature"><a href="../../../../engine/core/json/value/json-value.html">core::json::value</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">entityName</code></td><td><code class="signature"><span class="k">const</span> <a href="../property-drawer.html#symbol-ui-entity-name-fn">entity_name_fn</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">item</code></td><td><code class="signature"><a href="../../kit/containers/kit-property-list-item.html">kit::<wbr>property_<wbr>list_<wbr>item</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">itemIndex</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">items</code></td><td><code class="signature"><span class="k">const</span> <a href="../../../../engine/core/json/document/json-document.html">core::<wbr>json::<wbr>document</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">listEdit</code></td><td><code class="signature"><a href="ui-property-list-edit.html">property_list_edit</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">listScope</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">marks</code></td><td><code class="signature"><span class="k">const</span> <a href="ui-property-marks.html">property_marks</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -135,6 +138,14 @@ struct CONJURE_API field_walk
 
 <p>The marks of the field the walk is at (none without the caller&#x27;s marks).</p>
 
+#### `owns_action` {#function-owns-action}
+
+<div class="function-declaration" id="function-owns-action-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> owns_action(
+    <span class="k">const</span> <a href="../../kit/containers/kit-property-row.html">kit::property_row</a> &amp;row,
+    <span class="k">bool</span> pressed) <span class="k">const</span>;</code></pre></div>
+
+<p>Keep a list menu or shortcut on the item under the original press.</p>
+
 #### `pin_pressed` {#function-pin-pressed}
 
 <div class="function-declaration" id="function-pin-pressed-1"><pre><code><span class="k">void</span> pin_pressed(
@@ -143,6 +154,12 @@ struct CONJURE_API field_walk
     std::optional&lt;<a href="../../../../engine/core/types.html#symbol-u8">u8</a>&gt; component = std::nullopt) <span class="k">const</span>;</code></pre></div>
 
 <p>Tells the caller the pin of the field the walk is at was pressed (<code>component</code>: the vector component an Alt + left click landed on, nullopt for the whole value).</p>
+
+#### `reset_value` {#function-reset-value}
+
+<div class="function-declaration" id="function-reset-value-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/json/value/json-value.html">core::json::value</a> reset_value() <span class="k">const</span>;</code></pre></div>
+
+<p>The class default at this path, or the value Add would supply beyond its last item.</p>
 
 #### `resets` {#function-resets}
 

@@ -35,6 +35,7 @@ struct collision_record
 <tr><td>public</td><td><code class="signature">kind</code></td><td><code class="signature"><a href="../native-api.html#symbol-collision-kind">collision_kind</a></code></td><td><code class="signature">collision_<wbr>kind::<wbr>COUNT</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">other</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">slot</code></td><td><code class="signature"><a href="../../core/types.html#symbol-i32">i32</a></code></td><td><code class="signature">-<span class="mi">1</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">stepEnd</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>
 

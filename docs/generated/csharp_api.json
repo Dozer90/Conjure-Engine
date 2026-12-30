@@ -1270,7 +1270,7 @@
         "T:System.IEquatable`1"
       ],
       "doc": {
-        "summary": "The facade of an entity's camera (CameraSettings) and screen picking through the camera_* entries. Screen\npositions are game screen pixels (Screen, Input.MouseScreenPosition): origin top-left, y down. Depth is metres\nalong the camera's forward axis. Every call uses the camera's current pose, composed from the local transforms\nat the call, so turning the camera and picking in the same Update gives this frame's ray; a camera driven by\nphysics interpolation is drawn up to one fixed step behind that pose. A camera entity without a\nLocalTransform uses its render world transform.\n\nFailures: EntityNotAliveException for a dead entity (Main when there is no camera);\nInvalidOperationException when the entity has no CameraSettings, has no transform at all, or (ScreenToWorld,\nScreenToWorld2D) when the screen has zero area; ArgumentException for non-finite input or camera data the\nprojection refuses (a near plane at or below 0, a far plane at or before it, a field of view outside 0..pi, an\northographic height at or below 0). In a build without the renderer Main is a camera that does not exist\n(Exists false), Settings throws InvalidOperationException (CameraSettings is not registered) and the picking\nmethods throw NotSupportedException."
+        "summary": "The facade of an entity's camera (CameraSettings) and screen picking through the camera_* entries. Screen\npositions are game screen pixels (Screen, Input.MouseScreenPosition): origin top-left, y down. Depth is metres\nalong the camera's forward axis. Picking uses the camera's current pose at the call, so a turn in OnUpdate\naffects the next pick immediately. ScreenPointToDrawnRay also follows physics interpolation, which can draw\nthe camera up to one fixed step behind. A camera without a LocalTransform uses its render world transform.\n\nFailures: EntityNotAliveException for a dead entity (Main when there is no camera);\nInvalidOperationException when the entity has no CameraSettings, has no transform at all, or (ScreenToWorld,\nScreenToWorld2D) when the screen has zero area; ArgumentException for non-finite input or camera data the\nprojection refuses (a near plane at or below 0, a far plane at or before it, a field of view outside 0..pi, an\northographic height at or below 0). In a build without the renderer Main is a camera that does not exist\n(Exists false), Settings throws InvalidOperationException (CameraSettings is not registered) and the picking\nmethods throw NotSupportedException."
       },
       "members": [
         {
@@ -1309,7 +1309,34 @@
             " ray)"
           ],
           "doc": {
-            "summary": "The world ray through a screen pixel: it starts on the near plane and, for a perspective camera, passes\nthrough the eye; an orthographic ray runs along the forward axis. False, with the ray from the camera\nposition along its forward axis, when the screen has zero area."
+            "summary": "The world ray through a screen pixel: it starts on the near plane and, for a perspective camera, passes\nthrough the eye; an orthographic ray runs along the forward axis. False, with the ray from the camera\nposition along its forward axis, when the screen has zero area.\nUse ScreenPointToDrawnRay to aim a crosshair when physics smooths the camera or one of its parents."
+          }
+        },
+        {
+          "id": "M:Conjure.Camera.ScreenPointToDrawnRay(System.Numerics.Vector2,Conjure.Ray@,System.Nullable{System.Numerics.Vector4})",
+          "kind": "method",
+          "name": "ScreenPointToDrawnRay",
+          "access": "public",
+          "declaration": [
+            "public bool ScreenPointToDrawnRay(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " screenPixels,\n    out ",
+            {
+              "ref": "T:Conjure.Ray",
+              "text": "Ray"
+            },
+            " ray,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector4",
+              "text": "Vector4"
+            },
+            "? viewport = null)"
+          ],
+          "doc": {
+            "summary": "Aim through a pixel of this frame's picture. Call after moving the camera in OnUpdate or OnLateUpdate.\nThe ray starts on the near plane and follows the camera's drawn pose, including its parents.\nIn OnFixedUpdate or with interpolation off it uses current transforms. Physics.Raycast still checks\nmoving targets at their latest physics positions.\nFor a split view, give its left, top, width and height in game pixels. Keep screenPixels relative to\nthe whole picture. A negative width or height throws ArgumentException. With no screen or view area\nthis returns false and gives the ray from the camera position along its forward axis."
           }
         },
         {
@@ -1627,7 +1654,7 @@
         "public readonly struct CharacterController"
       ],
       "doc": {
-        "summary": "The character controller facade of an entity: the desired velocity and the step's ground report through\nphysics_character_*, which need a CharacterControllerData on the entity\n(ConjureNativeException(ComponentMissing) otherwise; Data goes through Entity.GetComponent / SetComponent and throws\nInvalidOperationException instead). IsGrounded never throws. On an entity Entity.Create or Prefab.Instantiate\nreserved in the current ComponentQuery scope Move and the Data setter never throw: they are kept and made in call\norder once the scope closed and the entity exists (a failure then is logged at ERROR); Velocity and the Data getter\nthrow EntityNotAliveException until then."
+        "summary": "Controls an entity's movement and reports the ground under its feet. Without CharacterControllerData,\nIsGrounded and TryJump return false, Move and Velocity throw ConjureNativeException(ComponentMissing),\nand Data throws InvalidOperationException through Entity.GetComponent or Entity.SetComponent.\nOn an entity reserved by Entity.Create or Prefab.Instantiate in a ComponentQuery, Move and the Data\nsetter wait until the scope closes and the entity exists. They run in call order and log a failure\nat ERROR. Velocity and the Data getter throw EntityNotAliveException until then."
       },
       "members": [
         {
@@ -1673,6 +1700,18 @@
           ],
           "doc": {
             "summary": "Sets the character's own velocity for the next fixed step. With RideMovingGround on, the ground\nadds its sideways speed, so Vector3.Zero lets a platform carry the character. WhenLeavingAPlatform\nchooses how much speed a jump keeps. KeepSidewaysSpeed is the default. KeepAllSpeed includes a\nlift's rise and fall, KeepAllButDownwardSpeed leaves out the fall, and DropSpeed keeps none.\nTurning RideMovingGround off stops the carry regardless of that choice."
+          }
+        },
+        {
+          "id": "M:Conjure.CharacterController.TryJump(System.Single)",
+          "kind": "method",
+          "name": "TryJump",
+          "access": "public",
+          "declaration": [
+            "public bool TryJump(\n    float speed)"
+          ],
+          "doc": {
+            "summary": "Requests a jump at speed metres per second straight up. Returns true if the last fixed step\nleft you on walkable ground and this is the first request for the next step. Returns false\nin the air or without a live controller. A zero, negative, or non-finite speed throws\nArgumentOutOfRangeException. Call from OnUpdate or OnFixedUpdate. Move still steers sideways\nin either order. WhenLeavingAPlatform chooses how much of the platform's current speed to add\nif RideMovingGround is on. Losing support, dropping through, switching off, or teleporting can\ncancel a request before take-off. A ceiling can still stop you."
           }
         },
         {
@@ -4930,6 +4969,259 @@
       ]
     },
     {
+      "id": "T:Conjure.Components.LineData",
+      "namespace": "Conjure.Components",
+      "name": "LineData",
+      "kind": "struct",
+      "declaration": [
+        "public struct LineData : ",
+        {
+          "ref": "T:Conjure.IComponent",
+          "text": "IComponent"
+        }
+      ],
+      "interfaces": [
+        "T:Conjure.IComponent"
+      ],
+      "doc": {
+        "summary": "An unlit line. Use Entity.Line.SetPoints for a temporary path at runtime."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.LineData.Material",
+          "kind": "field",
+          "name": "Material",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.AssetRef`1",
+              "text": "AssetRef"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.MaterialAsset",
+              "text": "MaterialAsset"
+            },
+            "> Material"
+          ],
+          "doc": {
+            "summary": "Leave empty for plain colour, or tint the material's base colour and texture."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.StartColour",
+          "kind": "field",
+          "name": "StartColour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector4",
+              "text": "Vector4"
+            },
+            " StartColour"
+          ],
+          "doc": {
+            "summary": "Linear colour at the start."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.EndColour",
+          "kind": "field",
+          "name": "EndColour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector4",
+              "text": "Vector4"
+            },
+            " EndColour"
+          ],
+          "doc": {
+            "summary": "Linear colour at the end."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.StartWidth",
+          "kind": "field",
+          "name": "StartWidth",
+          "access": "public",
+          "declaration": [
+            "public float StartWidth"
+          ],
+          "doc": {
+            "summary": "Full width in metres at the start."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.EndWidth",
+          "kind": "field",
+          "name": "EndWidth",
+          "access": "public",
+          "declaration": [
+            "public float EndWidth"
+          ],
+          "doc": {
+            "summary": "Full width in metres at the end."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.Layer",
+          "kind": "field",
+          "name": "Layer",
+          "access": "public",
+          "declaration": [
+            "public short Layer"
+          ],
+          "doc": {
+            "summary": "Draw on this sprite layer, after sprites with the same order."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.Order",
+          "kind": "field",
+          "name": "Order",
+          "access": "public",
+          "declaration": [
+            "public short Order"
+          ],
+          "doc": {
+            "summary": "Draw higher values later, within the layer."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.Flat",
+          "kind": "field",
+          "name": "Flat",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " Flat"
+          ],
+          "doc": {
+            "summary": "Use the world XY plane instead of facing each camera."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.RoundStart",
+          "kind": "field",
+          "name": "RoundStart",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " RoundStart"
+          ],
+          "doc": {
+            "summary": "Round the start of an open path."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.RoundEnd",
+          "kind": "field",
+          "name": "RoundEnd",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " RoundEnd"
+          ],
+          "doc": {
+            "summary": "Round the end of an open path."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.Closed",
+          "kind": "field",
+          "name": "Closed",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " Closed"
+          ],
+          "doc": {
+            "summary": "Join the last point to the first instead of drawing caps."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.PointCount",
+          "kind": "field",
+          "name": "PointCount",
+          "access": "public",
+          "declaration": [
+            "public uint PointCount"
+          ],
+          "doc": {
+            "summary": "How many saved points to draw, up to 64."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LineData.Points",
+          "kind": "field",
+          "name": "Points",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.LinePoints",
+              "text": "LinePoints"
+            },
+            " Points"
+          ],
+          "doc": {
+            "summary": "Local positions in drawing order."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.LineData.Default",
+          "kind": "property",
+          "name": "Default",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.Components.LineData",
+              "text": "LineData"
+            },
+            " Default { get; }"
+          ],
+          "doc": {
+            "summary": "An open, white line one metre long and five centimetres wide."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.LinePoints",
+      "namespace": "Conjure.Components",
+      "name": "LinePoints",
+      "kind": "struct",
+      "declaration": [
+        "public struct LinePoints"
+      ],
+      "doc": {
+        "summary": "The 64 local point slots saved with a Line."
+      },
+      "members": []
+    },
+    {
       "id": "T:Conjure.Components.LocalTransform",
       "namespace": "Conjure.Components",
       "name": "LocalTransform",
@@ -7827,6 +8119,276 @@
       ]
     },
     {
+      "id": "T:Conjure.Components.Skylight",
+      "namespace": "Conjure.Components",
+      "name": "Skylight",
+      "kind": "struct",
+      "declaration": [
+        "public struct Skylight : ",
+        {
+          "ref": "T:Conjure.IComponent",
+          "text": "IComponent"
+        }
+      ],
+      "interfaces": [
+        "T:Conjure.IComponent"
+      ],
+      "doc": {
+        "summary": "Lights the scene with the sun and sky. Rotate the object to aim its local down axis along the rays.\nChange a copy from GetComponent and pass it back with SetComponent. Use SetComponentEnabled to switch skies.\nAmong active Skylights, the lowest saved object ID wins. Objects without one follow in entity order.\nEach setting stays within its range when you assign it. A number that is infinite or NaN takes its\ndefault value, separately for each colour channel."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.Components.Skylight.GetTimeOfDay(Conjure.Transform)",
+          "kind": "method",
+          "name": "GetTimeOfDay",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float GetTimeOfDay(\n    ",
+            {
+              "ref": "T:Conjure.Transform",
+              "text": "Transform"
+            },
+            " sun)"
+          ],
+          "doc": {
+            "summary": "Read the hour from the object's rotation. Noon is the highest point of its circle, or the point\ntowards world +Z if the axis is vertical. An invalid rotation reads as noon."
+          }
+        },
+        {
+          "id": "M:Conjure.Components.Skylight.SetTimeOfDay(Conjure.Transform,System.Single)",
+          "kind": "method",
+          "name": "SetTimeOfDay",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void SetTimeOfDay(\n    ",
+            {
+              "ref": "T:Conjure.Transform",
+              "text": "Transform"
+            },
+            " sun,\n    float hour)"
+          ],
+          "doc": {
+            "summary": "Turn the object to an hour from 0 to 24. Both ends mean midnight. The clock continues from there.\nA non-finite hour or invalid rotation leaves the object alone."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.Default",
+          "kind": "property",
+          "name": "Default",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.Components.Skylight",
+              "text": "Skylight"
+            },
+            " Default { get; }"
+          ],
+          "doc": {
+            "summary": "Start here for the same settings as a new Skylight in the editor."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.SunSize",
+          "kind": "property",
+          "name": "SunSize",
+          "access": "public",
+          "declaration": [
+            "public float SunSize { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Width of the sun in degrees, from 0.01 to 90."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.Glow",
+          "kind": "property",
+          "name": "Glow",
+          "access": "public",
+          "declaration": [
+            "public float Glow { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Sun halo from 0 (off) to 10. Leaves lighting and reflections alone."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.Colour",
+          "kind": "property",
+          "name": "Colour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " Colour { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Tint of the sunlight and sky in linear red, green and blue, each from 0 to 1."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.Strength",
+          "kind": "property",
+          "name": "Strength",
+          "access": "public",
+          "declaration": [
+            "public float Strength { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Brightness of the sun at noon in lux, from 0 to 100,000."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.Shadows",
+          "kind": "property",
+          "name": "Shadows",
+          "access": "public",
+          "declaration": [
+            "public bool Shadows { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Let the sun cast shadows."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.Air",
+          "kind": "property",
+          "name": "Air",
+          "access": "public",
+          "declaration": [
+            "public float Air { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Amount of air, from 0 to 16. More air deepens the blue sky and reddens the sunset."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.Haze",
+          "kind": "property",
+          "name": "Haze",
+          "access": "public",
+          "declaration": [
+            "public float Haze { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Haze around the sun, from 0 to 16. Raise it for a stronger glow."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.Ozone",
+          "kind": "property",
+          "name": "Ozone",
+          "access": "public",
+          "declaration": [
+            "public float Ozone { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Amount of ozone, from 0 to 16. More ozone gives twilight a deeper blue."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.GroundColour",
+          "kind": "property",
+          "name": "GroundColour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " GroundColour { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Tint below the horizon in linear red, green and blue, each from 0 to 1."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.HorizonOffset",
+          "kind": "property",
+          "name": "HorizonOffset",
+          "access": "public",
+          "declaration": [
+            "public float HorizonOffset { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Degrees to raise the horizon, from -90 to 90. A higher horizon brings sunset earlier."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.PlanetRadius",
+          "kind": "property",
+          "name": "PlanetRadius",
+          "access": "public",
+          "declaration": [
+            "public float PlanetRadius { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Radius of the planet in kilometres, from 1 to 1,000,000."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.NightColour",
+          "kind": "property",
+          "name": "NightColour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " NightColour { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Tint after twilight in linear red, green and blue, each from 0 to 1."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.NightStrength",
+          "kind": "property",
+          "name": "NightStrength",
+          "access": "public",
+          "declaration": [
+            "public float NightStrength { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Brightness of the night sky, from 0 to 1,000. Zero gives a black sky after twilight."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.DayClock",
+          "kind": "property",
+          "name": "DayClock",
+          "access": "public",
+          "declaration": [
+            "public bool DayClock { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Rotate about local X in game time, even when another Skylight lights the scene."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.Skylight.DayLength",
+          "kind": "property",
+          "name": "DayLength",
+          "access": "public",
+          "declaration": [
+            "public float DayLength { readonly get; set; }"
+          ],
+          "doc": {
+            "summary": "Game minutes per day, from 0.1 to 1440. The default is 10 minutes."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.Components.SlotKey",
       "namespace": "Conjure.Components",
       "name": "SlotKey",
@@ -8705,6 +9267,241 @@
           "value": "3",
           "doc": {
             "summary": "No curve: values above 1 clip."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.TrailData",
+      "namespace": "Conjure.Components",
+      "name": "TrailData",
+      "kind": "struct",
+      "declaration": [
+        "public struct TrailData : ",
+        {
+          "ref": "T:Conjure.IComponent",
+          "text": "IComponent"
+        }
+      ],
+      "interfaces": [
+        "T:Conjure.IComponent"
+      ],
+      "doc": {
+        "summary": "A strip behind a moving object. Keeps the latest 256 samples in world space.\nSwitching off the component or object removes the strip. Turn off Emitting to fade it out."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.TrailData.Material",
+          "kind": "field",
+          "name": "Material",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.AssetRef`1",
+              "text": "AssetRef"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.MaterialAsset",
+              "text": "MaterialAsset"
+            },
+            "> Material"
+          ],
+          "doc": {
+            "summary": "Leave empty for plain colour, or tint the material's base colour and texture."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.StartColour",
+          "kind": "field",
+          "name": "StartColour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector4",
+              "text": "Vector4"
+            },
+            " StartColour"
+          ],
+          "doc": {
+            "summary": "Linear colour at birth."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.EndColour",
+          "kind": "field",
+          "name": "EndColour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector4",
+              "text": "Vector4"
+            },
+            " EndColour"
+          ],
+          "doc": {
+            "summary": "Linear colour at expiry."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.StartWidth",
+          "kind": "field",
+          "name": "StartWidth",
+          "access": "public",
+          "declaration": [
+            "public float StartWidth"
+          ],
+          "doc": {
+            "summary": "Full width in metres at birth."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.EndWidth",
+          "kind": "field",
+          "name": "EndWidth",
+          "access": "public",
+          "declaration": [
+            "public float EndWidth"
+          ],
+          "doc": {
+            "summary": "Full width in metres at expiry."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.Layer",
+          "kind": "field",
+          "name": "Layer",
+          "access": "public",
+          "declaration": [
+            "public short Layer"
+          ],
+          "doc": {
+            "summary": "Draw on this sprite layer, after sprites with the same order."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.Order",
+          "kind": "field",
+          "name": "Order",
+          "access": "public",
+          "declaration": [
+            "public short Order"
+          ],
+          "doc": {
+            "summary": "Draw higher values later, within the layer."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.Flat",
+          "kind": "field",
+          "name": "Flat",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " Flat"
+          ],
+          "doc": {
+            "summary": "Use the world XY plane instead of facing each camera."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.RoundStart",
+          "kind": "field",
+          "name": "RoundStart",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " RoundStart"
+          ],
+          "doc": {
+            "summary": "Round the start of an open path."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.RoundEnd",
+          "kind": "field",
+          "name": "RoundEnd",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " RoundEnd"
+          ],
+          "doc": {
+            "summary": "Round the end of an open path."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.Emitting",
+          "kind": "field",
+          "name": "Emitting",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " Emitting"
+          ],
+          "doc": {
+            "summary": "Leave new points as the object moves. Existing points age either way."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.Lifetime",
+          "kind": "field",
+          "name": "Lifetime",
+          "access": "public",
+          "declaration": [
+            "public float Lifetime"
+          ],
+          "doc": {
+            "summary": "Seconds before each sample expires."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.TrailData.MinDistance",
+          "kind": "field",
+          "name": "MinDistance",
+          "access": "public",
+          "declaration": [
+            "public float MinDistance"
+          ],
+          "doc": {
+            "summary": "Minimum distance in metres between samples."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.TrailData.Default",
+          "kind": "property",
+          "name": "Default",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.Components.TrailData",
+              "text": "TrailData"
+            },
+            " Default { get; }"
+          ],
+          "doc": {
+            "summary": "A white strip that tapers and fades over one second."
           }
         }
       ]
@@ -11321,6 +12118,40 @@
           ],
           "doc": {
             "summary": "Plays and stops clips from this object's sprite sheet."
+          }
+        },
+        {
+          "id": "P:Conjure.Entity.Line",
+          "kind": "property",
+          "name": "Line",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Line",
+              "text": "Line"
+            },
+            " Line { get; }"
+          ],
+          "doc": {
+            "summary": "Replace or restore this object's Line points."
+          }
+        },
+        {
+          "id": "P:Conjure.Entity.Trail",
+          "kind": "property",
+          "name": "Trail",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Trail",
+              "text": "Trail"
+            },
+            " Trail { get; }"
+          ],
+          "doc": {
+            "summary": "Control the trail left by this object."
           }
         }
       ]
@@ -15369,6 +16200,97 @@
           "doc": {
             "summary": "The particles emit function of the render group."
           }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderLineSetPoints",
+          "kind": "enum_member",
+          "name": "RenderLineSetPoints",
+          "access": "public",
+          "declaration": [
+            "RenderLineSetPoints = 184"
+          ],
+          "value": "184",
+          "doc": {
+            "summary": "The line set points function of the render group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderTrailClear",
+          "kind": "enum_member",
+          "name": "RenderTrailClear",
+          "access": "public",
+          "declaration": [
+            "RenderTrailClear = 185"
+          ],
+          "value": "185",
+          "doc": {
+            "summary": "The trail clear function of the render group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.SceneRequestTracked",
+          "kind": "enum_member",
+          "name": "SceneRequestTracked",
+          "access": "public",
+          "declaration": [
+            "SceneRequestTracked = 186"
+          ],
+          "value": "186",
+          "doc": {
+            "summary": "The request tracked function of the scene group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.SceneLoadResult",
+          "kind": "enum_member",
+          "name": "SceneLoadResult",
+          "access": "public",
+          "declaration": [
+            "SceneLoadResult = 187"
+          ],
+          "value": "187",
+          "doc": {
+            "summary": "The load result function of the scene group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.CameraDrawnRay",
+          "kind": "enum_member",
+          "name": "CameraDrawnRay",
+          "access": "public",
+          "declaration": [
+            "CameraDrawnRay = 188"
+          ],
+          "value": "188",
+          "doc": {
+            "summary": "The drawn ray function of the camera group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.SpriteAnimationReadFrame",
+          "kind": "enum_member",
+          "name": "SpriteAnimationReadFrame",
+          "access": "public",
+          "declaration": [
+            "SpriteAnimationReadFrame = 189"
+          ],
+          "value": "189",
+          "doc": {
+            "summary": "The read frame function of the sprite_animation group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.PhysicsCharacterTryJump",
+          "kind": "enum_member",
+          "name": "PhysicsCharacterTryJump",
+          "access": "public",
+          "declaration": [
+            "PhysicsCharacterTryJump = 190"
+          ],
+          "value": "190",
+          "doc": {
+            "summary": "The character try jump function of the physics group."
+          }
         }
       ]
     },
@@ -17075,6 +17997,82 @@
       ]
     },
     {
+      "id": "T:Conjure.Line",
+      "namespace": "Conjure",
+      "name": "Line",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct Line"
+      ],
+      "doc": {
+        "summary": "Controls the path of the Line on one object."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Line.Entity",
+          "kind": "field",
+          "name": "Entity",
+          "access": "public",
+          "declaration": [
+            "public readonly ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " Entity"
+          ],
+          "doc": {
+            "summary": "The object that owns the Line."
+          }
+        },
+        {
+          "id": "M:Conjure.Line.#ctor(Conjure.Entity)",
+          "kind": "constructor",
+          "name": "Line",
+          "access": "public",
+          "declaration": [
+            "public Line(\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " entity)"
+          ],
+          "doc": {
+            "summary": "Control the Line on this object."
+          }
+        },
+        {
+          "id": "M:Conjure.Line.SetPoints(System.ReadOnlySpan{System.Numerics.Vector3})",
+          "kind": "method",
+          "name": "SetPoints",
+          "access": "public",
+          "declaration": [
+            "public void SetPoints(\n    ",
+            {
+              "ref": "T:System.ReadOnlySpan`1",
+              "text": "ReadOnlySpan"
+            },
+            "<",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            "> points)"
+          ],
+          "doc": {
+            "summary": "Replace the path with up to 1,024 local points. The call copies the points immediately.\nPass an empty span to draw the saved points again. Switching the component off clears the override.",
+            "exceptions": [
+              {
+                "cref": "T:System.ArgumentOutOfRangeException",
+                "text": "More than 1,024 points."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.Log",
       "namespace": "Conjure",
       "name": "Log",
@@ -17965,7 +18963,7 @@
             " emitter,\n    int count)"
           ],
           "doc": {
-            "summary": "Ask for 1 to 4096 particles at this object's current position and rotation. Each call keeps its own pose\nuntil the next fixed step, unless the emitter teleports. A full pool drops excess particles.\nA time scale of zero, a disabled emitter, or an object switched off directly or through a parent\nignores the request.",
+            "summary": "Ask for 1 to 4096 particles at this object's current position and rotation. Each call keeps its own pose\nuntil the next fixed step, unless the emitter teleports. A full pool drops excess particles.\nOn an object created inside a component query, bursts wait for the query to close and use the\npose at their turn in the queue. An invalid count still throws immediately.\nA time scale of zero, a disabled emitter, or an object switched off directly or through a parent\nignores the request.",
             "exceptions": [
               {
                 "cref": "T:System.ArgumentOutOfRangeException",
@@ -20839,6 +21837,19 @@
           }
         },
         {
+          "id": "M:Conjure.Save.TryFlush(System.String@)",
+          "kind": "method",
+          "name": "TryFlush",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool TryFlush(\n    out string reason)"
+          ],
+          "doc": {
+            "summary": "Write all pending settings now on the main thread. Returns true with an empty reason after the\nwrite succeeds or when nothing is pending. A failed initial read with no changes returns false.\nOn failure, reason explains why. Pending changes stay in memory so you can call TryFlush again.\nUse this at a checkpoint, since the game waits for the write to finish."
+          }
+        },
+        {
           "id": "M:Conjure.Save.ReadText(System.String,System.String)",
           "kind": "method",
           "name": "ReadText",
@@ -20906,7 +21917,7 @@
             "public static void Load(\n    string path,\n    bool additive = false)"
           ],
           "doc": {
-            "summary": "Requests a scene by asset path. An unknown path throws KeyNotFoundException straight away.\nThe new scene replaces the loaded scenes at the start of a later frame once ready.\nPass additive: true to keep the other scenes. If the file fails to load, the current level stays\nand Conjure logs the error. For a new level, check IsLoaded before fading in.\nIsLoadPending turns false on failure too."
+            "summary": "Requests a scene by asset path. An unknown path throws KeyNotFoundException straight away.\nThe new scene replaces the loaded scenes at the start of a later frame once ready.\nPass additive: true to keep the other scenes. If the file fails to load, the current level stays\nand Conjure logs the error. To wait before fading in, use the overload with an out parameter.\nIsLoadPending turns false on failure too."
           }
         },
         {
@@ -20930,6 +21941,52 @@
           ],
           "doc": {
             "summary": "Requests a scene by asset reference. An empty reference throws ArgumentException straight away.\nThe new scene replaces the loaded scenes at the start of a later frame once ready.\nPass additive: true to keep the other scenes. If the file fails to load, the current level stays\nand Conjure logs the error. IsLoadPending turns false on failure too."
+          }
+        },
+        {
+          "id": "M:Conjure.Scene.Load(System.String,Conjure.SceneLoad@,System.Boolean)",
+          "kind": "method",
+          "name": "Load",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Load(\n    string path,\n    out ",
+            {
+              "ref": "T:Conjure.SceneLoad",
+              "text": "SceneLoad"
+            },
+            " request,\n    bool additive = false)"
+          ],
+          "doc": {
+            "summary": "Requests a level by path and gives you its own answer. An unknown path completes immediately with\nan error. Check IsDone and then Error in OnUpdate. Pass additive: true to keep other levels."
+          }
+        },
+        {
+          "id": "M:Conjure.Scene.Load(Conjure.AssetRef{Conjure.SceneAsset},Conjure.SceneLoad@,System.Boolean)",
+          "kind": "method",
+          "name": "Load",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Load(\n    ",
+            {
+              "ref": "T:Conjure.AssetRef`1",
+              "text": "AssetRef"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.SceneAsset",
+              "text": "SceneAsset"
+            },
+            "> scene,\n    out ",
+            {
+              "ref": "T:Conjure.SceneLoad",
+              "text": "SceneLoad"
+            },
+            " request,\n    bool additive = false)"
+          ],
+          "doc": {
+            "summary": "Requests a level by reference and gives you its own answer. An empty reference completes immediately\nwith an error. Pass additive: true to keep other levels. A request replaced or unloaded before its\nanswer arrives reports an error even if another copy of the same level is open."
           }
         },
         {
@@ -21088,6 +22145,44 @@
           "implements": [
             "P:Conjure.IAssetType.TypeName"
           ]
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.SceneLoad",
+      "namespace": "Conjure",
+      "name": "SceneLoad",
+      "kind": "class",
+      "declaration": [
+        "public sealed class SceneLoad"
+      ],
+      "doc": {
+        "summary": "The answer to one Scene.Load call, even when reloading the current level. Keep the answer in a script\nthat survives the change or share it with a script in the new level. Read it on the main thread."
+      },
+      "members": [
+        {
+          "id": "P:Conjure.SceneLoad.IsDone",
+          "kind": "property",
+          "name": "IsDone",
+          "access": "public",
+          "declaration": [
+            "public bool IsDone { get; }"
+          ],
+          "doc": {
+            "summary": "True on success, failure, or cancellation. A successful load has created its objects and given the\nactive scripts waiting to start their first OnStart opportunity. Inactive scripts and streaming assets\ncan still be waiting. The answer stays the same if the level is later unloaded."
+          }
+        },
+        {
+          "id": "P:Conjure.SceneLoad.Error",
+          "kind": "property",
+          "name": "Error",
+          "access": "public",
+          "declaration": [
+            "public string? Error { get; }"
+          ],
+          "doc": {
+            "summary": "A short explanation and next step if the level failed to open or the request ended early.\nNull while waiting and on success. Check the log for technical details."
+          }
         }
       ]
     },
@@ -21842,6 +22937,23 @@
           }
         },
         {
+          "id": "M:Conjure.SpriteAnimation.ReadFrame(Conjure.SpriteFrame@)",
+          "kind": "method",
+          "name": "ReadFrame",
+          "access": "public",
+          "declaration": [
+            "public void ReadFrame(\n    ref ",
+            {
+              "ref": "T:Conjure.SpriteFrame",
+              "text": "SpriteFrame"
+            },
+            " frame)"
+          ],
+          "doc": {
+            "summary": "Reads the last completed picture's pose. All fixed steps, Update and LateUpdate see the same pose.\nThe next picture is chosen after LateUpdate. Read once each OnUpdate to catch every clip change.\nA fresh listener gets the latest advance. Reading again into the same field reports no new entries."
+          }
+        },
+        {
           "id": "M:Conjure.SpriteAnimation.Play(System.String,System.Boolean)",
           "kind": "method",
           "name": "Play",
@@ -21875,6 +22987,73 @@
           ],
           "doc": {
             "summary": "True while a clip is playing, paused, or waiting for its first update or picture.\nReturns false after a missing clip or picture is detected, or for a missing object or animation."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.SpriteFrame",
+      "namespace": "Conjure",
+      "name": "SpriteFrame",
+      "kind": "struct",
+      "declaration": [
+        "public struct SpriteFrame"
+      ],
+      "doc": {
+        "summary": "The pose last chosen for drawing and the clip frames entered since this listener last read it.\nKeep one field per animation and listener, and pass it back to <see cref=\"M:Conjure.SpriteAnimation.ReadFrame(Conjure.SpriteFrame@)\" />."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.SpriteFrame.Entries(System.String,System.Int32)",
+          "kind": "method",
+          "name": "Entries",
+          "access": "public",
+          "declaration": [
+            "public readonly ulong Entries(\n    string clip,\n    int index)"
+          ],
+          "doc": {
+            "summary": "How often the named clip entered this one-based pose, including skipped poses and complete loops.\nReturns zero for other clips, out-of-range indices and stills. Asking does not consume the answer."
+          }
+        },
+        {
+          "id": "P:Conjure.SpriteFrame.Name",
+          "kind": "property",
+          "name": "Name",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.ReadOnlySpan`1",
+              "text": "ReadOnlySpan"
+            },
+            "<char> Name { readonly get; }"
+          ],
+          "doc": {
+            "summary": "The cell name until the next read, empty before a picture or when no pose is available."
+          }
+        },
+        {
+          "id": "P:Conjure.SpriteFrame.Index",
+          "kind": "property",
+          "name": "Index",
+          "access": "public",
+          "declaration": [
+            "public int Index { readonly get; }"
+          ],
+          "doc": {
+            "summary": "One for the first pose of the clip. Zero for a still or no pose."
+          }
+        },
+        {
+          "id": "P:Conjure.SpriteFrame.Position",
+          "kind": "property",
+          "name": "Position",
+          "access": "public",
+          "declaration": [
+            "public double Position { readonly get; }"
+          ],
+          "doc": {
+            "summary": "Seconds into the clip. Holds its full duration at the end. Zero for a still or no pose."
           }
         }
       ]
@@ -21932,6 +23111,19 @@
           ],
           "doc": {
             "summary": "Seconds since the engine started, scaled by TimeScale. The frame's time: it does not advance between the\nfixed steps of one frame."
+          }
+        },
+        {
+          "id": "P:Conjure.Time.PhysicsSeconds",
+          "kind": "property",
+          "name": "PhysicsSeconds",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static double PhysicsSeconds { get; }"
+          ],
+          "doc": {
+            "summary": "Seconds of simulation since startup, measured at the end of the last completed physics step.\nInside a trigger or collision callback this gives the end of the contact's own step, even if the\ncallback arrives later. Two cars crossing the line in the same step tie."
           }
         },
         {
@@ -22123,6 +23315,78 @@
           "declaration": [
             "public string Text { get; }"
           ]
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Trail",
+      "namespace": "Conjure",
+      "name": "Trail",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct Trail"
+      ],
+      "doc": {
+        "summary": "Controls the trail left by one moving object."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Trail.Entity",
+          "kind": "field",
+          "name": "Entity",
+          "access": "public",
+          "declaration": [
+            "public readonly ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " Entity"
+          ],
+          "doc": {
+            "summary": "The object that owns this trail."
+          }
+        },
+        {
+          "id": "M:Conjure.Trail.#ctor(Conjure.Entity)",
+          "kind": "constructor",
+          "name": "Trail",
+          "access": "public",
+          "declaration": [
+            "public Trail(\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " entity)"
+          ],
+          "doc": {
+            "summary": "Control the Trail on this object."
+          }
+        },
+        {
+          "id": "M:Conjure.Trail.Clear",
+          "kind": "method",
+          "name": "Clear",
+          "access": "public",
+          "declaration": [
+            "public void Clear()"
+          ],
+          "doc": {
+            "summary": "Remove every sample immediately. Use this when jumping to a new position by script."
+          }
+        },
+        {
+          "id": "P:Conjure.Trail.Emitting",
+          "kind": "property",
+          "name": "Emitting",
+          "access": "public",
+          "declaration": [
+            "public bool Emitting { get; set; }"
+          ],
+          "doc": {
+            "summary": "Stop adding points without clearing the fading trail. Resume with a separate strip."
+          }
         }
       ]
     },

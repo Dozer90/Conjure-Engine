@@ -65,6 +65,13 @@ class CONJURE_API glyph_pool
 
 <p>Starts a frame: waits for the prewarm jobs, clears the dirty list and the requests, packs the prewarmed glyphs, gives back pages past the budget that no text has needed for <code>GLYPH_POOL_IDLE_FRAMES</code>, picks up the installed rasteriser (unless the desc&#x27;s <code>installedRasteriser</code> is <code>false</code>), and destroys the faces of payloads that only the pool still holds (every job has joined, so none still reads them).</p>
 
+#### `cached` {#function-cached}
+
+<div class="function-declaration" id="function-cached-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="glyph-lookup.html">glyph_lookup</a> cached(
+    <span class="k">const</span> <a href="glyph-key.html">glyph_key</a> &amp;key) <span class="k">const</span>;</code></pre></div>
+
+<p>For a last layout change after rasterisation, reuse this frame&#x27;s pages without queuing, evicting or keeping anything. A missing size can use the nearest cached one (<code>FALLBACK</code>). With no image available the answer is <code>REQUESTED</code> with <code>NO_GLYPH_REQUEST</code>. Paint normally next frame for the exact size.</p>
+
 #### `dirty_pages` {#function-dirty-pages}
 
 <div class="function-declaration" id="function-dirty-pages-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u16">u16</a>&gt; dirty_pages() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

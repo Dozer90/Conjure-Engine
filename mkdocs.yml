@@ -154,6 +154,7 @@ nav:
               - "IUiEventArgs<T>": api/csharp/Conjure/IUiEventArgs-1.md
               - "Key": api/csharp/Conjure/Key.md
               - "LayerMask": api/csharp/Conjure/LayerMask.md
+              - "Line": api/csharp/Conjure/Line.md
               - "Log": api/csharp/Conjure/Log.md
               - "MaterialAsset": api/csharp/Conjure/MaterialAsset.md
               - "MeshAsset": api/csharp/Conjure/MeshAsset.md
@@ -186,15 +187,18 @@ nav:
               - "Save": api/csharp/Conjure/Save.md
               - "Scene": api/csharp/Conjure/Scene.md
               - "SceneAsset": api/csharp/Conjure/SceneAsset.md
+              - "SceneLoad": api/csharp/Conjure/SceneLoad.md
               - "Screen": api/csharp/Conjure/Screen.md
               - "ScriptBehaviour": api/csharp/Conjure/ScriptBehaviour.md
               - "SerializeFieldAttribute": api/csharp/Conjure/SerializeFieldAttribute.md
               - "SpawnOptions": api/csharp/Conjure/SpawnOptions.md
               - "SpriteAnimation": api/csharp/Conjure/SpriteAnimation.md
+              - "SpriteFrame": api/csharp/Conjure/SpriteFrame.md
               - "TextureAsset": api/csharp/Conjure/TextureAsset.md
               - "Time": api/csharp/Conjure/Time.md
               - "Timer": api/csharp/Conjure/Timer.md
               - "TooltipAttribute": api/csharp/Conjure/TooltipAttribute.md
+              - "Trail": api/csharp/Conjure/Trail.md
               - "Transform": api/csharp/Conjure/Transform.md
               - "TransformData": api/csharp/Conjure/TransformData.md
               - "UI": api/csharp/Conjure/UI.md
@@ -238,6 +242,8 @@ nav:
               - "LightAttenuation": api/csharp/Conjure.Components/LightAttenuation.md
               - "LightData": api/csharp/Conjure.Components/LightData.md
               - "LightType": api/csharp/Conjure.Components/LightType.md
+              - "LineData": api/csharp/Conjure.Components/LineData.md
+              - "LinePoints": api/csharp/Conjure.Components/LinePoints.md
               - "LocalTransform": api/csharp/Conjure.Components/LocalTransform.md
               - "MeshColliderData": api/csharp/Conjure.Components/MeshColliderData.md
               - "MotionType": api/csharp/Conjure.Components/MotionType.md
@@ -259,6 +265,7 @@ nav:
               - "RigidBodyFlags": api/csharp/Conjure.Components/RigidBodyFlags.md
               - "ShadowFilter": api/csharp/Conjure.Components/ShadowFilter.md
               - "ShadowSettings": api/csharp/Conjure.Components/ShadowSettings.md
+              - "Skylight": api/csharp/Conjure.Components/Skylight.md
               - "SlotKey": api/csharp/Conjure.Components/SlotKey.md
               - "SourceHandle": api/csharp/Conjure.Components/SourceHandle.md
               - "SphereColliderData": api/csharp/Conjure.Components/SphereColliderData.md
@@ -269,6 +276,7 @@ nav:
               - "StringId": api/csharp/Conjure.Components/StringId.md
               - "Tag": api/csharp/Conjure.Components/Tag.md
               - "TonemapOperator": api/csharp/Conjure.Components/TonemapOperator.md
+              - "TrailData": api/csharp/Conjure.Components/TrailData.md
               - "TransformDirty": api/csharp/Conjure.Components/TransformDirty.md
               - "VoiceId": api/csharp/Conjure.Components/VoiceId.md
               - "VolumeShape": api/csharp/Conjure.Components/VolumeShape.md
@@ -1328,6 +1336,7 @@ nav:
                   - "camera_component": handbook/engine/renderer/components/camera-component.md
                   - "environment_component": handbook/engine/renderer/components/environment-component.md
                   - "light_component": handbook/engine/renderer/components/light-component.md
+                  - "line_component": handbook/engine/renderer/components/line-component.md
                   - "mesh_renderer_component": handbook/engine/renderer/components/mesh-renderer-component.md
                   - "particle_emitter_component": handbook/engine/renderer/components/particle-emitter-component.md
                   - "post_process_component": handbook/engine/renderer/components/post-process-component.md
@@ -1340,6 +1349,7 @@ nav:
                   - "sprite_component": handbook/engine/renderer/components/sprite-component.md
                   - "sprite_playback": handbook/engine/renderer/components/sprite-playback.md
                   - "sprite_playbacks": handbook/engine/renderer/components/sprite-playbacks.md
+                  - "trail_component": handbook/engine/renderer/components/trail-component.md
               - "debug_draw.h":
                   - handbook/engine/renderer/debug-draw.md
                   - "debug_draw": handbook/engine/renderer/debug-draw/debug-draw.md
@@ -1384,6 +1394,7 @@ nav:
               - "light.h":
                   - handbook/engine/renderer/light.md
                   - "light": handbook/engine/renderer/light/light.md
+                  - "skylight_component": handbook/engine/renderer/light/skylight-component.md
               - "limits.h": handbook/engine/renderer/limits.md
               - "log_category.h": handbook/engine/renderer/log-category.md
               - "material_asset.h":
@@ -1424,6 +1435,8 @@ nav:
                   - "render_scene": handbook/engine/renderer/render-scene/render-scene.md
                   - "render_scene_pair": handbook/engine/renderer/render-scene/render-scene-pair.md
                   - "render_view": handbook/engine/renderer/render-scene/render-view.md
+                  - "ribbon": handbook/engine/renderer/render-scene/ribbon.md
+                  - "ribbon_point": handbook/engine/renderer/render-scene/ribbon-point.md
                   - "selection_outline": handbook/engine/renderer/render-scene/selection-outline.md
                   - "view_render_settings": handbook/engine/renderer/render-scene/view-render-settings.md
               - "render_settings.h":
@@ -1588,6 +1601,7 @@ nav:
                   - "scene_manager": handbook/engine/scene/scene-manager/scene-manager.md
                   - "scene_manager::loaded_record": handbook/engine/scene/scene-manager/scene-manager-loaded-record.md
                   - "scene_manager::pending_load": handbook/engine/scene/scene-manager/scene-manager-pending-load.md
+                  - "scene_manager::tracked_load": handbook/engine/scene/scene-manager/scene-manager-tracked-load.md
                   - "scene_records": handbook/engine/scene/scene-manager/scene-records.md
               - "scene_serializer.h":
                   - handbook/engine/scene/scene-serializer.md

@@ -374,11 +374,11 @@ The commands that change the project's files (flag `on_disk`):
 `asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.delete_folder`, `asset.duplicate`,
 `asset.import`, `asset.move`, `asset.reimport`, `asset.restore`, `asset.set`, `prefab.apply`,
 `project.move_scripts`, `project.set_settings`, `script.create`, `script.delete`, `script.write`, `ui.create`,
-`ui.edit`, `ui.generate`
+`ui.edit`, `ui.generate`, `ui.registry.edit`
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (139 commands)
+## 5. Catalogue (140 commands)
 
 | Group | Commands |
 |---|---|
@@ -401,7 +401,7 @@ The commands that change the project's files (flag `on_disk`):
 | script | `attach`, `compile`, `create`, `delete`, `gc`, `list`, `open`, `read`, `relink`, `reload`, `write` |
 | selection | `box`, `clear`, `get`, `set` |
 | session | `hello`, `ping`, `subscribe` |
-| ui | `create`, `edit`, `generate`, `get` |
+| ui | `create`, `edit`, `generate`, `get`, `registry.edit` |
 | view | `debug_draw`, `debug_view`, `focus`, `get_camera`, `mode`, `pick`, `screenshot`, `set_camera`, `set_debug_view`, `set_mode` |
 <!-- END GENERATED catalogue -->
 

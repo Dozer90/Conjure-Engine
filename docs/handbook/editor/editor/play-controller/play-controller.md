@@ -199,11 +199,18 @@ class CONJURE_API play_controller
 
 <p>The current or original switch of a pinned component or script section, if it has one.</p>
 
+#### `pin_many` {#function-pin-many}
+
+<div class="function-declaration" id="function-pin-many-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="../../../engine/core/error/error.html">core::error</a>&gt; pin_many(
+    std::span&lt;<span class="k">const</span> <a href="../persist-list/persist-request.html">persist_request</a>&gt; requests);</code></pre></div>
+
+<p>Pins several values in order for one Inspector edit. Keeps each success, returns the individual errors, and emits <code>persist.changed</code> once with the final list if any request added a pin.</p>
+
 #### `pins_added` {#function-pins-added}
 
 <div class="function-declaration" id="function-pins-added-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> pins_added() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>How many <code><a href="#function-pin-1">pin</a>()</code> calls added an entry (<code>persist_pin_result::added</code>) since the controller was made, over every play session: the Inspector&#x27;s pins, Alt+click, entity pins and the protocol&#x27;s <code>play.persist</code> alike. A request an existing pin covered, an unpin and <code>play.start</code>&#x27;s clearing of the list do not move it. The workspace brings the Persist panel forward when it grows.</p>
+<p>How many requests added an entry (<code>persist_pin_result::added</code>) since the controller was made, over every play session: the Inspector&#x27;s pins, Alt+click, entity pins and the protocol&#x27;s <code>play.persist</code> alike. A request an existing pin covered, an unpin and <code>play.start</code>&#x27;s clearing of the list do not move it. The workspace brings the Persist panel forward when it grows.</p>
 
 #### `resume` {#function-resume}
 
