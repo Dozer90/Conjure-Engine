@@ -64,6 +64,8 @@ namespace conjure::renderer {
     struct selection_draws {
         draw_region meshes = {};
         std::vector<selected_sprites> sprites = {};
+        std::vector<math::urect> volumeBounds = {};
+        std::vector<math::vec4> volumeData = {};
         math::urect bounds = {};
         f32 width = 0.0f;
         u32 samplesPerAxis = 1;
@@ -71,6 +73,8 @@ namespace conjure::renderer {
         void clear() noexcept {
             meshes.clear();
             sprites.clear();
+            volumeBounds.clear();
+            volumeData.clear();
             bounds = {};
         }
     };
@@ -285,6 +289,7 @@ namespace conjure::renderer {
     /// </summary>
     struct view_graph_resources {
         graph_resource selectionMask = INVALID_GRAPH_RESOURCE;
+        graph_resource selectionVolumes = INVALID_GRAPH_RESOURCE;
         bool selectionCleared = false;          // never sample a pooled mask if its framebuffer was refused
         // The target's depth, imported before the passes when the view owns it (frame_view_state::targetDepth);
         // otherwise a transient created by the first pass that needs a depth buffer (msaa_depth_resolve under MSAA).
@@ -339,6 +344,7 @@ namespace conjure::renderer {
         nvrhi::ISampler *linearClampSampler = nullptr;
         nvrhi::ISampler *pointClampSampler = nullptr;
         u64 frameIndex = 0;
+        bool localExposure = false;             // histories are keyed by camera and destination
         // nvrhi::BindingSetDesc holds a std::vector, so a description built per pass per frame would
         // allocate; every builder fills this one scratch instead (binding_desc()), whose capacity
         // persists. Mutable because the builders are const views of the shared state.

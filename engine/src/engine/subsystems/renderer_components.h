@@ -4,8 +4,8 @@
 
 // The ECS names of the renderer components (docs/design/02_renderer.md 2.4, R7): the renderer has no ecs
 // dependency, so the engine's renderer_subsystem names and registers mesh_renderer, sprite, camera, light,
-// environment, render_settings, post_process, and sprite_animation. Private to the engine module, included through the
-// engine/src include path.
+// environment, render_settings, post_process, sprite_animation, particle_emitter, and post_process_volume.
+// Private to the engine module, included through the engine/src include path.
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
@@ -21,5 +21,6 @@ CONJURE_COMPONENT(conjure::renderer::render_settings_component, "conjure.rendere
 CONJURE_COMPONENT(conjure::renderer::post_process_component, "conjure.renderer.post_process");
 CONJURE_COMPONENT(conjure::renderer::sprite_animation_component, "conjure.renderer.sprite_animation");
 CONJURE_COMPONENT(conjure::renderer::particle_emitter_component, "conjure.renderer.particle_emitter");
+CONJURE_COMPONENT(conjure::renderer::post_process_volume_component, "conjure.renderer.post_process_volume");
 
 #endif

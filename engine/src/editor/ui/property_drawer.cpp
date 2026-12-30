@@ -10,6 +10,8 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/inspector_selection.h"
+#include "editor/ui/property_edit.h"
+#include "editor/ui/volume_rows.h"
 
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit/controls.h"
@@ -69,43 +71,6 @@
 // whole; a colour with an infinite or NaN channel, drawn as numbers with channel tags, pins by channel.
 
 namespace conjure::editor::ui {
-
-    // Per-row details needed to replay a gesture on other objects. A committed number can
-    // equal the primary value and still change another selected object.
-    struct property_edit {
-        enum class representation : u8 { DIRECT, ANGLES, QUATERNION, CORNERS, HSV };
-
-        representation form = representation::DIRECT;
-        std::optional<kit::edit_result> gesture = {};
-        std::array<f32, 4> entered = {};
-        inspector_memory primary = {};                  // the last selected object's angles, as the row shows them
-        std::optional<std::array<f32, 4>> pickerStart = {};
-        kit::hsv_colour hsv = {};
-        u8 axes = 0;
-        u8 mixed = 0;
-        bool differs = false;
-        const core::reflect::enum_info *flags = nullptr;    // whose names the value is stored as; a script's are a
-                                                            // number, and their names end with the row
-        i64 mixedFlags = 0;
-        i64 toggle = 0;
-        bool enable = false;
-        inspector_values *selection = nullptr;
-        std::string_view pointer = {};
-        std::string_view member = {};                   // the part of a transform it edits; empty: the whole value
-        // A committed text, read for one object.
-        std::function<bool(core::json::document &, inspector_memory &)> typed = {};
-
-        template <typename Props>
-        void describe(Props &props) {
-            props.mixed = mixed;
-            props.editedAxes = &axes;
-        }
-
-        void record(const kit::edit_result &step, std::span<const f32> numbers = {}) {
-            gesture = step;
-            std::copy_n(numbers.begin(), std::min(numbers.size(), entered.size()), entered.begin());
-        }
-    };
 
     namespace {
         using core::reflect::field_kind;
@@ -1965,81 +1930,122 @@ namespace conjure::editor::ui {
             }
             edit.mixed = *difference.axes;
         }
+    }
 
-        void collect_edit(
-          inspector_values &selection,
-          std::string_view path,
-          std::string_view pointer,
-          const core::json::document &value,
-          property_edit &edit,
-          bool changed,
-          bool fromMenu
-        ) {
-            auto &draft = selection.draft;
-            const bool holding = draft.path == path;
-            if (!fromMenu && edit.gesture) {
-                const auto &gesture = *edit.gesture;
-                if (holding && draft.pickerStart) {
-                    edit.pickerStart = draft.pickerStart;
-                }
-                if (!gesture.cancelled && !gesture.committed) {
-                    if (changed || holding) {
-                        draft = {std::string(path), value, kit::require_kit().frame(), edit.pickerStart};
-                    }
-                    return;
-                }
-                if (holding) {
-                    draft = {};
-                }
-                // A grey takes a hue, and black a saturation, without a new value.
-                const bool remembered = edit.form == representation::HSV && edit.axes != 0;
-                if (gesture.cancelled || (!changed && !holding && !edit.differs && !remembered)) {
-                    return;
-                }
-                if (edit.pickerStart && !edit.typed) {
-                    // The picker returns RGB even in an HSV row. Compare with the start of this drag,
-                    // not just the preceding frame, which can already show the released colour.
-                    edit.form = representation::DIRECT;
-                    edit.axes = 0;
-                    for (usize i = 0; i < edit.entered.size(); ++i) {
-                        if (edit.entered[i] != (*edit.pickerStart)[i]) {
-                            edit.axes |= static_cast<u8>(1u << i);
-                        }
-                    }
-                    if (edit.axes == 0) {
-                        return;
-                    }
-                }
-            } else if (!changed) {
-                return;
-            }
-            draft = {};
-            selection.replace(path, pointer, value);
-            if (!fromMenu && edit.typed) {
-                selection.writes.back().patch = std::move(edit.typed);
-            } else if (!fromMenu && edit.toggle != 0) {
-                selection.writes.back().patch = [edit](core::json::document &target, inspector_memory &) {
-                    const auto before = flag_bits(edit.flags, target.root());
-                    if (!before) {
-                        return false;
-                    }
-                    const i64 next = edit.enable ? (*before | edit.toggle) : (*before & ~edit.toggle);
-                    const auto text = edit.flags != nullptr ? edit.flags->format_value(next) : std::nullopt;
-                    target = text ? scalar(std::string_view(*text)) : scalar(next);
-                    return true;
-                };
-            } else if (edit.axes != 0) {
-                if (!fromMenu) {
-                    remember_shown(edit);
-                }
-                selection.writes.back().patch = [edit](core::json::document &target, inspector_memory &memory) {
-                    return edit_part(target, edit.member, [&](core::json::document &part) {
-                        return patch_axes(part, edit, memory);
-                    });
-                };
+    void prepare_edit(
+      inspector_values &selection,
+      std::string_view path,
+      std::string_view pointer,
+      field_kind kind,
+      std::string_view scope,
+      property_draw_context &context,
+      core::json::document &value,
+      property_edit &edit
+    ) {
+        context.edit = &edit;
+        edit.selection = &selection;
+        edit.pointer = pointer;
+        edit.form = display_of(kind, context);
+        const bool angles = edit.form == representation::ANGLES;
+        if (auto &difference = selection.difference(pointer); difference.form != context.form) {
+            // The values were read anew, or a person chose another form. A form without angles or hues leaves what is
+            // remembered of them alone, as an object's own row does.
+            difference.form.emplace(context.form);
+            difference.axes.reset();
+            if (angles || edit.form == representation::HSV) {
+                recall_rows(selection, pointer, kind, edit.form, scope);
             }
         }
+        if (angles) {
+            // Compare with the primary's live rotation, before substituting any drag preview.
+            edit.primary.rotation = rotation_in(kind, value.root());
+        }
+        compare_axes(selection, pointer, kind, context, edit);
+        auto &draft = selection.draft;
+        if (draft.path == path) {
+            if (draft.frame + 1 == kit::require_kit().frame()) {
+                value = draft.value;
+            } else {
+                draft = {};
+            }
+        }
+    }
 
+    void collect_edit(
+      inspector_values &selection,
+      std::string_view path,
+      std::string_view pointer,
+      const core::json::document &value,
+      property_edit &edit,
+      bool changed,
+      bool fromMenu
+    ) {
+        auto &draft = selection.draft;
+        const bool holding = draft.path == path;
+        if (!fromMenu && edit.gesture) {
+            const auto &gesture = *edit.gesture;
+            if (holding && draft.pickerStart) {
+                edit.pickerStart = draft.pickerStart;
+            }
+            if (!gesture.cancelled && !gesture.committed) {
+                if (changed || holding) {
+                    draft = {std::string(path), value, kit::require_kit().frame(), edit.pickerStart};
+                }
+                return;
+            }
+            if (holding) {
+                draft = {};
+            }
+            // A grey takes a hue, and black a saturation, without a new value.
+            const bool remembered = edit.form == representation::HSV && edit.axes != 0;
+            if (gesture.cancelled || (!changed && !holding && !edit.differs && !remembered)) {
+                return;
+            }
+            if (edit.pickerStart && !edit.typed) {
+                // The picker returns RGB even in an HSV row. Compare with the start of this drag,
+                // not just the preceding frame, which can already show the released colour.
+                edit.form = representation::DIRECT;
+                edit.axes = 0;
+                for (usize i = 0; i < edit.entered.size(); ++i) {
+                    if (edit.entered[i] != (*edit.pickerStart)[i]) {
+                        edit.axes |= static_cast<u8>(1u << i);
+                    }
+                }
+                if (edit.axes == 0) {
+                    return;
+                }
+            }
+        } else if (!changed) {
+            return;
+        }
+        draft = {};
+        selection.replace(path, pointer, value);
+        if (!fromMenu && edit.typed) {
+            selection.writes.back().patch = std::move(edit.typed);
+        } else if (!fromMenu && edit.toggle != 0) {
+            selection.writes.back().patch = [edit](core::json::document &target, inspector_memory &) {
+                const auto before = flag_bits(edit.flags, target.root());
+                if (!before) {
+                    return false;
+                }
+                const i64 next = edit.enable ? (*before | edit.toggle) : (*before & ~edit.toggle);
+                const auto text = edit.flags != nullptr ? edit.flags->format_value(next) : std::nullopt;
+                target = text ? scalar(std::string_view(*text)) : scalar(next);
+                return true;
+            };
+        } else if (edit.axes != 0) {
+            if (!fromMenu) {
+                remember_shown(edit);
+            }
+            selection.writes.back().patch = [edit](core::json::document &target, inspector_memory &memory) {
+                return edit_part(target, edit.member, [&](core::json::document &part) {
+                    return patch_axes(part, edit, memory);
+                });
+            };
+        }
+    }
+
+    namespace {
         // A colour with non-finite channels falls back to a plain numeric vector, including its menu.
         [[nodiscard]] std::span<const value_form> forms_of(
           field_kind kind,
@@ -2776,33 +2782,7 @@ namespace conjure::editor::ui {
         property_edit edit = {};
         if (selection != nullptr) {
             inner.readOnly = props.readOnly;
-            inner.edit = &edit;
-            edit.selection = selection;
-            edit.pointer = walk->pointer;
-            edit.form = display_of(kind, inner);
-            const bool angles = edit.form == representation::ANGLES;
-            if (auto &difference = selection->difference(walk->pointer); difference.form != inner.form) {
-                // The values were read anew, or a person chose another form. A form without angles or hues leaves what
-                // is remembered of them alone, as an object's own row does.
-                difference.form.emplace(inner.form);
-                difference.axes.reset();
-                if (angles || edit.form == representation::HSV) {
-                    recall_rows(*selection, walk->pointer, kind, edit.form, valueScope);
-                }
-            }
-            if (angles) {
-                // Compare with the primary's live rotation, before substituting any drag preview.
-                edit.primary.rotation = rotation_in(kind, value.root());
-            }
-            compare_axes(*selection, walk->pointer, kind, inner, edit);
-            auto &draft = selection->draft;
-            if (draft.path == walk->path) {
-                if (draft.frame + 1 == kit::require_kit().frame()) {
-                    value = draft.value;
-                } else {
-                    draft = {};
-                }
-            }
+            prepare_edit(*selection, walk->path, walk->pointer, kind, valueScope, inner, value, edit);
         }
         std::optional<kit::id_scope> values = std::nullopt;
         if (!valueScope.empty()) {
@@ -2970,6 +2950,9 @@ namespace conjure::editor::ui {
       bool readOnly,
       field_walk &walk
     ) const {
+        if (type.name == volume_rows::TYPE) {
+            return draw_volume_rows(type, object, readOnly, walk);
+        }
         bool changed = false;
         const bool joint = type.name == "conjure.physics.joint";
         const bool light = type.name == "conjure.renderer.light_data";
@@ -3030,16 +3013,12 @@ namespace conjure::editor::ui {
             const std::pair<usize, usize> mark = walk.enter_member(field.name);
             if ((joint || light) && walk.values != nullptr && walk.values->selection != nullptr) {
                 // A setting such as a spot cone must apply to all the objects this edit would affect.
-                auto &selection = *walk.values->selection;
-                auto &visible = selection.difference(walk.pointer).visible;
-                if (!visible.has_value()) {
-                    const auto parent = std::string_view(walk.pointer).substr(0, mark.second);
-                    visible = std::ranges::all_of(selection.samples, [&](const auto &sample) {
-                        return joint ? joint_row(field.name, sample.root()) :
-                          light_row(field.name, sample.at_pointer(parent));
-                    });
-                }
-                if (!*visible) {
+                const auto parent = std::string_view(walk.pointer).substr(0, mark.second);
+                const bool shown = walk.values->selection->shown_by_all(walk.pointer, [&](const auto &sample) {
+                    return joint ? joint_row(field.name, sample.root()) :
+                      light_row(field.name, sample.at_pointer(parent));
+                });
+                if (!shown) {
                     walk.leave(mark);
                     continue;
                 }

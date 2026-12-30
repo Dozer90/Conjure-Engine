@@ -656,6 +656,7 @@
             1.0
           ]
         },
+        "conjure.renderer.post_process_volume": {},
         "conjure.renderer.render_settings": {
           "overrideShadows": true,
           "shadows": {

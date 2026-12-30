@@ -187,3 +187,132 @@ CONJURE_BENCHMARK(engine.render_extract_8_views) {
     }
     // The application shuts down when it goes out of scope, after the runner that reads its world.
 }
+
+namespace {
+    // Compare the same extraction and per-view CPU resolution for one or two cameras. In the
+    // sparse layout only the first volume reaches the cameras. In the dense layout every shape
+    // contributes all eleven values in the fade band. No scene preparation inside the timing.
+    void volume_scenario(bench_context &context, u32 count, bool overlap, u32 cameras) {
+        if (shader_directory().empty()) {
+            context.skip("no shader index: the renderer was built without conjure_shaders");
+            return;
+        }
+        auto config = engine::engine_config::headless_defaults();
+        config.rendering.shaderDirectory = shader_directory();
+        config.rendering.enabled = true;
+        config.rendering.backend = engine::rhi_backend_choice::NULL_DEVICE;
+        config.rendering.gpuValidation = engine::gpu_validation_level::OFF;
+        config.logLevel = core::log_level::WARN;
+        config.jobs.workerCount = context.job_thread_count();
+        config.modules.enginePlugins = false;
+        config.audio.enabled = false;
+        config.physics.enabled = false;
+        config.scripting.enabled = false;
+        engine::application_desc desc = {};
+        desc.config = config;
+        engine::application app(std::move(desc));
+        if (!app.initialise().has_value()) {
+            context.fail("could not initialise the headless renderer");
+            return;
+        }
+        auto &services = app.context();
+        auto *subsystem = engine::renderer_subsystem::find(app.subsystems());
+        if (services.renderer == nullptr || subsystem == nullptr) {
+            context.fail("the application started without a renderer");
+            return;
+        }
+        auto &active = services.scenes->active();
+        std::array<renderer::render_view, 2> views = {};
+        for (u32 i = 0; i < cameras; ++i) {
+            const math::vec3 position(i == 0 ? -1.25f : 1.5f, 0.0f, 0.0f);
+            views[i].cameraPosition = position;
+            const auto entity = create_entity(active, position, i + 1);
+            if (entity.is_null() || !services.world->add<renderer::camera_component>(entity).has_value()) {
+                context.fail("could not create a camera");
+                return;
+            }
+        }
+        renderer::post_process_volume_component volume = {};
+        volume.overrideManualEv100 = true;
+        volume.overrideExposureCompensation = true;
+        volume.overrideAdaptationSpeedUp = true;
+        volume.overrideAdaptationSpeedDown = true;
+        volume.overrideMinEv100 = true;
+        volume.overrideMaxEv100 = true;
+        volume.overrideBloomIntensity = true;
+        volume.overrideReinhardWhitePoint = true;
+        volume.overrideSsaoRadius = true;
+        volume.overrideSsaoIntensity = true;
+        volume.overrideSsaoThickness = true;
+        volume.exposureCompensation = 2.0f;
+        for (u32 i = 0; i < count; ++i) {
+            const math::vec3 centre(overlap ? 0.0f : 8.0f * static_cast<f32>(i), 0.0f, 0.0f);
+            const auto entity = create_entity(active, centre, cameras + i + 1);
+            volume.shape = i % 2 == 0 ? renderer::volume_shape::BOX : renderer::volume_shape::SPHERE;
+            volume.priority = static_cast<i32>(i % 5);
+            if (entity.is_null() ||
+                !services.world->add<renderer::post_process_volume_component>(entity, volume).has_value()) {
+                context.fail("could not create a volume");
+                return;
+            }
+        }
+        if (!app.step_frame().has_value()) {
+            context.fail("could not propagate the world poses");
+            return;
+        }
+        engine::render_extract_runner runner(services, *subsystem);
+        renderer::render_scene extracted = {};
+        std::array<renderer::view_render_settings, 2> results = {};
+        auto sample = [&] {
+            runner.run(extracted);
+            for (u32 i = 0; i < cameras; ++i) {
+                results[i] = renderer::effective_view_settings(
+                  extracted.postProcess, extracted.ssao, views[i], extracted.regions
+                );
+                // Move within the same band on each pass, without changing the volume order.
+                views[i].cameraPosition.x = -views[i].cameraPosition.x;
+            }
+        };
+        sample();
+        if (extracted.regions.size() != count || subsystem->stats().views != cameras) {
+            context.fail("the volume or camera count differs from the scene built");
+            return;
+        }
+        context.set_items(cameras);
+        context.measure(sample);
+        for (u32 i = 0; i < cameras; ++i) {
+            const f32 ev = results[i].postProcess.exposureCompensation;
+            const f32 expected = count == 0 ? 0.0f : (overlap ? 2.0f : (i == 0 ? 1.6875f : 1.0f));
+            if (!math::nearly_equal(ev, expected)) {
+                context.fail("wrong camera exposure after sampling");
+            }
+        }
+        if (context.max_allocations_per_iteration() != 0) {
+            context.fail("volume extraction or sampling allocated after warm-up");
+        }
+    }
+}
+
+CONJURE_BENCHMARK(engine.post_volumes_empty_1_view) {
+    volume_scenario(context, 0, false, 1);
+}
+
+CONJURE_BENCHMARK(engine.post_volumes_empty_2_views) {
+    volume_scenario(context, 0, false, 2);
+}
+
+CONJURE_BENCHMARK(engine.post_volumes_sparse_100_1_view) {
+    volume_scenario(context, 100, false, 1);
+}
+
+CONJURE_BENCHMARK(engine.post_volumes_sparse_100_2_views) {
+    volume_scenario(context, 100, false, 2);
+}
+
+CONJURE_BENCHMARK(engine.post_volumes_overlap_100_1_view) {
+    volume_scenario(context, 100, true, 1);
+}
+
+CONJURE_BENCHMARK(engine.post_volumes_overlap_100_2_views) {
+    volume_scenario(context, 100, true, 2);
+}

@@ -276,6 +276,23 @@ bool frame_resources::ensure_tile_list_capacity(u32 viewIndex, u32 uintCount) {
     return true;
 }
 
+bool frame_resources::ensure_volume_capacity(u32 viewIndex, u32 records) {
+    view_resources &view = mViews[viewIndex];
+    if (records <= view.volumeCapacity) {
+        return true;
+    }
+    const u32 capacity = grow(view.volumeCapacity, records);
+    nvrhi::BufferHandle buffer = create_structured(
+      u64{capacity} * sizeof(math::vec4), sizeof(math::vec4), false, "selection_volumes"
+    );
+    if (buffer == nullptr) {
+        return false;
+    }
+    view.volumeData = std::move(buffer);
+    view.volumeCapacity = capacity;
+    return true;
+}
+
 bool frame_resources::ensure_shadow_tile_capacity(u32 viewIndex, u32 tileCount) {
     view_resources &view = mViews[viewIndex];
     if (view.shadowTiles != nullptr && tileCount <= view.shadowTileCapacity) {

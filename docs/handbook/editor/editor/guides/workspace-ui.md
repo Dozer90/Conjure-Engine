@@ -480,8 +480,9 @@ keep their own resolution as the rectangle changes.
 The Scene panel queues its view in `update()` every frame it is open, also while
 its tab is behind another one; the Game panel queues while it draws, so only while it is visible. The editor camera
 is therefore always the first view the renderer draws (after a `view.screenshot`'s) and the game camera the second,
-so the state the renderer keeps per view (auto-exposure history, among others) never passes from one camera to the
-other when you switch tabs.
+so the state the renderer keeps per view index never passes from one camera to the other when you switch tabs. In a
+scene with a Post Process Volume the [exposure
+history](../../../engine/renderer/guides/rendering-a-frame.md#exposure-history) follows the camera and its target instead.
 The Scene view keeps rendering behind a Game tab in front, so close the Scene panel when you measure the game's frame
 time. Without a window there is no ImGui renderer: the views are still drawn when a renderer exists, and nothing is
 shown (`pictures_drawn()` stays 0).
@@ -508,6 +509,8 @@ sound sources and particle emitters and draws the shapes of lights and cameras. 
 entity. The selection and box preview ring its disc, even with Icons off when the ring alone remains.
 A camera's or light's pick bounds never supply the selection outline. With Gizmos on as well,
 a point or spot light that is the primary selection has dots to drag in 3D, for its range and for a spot light's cone.
+Icons also draws the shape of every Post Process Volume. With the Select tool, the primary one has dots for its size or
+radius and its fade.
 Physics also draws joints. Info, off by default,
 adds the stats card (the play session's frame and time, the frame's CPU time, the view's GPU time and draw calls, and
 the scene's sprites and entities) and the cursor chip (the world point under the pointer and, in 2D, the zoom). When
@@ -853,6 +856,21 @@ private `inspector_selection` compares the others with it. A row whose values di
   `inspector_panel::OVERRIDE_RECOUNT_FRAMES` simulated frames, and at once after a command.
 - **Not for several.** Scripts belong to the last selected entity. Pins, copying, Add Component, and the prefab buttons
   are disabled.
+
+A **Post Process Volume** has rows of its own (`draw_volume_rows`, private to the registry), in the order and under the
+headings of the table `VOLUME_ROWS` in `editor/ui/volume_rows.cpp`. A row with a tick edits two fields:
+
+- **Value.** It is read only and greyed while the tick is off, and the component keeps it. An on/off setting is a choice of
+  On and Off beside the tick.
+- **Menu.** Reset to default writes both fields. Paste value writes the value and turns the tick on. Copy value and Copy
+  field name take the value's field alone.
+- **Several entities.** The row shares `prepare_edit` and `collect_edit` (`editor/ui/property_edit.h`) with every other
+  row, so a sum counts with each entity's own number. A tick that differs shows as partly on, and a click turns it on for
+  all. The value takes edits only while the tick is on for all. Size and Radius show only when they apply to every
+  entity (`inspector_values::shown_by_all`), which also decides the rows of a light and a joint.
+- **One step.** Both writes join the frame's one `component.set`, or one `component.set_many` for several entities.
+
+When you add a setting to the volume, add its row to the table: a field the table leaves out has no row.
 
 The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed), a string a text
 field, a guid a field of its guid, an asset reference an asset slot showing the asset's file name at rest and its guid

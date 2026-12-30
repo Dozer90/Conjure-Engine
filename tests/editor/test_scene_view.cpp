@@ -1676,6 +1676,60 @@ TEST_SUITE("editor/scene_view") {
         (void) side;
     }
 
+    TEST_CASE("resolve_camera - game and its captures carry the same camera identity without changing pose timing") {
+        editor_test::headless_editor editor = {};
+        const auto main = add_camera(editor, "Main", core::json::object({{"isMain", true}}), math::vec3(1.0f));
+        const auto side = add_camera(editor, "Side", core::json::object({{"isMain", false}}), math::vec3(2.0f));
+        editor.pump(2);
+        const auto game = resolve_camera_view(editor.context(), "game", {});
+        CONJURE_REQUIRE_OK(game);
+        CHECK(game.value().exposureCamera == entity_of(editor, main).to_u64());
+        CHECK(game.value().poseCamera == 0);
+        screenshot_request request = {};
+        request.camera = side;
+        const auto picture = screenshot_view(editor.context(), request, {});
+        CONJURE_REQUIRE_OK(picture);
+        CHECK(picture.value().exposureCamera == entity_of(editor, side).to_u64());
+        CHECK(picture.value().poseCamera == picture.value().exposureCamera);
+        request.camera = "game";
+        const auto captured = screenshot_view(editor.context(), request, {});
+        CONJURE_REQUIRE_OK(captured);
+        CHECK(captured.value().exposureCamera == game.value().exposureCamera);
+    }
+
+    TEST_CASE("scene_panel_view - only lit 3D Scene and its capture opt into matching local game exposure") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        const auto main = add_camera(editor, "Main", core::json::object({{"isMain", true}}), math::vec3(3.0f));
+        editor.pump(2);
+        context.user_settings().matchGameExposure = true;
+        screenshot_request request = {};
+        const auto capture = [&](const std::string &name) {
+            request.camera = name;
+            const auto view = screenshot_view(context, request, {});
+            CONJURE_REQUIRE_OK(view);
+            return view.value();
+        };
+        const auto panel = [&] {
+            return scene_panel_view(context, {}, editor_context::shading_mode::LIT);
+        };
+        CHECK(panel().matchGameExposure);
+        CHECK(capture("editor").matchGameExposure);
+        CHECK_FALSE(capture("game").matchGameExposure);
+        CHECK_FALSE(capture(main).matchGameExposure);
+        context.user_settings().matchGameExposure = false;
+        CHECK_FALSE(panel().matchGameExposure);
+        CHECK_FALSE(capture("editor").matchGameExposure);
+        context.user_settings().matchGameExposure = true;
+        request.debugView = "ambient_occlusion";
+        CHECK_FALSE(capture("editor").matchGameExposure);
+        request.debugView = "lit";
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        CHECK_FALSE(panel().matchGameExposure);
+        CHECK_FALSE(capture("editor").matchGameExposure);
+    }
+
     TEST_CASE("regression - #435 Scene and editor captures follow only the main camera's resolved exposure") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();

@@ -143,7 +143,7 @@ namespace conjure::renderer::gpu {
         f32 exposure = 1.0f;
         f32 ev100 = 0.0f;
         f32 lastTargetEv100 = 0.0f;
-        f32 pad = 0.0f;
+        u32 valid = 0;
     };
 
     /// <summary>

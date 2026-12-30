@@ -378,6 +378,31 @@ namespace conjure::editor {
         return push_entry(std::move(entry));
     }
 
+    namespace {
+        [[nodiscard]] bool restored_volume_pair(core::json::value before, core::json::value after) {
+            const auto pair = [](core::json::value root) {
+                return root.is_object() && root.size() == 1 && root["sets"].is_array() && root["sets"].size() == 2;
+            };
+            if (!pair(before) || !pair(after)) {
+                return false;
+            }
+            // set_many builds the inverse in reverse order. Allow exactly the two complete numeric
+            // vectors that a pin edits, with no reference remapping or other neighbouring changes.
+            const auto size = after["sets"][0];
+            const auto offset = after["sets"][1];
+            const auto vector = [](core::json::value item) {
+                const auto values = item["value"];
+                return item.is_object() && item.size() == 3 && values.is_array() && values.size() == 3 &&
+                  values[0].is_number() && values[1].is_number() && values[2].is_number();
+            };
+            return vector(size) && vector(offset) && !size["entity"].as_string().empty() &&
+              size["entity"] == offset["entity"] &&
+              size["path"].as_string() == "conjure.renderer.post_process_volume.size" &&
+              offset["path"].as_string() == "conjure.renderer.post_process_volume.offset" &&
+              size == before["sets"][1] && offset == before["sets"][0];
+        }
+    }
+
     bool undo_stack::discard_restored_step(u32 clientId, u64 coalesceKey) {
         undo_entry *entry = find_transaction(clientId);
         if (mFrozen || coalesceKey == 0 || entry == nullptr || entry->clientId != clientId ||
@@ -387,7 +412,7 @@ namespace conjure::editor {
         const command_inverse &inverse = entry->undo.front();
         const command_request &replay = entry->redo.front();
         if (replay.clientId != clientId || replay.coalesceKey != coalesceKey ||
-          inverse.name != "component.set" || replay.name != inverse.name ||
+          replay.name != inverse.name ||
           inverse.fileEdit || replay.fileEdit || inverse.links || replay.links ||
           !inverse.payloads.empty() || !replay.payloads.empty()) {
             return false;
@@ -395,8 +420,11 @@ namespace conjure::editor {
         // Coalescing kept the first inverse and the final replay. Require the entire same three-key
         // edit in both directions, including the exact scalar. No extra arguments such as entityRefs.
         const core::json::value before = inverse.args.root();
-        if (!before.is_object() || before.size() != 3 || before["entity"].as_string().empty() ||
-          before["path"].as_string().empty() || !before["value"].is_number() || before != replay.args.root()) {
+        const auto after = replay.args.root();
+        const bool scalar = inverse.name == "component.set" && before.is_object() && before.size() == 3 &&
+          !before["entity"].as_string().empty() && !before["path"].as_string().empty() &&
+          before["value"].is_number() && before == after;
+        if (!scalar && !(inverse.name == "component.set_many" && restored_volume_pair(before, after))) {
             return false;
         }
         entry->undo.clear();

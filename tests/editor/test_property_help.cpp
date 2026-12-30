@@ -368,6 +368,27 @@ TEST_SUITE("editor/property_help") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("property_help - local mode ticks and values explain the switch and a smooth alternative") {
+        editor_test::headless_editor editor = {};
+        const auto texts = component_texts(editor);
+        constexpr std::array<std::string_view, 10> MODES = {
+          "overrideExposure", "exposure", "overrideTonemap", "tonemap", "overrideAgxLook", "agxLook",
+          "overrideBloomEnabled", "bloomEnabled", "overrideSsaoEnabled", "ssaoEnabled",
+        };
+        for (const auto field : MODES) {
+            CAPTURE(field);
+            const auto name = std::format("conjure.renderer.post_process_volume.{}", field);
+            const auto found = std::find_if(texts.begin(), texts.end(), [&](const named_text &row) {
+                return row.first == name;
+            });
+            REQUIRE(found != texts.end());
+            const auto &text = found->second;
+            CHECK(text.find("switch") != std::string::npos);
+            CHECK(text.find("half weight") != std::string::npos);
+            CHECK(text.find("fade") != std::string::npos);
+        }
+    }
+
     TEST_CASE("property_help - a particle trail explains which movement keeps births evenly spaced") {
         editor_test::headless_editor editor = {};
         bool found = false;

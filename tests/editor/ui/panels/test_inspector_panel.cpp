@@ -8758,6 +8758,45 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("inspector_panel - a local volume has its own switch and edits the selected shape") {
+        constexpr std::string_view TYPE = "conjure.renderer.post_process_volume";
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Cave");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ADD_COMPONENT_KEY)).id);
+        kit_test::type_text("volume");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(menu_item(TYPE)).id);
+        REQUIRE(has_component(editor, guid, TYPE));
+        draw(editor, panel, scope);
+        CHECK(row_in(TYPE, "/size") != nullptr);
+        CHECK(row_in(TYPE, "/radius") == nullptr);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "post_process_volume.shape"}, {"value", "SPHERE"},
+        }));
+        draw(editor, panel, scope);
+        CHECK(row_in(TYPE, "/size") == nullptr);
+        CHECK(row_in(TYPE, "/radius") != nullptr);
+        const auto &header = CONJURE_REQUIRE_NOT_NULL(section_of(TYPE));
+        const auto &toggle = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::CHECKBOX, header.bounds));
+        const auto depth = editor.context().undo().cursor();
+        activate(editor, panel, scope, toggle.id);
+        CHECK(editor.context().undo().cursor() == depth + 1);
+        const auto enabled = [&] {
+            return editor.ok("component.get", core::json::object({{"entity", guid}, {"path", TYPE}}));
+        };
+        CHECK_FALSE(enabled().root()["enabled"].as_bool(true));
+        (void) editor.ok("history.undo");
+        CHECK(enabled().root()["enabled"].as_bool());
+    }
+
     TEST_CASE("inspector_panel - Add Component and the section both say Particle Emitter") {
         constexpr std::string_view EMITTER = "conjure.renderer.particle_emitter";
         editor_test::headless_editor editor = {};

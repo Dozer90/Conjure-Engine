@@ -327,6 +327,12 @@ namespace conjure::renderer {
             void end_extract();
 
             /// <summary>
+            /// Discards the adaptation of a removed camera on every destination. Use before reusing
+            /// the same nonzero render_view::exposureCamera identity. Render thread only.
+            /// </summary>
+            void forget_camera_exposure(u64 camera) noexcept;
+
+            /// <summary>
             /// Queues an extra view, such as a second picture through a scene camera or the editor viewport.
             /// The next end_extract() appends the queued views after the scene's own and forgets them,
             /// so each call renders the view for one frame. Call it again every frame the view should

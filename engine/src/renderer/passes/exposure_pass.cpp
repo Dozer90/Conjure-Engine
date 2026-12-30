@@ -79,7 +79,7 @@ void exposure_adapt_pass::execute(pass_context &context) {
     desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, mShared.frame->view_constants()));
     desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::DRAW_CONSTANTS_SIZE));
     desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, resourcesOfView.histogram));
-    desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, resourcesOfView.exposureState));
+    desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, context.buffer(mShared.graph.exposureState)));
     nvrhi::IBindingSet *set = mShared.compute_set(mShared.layouts->exposureAdapt, desc);
     if (set == nullptr) {
         return;
@@ -89,6 +89,7 @@ void exposure_adapt_pass::execute(pass_context &context) {
     state.addBindingSet(set);
     context.command_list().setComputeState(state);
     gpu::draw_constants constants = {};
+    constants.flags = mShared.localExposure ? 1u : 0u;
     context.command_list().setPushConstants(&constants, sizeof(constants));
     context.command_list().dispatch(1, 1, 1);
     ++context.stats().dispatches;

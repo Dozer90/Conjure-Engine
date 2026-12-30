@@ -582,7 +582,8 @@ namespace conjure::editor::ui {
             ) const;
 
             /// <summary>
-            /// Draws a whole reflected object into an open section: a row per field of the description, a nested
+            /// Draws a whole reflected object into an open section: a row per field of the description (a Post Process
+            /// Volume setting and its tick share the value's row and menu), a nested
             /// struct or a list as a group of rows, a list's elements as rows (or groups, for structs) labelled by
             /// their index; a struct (a member or an element) of a type a module draws (set_module_drawers) is one row
             /// drawn by the module's callback. Every row and group is keyed by its JSON pointer (walk.basePointer,
@@ -662,6 +663,12 @@ namespace conjure::editor::ui {
             ) const;
 
             bool draw_fields(
+              const core::reflect::type_info &type,
+              core::json::document &object,
+              bool readOnly,
+              field_walk &walk
+            ) const;
+            bool draw_volume_rows(
               const core::reflect::type_info &type,
               core::json::document &object,
               bool readOnly,

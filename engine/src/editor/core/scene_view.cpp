@@ -94,12 +94,14 @@ namespace conjure::editor {
         /// (renderer_subsystem::extract builds every camera it presents so and adds DRAW_DEBUG).
         /// </summary>
         renderer::render_view scene_camera_view(
+          ecs::entity entity,
           const renderer::camera_component &camera,
           const math::mat4 &worldFromCamera,
           renderer::render_target_id target,
           const renderer::post_process_component *overrides
         ) {
             renderer::render_view view = renderer::make_camera_view(camera, worldFromCamera, target, overrides);
+            view.exposureCamera = entity.to_u64();
             view.flags |= renderer::view_flags::DRAW_DEBUG;
             return view;
         }
@@ -470,7 +472,7 @@ namespace conjure::editor {
         }
         const ecs::component_id overridesId = context.components().find(POST_PROCESS_COMPONENT_ID);
         const renderer::post_process_component *overrides = camera_overrides(world, entity, overridesId);
-        return resolved_camera{scene_camera_view(*component, transform->matrix, target, overrides), entity};
+        return resolved_camera{scene_camera_view(entity, *component, transform->matrix, target, overrides), entity};
     }
 
     std::optional<resolved_camera> game_camera(editor_context &context, renderer::render_target_id target) {
@@ -493,7 +495,9 @@ namespace conjure::editor {
         }
         const renderer::post_process_component *overrides =
           camera_overrides(world, chosen, context.components().find(POST_PROCESS_COMPONENT_ID));
-        return resolved_camera{scene_camera_view(*camera, transform->matrix, target, overrides), chosen, examined};
+        return resolved_camera{
+          scene_camera_view(chosen, *camera, transform->matrix, target, overrides), chosen, examined
+        };
     }
 
     core::result<renderer::render_view> resolve_camera_view(
@@ -516,7 +520,7 @@ namespace conjure::editor {
         if (twoD || mode != editor_context::shading_mode::LIT || !context.user_settings().matchGameExposure) {
             return view;
         }
-        // Without an override both views already inherit the same project and winning scene layer.
+        // Local volume weights depend on the two poses at extraction, even without a camera override.
         const auto game = game_camera(context, target);
         constexpr auto POST = renderer::view_settings_override_flags::POST_PROCESS;
         if (!game) {
@@ -527,6 +531,7 @@ namespace conjure::editor {
             view.flags |= renderer::view_flags::NO_POST_PROCESS;
             return view;
         }
+        view.matchGameExposure = true;
         if (!has_flag(game->view.settingsOverride, POST)) {
             return view;
         }
@@ -538,14 +543,7 @@ namespace conjure::editor {
         // selecting the game's exposure cannot change bloom, tonemapping or the white point.
         const auto base = support::scene_post_process(context, defaults->get());
         auto matched = base;
-        const auto &source = game->view.postProcess;
-        matched.exposure = source.exposure;
-        matched.manualEv100 = source.manualEv100;
-        matched.exposureCompensation = source.exposureCompensation;
-        matched.minEv100 = source.minEv100;
-        matched.maxEv100 = source.maxEv100;
-        matched.adaptationSpeedUp = source.adaptationSpeedUp;
-        matched.adaptationSpeedDown = source.adaptationSpeedDown;
+        renderer::match_exposure(matched, game->view.postProcess);
         if (matched != base) {
             view.postProcess = matched;
             view.settingsOverride |= POST;

@@ -13,6 +13,7 @@
 #include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/panels/script_rows.h"
 #include "editor/ui/ui_common.h"
+#include "editor/ui/volume_rows.h"
 
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
@@ -213,10 +214,12 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The kit icon of a component's section: transform, sprite, script, camera, or Moving Platform. None for
-        /// the others (no glyph exists for them yet, 3.16.6).
+        /// The kit icon of a component's section, empty where no glyph exists yet (3.16.6).
         /// </summary>
         [[nodiscard]] std::string_view icon_of(std::string_view registered) noexcept {
+            if (registered == "conjure.renderer.post_process_volume") {
+                return "view.bounds";
+            }
             if (registered == "conjure.physics.moving_platform") {
                 return "view.physics";
             }
@@ -1538,6 +1541,9 @@ namespace conjure::editor::ui {
         // a part of a value (an agent's "transform.position.x", "/position/0") the row drawing that value whole, which
         // the grid finds by the pointer's prefix (kit::property_row).
         std::string_view row = entry.pointer;
+        if (entry.component == volume_rows::TYPE) {
+            row = volume_rows::reveal_key(row);
+        }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         const bool script = entry.component == scripting::SCRIPT_COMPONENT_NAME;
         if (script && entry.pointer.find("/fields/") == std::string::npos) {
@@ -2324,6 +2330,8 @@ namespace conjure::editor::ui {
         props.icon = icon_of(typeName);
         if (typeName == "conjure.physics.moving_platform") {
             props.hint = "Help loose objects ride along when this surface starts, turns, or stops.";
+        } else if (typeName == "conjure.renderer.post_process_volume") {
+            props.hint = "Blend checked values as the camera enters. The camera's own overrides take precedence.";
         }
         props.marks.changedByPlay = marker != nullptr && marker->changed;
         std::string hint = {};
@@ -3115,7 +3123,11 @@ namespace conjure::editor::ui {
                 detail += row.registered;
             }
             const kit::menu_item_props choice = {
-              .label = row.title, .detail = detail, .nested = !searching, .suggested = &row == suggestion,
+              .label = row.title,
+              .detail = detail,
+              .icon = row.registered == "conjure.renderer.post_process_volume" ? icon_of(row.registered) : "",
+              .nested = !searching,
+              .suggested = &row == suggestion,
             };
             const bool picked = kit::menu_item(row.registered, choice);
             if (picked || (choice.suggested && edit.submitted)) {

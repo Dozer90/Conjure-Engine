@@ -749,6 +749,7 @@ void renderer::destroy_render_target(render_target_id id) {
         mImpl->framebuffers->remove_texture(targetState.depth.Get());
     }
     mImpl->resources->unregister_external_texture(targetState.colourId);
+    mImpl->exposureHistory.forget(id);
     static_cast<void>(mImpl->targets.erase(id));
 }
 
@@ -775,6 +776,13 @@ void renderer::end_extract() {
         state.submittedViews.clear();
     }
     state.pair.end_extract();
+}
+
+void renderer::forget_camera_exposure(u64 camera) noexcept {
+    CONJURE_ASSERT(mImpl->renderThread == std::this_thread::get_id(), "forget_camera_exposure from a foreign thread");
+    if (camera != 0) {
+        mImpl->exposureHistory.forget(camera);
+    }
 }
 
 void renderer::submit_view(const render_view &view) {
@@ -1055,6 +1063,7 @@ void report_view_settings_clamp(
 /// </summary>
 [[nodiscard]] view_render_settings resolve_view_settings(
   renderer_state &state,
+  const render_scene &scene,
   const render_view &view,
   u32 viewIndex
 ) {
@@ -1062,7 +1071,8 @@ void report_view_settings_clamp(
     view_render_settings settings = effective_view_settings(
       frameSettings.settings.postProcess,
       frameSettings.settings.ssao,
-      view
+      view,
+      scene.regions
     );
     std::string_view postProcessField = {};
     if (has_flag(view.settingsOverride, view_settings_override_flags::POST_PROCESS)) {
@@ -1145,6 +1155,10 @@ void upload_sprites(renderer_state &state, const render_scene &scene) {
             state.stats.particleGroupsCulled += state.particles.groups_culled();
         }
     }
+}
+
+[[nodiscard]] u64 exposure_camera(const render_view &view) noexcept {
+    return view.exposureCamera != 0 ? view.exposureCamera : view.poseCamera;
 }
 
 void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITexture *backBuffer) {
@@ -1419,6 +1433,16 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
         prepare_view(state, stateOfView, scene);
         ++state.preparedViewCount;
     }
+    // Reserve returning cameras before assigning any new pairs. A capture at the head of a full
+    // queue must not take the slot of a game view that is about to render.
+    if (!scene.regions.empty() && state.preparedViewCount != 0) {
+        state.exposureHistory.enable_local();
+    }
+    if (state.exposureHistory.local()) {
+        for (const frame_view_state &prepared : state.prepared_views()) {
+            state.exposureHistory.reserve(state.frameIndex, exposure_camera(*prepared.view), prepared.target);
+        }
+    }
     upload_sprites(state, scene);
     prepare_ui_only_views(state, scene, backBuffer);
     prepare_ui_lists(state, scene);
@@ -1620,7 +1644,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
 
     // Settings: the frame's sanitised shadow group, and the view's post-process and SSAO groups.
     const shadow_settings &shadowSettings = state.frameSettings.settings.shadows;
-    stateOfView.settings = resolve_view_settings(state, view, stateOfView.viewIndex);
+    stateOfView.settings = resolve_view_settings(state, scene, view, stateOfView.viewIndex);
     const view_render_settings &settings = stateOfView.settings;
 
     // The ambient-occlusion debug view (render_view::debugMode AMBIENT_OCCLUSION) shows the SSAO term alone:
@@ -1667,7 +1691,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
       false,
       &stateOfView.opaqueBatchCount
     );
-    if (view.outline != nullptr && !view.outline->members.empty()
+    if (view.outline != nullptr && (!view.outline->members.empty() || !view.outline->volumes.empty())
       && state.pipelines->graphics(graphics_variant::SELECTION_EDGE) != nullptr) {
         prepare_selection(
           stateOfView,
@@ -2129,6 +2153,25 @@ bool add_ui_pass(renderer_state &state, const frame_view_state &stateOfView) {
     return false;
 }
 
+[[nodiscard]] exposure::history_step exposure_for_view(renderer_state &state, const frame_view_state &prepared) {
+    exposure::history_step step = {.slot = prepared.viewIndex};
+    const auto &post = prepared.settings.postProcess;
+    if (!prepared.postProcess || (!prepared.autoExposure && post.exposure != exposure_mode::MANUAL)) {
+        return step;
+    }
+    const u64 camera = exposure_camera(*prepared.view);
+    std::optional<f32> manual = std::nullopt;
+    if (!prepared.autoExposure) {
+        manual = post.manualEv100 - post.exposureCompensation;
+    }
+    if (!state.exposureHistory.local()) {
+        state.exposureHistory.remember(step.slot, state.frameIndex, camera, prepared.target, manual);
+        step.advance = prepared.autoExposure;
+        return step;
+    }
+    return state.exposureHistory.select(state.frameIndex, camera, prepared.target, manual);
+}
+
 // A pass added to this graph must be counted in MAX_PASSES_PER_VIEW (limits.h), which sizes render_stats::passNames.
 void render_view_graph(renderer_state &state, frame_view_state &stateOfView, const render_scene &scene) {
     pass_shared &shared = state.shared;
@@ -2154,6 +2197,14 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     graph.reset();
     view_resources &resourcesOfView = state.frame.view(stateOfView.viewIndex);
     shared.graph.target = graph.import_texture(stateOfView.targetTexture, "target");
+    const auto &volumeData = stateOfView.selection.volumeData;
+    if (!volumeData.empty() && volumeData.size() <= std::numeric_limits<u32>::max() &&
+      state.frame.ensure_volume_capacity(stateOfView.viewIndex, static_cast<u32>(volumeData.size()))) {
+        state.commandList->writeBuffer(
+          resourcesOfView.volumeData, volumeData.data(), volumeData.size() * sizeof(math::vec4)
+        );
+        shared.graph.selectionVolumes = graph.import_buffer(resourcesOfView.volumeData, "selection_volumes");
+    }
     // A view smaller than its target renders with a transient depth of its own size.
     const bool drawsTargetDepth = stateOfView.targetDepth != nullptr && stateOfView.fills_target();
     if (drawsTargetDepth) {
@@ -2166,7 +2217,19 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     shared.graph.shadowCascades = graph.import_texture(state.frame.shadow_cascades(), "shadow_cascades");
     shared.graph.shadowAtlas = graph.import_texture(state.frame.shadow_atlas(), "shadow_atlas");
     shared.graph.histogram = graph.import_buffer(resourcesOfView.histogram, "histogram");
-    shared.graph.exposureState = graph.import_buffer(resourcesOfView.exposureState, "exposure_state");
+    const auto step = exposure_for_view(state, stateOfView);
+    shared.localExposure = state.exposureHistory.local();
+    nvrhi::IBuffer *exposureBuffer = state.frame.view(step.slot).exposureState;
+    if (step.reset) {
+        // MSAA resolve consumes the previous brightness before the meter runs. Seed both the
+        // multiplier and the EV before either pass, without reading back or replacing the buffer.
+        gpu::exposure_state initial = {};
+        initial.ev100 = step.seed.value_or(0.0f);
+        initial.exposure = exposure::exposure_from_ev100(initial.ev100);
+        initial.valid = step.seed ? 1u : 0u;
+        state.commandList->writeBuffer(exposureBuffer, &initial, sizeof(initial));
+    }
+    shared.graph.exposureState = graph.import_buffer(exposureBuffer, "exposure_state");
     shared.graph.spriteVertices = graph.import_buffer(state.frame.sprite_vertices(), "sprite_vertices");
     shared.graph.debugVertices = graph.import_buffer(state.frame.debug_vertices(), "debug_vertices");
     shared.graph.ldrIsTarget = stateOfView.targetFormat == rhi::texture_format::RGBA8_SRGB
@@ -2237,7 +2300,7 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     if (multisampled && multisampledHdr) {
         graph.add_pass(*state.msaaHdrResolve);
     }
-    if (stateOfView.autoExposure) {
+    if (step.advance) {
         graph.add_pass(*state.exposureHistogram);
         graph.add_pass(*state.exposureAdapt);
     }
@@ -2259,6 +2322,8 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     // Blend in the view's display space after AA. The ordinary blit still handles target encoding and placement.
     if (!stateOfView.selection.bounds.is_empty()) {
         graph.add_pass(*state.selectionMask);
+    }
+    if (!stateOfView.selection.bounds.is_empty() || shared.graph.selectionVolumes != INVALID_GRAPH_RESOURCE) {
         graph.add_pass(*state.selectionEdge);
     }
     if (!shared.graph.ldrIsTarget) {
@@ -2472,7 +2537,7 @@ core::result<void> renderer::render(const render_scene &scene) {
     // leave the view intact, omit only its outline and retry on the next request.
     if (state.pipelines->graphics(graphics_variant::SELECTION_EDGE) == nullptr) {
         for (const render_view &view : scene.views) {
-            if (view.outline == nullptr || view.outline->members.empty()) {
+            if (view.outline == nullptr || (view.outline->members.empty() && view.outline->volumes.empty())) {
                 continue;
             }
             const core::result<void> ready = state.pipelines->ensure_selection();

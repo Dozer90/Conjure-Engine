@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/renderer/components.h` |
 | C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
-<p>Component data for the ECS. Plain reflected structs; this module never includes ecs. The engine&#x27;s <code>renderer_subsystem</code> registers the mesh renderer, sprite, camera, light, environment, <code><a href="render-settings/render-settings.html">render_settings</a></code>, <code>post_process</code>, <code>sprite_animation</code>, and <code>particle_emitter</code>. It maps the first five onto the <code><a href="render-scene/render-scene.html">render_scene</a></code> structs, resolving asset references through <code>renderer::find_</code>*, and resolves the two rendering-settings components through the pure functions below (<code>choose_scene_settings</code>, <code>resolve_scene_settings</code>, <code>make_camera_view</code>), which any other caller with ECS access can use; the editor and the bindings call <code>make_camera_view</code>.</p>
+<p>Component data for the ECS. Plain reflected structs; this module never includes ecs. The engine&#x27;s <code>renderer_subsystem</code> registers the mesh renderer, sprite, camera, light, environment, <code><a href="render-settings/render-settings.html">render_settings</a></code>, <code>post_process</code>, <code>sprite_animation</code>, <code>particle_emitter</code>, and <code>post_process_volume</code>. It maps the first five onto the <code><a href="render-scene/render-scene.html">render_scene</a></code> structs, resolving asset references through <code>renderer::find_</code>*, and resolves scene settings, local volumes, and camera overrides through the pure functions below.</p>
 
 ## Structs
 
@@ -23,6 +23,7 @@ kind: header
 | [`mesh_renderer_component`](components/mesh-renderer-component.md) |  |
 | [`particle_emitter_component`](components/particle-emitter-component.md) | Settings for a spray of camera-facing particles. Only these settings travel with a scene or prefab. |
 | [`post_process_component`](components/post-process-component.md) | The camera layer of the rendering settings, for the entity of a <code><a href="components/camera-component.html">camera_component</a></code> (56 bytes): each override flag replaces that whole group for the camera&#x27;s view (<code>resolve_camera_settings</code>, <code>make_camera_view</code>). Shadows are shared by every view and are not overridable here. |
+| [`post_process_volume_component`](components/post-process-volume-component.md) | Local numeric changes to the picture, sampled at the camera. Only checked fields contribute. Larger priorities blend later. The camera&#x27;s own group overrides take precedence. Dimensions are local metres. The transition outside the boundary is in world metres. |
 | [`render_settings_component`](components/render-settings-component.md) | The scene layer of the rendering settings, for any entity (100 bytes). Each override flag makes this component a candidate for that whole group, all three anti-aliasing fields included under the one <code>overrideAntiAliasing</code>; per group, the highest priority among the candidates wins (<code>choose_scene_settings</code>). A component with no flag set takes part in no group. The anti-aliasing group&#x27;s winner renders every view (<code>render_scene::antiAliasing</code>) unless <code>renderer::set_anti_aliasing</code> holds an override (<code><a href="render-settings/render-settings.html">render_settings</a>.h</code>). |
 | [`resolved_render_settings`](components/resolved-render-settings.md) | Rendering settings with where each group came from, indexed by <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code>. |
 | [`scene_settings_candidate`](components/scene-settings-candidate.md) | One entity carrying a <code><a href="components/render-settings-component.html">render_settings_component</a></code>, as the caller gathered it. The caller leaves out disabled and inactive entities. |
@@ -46,6 +47,17 @@ enum class render_settings_source : u8 {
 
 The layer a resolved group came from.
 
+### `volume_shape` {#symbol-volume-shape}
+
+```cpp
+enum class volume_shape : u8 {
+    BOX,
+    SPHERE
+};
+```
+
+The boundary where a volume reaches full strength, centred on its entity.
+
 ## Constants
 
 | Name | Type | Value | Description |
@@ -57,6 +69,7 @@ The layer a resolved group came from.
 | <a id="variable-NO_SETTINGS_CANDIDATE"></a><code>NO_SETTINGS_CANDIDATE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">0</span>xFFFFFFFFu</code> |  |
 | <a id="variable-PARTICLE_EMITTER_COMPONENT_TYPE_NAME"></a><code>PARTICLE_EMITTER_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.particle_<wbr>emitter"</span></code> |  |
 | <a id="variable-POST_PROCESS_COMPONENT_TYPE_NAME"></a><code>POST_PROCESS_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.post_<wbr>process"</span></code> |  |
+| <a id="variable-POST_PROCESS_VOLUME_TYPE_NAME"></a><code>POST_PROCESS_VOLUME_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.post_<wbr>process_<wbr>volume"</span></code> |  |
 | <a id="variable-RENDER_SETTINGS_COMPONENT_TYPE_NAME"></a><code>RENDER_SETTINGS_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.render_<wbr>settings"</span></code> |  |
 | <a id="variable-SETTINGS_GROUP_COUNT"></a><code>SETTINGS_GROUP_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-usize">usize</a></code> | <code class="signature">static_<wbr>cast&lt;<wbr><a href="../core/types.html#symbol-usize">usize</a>&gt;(render_<wbr>settings_<wbr>group::<wbr>COUNT)</code> |  |
 | <a id="variable-SPRITE_ANIMATION_COMPONENT_TYPE_NAME"></a><code>SPRITE_ANIMATION_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.sprite_<wbr>animation"</span></code> |  |
@@ -96,6 +109,14 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::camera, "conjure.renderer.camera_data"
     <span class="k">const</span> <a href="components/post-process-component.html">post_process_component</a> *overrides = nullptr) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The view a camera component at a world matrix renders: the view matrix is the rigid inverse of the matrix (its scale is dropped, so a scaled parent does not warp the projection), with the camera&#x27;s position, camera data and layer mask, <code>NO_POST_PROCESS</code> unless <code>postProcess</code>, into <code>target</code> (invalid = the swapchain). With <code>overrides</code> (the camera entity&#x27;s <code><a href="components/post-process-component.html">post_process_component</a></code>), each group whose override flag is set is copied into the view and named in settingsOverride; the other groups keep their defaults and are not named. The engine&#x27;s extraction builds the scene cameras&#x27; views with it and the editor&#x27;s screenshots through a scene camera do too.</p>
+
+#### `make_post_process_region` {#function-make-post-process-region}
+
+<div class="function-declaration" id="function-make-post-process-region-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="render-scene/post-process-region.html">post_process_region</a>&gt; make_post_process_region(
+    <span class="k">const</span> <a href="components/post-process-volume-component.html">post_process_volume_component</a> &amp;volume,
+    <span class="k">const</span> <a href="../core/math/glm-types.html#symbol-mat4">math::mat4</a> &amp;world) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Converts the enabled values and interpolated pose once for all views. A collapsed or empty volume has no region.</p>
 
 #### `register_components` {#function-register-components}
 

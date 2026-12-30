@@ -3,6 +3,8 @@
 #include "conjure/core/assert.h"
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -11,16 +13,99 @@ using namespace conjure::renderer;
 /*===========================================================================*/
 // render_view
 
+// Squared distance to the box (including edges and corners), or to the centre of a sphere.
+// Only the transition band needs a square root. Both distances are measured in world metres.
+f32 conjure::renderer::region_weight(const post_process_shape &region, const math::vec3 &point) noexcept {
+    const auto delta = point - region.centre;
+    const auto outside = region.radius > 0.0f ? delta :
+      glm::max(glm::abs(region.worldToBox * delta) - region.halfSize, math::vec3(0.0f));
+    const f32 squared = glm::dot(outside, outside);
+    if (squared <= region.radius * region.radius) {
+        return 1.0f;
+    }
+    const f32 end = region.radius + region.fadeDistance;
+    if (!(region.fadeDistance > 0.0f && squared < end * end)) {
+        return 0.0f;
+    }
+    const f32 t = (std::sqrt(squared) - region.radius) / region.fadeDistance;
+    return 1.0f - glm::smoothstep(0.0f, 1.0f, t);
+}
+
+namespace {
+    void blend_region(view_render_settings &settings, const post_process_region &region, f32 weight) noexcept {
+        const auto blend = [weight](f32 &field, const std::optional<f32> &target) {
+            if (target) {
+                field = std::lerp(field, *target, weight);
+            }
+        };
+        auto &post = settings.postProcess;
+        blend(post.manualEv100, region.manualEv100);
+        blend(post.exposureCompensation, region.exposureCompensation);
+        blend(post.adaptationSpeedUp, region.adaptationSpeedUp);
+        blend(post.adaptationSpeedDown, region.adaptationSpeedDown);
+        blend(post.minEv100, region.minEv100);
+        blend(post.maxEv100, region.maxEv100);
+        blend(post.bloomIntensity, region.bloomIntensity);
+        blend(post.reinhardWhitePoint, region.reinhardWhitePoint);
+        blend(settings.ssao.radius, region.ssaoRadius);
+        blend(settings.ssao.intensity, region.ssaoIntensity);
+        blend(settings.ssao.thickness, region.ssaoThickness);
+        if (weight >= 0.5f) {
+            post.exposure = region.exposure.value_or(post.exposure);
+            post.tonemap = region.tonemap.value_or(post.tonemap);
+            post.agxLook = region.agxLook.value_or(post.agxLook);
+            post.bloomEnabled = region.bloomEnabled.value_or(post.bloomEnabled);
+            settings.ssao.enabled = region.ssaoEnabled.value_or(settings.ssao.enabled);
+        }
+        // An override of just one limit must never move the other. For a crossed pair, as for
+        // sanitise(), the lower limit wins.
+        if (post.maxEv100 < post.minEv100) {
+            if (region.maxEv100) {
+                post.maxEv100 = post.minEv100;
+            } else {
+                post.minEv100 = post.maxEv100;
+            }
+        }
+    }
+}
+
+void conjure::renderer::match_exposure(
+  post_process_settings &destination,
+  const post_process_settings &source
+) noexcept {
+    destination.exposure = source.exposure;
+    destination.manualEv100 = source.manualEv100;
+    destination.exposureCompensation = source.exposureCompensation;
+    destination.minEv100 = source.minEv100;
+    destination.maxEv100 = source.maxEv100;
+    destination.adaptationSpeedUp = source.adaptationSpeedUp;
+    destination.adaptationSpeedDown = source.adaptationSpeedDown;
+}
+
 view_render_settings conjure::renderer::effective_view_settings(
   const post_process_settings &scenePostProcess,
   const ssao_settings &sceneSsao,
-  const render_view &view
+  const render_view &view,
+  std::span<const post_process_region> regions
 ) noexcept {
     const bool ownPostProcess = has_flag(view.settingsOverride, view_settings_override_flags::POST_PROCESS);
     const bool ownSsao = has_flag(view.settingsOverride, view_settings_override_flags::SSAO);
-    view_render_settings settings = {};
-    settings.postProcess = ownPostProcess ? view.postProcess : scenePostProcess;
-    settings.ssao = ownSsao ? view.ssao : sceneSsao;
+    if (regions.empty() || (ownPostProcess && ownSsao)) {
+        return {ownPostProcess ? view.postProcess : scenePostProcess, ownSsao ? view.ssao : sceneSsao};
+    }
+    view_render_settings settings{scenePostProcess, sceneSsao};
+    for (const auto &region : regions) {
+        const f32 weight = region_weight(region, view.cameraPosition);
+        if (weight > 0.0f) {
+            blend_region(settings, region, weight);
+        }
+    }
+    if (ownPostProcess) {
+        settings.postProcess = view.postProcess;
+    }
+    if (ownSsao) {
+        settings.ssao = view.ssao;
+    }
     return settings;
 }
 
@@ -59,6 +144,7 @@ void conjure::renderer::render_scene::clear() noexcept {
     sprites.clear();
     particles.clear();
     particleGroups.clear();
+    regions.clear();
     environment = environment_settings();
     postProcess = post_process_settings();
     shadows = shadow_settings();

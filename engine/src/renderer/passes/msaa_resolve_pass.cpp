@@ -139,7 +139,7 @@ void msaa_hdr_resolve_pass::execute(pass_context &context) {
         );
         mShared.view->hdrCleared = true;
     }
-    nvrhi::IBuffer *exposure = mShared.frame->view(mShared.view->viewIndex).exposureState;
+    nvrhi::IBuffer *exposure = context.buffer(mShared.graph.exposureState);
     nvrhi::BindingSetDesc &desc = mShared.binding_desc();
     desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, mShared.frame->view_constants()));
     desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::DRAW_CONSTANTS_SIZE));

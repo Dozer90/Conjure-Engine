@@ -147,12 +147,39 @@ namespace {
         }
     }
 
+    void select_volumes(frame_view_state &view, const math::mat4 &clipFromWorld) {
+        for (const auto &shape : view.view->outline->volumes) {
+            const f32 strength = region_weight(shape, view.view->cameraPosition);
+            if (strength >= 1.0f) {
+                continue;
+            }
+            const auto basis = glm::transpose(shape.worldToBox);
+            const math::vec3 extent = glm::abs(basis[0]) * shape.halfSize.x + glm::abs(basis[1]) * shape.halfSize.y +
+              glm::abs(basis[2]) * shape.halfSize.z + (shape.radius + shape.fadeDistance);
+            selection_bounds projection = {};
+            projection.size = math::vec2(view.size());
+            projection.project(clipFromWorld, math::aabb{shape.centre - extent, shape.centre + extent});
+            const auto bounds = projection.scissor(0.0f);
+            if (bounds.is_empty()) {
+                continue;
+            }
+            // Five float4s per draw at t2 in selection_edge. Only selected, visible shapes need an upload.
+            view.selection.volumeBounds.push_back(bounds);
+            auto &data = view.selection.volumeData;
+            data.emplace_back(shape.centre, shape.radius);
+            data.emplace_back(shape.halfSize, shape.fadeDistance);
+            data.emplace_back(basis[0], 1.0f - strength);
+            data.emplace_back(basis[1], 0.0f);
+            data.emplace_back(basis[2], 0.0f);
+        }
+    }
+
     [[nodiscard]] nvrhi::ViewportState selection_viewport(
       const frame_view_state &view,
       bool placed,
-      u32 scale
+      u32 scale,
+      const math::urect &bounds
     ) noexcept {
-        const math::urect &bounds = view.selection.bounds;
         const u32 x = placed ? view.viewport.x : 0u;
         const u32 y = placed ? view.viewport.y : 0u;
         nvrhi::ViewportState viewport = {};
@@ -181,6 +208,10 @@ void conjure::renderer::prepare_selection(
 ) {
     const selection_outline &outline = *view.view->outline;
     if (outline.colour.a == 0 || !std::isfinite(outline.width) || outline.width <= 0.0f) {
+        return;
+    }
+    select_volumes(view, clipFromWorld);
+    if (outline.members.empty()) {
         return;
     }
     selection_bounds bounds = {};
@@ -241,7 +272,7 @@ void selection_mask_pass::execute(pass_context &context) {
     mShared.graph.selectionCleared = true;
     const frame_view_state &view = *mShared.view;
     const selection_draws &draws = view.selection;
-    const nvrhi::ViewportState viewport = selection_viewport(view, false, draws.samplesPerAxis);
+    const nvrhi::ViewportState viewport = selection_viewport(view, false, draws.samplesPerAxis, draws.bounds);
     nvrhi::ITexture *depth = view.opaqueBatchCount != 0 ? context.texture(mShared.graph.depth) : nullptr;
     if (!draws.meshes.batches.empty()) {
         // The mask program uses the mesh layout's t6 for the resolved depth in place of ambient occlusion.
@@ -269,41 +300,68 @@ const char *selection_edge_pass::name() const noexcept {
 }
 
 void selection_edge_pass::setup(pass_builder &builder) {
-    builder.read(mShared.graph.selectionMask);
+    if (!mShared.view->selection.bounds.is_empty()) {
+        builder.read(mShared.graph.selectionMask);
+    }
+    if (mShared.graph.selectionVolumes != INVALID_GRAPH_RESOURCE) {
+        builder.read(mShared.graph.selectionVolumes);
+        if (mShared.view->opaqueBatchCount != 0) {
+            builder.read(mShared.graph.depth);
+        }
+    }
     builder.colour_target(mShared.graph.ldr, 0);
 }
 
 void selection_edge_pass::execute(pass_context &context) {
-    if (!mShared.graph.selectionCleared) {
-        return;
-    }
     nvrhi::IFramebuffer *framebuffer = context.framebuffer();
-    nvrhi::ITexture *mask = context.texture(mShared.graph.selectionMask);
-    if (framebuffer == nullptr || mask == nullptr) {
-        return;
-    }
-    nvrhi::GraphicsState state = {};
-    state.pipeline = mShared.graphics_pipeline(graphics_variant::SELECTION_EDGE);
-    nvrhi::IBindingSet *set = mShared.fullscreen_set(mask, nullptr, nullptr, nullptr, nullptr, true);
-    if (state.pipeline == nullptr || set == nullptr) {
+    auto *pipeline = mShared.graphics_pipeline(graphics_variant::SELECTION_EDGE);
+    if (framebuffer == nullptr || pipeline == nullptr) {
         return;
     }
     const frame_view_state &view = *mShared.view;
-    state.framebuffer = framebuffer;
-    state.viewport = selection_viewport(view, mShared.graph.ldrIsTarget, 1);
-    state.addBindingSet(set);
-    context.command_list().setGraphicsState(state);
-
     const core::rgba8 colour = view.view->outline->colour;
     gpu::draw_constants constants = {};
     constants.firstInstance = static_cast<u32>(colour.r) | (static_cast<u32>(colour.g) << 8)
       | (static_cast<u32>(colour.b) << 16) | (static_cast<u32>(colour.a) << 24);
-    constants.param0 = static_cast<f32>(view.selection.samplesPerAxis);
-    constants.param1 = view.selection.width;
-    context.command_list().setPushConstants(&constants, sizeof(constants));
-    nvrhi::DrawArguments arguments = {};
-    arguments.vertexCount = 3;
-    context.command_list().draw(arguments);
-    ++context.stats().drawCalls;
-    ++context.stats().trianglesDrawn;
+    const auto draw = [&](nvrhi::IBindingSet *set, const math::urect &bounds) {
+        nvrhi::GraphicsState state = {};
+        state.pipeline = pipeline;
+        state.framebuffer = framebuffer;
+        state.viewport = selection_viewport(view, mShared.graph.ldrIsTarget, 1, bounds);
+        state.addBindingSet(set);
+        context.command_list().setGraphicsState(state);
+        context.command_list().setPushConstants(&constants, sizeof(constants));
+        nvrhi::DrawArguments arguments = {};
+        arguments.vertexCount = 3;
+        context.command_list().draw(arguments);
+        ++context.stats().drawCalls;
+        ++context.stats().trianglesDrawn;
+    };
+
+    // Composite the tint first. It can be the only overlay, with neither a mask nor an opaque prepass.
+    if (mShared.graph.selectionVolumes != INVALID_GRAPH_RESOURCE) {
+        auto *data = context.buffer(mShared.graph.selectionVolumes);
+        auto *depth = view.opaqueBatchCount != 0 ? context.texture(mShared.graph.depth) : nullptr;
+        if (data != nullptr && (view.opaqueBatchCount == 0 || depth != nullptr)) {
+            if (auto *set = mShared.fullscreen_set(depth, nullptr, data, nullptr, nullptr, true)) {
+                constants.param1 = depth != nullptr ? 1.0f : 0.0f;
+                for (const auto &bounds : view.selection.volumeBounds) {
+                    draw(set, bounds);
+                    constants.flags += 5;
+                }
+            }
+        }
+    }
+    if (!mShared.graph.selectionCleared) {
+        return;
+    }
+    nvrhi::ITexture *mask = context.texture(mShared.graph.selectionMask);
+    if (mask != nullptr) {
+        if (auto *set = mShared.fullscreen_set(mask, nullptr, nullptr, nullptr, nullptr, true)) {
+            constants.flags = 0;
+            constants.param0 = static_cast<f32>(view.selection.samplesPerAxis);
+            constants.param1 = view.selection.width;
+            draw(set, view.selection.bounds);
+        }
+    }
 }

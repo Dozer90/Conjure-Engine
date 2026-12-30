@@ -169,7 +169,7 @@ struct gpu_exposure_state {
     float exposure;
     float ev100;
     float lastTargetEv100;
-    float pad;
+    uint valid;
 };
 
 float3 transform_point(gpu_instance instance, float3 position) {

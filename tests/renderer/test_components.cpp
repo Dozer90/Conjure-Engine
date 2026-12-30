@@ -29,9 +29,11 @@
 #include <cstddef>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // components.h (docs/design/02_renderer.md 4.2, R7): plain reflected structs the engine registers
@@ -520,7 +522,240 @@ TEST_SUITE("renderer/components") {
         CHECK_FALSE(clock.is_playing(data));
     }
 
-    TEST_CASE("register_components - registers the enums, the nested structs and the nine components once") {
+    TEST_CASE("post_process_volume - starts inert and round trips every numeric choice without changing modes") {
+        post_process_volume_component volume = {};
+        CHECK(volume.shape == volume_shape::BOX);
+        CHECK(volume.size == math::vec3(2.0f));
+        CHECK(volume.radius == 1.0f);
+        CHECK(volume.priority == 0);
+        CHECK(volume.fadeDistance == 1.0f);
+        CHECK_FALSE(make_post_process_region(volume, math::mat4(1.0f)).has_value());
+
+        volume.shape = volume_shape::SPHERE;
+        volume.radius = 2.0f;
+        volume.priority = -3;
+        volume.fadeDistance = 4.0f;
+        volume.overrideManualEv100 = true;
+        volume.manualEv100 = 6.0f;
+        volume.overrideExposureCompensation = true;
+        volume.exposureCompensation = 2.0f;
+        volume.overrideAdaptationSpeedUp = true;
+        volume.adaptationSpeedUp = 5.0f;
+        volume.overrideAdaptationSpeedDown = true;
+        volume.adaptationSpeedDown = 8.0f;
+        volume.overrideMinEv100 = true;
+        volume.minEv100 = -4.0f;
+        volume.overrideMaxEv100 = true;
+        volume.maxEv100 = 12.0f;
+        volume.overrideBloomIntensity = true;
+        volume.bloomIntensity = 0.25f;
+        volume.overrideReinhardWhitePoint = true;
+        volume.reinhardWhitePoint = 5.0f;
+        volume.overrideSsaoRadius = true;
+        volume.ssaoRadius = 4.0f;
+        volume.overrideSsaoIntensity = true;
+        volume.ssaoIntensity = 3.0f;
+        volume.overrideSsaoThickness = true;
+        volume.ssaoThickness = 0.25f;
+        CHECK(from_json_text<post_process_volume_component>(to_json_text(volume)) == volume);
+        const auto region = make_post_process_region(volume, math::mat4(1.0f));
+        REQUIRE(region.has_value());
+        post_process_settings post = {};
+        post.bloomEnabled = false;
+        post.exposure = exposure_mode::MANUAL;
+        post.tonemap = tonemap_operator::AGX;
+        ssao_settings ao = {};
+        ao.enabled = false;
+        const auto local = effective_view_settings(post, ao, {}, std::span(&*region, 1));
+        CHECK(local.postProcess.manualEv100 == volume.manualEv100);
+        CHECK(local.postProcess.exposureCompensation == volume.exposureCompensation);
+        CHECK(local.postProcess.adaptationSpeedUp == volume.adaptationSpeedUp);
+        CHECK(local.postProcess.adaptationSpeedDown == volume.adaptationSpeedDown);
+        CHECK(local.postProcess.minEv100 == volume.minEv100);
+        CHECK(local.postProcess.maxEv100 == volume.maxEv100);
+        CHECK(local.postProcess.bloomIntensity == volume.bloomIntensity);
+        CHECK(local.postProcess.reinhardWhitePoint == volume.reinhardWhitePoint);
+        CHECK(local.ssao.radius == volume.ssaoRadius);
+        CHECK(local.ssao.intensity == volume.ssaoIntensity);
+        CHECK(local.ssao.thickness == volume.ssaoThickness);
+        CHECK(local.postProcess.tonemap == post.tonemap);
+        CHECK(local.postProcess.exposure == post.exposure);
+        CHECK_FALSE(local.postProcess.bloomEnabled);
+        CHECK_FALSE(local.ssao.enabled);
+    }
+
+    TEST_CASE("post_process_volume - the rotated box fades in world metres outside faces and corners") {
+        post_process_volume_component volume = {};
+        volume.overrideExposureCompensation = true;
+        volume.exposureCompensation = 2.0f;
+        volume.fadeDistance = 4.0f;
+        volume.size = math::vec3(4.0f, 2.0f, 2.0f);
+        const math::mat4 rotation = glm::rotate(math::mat4(1.0f), math::HALF_PI, math::vec3(0.0f, 1.0f, 0.0f));
+        const auto region = make_post_process_region(volume, glm::scale(rotation, math::vec3(-3.0f, 2.0f, 1.0f)));
+        REQUIRE(region.has_value());
+        const auto sample = [&](f32 x, f32 y, f32 z) {
+            render_view view = {};
+            view.cameraPosition = math::vec3(x, y, z);
+            const auto result = effective_view_settings({}, {}, view, std::span(&*region, 1));
+            return result.postProcess.exposureCompensation;
+        };
+        // World half extents (1, 2, 6). Outside distances 0, 1, 2, 2, and 5.
+        CONJURE_CHECK_APPROX(sample(0.0f, 0.0f, 5.0f), 2.0f);
+        CONJURE_CHECK_APPROX(sample(2.0f, 0.0f, 0.0f), 1.6875f);
+        CONJURE_CHECK_APPROX(sample(0.0f, 0.0f, 8.0f), 1.0f);
+        CONJURE_CHECK_APPROX(sample(2.2f, 3.6f, 0.0f), 1.0f);
+        CHECK(sample(4.0f, 6.0f, 0.0f) == 0.0f);
+    }
+
+    TEST_CASE("post_process_volume - sphere uses the largest scale and zero fade keeps the boundary") {
+        post_process_volume_component volume = {};
+        volume.shape = volume_shape::SPHERE;
+        volume.radius = 2.0f;
+        volume.overrideExposureCompensation = true;
+        volume.exposureCompensation = 2.0f;
+        const auto pose = glm::scale(math::mat4(1.0f), math::vec3(0.5f, -3.0f, 1.0f));
+        const auto sample = [&](f32 x, f32 y) {
+            const auto region = make_post_process_region(volume, pose);
+            REQUIRE(region.has_value());
+            render_view view = {};
+            view.cameraPosition = math::vec3(x, y, 0.0f);
+            return effective_view_settings({}, {}, view, std::span(&*region, 1)).postProcess.exposureCompensation;
+        };
+        CHECK(sample(6.5f, 0.0f) == 1.0f);
+        volume.fadeDistance = 0.0f;
+        CHECK(sample(6.0f, 0.0f) == 2.0f);
+        CHECK(sample(6.01f, 0.0f) == 0.0f);
+        CHECK(sample(5.0f, 5.0f) == 0.0f);
+    }
+
+    TEST_CASE("post_process_volume - a collapsed shape or parent contributes nothing even in its fade") {
+        post_process_volume_component volume = {};
+        volume.overrideManualEv100 = true;
+        volume.size.z = 0.0f;
+        CHECK_FALSE(make_post_process_region(volume, math::mat4(1.0f)).has_value());
+        volume.shape = volume_shape::SPHERE;
+        volume.radius = 0.0f;
+        CHECK_FALSE(make_post_process_region(volume, math::mat4(1.0f)).has_value());
+        volume.radius = 1.0f;
+        const auto flat = glm::scale(math::mat4(1.0f), math::vec3(1.0f, 0.0f, 1.0f));
+        CHECK_FALSE(make_post_process_region(volume, flat).has_value());
+        const auto mixed = glm::rotate(flat, 0.5f, math::vec3(0.0f, 0.0f, 1.0f));
+        CHECK_FALSE(make_post_process_region(volume, mixed).has_value());
+    }
+
+    TEST_CASE("post_process_volume - only checked numbers blend and exposure limits stay ordered") {
+        post_process_volume_component volume = {};
+        volume.overrideMinEv100 = true;
+        volume.minEv100 = 18.0f;
+        volume.maxEv100 = -10.0f;
+        volume.bloomIntensity = 0.8f;
+        const auto resolve = [&] {
+            const auto region = make_post_process_region(volume, math::mat4(1.0f));
+            REQUIRE(region.has_value());
+            return effective_view_settings({}, {}, {}, std::span(&*region, 1)).postProcess;
+        };
+        auto result = resolve();
+        CHECK(result.bloomIntensity == post_process_settings{}.bloomIntensity);
+        CHECK(result.maxEv100 == 16.0f);
+        CHECK(result.minEv100 == 16.0f);
+        volume.overrideMaxEv100 = true;
+        result = resolve();
+        CHECK(result.minEv100 == 18.0f);
+        CHECK(result.maxEv100 == 18.0f);
+        volume.overrideMinEv100 = false;
+        result = resolve();
+        CHECK(result.minEv100 == -7.0f);
+        CHECK(result.maxEv100 == -7.0f);
+    }
+
+    TEST_CASE("post_process_volume - each mode changes alone exactly at half weight") {
+        post_process_volume_component volume = {};
+        view_render_settings expected = {};
+        SUBCASE("exposure") {
+            volume.overrideExposure = true;
+            volume.exposure = exposure_mode::MANUAL;
+            expected.postProcess.exposure = exposure_mode::MANUAL;
+        }
+        SUBCASE("tonemap") {
+            volume.overrideTonemap = true;
+            volume.tonemap = tonemap_operator::AGX;
+            expected.postProcess.tonemap = tonemap_operator::AGX;
+        }
+        SUBCASE("agxLook") {
+            volume.overrideAgxLook = true;
+            volume.agxLook = agx_look::GOLDEN;
+            expected.postProcess.agxLook = agx_look::GOLDEN;
+        }
+        SUBCASE("bloomEnabled") {
+            volume.overrideBloomEnabled = true;
+            volume.bloomEnabled = false;
+            expected.postProcess.bloomEnabled = false;
+        }
+        SUBCASE("ssaoEnabled") {
+            volume.overrideSsaoEnabled = true;
+            volume.ssaoEnabled = false;
+            expected.ssao.enabled = false;
+        }
+        CHECK(from_json_text<post_process_volume_component>(to_json_text(volume)) == volume);
+        const auto region = make_post_process_region(volume, math::mat4(1.0f));
+        REQUIRE(region.has_value());
+        render_view view = {};
+        const auto sample = [&](f32 x) {
+            view.cameraPosition.x = x;
+            return effective_view_settings({}, {}, view, std::span(&*region, 1));
+        };
+        CHECK(sample(1.501f) == view_render_settings{});
+        CHECK(sample(1.5f) == expected);
+        CHECK(sample(1.499f) == expected);
+        CHECK(sample(1.5f) == expected);
+        CHECK(sample(1.501f) == view_render_settings{});
+        view.settingsOverride = view_settings_override_flags::POST_PROCESS;
+        CHECK(sample(1.5f).postProcess == view.postProcess);
+        view.settingsOverride = view_settings_override_flags::SSAO;
+        CHECK(sample(1.5f).ssao == view.ssao);
+    }
+
+    TEST_CASE("post_process_volume - later enabled modes can turn effects back on") {
+        std::array<post_process_region, 2> regions = {};
+        regions[0].bloomEnabled = false;
+        regions[0].ssaoEnabled = false;
+        regions[0].exposure = exposure_mode::MANUAL;
+        regions[1].bloomEnabled = true;
+        regions[1].ssaoEnabled = true;
+        regions[1].exposure = exposure_mode::AUTOMATIC;
+        for (auto &region : regions) {
+            region.radius = 1.0f;
+        }
+        const auto local = effective_view_settings({}, {}, {}, regions);
+        CHECK(local.postProcess.bloomEnabled);
+        CHECK(local.ssao.enabled);
+        CHECK(local.postProcess.exposure == exposure_mode::AUTOMATIC);
+        std::swap(regions[0], regions[1]);
+        const auto reversed = effective_view_settings({}, {}, {}, regions);
+        CHECK_FALSE(reversed.postProcess.bloomEnabled);
+        CHECK_FALSE(reversed.ssao.enabled);
+        CHECK(reversed.postProcess.exposure == exposure_mode::MANUAL);
+    }
+
+    TEST_CASE("post_process_volume - camera groups replace the blended values independently") {
+        post_process_region region = {};
+        region.radius = 1.0f;
+        region.ssaoIntensity = 2.0f;
+        region.exposureCompensation = 4.0f;
+        render_view view = {};
+        view.postProcess.exposureCompensation = 3.0f;
+        view.ssao.intensity = 5.0f;
+        view.settingsOverride = view_settings_override_flags::POST_PROCESS;
+        const auto ownPost = effective_view_settings({}, {}, view, std::span(&region, 1));
+        CHECK(ownPost.postProcess == view.postProcess);
+        CHECK(ownPost.ssao.intensity == 2.0f);
+        view.settingsOverride = view_settings_override_flags::SSAO;
+        const auto ownAo = effective_view_settings({}, {}, view, std::span(&region, 1));
+        CHECK(ownAo.postProcess.exposureCompensation == 4.0f);
+        CHECK(ownAo.ssao == view.ssao);
+    }
+
+    TEST_CASE("register_components - registers the enums, the nested structs and the ten components once") {
         core::reflect::type_registry registry = {};
         CONJURE_REQUIRE_OK(register_components(registry));
         CHECK(registry.find(MESH_RENDERER_COMPONENT_TYPE_NAME) != nullptr);
@@ -537,14 +772,15 @@ TEST_SUITE("renderer/components") {
         CHECK(registry.find_enum("conjure.renderer.sprite_space") != nullptr);
         CHECK(registry.find(RENDER_SETTINGS_COMPONENT_TYPE_NAME) != nullptr);
         CHECK(registry.find(POST_PROCESS_COMPONENT_TYPE_NAME) != nullptr);
-        // Two nested camera and light structs, five settings structs (the four groups and render_settings) and nine
-        // components and nine enums.
+        CHECK(registry.find(POST_PROCESS_VOLUME_TYPE_NAME) != nullptr);
+        CHECK(registry.find_enum("conjure.renderer.volume_shape") != nullptr);
+        // Two nested camera and light structs, five settings structs, ten components and ten enums.
         const usize types = registry.type_count();
         const usize enums = registry.enum_count();
         CHECK(registry.find(SPRITE_ANIMATION_COMPONENT_TYPE_NAME) != nullptr);
         CHECK(registry.find(PARTICLE_EMITTER_COMPONENT_TYPE_NAME) != nullptr);
-        CHECK(types == 16);
-        CHECK(enums == 9);
+        CHECK(types == 17);
+        CHECK(enums == 10);
         // Registering again is harmless and adds nothing.
         CONJURE_REQUIRE_OK(register_components(registry));
         CHECK(registry.type_count() == types);
@@ -781,6 +1017,7 @@ TEST_SUITE("renderer/components") {
           {RENDER_SETTINGS_COMPONENT_TYPE_NAME, sizeof(render_settings_component)},
           {POST_PROCESS_COMPONENT_TYPE_NAME, sizeof(post_process_component)},
           {PARTICLE_EMITTER_COMPONENT_TYPE_NAME, sizeof(particle_emitter_component)},
+          {POST_PROCESS_VOLUME_TYPE_NAME, sizeof(post_process_volume_component)},
         };
         for (const named_size &entry : structs) {
             CAPTURE(entry.name);
@@ -794,6 +1031,7 @@ TEST_SUITE("renderer/components") {
           "conjure.renderer.tonemap_operator",
           "conjure.renderer.shadow_filter",
           "conjure.renderer.post_anti_aliasing",
+          "conjure.renderer.volume_shape",
         };
         for (const std::string_view name : enums) {
             CAPTURE(name);

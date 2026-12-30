@@ -454,6 +454,7 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(registry.find(core::string_id(renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME)).is_valid());
         CHECK(registry.find(core::string_id(renderer::POST_PROCESS_COMPONENT_TYPE_NAME)).is_valid());
         CHECK(registry.find(core::string_id(renderer::PARTICLE_EMITTER_COMPONENT_TYPE_NAME)).is_valid());
+        CHECK(registry.find(core::string_id(renderer::POST_PROCESS_VOLUME_TYPE_NAME)).is_valid());
         CHECK(app.context().assets->types().find(renderer::MESH_ASSET_TYPE_NAME) != nullptr);
         CHECK(app.context().renderer == nullptr);
         app.shutdown();
@@ -463,7 +464,7 @@ TEST_SUITE("engine/renderer_subsystem") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());
         const ecs::component_registry &registry = *app.context().components;
-        constexpr std::array<std::string_view, 9> TYPES = {
+        constexpr std::array<std::string_view, 10> TYPES = {
             renderer::MESH_RENDERER_COMPONENT_TYPE_NAME,
             renderer::SPRITE_COMPONENT_TYPE_NAME,
             renderer::CAMERA_COMPONENT_TYPE_NAME,
@@ -472,7 +473,8 @@ TEST_SUITE("engine/renderer_subsystem") {
             renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME,
             renderer::POST_PROCESS_COMPONENT_TYPE_NAME,
             renderer::SPRITE_ANIMATION_COMPONENT_TYPE_NAME,
-            renderer::PARTICLE_EMITTER_COMPONENT_TYPE_NAME
+            renderer::PARTICLE_EMITTER_COMPONENT_TYPE_NAME,
+            renderer::POST_PROCESS_VOLUME_TYPE_NAME
         };
         for (const std::string_view type : TYPES) {
             CAPTURE(type);
@@ -3103,6 +3105,266 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(subsystem->stats().viewsWithSettingsOverride == 0);
         CHECK(logs.count(core::log_level::WARN) == 0);
         app.shutdown();
+    }
+
+    TEST_CASE("renderer_subsystem - volume priority and stable ties blend from the running result") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &world = *app.context().world;
+        auto &active = app.context().scenes->active();
+        using volume = renderer::post_process_volume_component;
+        const auto add = [&](const core::uuid &id, f32 ev) {
+            const auto entity = active.create_entity(core::string_id("Light"));
+            CONJURE_REQUIRE_OK(entity);
+            CONJURE_REQUIRE_OK(active.set_guid(entity.value(), id));
+            volume effect = {};
+            effect.overrideExposureCompensation = true;
+            effect.exposureCompensation = ev;
+            CONJURE_REQUIRE_OK(world.add<volume>(entity.value(), effect));
+            return entity.value();
+        };
+        const auto first = add(core::uuid(0, 20), 2.0f);
+        const auto second = add(core::uuid(0, 10), 4.0f);
+        REQUIRE(first.index < second.index);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        auto &subsystem = CONJURE_REQUIRE_NOT_NULL(renderer_subsystem::find(app.subsystems()));
+        render_extract_runner extraction(app.context(), subsystem);
+        renderer::render_scene extracted = {};
+        renderer::render_view camera = {};
+        camera.cameraPosition.x = 1.5f;
+        const auto sample = [&] {
+            extraction.run(extracted);
+            REQUIRE(extracted.regions.size() == 2);
+            return renderer::effective_view_settings(
+              extracted.postProcess, extracted.ssao, camera, extracted.regions
+            ).postProcess.exposureCompensation;
+        };
+        CHECK(sample() == 2.5f); // half towards 2 then half towards 4, lower GUID last
+        world.get<volume>(first)->priority = 1;
+        CHECK(sample() == 2.0f);
+        world.get<volume>(first)->priority = -1;
+        CHECK(sample() == 2.5f);
+
+        // A running scene can have entities created directly by a system with no scene GUID.
+        CONJURE_REQUIRE_OK(world.remove<volume>(first));
+        CONJURE_REQUIRE_OK(world.remove<volume>(second));
+        const auto bare = [&](f32 ev) {
+            const auto entity = world.create_entity();
+            CONJURE_REQUIRE_OK(entity);
+            CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(entity.value()));
+            volume effect = {};
+            effect.overrideExposureCompensation = true;
+            effect.exposureCompensation = ev;
+            CONJURE_REQUIRE_OK(world.add<volume>(entity.value(), effect));
+            return entity.value();
+        };
+        const auto low = bare(4.0f);
+        const auto high = bare(2.0f);
+        REQUIRE(low.index < high.index);
+        CHECK(sample() == 2.5f);
+    }
+
+    TEST_CASE("renderer_subsystem - a volume follows its parent and either switch removes its effect") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &world = *app.context().world;
+        auto &active = app.context().scenes->active();
+        const auto parent = active.create_entity(core::string_id("Cave"));
+        CONJURE_REQUIRE_OK(parent);
+        scene::local_transform pose = {};
+        pose.position = math::vec3(7.0f, 1.0f, 5.0f);
+        pose.rotation = glm::angleAxis(math::HALF_PI, math::vec3(0.0f, 1.0f, 0.0f));
+        pose.scale = math::vec3(4.0f, 1.0f, 1.0f);
+        CONJURE_REQUIRE_OK(active.set_local_transform(parent.value(), pose));
+        const auto child = active.create_entity(core::string_id("Shade"), parent.value());
+        CONJURE_REQUIRE_OK(child);
+        using volume = renderer::post_process_volume_component;
+        volume effect = {};
+        effect.overrideExposureCompensation = true;
+        effect.exposureCompensation = 4.0f;
+        CONJURE_REQUIRE_OK(world.add<volume>(child.value(), effect));
+        auto &subsystem = CONJURE_REQUIRE_NOT_NULL(renderer_subsystem::find(app.subsystems()));
+        render_extract_runner extraction(app.context(), subsystem);
+        renderer::render_scene extracted = {};
+        renderer::render_view camera = {};
+        camera.cameraPosition = math::vec3(7.0f, 1.0f, 1.5f);
+        const auto sample = [&] {
+            CONJURE_REQUIRE_OK(app.step_frame());
+            extraction.run(extracted);
+            return renderer::effective_view_settings(
+              extracted.postProcess, extracted.ssao, camera, extracted.regions
+            ).postProcess.exposureCompensation;
+        };
+        CHECK(sample() == 4.0f);
+        pose.position.x += 1.5f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(parent.value(), pose));
+        CONJURE_CHECK_APPROX(sample(), 2.0f);
+        const auto id = world.registry().id_of<volume>();
+        CONJURE_REQUIRE_OK(world.set_component_enabled(child.value(), id, false));
+        CHECK(sample() == 0.0f);
+        CHECK(extracted.regions.empty());
+        CONJURE_REQUIRE_OK(world.set_component_enabled(child.value(), id, true));
+        CONJURE_CHECK_APPROX(sample(), 2.0f);
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+        CHECK(sample() == 0.0f);
+        CHECK(extracted.regions.empty());
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), true));
+        CONJURE_CHECK_APPROX(sample(), 2.0f);
+        CONJURE_REQUIRE_OK(world.remove<volume>(child.value()));
+        CHECK(sample() == 0.0f);
+        CHECK(extracted.regions.empty());
+    }
+
+    TEST_CASE("renderer_subsystem - a presented view names the camera that owns its history") {
+        direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d);
+        CONJURE_REQUIRE_OK(fixture.started);
+        ecs::world world(*fixture.services.components);
+        const auto created = world.create_entity();
+        CONJURE_REQUIRE_OK(created);
+        CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(created.value()));
+        CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(created.value()));
+        renderer::render_scene target = {};
+        fixture.extract(world, target);
+        REQUIRE(target.views.size() == 1);
+        CHECK(target.views[0].exposureCamera == created.value().to_u64());
+    }
+
+    TEST_CASE("renderer_subsystem - reattaching a camera to the same entity resets only its adaptation") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const auto camera = create_camera(app);
+        const auto other = create_camera(app);
+        auto &instance = CONJURE_REQUIRE_NOT_NULL(app.context().renderer);
+        renderer::render_target_desc desc = {};
+        desc.size = math::uvec2(64, 64);
+        const auto target = instance.create_render_target(desc);
+        CONJURE_REQUIRE_OK(target);
+        renderer::render_scene scene = {};
+        auto &mesh = scene.meshes.emplace_back();
+        const auto cube = renderer::mesh_asset::unit_cube();
+        mesh.mesh = instance.upload_mesh(core::uuid::generate(), cube);
+        mesh.worldBounds = cube.bounds();
+        renderer::render_view view = {};
+        view.target = target.value();
+        view.cameraPosition.z = 4.0f;
+        view.viewFromWorld = glm::lookAt(view.cameraPosition, math::vec3(0.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        scene.views = {view, view};
+        scene.views[0].poseCamera = camera.to_u64();
+        scene.views[1].poseCamera = other.to_u64();
+        auto &region = scene.regions.emplace_back();
+        region.radius = 5.0f;
+        region.exposure = renderer::exposure_mode::AUTOMATIC;
+        const auto writes = [&] {
+            instance.device().reset_null_stats();
+            CONJURE_REQUIRE_OK(instance.render(scene));
+            const auto stats = instance.device().null_stats();
+            REQUIRE(stats.has_value());
+            return stats->bufferWrites;
+        };
+        (void) writes();
+        (void) writes();
+        const u32 steady = writes();
+        REQUIRE(instance.stats().count("exposure_adapt") == 2);
+        CONJURE_REQUIRE_OK(app.context().world->remove<renderer::camera_component>(camera));
+        CONJURE_REQUIRE_OK(app.context().world->add<renderer::camera_component>(camera));
+        // One write to initialise just that camera's GPU state, then back to normal.
+        CHECK(writes() == steady + 1);
+        CHECK(writes() == steady);
+        app.shutdown();
+    }
+
+    TEST_CASE("renderer_subsystem - camera captures and Scene sample separate positions and match only exposure") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &instance = CONJURE_REQUIRE_NOT_NULL(app.context().renderer);
+        const auto camera = create_camera(app); // (0, 1, 5), well outside the local volume
+        auto &world = *app.context().world;
+        renderer::render_settings_component level = {};
+        level.overridePostProcess = true;
+        level.postProcess.exposureCompensation = 1.0f;
+        const auto owner = create_settings_entity(app, core::uuid(0, 1), level);
+        renderer::post_process_volume_component effect = {};
+        effect.overrideExposureCompensation = true;
+        effect.exposureCompensation = 5.0f;
+        effect.overrideBloomIntensity = true;
+        effect.bloomIntensity = 0.75f;
+        effect.overrideSsaoIntensity = true;
+        effect.ssaoIntensity = 3.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::post_process_volume_component>(owner, effect));
+        CONJURE_REQUIRE_OK(app.step_frame());
+
+        // A queued camera has a stale position inside the volume. Extraction refreshes its pose.
+        renderer::render_view capture = {};
+        capture.poseCamera = camera.to_u64();
+        instance.submit_view(capture);
+        renderer::render_view local = {};
+        local.cameraPosition.x = 1.5f;
+        instance.submit_view(local);
+        local.matchGameExposure = true;
+        instance.submit_view(local);
+
+        auto &subsystem = CONJURE_REQUIRE_NOT_NULL(renderer_subsystem::find(app.subsystems()));
+        render_extract_runner extraction(app.context(), subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        const auto views = instance.submitted_views();
+        REQUIRE(views.size() == 3);
+        const auto settings = [&](usize index) {
+            return renderer::effective_view_settings(
+              extracted.postProcess, extracted.ssao, views[index], extracted.regions
+            );
+        };
+        CHECK(settings(0).postProcess.exposureCompensation == 1.0f);
+        CHECK(settings(1).postProcess.exposureCompensation == 3.0f);
+        CHECK(settings(1).ssao.intensity == 2.0f);
+        CHECK(settings(2).postProcess.exposureCompensation == 1.0f);
+        CHECK(settings(2).postProcess.bloomIntensity == settings(1).postProcess.bloomIntensity);
+        CHECK(settings(2).ssao == settings(1).ssao);
+        world.get<renderer::camera_component>(camera)->postProcess = false;
+        extraction.run(extracted);
+        CHECK(has_flag(views[2].flags, renderer::view_flags::NO_POST_PROCESS));
+        CHECK_FALSE(has_flag(views[1].flags, renderer::view_flags::NO_POST_PROCESS));
+    }
+
+    TEST_CASE("renderer_subsystem - no volumes leave warmed extraction and sampling allocation free") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_UNUSED(create_camera(app));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        auto &subsystem = CONJURE_REQUIRE_NOT_NULL(renderer_subsystem::find(app.subsystems()));
+        render_extract_runner extraction(app.context(), subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        renderer::render_view view = {};
+        view.settingsOverride = renderer::view_settings_override_flags::POST_PROCESS;
+        view.postProcess.manualEv100 = 6.0f;
+        for (u32 frame = 0; frame < 3; ++frame) {
+            allocation_scope scope = {};
+            extraction.run(extracted);
+            const auto sampled = renderer::effective_view_settings(
+              extracted.postProcess, extracted.ssao, view, extracted.regions
+            );
+            CHECK(scope.allocation_count() == 0);
+            CHECK(extracted.regions.empty());
+            CHECK(extracted.regions.capacity() == 0);
+            CHECK(sampled.postProcess == view.postProcess);
+            CHECK(sampled.ssao == extracted.ssao);
+        }
     }
 
     TEST_CASE("renderer_subsystem - a steady-state extraction with settings components allocates nothing") {

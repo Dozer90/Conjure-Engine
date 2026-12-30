@@ -206,6 +206,7 @@ current window; `widget_scope::paint()` also records the texts it draws to that 
 | `fill(rect, fill_token)` | a chrome fill: flat, linear, or radial (`paint_theme_fill`) |
 | `stroke`, `ring`, `dashed` | an outline inside the rectangle, a ring outside it (the focus ring), a dashed outline |
 | `line`, `dashed_line`, `polyline`, `dot`, `circle` | crisp lines, dashed lines, open lines, and filled and outlined circles |
+| `polygon(points, fill, edge, thickness)` | a filled and outlined convex shape through 3 to 16 points, clockwise on the screen, in tokens or in literal colours |
 | `icon(name, position, size, token)` | an icon of the registry; `currentColor` takes the token |
 | `image(texture, rect, uvMin, uvMax)` | a texture of the ImGui renderer, such as a scene picture |
 | `text(role, position, token, text)`, `text_in(role, rect, token, text, align, cut)` | text in a type role; `text_in` centres it vertically and ends it in an ellipsis where it does not fit, after a character or, with `text_cut::WORDS`, after a whole word |

@@ -201,7 +201,7 @@ so it moves only with the submitted frames.
 
 Only a view with an outline request can add `selection_mask` and `selection_edge`. On the first request
 `pipeline_cache::ensure_selection` builds three pipelines before the frame opens. With no matching visible
-instances or sprite quads the graph has neither pass. The view borrows the main draw list's transforms,
+instances or sprite quads the graph omits the mask. The view borrows the main draw list's transforms,
 material bindings and sorted sprite vertices. Contiguous selected mesh instances keep a single draw call
 across group boundaries. Their group number occupies the spare component of `gpu::instance::normal2`.
 
@@ -213,6 +213,12 @@ numbers after scene AA and before the blit. This leaves a seam between touching 
 edge without outlining the occluder itself. The projected bounds limit rasterisation and compositing.
 The mask takes four samples per pixel through 3840 × 2160 when the device can double each dimension.
 Larger views take one. Both scratch targets and the mask binding use the short eviction window during resizing.
+
+A selected Post Process Volume can request the edge pass alone. Before drawing the contours it
+composites each volume within its screen bounds. The same pipeline reads resolved opaque depth at t0
+and five float4s per volume at t2. The tint tracks the rise and fall of the volume's weight along the
+visible ray. A camera inside sees the normal picture. The shape and its local offset share the signed
+scale and rotation of the extracted pose, including when an unevenly scaled parent introduces shear.
 
 ### Steady-state frames allocate nothing
 
@@ -488,6 +494,15 @@ holding the id follows the resize.
   its own too: the target's depth then reads 0, as where nothing was drawn (`render_target.h`).
 - The rectangle the exposure histogram meters (the whole view) travels in the draw push constants. Pixels nothing drew
   into (HDR alpha 0) do not count, and with none drawn into the last exposure holds.
+- `effective_view_settings` blends `render_scene::regions` (Post Process Volumes) at `render_view::cameraPosition`, low
+  priority first, before the view's own group overrides. Numbers follow `region_weight`. Modes, looks, and switches change
+  at a weight of 0.5.
+- The first region switches automatic exposure from a buffer per view position to one per camera and target
+  (`exposure::histories`). There are `MAX_VIEWS` (8) buffers, and the least recently used absent pair makes room for a new
+  one. A pair that leaves manual exposure starts at its compensated manual EV100. The buffer is seeded before the MSAA
+  resolve, which reads the exposure ahead of the meter. `gpu::exposure_state::valid` marks a real sample, because an EV100
+  of 0 is one. Destroying the target or calling `forget_camera_exposure` drops the history. Once none is left, the buffer
+  per view position returns.
 
 ## Image decoding and JPEG XL
 

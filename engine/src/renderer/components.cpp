@@ -5,6 +5,11 @@
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_info.h"
 
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
 #include <utility>
 
 using namespace conjure;
@@ -245,6 +250,104 @@ render_view conjure::renderer::make_camera_view(
     return view;
 }
 
+post_process_shape conjure::renderer::make_post_process_shape(
+  const post_process_volume_component &volume,
+  const math::transform &pose
+) noexcept {
+    // Use the same signed scale and rotation for dimensions and offset even if a parent introduces shear.
+    post_process_shape shape = {};
+    shape.centre = pose.transform_point(volume.offset);
+    shape.fadeDistance = std::max(0.0f, volume.fadeDistance);
+    const auto scale = glm::abs(pose.scale);
+    if (volume.shape == volume_shape::SPHERE) {
+        shape.radius = volume.radius * std::max({scale.x, scale.y, scale.z});
+    } else {
+        shape.halfSize = volume.size * 0.5f * scale;
+        shape.worldToBox = glm::transpose(glm::mat3_cast(pose.rotation));
+    }
+    return shape;
+}
+
+std::optional<post_process_region> conjure::renderer::make_post_process_region(
+  const post_process_volume_component &volume,
+  const math::mat4 &world
+) noexcept {
+    post_process_region region = {};
+    bool any = false;
+    const auto set = [&](std::optional<f32> &target, bool use, f32 value, f32 low, f32 high) {
+        if (use && std::isfinite(value)) {
+            target = std::clamp(value, low, high);
+            any = true;
+        }
+    };
+    set(region.manualEv100, volume.overrideManualEv100, volume.manualEv100, MIN_EV100, MAX_EV100);
+    set(region.exposureCompensation, volume.overrideExposureCompensation, volume.exposureCompensation,
+      -MAX_EXPOSURE_COMPENSATION, MAX_EXPOSURE_COMPENSATION);
+    set(region.adaptationSpeedUp, volume.overrideAdaptationSpeedUp, volume.adaptationSpeedUp,
+      0.0f, MAX_ADAPTATION_SPEED);
+    set(region.adaptationSpeedDown, volume.overrideAdaptationSpeedDown, volume.adaptationSpeedDown,
+      0.0f, MAX_ADAPTATION_SPEED);
+    set(region.minEv100, volume.overrideMinEv100, volume.minEv100, MIN_EV100, MAX_EV100);
+    set(region.maxEv100, volume.overrideMaxEv100, volume.maxEv100, MIN_EV100, MAX_EV100);
+    set(region.bloomIntensity, volume.overrideBloomIntensity, volume.bloomIntensity, 0.0f, MAX_BLOOM_INTENSITY);
+    set(region.reinhardWhitePoint, volume.overrideReinhardWhitePoint, volume.reinhardWhitePoint,
+      MIN_REINHARD_WHITE_POINT, MAX_REINHARD_WHITE_POINT);
+    set(region.ssaoRadius, volume.overrideSsaoRadius, volume.ssaoRadius, MIN_SSAO_RADIUS, MAX_SSAO_RADIUS);
+    set(region.ssaoIntensity, volume.overrideSsaoIntensity, volume.ssaoIntensity, 0.0f, MAX_SSAO_INTENSITY);
+    set(region.ssaoThickness, volume.overrideSsaoThickness, volume.ssaoThickness, 0.0f, 1.0f);
+    if (volume.overrideExposure) {
+        region.exposure = volume.exposure;
+        any = true;
+    }
+    if (volume.overrideTonemap) {
+        region.tonemap = volume.tonemap;
+        any = true;
+    }
+    if (volume.overrideAgxLook) {
+        region.agxLook = volume.agxLook;
+        any = true;
+    }
+    if (volume.overrideBloomEnabled) {
+        region.bloomEnabled = volume.bloomEnabled;
+        any = true;
+    }
+    if (volume.overrideSsaoEnabled) {
+        region.ssaoEnabled = volume.ssaoEnabled;
+        any = true;
+    }
+    if (!any || !std::isfinite(volume.fadeDistance)) {
+        return std::nullopt;
+    }
+    const auto positive = [](math::vec3 size) {
+        return size.x > 0.0f && size.y > 0.0f && size.z > 0.0f &&
+          std::isfinite(size.x) && std::isfinite(size.y) && std::isfinite(size.z);
+    };
+    const auto pose = math::transform::from_matrix(world);
+    const auto scale = glm::abs(pose.scale);
+    if (!positive(scale)) {
+        return std::nullopt;
+    }
+    // A rotated child can have three nonzero columns even under a parent flattened to a plane.
+    const auto axes = math::mat3(
+      math::vec3(world[0]) / scale.x, math::vec3(world[1]) / scale.y, math::vec3(world[2]) / scale.z
+    );
+    if (math::nearly_zero(glm::determinant(axes))) {
+        return std::nullopt;
+    }
+    static_cast<post_process_shape &>(region) = make_post_process_shape(volume, pose);
+    if (volume.shape == volume_shape::SPHERE) {
+        if (!(region.radius > 0.0f) || !std::isfinite(region.radius)) {
+            return std::nullopt;
+        }
+    } else if (volume.shape != volume_shape::BOX || !positive(region.halfSize)) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(region.centre.x) || !std::isfinite(region.centre.y) || !std::isfinite(region.centre.z)) {
+        return std::nullopt;
+    }
+    return region;
+}
+
 core::result<void> conjure::renderer::register_components(core::reflect::type_registry &registry) {
     CONJURE_TRY(register_enum<projection_type>(registry));
     CONJURE_TRY(register_enum<light_type>(registry));
@@ -271,5 +374,7 @@ core::result<void> conjure::renderer::register_components(core::reflect::type_re
     CONJURE_TRY(register_struct<post_process_component>(registry));
     CONJURE_TRY(register_struct<sprite_animation_component>(registry));
     CONJURE_TRY(register_struct<particle_emitter_component>(registry));
+    CONJURE_TRY(register_enum<volume_shape>(registry));
+    CONJURE_TRY(register_struct<post_process_volume_component>(registry));
     return core::result<void>();
 }

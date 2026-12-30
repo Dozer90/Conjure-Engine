@@ -17,6 +17,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <span>
 #include <thread>
 #include <vector>
@@ -109,6 +110,25 @@ namespace conjure::renderer {
     };
 
     /// <summary>
+    /// World-space bounds of a Post Process Volume. A positive radius
+    /// denotes a sphere, otherwise halfSize gives the box extents along the three rotated axes.
+    /// </summary>
+    struct post_process_shape {
+        math::vec3 centre = math::vec3(0.0f);
+        math::mat3 worldToBox = math::mat3(1.0f);
+        math::vec3 halfSize = math::vec3(0.0f);
+        f32 radius = 0.0f;
+        f32 fadeDistance = 0.0f;
+
+        [[nodiscard]] bool operator==(const post_process_shape &other) const noexcept = default;
+    };
+
+    /// <summary>
+    /// Blend strength at a world point, including the rounded transition along box edges.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 region_weight(const post_process_shape &region, const math::vec3 &point) noexcept;
+
+    /// <summary>
     /// An optional selection overlay for an individual view. Members are unique and ordered by entityId.
     /// Colour is straight-alpha display sRGB and width is measured in pixels of the view's target.
     /// </summary>
@@ -116,6 +136,7 @@ namespace conjure::renderer {
         std::vector<outline_member> members = {};
         core::rgba8 colour = {};
         f32 width = 2.0f;
+        std::vector<post_process_shape> volumes = {};
     };
 
     struct render_view {
@@ -159,6 +180,11 @@ namespace conjure::renderer {
         // For a view submitted before transforms run, the engine can take the pose from a scene camera
         // at extraction (packed entity index and generation). Zero or a gone camera keeps the supplied pose.
         u64 poseCamera = 0;
+        // The lit Scene panel may borrow the game's exposure at its camera, keeping its own bloom and AO.
+        bool matchGameExposure = false;
+        // Stable camera identity for adaptation, paired with target. The engine uses the packed entity,
+        // including its generation. Zero uses poseCamera or, for a free camera, the destination alone.
+        u64 exposureCamera = 0;
     };
 
     /// <summary>
@@ -172,14 +198,43 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// The given scene groups with each group the view names in settingsOverride replaced by the view's own,
+    /// A placed volume with the enabled settings shared by all views of one extracted scene.
+    /// </summary>
+    struct post_process_region : post_process_shape {
+        std::optional<f32> manualEv100 = std::nullopt;
+        std::optional<f32> exposureCompensation = std::nullopt;
+        std::optional<f32> adaptationSpeedUp = std::nullopt;
+        std::optional<f32> adaptationSpeedDown = std::nullopt;
+        std::optional<f32> minEv100 = std::nullopt;
+        std::optional<f32> maxEv100 = std::nullopt;
+        std::optional<f32> bloomIntensity = std::nullopt;
+        std::optional<f32> reinhardWhitePoint = std::nullopt;
+        std::optional<f32> ssaoRadius = std::nullopt;
+        std::optional<f32> ssaoIntensity = std::nullopt;
+        std::optional<f32> ssaoThickness = std::nullopt;
+        std::optional<exposure_mode> exposure = std::nullopt;
+        std::optional<tonemap_operator> tonemap = std::nullopt;
+        std::optional<agx_look> agxLook = std::nullopt;
+        std::optional<bool> bloomEnabled = std::nullopt;
+        std::optional<bool> ssaoEnabled = std::nullopt;
+    };
+
+    /// <summary>
+    /// Copies only the exposure controls, leaving the destination's bloom and tone mapping intact.
+    /// </summary>
+    CONJURE_API void match_exposure(post_process_settings &destination, const post_process_settings &source) noexcept;
+
+    /// <summary>
+    /// The given scene groups blended with regions in order at the view position, then replaced for
+    /// each group the view names in settingsOverride by the view's own,
     /// unsanitised. Turning post-processing off (view_flags::NO_POST_PROCESS) and debugMode are not applied
     /// here: the result is the configured values.
     /// </summary>
     [[nodiscard]] CONJURE_API view_render_settings effective_view_settings(
       const post_process_settings &scenePostProcess,
       const ssao_settings &sceneSsao,
-      const render_view &view
+      const render_view &view,
+      std::span<const post_process_region> regions = {}
     ) noexcept;
 
     struct CONJURE_API render_scene {
@@ -203,6 +258,8 @@ namespace conjure::renderer {
         shadow_settings shadows = {};
         ssao_settings ssao = {};
         anti_aliasing_settings antiAliasing = {};
+        // Low priority first. Ties end with the lowest scene GUID, then the lowest entity index.
+        std::vector<post_process_region> regions = {};
         debug_draw_buffer debugDraw = {};
         // The game UI's draw lists (docs/design/19_ui_system.md 13.2), drawn by ui_pass after the blit of the last
         // view of the frame into each list's target, or after the clear of the UI-only view a game-picture list's

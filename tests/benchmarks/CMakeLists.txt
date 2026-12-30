@@ -108,6 +108,12 @@ if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
         renderer.particle_overlap_4k
         engine.full_frame_10k_transform_render
         engine.render_extract_8_views
+        engine.post_volumes_empty_1_view
+        engine.post_volumes_empty_2_views
+        engine.post_volumes_sparse_100_1_view
+        engine.post_volumes_sparse_100_2_views
+        engine.post_volumes_overlap_100_1_view
+        engine.post_volumes_overlap_100_2_views
     )
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::renderer conjure::rhi)
 endif()

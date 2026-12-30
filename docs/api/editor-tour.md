@@ -394,6 +394,23 @@ Some actions need a single entity and are greyed out: renaming, **Add Component*
 prefab buttons. During Play, so are the pins. Scripts still belong to the entity you selected last: you see its scripts, and
 a change to them reaches that entity alone.
 
+#### Settings of a Post Process Volume
+
+A **Post Process Volume** [changes the picture in one area](post-processing.md#change-the-picture-in-one-area). Its
+settings stand under **Exposure**, **Tone Mapping**, **Bloom**, and **Ambient Occlusion**, and each has a tick in front
+of its value:
+
+- **Tick a setting to use it.** Without the tick, the value is greyed out and changes nothing. The volume keeps the
+  number, so it is there when you tick the setting again. The name of a ticked setting is bright even while its value is
+  the default one.
+- **The menu of a row works on both.** **Reset to default** resets the tick and the value in one step to undo. **Paste
+  value** ticks the setting too. **Copy value** copies the value alone, so you can paste it into any property it fits.
+- **A pin keeps both.** While the game plays, the pin of a row keeps its tick and its value when you press Stop.
+
+With several volumes selected, a tick that is on for only some of them shows a dash. Click it to tick the setting on all
+of them. You can change the value once it is ticked on every volume. **Size** shows while all of them are boxes, and
+**Radius** while all are spheres.
+
 #### Doors, Wheels, Lifts, and Drawers
 
 Give the moving object a solid collider and a **Rigid body** with **Motion type** set to **Dynamic**.
@@ -1215,6 +1232,24 @@ range, or the Rotate step for a cone ([Snapping](#snapping)). Escape puts the ol
 For a point light, **Attenuation** sets how it fades beyond **Inner Range**. Choose **Natural** for
 light that falls off with the square of the distance, or **Smooth** to adjust **Falloff** yourself.
 
+#### Handles of a Post Process Volume
+
+While **Icons** is on, thin lines show the shape of every [Post Process
+Volume](post-processing.md#change-the-picture-in-one-area), fainter for those you haven't selected. A dashed line around
+a selected one shows where its fade ends, and a tint fills the space it covers. The dashed line and the tint go away
+while the camera is inside the shape, so you see the picture as it is there.
+
+Choose the **Select** tool and turn on **Gizmos** to change the volume you selected last:
+
+- **Size.** Drag the dot that stands out from a side of a box. Only that side moves, and the opposite one stays where it
+  is: the volume changes its **Size** and **Offset** together, and the entity keeps its place.
+- **Radius.** Drag the dot that stands out from a sphere.
+- **Fade.** Drag the hollow dot where the fade ends.
+
+The value shows beside the pointer. Hold Ctrl to follow the Move step ([Snapping](#snapping)), or press Escape to put the
+old values back. Each drag is one step to undo. The handles are hidden while the camera is inside the shape, and while
+the volume looks very small.
+
 ### Snapping
 
 The magnet button on the toolbar turns snapping on and off; it is lit while it is on. The number joined to it is the
@@ -1248,8 +1283,8 @@ Hover over an icon in the strip across the top of the Scene panel to see its nam
 | **Grid** | the ground grid, under the scene | on |
 | **Bounds** | a box around each entity | off |
 | **Physics** | the shapes of the colliders, dashed for a trigger, and the joints | off |
-| **Icons** | show lights, cameras, sounds and particle emitters. Set their size in [View Options](#view-options) | on |
-| **Gizmos** | the move, rotate, and scale handles, a selected light's dots, and an orthographic game camera's frame with its name | on |
+| **Icons** | show lights, cameras, sounds, particle emitters, and Post Process Volumes. Set their size in [View Options](#view-options) | on |
+| **Gizmos** | the move, rotate, and scale handles, the dots of a selected light or Post Process Volume, and an orthographic game camera's frame with its name | on |
 | **Info** | a card of numbers in the top-left corner (frame, time, CPU and GPU time, draw calls, sprites, and entities) and the point under the pointer in the bottom-left corner, with the zoom in 2D | off |
 
 The **Shading** icon takes the accent colour while it shows Ambient occlusion, so you can tell the view is not lit
@@ -1262,9 +1297,14 @@ mapping, and the lit view skips them too. Switch **Match game exposure** off whe
 work in: the view then takes its brightness from a **Render settings** component in the scene, or from the project's
 **Post process** settings. The editor remembers your choice.
 
+[Post Process Volumes](post-processing.md#change-the-picture-in-one-area) show in the lit 3D view too, when the Scene
+view's own camera is in them. Only the exposure comes from the volumes around the game's camera while **Match game
+exposure** is on.
+
 With **Icons** on, an entity with several of these components gets one mark. The editor checks the light,
 camera, sound source and particle emitter in that order and draws the first one switched on. If all are off,
-it dims the mark of the first one it finds, and its shape if it has one.
+it dims the mark of the first one it finds, and its shape if it has one. A Post Process Volume gets a mark when its
+entity has none of these, and always shows its shape.
 
 <!-- screenshot: editor-tour/shading-menu: the Shading menu open under its icon, Lit checked; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
 ![The Shading menu, with Lit checked](images/editor-tour/shading-menu.jxl)

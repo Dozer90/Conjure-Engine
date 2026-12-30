@@ -12,6 +12,10 @@
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/component.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/render_scene.h"
+#endif
+
 #include <array>
 #include <optional>
 #include <span>
@@ -86,6 +90,23 @@ namespace conjure::editor {
         math::mat3 axes = math::mat3(1.0f);
     };
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    struct volume_target {
+        renderer::post_process_shape shape = {};
+        core::uuid guid = {};
+        ecs::entity entity = {};
+        ecs::component_id component = {};
+        math::vec3 scale = math::vec3(1.0f);
+        math::vec3 size = math::vec3(0.0f);
+        math::vec3 offset = math::vec3(0.0f);
+        f32 radius = 0.0f;
+        bool sphere = false;
+        bool active = true;
+
+        [[nodiscard]] bool operator==(const volume_target &) const noexcept = default;
+    };
+#endif
+
     // Keep the placed scene between pictures. A camera move only refits and reorders it.
     class scene_view_items {
         private:
@@ -129,7 +150,7 @@ namespace conjure::editor {
             inputs mInputs = {};
             u64 mSince = 0;
             u32 mTransforms = 0;
-            std::array<ecs::component_id, 10> mColumns = {};
+            std::array<ecs::component_id, 11> mColumns = {};
             std::vector<publication> mMeshes = {};
             std::vector<origin> mOrigins = {};
             std::vector<placed_box> mPlaced = {};
@@ -146,12 +167,21 @@ namespace conjure::editor {
             overlay_walk mWalk = {};
             std::vector<scene_icon> mIcons = {};
             std::vector<object_shape> mShapes = {};
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            std::vector<volume_target> mVolumes = {};
+#endif
             std::vector<scene_mark> mMarks = {};
             usize mVisible = 0;   // visible icons first, then placements for selection rings alone
             bool mKeepRings = false;
             std::optional<shape_target> mTarget = {};
 
         public:
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            [[nodiscard]] std::span<const volume_target> volumes() const noexcept {
+                return mVolumes;
+            }
+#endif
+
             [[nodiscard]] const std::optional<shape_target> &target() const noexcept {
                 return mTarget;
             }

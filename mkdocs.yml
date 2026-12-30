@@ -1326,6 +1326,7 @@ nav:
                   - "mesh_renderer_component": handbook/engine/renderer/components/mesh-renderer-component.md
                   - "particle_emitter_component": handbook/engine/renderer/components/particle-emitter-component.md
                   - "post_process_component": handbook/engine/renderer/components/post-process-component.md
+                  - "post_process_volume_component": handbook/engine/renderer/components/post-process-volume-component.md
                   - "render_settings_component": handbook/engine/renderer/components/render-settings-component.md
                   - "resolved_render_settings": handbook/engine/renderer/components/resolved-render-settings.md
                   - "scene_settings_candidate": handbook/engine/renderer/components/scene-settings-candidate.md
@@ -1413,6 +1414,7 @@ nav:
                   - "outline_member": handbook/engine/renderer/render-scene/outline-member.md
                   - "particle": handbook/engine/renderer/render-scene/particle.md
                   - "particle_group": handbook/engine/renderer/render-scene/particle-group.md
+                  - "post_process_region": handbook/engine/renderer/render-scene/post-process-region.md
                   - "render_scene": handbook/engine/renderer/render-scene/render-scene.md
                   - "render_scene_pair": handbook/engine/renderer/render-scene/render-scene-pair.md
                   - "render_view": handbook/engine/renderer/render-scene/render-view.md

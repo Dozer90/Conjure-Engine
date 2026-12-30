@@ -351,8 +351,8 @@ queue the view, and `shown_texture()` for the texture to draw. The rules every o
 Without the renderer compiled in, `render()` queues nothing. Without a window there is no ImGui renderer: the view is
 still drawn when a renderer exists (tests on the null device), and nothing is shown.
 
-**View order.** The renderer keeps per-view state by view index (auto-exposure history, the shadow atlas's
-importance). The Scene panel queues the editor camera in `update()` every frame it is open, its hidden tab included,
+**View order.** The renderer keeps per-view state by view index (the shadow atlas's importance and, until a scene has a
+Post Process Volume, the [exposure history](../engine/renderer/guides/rendering-a-frame.md#exposure-history)). The Scene panel queues the editor camera in `update()` every frame it is open, its hidden tab included,
 and the Game panel queues `resolve_camera_view(context, "game", ...)` while it draws, so the editor camera is always
 the first view and the game camera the second, whichever tab is in front.
 
@@ -395,6 +395,15 @@ a switched tab cannot leave the undo transaction open. The view-axes disc, the s
 the picture's room in that order (`scene_overlay`). While playing or paused, the play outline, 2 px of the play
 colour around the picture, is stroked last in the picture's own clip, so it stays closed on all four sides over the
 marks, the gizmo's handles and every overlay. The outline alone marks play.
+
+**Post Process Volumes.** While Icons is on, `volume_overlay` draws every volume as lines in the accent: the edges of a box,
+or the rings and the outline of a sphere, fainter while unselected. A selected one adds a dashed line around its fade, and
+the panel puts its shape in the view's `selection_outline::volumes`, from which the renderer draws the tint. The lines and
+the dots are computed again only when the view, a shape, the selection, or the held dot changes. With the Select tool and
+Gizmos on, the primary volume has dots for Size, Radius, and Fade, in 2D as well. They are hidden while the camera is
+inside the shape, and while the volume covers less than 48 px in both directions. `light_handles` drags them as it does a
+light's. A Size dot writes Size and Offset in one coalesced `component.set_many`, so the opposite side stays in place.
+Radius and Fade write one `component.set`.
 
 **The axis disc.** In 3D a ball turns the camera about the view target and the centre dot reverses the view.
 The triangle opens View Options. The switches under **Scene View** set whether the turn takes 0.3 s or happens at once
@@ -447,6 +456,9 @@ scene revision. The Persist panel's tab badge counts the pins; no toolbar contro
   are cached until the scene revision, `marker_version()` or `simulation_frame()` moves: a running game changes
   values without a command, so the key moves every simulated frame, and a paused session reads nothing until a
   command or a pin.
+- **A Post Process Volume's** settings are two fields each, a tick and a value, on one row (`volume_rows`). The row shows the
+  change dot when either field changed. Its pin pins both, and a click on a half pinned row adds the missing half. The
+  Persist panel's go-to request for the tick's field leads to the same row (`volume_rows::reveal_key`).
 - **The Hierarchy** keeps two marker columns at the right edge of every row in play, filled or not, so they line up
   down the tree (`kit::tree_row::markers`): the change dot at the edge and the pin just left of it, the child count
   left of both. No text names a pin. The pin shows while a pin names the entity (`PINNED`), and the dot while an

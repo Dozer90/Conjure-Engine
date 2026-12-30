@@ -23,17 +23,16 @@
 #include "conjure/core/uuid.h"
 
 #include <array>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
 
 // Component data for the ECS (docs/design/02_renderer.md 4.2, R7). Plain reflected structs; this module
 // never includes ecs. The engine's renderer_subsystem registers the mesh renderer, sprite, camera, light,
-// environment, render_settings, post_process, sprite_animation, and particle_emitter. It maps the first five onto
-// the render_scene structs, resolving asset references through renderer::find_*, and resolves the two
-// rendering-settings components through the pure functions below (choose_scene_settings, resolve_scene_settings,
-// make_camera_view), which any other caller with ECS access can use; the editor and the bindings call
-// make_camera_view.
+// environment, render_settings, post_process, sprite_animation, particle_emitter, and post_process_volume.
+// It maps the first five onto the render_scene structs, resolving asset references through renderer::find_*,
+// and resolves scene settings, local volumes, and camera overrides through the pure functions below.
 
 namespace conjure::renderer {
 
@@ -119,6 +118,80 @@ namespace conjure::renderer {
 
         [[nodiscard]] bool operator==(const post_process_component &other) const noexcept = default;
     };
+
+    /// <summary>
+    /// The boundary where a volume reaches full strength, centred on its entity.
+    /// </summary>
+    enum class volume_shape : u8 {
+        BOX,
+        SPHERE
+    };
+
+    /// <summary>
+    /// Local changes to the picture, sampled at the camera. Only checked fields contribute.
+    /// Numbers fade continuously. Modes, looks and on/off controls switch at half weight.
+    /// Larger priorities blend later. The camera's own group overrides take precedence.
+    /// Dimensions are local metres. The transition outside the boundary is in world metres.
+    /// </summary>
+    struct post_process_volume_component {
+        volume_shape shape = volume_shape::BOX;
+        math::vec3 size = math::vec3(2.0f);
+        f32 radius = 1.0f;
+        math::vec3 offset = math::vec3(0.0f);
+        i32 priority = 0;
+        f32 fadeDistance = 1.0f;
+        bool overrideManualEv100 = false;
+        f32 manualEv100 = post_process_settings{}.manualEv100;
+        bool overrideExposureCompensation = false;
+        f32 exposureCompensation = post_process_settings{}.exposureCompensation;
+        bool overrideAdaptationSpeedUp = false;
+        f32 adaptationSpeedUp = post_process_settings{}.adaptationSpeedUp;
+        bool overrideAdaptationSpeedDown = false;
+        f32 adaptationSpeedDown = post_process_settings{}.adaptationSpeedDown;
+        bool overrideMinEv100 = false;
+        f32 minEv100 = post_process_settings{}.minEv100;
+        bool overrideMaxEv100 = false;
+        f32 maxEv100 = post_process_settings{}.maxEv100;
+        bool overrideBloomIntensity = false;
+        f32 bloomIntensity = post_process_settings{}.bloomIntensity;
+        bool overrideReinhardWhitePoint = false;
+        f32 reinhardWhitePoint = post_process_settings{}.reinhardWhitePoint;
+        bool overrideSsaoRadius = false;
+        f32 ssaoRadius = ssao_settings{}.radius;
+        bool overrideSsaoIntensity = false;
+        f32 ssaoIntensity = ssao_settings{}.intensity;
+        bool overrideSsaoThickness = false;
+        f32 ssaoThickness = ssao_settings{}.thickness;
+        bool overrideExposure = false;
+        exposure_mode exposure = post_process_settings{}.exposure;
+        bool overrideTonemap = false;
+        tonemap_operator tonemap = post_process_settings{}.tonemap;
+        bool overrideAgxLook = false;
+        agx_look agxLook = post_process_settings{}.agxLook;
+        bool overrideBloomEnabled = false;
+        bool bloomEnabled = post_process_settings{}.bloomEnabled;
+        bool overrideSsaoEnabled = false;
+        bool ssaoEnabled = ssao_settings{}.enabled;
+
+        [[nodiscard]] bool operator==(const post_process_volume_component &other) const noexcept = default;
+    };
+
+    /// <summary>
+    /// Places the shape independently of its settings, so a volume can be edited before its first override.
+    /// </summary>
+    [[nodiscard]] CONJURE_API post_process_shape make_post_process_shape(
+      const post_process_volume_component &volume,
+      const math::transform &pose
+    ) noexcept;
+
+    /// <summary>
+    /// Converts the enabled values and interpolated pose once for all views. A collapsed or empty
+    /// volume has no region.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<post_process_region> make_post_process_region(
+      const post_process_volume_component &volume,
+      const math::mat4 &world
+    ) noexcept;
 
     /// <summary>
     /// A named pose or clip from the Sprite's own sheet. Contains only the four authored fields.
@@ -229,6 +302,7 @@ namespace conjure::renderer {
     static_assert(std::is_trivially_copyable_v<render_settings_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<post_process_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<particle_emitter_component>, "components are memcpy relocated");
+    static_assert(std::is_trivially_copyable_v<post_process_volume_component>, "components are memcpy relocated");
 
     inline constexpr std::string_view MESH_RENDERER_COMPONENT_TYPE_NAME = "conjure.renderer.mesh_renderer";
     inline constexpr std::string_view SPRITE_COMPONENT_TYPE_NAME = "conjure.renderer.sprite";
@@ -239,6 +313,7 @@ namespace conjure::renderer {
     inline constexpr std::string_view POST_PROCESS_COMPONENT_TYPE_NAME = "conjure.renderer.post_process";
     inline constexpr std::string_view SPRITE_ANIMATION_COMPONENT_TYPE_NAME = "conjure.renderer.sprite_animation";
     inline constexpr std::string_view PARTICLE_EMITTER_COMPONENT_TYPE_NAME = "conjure.renderer.particle_emitter";
+    inline constexpr std::string_view POST_PROCESS_VOLUME_TYPE_NAME = "conjure.renderer.post_process_volume";
 
     /// <summary>
     /// The layer a resolved group came from.
@@ -398,6 +473,48 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_component, "conjure.rende
     CONJURE_FIELD(overridePostProcess),
     CONJURE_FIELD(overrideSsao),
     CONJURE_FIELD(postProcess), CONJURE_FIELD(ssao));
+CONJURE_REFLECT_ENUM(conjure::renderer::volume_shape, "conjure.renderer.volume_shape", BOX, SPHERE);
+CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_volume_component, "conjure.renderer.post_process_volume",
+    CONJURE_FIELD(shape),
+    CONJURE_FIELD(size, .min = 0.0),
+    CONJURE_FIELD(radius, .min = 0.0),
+    CONJURE_FIELD(offset),
+    CONJURE_FIELD(priority),
+    CONJURE_FIELD(fadeDistance, .min = 0.0),
+    CONJURE_FIELD(overrideManualEv100),
+    CONJURE_FIELD(manualEv100, .min = conjure::renderer::MIN_EV100, .max = conjure::renderer::MAX_EV100),
+    CONJURE_FIELD(overrideExposureCompensation),
+    CONJURE_FIELD(exposureCompensation, .min = -conjure::renderer::MAX_EXPOSURE_COMPENSATION,
+      .max = conjure::renderer::MAX_EXPOSURE_COMPENSATION),
+    CONJURE_FIELD(overrideAdaptationSpeedUp),
+    CONJURE_FIELD(adaptationSpeedUp, .min = 0.0, .max = conjure::renderer::MAX_ADAPTATION_SPEED),
+    CONJURE_FIELD(overrideAdaptationSpeedDown),
+    CONJURE_FIELD(adaptationSpeedDown, .min = 0.0, .max = conjure::renderer::MAX_ADAPTATION_SPEED),
+    CONJURE_FIELD(overrideMinEv100),
+    CONJURE_FIELD(minEv100, .min = conjure::renderer::MIN_EV100, .max = conjure::renderer::MAX_EV100),
+    CONJURE_FIELD(overrideMaxEv100),
+    CONJURE_FIELD(maxEv100, .min = conjure::renderer::MIN_EV100, .max = conjure::renderer::MAX_EV100),
+    CONJURE_FIELD(overrideBloomIntensity),
+    CONJURE_FIELD(bloomIntensity, .min = 0.0, .max = conjure::renderer::MAX_BLOOM_INTENSITY),
+    CONJURE_FIELD(overrideReinhardWhitePoint),
+    CONJURE_FIELD(reinhardWhitePoint, .min = conjure::renderer::MIN_REINHARD_WHITE_POINT,
+      .max = conjure::renderer::MAX_REINHARD_WHITE_POINT),
+    CONJURE_FIELD(overrideSsaoRadius),
+    CONJURE_FIELD(ssaoRadius, .min = conjure::renderer::MIN_SSAO_RADIUS, .max = conjure::renderer::MAX_SSAO_RADIUS),
+    CONJURE_FIELD(overrideSsaoIntensity),
+    CONJURE_FIELD(ssaoIntensity, .min = 0.0, .max = conjure::renderer::MAX_SSAO_INTENSITY),
+    CONJURE_FIELD(overrideSsaoThickness),
+    CONJURE_FIELD(ssaoThickness, .min = 0.0, .max = 1.0),
+    CONJURE_FIELD(overrideExposure),
+    CONJURE_FIELD(exposure),
+    CONJURE_FIELD(overrideTonemap),
+    CONJURE_FIELD(tonemap),
+    CONJURE_FIELD(overrideAgxLook),
+    CONJURE_FIELD(agxLook),
+    CONJURE_FIELD(overrideBloomEnabled),
+    CONJURE_FIELD(bloomEnabled),
+    CONJURE_FIELD(overrideSsaoEnabled),
+    CONJURE_FIELD(ssaoEnabled));
 CONJURE_REFLECT_STRUCT(conjure::renderer::sprite_animation_component, "conjure.renderer.sprite_animation",
     CONJURE_FIELD(frame), CONJURE_FIELD(clip), CONJURE_FIELD(speed, .min = 0.0, .max = 16.0), CONJURE_FIELD(loop));
 CONJURE_REFLECT_STRUCT(conjure::renderer::particle_emitter_component, "conjure.renderer.particle_emitter",

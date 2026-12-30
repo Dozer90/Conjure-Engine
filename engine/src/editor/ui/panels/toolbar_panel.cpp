@@ -35,7 +35,7 @@ namespace conjure::editor::ui {
             tool_entry{
               "tool.select",
               "Select (Q)",
-              "Select: pick entities in the Scene view, no handles (Q in the Scene panel)",
+              "Select: pick entities in the Scene view (Q in the Scene panel)",
               gizmo_operation::SELECT,
             },
             tool_entry{

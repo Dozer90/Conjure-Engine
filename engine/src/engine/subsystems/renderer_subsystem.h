@@ -16,6 +16,7 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/image.h"
 #include "conjure/core/math.h"
+#include "conjure/core/uuid.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/entity.h"
@@ -108,13 +109,22 @@ namespace conjure::engine {
                 renderer::sprite_playback clock = {};
             };
             renderer::sprite_playbacks mPlaybacks = {};
-            std::vector<ecs::observer_id> mClockObservers = {};
+            std::vector<ecs::observer_id> mObservers = {};
+            u32 mVolumeCount = 0;                  // switched on, including under inactive parents
             clock_transfer mSwitch = {};
             render_extract_stats mStats = {};
             particle_system mParticles = {};
             renderer::render_defaults mDefaults = {};       // project.json "rendering.defaults" (renderDefaults)
             // Emptied after every extraction so it never holds a component pointer across frames.
             std::vector<renderer::scene_settings_candidate> mSettingsCandidates = {};
+            struct volume_candidate {
+                const renderer::post_process_volume_component *component = nullptr;
+                const math::mat4 *pose = nullptr;
+                core::uuid guid = {};
+                u32 index = 0;
+            };
+            std::vector<volume_candidate> mVolumes = {};
+            std::vector<usize> mVolumeOrder = {};    // permutation only, never a pointer into the world
             // Per settings group: two or more candidates tied at the top priority in the last extraction.
             std::array<bool, renderer::SETTINGS_GROUP_COUNT> mAmbiguousLatch = {};
             bool mOrphanPostProcessLatch = false;           // the last extraction saw a post_process without a camera
@@ -269,6 +279,7 @@ namespace conjure::engine {
 
         private:
             void extract_scene_settings(ecs::system_context &context, renderer::render_scene &target);
+            void extract_volumes(ecs::system_context &context, renderer::render_scene &target);
             void warn_ambiguous_groups(const renderer::scene_settings_choice &choice);
             void handle_asset_event(const assets::asset_event &event);
             void sync(ecs::system_context &context);

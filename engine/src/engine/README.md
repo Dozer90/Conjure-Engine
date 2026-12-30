@@ -264,6 +264,13 @@ real window:
   the off-screen target below. Only the camera chosen by `find_main_camera` draws the game picture. Even without a
   destination, `render_extract_stats::views` counts all eligible main cameras, or all eligible cameras if none is
   marked main. The renderer reports the actual number of views drawn in `render_stats::viewsRendered`.
+- Extraction turns every active Post Process Volume with an enabled setting into one `render_scene::regions` entry from
+  its interpolated pose, lowest priority first. Equal priorities end with the lowest scene guid, then the lowest entity
+  index. Observers count the volumes, so a world without one skips the query. The order of the frame before is checked in
+  one pass and sorted only when it changed. A view with `matchGameExposure` samples the volumes twice: at the main camera
+  for the exposure, and at its own position for the rest.
+- `engine.render_extract` names the main camera in `render_view::exposureCamera`. Removing a `camera_component` calls
+  `renderer::forget_camera_exposure`.
 - A submitted view with `poseCamera` set takes its position and view matrix from the live camera's
   `render_world_transform` at extraction. Its lens, target, and framing stay as submitted. If the camera
   has gone, the view retains its submitted pose.

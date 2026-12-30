@@ -2127,6 +2127,42 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("renderer - a camera and destination meter only once per frame with local settings") {
+        log_capture logs = {};
+        headless_renderer fixture = make_raw_headless_renderer();
+        const auto assets = upload_assets(*fixture);
+        const auto target = make_target(*fixture, math::uvec2(128, 72));
+        render_scene scene = {};
+        fill_grid(scene, assets, 10);
+        render_view view = grid_view(target);
+        view.exposureCamera = 1;
+        scene.views = {view, view};
+        // The unmodified frame still meters each submitted view and has no steady-state allocations.
+        REQUIRE(render_frames(*fixture, scene, 3) == 3);
+        CHECK(fixture->stats().count("exposure_adapt") == 2);
+        u32 rendered = 0;
+        CONJURE_CHECK_NO_ALLOCATIONS(rendered = render_frames(*fixture, scene, 8));
+        CHECK(rendered == 8);
+
+        auto &region = scene.regions.emplace_back();
+        region.centre = view.cameraPosition;
+        region.radius = 1.0f;
+        region.exposure = exposure_mode::AUTOMATIC;
+        REQUIRE(render_frames(*fixture, scene, 2) == 2);
+        CHECK(fixture->stats().count("exposure_histogram") == 1);
+        CHECK(fixture->stats().count("exposure_adapt") == 1);
+        CHECK(fixture->stats().count("tonemap") == 2);
+        CONJURE_CHECK_NO_ALLOCATIONS(rendered = render_frames(*fixture, scene, 8));
+        CHECK(rendered == 8);
+        scene.views[1].exposureCamera = 2;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().count("exposure_adapt") == 2);
+        region.exposure = exposure_mode::MANUAL;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK_FALSE(fixture->stats().executed("exposure_adapt"));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("regression - code sweep W3-RS-L1B a view's override groups change that view's passes and no other's") {
         // Every view rendered with the scene's post-process and SSAO groups; a view now renders each group
         // it names in settingsOverride (a camera's post_process component) with its own values instead.

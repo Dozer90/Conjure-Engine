@@ -719,6 +719,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/gizmo_controller.cpp
     ui/light_handles.cpp
     ui/light_handles.h
+    ui/volume_overlay.cpp
+    ui/volume_overlay.h
     ui/hierarchy_cache.cpp
     ui/imgui_frame_scope.cpp
     ui/module_compat.cpp
@@ -729,6 +731,9 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/project_icon.h
     ui/prompt.cpp
     ui/property_drawer.cpp
+    ui/property_edit.h
+    ui/volume_rows.cpp
+    ui/volume_rows.h
     ui/scene_overlays.cpp
     ui/scene_overlays.h
     ui/asset_picker.cpp

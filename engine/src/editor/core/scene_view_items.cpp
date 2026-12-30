@@ -289,6 +289,9 @@ namespace conjure::editor {
         mBounds.clear();
         mIcons.clear();
         mShapes.clear();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        mVolumes.clear();
+#endif
         mTarget.reset();
         mWalk = {};
         mOrigins.clear();
@@ -303,6 +306,8 @@ namespace conjure::editor {
         const auto &world = scene.world();
         const pick_components ids = overlay_pick_components(scene);
         constexpr core::string_id SOUND("conjure.audio.audio_source");
+        const auto volume = icons ? world.registry().find(core::string_id("conjure.renderer.post_process_volume")) :
+          ecs::component_id{};
         const auto sound = icons ? world.registry().find(SOUND) : ecs::component_id{};
         const auto include = [&](ecs::entity entity, const ecs::component_mask &mask, const math::mat4 &pose) {
             const auto has = [&mask](ecs::component_id id) {
@@ -391,14 +396,37 @@ namespace conjure::editor {
                     if (icons) {
                         const auto source = choose_icon_source(world, entity, mask, ids, sound);
                         auto icon = icon_of(world, entity, source.id, ids);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+                        if (volume.is_valid() && mask.test(volume)) {
+                            const auto guid = scene.guid_of(entity);
+                            const auto *data = static_cast<const renderer::post_process_volume_component *>(
+                              world.get_raw(entity, volume)
+                            );
+                            if (data != nullptr && guid) {
+                                const auto transform = math::transform::from_matrix(pose);
+                                if (icon.name.empty()) {
+                                    icon.name = "view.bounds";
+                                }
+                                const bool active =
+                                  world.is_component_enabled(entity, volume) && scene.is_active(entity);
+                                mVolumes.push_back({
+                                  renderer::make_post_process_shape(*data, transform), *guid, entity, volume,
+                                  transform.scale, data->size, data->offset, data->radius,
+                                  data->shape == renderer::volume_shape::SPHERE, active
+                                });
+                            }
+                        }
+#endif
                         if (!icon.name.empty()) {
                             const auto guid = scene.guid_of(entity);
                             if (guid) {
                                 icon.guid = *guid;
                                 icon.position = math::vec3(pose[3]);
-                                icon.active = source.enabled && scene.is_active(entity);
+                                const bool enabled = source.id.is_valid() ? source.enabled :
+                                  world.is_component_enabled(entity, volume);
+                                icon.active = enabled && scene.is_active(entity);
                                 mIcons.push_back(icon);
-                                if (request.shapes) {
+                                if (request.shapes && source.id.is_valid()) {
                                     ecs::component_mask selected = {};
                                     selected.set(source.id);
                                     if (auto shape = object_shape_of(world, entity, selected, ids, pose)) {
@@ -489,7 +517,7 @@ namespace conjure::editor {
         mColumns = {
           types.localTransform, types.localBounds, types.parent, types.children,
           mIcons.empty() && mBounds.empty() ? ecs::component_id{} : types.guid,
-          ids.mesh, ids.sprite, ids.camera, ids.light, ids.emitter,
+          ids.mesh, ids.sprite, ids.camera, ids.light, ids.emitter, volume,
         };
         // Mutable component access stamps the current version, even between two panel draws
         // in one frame. Open the next interval only after a full placement, never on a hit.

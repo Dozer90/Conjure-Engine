@@ -65,7 +65,11 @@ void cs_main(uint groupIndex : SV_GroupIndex) {
     float deltaSeconds = max(gView.nearFarExposure.w, 0.0);
     float speed = targetEv100 > state.ev100 ? gView.exposureParams.y : gView.exposureParams.z;
     float blend = 1.0 - exp2(-deltaSeconds * speed * 1.4426950408889634);
-    float ev100 = (state.lastTargetEv100 == 0.0 && state.ev100 == 0.0) ? targetEv100 : lerp(state.ev100, targetEv100, blend);
+    // Preserve the original snap rule in pictures without local effects. In a keyed history
+    // zero EV is a real sample (and can be the outgoing manual setting).
+    bool first = gDrawFlags != 0 ? state.valid == 0 : (state.lastTargetEv100 == 0.0 && state.ev100 == 0.0);
+    float ev100 = first ? targetEv100 : lerp(state.ev100, targetEv100, blend);
+    state.valid = 1;
     state.ev100 = ev100;
     state.lastTargetEv100 = targetEv100;
     state.exposure = 1.0 / (1.2 * exp2(ev100));

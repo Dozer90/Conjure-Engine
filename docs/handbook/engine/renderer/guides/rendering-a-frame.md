@@ -154,6 +154,7 @@ fails to load. Draws of the default material batch apart from every real materia
 | `particles` and `particleGroups` | World-space samples and optional bounds for culling consecutive groups |
 | `environment` | `environment_settings`: the environment id, intensity and rotation |
 | `postProcess`, `shadows`, `ssao` | `post_process_settings` (`exposure_mode::AUTOMATIC`, the default, or `MANUAL` at `manualEv100`, 0 by default ([Light units and exposure](#light-units-and-exposure)), EV limits, bloom, `tonemap_operator::ACES_FITTED`, `REINHARD_EXTENDED`, `AGX` or `NONE`), `shadow_settings` (cascades, filtering), `ssao_settings` |
+| `regions` | `post_process_region`s that change some of those settings near a place, in blend order ([Local Post-Processing](#local-post-processing)) |
 | `debugDraw` | a `debug_draw_buffer` of lines for this frame |
 | `uiLists`, `uiListCount` | the game UI's `ui_draw_list`s; fill them through `add_ui_list()` and read them through `ui_lists()` ([The game UI's draw path](#the-game-uis-draw-path)) |
 | `frameIndex`, `deltaSeconds` | timing for exposure adaptation |
@@ -282,6 +283,51 @@ compensation changes nothing.
 > Exposure and light values must come from the same scale. A physically scaled scene under `MANUAL` at the default
 > EV100 of 0 blows out to white, and an EV 0 scene under a manual EV100 of 12 is black.
 
+### Local Post-Processing
+
+A `post_process_region` changes chosen post-process and ambient occlusion settings while a view's `cameraPosition` is in
+or near a box or a sphere. Suppose a cave needs +2 EV and `fadeDistance` is 4 metres. With a scene compensation of 0, a
+camera 2 metres outside the shape gets +1 EV, and one inside it gets the full +2.
+
+`region_weight(shape, point)` is 1 inside the shape and on its edge. Outside, it falls to 0 over `fadeDistance` world
+metres along a smoothstep, with rounded edges and corners around a box. A distance of 0 is a hard edge.
+
+`effective_view_settings(scenePostProcess, sceneSsao, view, regions)` gives the groups one view renders with:
+
+1. It starts from the scene's groups and applies `render_scene::regions` from first to last. Each region blends from the
+   result of the one before.
+2. A setting takes part only when its `std::optional` holds a value. Numbers blend by the weight. The exposure mode, the
+   tonemapper, the AgX look, and the two on/off settings switch when the weight reaches 0.5.
+3. A region that sets one exposure limit never moves the other. Where the two cross, the lower limit wins.
+4. A group named in `render_view::settingsOverride` replaces the result with the view's own.
+
+`make_post_process_region(volume, world)` in `components.h` builds a region from a `post_process_volume_component` and
+its pose. It clamps the enabled values to their ranges. The absolute scale of each axis sizes a box, and the largest one
+a sphere. `offset` follows the scale and the rotation. It returns nothing for a volume without an enabled setting or
+with a collapsed shape. `make_post_process_shape` places the shape alone, whatever the volume sets.
+
+> [!TIP]
+> For a smooth change, keep the exposure mode and the tonemapper fixed and blend `exposureCompensation`. To fade bloom or
+> ambient occlusion out, leave it on and blend its intensity to 0.
+
+### Exposure History
+
+Automatic exposure adapts from the EV100 it had in the last frame. Until the first scene with a region is drawn, that
+history belongs to the view's position in `scene.views`. From then on it belongs to the pair of camera and render target,
+so views can change their order and a capture of the same camera into another target adapts on its own.
+
+- `render_view::exposureCamera` names the camera. The engine sets the entity's packed index and generation for the main
+  camera. At 0 the renderer uses `poseCamera`, and with that at 0 too, the target alone.
+- Drawing one pair several times in a frame meters it once.
+- A new pair starts at its metered brightness. One that changes from `MANUAL` to `AUTOMATIC` starts from the manual EV100
+  less the compensation, and adapts from there.
+- There are `MAX_VIEWS` histories. When all are taken, a new pair replaces the one drawn longest ago, which starts afresh
+  if it returns.
+
+Destroying a render target drops its histories. `renderer::forget_camera_exposure(camera)` drops those of a camera on
+every target. The engine calls it when an entity loses its `camera_component`. Once none is left, the view's position
+counts again until the next region appears.
+
 ### How a point light fades
 
 `light::range` is where a point or spot light ends. Three more fields shape a point light on the way there:
@@ -295,7 +341,8 @@ compensation changes nothing.
 ### Outlining a selection
 
 `render_view::outline` draws a line around chosen entities in one view, over its final picture. It is a shared
-`selection_outline {members, colour, width}`; the editor sets it for the Scene view, and a game's cameras have none.
+`selection_outline {members, colour, width, volumes}`; the editor sets it for the Scene view, and a game's cameras have
+none.
 
 - `members` holds one `outline_member {entityId, group, entityGeneration}` per entity, sorted by `entityId`, each once.
   Entities with the same `group` get one line around all of them. Groups are numbered from 1 without gaps.
@@ -303,6 +350,8 @@ compensation changes nothing.
   outlined.
 - `colour` is a display colour with straight alpha, and `width` is in pixels of the view's target, at most 16. An alpha
   of 0 or a width that is not above zero draws nothing.
+- `volumes` holds the `post_process_shape`s to tint in `colour`. The tint grows with the change in weight along each line
+  of sight up to the nearest opaque surface, and fades out as the camera enters the shape. It needs no members.
 
 ## The window: clearing and colour encoding
 
@@ -802,7 +851,7 @@ is how every renderer test asserts without a GPU.
 ## Components
 
 `components.h` declares the reflected structs the engine registers as ECS components and fills the scene from.
-`register_components(core::reflect::type_registry &)` registers their descriptions. The engine registers all nine so
+`register_components(core::reflect::type_registry &)` registers their descriptions. The engine registers all ten so
 that each can be switched off on its entity (C++ guide: [Switching a component
 off](../../ecs/guides/entities-and-components.md#switching-a-component-off)).
 
@@ -813,7 +862,8 @@ off](../../ecs/guides/entities-and-components.md#switching-a-component-off)).
 - `camera_component` holds `cameraData`, `layerMask`, `priority`, `isMain`, and `postProcess`.
 - `light_component` holds `lightData`, and `environment_component` the sky with its intensity and rotation.
 - `particle_emitter_component` holds the settings of a [spray of particles](#particle-emitters).
-- Two carry rendering settings: `render_settings_component` for the scene and `post_process_component` for one camera.
+- Three carry rendering settings: `render_settings_component` for the scene, `post_process_component` for one camera, and
+  `post_process_volume_component` for [the views near its entity](#local-post-processing).
 
 The game shows one camera. `engine::find_main_camera(world)` names it: among the enabled entities whose camera is on,
 one with `isMain` comes before any other, then the highest `priority`, then the first in world order.

@@ -3,6 +3,7 @@
 #include "renderer/binding_layouts.h"
 #include "renderer/culling.h"
 #include "renderer/draw_list_builder.h"
+#include "renderer/exposure_math.h"
 #include "renderer/frame_resources.h"
 #include "renderer/framebuffer_cache.h"
 #include "renderer/gpu_resource_cache.h"
@@ -74,6 +75,7 @@ namespace conjure::renderer {
         std::unique_ptr<binding_set_cache> bindingSets = nullptr;
         std::unique_ptr<gpu_resource_cache> resources = nullptr;
         frame_resources frame = {};
+        exposure::histories exposureHistory = {};
         std::unique_ptr<timer_ring> timers = nullptr;
         // One event query and submission id per frame in flight, set after each submitted frame: render() waits
         // for the slot's frame (submitted MAX_FRAMES_IN_FLIGHT frames earlier) through rhi::device::wait_for_submission

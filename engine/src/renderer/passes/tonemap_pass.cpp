@@ -59,7 +59,7 @@ void tonemap_pass::execute(pass_context &context) {
         mShared.view->hdrCleared = true;
     }
     nvrhi::ITexture *bloom = mShared.view->bloom ? context.texture(mShared.graph.bloomMips[0]) : nullptr;
-    nvrhi::IBuffer *exposure = mShared.frame->view(mShared.view->viewIndex).exposureState;
+    nvrhi::IBuffer *exposure = context.buffer(mShared.graph.exposureState);
     nvrhi::IBindingSet *set = mShared.fullscreen_set(
       hdr,
       bloom,

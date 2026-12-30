@@ -5,6 +5,7 @@
 #include "conjure/core/types.h"
 
 #include <cmath>
+#include <optional>
 
 // Exposure formulas (docs/design/02_renderer.md R11, 3.8, 10 "test_exposure_math"): EV100 from
 // luminance with the 12.5 calibration constant, the 1 / (1.2 * 2^EV) exposure and the asymmetric
@@ -48,6 +49,72 @@ TEST_SUITE("renderer/exposure_math") {
               exposure::exposure_from_ev100(ev + 1.0f) == doctest::Approx(exposure::exposure_from_ev100(ev) * 0.5f)
             );
         }
+    }
+
+    TEST_CASE("exposure - thirty and 120 frames approach the same EV in one second") {
+        const auto advance = [](u32 frames, f32 start, f32 target) {
+            f32 ev = start;
+            for (u32 frame = 0; frame < frames; ++frame) {
+                ev = exposure::adapt_ev100(ev, target, 1.0f / static_cast<f32>(frames), 3.0f, 1.0f);
+            }
+            return ev;
+        };
+        for (const u32 count : {30u, 120u}) {
+            CAPTURE(count);
+            CHECK(advance(count, 0.0f, 2.0f) == doctest::Approx(2.0f * (1.0f - std::exp(-3.0f))).epsilon(1.0e-5));
+            CHECK(advance(count, 2.0f, 0.0f) == doctest::Approx(2.0f * std::exp(-1.0f)).epsilon(1.0e-5));
+        }
+    }
+
+    TEST_CASE("exposure - a new first view cannot take a returning camera's history from a full queue") {
+        exposure::histories histories = {};
+        histories.enable_local();
+        for (u32 i = 1; i <= MAX_VIEWS; ++i) {
+            CHECK(histories.select(1, i, {}, static_cast<f32>(i)).slot == i - 1);
+        }
+        for (u32 i = 1; i < MAX_VIEWS; ++i) {
+            histories.reserve(2, i, {});
+        }
+        const auto incoming = histories.select(2, MAX_VIEWS + 1, {}, std::nullopt);
+        CHECK(incoming.slot == MAX_VIEWS - 1);
+        CHECK(incoming.reset);
+        CHECK_FALSE(incoming.seed.has_value());
+        for (u32 i = MAX_VIEWS - 1; i > 0; --i) {
+            const auto step = histories.select(2, i, {}, std::nullopt);
+            CHECK(step.slot == i - 1);
+            CHECK(step.seed == static_cast<f32>(i));
+        }
+    }
+
+    TEST_CASE("exposure - a capture and replacement target preserve the game's manual zero") {
+        exposure::histories histories = {};
+        const render_target_id game = {1, 1};
+        const render_target_id capture = {2, 1};
+        const render_target_id replacement = {2, 2};
+        histories.remember(0, 1, 7, game, -2.0f);
+        histories.remember(1, 2, 7, game, 0.0f);
+        histories.enable_local();
+        const auto picture = histories.select(3, 7, capture, std::nullopt);
+        REQUIRE(picture.advance);
+        CHECK_FALSE(picture.seed.has_value());
+        const auto next = histories.select(4, 7, game, std::nullopt);
+        REQUIRE(next.seed.has_value());
+        CHECK(*next.seed == 0.0f);
+        CHECK(next.slot == 1);
+        CHECK(next.slot != picture.slot);
+        CHECK_FALSE(histories.select(4, 7, game, std::nullopt).advance);
+        CHECK(histories.select(4, 7, replacement, std::nullopt).reset);
+        CHECK_FALSE(histories.select(5, 7, game, std::nullopt).reset);
+        histories.forget(7);
+        CHECK_FALSE(histories.local());
+        histories.enable_local();
+        CHECK(histories.select(6, 7, game, std::nullopt).reset);
+        CHECK(histories.select(6, 7, capture, std::nullopt).reset);
+        histories.forget(capture);
+        CHECK(histories.local());
+        CHECK_FALSE(histories.select(7, 7, game, std::nullopt).reset);
+        histories.forget(game);
+        CHECK_FALSE(histories.local());
     }
 
     TEST_CASE("exposure - adapt_ev100 approaches the target with the up or down speed") {

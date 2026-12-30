@@ -1,6 +1,7 @@
 #pragma once
 
 #include "editor/core/object_shapes.h"
+#include "editor/ui/volume_overlay.h"
 
 #include "conjure/editor/protocol/protocol_message.h"
 
@@ -14,6 +15,7 @@
 namespace conjure::editor {
     class editor_context;
     struct shape_target;
+    struct volume_target;
     struct theme_colour;
 }
 
@@ -27,7 +29,7 @@ namespace conjure::editor::ui {
     struct light_field;
 
     // A Scene-only drag. A handle refers to a field and a line, never to component storage: an
-    // intervening command can move components or remove the light altogether.
+    // intervening command can move components or remove the light or volume altogether.
     class light_handles {
         private:
             struct drag {
@@ -48,6 +50,15 @@ namespace conjure::editor::ui {
                 bool wasDirty = false;
                 u64 expectedRevision = 0;
                 u64 expectedEdits = 0;
+                std::optional<volume_pin> pin = {};
+                ecs::component_id component = {};
+                math::vec3 size = {};
+                math::vec3 offset = {};
+                math::vec3 scale = {};
+                bool sphere = false;
+
+                [[nodiscard]] math::vec3 box_size(f32 value) const;
+                [[nodiscard]] math::vec3 box_offset(f32 value) const;
             };
 
             std::optional<drag> mDrag = {};
@@ -58,10 +69,19 @@ namespace conjure::editor::ui {
                 return mDrag.has_value();
             }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            volume_overlay volumes = {};
+
+            [[nodiscard]] const volume_pin *held_pin() const noexcept {
+                return mDrag && mDrag->pin ? &*mDrag->pin : nullptr;
+            }
+#endif
+
             // True through the release frame. The surface keeps delivering positions outside the picture.
             [[nodiscard]] bool draw(
               editor_context &context,
-              const shape_target &target,
+              const shape_target *target,
+              bool showVolume,
               const kit::rect &picture,
               const gizmo_controller &gizmo,
               const theme_colour &ink,
@@ -81,5 +101,6 @@ namespace conjure::editor::ui {
 
         private:
             [[nodiscard]] bool apply(editor_context &context, f32 value);
+            [[nodiscard]] bool matches(editor_context &context, const shape_target *light, bool showVolume) const;
     };
 }

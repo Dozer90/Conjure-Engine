@@ -80,7 +80,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 202> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 240> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -453,6 +453,93 @@ namespace conjure::editor::help {
         {"conjure.renderer.post_process", "ssao",
           "This camera's ambient occlusion, the darkening of corners. Used only while the matching override above is "
           "on."},
+        // Post Process Volume
+        {"conjure.renderer.post_process_volume", "shape",
+          "The camera gets the full effect inside this box or sphere. Its centre follows this entity."},
+        {"conjure.renderer.post_process_volume", "size",
+          "Full width, height, and depth in local metres, before scaling. A zero side removes the effect."},
+        {"conjure.renderer.post_process_volume", "radius",
+          "Radius in local metres. The largest axis scale sets the size of the sphere."},
+        {"conjure.renderer.post_process_volume", "offset",
+          "Moves the volume away from the object's position."},
+        {"conjure.renderer.post_process_volume", "priority",
+          "Higher priorities blend last. A camera's own overrides still take precedence."},
+        {"conjure.renderer.post_process_volume", "fadeDistance",
+          "How far the effect fades outside the shape in world metres. Zero gives a hard edge."},
+        {"conjure.renderer.post_process_volume", "overrideManualEv100",
+          "Blend manual exposure towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "manualEv100",
+          "Use this brightness in manual exposure mode. A higher EV darkens the picture."},
+        {"conjure.renderer.post_process_volume", "overrideExposureCompensation",
+          "Blend exposure compensation towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "exposureCompensation",
+          "Make the picture brighter or darker in either exposure mode. Each extra EV doubles the light."},
+        {"conjure.renderer.post_process_volume", "overrideAdaptationSpeedUp",
+          "Blend adaptation to brighter scenes towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "adaptationSpeedUp",
+          "How quickly automatic exposure adapts to a brighter scene. Zero stops this adjustment."},
+        {"conjure.renderer.post_process_volume", "overrideAdaptationSpeedDown",
+          "Blend adaptation to darker scenes towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "adaptationSpeedDown",
+          "How quickly automatic exposure adapts to a darker scene. Zero stops this adjustment."},
+        {"conjure.renderer.post_process_volume", "overrideMinEv100",
+          "Blend the lower automatic exposure limit towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "minEv100",
+          "The lowest EV automatic exposure can reach. Raise it to limit brightening."},
+        {"conjure.renderer.post_process_volume", "overrideMaxEv100",
+          "Blend the upper automatic exposure limit towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "maxEv100",
+          "The highest EV automatic exposure can reach. Lower it to limit darkening."},
+        {"conjure.renderer.post_process_volume", "overrideBloomIntensity",
+          "Blend bloom intensity towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "bloomIntensity",
+          "Strength of the glow around bright details when bloom is on. Zero removes the glow."},
+        {"conjure.renderer.post_process_volume", "overrideReinhardWhitePoint",
+          "Blend the Reinhard white point towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "reinhardWhitePoint",
+          "The brightness that maps to white with the extended Reinhard curve."},
+        {"conjure.renderer.post_process_volume", "overrideSsaoRadius",
+          "Blend the ambient occlusion radius towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "ssaoRadius",
+          "How far, in metres, nearby surfaces darken corners when ambient occlusion is on."},
+        {"conjure.renderer.post_process_volume", "overrideSsaoIntensity",
+          "Blend ambient occlusion strength towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "ssaoIntensity",
+          "Strength of the darkening in corners when ambient occlusion is on."},
+        {"conjure.renderer.post_process_volume", "overrideSsaoThickness",
+          "Blend ambient occlusion thickness towards this volume's value as the camera enters."},
+        {"conjure.renderer.post_process_volume", "ssaoThickness",
+          "How thick surfaces appear to ambient occlusion. Reduce it to limit dark halos."},
+        {"conjure.renderer.post_process_volume", "overrideExposure",
+          "Exposure modes switch at half weight. Keep the mode fixed and fade Exposure "
+          "Compensation for a smooth change."},
+        {"conjure.renderer.post_process_volume", "exposure",
+          "Exposure modes switch at half weight. Keep the mode fixed and fade Exposure "
+          "Compensation for a smooth change."},
+        {"conjure.renderer.post_process_volume", "overrideTonemap",
+          "Tone mapping curves switch at half weight. Keep the curve fixed and fade "
+          "Exposure Compensation instead."},
+        {"conjure.renderer.post_process_volume", "tonemap",
+          "Tone mapping curves switch at half weight. Keep the curve fixed and fade "
+          "Exposure Compensation instead."},
+        {"conjure.renderer.post_process_volume", "overrideAgxLook",
+          "AgX looks switch at half weight. Keep the look fixed and fade Exposure "
+          "Compensation for a smooth change."},
+        {"conjure.renderer.post_process_volume", "agxLook",
+          "AgX looks switch at half weight. Keep the look fixed and fade Exposure "
+          "Compensation for a smooth change."},
+        {"conjure.renderer.post_process_volume", "overrideBloomEnabled",
+          "Bloom switches at half weight. For a smooth fade, leave it on and blend "
+          "Bloom Intensity to zero."},
+        {"conjure.renderer.post_process_volume", "bloomEnabled",
+          "Bloom switches at half weight. For a smooth fade, leave it on and blend "
+          "Bloom Intensity to zero."},
+        {"conjure.renderer.post_process_volume", "overrideSsaoEnabled",
+          "Ambient occlusion switches at half weight. For a smooth fade, leave it on "
+          "and blend SSAO Intensity to zero."},
+        {"conjure.renderer.post_process_volume", "ssaoEnabled",
+          "Ambient occlusion switches at half weight. For a smooth fade, leave it on "
+          "and blend SSAO Intensity to zero."},
         // Render settings
         {"conjure.renderer.post_process_settings", "manualEv100",
           "Each step up halves the brightness of the picture. It is an exposure value (EV100) from -16 to 24. Only "

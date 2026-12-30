@@ -31,7 +31,7 @@
 // render.* (render-settings design 3.6, anti-aliasing design 2.5): the rendering settings a view resolves from its
 // layers (engine defaults, the project's rendering.defaults, the scene's render_settings components and a camera's
 // post_process component), with where each group came from; and the value component.add, entity.create and
-// entity.create_many seed a new render_settings or post_process component with. Both read
+// entity.create_many seed a new render_settings, post_process or post_process_volume component with. Both read
 // engine_context::renderDefaults, which the renderer subsystem publishes also when rendering is disabled, so they
 // work in a headless editor; a build without the renderer answers NOT_AVAILABLE and seeds nothing.
 
@@ -269,7 +269,8 @@ namespace conjure::editor::support {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         const bool settingsComponent = registeredName == renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME;
         const bool cameraComponent = registeredName == renderer::POST_PROCESS_COMPONENT_TYPE_NAME;
-        if (!settingsComponent && !cameraComponent) {
+        const bool volumeComponent = registeredName == renderer::POST_PROCESS_VOLUME_TYPE_NAME;
+        if (!settingsComponent && !cameraComponent && !volumeComponent) {
             return std::nullopt;
         }
         const renderer::render_defaults *defaults = context.engine_context().renderDefaults;
@@ -287,13 +288,32 @@ namespace conjure::editor::support {
             component.ssao = resolved.settings.ssao;
             component.antiAliasing = resolved.settings.antiAliasing;
             value = core::reflect::to_json_document(component);
-        } else {
+        } else if (cameraComponent) {
             renderer::post_process_component component = {};
             component.postProcess = resolved.settings.postProcess;
             component.ssao = resolved.settings.ssao;
             value = core::reflect::to_json_document(component);
+        } else {
+            renderer::post_process_volume_component component = {};
+            component.exposure = resolved.settings.postProcess.exposure;
+            component.tonemap = resolved.settings.postProcess.tonemap;
+            component.agxLook = resolved.settings.postProcess.agxLook;
+            component.bloomEnabled = resolved.settings.postProcess.bloomEnabled;
+            component.ssaoEnabled = resolved.settings.ssao.enabled;
+            component.manualEv100 = resolved.settings.postProcess.manualEv100;
+            component.exposureCompensation = resolved.settings.postProcess.exposureCompensation;
+            component.adaptationSpeedUp = resolved.settings.postProcess.adaptationSpeedUp;
+            component.adaptationSpeedDown = resolved.settings.postProcess.adaptationSpeedDown;
+            component.minEv100 = resolved.settings.postProcess.minEv100;
+            component.maxEv100 = resolved.settings.postProcess.maxEv100;
+            component.bloomIntensity = resolved.settings.postProcess.bloomIntensity;
+            component.reinhardWhitePoint = resolved.settings.postProcess.reinhardWhitePoint;
+            component.ssaoRadius = resolved.settings.ssao.radius;
+            component.ssaoIntensity = resolved.settings.ssao.intensity;
+            component.ssaoThickness = resolved.settings.ssao.thickness;
+            value = core::reflect::to_json_document(component);
         }
-        // Both types are reflected by the renderer's own header, so the conversion has every description it needs.
+        // All three types are reflected by the renderer's own header.
         CONJURE_ASSERT(value.has_value(), "the rendering settings components have a JSON form");
         if (!value.has_value()) {
             return std::nullopt;

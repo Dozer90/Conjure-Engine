@@ -327,6 +327,16 @@ namespace conjure::editor::kit {
             ) const;
 
             /// <summary>
+            /// A convex polygon with literal colours, for Scene handles shaded from the current accent.
+            /// </summary>
+            void polygon(
+              std::span<const math::vec2> points,
+              const theme_colour &fill,
+              const theme_colour &edge,
+              f32 thickness = 0.0f
+            ) const;
+
+            /// <summary>
             /// A filled circle of 'diameter' whose bounding square starts at the whole pixel nearest to 'centre' less
             /// half the diameter.
             /// </summary>

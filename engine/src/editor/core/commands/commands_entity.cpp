@@ -43,25 +43,26 @@ namespace conjure::editor::support {
     namespace {
         constexpr u32 MAX_CREATE_MANY = 100000;
 
-        // The registered names of the renderer's two rendering-settings components
-        // (renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME and POST_PROCESS_COMPONENT_TYPE_NAME). This file builds
-        // without the renderer too, where neither type is registered and both ids stay invalid.
+        // This file builds without the renderer too, where all three ids stay invalid.
         constexpr core::string_id RENDER_SETTINGS_TYPE("conjure.renderer.render_settings");
         constexpr core::string_id POST_PROCESS_TYPE("conjure.renderer.post_process");
+        constexpr core::string_id VOLUME_TYPE("conjure.renderer.post_process_volume");
 
         /// <summary>
-        /// The seeds one entity.create or entity.create_many has computed for a render_settings or post_process
+        /// The seeds one entity.create or entity.create_many has computed for a rendering settings
         /// component given without a value (render-settings design 2.5). A seed is the scene-level resolution in effect
         /// with every override flag false, so a seed never changes what the next one reads; what can is a change to
-        /// which render_settings wins (changes_scene_winner), after which apply_components clears both slots.
+        /// which render_settings wins (changes_scene_winner), after which apply_components clears all slots.
         /// entity.create_many gives every copy its initial guid before any override is applied, so a command of 100000
         /// overrides seeds once per slot unless its overrides change a winner.
         /// </summary>
         struct seed_memo {
             ecs::component_id renderSettingsId = {};
             ecs::component_id postProcessId = {};
+            ecs::component_id volumeId = {};
             std::optional<core::json::document> renderSettings = std::nullopt;
             std::optional<core::json::document> postProcess = std::nullopt;
+            std::optional<core::json::document> volume = std::nullopt;
         };
 
         /// <summary>
@@ -71,15 +72,17 @@ namespace conjure::editor::support {
             seed_memo memo = {};
             memo.renderSettingsId = context.components().find(RENDER_SETTINGS_TYPE);
             memo.postProcessId = context.components().find(POST_PROCESS_TYPE);
+            memo.volumeId = context.components().find(VOLUME_TYPE);
             return memo;
         }
 
         /// <summary>
-        /// Forgets both seeds, so the next one reads the settings in effect again.
+        /// Forgets all seeds, so the next one reads the settings in effect again.
         /// </summary>
         void clear_seeds(seed_memo &memo) {
             memo.renderSettings.reset();
             memo.postProcess.reset();
+            memo.volume.reset();
         }
 
         /// <summary>
@@ -93,6 +96,8 @@ namespace conjure::editor::support {
                 slot = &memo.renderSettings;
             } else if (id == memo.postProcessId) {
                 slot = &memo.postProcess;
+            } else if (id == memo.volumeId) {
+                slot = &memo.volume;
             }
             if (slot == nullptr) {
                 return nullptr;
@@ -128,10 +133,10 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// Adds the components of a {type: json} object to an entity in member order; one it already has (the
-        /// transform, or a shared component an override names again) is written in place. A render_settings or
-        /// post_process component added without a value (null or not an object) is seeded as component.add seeds it,
+        /// transform, or a shared component an override names again) is written in place. A render_settings,
+        /// post_process or post_process_volume added without a value is seeded as component.add seeds it,
         /// from the settings in effect when it is added, so one listed after a render_settings that overrides a group
-        /// takes that group. 'seeded' receives {key: value} with the client's key for each of those two types added
+        /// takes that group. 'seeded' receives {key: value} with the client's key for each such component added
         /// without a value: the seed, or {} when nothing was seeded (the type's defaults, as given), so a redo that
         /// applies them puts back the same values; it stays nullopt when there is none.
         /// </summary>
@@ -158,7 +163,8 @@ namespace conjure::editor::support {
                   access::resolve_component_type(context.components(), entry.key, &invocation.errorDetails)
                 );
                 const bool present = scene.world().has_raw(entity, id);
-                const bool settingsType = id == memo.renderSettingsId || id == memo.postProcessId;
+                const bool settingsType =
+                  id == memo.renderSettingsId || id == memo.postProcessId || id == memo.volumeId;
                 const bool seeds = !entry.item.is_object() && !present && settingsType;
                 const core::json::document *seed = seeds ? memo_seed(context, memo, id) : nullptr;
                 const core::json::document &fallback = seed != nullptr ? *seed : emptyObject;
@@ -1249,8 +1255,8 @@ namespace conjure::editor::support {
             "Add New Entity to Scene",
             "Creates an entity. Use kind for a ready-made object at an optional local position, or supply "
             "components. For a sprite, pass texture (path or uuid) to use the picture's size or one sheet cell. "
-            "A new camera is main if no active main camera exists. A render_settings or "
-            "post_process component given without a value (null or not an object) is seeded as component.add seeds "
+            "A new camera is main if no active main camera exists. A render_settings, post_process, or "
+            "post_process_volume given without a value (null or not an object) is seeded as component.add seeds "
             "it, from the settings in effect when it is added; redo puts back the value it was given.",
             std::format(
               R"({{"type":"object","properties":{{"name":{{"type":"string"}},"parent":{},"guid":{{"type":"string"}},)"
@@ -1276,7 +1282,7 @@ namespace conjure::editor::support {
             "entity.create_many",
             "Add Entities to Scene",
             "Creates count entities sharing the components, named by nameFormat ({i} = index), with per-entity "
-            "overrides. render_settings and post_process given without a value, in components or an override, are "
+            "overrides. render_settings, post_process, and post_process_volume given without a value are "
             "seeded as entity.create seeds them.",
             std::format(
               R"({{"type":"object","properties":{{"count":{{"type":"integer","minimum":1}},)"

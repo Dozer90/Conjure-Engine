@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `8147e3f680051994`
+- schemaHash: `4d107edae46ee9e8`
 - commands: 139
 
 ## `asset.create_folder`
@@ -382,10 +382,10 @@ Flags: `mutates`, `requires_scene`
 
 Adds a component (by registered name or alias) with an optional initial value. Without one (absent or null) the
 component has its defaults, except render_settings, which starts as the scene-level rendering settings in effect
-(all four groups) with priority 0, and post_process, which starts with the post-process and SSAO groups in effect;
-every override flag is false, so adding either never changes the picture. entity.create and entity.create_many seed
-the same way. Seeding happens only while the engine has published its rendering defaults (otherwise both have their
-type's defaults too).
+(all four groups) with priority 0, and post_process, which starts with the post-process and SSAO groups in effect.
+post_process_volume starts with their numeric controls. All override flags start off, so adding one never changes
+the picture. entity.create and entity.create_many seed the same way while the engine publishes rendering defaults.
+Otherwise the component starts with its type's defaults.
 
 Arguments:
 
@@ -992,9 +992,9 @@ Flags: `mutates`, `requires_scene`
 
 Creates an entity. Use kind for a ready-made object at an optional local position, or supply components. For a
 sprite, pass texture (path or uuid) to use the picture's size or one sheet cell. A new camera is main if no active
-main camera exists. A render_settings or post_process component given without a value (null or not an object) is
-seeded as component.add seeds it, from the settings in effect when it is added; redo puts back the value it was
-given.
+main camera exists. A render_settings, post_process or post_process_volume given without a value (null or not an
+object) is seeded as component.add seeds it, from the settings in effect when it is added; redo puts back the value
+it was given.
 
 Arguments:
 
@@ -1021,8 +1021,7 @@ Result:
 Flags: `mutates`, `requires_scene`
 
 Creates count entities sharing the components, named by nameFormat ({i} = index), with per-entity overrides.
-render_settings and post_process given without a value, in components or an override, are seeded as entity.create
-seeds them.
+render_settings, post_process and post_process_volume given without a value are seeded as entity.create seeds them.
 
 Arguments:
 

@@ -48,6 +48,8 @@ namespace conjure::renderer {
     inline constexpr u32 MAX_ATLAS_RESOLUTION = 16384;
 
     struct view_resources {
+        nvrhi::BufferHandle volumeData = nullptr;       // selection only, allocated on first use
+        u32 volumeCapacity = 0;                        // float4 records
         nvrhi::BufferHandle lights = nullptr;           // MAX_LIGHTS_PER_VIEW gpu_light records
         nvrhi::BufferHandle shadowTiles = nullptr;      // atlas tiles then this view's cascades
         u32 shadowTileCapacity = 0;
@@ -101,6 +103,7 @@ namespace conjure::renderer {
             [[nodiscard]] bool ensure_sprite_capacity(u32 vertexCount, u32 indexCount);
             [[nodiscard]] bool ensure_debug_capacity(u32 vertexCount);
             [[nodiscard]] bool ensure_tile_list_capacity(u32 viewIndex, u32 uintCount);
+            [[nodiscard]] bool ensure_volume_capacity(u32 viewIndex, u32 records);
             [[nodiscard]] bool ensure_shadow_tile_capacity(u32 viewIndex, u32 tileCount);
 
             [[nodiscard]] nvrhi::IBuffer *view_constants() const noexcept {

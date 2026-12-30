@@ -1004,6 +1004,85 @@ namespace {
         return result;
     }
 
+    // An even, unlit surface. Equal limits choose the precise EV that adaptation must approach,
+    // independent of the histogram's bin width. Warm the uploads before starting the clock.
+    [[nodiscard]] render_scene local_exposure_scene(
+      renderer_type &instance,
+      render_target_id target,
+      bool local = true
+    ) {
+        render_scene scene = exposure_scene(target, exposure_mode::AUTOMATIC);
+        const auto quad = instance.upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const auto material = instance.upload_material(
+          test_asset_id(2), unlit_emissive(math::vec3(1.0f), EXPOSURE_SURFACE_LUMINANCE)
+        );
+        scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(0.0f), math::vec2(TARGET_SIZE)));
+        scene.views.front().exposureCamera = 1;
+        scene.postProcess.minEv100 = 0.0f;
+        scene.postProcess.maxEv100 = 0.0f;
+        scene.postProcess.adaptationSpeedUp = 1.0f;
+        scene.postProcess.adaptationSpeedDown = 2.0f;
+        scene.deltaSeconds = std::log(2.0f);
+        if (local) {
+            auto &region = scene.regions.emplace_back();
+            region.radius = 1.0f;
+            region.fadeDistance = 1.0f;
+            region.centre = scene.views.front().cameraPosition;
+            region.exposure = exposure_mode::AUTOMATIC;
+        }
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        return scene;
+    }
+
+    void check_exposed_surface(renderer_type &instance, render_target_id target, f32 ev) {
+        const auto image = instance.read_back(target);
+        CONJURE_REQUIRE_OK(image);
+        const f32 brightness = linear_luminance(image.value().pixel(TARGET_SIZE.x / 2, TARGET_SIZE.y / 2));
+        const f32 expected = EXPOSURE_SURFACE_LUMINANCE / (1.2f * std::exp2(ev));
+        CAPTURE(ev);
+        CHECK(brightness / expected == doctest::Approx(1.0f).epsilon(0.05));
+    }
+
+    void check_local_adaptation(renderer_type &instance) {
+        const auto game = make_target(instance, TARGET_SIZE);
+        auto scene = local_exposure_scene(instance, game);
+        check_exposed_surface(instance, game, 0.0f);
+        // Both the previous target and measured EV are zero. At speed 1 this takes one half-step.
+        scene.postProcess.minEv100 = 2.0f;
+        scene.postProcess.maxEv100 = 2.0f;
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        check_exposed_surface(instance, game, 1.0f);
+
+        auto &region = scene.regions.front();
+        region.exposure = exposure_mode::MANUAL;
+        region.centre.x = 1.5f;
+        scene.postProcess.manualEv100 = 3.0f;
+        scene.postProcess.exposureCompensation = 1.0f;
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK_FALSE(instance.stats().executed("exposure_adapt"));
+        check_exposed_surface(instance, game, 2.0f);
+        // Leaving manual uses its compensated EV, even if the controls changed on the crossing frame.
+        region.centre.x = 1.501f;
+        scene.postProcess.manualEv100 = -1.0f;
+        scene.postProcess.exposureCompensation = 0.0f;
+        scene.postProcess.minEv100 = 0.0f;
+        scene.postProcess.maxEv100 = 0.0f;
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        check_exposed_surface(instance, game, 0.5f);
+
+        // Re-enter, then switch off the last volume at exactly manual EV zero.
+        region.centre.x = 0.0f;
+        scene.postProcess.manualEv100 = 0.0f;
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        check_exposed_surface(instance, game, 0.0f);
+        scene.regions.clear();
+        scene.postProcess.minEv100 = 2.0f;
+        scene.postProcess.maxEv100 = 2.0f;
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        check_exposed_surface(instance, game, 1.0f);
+    }
+
     void check_mirrored_meshes(renderer_type &instance) {
         const render_target_id target = make_target(instance, TARGET_SIZE);
         const mesh_asset cubeMesh = mesh_asset::unit_cube();
@@ -2779,6 +2858,104 @@ TEST_SUITE("renderer/gpu") {
         const f32 expected = luminance / (1.2f * std::exp2(shownAtEv100));
         CHECK(brightness / expected == doctest::Approx(1.0f).epsilon(0.05));
         CHECK(fixture->stats().settingsClamped == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - a scene without local effects retains the original zero EV snap [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        headless_renderer fixture = make_headless_renderer(true);
+        const auto game = make_target(*fixture, TARGET_SIZE);
+        auto scene = local_exposure_scene(*fixture, game, false);
+        check_exposed_surface(*fixture, game, 0.0f);
+        scene.postProcess.minEv100 = 2.0f;
+        scene.postProcess.maxEv100 = 2.0f;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        check_exposed_surface(*fixture, game, 2.0f);
+    }
+
+    TEST_CASE("gpu - local auto exposure honours measured zero and both manual crossings [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        check_local_adaptation(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+#if CONJURE_RHI_VULKAN
+    TEST_CASE("gpu - Vulkan honours measured zero and both local manual crossings [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        check_local_adaptation(*fixture);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+#endif
+
+    TEST_CASE("gpu - two cameras adapt independently through a capture and reversed queue [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const auto game = make_target(*fixture, TARGET_SIZE);
+        const auto side = make_target(*fixture, TARGET_SIZE);
+        const auto capture = make_target(*fixture, TARGET_SIZE);
+        auto scene = local_exposure_scene(*fixture, game);
+        render_view second = scene.views.front();
+        second.target = side;
+        second.exposureCamera = 2;
+        scene.views.push_back(second);
+        scene.postProcess.minEv100 = 2.0f;
+        scene.postProcess.maxEv100 = 2.0f;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        check_exposed_surface(*fixture, game, 1.0f);
+        check_exposed_surface(*fixture, side, 2.0f);
+        const render_view first = scene.views.front();
+        scene.views = {first};
+        scene.views[0].target = capture;
+        scene.postProcess.minEv100 = -1.0f;
+        scene.postProcess.maxEv100 = -1.0f;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        check_exposed_surface(*fixture, capture, -1.0f);
+        scene.views = {second, first};
+        scene.postProcess.minEv100 = 2.0f;
+        scene.postProcess.maxEv100 = 2.0f;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        check_exposed_surface(*fixture, side, 2.0f);
+        check_exposed_surface(*fixture, game, 1.5f);
+        // A different camera on the same destination starts fresh, as does the original after removal.
+        scene.views = {first};
+        scene.views[0].exposureCamera = 3;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        check_exposed_surface(*fixture, game, 2.0f);
+        fixture->forget_camera_exposure(first.exposureCamera);
+        scene.views = {first};
+        scene.postProcess.minEv100 = 0.0f;
+        scene.postProcess.maxEv100 = 0.0f;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        check_exposed_surface(*fixture, game, 0.0f);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - local exposure reaches the same brightness after a second at 30 and 120 Hz [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const auto target = make_target(*fixture, TARGET_SIZE);
+        auto scene = local_exposure_scene(*fixture, target);
+        for (const u32 count : {30u, 120u}) {
+            CAPTURE(count);
+            scene.deltaSeconds = 1.0f / static_cast<f32>(count);
+            scene.postProcess.minEv100 = 2.0f;
+            scene.postProcess.maxEv100 = 2.0f;
+            for (u32 frame = 0; frame < count; ++frame) {
+                CONJURE_REQUIRE_OK(fixture->render(scene));
+            }
+            check_exposed_surface(*fixture, target, 2.0f * (1.0f - std::exp(-1.0f)));
+            fixture->forget_camera_exposure(scene.views.front().exposureCamera);
+            scene.postProcess.minEv100 = 0.0f;
+            scene.postProcess.maxEv100 = 0.0f;
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+        }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

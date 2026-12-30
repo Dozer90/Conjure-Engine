@@ -11,6 +11,7 @@
 #include "conjure/ecs/entity.h"
 #include "conjure/scene/scene.h"
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <map>
@@ -83,6 +84,16 @@ namespace conjure::editor::ui {
         // What a sample holds at the pointer of a row.
         [[nodiscard]] core::json::value stored(usize object, std::string_view pointer) const;
         [[nodiscard]] inspector_difference &difference(std::string_view pointer);
+        // Whether the row at the pointer is for every object. 'shows' is asked about each sample, once until the values
+        // are read anew.
+        template <typename Shows>
+        [[nodiscard]] bool shown_by_all(std::string_view pointer, const Shows &shows) {
+            auto &visible = difference(pointer).visible;
+            if (!visible.has_value()) {
+                visible = std::ranges::all_of(samples, shows);
+            }
+            return *visible;
+        }
         // A field without memories gives an empty one, and keeps none.
         [[nodiscard]] inspector_memory memory(std::string_view pointer, usize object) const;
         void replace(std::string_view path, std::string_view pointer, const core::json::document &value);

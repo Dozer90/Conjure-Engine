@@ -195,6 +195,7 @@ if(TARGET conjure::editor_ui)
         ui/panels/test_theme_editor_panel.cpp
         ui/panels/test_toolbar_panel.cpp
         ui/panels/test_viewport_panel.cpp
+        ui/panels/test_volume_rows.cpp
         ui/panels/test_widget_gallery_panel.cpp
     )
     list(APPEND CONJURE_EDITOR_TEST_DEPS conjure::editor_ui)

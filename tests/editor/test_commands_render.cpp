@@ -573,6 +573,143 @@ TEST_SUITE("editor/commands_render") {
         );
     }
 
+    TEST_CASE("post_process_volume - modes start unticked with the current scene choices") {
+        editor_test::headless_editor editor = {};
+        (void) add_settings(editor, "Look", core::json::object({
+          {"overridePostProcess", true},
+          {"postProcess", core::json::object({
+            {"exposure", "MANUAL"}, {"tonemap", "AGX"}, {"agxLook", "GOLDEN"}, {"bloomEnabled", false},
+          })},
+          {"overrideSsao", true}, {"ssao", core::json::object({{"enabled", false}})},
+        }));
+        const auto seed = component_add_seed(editor, "post_process_volume");
+        CHECK(seed.root()["exposure"].as_string() == "MANUAL");
+        CHECK(seed.root()["tonemap"].as_string() == "AGX");
+        CHECK(seed.root()["agxLook"].as_string() == "GOLDEN");
+        CHECK_FALSE(seed.root()["bloomEnabled"].as_bool(true));
+        CHECK_FALSE(seed.root()["ssaoEnabled"].as_bool(true));
+        CHECK_FALSE(seed.root()["overrideExposure"].as_bool(true));
+        CHECK_FALSE(seed.root()["overrideTonemap"].as_bool(true));
+        CHECK_FALSE(seed.root()["overrideAgxLook"].as_bool(true));
+        CHECK_FALSE(seed.root()["overrideBloomEnabled"].as_bool(true));
+        CHECK_FALSE(seed.root()["overrideSsaoEnabled"].as_bool(true));
+    }
+
+    TEST_CASE("post_process_volume - each add route seeds the same inert project and scene numbers") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(PROJECT_DEFAULTS);
+        editor_test::headless_editor editor(options);
+        (void) add_settings(editor, "Look", core::json::object({
+          {"overrideSsao", true}, {"ssao", core::json::object({{"radius", 2.5}})},
+        }));
+        constexpr std::string_view TYPE = "post_process_volume";
+        const auto seed = component_add_seed(editor, TYPE);
+        CHECK(seed.root()["shape"].as_string() == "BOX");
+        CHECK(seed.root()["bloomIntensity"].as_f64() == doctest::Approx(0.06));
+        CHECK(seed.root()["ssaoRadius"].as_f64() == 2.5);
+        for (const core::json::member field : seed.root().members()) {
+            if (field.key.starts_with("override")) {
+                INFO(field.key);
+                CHECK_FALSE(field.item.as_bool(true));
+            }
+        }
+        auto components = core::json::document::object();
+        components.set_null(TYPE);
+        const auto created = editor.ok("entity.create", core::json::object({
+          {"name", "Tunnel"}, {"components", components},
+        }));
+        CHECK(component_value(editor, created.root()["guid"].as_string(), TYPE) == seed);
+        const auto batch = editor.ok("entity.create_many", core::json::object({
+          {"count", 2}, {"nameFormat", "Door{i}"}, {"components", std::move(components)},
+        }));
+        REQUIRE(batch.root()["guids"].size() == 2);
+        for (const auto guid : batch.root()["guids"]) {
+            CHECK(component_value(editor, guid.as_string(), TYPE) == seed);
+        }
+    }
+
+    TEST_CASE("post_process_volume - ticks and values each undo and redo in one step and Stop restores Edit") {
+        editor_test::headless_editor editor = {};
+        const auto cave = editor.create_entity("Cave");
+        constexpr std::string_view TYPE = "post_process_volume";
+        (void) editor.ok("component.add", core::json::object({{"entity", cave}, {"type", TYPE}}));
+        const auto before = component_value(editor, cave, TYPE);
+        CHECK_FALSE(before.root()["overrideExposureCompensation"].as_bool(true));
+        const auto depth = editor.context().undo().cursor();
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", cave}, {"path", "post_process_volume.overrideExposureCompensation"}, {"value", true},
+        }));
+        const auto ticked = component_value(editor, cave, TYPE);
+        CHECK(ticked.root()["overrideExposureCompensation"].as_bool());
+        CHECK(editor.context().undo().cursor() == depth + 1);
+        const auto change = [&](f64 ev) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", cave}, {"path", "post_process_volume.exposureCompensation"}, {"value", ev},
+            }));
+        };
+        change(2.0);
+        const auto edited = component_value(editor, cave, TYPE);
+        CHECK(edited.root()["exposureCompensation"].as_f64() == 2.0);
+        CHECK(editor.context().undo().cursor() == depth + 2);
+        (void) editor.ok("history.undo");
+        CHECK(component_value(editor, cave, TYPE) == ticked);
+        (void) editor.ok("history.undo");
+        CHECK(component_value(editor, cave, TYPE) == before);
+        (void) editor.ok("history.redo");
+        CHECK(component_value(editor, cave, TYPE) == ticked);
+        (void) editor.ok("history.redo");
+        CHECK(component_value(editor, cave, TYPE) == edited);
+        (void) editor.ok("play.start");
+        change(-3.0);
+        CHECK(component_value(editor, cave, TYPE).root()["exposureCompensation"].as_f64() == -3.0);
+        (void) editor.ok("play.stop");
+        CHECK(component_value(editor, cave, TYPE) == edited);
+    }
+
+    TEST_CASE("post_process_volume - a prefab copy and a scene reopen preserve values and the component switch") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view TYPE = "post_process_volume";
+        const auto source = create_entity_with(editor, "Fog", core::json::object({
+          {TYPE, core::json::object({
+            {"shape", "SPHERE"}, {"radius", 3.5}, {"fadeDistance", 0.0}, {"priority", -2},
+            {"overrideBloomIntensity", true}, {"bloomIntensity", 0.75},
+          })},
+        }));
+        const auto value = component_value(editor, source, TYPE);
+        CHECK(value.root()["shape"].as_string() == "SPHERE");
+        CHECK(value.root()["radius"].as_f64() == 3.5);
+        CHECK(value.root()["overrideBloomIntensity"].as_bool());
+        CHECK(value.root()["bloomIntensity"].as_f64() == 0.75);
+        const auto enabled = [&](std::string_view entity) {
+            const auto read = editor.ok("component.get", core::json::object({{"entity", entity}, {"path", TYPE}}));
+            REQUIRE(read.root()["enabled"].is_bool());
+            return read.root()["enabled"].as_bool();
+        };
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", source}, {"type", TYPE}, {"enabled", false},
+        }));
+        CHECK_FALSE(enabled(source));
+        (void) editor.ok("history.undo");
+        CHECK(enabled(source));
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(enabled(source));
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "fog"}}));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", made.root()["uuid"].as_string()},
+        }));
+        REQUIRE(placed.root()["guids"].size() == 1);
+        const auto copy = placed.root()["guids"][0].as_string();
+        CHECK(component_value(editor, copy, TYPE) == value);
+        CHECK_FALSE(enabled(copy));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", core::json::object({{"name", "empty"}}));
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        CHECK(component_value(editor, source, TYPE) == value);
+        CHECK(component_value(editor, copy, TYPE) == value);
+        CHECK_FALSE(enabled(source));
+        CHECK_FALSE(enabled(copy));
+    }
+
     TEST_CASE("component.add - seeds render_settings and post_process with the settings in effect, flags false, "
               "priority 0, the resolution unchanged") {
         editor_test::headless_editor_options options = {};

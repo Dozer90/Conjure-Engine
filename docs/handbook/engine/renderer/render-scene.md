@@ -21,6 +21,7 @@ kind: header
 | [`outline_member`](render-scene/outline-member.md) | One entity in a view&#x27;s silhouette mask. Give the members of a hierarchy the same nonzero group (numbered consecutively from one) to outline its union. An entity slot reused since selection has a different generation and does not join the group. |
 | [`particle`](render-scene/particle.md) | A world-space centre and full width. Each camera builds its own billboard and alpha order. |
 | [`particle_group`](render-scene/particle-group.md) | Conservative world bounds covering the particles from the previous end up to this end. |
+| [`post_process_region`](render-scene/post-process-region.md) | World-space bounds and local targets shared by every view of one extracted scene. A positive radius denotes a sphere, otherwise <code>halfSize</code> gives the box extents along the three rotated axes. |
 | [`render_scene`](render-scene/render-scene.md) |  |
 | [`render_view`](render-scene/render-view.md) |  |
 | [`selection_outline`](render-scene/selection-outline.md) | An optional selection overlay for an individual view. Members are unique and ordered by <code>entityId</code>. Colour is straight-alpha display sRGB and width is measured in pixels of the view&#x27;s target. |
@@ -89,9 +90,18 @@ CONJURE_ENUM_FLAGS(view_flags)
 <div class="function-declaration" id="function-effective-view-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="render-scene/view-render-settings.html">view_render_settings</a> effective_view_settings(
     <span class="k">const</span> <a href="render-settings/post-process-settings.html">post_process_settings</a> &amp;scenePostProcess,
     <span class="k">const</span> <a href="render-settings/ssao-settings.html">ssao_settings</a> &amp;sceneSsao,
-    <span class="k">const</span> <a href="render-scene/render-view.html">render_view</a> &amp;view) <span class="k">noexcept</span>;</code></pre></div>
+    <span class="k">const</span> <a href="render-scene/render-view.html">render_view</a> &amp;view,
+    std::span&lt;<span class="k">const</span> <a href="render-scene/post-process-region.html">post_process_region</a>&gt; regions = {}) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The given scene groups with each group the view names in <code>settingsOverride</code> replaced by the view&#x27;s own, unsanitised. Turning post-processing off (<code>view_flags::NO_POST_PROCESS</code>) and <code>debugMode</code> are not applied here: the result is the configured values.</p>
+<p>The given scene groups blended with regions in order at the view position, then replaced for each group the view names in <code>settingsOverride</code> by the view&#x27;s own, unsanitised. Turning post-processing off (<code>view_flags::NO_POST_PROCESS</code>) and <code>debugMode</code> are not applied here: the result is the configured values.</p>
+
+#### `match_exposure` {#function-match-exposure}
+
+<div class="function-declaration" id="function-match-exposure-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> match_exposure(
+    <a href="render-settings/post-process-settings.html">post_process_settings</a> &amp;destination,
+    <span class="k">const</span> <a href="render-settings/post-process-settings.html">post_process_settings</a> &amp;source) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Copies only the exposure controls, leaving the destination&#x27;s bloom and tone mapping intact.</p>
 
 <!-- doc-content:notes:start -->
 

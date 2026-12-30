@@ -567,6 +567,11 @@ merge only when the same command changed the same file, with nothing changed out
 its entry at the cursor and drop the redo tail. `scene.new`, `scene.open` and `scene.close`, which clear the history,
 answer the same.
 
+`discard_restored_step(clientId, coalesceKey)` empties an open transaction whose only step put everything back, such as a
+drag that ends where it began. Ending the transaction then adds no entry and keeps the redo tail. It accepts one number of
+a `component.set`, or the Size and Offset of one Post Process Volume in a `component.set_many`. The inverse and the replay
+must be equal, and it returns false for anything else.
+
 `selection_set` holds guids (`set`, `add`, `remove`, `clear`, `contains`, `primary()`) and a dense entity bitmap
 rebuilt from the scene (`rebuild(scene)`) for O(1) `contains(entity)` while drawing. `guids()` is sorted;
 `primary()` (the inspector's entity, `selection.get`'s `primary`) is the guid named last in the `set` or `add`

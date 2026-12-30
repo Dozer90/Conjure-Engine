@@ -56,6 +56,7 @@
 #include <format>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string>
@@ -413,6 +414,7 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     CONJURE_TRY(components.register_component<renderer::post_process_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::sprite_animation_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::particle_emitter_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::post_process_volume_component>(SWITCHABLE, "Rendering"));
     renderer::gltf_collision_cooker cooker = nullptr;
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     cooker = &cook_model_collision;
@@ -518,15 +520,39 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
     bounds.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
     CONJURE_TRY(scheduler.add_system(std::move(bounds)));
 
-    // An on/off switch removes the active column and adds its opposite (the off tag or
-    // the component) in the same structural move. Transfer the clock only across that
-    // move. Removing either column for good, including a scene unload, leaves no entry.
-    if (mClockObservers.empty() && mServices->world != nullptr) {
+    if (mObservers.empty() && mServices->world != nullptr) {
         auto &world = *mServices->world;
+        mObservers.reserve(7);
+        // ADDED and REMOVED include the component switch. Count independently of parent activity
+        // so re-enabling a parent needs neither a rescan nor an observer on every entity.
+        using volume = renderer::post_process_volume_component;
+        const auto volumeId = world.registry().id_of<volume>();
+        if (world.instance_count(volumeId) != 0) {
+            world.view<const volume>().for_each([this](ecs::entity, const volume &) { ++mVolumeCount; });
+        }
+        mObservers.push_back(world.observe(
+          volumeId, ecs::component_event::ADDED,
+          [this](ecs::world &, ecs::entity, ecs::component_id, ecs::command_buffer &) { ++mVolumeCount; }
+        ));
+        mObservers.push_back(world.observe(
+          volumeId, ecs::component_event::REMOVED,
+          [this](ecs::world &, ecs::entity, ecs::component_id, ecs::command_buffer &) { --mVolumeCount; }
+        ));
+        // Removing and re-adding the camera component need not change the entity generation.
+        if (mServices->renderer != nullptr) {
+            mObservers.push_back(world.observe(
+              world.registry().id_of<renderer::camera_component>(), ecs::component_event::REMOVED,
+              [this](ecs::world &, ecs::entity entity, ecs::component_id, ecs::command_buffer &) {
+                  mServices->renderer->forget_camera_exposure(entity.to_u64());
+              }
+            ));
+        }
+        // A switch swaps the component and its off tag in one structural move. Transfer the clock
+        // only across that move. Removing either column for good, including a scene unload, clears it.
         const auto animation = world.registry().id_of<renderer::sprite_animation_component>();
         const auto off = world.registry().info(animation).offTag;
         for (const auto id : {animation, off}) {
-            mClockObservers.push_back(world.observe(
+            mObservers.push_back(world.observe(
               id, ecs::component_event::REMOVED,
               [this](ecs::world &owner, ecs::entity target, ecs::component_id column, ecs::command_buffer &) {
                   const auto found = mPlaybacks.entries.find(target.to_u64());
@@ -536,7 +562,7 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
                   }
               }
             ));
-            mClockObservers.push_back(world.observe(
+            mObservers.push_back(world.observe(
               id, ecs::component_event::ADDED,
               [this](ecs::world &owner, ecs::entity target, ecs::component_id column, ecs::command_buffer &) {
                   if (target == mSwitch.target && column != mSwitch.column && owner.version() == mSwitch.version) {
@@ -656,10 +682,13 @@ void renderer_subsystem::begin_frame(engine_context &context) {
 }
 
 void renderer_subsystem::shutdown(engine_context &context) {
-    for (const auto observer : mClockObservers) {
+    for (const auto observer : mObservers) {
         mServices->world->unobserve(observer);
     }
-    mClockObservers.clear();
+    mObservers.clear();
+    mVolumeCount = 0;
+    mVolumes.clear();
+    mVolumeOrder.clear();
     mPlaybacks.entries.clear();
     mSwitch = {};
     context.spritePlaybacks = nullptr;
@@ -723,6 +752,7 @@ ecs::system_desc renderer_subsystem::describe_extract() {
       const renderer::environment_component,
       const renderer::render_settings_component,
       const renderer::post_process_component,
+      const renderer::post_process_volume_component,
       const renderer::particle_emitter_component,
       const scene::disabled,
       const scene::inactive,
@@ -833,10 +863,16 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
     target.frameIndex = context.frame().frameIndex;
     target.deltaSeconds = context.frame().deltaTime;
     extract_scene_settings(context, target);
+    // A stand-alone extraction over a different world has no observers attached to it.
+    const ecs::world &world = context.world();
+    const bool hasVolumes = mServices->world.get() == &world ? mVolumeCount != 0 :
+      world.instance_count(world.registry().id_of<renderer::post_process_volume_component>()) != 0;
+    if (hasVolumes) {
+        extract_volumes(context, target);
+    }
 
     // A second view through a camera can be queued before SYNC for its HUD. Sample its pose alongside the
     // objects it sees, including the interpolation of any ancestor. Keep the submitted lens and framing.
-    const ecs::world &world = context.world();
     for (renderer::render_view &view : instance.submitted_views()) {
         const ecs::entity source = ecs::entity::from_u64(view.poseCamera);
         if (source.is_null() || !world.is_alive(source)) {
@@ -879,8 +915,32 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
               }
               if (entity == chosen) {
                   mainView = renderer::make_camera_view(camera, transform.matrix, {}, overrides);
+                  mainView->exposureCamera = entity.to_u64();
               }
           });
+    }
+    // Matching a different camera borrows only exposure. Sample both positions after interpolation.
+    if (mainView && !target.regions.empty()) {
+        for (renderer::render_view &view : instance.submitted_views()) {
+            if (!view.matchGameExposure) {
+                continue;
+            }
+            if (has_flag(mainView->flags, renderer::view_flags::NO_POST_PROCESS)) {
+                view.flags |= renderer::view_flags::NO_POST_PROCESS;
+                continue;
+            }
+            const auto game = renderer::effective_view_settings(
+              target.postProcess, target.ssao, *mainView, target.regions
+            );
+            // Ignore the earlier whole-group exposure match while looking up the local bloom and white point.
+            constexpr auto POST = renderer::view_settings_override_flags::POST_PROCESS;
+            view.settingsOverride &= ~POST;
+            view.postProcess = renderer::effective_view_settings(
+              target.postProcess, target.ssao, view, target.regions
+            ).postProcess;
+            renderer::match_exposure(view.postProcess, game.postProcess);
+            view.settingsOverride |= POST;
+        }
     }
     // The editor submits its own panel views. Debug text still faces the main camera in every mode.
     if (mainView && (mPresentCameras || mOffscreenTarget.is_valid())) {
@@ -1049,6 +1109,44 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
 /*===========================================================================*/
 /*===========================================================================*/
 // Private methods
+
+void renderer_subsystem::extract_volumes(ecs::system_context &context, renderer::render_scene &target) {
+    using volume = renderer::post_process_volume_component;
+    using pose = scene::render_world_transform;
+    context.view<const volume, const pose, ecs::maybe<const scene::guid>>()
+      .without<scene::disabled>()
+      .without<scene::inactive>()
+      .for_each([&](ecs::entity entity, const volume &local, const pose &transform, const scene::guid *id) {
+          mVolumes.push_back({&local, &transform.matrix, id != nullptr ? id->value : core::uuid{}, entity.index});
+      });
+    // The strongest wins last, including the same GUID and entity tie-break as scene settings.
+    // Recheck the previous permutation in linear time. Moving a volume never requires sorting.
+    if (mVolumeOrder.size() != mVolumes.size()) {
+        mVolumeOrder.resize(mVolumes.size());
+        std::iota(mVolumeOrder.begin(), mVolumeOrder.end(), usize{0});
+    }
+    const auto before = [this](usize left, usize right) {
+        const auto &a = mVolumes[left];
+        const auto &b = mVolumes[right];
+        if (a.component->priority != b.component->priority) {
+            return a.component->priority < b.component->priority;
+        }
+        if (a.guid.is_null() != b.guid.is_null()) {
+            return a.guid.is_null();
+        }
+        return a.guid != b.guid ? a.guid > b.guid : a.index > b.index;
+    };
+    if (!std::is_sorted(mVolumeOrder.begin(), mVolumeOrder.end(), before)) {
+        std::sort(mVolumeOrder.begin(), mVolumeOrder.end(), before);
+    }
+    for (const auto index : mVolumeOrder) {
+        const auto &item = mVolumes[index];
+        if (const auto region = renderer::make_post_process_region(*item.component, *item.pose)) {
+            target.regions.push_back(*region);
+        }
+    }
+    mVolumes.clear();
+}
 
 void renderer_subsystem::extract_scene_settings(ecs::system_context &context, renderer::render_scene &target) {
     // Scene layer (render-settings design 2.2): every enabled render_settings component is a candidate, and per

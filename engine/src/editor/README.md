@@ -1077,6 +1077,10 @@ The shell after editor UX round 2 (2026-12-09):
   Each value has one dot, on a line the shape draws: the first line seen well enough from the side. It uses the
   Scene walk's local axes and a coalesced `component.set` transaction per drag. A dot over the transform gizmo
   takes the press. Ctrl uses the Move or Rotate step, and Escape puts the original value back.
+  Post Process Volumes share this drag in Select. A box pin writes Size and local Offset together with
+  one coalesced `component.set_many` so the opposite side stays put and the object never moves. Radius and
+  Fade use the scalar path. `volume_overlay` caches the projected pins, solid shape and rounded fade boundary
+  between changes to the view, shapes or selection. The renderer draws the depth-aware tint in the Scene view.
 - Inspector (`inspector_panel`, `property_drawer`): a header row with the entity pin (play only) and the ⋮ settings
   menu, whose Advanced toggle (per session, off at every launch) shows the guid and entity metadata (the parent link and
   prefab markers read only, since component.set refuses them, and never offered by Add component); the Entity section
@@ -1100,6 +1104,11 @@ The shell after editor UX round 2 (2026-12-09):
   kept for each object too (`inspector_memory`). An object turned exactly as the last selected one counts with the
   angles on screen, so equal rotations stay equal. Switches, Layer and Remove use the dispatcher's grouped steps. Copy
   and prefab actions require a single object.
+  A Post Process Volume draws the rows of the table in `volume_rows.cpp`, each with a tick and a value. Both go into the
+  frame's one command. Its paired rows share `prepare_edit` and `collect_edit` with the ordinary ones (`property_edit.h`).
+  A partly set tick turns on for everyone, and the value takes edits once every object has the tick. `shown_by_all`
+  hides Size and Radius unless they apply to all, as it does the rows of a light and a joint. A pin covers both fields,
+  and `volume_rows::reveal_key` leads a pin of the tick to the row.
   A script is shared when every object has its class at the same turn, the first Mover with the first (`script_key`).
   It can stand at another index on each object, so no index is kept: `inspector_selection::script_index` looks it up
   on the object it is for, at each read and each write. A script some objects lack is hidden and counts as one in the

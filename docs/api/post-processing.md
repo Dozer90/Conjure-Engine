@@ -5,8 +5,8 @@
 
 <!-- doc-content:purpose:start -->
 If a cave looks too dark, a lamp needs a glow, or the edge of a roof looks jagged, try the rendering
-settings. Start with the project defaults. You can give a scene its own settings or change the picture
-for just one camera.
+settings. Start with the project defaults. You can give a scene its own settings, change the picture in
+one area, or change it for just one camera.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -44,18 +44,65 @@ the Inspector.
    override shadows, ambient occlusion, and anti-aliasing here. If several active components override
    the same group, the highest **Priority** wins. Give them different priorities. If two are
    equal, the Console warns you and names the one in use.
-3. **Camera.** Select the camera. If it has no **Post process** component, choose
+3. **Post Process Volume.** Blends the settings you tick into those of the scene while the camera is in
+   one area. [Change the Picture in One Area](#change-the-picture-in-one-area) shows how.
+4. **Camera.** Select the camera. If it has no **Post process** component, choose
    **Add Component > Rendering > Post process**. Tick **Override post process**, **Override SSAO**,
-   or both. Each takes precedence over the scene for this camera alone. Cameras can't choose their
-   own shadow or anti-aliasing settings.
+   or both. Each takes precedence over the scene and every volume for this camera alone. Cameras
+   can't choose their own shadow or anti-aliasing settings.
 
 The **Post process** switch on **Camera** is separate. Turning it off skips exposure, bloom, tone
-mapping, ambient occlusion, and FXAA for that camera, even with overrides. MSAA still applies.
+mapping, ambient occlusion, and FXAA for that camera, even with overrides or inside a volume. MSAA
+still applies.
 
 A script that sets [`Rendering.AntiAliasing`](csharp/Conjure/Rendering.md) takes precedence over
 both project and scene for all views.
 
 <!-- screenshot: post-processing/camera: the Post process switch on Camera and the separate Post process component with Override post process ticked; Simple scene, Camera selected, both sections open in the Inspector, editing, Midnight theme, 100 % scale, 1920x1080 -->
+
+## Change the Picture in One Area
+
+A **Post Process Volume** changes the picture while the camera is inside a box or a sphere. Suppose a
+cave is too dark. These steps make it four times as bright. The change fades in over the 4 metres
+around the cave:
+
+1. Right-click the scene name in the Hierarchy, choose **Create empty**, and move the new entity to the
+   middle of the cave.
+2. In the Inspector, choose **Add Component > Rendering > Post Process Volume**.
+3. Leave **Shape** on **Box** and set **Size** to the width, height, and depth of the cave.
+4. Set **Fade** to **4**.
+5. Under **Exposure**, tick **Compensation** and set it to **2**.
+
+If the scene's exposure compensation is **0**, the camera gets **+1** halfway through the fade and the
+full **+2** at the edge of the box. With **Automatic** exposure, the picture still stays within the
+exposure limits.
+
+Only what you tick changes. An unticked value is greyed out and has no effect, but the volume remembers
+it. A new volume starts with nothing ticked and with the values the scene uses.
+
+| Setting | What it does |
+|---|---|
+| **Shape** | **Box** uses **Size**, and **Sphere** uses **Radius**, both in metres before the entity's scale. A sphere follows the largest of the three scales. |
+| **Offset** | Moves the volume away from its entity, along the entity's own axes. |
+| **Fade** | How many metres outside the shape the change fades out over. **0** gives a hard edge. |
+| **Priority** | Where volumes overlap, they blend one after another and the highest priority comes last. Give them different priorities to choose which one wins. |
+
+You can also [drag the size and the fade in the Scene view](editor-tour.md#handles-of-a-post-process-volume).
+
+### Settings That Switch Instead of Fading
+
+Numbers fade. **Mode**, **Curve**, **Look**, and both **Enabled** settings can't, so they switch halfway
+through the fade, where the player may notice. For a smooth change:
+
+- Keep **Mode** and **Curve** the same everywhere and fade **Compensation** instead.
+- Leave bloom or ambient occlusion on and fade its **Intensity** to **0**.
+
+When a volume switches a camera from **Manual** to **Automatic** exposure, the picture starts at the
+manual brightness and adapts from there.
+
+A volume can't change shadows or anti-aliasing.
+
+<!-- screenshot: post-processing/volume: the Post Process Volume section with Shape on Box, Fade 4, and Compensation ticked at 2; Simple scene with an empty entity holding the volume selected, editing, Midnight theme, 100 % scale, 1920x1080 -->
 
 ## Brighten One Camera from a Script
 
@@ -85,11 +132,14 @@ public sealed class Brighten : ScriptBehaviour
 Press **F5** to try it. [`RenderSettings.Resolve`](csharp/Conjure/RenderSettings.md) gives you the
 values the camera would use. Copying that group into [`PostProcessData`](csharp/Conjure.Components/PostProcessData.md)
 first keeps the current bloom and tone mapping when the script sets exposure compensation to **1**.
+`Resolve` leaves Post Process Volumes out, and this override takes precedence over their exposure, bloom,
+and tone mapping.
 For a scene-wide change, use [`RenderSettingsData`](csharp/Conjure.Components/RenderSettingsData.md).
 
 ## What's Missing
 
-There are no built-in controls here for fog, vignette, colour grading, or depth of field. You can't
-assign a set of effects to an area of the scene. To change the picture when the player enters a cave,
-use a [trigger](triggers.md) to tell a script when to change the camera settings.
+There are no built-in controls here for fog, vignette, colour grading, or depth of field.
+
+Scripts can't change the settings of a Post Process Volume yet. To switch one on or off while the game
+runs, keep it on an entity of its own and set [`Entity.Enabled`](csharp/Conjure/Entity.md).
 <!-- doc-content:body:end -->

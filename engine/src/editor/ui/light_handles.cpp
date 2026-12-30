@@ -1,5 +1,6 @@
 #include "editor/ui/light_handles.h"
 
+#include "editor/core/commands/command_support.h"
 #include "editor/core/scene_view_items.h"
 #include "editor/ui/scene_overlays.h"
 #include "editor/ui/ui_common.h"
@@ -26,6 +27,10 @@
 #include "conjure/ecs/world.h"
 #include "conjure/platform/key.h"
 #include "conjure/scene/scene.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/components.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -54,6 +59,16 @@ namespace conjure::editor::ui {
           &object_shape::outerRadians, true};
         constexpr light_field INNER_CONE{"Inner Cone", "conjure.renderer.light.lightData.innerConeRadians",
           &object_shape::innerRadians, true};
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        constexpr std::array<light_field, 5> VOLUME_FIELDS = {{
+            {"Size X", "conjure.renderer.post_process_volume.size"},
+            {"Size Y", "conjure.renderer.post_process_volume.size"},
+            {"Size Z", "conjure.renderer.post_process_volume.size"},
+            {"Radius", "conjure.renderer.post_process_volume.radius"},
+            {"Fade", "conjure.renderer.post_process_volume.fadeDistance"},
+        }};
+#endif
 
         struct handle {
             const light_field *field = nullptr;
@@ -214,7 +229,8 @@ namespace conjure::editor::ui {
         }
 
         [[nodiscard]] f32 constrained(
-          const object_shape &shape, const light_field &field, const gizmo_controller &gizmo, f32 value
+          const object_shape *shape, const light_field &field, const gizmo_controller &gizmo, f32 value,
+          const volume_pin *pin
         ) {
             if (has_flag(kit::modifiers_held(), platform::key_modifier_flags::CONTROL)) {
                 const f32 step = field.angle ? math::radians(gizmo.snap_rotate_degrees()) : gizmo.snap_translate();
@@ -222,16 +238,19 @@ namespace conjure::editor::ui {
                     value = std::round(value / step) * step;
                 }
             }
+            if (pin != nullptr) {
+                return std::max(value, pin->control == volume_control::FADE ? 0.0f : 0.01f);
+            }
             if (&field == &INNER_RANGE) {
-                return std::clamp(value, 0.0f, shape.range);
+                return std::clamp(value, 0.0f, shape->range);
             }
             if (&field == &INNER_CONE) {
-                return std::clamp(value, 0.0f, shape.outerRadians);
+                return std::clamp(value, 0.0f, shape->outerRadians);
             }
             if (&field == &OUTER_CONE) {
-                return std::clamp(value, std::clamp(shape.innerRadians, 0.0f, math::HALF_PI), math::HALF_PI);
+                return std::clamp(value, std::clamp(shape->innerRadians, 0.0f, math::HALF_PI), math::HALF_PI);
             }
-            return std::max(value, std::max(shape.innerRange, 0.001f));
+            return std::max(value, std::max(shape->innerRange, 0.001f));
         }
 
         void draw_value(
@@ -240,9 +259,12 @@ namespace conjure::editor::ui {
             std::array<char, 72> buffer = {};
             const f32 shown = field.angle ? math::degrees(value) : value;
             const int decimals = shown > 0.0f && shown < 0.05f ? 3 : 1;
-            const auto result = std::format_to_n(
-              buffer.data(), std::ssize(buffer), "{} {:.{}f}{}", field.label, shown, decimals, field.angle ? "°" : " m"
-            );
+            const auto result = field.member == nullptr ?
+              std::format_to_n(buffer.data(), std::ssize(buffer), "{}: {:.4g}", field.label, shown) :
+              std::format_to_n(
+                buffer.data(), std::ssize(buffer), "{} {:.{}f}{}", field.label, shown, decimals,
+                field.angle ? "°" : " m"
+              );
             const std::string_view label(buffer.data(), static_cast<usize>(result.out - buffer.data()));
             const f32 scale = paint.tokens().scale;
             const math::vec2 padding = math::vec2(5.0f, 2.0f) * scale;
@@ -253,6 +275,53 @@ namespace conjure::editor::ui {
             paint.fill(kit::rect::at(corner, size), kit::colour_token::MENU, 3.0f * scale);
             (void) paint.text(kit::type_role::CAPTION, corner + padding, kit::colour_token::BODY_TEXT, label);
         }
+    }
+
+    math::vec3 light_handles::drag::box_size(f32 value) const {
+        auto result = size;
+        result[static_cast<i32>(pin->control)] = value;
+        return result;
+    }
+
+    math::vec3 light_handles::drag::box_offset(f32 value) const {
+        auto result = offset;
+        result[static_cast<i32>(pin->control)] += (value - initial) * 0.5f * static_cast<f32>(pin->side);
+        return result;
+    }
+
+    bool light_handles::matches(editor_context &context, const shape_target *light, bool showVolume) const {
+        const drag &held = *mDrag;
+        if (held.moment != context.moment() || held.guid != context.selection().primary() ||
+          context.scene().find_guid(held.guid) != held.entity ||
+          !context.world().has_raw(held.entity, held.component)) {
+            return false;
+        }
+        if (!held.pin) {
+            return light != nullptr && light->entity == held.entity && light->shape.kind == held.kind &&
+              light->shape.*held.field->member == held.last;
+        }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (!showVolume || !volumes.target || volumes.target->entity != held.entity ||
+          volumes.target->scale != held.scale) {
+            return false;
+        }
+        // An intervening command can change either vector after the cached Scene walk. Reacquire
+        // the component, including on Escape, before replacing any of its members.
+        const auto &world = context.world();
+        const auto *data = static_cast<const renderer::post_process_volume_component *>(
+          world.get_raw(held.entity, held.component)
+        );
+        if (!data || (data->shape == renderer::volume_shape::SPHERE) != held.sphere) {
+            return false;
+        }
+        if (held.pin->edits_box()) {
+            return data->size == held.box_size(held.last) && data->offset == held.box_offset(held.last);
+        }
+        return (held.pin->control == volume_control::RADIUS ? data->radius : data->fadeDistance) == held.last;
+#else
+        (void) showVolume;
+        return false;
+#endif
     }
 
     bool light_handles::apply(editor_context &context, f32 value) {
@@ -280,7 +349,7 @@ namespace conjure::editor::ui {
             held.expectedRevision = context.revision();
             held.expectedEdits = context.scene_edits();
             ++mSession;
-        } else if (context.scene_edits() != held.expectedEdits) {
+        } else if (!held.pin && context.scene_edits() != held.expectedEdits) {
             // Another edit may have arrived after the Scene walk. Never write over it on Escape.
             const auto current = support::run_command(context, "component.get", core::json::object({
               {"entity", held.guid.to_string()}, {"path", held.field->path}
@@ -291,17 +360,36 @@ namespace conjure::editor::ui {
                 return false;
             }
         }
-        // The outline caps a cone at half pi. Restore the authored number even at that limit.
-        const f32 written = value == held.initial ? held.original : value;
-        auto args = core::json::object({
-          {"entity", held.guid.to_string()}, {"path", held.field->path}, {"value", written}
-        });
-        const auto result = support::run_command(context, "component.set", std::move(args), mSession);
-        if (!result.has_value()) {
-            return false;
-        }
-        if (first) {
-            held.original = result.value().root()["previous"].as_f32(held.initial);
+        if (held.pin && held.pin->edits_box()) {
+            // Always include both fields. One coalesced command retains their first inverse, even
+            // when only one value changed by enough to round to a different float this frame.
+            const auto entity = held.guid.to_string();
+            auto sets = core::json::document::array();
+            sets.push_back(core::json::object({
+              {"entity", entity}, {"path", held.field->path},
+              {"value", editor::support::vec3_json(held.box_size(value))}
+            }));
+            sets.push_back(core::json::object({
+              {"entity", entity}, {"path", "conjure.renderer.post_process_volume.offset"},
+              {"value", editor::support::vec3_json(held.box_offset(value))}
+            }));
+            if (!support::run_command(context, "component.set_many", core::json::object({{"sets", sets}}),
+              mSession).has_value()) {
+                return false;
+            }
+        } else {
+            // The outline caps a cone at half pi. Restore the authored number even at that limit.
+            const f32 written = value == held.initial ? held.original : value;
+            auto args = core::json::object({
+              {"entity", held.guid.to_string()}, {"path", held.field->path}, {"value", written}
+            });
+            const auto result = support::run_command(context, "component.set", std::move(args), mSession);
+            if (!result.has_value()) {
+                return false;
+            }
+            if (first) {
+                held.original = result.value().root()["previous"].as_f32(held.initial);
+            }
         }
         // Count only our own successful writes. Never adopt a later edit's or save's revision.
         ++held.expectedRevision;
@@ -349,37 +437,51 @@ namespace conjure::editor::ui {
 
     bool light_handles::draw(
       editor_context &context,
-      const shape_target &target,
+      const shape_target *target,
+      bool showVolume,
       const kit::rect &picture,
       const gizmo_controller &gizmo,
       const theme_colour &ink,
       bool canPress
     ) {
-        const object_shape &shape = target.shape;
         const bool held = mDrag.has_value();
         const auto mouse = kit::mouse_position();
         const bool released = kit::mouse_released(kit::mouse_button::LEFT);
-        if (!context.has_scene() || context.selection().primary() != shape.guid ||
-          context.scene().find_guid(shape.guid) != target.entity ||
-          !context.world().has_raw(target.entity, target.component) || picture.empty() ||
-          (mDrag && (mDrag->moment != context.moment() || mDrag->entity != target.entity ||
-            mDrag->guid != shape.guid || mDrag->kind != shape.kind || mDrag->last != shape.*mDrag->field->member ||
-            !mouse || kit::application_focus_lost() || kit::any_popup_open() ||
-            (!released && !kit::mouse_down(kit::mouse_button::LEFT))))) {
+        if (!context.has_scene() || picture.empty() ||
+          (mDrag && (!matches(context, target, showVolume) || !mouse || kit::application_focus_lost() ||
+            kit::any_popup_open() || (!released && !kit::mouse_down(kit::mouse_button::LEFT))))) {
             end_drag(context);
             return held;
         }
-
+        const auto valid = [&](core::uuid guid, ecs::entity entity, ecs::component_id component) {
+            return context.selection().primary() == guid && context.scene().find_guid(guid) == entity &&
+              context.world().has_raw(entity, component);
+        };
         const kit::painter paint = kit::painter::window();
         const kit::clip_scope clip(paint, picture);
         const f32 scale = paint.tokens().scale;
         const editor_camera &camera = context.camera();
         const f32 aspect = picture.width() / picture.height();
         handle_list handles = {};
-        handles.gather(
-          target, camera, picture, gizmo, scale, held ? mDrag->field : nullptr, held ? mDrag->line : math::vec3(0.0f)
-        );
-        const handle *hot = canPress && mouse && !held ? handles.hit(*mouse, scale) : nullptr;
+        if (target && valid(target->shape.guid, target->entity, target->component)) {
+            handles.gather(
+              *target, camera, picture, gizmo, scale, held ? mDrag->field : nullptr,
+              held ? mDrag->line : math::vec3(0.0f)
+            );
+        }
+        const bool hover = canPress && mouse && !held;
+        const handle *hot = hover ? handles.hit(*mouse, scale) : nullptr;
+        const volume_pin *pin = nullptr;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const auto &volume = volumes.target;
+        showVolume = showVolume && volume && valid(volume->guid, volume->entity, volume->component);
+        if (showVolume && hover) {
+            pin = volumes.hit(*mouse, hot ? glm::distance(hot->screen, *mouse) : 7.0f * scale);
+            if (pin) {
+                hot = nullptr;
+            }
+        }
+#endif
         for (usize index = 0; index < handles.count; ++index) {
             const handle &dot = handles.dots[index];
             const bool selected = hot == &dot || (mDrag && mDrag->field == dot.field);
@@ -387,18 +489,55 @@ namespace conjure::editor::ui {
             paint.dot(dot.screen, size, theme_colour{16, 16, 16, 255});
             paint.dot(dot.screen, size - 4.0f * scale, ink);
         }
-        if (!mouse || (!held && (hot == nullptr || !kit::mouse_clicked(kit::mouse_button::LEFT)))) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (showVolume) {
+            volumes.draw_pins(held ? held_pin() : pin);
+            if (pin && !kit::mouse_clicked(kit::mouse_button::LEFT)) {
+                draw_value(paint, picture, *mouse, VOLUME_FIELDS[static_cast<usize>(pin->control)], pin->value);
+            }
+        }
+#endif
+        if (!mouse || (!held && ((!hot && !pin) || !kit::mouse_clicked(kit::mouse_button::LEFT)))) {
             return false;
         }
         const auto ray = camera.screen_ray((*mouse - picture.min) / picture.size(), aspect);
         if (!held) {
-            const auto at = coordinate(ray, shape.position, shape.forward, hot->line, hot->field->angle, shape.range);
+            drag start = {};
+            start.moment = context.moment();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (pin) {
+                start.guid = volume->guid;
+                start.entity = volume->entity;
+                start.component = volume->component;
+                start.field = &VOLUME_FIELDS[static_cast<usize>(pin->control)];
+                start.line = pin->direction;
+                start.origin = pin->origin;
+                start.initial = pin->value;
+                start.pin = *pin;
+                start.size = volume->size;
+                start.offset = volume->offset;
+                start.scale = volume->scale;
+                start.sphere = volume->sphere;
+            }
+#endif
+            if (hot) {
+                const auto &shape = target->shape;
+                start.guid = shape.guid;
+                start.entity = target->entity;
+                start.component = target->component;
+                start.kind = shape.kind;
+                start.field = hot->field;
+                start.line = hot->line;
+                start.origin = shape.position;
+                start.forward = shape.forward;
+                start.range = shape.range;
+                start.initial = shape.*hot->field->member;
+            }
+            const auto at = coordinate(ray, start.origin, start.forward, start.line, start.field->angle, start.range);
             if (at && std::isfinite(*at) && !context.undo().has_transaction(0)) {
-                const f32 initial = shape.*hot->field->member;
-                mDrag = drag{
-                  context.moment(), shape.guid, target.entity, shape.kind, hot->field, hot->line, shape.position,
-                  shape.forward, shape.range, initial, initial, *at
-                };
+                start.grab = *at;
+                start.last = start.initial;
+                mDrag = start;
                 kit::focus_window();
             }
         } else if (kit::key_pressed(platform::key::ESCAPE)) {
@@ -410,8 +549,10 @@ namespace conjure::editor::ui {
               ray, active.origin, active.forward, active.line, active.field->angle, active.range
             );
             if (at && (active.transaction || *at != active.grab)) {
+                const auto *grip = active.pin ? &*active.pin : nullptr;
+                const f32 change = (*at - active.grab) / (grip ? grip->scale : 1.0f);
                 const f32 value = *at == active.grab ? active.initial :
-                  constrained(shape, *active.field, gizmo, active.initial + (*at - active.grab));
+                  constrained(target ? &target->shape : nullptr, *active.field, gizmo, active.initial + change, grip);
                 if (std::isfinite(value) && !apply(context, value)) {
                     end_drag(context);
                 }

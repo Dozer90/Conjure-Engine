@@ -336,6 +336,7 @@ namespace conjure::editor::ui {
             std::vector<ecs::entity> mRoots = {};
             core::bit_vector mMarked = {};
             std::vector<renderer::outline_member> mMembers = {};
+            std::vector<renderer::post_process_shape> mVolumes = {};
             assets::asset_id mLastMesh = {};
             bool mLastMeshFound = false;
             std::shared_ptr<const renderer::selection_outline> mRequest = {};
@@ -347,7 +348,9 @@ namespace conjure::editor::ui {
                 mWidth = 2.0f * tokens.scale * kit::framebuffer_scale().x;
             }
 
-            void prepare(editor_context &context, renderer::render_view &view, bool preview) {
+            void prepare(
+              editor_context &context, renderer::render_view &view, bool preview, std::span<const volume_target> volumes
+            ) {
                 mMarked.clear();
                 renderer::renderer *instance = context.renderer();
                 if (preview || mWidth == 0.0f || context.selection().empty() || !context.has_scene() ||
@@ -385,7 +388,14 @@ namespace conjure::editor::ui {
                         ++group;
                     }
                 }
-                if (mMembers.empty()) {
+                mVolumes.clear();
+                for (const auto &volume : volumes) {
+                    if (context.selection().contains(volume.guid) && (volume.sphere ? volume.shape.radius > 0.0f :
+                      glm::all(glm::greaterThan(volume.shape.halfSize, math::vec3(0.0f))))) {
+                        mVolumes.push_back(volume.shape);
+                    }
+                }
+                if (mMembers.empty() && mVolumes.empty()) {
                     mRequest.reset();
                     return;
                 }
@@ -405,9 +415,11 @@ namespace conjure::editor::ui {
                 }
                 // Reuse an unchanged request without ever editing a view the renderer may still hold.
                 if (mRequest == nullptr || mRequest->width != width || mRequest->colour != colour ||
-                    mRequest->members != mMembers) {
+                    mRequest->members != mMembers || mRequest->volumes != mVolumes) {
                     mRequest = std::make_shared<const renderer::selection_outline>(
-                      renderer::selection_outline{.members = mMembers, .colour = colour, .width = width}
+                      renderer::selection_outline{
+                        .members = mMembers, .colour = colour, .width = width, .volumes = mVolumes
+                      }
                     );
                 }
                 view.outline = mRequest;
@@ -1142,7 +1154,7 @@ namespace conjure::editor::ui {
             const std::optional<math::vec2> mouse = kit::mouse_position();
             preview = mouse.has_value() && mBox->past_threshold(*mouse, mRectMin, mRectSize);
         }
-        mSelection->prepare(context, view, preview);
+        mSelection->prepare(context, view, preview, mItems->volumes());
         if (mShown) {
             if (!mParticles) {
                 mParticles = std::make_unique<viewport_particles>();
@@ -1270,7 +1282,7 @@ namespace conjure::editor::ui {
         }
         mSurfaceActive = active;
         const bool gizmoBusy = gizmoUsed || mGizmo.is_over() || mGizmo.is_dragging();
-        const bool lightUsed = (lightDrag || mItems->target()) && draw_light_handles(
+        const bool lightUsed = draw_light_handles(
           context, picture, hovered && !gizmoBusy && !dragging && !menuWasOpen && !cameraDragging &&
             !mNavigationKeys && !kit::any_popup_open() && !kit::application_focus_lost()
         );
@@ -1526,8 +1538,14 @@ namespace conjure::editor::ui {
     }
 
     bool viewport_panel::draw_light_handles(editor_context &context, const kit::rect &picture, bool canPress) {
-        const auto &target = mItems->target();
-        if (!shows_light_handles(context)) {
+        const shape_target *target = shows_light_handles(context) ? &*mItems->target() : nullptr;
+        bool showVolume = false;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        showVolume = mLightHandles && mLightHandles->volumes.target && !mItems->volumes().empty() &&
+          context.debug_draw().icons && context.debug_draw().gizmos && !mBox &&
+          mGizmo.active_operation() == gizmo_operation::SELECT;
+#endif
+        if (!target && !showVolume) {
             if (mLightHandles != nullptr) {
                 mLightHandles->end_drag(context);
             }
@@ -1536,8 +1554,9 @@ namespace conjure::editor::ui {
         if (mLightHandles == nullptr) {
             mLightHandles = std::make_unique<light_handles>();
         }
-        const theme_colour ink = icon_ink(target->shape.tint, target->shape.active, true, kit::require_kit().tokens());
-        return mLightHandles->draw(context, *target, picture, mGizmo, ink, canPress);
+        const theme_colour ink = target ?
+          icon_ink(target->shape.tint, target->shape.active, true, kit::require_kit().tokens()) : theme_colour{};
+        return mLightHandles->draw(context, target, showVolume, picture, mGizmo, ink, canPress);
     }
 
     std::optional<core::uuid> viewport_panel::pick_target(editor_context &context, const math::vec2 &uv) {
@@ -1939,6 +1958,17 @@ namespace conjure::editor::ui {
 
     void viewport_panel::draw_object_shapes(editor_context &context, const kit::rect &picture) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (!mItems->volumes().empty() && !picture.empty()) {
+            if (!mLightHandles) {
+                mLightHandles = std::make_unique<light_handles>();
+            }
+            const auto selected = is_drawing_box() ?
+              std::span<const core::uuid>(mBox->sortedPreview) : context.selection().guids();
+            const auto primary = is_drawing_box() ? core::uuid{} : context.selection().primary();
+            mObjectShapesPartial = !mLightHandles->volumes.draw(
+              context, picture, mItems->volumes(), selected, primary, mLightHandles->held_pin()
+            );
+        }
         const std::span<const object_shape> shapes = mItems->shapes();
         if (!context.debug_draw().icons || shapes.empty()) {
             return;
