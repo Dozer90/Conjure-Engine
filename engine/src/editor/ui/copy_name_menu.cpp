@@ -21,6 +21,8 @@ namespace conjure::editor::ui {
     namespace {
         // Whether the clipboard held a value the row takes when its menu opened, in the window's state.
         constexpr std::string_view PASTE_FITS_KEY = "paste_fits";
+        constexpr std::string_view WRONG_ASSET_KEY = "paste_wrong_asset";
+        constexpr std::string_view WRONG_ASSET_HINT = "This field takes a different kind of asset.";
 
         /// <summary>
         /// True for the editor's three and four channel colour rows.
@@ -45,6 +47,7 @@ namespace conjure::editor::ui {
           const field_menu &menu,
           usize *colourChannels = nullptr
         ) {
+            kit::store_bool(WRONG_ASSET_KEY, false);
             if (!menu.fits) {
                 return std::nullopt;
             }
@@ -176,13 +179,23 @@ namespace conjure::editor::ui {
         }
     }
 
+    void refuse_asset_paste() {
+        kit::store_bool(WRONG_ASSET_KEY, true);
+    }
+
     field_menu_reply draw_field_menu(const row_clicks &clicks, const field_menu &menu) {
         field_menu_reply reply = {};
         if (clicks.copy && !menu.singleOnly) {
             copy_value(menu);
         }
-        if (clicks.paste) {
+        const auto pasteValue = [&] {
             reply.pasted = clipboard_value(menu, &reply.colourChannels);
+            if (kit::stored_bool(WRONG_ASSET_KEY)) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Couldn't paste. {}", WRONG_ASSET_HINT);
+            }
+        };
+        if (clicks.paste) {
+            pasteValue();
         }
         if (clicks.menu) {
             kit::store_bool(PASTE_FITS_KEY, clipboard_value(menu).has_value());
@@ -190,6 +203,7 @@ namespace conjure::editor::ui {
         }
         // Read in the row's window: the menu is a window of its own.
         const bool fits = kit::stored_bool(PASTE_FITS_KEY);
+        const bool wrongAsset = !fits && kit::stored_bool(WRONG_ASSET_KEY);
         const kit::context_menu popup(COPY_NAME_MENU_KEY, {.target = kit::context_target::NONE});
         if (!popup.open()) {
             return reply;
@@ -210,7 +224,9 @@ namespace conjure::editor::ui {
         }
         const std::string_view paste = colour_menu(menu) ? "Paste" : PASTE_VALUE_ITEM;
         if (kit::menu_item(paste, {.label = paste, .shortcut = "Shift+click", .enabled = fits})) {
-            reply.pasted = clipboard_value(menu, &reply.colourChannels);
+            pasteValue();
+        } else if (wrongAsset) {
+            (void) kit::tooltip(WRONG_ASSET_HINT);
         }
         kit::menu_separator();
         if (menu.singleOnly) {

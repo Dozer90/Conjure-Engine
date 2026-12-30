@@ -28,6 +28,7 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "gltf_test_builder.h"
@@ -354,6 +355,72 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         view.activate("Sketch");
         CHECK(view.uiKit.kit().take_link().empty());
     }
+
+    TEST_CASE("asset_properties_panel - Used By keeps unsaved edit references across a level change") {
+        properties_view view;
+        auto &editor = view.editor;
+        auto &context = editor.context();
+        const auto removed = view.add("removed.png");
+        const auto added = view.add("added.png");
+        const auto game = view.add("game.png");
+        const auto sprite = [&](const auto &id) {
+            const auto entity = editor.create_entity("Picture");
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", entity}, {"type", "sprite"}, {"value", core::json::object({{"texture", id.to_string()}})}
+            }));
+            return entity;
+        };
+        const auto original = sprite(removed);
+        (void) editor.ok("scene.save");
+        constexpr std::string_view AWAY = "assets://scenes/away.scene.json";
+        (void) editor.ok("scene.new", core::json::object({{"name", "Away"}}));
+        (void) sprite(game);
+        (void) editor.ok("scene.save_as", core::json::object({{"path", AWAY}}));
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test.scene.json"}}));
+        (void) editor.ok("component.remove", core::json::object({{"entity", original}, {"type", "sprite"}}));
+        (void) sprite(added);
+        (void) editor.ok("play.start");
+        CONJURE_REQUIRE_OK(context.scene_manager().load_file(context.filesystem(), AWAY, scene::load_mode::REPLACE));
+
+        // Start each search after replacement, so no pre-Play cache can supply the result.
+        view.panel.show(game, true);
+        view.wait_for("away.scene.json");
+        CHECK_FALSE(view.shows("test.scene.json"));
+        view.panel.show(removed, true);
+        view.wait_for("Not used by any scene or prefab");
+        CHECK_FALSE(view.shows("test.scene.json"));
+        view.panel.show(added, true);
+        view.wait_for("test.scene.json");
+        CHECK_FALSE(view.shows("away.scene.json"));
+        (void) editor.ok("play.stop");
+        (void) editor.ok("history.undo");
+        view.wait_for("Not used by any scene or prefab");
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("asset_properties_panel - Used By remembers the untitled scene and script fields from Play start") {
+        properties_view view;
+        auto &editor = view.editor;
+        auto &context = editor.context();
+        const auto image = view.add("map.png");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", core::json::object({{"name", "Sketch"}}));
+        const auto actor = editor.create_entity("Actor");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", actor}, {"className", "Game.Actor"}, {"fields", core::json::object({{"Map", image.to_string()}})}
+        }));
+        (void) editor.ok("play.start");
+        CONJURE_REQUIRE_OK(context.scene_manager().load_file(
+          context.filesystem(), "assets://scenes/test.scene.json", scene::load_mode::REPLACE
+        ));
+        view.panel.show(image, true);
+        view.wait_for("Sketch");
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(view.uiKit.kit().record().find("Sketch"));
+        CHECK(row.has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(view.shows("test.scene.json"));
+        (void) editor.ok("play.stop");
+    }
+#endif
 
     TEST_CASE("asset_properties_panel - Used By follows a model part in a saved array and a live child") {
         properties_view view;

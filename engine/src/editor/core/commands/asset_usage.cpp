@@ -12,13 +12,16 @@
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/json/writer.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/ecs/entity_archive.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene_serializer.h"
+#include "conjure/scene/scene_snapshot.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/script_class_registry.h"
@@ -428,6 +431,32 @@ namespace conjure::editor::resolving {
                 return true;
             }
 
+            [[nodiscard]] bool matches(const ecs::component_info &info, const std::byte *data) const {
+                for (const auto offset : info.assetRefFieldOffsets) {
+                    assets::asset_id asset = {};
+                    if (data && offset + sizeof(asset) <= info.size) {
+                        std::memcpy(&asset, data + offset, sizeof(asset));
+                        if (targets.contains(asset)) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            void unresolved_scripts(const ecs::unresolved_components &unknown) {
+                for (const auto &entry : unknown.entries) {
+                    if (entry.name == SCRIPT_TYPE) {
+                        const auto parsed = core::json::document::parse(entry.json);
+                        if (parsed.has_value()) {
+                            for (const auto saved : parsed.value().root()["scripts"]) {
+                                script(saved, "", false);
+                            }
+                        }
+                    }
+                }
+            }
+
             // Properties needs only a yes or no. Walk the mask without allocating a component list or
             // serialising values. Script fields go through live() separately, under a smaller budget.
             [[nodiscard]] bool references(const ecs::world &world, ecs::entity entity) const {
@@ -441,17 +470,7 @@ namespace conjure::editor::resolving {
                     if (info.assetRefFieldOffsets.empty() || !access::is_editable(info)) {
                         return;
                     }
-                    const auto *data = static_cast<const std::byte *>(world.get_raw(entity, id));
-                    for (const auto offset : info.assetRefFieldOffsets) {
-                        assets::asset_id asset = {};
-                        if (data && offset + sizeof(asset) <= info.size) {
-                            std::memcpy(&asset, data + offset, sizeof(asset));
-                            if (targets.contains(asset)) {
-                                match = true;
-                                return;
-                            }
-                        }
-                    }
+                    match = matches(info, static_cast<const std::byte *>(world.get_raw(entity, id)));
                 });
                 return match;
             }
@@ -471,16 +490,7 @@ namespace conjure::editor::resolving {
                           scene.world().get_raw(entity, unresolved)
                         );
                         if (unknown != nullptr) {
-                            for (const auto &entry : unknown->entries) {
-                                if (entry.name == SCRIPT_TYPE) {
-                                    const auto parsed = core::json::document::parse(entry.json);
-                                    if (parsed.has_value()) {
-                                        for (const auto saved : parsed.value().root()["scripts"]) {
-                                            script(saved, "", false);
-                                        }
-                                    }
-                                }
-                            }
+                            unresolved_scripts(*unknown);
                         }
                     }
                     for (const auto id : access::components_of(scene.world(), entity)) {
@@ -813,6 +823,62 @@ namespace conjure::editor::resolving {
             }
         }
 
+        static constexpr usize OBJECTS_PER_POLL = 2048;
+        static constexpr usize SCRIPTS_PER_POLL = 64;
+
+        // The edit path belongs to this archive for the whole Play session. The game may already
+        // have replaced every root. Walk the flat entries in slices and keep only the index between polls.
+        void visit_snapshot(const scene::scene_snapshot &snapshot) {
+            const auto &registry = snapshot.archive.registry();
+            const auto script = registry.find(core::string_id(SCRIPT_TYPE));
+            const auto unresolved = registry.find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
+            const auto entries = snapshot.archive.entries();
+            auto &next = stack.front().next;
+            const usize end = std::min(entries.size(), next + OBJECTS_PER_POLL);
+            usize scriptsFound = 0;
+            std::vector<std::byte> converted = {};
+            for (; next < end; ++next) {
+                const auto &entry = entries[next];
+                if ((script.is_valid() && entry.mask.test(script)) ||
+                  (unresolved.is_valid() && entry.mask.test(unresolved))) {
+                    if (scriptsFound == SCRIPTS_PER_POLL) {
+                        return;
+                    }
+                    ++scriptsFound;
+                    const auto guid = snapshot.entry_guid(static_cast<u32>(next));
+                    scan.here.entity = guid.value_or(core::uuid::null()).to_string();
+                }
+                for (const auto &column : entry.components) {
+                    if (!registry.is_registered(column.id)) {
+                        continue;
+                    }
+                    const auto &info = registry.info(column.id);
+                    if (column.id == script) {
+                        // Read the copied set directly. Asset references need no entity remap into the game.
+                        core::json::writer out = {};
+                        if (ecs::write_component_json(info, column.bytes.data(), out).has_value()) {
+                            const auto parsed = core::json::document::parse(out.finish());
+                            if (parsed.has_value()) {
+                                scan.component(SCRIPT_TYPE, parsed.value().root(), "");
+                            }
+                        }
+                    } else if (column.id == unresolved && column.bytes.size() == sizeof(ecs::unresolved_components)) {
+                        const void *data = column.bytes.data();
+                        scan.unresolved_scripts(*static_cast<const ecs::unresolved_components *>(data));
+                    } else if (!info.assetRefFieldOffsets.empty() && access::is_editable(info)) {
+                        const auto bytes = ecs::current_bytes(info, column, converted);
+                        scan.liveMatch = bytes.has_value() && scan.matches(info, bytes.value().data());
+                    }
+                    if (scan.liveMatch) {
+                        return;
+                    }
+                }
+            }
+            if (next == entries.size()) {
+                stack.clear();
+            }
+        }
+
         void visit_scene(editor_context &context) {
             const auto &scene = context.scene();
             const auto &world = scene.world();
@@ -833,8 +899,7 @@ namespace conjure::editor::resolving {
                     return entry.name == SCRIPT_TYPE;
                 });
             };
-            constexpr usize OBJECTS_PER_POLL = 2048;
-            std::array<ecs::entity, 64> scripted = {};
+            std::array<ecs::entity, SCRIPTS_PER_POLL> scripted = {};
             usize scriptsFound = 0;
             usize visited = 0;
             while (!stack.empty()) {
@@ -878,10 +943,12 @@ namespace conjure::editor::resolving {
 
         // True only when there is a new, complete answer to publish.
         [[nodiscard]] bool advance(editor_context &context) {
-            if (!started || generation != context.scene_generation() || edits != context.scene_edits() ||
+            const auto *snapshot = context.play().snapshot();
+            const u64 editRevision = snapshot ? 0 : context.scene_edits();
+            if (!started || generation != context.scene_generation() || edits != editRevision ||
               play != context.play().state_changes() || scenePath != context.scene_path()) {
                 generation = context.scene_generation();
-                edits = context.scene_edits();
+                edits = editRevision;
                 play = context.play().state_changes();
                 scenePath = context.scene_path();
                 started = true;
@@ -896,7 +963,11 @@ namespace conjure::editor::resolving {
                 return false;
             }
             if (!stack.empty()) {
-                visit_scene(context);
+                if (snapshot) {
+                    visit_snapshot(*snapshot);
+                } else {
+                    visit_scene(context);
+                }
                 if (!scan.liveMatch && !stack.empty()) {
                     return false;
                 }
@@ -912,7 +983,8 @@ namespace conjure::editor::resolving {
             answer.clear();
             if (scan.liveMatch) {
                 const bool untitled = scenePath.empty();
-                answer.push_back({untitled ? std::string(context.scene().name()) : scenePath,
+                const std::string_view name = snapshot ? std::string_view(snapshot->name) : context.scene().name();
+                answer.push_back({untitled ? std::string(name) : scenePath,
                   "conjure.scene.scene", untitled});
             }
             for (const auto &file : saved) {

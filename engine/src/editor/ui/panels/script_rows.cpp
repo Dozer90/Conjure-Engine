@@ -221,15 +221,16 @@ namespace conjure::editor::ui {
                 write(std::clamp(number.as_f64(), range->minimum, range->maximum));
                 return true;
             }
-            if (std::trunc(number.as_f64()) != number.as_f64()) {
+            // Reject overflow before applying [Range]. Clamping must not turn a failed read into an endpoint.
+            const auto value = number.to<i64>();
+            if (!value.has_value() || (element == kind::INT32 && !std::in_range<i32>(value.value()))) {
                 return false;
             }
             constexpr i64 HIGHEST = std::numeric_limits<i64>::max();
             const auto low = static_cast<i64>(range->minimum);
             const auto high = range->maximum >= static_cast<f64>(HIGHEST) ?
               HIGHEST : static_cast<i64>(range->maximum);
-            const i64 value = number.as_i64(number.as_f64() < 0.0 ? low : high);
-            write(std::clamp(value, low, high));
+            write(std::clamp(value.value(), low, high));
             return true;
         };
         if (list) {
@@ -332,10 +333,8 @@ namespace conjure::editor::ui {
             return true;
         }
         const auto whole = [narrow](const core::json::value &number) {
-            const f64 value = number.as_f64();
-            const bool inRange = value >= static_cast<f64>(std::numeric_limits<i32>::min()) &&
-              value <= static_cast<f64>(std::numeric_limits<i32>::max());
-            return std::trunc(value) == value && (inRange || !narrow);
+            // long.MaxValue and the next integer have the same double representation.
+            return narrow ? number.to<i32>().has_value() : number.to<i64>().has_value();
         };
         if (!list) {
             return whole(item);

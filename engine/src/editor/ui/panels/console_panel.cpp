@@ -87,7 +87,8 @@ namespace conjure::editor::ui {
         [[nodiscard]] console_panel_search_parts console_panel_arrange_search(
           const kit::rect &bar,
           const kit::token_set &tokens,
-          bool wide
+          bool wide,
+          bool categoryActive
         ) {
             const f32 gap = tokens.px(kit::metric::GAP_HEADER);
             const f32 least = kit::view_px(CONSOLE_PANEL_LEAST_MESSAGE, tokens);
@@ -99,7 +100,8 @@ namespace conjure::editor::ui {
             };
             console_panel_search_parts parts = {};
             f32 end = bar.max.x;
-            if (!wide && bar.width() >= least + gap + button.x) {
+            // When Category disappears, the cross is the only way to clear its filter.
+            if (!wide && (categoryActive || bar.width() >= least + gap + button.x)) {
                 const f32 top = kit::centre_in(bar.min.y, bar.height(), button.y);
                 parts.clear = kit::rect::at(math::vec2(end - button.x, top), button);
                 end -= button.x + gap;
@@ -475,7 +477,14 @@ namespace conjure::editor::ui {
           .height = kit::control_height::SMALL,
           .open = kit::is_popup_open(LEVEL_LIST_KEY),
         };
-        if (kit::dropdown(LEVEL_KEY, level)) {
+        kit::kit_context &kit = kit::require_kit();
+        const auto &tokens = kit.tokens();
+        // Keep Levels until there is no room even for Levels and the cross alone.
+        const f32 space = strip.bounds().max.x - tokens.px(kit::metric::PAD_CONTROL) - strip.next_start();
+        const bool showLevels = mCategoryFilter.empty() ||
+          kit::measure(level, kit.metrics(), tokens).x + tokens.px(kit::metric::GAP_HEADER) +
+            kit::size_of(kit::icon_button_size::HEADER, tokens).x <= space;
+        if (showLevels && kit::dropdown(LEVEL_KEY, level)) {
             kit::open_popup(LEVEL_LIST_KEY);
         }
         {
@@ -501,7 +510,6 @@ namespace conjure::editor::ui {
 
         // Reserve the measured controls before laying out the search. A spacer would use the previous frame's
         // widths, so the controls would jump for one frame each time the layout changed.
-        kit::kit_context &kit = kit::require_kit();
         const kit::checkbox_props group = {.label = "Group duplicates", .checked = mGrouped};
         const kit::checkbox_props follow = {.label = "Auto-scroll", .checked = mAutoScroll};
         const kit::button_props clear = {.label = "Clear", .height = kit::control_height::SMALL};
@@ -587,7 +595,9 @@ namespace conjure::editor::ui {
           math::vec2(place.min.x, room.min.y),
           math::vec2(place.min.x + width, room.max.y)
         };
-        const console_panel_search_parts parts = console_panel_arrange_search(bar, tokens, mWide);
+        const console_panel_search_parts parts = console_panel_arrange_search(
+          bar, tokens, mWide, !mCategoryFilter.empty()
+        );
         // Both fields narrow the list as they are typed in (live), whatever the letter case.
         const kit::search_field_props message = {
           .placeholder = "Search messages",
@@ -612,7 +622,7 @@ namespace conjure::editor::ui {
             if (kit::draw(cross, clear)) {
                 mMessageFilter.clear();
             }
-        } else {
+        } else if (mCategoryFilter.empty() || parts.message.width() >= tokens.px(kit::metric::ROW)) {
             (void) kit::search_field(MESSAGE_KEY, mMessageFilter, message, parts.message);
         }
         if (parts.category.has_value()) {

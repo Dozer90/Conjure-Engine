@@ -105,6 +105,11 @@ namespace conjure::editor::ui {
     }
 
     /// <summary>
+    /// Records why a field's fits check failed, for the Paste tooltip or a Shift + click.
+    /// </summary>
+    void refuse_asset_paste();
+
+    /// <summary>
     /// What a field's menu shows. The views and references must outlive the call.
     /// </summary>
     struct field_menu {

@@ -730,6 +730,38 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CHECK(record().find(console_panel::SEARCH_KEY) != nullptr);
     }
 
+    TEST_CASE("console_panel - a hidden active Category keeps Clear search reachable") {
+        console_search view(420.0f);
+        view.panel.set_category_filter("script");
+        view.advance(12);
+        REQUIRE(view.panel.lines_listed() == 1);
+        const f32 occupied = view.width - bounds_of("search_bar").width();
+        SUBCASE("the message gives up space to the cross") {
+            view.resize(occupied + 76.0f);
+            CHECK(record().find("##category") == nullptr);
+            const auto message = bounds_of("##message");
+            CHECK(message.width() < 80.0f);
+            CHECK(message.max.x <= bounds_of(console_panel::CLEAR_SEARCH_KEY).min.x);
+            CHECK(record().find(console_panel::LEVEL_KEY) != nullptr);
+        }
+        SUBCASE("even Levels and the cross no longer fit together") {
+            view.resize(occupied);
+        }
+        const auto cross = bounds_of(console_panel::CLEAR_SEARCH_KEY);
+        const auto tools = bounds_of("tools");
+        CHECK(cross.min.x >= tools.min.x);
+        CHECK(cross.max.x <= tools.max.x);
+        view.click(console_panel::CLEAR_SEARCH_KEY);
+        view.advance(12);
+        CHECK(view.panel.category_filter().empty());
+        CHECK(view.panel.lines_listed() == 3);
+        view.resize(occupied + 76.0f);
+        view.panel.set_message_filter("Relay");
+        view.advance(12);
+        CHECK(record().find(console_panel::CLEAR_SEARCH_KEY) == nullptr);
+        CHECK(bounds_of("##message").width() == doctest::Approx(76.0f));
+    }
+
     TEST_CASE("console_panel - either filter holds the narrow search open after blur and an empty Escape closes") {
         console_search view(900.0f);
         view.panel.set_category_filter("script");

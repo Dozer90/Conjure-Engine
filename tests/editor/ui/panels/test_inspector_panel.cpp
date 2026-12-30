@@ -5771,6 +5771,53 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK_FALSE(can_choose(PASTE_VALUE_ITEM));
     }
 
+    TEST_CASE("inspector_panel - integer Paste checks the script width before editing either list") {
+        using kind = scripting::script_field_kind;
+        for (const auto element : {kind::INT64, kind::INT32, kind::ENUM}) {
+            CAPTURE(scripting::to_string(element));
+            const bool wide = element == kind::INT64;
+            script_list_rig rig = {};
+            rig.start(declared_class("Game.Squad", {{"Items", kind::LIST, "[1,2]", false, element}}));
+            const auto other = rig.pair_with_squad();
+            capture_clipboard();
+            const auto depth = rig.editor.context().undo().cursor();
+            gClipboard = wide ? "9223372036854775808" : "2147483648";
+            rig.shift_item(0, ImGuiMouseButton_Left);
+            gClipboard = wide ? "[2,-9223372036854777856]" : "[2,-2147483649]";
+            const auto at = label_at(SCRIPT_SECTION, kit::widget_kind::PROPERTY_GROUP, "/scripts/0/fields/Items");
+            shift_click(rig.editor, rig.panel, rig.scope, at, ImGuiMouseButton_Left);
+            CHECK(rig.editor.context().undo().cursor() == depth);
+            for (const auto &target : {other, rig.guid}) {
+                CHECK_FALSE(own_fields(rig.editor, target).root().contains("Items"));
+            }
+            gClipboard = wide ? "[-9223372036854775808,9223372036854775807]" : "[-2147483648,2147483647]";
+            shift_click(rig.editor, rig.panel, rig.scope, at, ImGuiMouseButton_Left);
+            CHECK(rig.editor.context().undo().cursor() == depth + 1);
+            for (const auto &target : {other, rig.guid}) {
+                CHECK(own_fields(rig.editor, target).root()["Items"] == clipboard_json().root());
+            }
+        }
+    }
+
+    TEST_CASE("inspector_panel - integer Paste refuses overflow before a script range can hide it") {
+        using kind = scripting::script_field_kind;
+        for (const auto element : {kind::INT64, kind::INT32}) {
+            script_list_rig rig = {};
+            auto type = declared_class("Game.Squad", {{"Items", kind::LIST, "[1]", false, element}});
+            type.fields[0].meta = core::json::object({{"min", 0}, {"max", 7}});
+            rig.start(type);
+            capture_clipboard();
+            const auto depth = rig.editor.context().undo().cursor();
+            gClipboard = element == kind::INT64 ? "9223372036854775808" : "2147483648";
+            rig.shift_item(0, ImGuiMouseButton_Left);
+            CHECK_FALSE(own_fields(rig.editor, rig.guid).root().contains("Items"));
+            CHECK(rig.editor.context().undo().cursor() == depth);
+            gClipboard = "8";
+            rig.shift_item(0, ImGuiMouseButton_Left);
+            CHECK(rig.items() == core::json::array({7}));
+        }
+    }
+
     TEST_CASE("inspector_panel - an item of equal lists changes together and stops at the first difference") {
         script_list_rig rig = {};
         rig.numbers();
@@ -5992,6 +6039,45 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(record().find("remove_item") == nullptr);
         CHECK(record().find("move_item") == nullptr);
         CHECK(rig.items() == core::json::array({1, 2, 3, 4, 5}));
+    }
+
+    TEST_CASE("inspector_panel - a wrong asset in a paste leaves both script lists intact") {
+        using kind = scripting::script_field_kind;
+        script_list_rig rig = {};
+        const auto folder = rig.editor.project_directory() / "assets";
+        (void) editor_test::write_silent_wav(folder / "steps.wav", 0.1);
+        (void) editor_test::write_tiny_png(folder / "cell.png");
+        const auto sound = rig.editor.ok("asset.import", core::json::object({{"source", "steps.wav"}}));
+        const auto image = rig.editor.ok("asset.import", core::json::object({{"source", "cell.png"}}));
+        const auto clip = sound.root()["uuid"].as_string();
+        const auto texture = image.root()["uuid"].as_string();
+        const auto initial = core::json::array({clip, ""}).to_string();
+        rig.start(declared_class("Game.Squad", {
+          {"Items", kind::LIST, initial, false, kind::ASSET, "conjure.audio.clip"},
+        }));
+        const auto other = rig.pair_with_squad();
+        capture_clipboard();
+        const auto depth = rig.editor.context().undo().cursor();
+        const testing::log_capture logs;
+        gClipboard = core::json::document::from_value(image.root()["uuid"]).to_string();
+        rig.shift_item(0, ImGuiMouseButton_Left);
+        CHECK(logs.contains(core::log_level::WARN, "different kind of asset"));
+        gClipboard = core::json::array({clip, texture}).to_string();
+        const auto at = label_at(SCRIPT_SECTION, kit::widget_kind::PROPERTY_GROUP, "/scripts/0/fields/Items");
+        shift_click(rig.editor, rig.panel, rig.scope, at, ImGuiMouseButton_Left);
+        for (const auto &target : {other, rig.guid}) {
+            CHECK_FALSE(own_fields(rig.editor, target).root().contains("Items"));
+        }
+        CHECK(rig.editor.context().undo().cursor() == depth);
+        gClipboard = core::json::document::from_value(sound.root()["uuid"]).to_string();
+        rig.item_action(1, PASTE_VALUE_ITEM);
+        for (const auto &target : {other, rig.guid}) {
+            CHECK(own_fields(rig.editor, target).root()["Items"] == core::json::array({clip, clip}).root());
+        }
+        CHECK(rig.editor.context().undo().cursor() == depth + 1);
+        gClipboard = core::json::document::from_value(image.root()["uuid"]).to_string();
+        rig.item_menu(0);
+        CHECK_FALSE(can_choose(PASTE_VALUE_ITEM));
     }
 
     TEST_CASE("inspector_panel - asset drops append on Add and replace on a row while clear keeps the slot") {

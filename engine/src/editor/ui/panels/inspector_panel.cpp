@@ -2895,9 +2895,23 @@ namespace conjure::editor::ui {
                 }
                 using kind = scripting::script_field_kind;
                 const auto element = declared->kind == kind::LIST ? declared->elementKind : declared->kind;
-                if (element == kind::ENTITY) {
+                if (element == kind::ENTITY || element == kind::ASSET) {
                     // Check only the pasted part. A sibling may be missing until the user undoes a deletion.
-                    const auto valid = [&scene](const core::json::value &item) {
+                    const auto valid = [&](const core::json::value &item) {
+                        if (element == kind::ASSET) {
+                            const auto *database = context.asset_database();
+                            if (declared->assetType == assets::asset_type_id::INVALID || database == nullptr) {
+                                return true;
+                            }
+                            // A missing reference may be repaired later. Only refuse a known mismatch.
+                            const auto reference = core::uuid::parse(item.as_string());
+                            const auto actual = reference ? database->type_of(*reference) : std::nullopt;
+                            if (actual && *actual != declared->assetType) {
+                                refuse_asset_paste();
+                                return false;
+                            }
+                            return true;
+                        }
                         const u64 packed = item.as_u64(std::numeric_limits<u64>::max());
                         return item.is_integer() && (packed == 0 || scene.contains(ecs::entity::from_u64(packed)));
                     };
