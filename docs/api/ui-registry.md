@@ -30,6 +30,7 @@ A project has one registry, or none. Without one, your game has no UI.
 | `format` | yes | Always `"conjure.ui_registry"`. |
 | `version` | yes | Always `1`. |
 | `instances` | yes | The entries, one per screen the game creates. |
+| `startScreen` | no | The name of the entry your game shows first ([The Start Screen](#the-start-screen)). |
 
 Each entry of `instances`:
 
@@ -44,6 +45,22 @@ A name follows the same rule as the names in a document: a letter or `_` first, 
 
 One document may be listed twice, as `Hud` and `SecondHud` are above. Each entry is a screen of its own, with its own
 values: a score your script writes to `Hud` does not change `SecondHud`.
+
+## Add a Screen
+
+Choose **Assets** > **Create** > **UI...**. **New UI** asks for a name and a folder, then makes the document and adds
+it to the registry in one Undo step. Tick **Show this screen when the game starts** to make it the start screen as
+well. To reach the screen from a script, [generate the code](generated-ui-code.md#generating-the-code).
+
+## The Start Screen
+
+A game can have one start screen. It is on the screen before the `OnCreate` of your first script runs, so a main menu
+needs no script to appear. A script that shows another screen in `OnCreate` still decides what players see.
+
+Choose it in **Start screen** on the **UI** page of [Project Settings](project-settings.md#ui). The list holds the
+registry's screens and **None**. When an [agent](authoring-ui-with-an-agent.md#edit-one-registration) renames the
+entry, it stays the start screen. Removing the entry leaves the game without one. A change you make while the game
+plays counts from the next Play.
 
 ## Telling the project which registry to use
 
@@ -72,7 +89,8 @@ For example, you can change which file `Hud` uses without moving `SecondHud` or 
 
 Every `STARTUP` entry is created when the game starts: when you press Play in the editor, or when your exported game
 opens. They exist before any script's `OnCreate` runs, so a script can use them from its first method. They start
-hidden: [Showing a screen and handling a button](showing-a-screen.md) shows one.
+hidden, except for [the start screen](#the-start-screen). [Showing a screen and handling a
+button](showing-a-screen.md) shows the others.
 
 Each Play starts afresh: Stop removes the screens, and the next Play creates them again from the registry and the
 documents as they are then.

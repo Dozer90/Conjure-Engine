@@ -180,9 +180,10 @@ class CONJURE_API prompt final
 #### `add_widgets` {#function-add-widgets}
 
 <div class="function-declaration" id="function-add-widgets-1"><pre><code><span class="k">void</span> add_widgets(
-    std::function&lt;<span class="k">void</span>()&gt; draw);</code></pre></div>
+    std::function&lt;<span class="k">void</span>()&gt; draw,
+    <span class="k">bool</span> form = false);</code></pre></div>
 
-<p>Widgets the caller draws at the layout cursor. Not inside a content box.</p>
+<p>Widgets the caller draws at the layout cursor. Not inside a content box. When they are the rows of a <code>form</code>, the checkboxes and label lines of the prompt start where its fields do.</p>
 
 #### `begin_content_box` {#function-begin-content-box}
 

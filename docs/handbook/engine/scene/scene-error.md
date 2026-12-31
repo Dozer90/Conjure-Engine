@@ -36,6 +36,7 @@ enum class scene_error : u16 {
     SCENE_NOT_LOADED,         // the scene_id names no loaded scene
     LOAD_FAILED,              // scene read failed or the copy is incomplete after a module change
     BUILDER_INVALID,          // prefab_builder without a single root, or an unknown node
+    PREFAB_TOO_LARGE,         // a joined prefab exceeds MAX_PREFAB_PARTS
     COUNT
 };
 ```

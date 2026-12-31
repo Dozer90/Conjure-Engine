@@ -69,6 +69,7 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mLastError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLists</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../project-settings-panel.html">project_<wbr>list_<wbr>sections</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MSAA_<wbr>LIMIT_<wbr>HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"This PC can't render the greyed counts. To use one on PCs that can,<wbr> write it into the project file."</span></code></td><td>The line the MSAA row&#x27;s tooltip adds, after its help, while this machine cannot render every count (its list greys the others).</td></tr>
+<tr><td>private</td><td><code class="signature">mUi</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../project-settings-panel.html">ui_<wbr>settings</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWindow</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../project-settings-panel.html">settings_<wbr>window</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_<wbr>PROJECT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_project"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">PROJECT_<wbr>SECTION_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"project"</span></code></td><td></td></tr>
@@ -171,11 +172,25 @@ class CONJURE_API project_settings_panel final : public editor_panel
 
 <p>Shows the page with this key (&quot;window&quot;) when the panel is next drawn, without a search.</p>
 
+#### `take_compile_request` {#function-take-compile-request}
+
+<div class="function-declaration" id="function-take-compile-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> take_compile_request(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Whether the scripts are to be compiled now because Generate UI has written new names, once. The workspace then compiles as its Assets menu does.</p>
+
 #### `undo_list_edit` {#function-undo-list-edit}
 
 <div class="function-declaration" id="function-undo-list-edit-1"><pre><code><span class="k">bool</span> undo_list_edit();</code></pre></div>
 
 <p>Undo one draft edit, leaving the project and the global history alone.</p>
+
+#### `update` {#function-update}
+
+<div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
+
+<p>Run a requested generation once the working state has had a frame to display.</p>
 
 ### Private
 

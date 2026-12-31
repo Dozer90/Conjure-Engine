@@ -198,6 +198,12 @@ class CONJURE_API editor_application final : public editor_host
 
 <p>True when a session with these options records the projects it opens in the user&#x27;s recent list: <code>options.recordRecentProjects</code> when it is set, otherwise a windowed editor run by a person, not --headless, --exec or --export (scripted and CI runs leave the list alone). Exposed for tests.</p>
 
+#### `request_close_project` {#function-request-close-project}
+
+<div class="function-declaration" id="function-request-close-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_close_project() <span class="k">override</span>;</code></pre></div>
+
+<p>Schedules the restart without a project, onto the start screen. Refused while a project&#x27;s file is being renamed. When the engine cannot start without a project, the one before comes back in the mode it was open in.</p>
+
 #### `request_open_project` {#function-request-open-project}
 
 <div class="function-declaration" id="function-request-open-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_open_project(

@@ -67,9 +67,10 @@ class CONJURE_API scene_serializer
 <div class="function-declaration" id="function-capture-subtree-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../ecs/entity-archive/entity-archive.html">ecs::entity_archive</a>&gt; capture_subtree(
     <span class="k">const</span> <a href="../scene/scene.html">scene</a> &amp;source,
     <a href="../../ecs/entity/entity.html">ecs::entity</a> root,
-    <a href="../../ecs/entity-archive/archive-options.html">ecs::archive_options</a> options = {});</code></pre></div>
+    <a href="../../ecs/entity-archive/archive-options.html">ecs::archive_options</a> options = {},
+    <span class="k">bool</span> forCopy = false);</code></pre></div>
 
-<p>Captures a subtree in hierarchy order (root first). Without keepExternalReferences the root&#x27;s parent link is dropped so entry 0 is a <code>true</code> root; with it the link is kept for undo payloads. <code>INVALID_ENTITY</code> for a dead root; <code>BAD_FORMAT</code> naming the entity when one carries a layer index of 32 or more, which instantiation would refuse (so <code>duplicate_subtree</code>, <code>save_subtree</code> and <code>prefab::build_document</code>, diff and apply refuse it too).</p>
+<p>Captures a subtree in hierarchy order (root first). Without keepExternalReferences the root&#x27;s parent link is dropped so entry 0 is a <code>true</code> root; with it the link is kept for undo payloads. <code>INVALID_ENTITY</code> for a dead root; <code>BAD_FORMAT</code> naming the entity when one carries a layer index of 32 or more, which instantiation would refuse (so <code>duplicate_subtree</code>, <code>save_subtree</code> and <code>prefab::build_document</code>, diff and apply refuse it too). For a copy, drop links whose owning instance is outside the copy or no longer an ancestor.</p>
 
 #### `collect_hierarchy_order` {#function-collect-hierarchy-order}
 

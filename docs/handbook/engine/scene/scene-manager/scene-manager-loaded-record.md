@@ -34,6 +34,7 @@ struct loaded_record
 <tr><td>public</td><td><code class="signature">alive</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">batch</code></td><td><code class="signature"><a href="../../assets/asset-manager/asset-load-batch.html">assets::asset_load_batch</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">info</code></td><td><code class="signature"><a href="loaded-scene-info.html">loaded_scene_info</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">text</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../prefab-nested/scene-text.html">scene_<wbr>text</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
 

@@ -59,6 +59,12 @@ class CONJURE_API async_reply
 
 ### Public
 
+#### `allows_unrecorded` {#function-allows-unrecorded}
+
+<div class="function-declaration" id="function-allows-unrecorded-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> allows_unrecorded() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the parked request may run without an undo record: what <code>command_invocation::allowUnrecorded</code> said at its dispatch, for a handler that asks for undo room (<code>command_dispatcher::reserve_undo</code>) only once it has waited. It builds an invocation for that, and fails with its <code>errorDetails</code>, so the window can ask &quot;Continue without undo?&quot; then as well. False on a reply that is no longer valid.</p>
+
 #### `exempt_from_timeout` {#function-exempt-from-timeout}
 
 <div class="function-declaration" id="function-exempt-from-timeout-1"><pre><code><span class="k">void</span> exempt_from_timeout() <span class="k">const</span>;</code></pre></div>

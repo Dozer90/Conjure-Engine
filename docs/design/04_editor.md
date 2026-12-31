@@ -2073,6 +2073,8 @@ As built (2026-11-16; additions to this design):
   `matchGameExposure`, all four on at first (added 2026-12-27), keep the choices of the Console, the Game panel, the
   Export window, and the Scene view's Shaded menu (3.14). A click writes its own key alone, by the same runs as the
   widths.
+- `recompileScriptsAfterUi`, on at first (added 2026-12-31, #511), keeps the checkbox under Generate UI in Project
+  Settings. The file holds it once it was turned off.
 - `gamePreviews` stores `selected` (default `free`), `hidden` (initially `800x600`), and `custom`. Custom and
   built-in sizes use unique names. Hiding or deleting the selection returns to Free Aspect. Save checks the list
   against the latest file before replacing it. A failed write keeps the session rows and retries against the

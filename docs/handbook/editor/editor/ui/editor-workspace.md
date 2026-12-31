@@ -44,6 +44,7 @@ enum class dialog_kind : u8 {
     IMPORT_ASSET,
     CREATE_FOLDER,
     CREATE_MATERIAL,
+    CREATE_UI,
     IMPORT_MUSIC,
     IMPORT_SOUND,
     NEW_SCRIPT,
@@ -81,6 +82,7 @@ enum class pending_kind : u8 {
     CREATE_PROJECT,     // File > New project
     OPEN_SCENE,         // File > Open scene, a scene opened from the Assets panel
     NEW_SCENE,          // File > New scene
+    CLOSE_PROJECT,      // File > Show Start Screen
     QUIT                // File > Quit, closing the window (request_close)
 };
 ```

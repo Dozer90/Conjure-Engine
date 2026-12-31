@@ -32,6 +32,7 @@ struct CONJURE_API registry_document
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">instances</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="registry-entry.html">registry_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">startScreen</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

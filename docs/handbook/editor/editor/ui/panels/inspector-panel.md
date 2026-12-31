@@ -47,6 +47,12 @@ class clip_kinds;
 class inspector_selection;
 ```
 
+### `ui::listener_watch` {#symbol-ui-listener-watch}
+
+```cpp
+struct listener_watch;
+```
+
 ### `ui::script_key` {#symbol-ui-script-key}
 
 ```cpp

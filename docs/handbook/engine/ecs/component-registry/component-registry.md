@@ -188,9 +188,10 @@ class CONJURE_API component_registry
 <div class="function-declaration" id="function-register-component-1"><pre><code><span class="k">template</span> &lt;<a href="../component.html#symbol-named-component">named_component</a> ComponentType&gt; [[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../component/component-id.html">component_id</a>&gt; register_component(
     <a href="../component.html#symbol-component-flags">component_flags</a> flags = component_flags::NONE,
     std::string_view menuGroup = <span class="s">"Plugin"</span>,
-    std::string_view menuTitle = {});</code></pre></div>
+    std::string_view menuTitle = {},
+    std::optional&lt;<a href="../../core/types.html#symbol-usize">usize</a>&gt; archiveEntityOffset = std::nullopt);</code></pre></div>
 
-<p>Registers a C++ type named with <code><a href="../../physics/character-controller.html#symbol-conjure-component">CONJURE_COMPONENT</a></code>. Size, alignment, <code>TAG</code>/TRIVIAL flags and the lifecycle hooks come from the type, the reflection description from <code>core::reflect::type_info_of</code> (required unless the type is <code>TRANSIENT</code> or a tag), the entity and asset-reference field offsets and the default serializer from the description. Re-registering a name with the same layout and flags returns the existing id; <code>NAME_CONFLICT</code> otherwise. The registered type keeps its default bytes: when the second registration would start a component from other values (other member initialisers), a <code>WARN</code> names the component, on every registration path. <code>COMPONENT_LIMIT_REACHED</code>, <code>COMPONENT_TOO_LARGE</code>, <code>BAD_ALIGNMENT</code> and <code>UNSUPPORTED_FIELD</code> as documented in. <code>INVALID_ARGUMENT</code> for a tag or a <code>TRANSIENT</code> type that is <code>SWITCHABLE</code> (a tag has no value to keep, and the state of a type that is never saved would be saved alone). The Add Component group and optional short title are presentation only. First registration wins.</p>
+<p>Registers a C++ type named with <code><a href="../../physics/character-controller.html#symbol-conjure-component">CONJURE_COMPONENT</a></code>. Size, alignment, <code>TAG</code>/TRIVIAL flags and the lifecycle hooks come from the type, the reflection description from <code>core::reflect::type_info_of</code> (required unless the type is <code>TRANSIENT</code> or a tag), the entity and asset-reference field offsets and the default serializer from the description. Re-registering a name with the same layout and flags returns the existing id; <code>NAME_CONFLICT</code> otherwise. The registered type keeps its default bytes: when the second registration would start a component from other values (other member initialisers), a <code>WARN</code> names the component, on every registration path. <code>COMPONENT_LIMIT_REACHED</code>, <code>COMPONENT_TOO_LARGE</code>, <code>BAD_ALIGNMENT</code> and <code>UNSUPPORTED_FIELD</code> as documented in. <code>INVALID_ARGUMENT</code> for a tag or a <code>TRANSIENT</code> type that is <code>SWITCHABLE</code> (a tag has no value to keep, and the state of a type that is never saved would be saved alone). <code>archiveEntityOffset</code> optionally names one unreflected entity in memory. Capture, spawn, and Play snapshots remap it, but file writers, readers, and property views never see it. <code>INVALID_ARGUMENT</code> if it lies outside the component, is misaligned, or overlaps a reflected field. The Add Component group and optional short title are presentation only. First registration wins.</p>
 
 #### `register_described` {#function-register-described}
 
@@ -289,7 +290,8 @@ class CONJURE_API component_registry
 #### `register_info` {#function-register-info}
 
 <div class="function-declaration" id="function-register-info-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../component/component-id.html">component_id</a>&gt; register_info(
-    <a href="../component/component-info.html">component_info</a> info);</code></pre></div>
+    <a href="../component/component-info.html">component_info</a> info,
+    std::optional&lt;<a href="../../core/types.html#symbol-usize">usize</a>&gt; archiveEntityOffset = std::nullopt);</code></pre></div>
 
 #### `release_redefinition` {#function-release-redefinition}
 

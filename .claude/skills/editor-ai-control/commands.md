@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `554db1b951209be9`
-- commands: 140
+- schemaHash: `bbce9e5aca74529d`
+- commands: 143
 
 ## `asset.create_folder`
 
@@ -1783,10 +1783,11 @@ Result:
 Flags: `mutates`, `requires_project`, `requires_scene`, `async`, `on_disk`, `sync_in_batch`
 
 Writes an instance's current state back into its prefab asset. While playing the file change is kept: play.stop
-records it for undo with the session's other file changes. Asynchronous: it answers once the prefab is loaded (at
-once when it is resident or inside editor.batch) and applies the instance as it is then, with STALE_STATE when the
-scene or the play state changed or the entity left the instance. An instance of a prefab in the engine's or a
-module's read-only content is READ_ONLY_MOUNT.
+records it for undo with the session's other file changes, and gives the scene of before play what the apply took
+from its instance. WRONG_PLAY_STATE while playing for an instance that shows a prefab that changed since play.start.
+Asynchronous: it answers once the prefab is loaded (at once when it is resident or inside editor.batch) and applies
+the instance as it is then, with STALE_STATE when the scene or the play state changed or the entity left the
+instance. An instance of a prefab in the engine's or a module's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -1853,6 +1854,25 @@ Result:
 
 - `guids`: `array<any>`
 - `prefab`: `string`
+- `revision`: `integer`
+
+## `prefab.restore_files`
+
+Flags: `mutates`, `requires_project`, `on_disk`
+
+History alone takes back, or makes again, a step that wrote several prefab and scene files: a change of a prefab
+together with the older files that hold it. Undo writes the changed prefab first and the files that hold it after
+it, Redo the other way, and the open scene's text gets back the entries the step changed. STALE_STATE, with nothing
+written, when another program changed the prefab since. A converted file that was changed is left as it is and the
+rest goes on; Redo does so only while that file names the prefabs in it. IO_ERROR naming the file when a write or
+the import fails: what was written is written back, and the step can be tried again.
+
+Arguments:
+
+(none)
+
+Result:
+
 - `revision`: `integer`
 
 ## `prefab.revert`
@@ -1960,6 +1980,23 @@ Arguments:
 Result:
 
 - `cancelling`: `boolean`
+
+## `project.close`
+
+Flags: `requires_project`, `not_in_batch`
+
+Closes the open project at the next frame boundary: the engine restarts without one, and the window shows the start
+screen. Unsaved scene changes or unapplied import settings in Properties require discard: true, which drops them.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `discard` | `boolean` | no | |
+
+Result:
+
+- `pending`: `boolean`
 
 ## `project.create`
 
@@ -2435,6 +2472,27 @@ Result:
 - `rows`: `array<any>`
 - `total`: `integer`
 
+## `scene.restore_text`
+
+Flags: `mutates`, `requires_scene`
+
+History alone puts back what a step changed in the scene's text: the undo and the redo of a step that changes what
+the scene says about a prefab instance (prefab.revert, prefab.unpack). Each row names an entry of the text, what it
+was when the step left it, and what it becomes. What the rows do not name stays as it is, and every entity whose
+part the text still names stays the same entity. STALE_STATE while the scene is played, when its file is from before
+prefabs stayed connected, or when an entry changed since the step. INVALID_ARGS for a request that is not History's.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `entries` | `array<object>` | yes | |
+| `label` | `string` | no | |
+
+Result:
+
+- `revision`: `integer`
+
 ## `scene.save`
 
 Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
@@ -2884,9 +2942,9 @@ file exists) and sets ui.registry to it, and sets ui.default_font to the engine 
 already set are kept. A contract name another document of the project uses, UiLibrary, a name the generated code
 takes, Conjure, System or the name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the
 engine's or a module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. With register
-true (default false) the screen is also registered under its contract name, created hidden at the next Play or game
-startup. A name in use is refused. Run ui.generate and compile scripts to use it from C#. Undo takes back all the
-files together.
+true (default false) the screen is also registered under its contract name. It starts hidden unless showOnStart is
+true, replacing the previous start screen. Pass expectedRevision to guard the registry. A name in use is refused.
+Run ui.generate and compile scripts to use it from C#. Undo takes back all the files together.
 
 Arguments:
 
@@ -2896,6 +2954,8 @@ Arguments:
 | `kind` | `"SCREEN"` | yes | |
 | `contract` | `string` | no | |
 | `register` | `boolean` | no | |
+| `showOnStart` | `boolean` | no | |
+| `expectedRevision` | `string` | no | |
 
 Result:
 
@@ -2989,17 +3049,19 @@ Result:
 Flags: `mutates`, `requires_project`, `on_disk`
 
 Edit one registration by exact name. Use op set_instance with asset (a UI document path) and optional create
-(STARTUP) to change it in place or append it. The screen starts hidden at the next Play or game startup. A missing
-registry is created at the configured path or set up as for ui.create. Use op remove_instance with name alone to
-remove an entry. A missing name is refused. The last removal leaves the empty registry. Pass the previous
-registryRevision as expectedRevision to reject outside changes (STALE_STATE, details.revision). Invalid registries
-are left alone. Undo takes back the whole change. Run ui.generate and compile scripts to update UI.Instances.
+(STARTUP) to change it in place or append it. Use rename_instance with newName to rename it. Use set_start_screen
+with a registered screen name or an empty name for none. Changes take effect next start. A missing registry is
+created as for ui.create. Use op remove_instance with name alone to remove an entry. A missing name is refused. The
+last removal leaves the empty registry. Pass the previous registryRevision as expectedRevision to reject outside
+changes (STALE_STATE, details.revision). Invalid registries are left alone. Undo takes back the whole change. Run
+ui.generate and compile scripts to update UI.Instances.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
-| `op` | `"set_instance" \| "remove_instance"` | yes | |
+| `op` | `"set_instance" \| "remove_instance" \| "rename_instance" \| "set_start_screen"` | yes | |
+| `newName` | `string` | no | |
 | `name` | `string` | yes | |
 | `asset` | `string` | no | |
 | `create` | `string` | no | |

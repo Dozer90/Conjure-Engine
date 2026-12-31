@@ -45,6 +45,25 @@ enum class load_mode : u8 {
 
 Whether a load replaces the current content or adds to it. Every load (load, <code>load_file</code>, <code>request_load</code> and C# <code>Scene.Load</code>) replaces unless <code>ADDITIVE</code> is asked for.
 
+### `older_scenes` {#symbol-older-scenes}
+
+```cpp
+enum class older_scenes : u8 {
+    AS_WRITTEN,
+    TIED
+};
+```
+
+What a load from a file does with a scene from before prefabs stayed connected (version 1). A game takes it <code>AS_WRITTEN</code>: its copies keep the look they were saved with, and nobody names their parts. An editor asks for <code>TIED</code>: the scene is matched with the prefabs of its copies, which are loaded first, so that its parts have the names a scene of today gives them and it is saved as one. A scene of today is read the same either way.
+
+## Forward Declarations
+
+### `scene_text` {#symbol-scene-text}
+
+```cpp
+struct scene_text;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

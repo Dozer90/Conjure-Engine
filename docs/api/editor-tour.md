@@ -774,6 +774,10 @@ difference is there for you, to find your way: it does not change how the file p
 Your choice stays with the file when you import it again and when you restart the editor. In
 [Properties](#properties) it is the setting **Shown as**.
 
+An **Audio Source** with **Spatial** on needs an **Audio Listener** in the scene, usually on the main camera. While no
+listener is enabled, the **Inspector** says so above the source's **Clip**, and **Add Listener to Main Camera** or
+**Enable Listener on Main Camera** puts that right in one Undo step.
+
 #### Dropping files into the project
 
 Drag files or whole folders from your file manager onto the Assets panel to copy them into the open folder. A folder
@@ -1567,7 +1571,7 @@ the checks when you choose **Continue Without Undo**.
 |---|---|
 | **File** | **New project...**, **Open project...**, **Recent projects**, **Show Start Screen** (closes the project); **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes the project's `.cnjr` file); **Export...**; **Quit** |
 | **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y), **Create Entity**, **Delete Selection** (Del), and [**Preferences...**](make-it-yours.md) |
-| **Assets** | **Create** with **Folder...**, **Material...**, **Script...** (see [Your first C# script](first-csharp-script.md)), and **Audio** with **Music...** and **Sound...** ([Music and sounds](#music-and-sounds)); **Import...** (a file and the folder to copy it into, which starts as the one open in the Assets panel); **Compile scripts** |
+| **Assets** | **Create** with **Folder...**, **Material...**, **Script...** (see [Your first C# script](first-csharp-script.md)), **UI...** (a new screen, see [Add a Screen](ui-registry.md#add-a-screen)), and **Audio** with **Music...** and **Sound...** ([Music and sounds](#music-and-sounds)); **Import...** (a file and the folder to copy it into, which starts as the one open in the Assets panel); **Compile scripts** |
 | **Entity** | **Create Empty** (a root entity), **Create Child** (under the selected entity), and **Shape**, **Light**, **Camera**, **Sprite**, and **Sound**, as in the [Hierarchy](#hierarchy); **Duplicate** (Ctrl+D), **Delete** (Del); **Attach Script...** and **Create Prefab...** for the selected entity; **Focus** (F) |
 | **Play** | **Play** (F5), **Pause** (F5), **Resume**, **Step**, **Stop** (Shift+F5), and **Release Mouse** (Shift+F1) |
 | **Window** | every panel, with a check mark beside the open ones: click one to open or close it; then **Reset layout** |

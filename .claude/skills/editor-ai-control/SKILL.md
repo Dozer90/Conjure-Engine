@@ -373,12 +373,12 @@ The commands that change the project's files (flag `on_disk`):
 <!-- BEGIN GENERATED on-disk (python tools/generate_agent_skills.py) -->
 `asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.delete_folder`, `asset.duplicate`,
 `asset.import`, `asset.move`, `asset.reimport`, `asset.restore`, `asset.set`, `prefab.apply`,
-`project.move_scripts`, `project.set_settings`, `script.create`, `script.delete`, `script.write`, `ui.create`,
-`ui.edit`, `ui.generate`, `ui.registry.edit`
+`prefab.restore_files`, `project.move_scripts`, `project.set_settings`, `script.create`, `script.delete`,
+`script.write`, `ui.create`, `ui.edit`, `ui.generate`, `ui.registry.edit`
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (140 commands)
+## 5. Catalogue (143 commands)
 
 | Group | Commands |
 |---|---|
@@ -392,12 +392,12 @@ The commands that change the project's files (flag `on_disk`):
 | module | `build`, `discover`, `list`, `load`, `reload`, `unload` |
 | physics | `overlap_sphere`, `raycast` |
 | play | `pause`, `persist`, `persisted`, `resume`, `start`, `state`, `step`, `stop`, `unpersist` |
-| prefab | `apply`, `create`, `instantiate`, `revert`, `unpack` |
+| prefab | `apply`, `create`, `instantiate`, `restore_files`, `revert`, `unpack` |
 | profiler | `frame_stats` |
-| project | `cancel_export`, `create`, `export`, `info`, `list_scenes`, `move_scripts`, `open`, `revoke_trust`, `save`, `set_settings`, `trust`, `trust_state` |
+| project | `cancel_export`, `close`, `create`, `export`, `info`, `list_scenes`, `move_scripts`, `open`, `revoke_trust`, `save`, `set_settings`, `trust`, `trust_state` |
 | reflection | `asset_types`, `components`, `type` |
 | render | `resolved_settings` |
-| scene | `close`, `get_hierarchy`, `info`, `new`, `open`, `query`, `save`, `save_as`, `set_settings` |
+| scene | `close`, `get_hierarchy`, `info`, `new`, `open`, `query`, `restore_text`, `save`, `save_as`, `set_settings` |
 | script | `attach`, `compile`, `create`, `delete`, `gc`, `list`, `open`, `read`, `relink`, `reload`, `write` |
 | selection | `box`, `clear`, `get`, `set` |
 | session | `hello`, `ping`, `subscribe` |

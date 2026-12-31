@@ -55,6 +55,12 @@ struct default_row;
 
 What one Defaults row draws (the renderer&#x27;s types, defined in the .cpp where the renderer is in the build).
 
+### `ui::project_settings_panel::ui_settings` {#symbol-ui-project-settings-panel-ui-settings}
+
+```cpp
+struct ui_settings;
+```
+
 ### `ui::settings_window` {#symbol-ui-settings-window}
 
 ```cpp

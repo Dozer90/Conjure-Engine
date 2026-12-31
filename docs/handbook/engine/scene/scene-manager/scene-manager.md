@@ -66,6 +66,7 @@ class CONJURE_API scene_manager
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Unloads</code></td><td><code class="signature">std::vector&lt;<a href="../scene/scene-id.html">scene_id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRecords</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="scene-manager-loaded-record.html">loaded_<wbr>record</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScene</code></td><td><code class="signature"><a href="../scene/scene.html">scene</a></code></td><td>—</td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSelf</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="scene-manager.html">scene_<wbr>manager</a> *&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Survivor<wbr>Assets</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>u64,<wbr> <a href="../../assets/asset-manager/asset-load-batch.html">assets::<wbr>asset_<wbr>load_<wbr>batch</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTransforms</code></td><td><code class="signature"><a href="../transform-system/transform-system.html">transform_system</a></code></td><td>—</td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unloading<wbr>All</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -175,9 +176,10 @@ class CONJURE_API scene_manager
 <div class="function-declaration" id="function-load-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../scene/scene-id.html">scene_id</a>&gt; load_file(
     <a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;fs,
     std::string_view path,
-    <a href="../scene-manager.html#symbol-load-mode">load_mode</a> mode = load_mode::REPLACE);</code></pre></div>
+    <a href="../scene-manager.html#symbol-load-mode">load_mode</a> mode = load_mode::REPLACE,
+    <a href="../scene-manager.html#symbol-older-scenes">older_scenes</a> older = older_scenes::AS_WRITTEN);</code></pre></div>
 
-<p>Parses a scene file from the file system, applies it and loads the referenced assets as a batch (the record keeps the handles). <code>SCENE_NOT_LOADED</code> as for load.</p>
+<p>Parses a scene file from the file system, applies it and loads the referenced assets as a batch (the record keeps the handles). <code>older</code> says what becomes of a scene from before version 2 (<code><a href="../scene-manager.html#symbol-older-scenes">older_scenes</a></code>). <code>SCENE_NOT_LOADED</code> as for load.</p>
 
 #### `load_result` {#function-load-result}
 
@@ -216,6 +218,21 @@ class CONJURE_API scene_manager
 
 <p>Requests not yet applied.</p>
 
+#### `read_text` {#function-read-text}
+
+<div class="function-declaration" id="function-read-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../prefab-nested/scene-text.html">scene_text</a>&gt; read_text(
+    <a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;fs,
+    std::string_view path);</code></pre></div>
+
+<p>Reads a scene file as <code>load_file</code> does, without loading it: what its text keeps beside the entities. For a scene that was loaded from its asset and is to be written by an editor. Such a scene&#x27;s entities are as its file wrote them, so a scene from before version 2 is read <code>AS_WRITTEN</code> here.</p>
+
+#### `release_component_values` {#function-release-component-values}
+
+<div class="function-declaration" id="function-release-component-values-1"><pre><code><span class="k">void</span> release_component_values(
+    std::span&lt;<span class="k">const</span> <a href="../../ecs/component/component-id.html">ecs::component_id</a>&gt; components);</code></pre></div>
+
+<p>A module whose code made the values of <code>components</code> is about to close: the texts kept for the loaded scenes swap the prefab versions they hold for ones without those values (<code>without_component_values</code>). The asset manager calls this through its release listener.</p>
+
 #### `request_load` {#function-request-load}
 
 <div class="function-declaration" id="function-request-load-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="load-request-id.html">load_request_id</a> request_load(
@@ -246,6 +263,13 @@ class CONJURE_API scene_manager
     <span class="k">const</span> <a href="scene-records.html">scene_records</a> &amp;records);</code></pre></div>
 
 <p>Puts the records back as <code>capture_records</code> copied them, once <code>scene::restore</code> has put the entities back with their root owners. Every scene loaded now is retired without touching an entity (<code>on_before_unload</code> does not fire: the restore already replaced the entities); each copied scene is loaded again under its own id (slot and generation, which the restored roots&#x27; owners name) with the copied batch, in the copied order. Every pending load and unload is dropped, one asked for before the capture as well, so none lands on the restored scene later; a dropped load fires no <code>on_load_failed</code>. Ids handed out since the capture stay retired: generations are not reused. An empty set retires every record (a restore that failed and left the scene empty). Unlike unload, it does not run <code>asset_manager::collect</code>, which would also release assets the restored scene names through weak references but no record holds (a prefab an editor command loaded): what only the retired records&#x27; batches held goes at the next collect. A copy whose id is invalid or names a slot already restored is skipped (asserted).</p>
+
+#### `text_of` {#function-text-of}
+
+<div class="function-declaration" id="function-text-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<span class="k">const</span> <a href="../prefab-nested/scene-text.html">scene_text</a>&gt; text_of(
+    <a href="../scene/scene-id.html">scene_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What <code>load_file</code> kept of a scene&#x27;s text beside its entities (<code>prefab_nested.h</code>), so that whoever writes the scene again can say what the text said and no entity shows. <code>nullptr</code> for a scene that is not loaded, and for one loaded from its asset: a running game does not write its scenes. It is the text as the file had it: whoever saves the scene keeps what <code>write_scene_text</code> returns for the save after that.</p>
 
 #### `transforms` {#function-transforms}
 
@@ -294,7 +318,8 @@ class CONJURE_API scene_manager
     <a href="../scene-manager.html#symbol-load-mode">load_mode</a> mode,
     <a href="../../assets/asset-manager/asset-load-batch.html">assets::asset_load_batch</a> batch,
     <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;asset,
-    std::string path);</code></pre></div>
+    std::string path,
+    std::shared_ptr&lt;<span class="k">const</span> <a href="../prefab-nested/scene-text.html">scene_text</a>&gt; text = nullptr);</code></pre></div>
 
 #### `collect_owned_roots` {#function-collect-owned-roots}
 

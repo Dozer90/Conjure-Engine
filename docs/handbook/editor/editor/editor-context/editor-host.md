@@ -63,7 +63,13 @@ class CONJURE_API editor_host
 
 <div class="function-declaration" id="function-has-pending-project-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <span class="k">bool</span> has_pending_project_open() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
 
-<p>True after <code>request_open_project</code> until the restart happened.</p>
+<p>True after <code>request_open_project</code> or <code>request_close_project</code> until the restart happened.</p>
+
+#### `request_close_project` {#function-request-close-project}
+
+<div class="function-declaration" id="function-request-close-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_close_project() = <span class="mi">0</span>;</code></pre></div>
+
+<p>Schedules an engine restart without a project for the next frame boundary, which brings the start screen back. The current frame finishes on the open project.</p>
 
 #### `request_open_project` {#function-request-open-project}
 

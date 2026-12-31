@@ -102,6 +102,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mPlayReturn</code></td><td><code class="signature"><a href="ui-editor-workspace-play-return.html">play_return</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Previous<wbr>Start<wbr>Screen</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPrompts</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../prompt/ui-prompt.html">prompt</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPromptShown</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Properties<wbr>Focused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -137,6 +138,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Settings<wbr>Context</code></td><td><code class="signature"><span class="k">void</span> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Settings<wbr>Hook</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mShownDialog</code></td><td><code class="signature"><a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a></code></td><td><code class="signature">dialog_<wbr>kind::<wbr>NONE</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Show<wbr>Ui<wbr>On<wbr>Start</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStartScreen</code></td><td><code class="signature"><a href="../start-screen/ui-start-screen.html">start_screen</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatusBar</code></td><td><code class="signature"><a href="../status-bar/ui-status-bar.html">status_bar</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSwitching</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
@@ -146,6 +148,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mTextSession</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mToolbar</code></td><td><code class="signature"><a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Trust<wbr>Prompt<wbr>Error</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Ui<wbr>Registry<wbr>Revision</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Duplicate</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Import</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../editor-workspace.html">import_<wbr>replacement</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Label</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -406,6 +409,13 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>Opens Save Scene As with the scene&#x27;s name and folder on the next draw. A new scene starts in scenes. No-op without a scene, while playing or paused, or while the dialog is already pending.</p>
+
+#### `request_start_screen` {#function-request-start-screen}
+
+<div class="function-declaration" id="function-request-start-screen-1"><pre><code><span class="k">void</span> request_start_screen(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>File &gt; Show Start Screen: <code>project.close</code>, asking first about a running export, unapplied import settings and unsaved scene changes. Does nothing without a project or while playing.</p>
 
 #### `resolve_export_question` {#function-resolve-export-question}
 

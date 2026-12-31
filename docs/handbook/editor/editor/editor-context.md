@@ -18,8 +18,11 @@ kind: header
 | File | Description |
 |---|---|
 | [`editor_context::debug_draw_flags`](editor-context/editor-context-debug-draw-flags.md) | What the Scene view draws besides the scene (<code>view.<a href="../../engine/renderer/debug-draw/debug-draw.html">debug_draw</a></code>, the options strip&#x27;s icon toggles): the colliders&#x27; shapes, each entity&#x27;s bounds, the grid (on by default), its gizmos (the transform gizmo and the game camera&#x27;s frame; the selection outline shows either way), icons for lights, cameras and sound sources (on by default) and info readouts (off by default). The editor&#x27;s own overlays: the Scene panel paints them, never the renderer&#x27;s debug draw, so no game view shows them. Kept in memory only, never on disk. |
+| [`editor_context::file_stamp`](editor-context/editor-context-file-stamp.md) |  |
 | [`editor_context::held_request`](editor-context/editor-context-held-request.md) | A request that waits, and <code>scene_edits()</code> of when it began to (<code>protocol_request::heldSince</code> has the rest). |
+| [`editor_context::saved_scene_file`](editor-context/editor-context-saved-scene-file.md) |  |
 | [`editor_context::sink_entry`](editor-context/editor-context-sink-entry.md) |  |
+| [`editor_context::step_file`](editor-context/editor-context-step-file.md) |  |
 | [`export_status`](editor-context/export-status.md) | How far a <code>project.export</code> is, as its last progress event said. |
 | [`export_warning`](editor-context/export-warning.md) | What a finished export says needs attention. |
 | [`unrecorded_request`](editor-context/unrecorded-request.md) | A request of the editor&#x27;s own UI that was refused because its change is too large to undo (<code>editor_context::raise_unrecorded_prompt</code>). |
@@ -156,6 +159,14 @@ class module_manager;
 ```cpp
 class physics_world;
 ```
+
+### `prefab_follow` {#symbol-prefab-follow}
+
+```cpp
+class prefab_follow;
+```
+
+What lets the open scene&#x27;s copies follow their prefabs (editor/core/prefab_follow.h).
 
 ### `project_rename` {#symbol-project-rename}
 

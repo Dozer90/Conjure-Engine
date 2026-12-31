@@ -393,6 +393,7 @@ nav:
                   - handbook/engine/assets/asset-loader.md
                   - "asset_loader": handbook/engine/assets/asset-loader/asset-loader.md
                   - "finalise_context": handbook/engine/assets/asset-loader/finalise-context.md
+                  - "finalise_notes": handbook/engine/assets/asset-loader/finalise-notes.md
                   - "load_context": handbook/engine/assets/asset-loader/load-context.md
                   - "typed_asset_loader": handbook/engine/assets/asset-loader/typed-asset-loader.md
               - "asset_manager.h":
@@ -913,6 +914,7 @@ nav:
                   - "component_ops": handbook/engine/ecs/component/component-ops.md
                   - "component_serializer": handbook/engine/ecs/component/component-serializer.md
                   - "component_type_cache": handbook/engine/ecs/component/component-type-cache.md
+                  - "keyed_list_hook": handbook/engine/ecs/component/keyed-list-hook.md
               - "component_registry.h":
                   - handbook/engine/ecs/component-registry.md
                   - "component_registry": handbook/engine/ecs/component-registry/component-registry.md
@@ -1581,6 +1583,33 @@ nav:
                   - "prefab_builder::node": handbook/engine/scene/prefab/prefab-builder-node.md
                   - "prefab_builder::node_component": handbook/engine/scene/prefab/prefab-builder-node-component.md
                   - "prefab_diff": handbook/engine/scene/prefab/prefab-diff.md
+              - "prefab_nested.h":
+                  - handbook/engine/scene/prefab-nested.md
+                  - "brought_scene": handbook/engine/scene/prefab-nested/brought-scene.md
+                  - "file_change": handbook/engine/scene/prefab-nested/file-change.md
+                  - "file_entity": handbook/engine/scene/prefab-nested/file-entity.md
+                  - "file_instance": handbook/engine/scene/prefab-nested/file-instance.md
+                  - "file_reference": handbook/engine/scene/prefab-nested/file-reference.md
+                  - "join_result": handbook/engine/scene/prefab-nested/join-result.md
+                  - "joined_entry": handbook/engine/scene/prefab-nested/joined-entry.md
+                  - "joined_tree": handbook/engine/scene/prefab-nested/joined-tree.md
+                  - "joined_version": handbook/engine/scene/prefab-nested/joined-version.md
+                  - "kept_switch": handbook/engine/scene/prefab-nested/kept-switch.md
+                  - "kept_wait": handbook/engine/scene/prefab-nested/kept-wait.md
+                  - "listed_guid": handbook/engine/scene/prefab-nested/listed-guid.md
+                  - "numbered_reference": handbook/engine/scene/prefab-nested/numbered-reference.md
+                  - "old_name": handbook/engine/scene/prefab-nested/old-name.md
+                  - "older_match": handbook/engine/scene/prefab-nested/older-match.md
+                  - "part_place": handbook/engine/scene/prefab-nested/part-place.md
+                  - "planned_prefab": handbook/engine/scene/prefab-nested/planned-prefab.md
+                  - "prefab_file": handbook/engine/scene/prefab-nested/prefab-file.md
+                  - "prefab_lookup": handbook/engine/scene/prefab-nested/prefab-lookup.md
+                  - "prefab_path": handbook/engine/scene/prefab-nested/prefab-path.md
+                  - "prefab_reference": handbook/engine/scene/prefab-nested/prefab-reference.md
+                  - "prefab_texts": handbook/engine/scene/prefab-nested/prefab-texts.md
+                  - "scene_text": handbook/engine/scene/prefab-nested/scene-text.md
+                  - "waiting_part": handbook/engine/scene/prefab-nested/waiting-part.md
+                  - "written_scene": handbook/engine/scene/prefab-nested/written-scene.md
               - "register.h": handbook/engine/scene/register.md
               - "scene.h":
                   - handbook/engine/scene/scene.md
@@ -1915,8 +1944,11 @@ nav:
                   - "editor_context": handbook/editor/editor/editor-context/editor-context.md
                   - "editor_context::debug_draw_flags": handbook/editor/editor/editor-context/editor-context-debug-draw-flags.md
                   - "editor_context::editing_work": handbook/editor/editor/editor-context/editor-context-editing-work.md
+                  - "editor_context::file_stamp": handbook/editor/editor/editor-context/editor-context-file-stamp.md
                   - "editor_context::held_request": handbook/editor/editor/editor-context/editor-context-held-request.md
+                  - "editor_context::saved_scene_file": handbook/editor/editor/editor-context/editor-context-saved-scene-file.md
                   - "editor_context::sink_entry": handbook/editor/editor/editor-context/editor-context-sink-entry.md
+                  - "editor_context::step_file": handbook/editor/editor/editor-context/editor-context-step-file.md
                   - "editor_host": handbook/editor/editor/editor-context/editor-host.md
                   - "export_frame_budget": handbook/editor/editor/editor-context/export-frame-budget.md
                   - "export_status": handbook/editor/editor/editor-context/export-status.md

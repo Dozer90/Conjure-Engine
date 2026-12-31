@@ -92,6 +92,14 @@ using cache_repair_hook = std::function<core::result<void>(const asset_id &id)>;
 
 Records a failed cache read for a later import (<code>asset_manager::set_cache_repair_hook</code>).
 
+### `component_release_listener` {#symbol-component-release-listener}
+
+```cpp
+using component_release_listener = std::function<bool(std::span<const u16>, component_release_reason)>;
+```
+
+A callback of <code>asset_manager::add_component_release_listener</code>.
+
 ## Forward Declarations
 
 ### `asset_manager::state` {#symbol-asset-manager-state}

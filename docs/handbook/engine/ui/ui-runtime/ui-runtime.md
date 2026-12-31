@@ -386,6 +386,13 @@ class CONJURE_API ui_runtime
 
 <p>Queues ShowScreen: at the next step 3 the instance becomes its context&#x27;s base screen, instantly, and the screen shown before is hidden and kept; showing the base screen again changes nothing. Fails with <code>WRONG_THREAD</code>, <code>INSTANCE_NOT_ALIVE</code> and <code>QUEUE_FULL</code> (<code>MAX_MANAGER_OPERATIONS</code> queued in the context this frame).</p>
 
+#### `show_start_screen` {#function-show-start-screen}
+
+<div class="function-declaration" id="function-show-start-screen-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; show_start_screen(
+    <a href="../handles/instance-handle.html">instance_handle</a> instance);</code></pre></div>
+
+<p>Presents the registry&#x27;s initial <code>SCREEN</code> immediately, before the first OnCreate. The context must be empty of screens, modals, and queued operations. Use <code>show_screen</code> for subsequent changes.</p>
+
 #### `subscribe` {#function-subscribe}
 
 <div class="function-declaration" id="function-subscribe-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../handles/subscription-handle.html">subscription_handle</a>&gt; subscribe(

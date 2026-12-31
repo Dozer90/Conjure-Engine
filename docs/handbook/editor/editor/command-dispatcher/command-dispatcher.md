@@ -240,6 +240,13 @@ class CONJURE_API command_dispatcher
 
 <p>True while an answer is owed to the client: one of its requests is pending, or the response to one completed and <code><a href="#function-resolve-completed-1">resolve_completed</a>()</code> has not taken it yet.</p>
 
+#### `pending_allows_unrecorded` {#function-pending-allows-unrecorded}
+
+<div class="function-declaration" id="function-pending-allows-unrecorded-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> pending_allows_unrecorded(
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> ticket) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the parked request of <code>ticket</code> may run without an undo record, as <code><a href="#function-allows-unrecorded-1">allows_unrecorded</a>()</code> says of a request at its dispatch: for a command that asks for undo room only once it has waited (<code>async_reply::allows_unrecorded</code>). False for a ticket that is not parked.</p>
+
 #### `pending_count` {#function-pending-count}
 
 <div class="function-declaration" id="function-pending-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> pending_count(

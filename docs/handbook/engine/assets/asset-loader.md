@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`finalise_context`](asset-loader/finalise-context.md) | What finalise knows. Every dependency handle is terminal (<code>LOADED</code> or <code>FAILED</code>) when finalise runs; a <code>FAILED</code> dependency reads <code>nullptr</code> (use the manager&#x27;s fallback). |
+| [`finalise_notes`](asset-loader/finalise-notes.md) | What a loader tells the manager about the payload it finalised. Only the loader knows what it took from which dependency, so the manager does not guess from the list of dependencies. |
 | [`load_context`](asset-loader/load-context.md) | What <code>load_cpu</code> knows about the asset being loaded. |
 
 ## Classes

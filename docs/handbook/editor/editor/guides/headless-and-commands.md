@@ -486,8 +486,8 @@ The person's own preferences live outside every project, in `<user config>/edito
 codeLigatures = true, undoSteps = 1024, undoSizeMib = 4096, warnUnrecorded = true, columnWidths,
 rotationForm = "angles", colourForm = "rgba", valueForms, assetsView = assets_view::LIST,
 boxSelection = box_selection::ENCOMPASS, preciseIntersect = false, consoleLevels, groupDuplicates = true,
-checkGameStartup = true, showOnPlay = true, matchGameExposure = true, graphicsBackend = AUTO, gpuValidation = OFF,
-newProjectLocation }`.
+checkGameStartup = true, recompileScriptsAfterUi = true, showOnPlay = true, matchGameExposure = true,
+graphicsBackend = AUTO, gpuValidation = OFF, newProjectLocation }`.
 
 - `recentProjects` is most recent first, at most `MAX_RECENT_PROJECTS` (10), each a `recent_project { root, name,
   lastOpened }` with an absolute, lexically normal root. `lastOpened` is in seconds since 1970 (UTC), 0 when unknown.
@@ -511,6 +511,8 @@ newProjectLocation }`.
   Info and above unless the person chose otherwise.
 - `checkGameStartup` is **Check Game Startup** in the Export window, `showOnPlay` whether Play brings the Game panel
   forward, and `matchGameExposure` whether the lit Scene view is as bright as the game camera's picture.
+- `recompileScriptsAfterUi` is the checkbox under Generate UI in Project Settings. `project_settings_panel` keeps the
+  request for one build, and `editor_workspace` takes it (`take_compile_request`) once no other build runs.
 - `graphicsBackend` and `gpuValidation` choose the editor's own graphics API and GPU checks, from the next start or the
   next project opened.
 - `newProjectLocation` is the folder the last new project went into, empty until one was made.

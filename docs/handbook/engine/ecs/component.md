@@ -23,6 +23,7 @@ kind: header
 | [`component_ops`](component/component-ops.md) | Lifecycle hooks of a non-trivial component. A <code>null</code> pointer selects the trivial path: zero-fill or the registered default bytes for construction, no-op destruction, memcpy for relocation and copy. |
 | [`component_serializer`](component/component-serializer.md) | Serialisation hooks of a component type. Null hooks select the reflection-driven default, which walks <code>component_info::reflection</code> (<code>serialization.h</code>). <code>remapEntities</code> is consulted only when a type stores entity references that reflection cannot see: <code>entity_archive::capture</code> calls it with a table whose targets are the captured entities (real -&gt; archive-local) and <code>world::instantiate</code> with the table of the created copy (archive-local -&gt; real). Use <code>entity_remap::remap_reference</code> for references that follow the archive&#x27;s external reference policy, as script fields do. The plain <code>remap()</code> operation leaves unmatched values alone. |
 | [`component_type_cache`](component/component-type-cache.md) | The per-type lookup cache behind <code>component_registry::id_of</code>: one atomic word packing (registrySerial &lt;&lt; 16) \| id. A serial mismatch means &quot;look the name up again&quot;. The static lives per shared library but only caches a lookup result, so every library agrees. |
+| [`keyed_list_hook`](component/keyed-list-hook.md) | Names a list inside a component&#x27;s JSON whose entries are told apart by a key and not by their place, as the scripts of an entity are by their class. A file that holds a prefab inside another one then says &quot;the second script of this class has another speed&quot; and does not repeat the list. A type without one keeps a list as one value. Every member name is a member of the JSON the type&#x27;s <code>writeJson</code> produces. |
 
 ## Classes
 
@@ -67,6 +68,12 @@ template <typename ComponentType> struct component_name;
 ```
 
 The registered name of a C++ component type. Specialised by <code><a href="../physics/character-controller.html#symbol-conjure-component">CONJURE_COMPONENT</a></code>; the name&#x27;s <code><a href="../core/string-id/string-id.html">string_id</a></code> is the registry key, so the same name yields the same id in every registry.
+
+### `json::document` {#symbol-json-document}
+
+```cpp
+class document;
+```
 
 ### `json::value` {#symbol-json-value}
 

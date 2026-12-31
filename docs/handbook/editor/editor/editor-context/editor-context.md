@@ -76,6 +76,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Reviewer</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Status</code></td><td><code class="signature"><a href="export-status.html">export_status</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFileOpener</code></td><td><code class="signature"><a href="../editor-context.html#symbol-file-open-fn">file_open_fn</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Files<wbr>Of<wbr>Today</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>assets::<wbr>asset_<wbr>id,<wbr> <a href="editor-context-file-stamp.html">file_<wbr>stamp</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameTasks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="frame-task.html">frame_<wbr>task</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Gravity<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Held<wbr>Requests</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="editor-context-held-request.html">held_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -95,8 +96,10 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>List<wbr>Query</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><a href="../editor-context.html#symbol-editor-context-pending-list-query">pending_<wbr>list_<wbr>query</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPlay</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../play-controller/play-controller.html">play_<wbr>controller</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prebuilt<wbr>Managed<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Follow</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">prefab_<wbr>follow</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProject</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../engine/engine/project/project.html">engine::<wbr>project</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRegistry</code></td><td><code class="signature"><a href="../command-registry/command-registry.html">command_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Release<wbr>Target</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="editor-context.html">editor_<wbr>context</a> *&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Rename<wbr>Prompt</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../editor-context.html">project_<wbr>rename</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Replacing<wbr>Export</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Requests<wbr>Per<wbr>Frame</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">protocol_<wbr>server::<wbr>DEFAULT_<wbr>REQUESTS_<wbr>PER_<wbr>FRAME</code></td><td></td></tr>
@@ -104,6 +107,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Response<wbr>Sinks</code></td><td><code class="signature">std::vector&lt;<a href="editor-context-sink-entry.html">sink_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Restored<wbr>Exports</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr>std::<wbr>vector&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;&gt;</code></td><td><code class="signature">std::<wbr>make_<wbr>shared&lt;<wbr>std::<wbr>vector&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;&gt;()</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSavedScene</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="editor-context-saved-scene-file.html">saved_<wbr>scene_<wbr>file</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneAssets</code></td><td><code class="signature"><a href="../scene-assets/scene-assets.html">scene_assets</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Assets<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneDirty</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -112,6 +116,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Generation</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScenePath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSceneText</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../../../engine/scene/prefab-nested/scene-text.html">scene::<wbr>scene_<wbr>text</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScreenshots</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../screenshot-service/screenshot-service.html">screenshot_<wbr>service</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Compile<wbr>Token</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">void</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Prompt</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">script_<wbr>move_<wbr>offer</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -121,6 +126,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServer</code></td><td><code class="signature"><a href="../protocol/protocol-server/protocol-server.html">protocol_server</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mShadingMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-context-shading-mode">shading_mode</a></code></td><td><code class="signature">shading_<wbr>mode::<wbr>LIT</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mStepFiles</code></td><td><code class="signature">std::vector&lt;<a href="editor-context-step-file.html">step_file</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>System<wbr>Dialogs</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mThemes</code></td><td><code class="signature"><a href="../theme-library/theme-library.html">theme_library</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Ticks<wbr>Since<wbr>Theme<wbr>Scan</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -406,6 +412,15 @@ class CONJURE_API editor_context
 
 <p>Whether another writer must wait for the person&#x27;s gizmo, light handle, or value drag.</p>
 
+#### `is_file_of_today` {#function-is-file-of-today}
+
+<div class="function-declaration" id="function-is-file-of-today-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_file_of_today(
+    <span class="k">const</span> <a href="../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;file,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> size,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> writeTime) <span class="k">const</span>;</code></pre></div>
+
+<p>True when <code><a href="#function-note-file-of-today-1">note_file_of_today</a>()</code> was told about <code>file</code> with this size and write time: the prefab&#x27;s or scene&#x27;s file was one of today (version 2) then, and it has not been written since. An Apply asks this about every file around its prefab, so that it reads only the files that are new to it or changed (#395).</p>
+
 #### `is_headless` {#function-is-headless}
 
 <div class="function-declaration" id="function-is-headless-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_headless() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -445,11 +460,24 @@ class CONJURE_API editor_context
 
 <p>The client on whose behalf <code>clientId</code> sends its requests, through any number of files; itself for a client that sends its own.</p>
 
+#### `keep_scene_text` {#function-keep-scene-text}
+
+<div class="function-declaration" id="function-keep-scene-text-1"><pre><code><span class="k">void</span> keep_scene_text(
+    std::shared_ptr&lt;<span class="k">const</span> <a href="../../../engine/scene/prefab-nested/scene-text.html">scene::scene_text</a>&gt; kept) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The open scene was saved as the text <code><a href="#function-write-scene-1">write_scene</a>()</code> gave with this <code>kept</code>.</p>
+
 #### `keeps_column_widths` {#function-keeps-column-widths}
 
 <div class="function-declaration" id="function-keeps-column-widths-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> keeps_column_widths() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Whether the UI keeps dragged column widths (#352, <code>user_width_store</code>) and the Assets panel&#x27;s view in the user settings; <code>false</code> until <code><a href="../editor-application/editor-application.html">editor_application</a></code> sets it (<code>editor_application::keeps_column_widths</code>).</p>
+
+#### `kept_scene_text` {#function-kept-scene-text}
+
+<div class="function-declaration" id="function-kept-scene-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::shared_ptr&lt;<span class="k">const</span> <a href="../../../engine/scene/prefab-nested/scene-text.html">scene::scene_text</a>&gt; &amp;kept_scene_text() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What the open scene&#x27;s text keeps beside its entities, <code>nullptr</code> for a scene that was never a file or whose file is from before prefabs stayed connected: such a scene keeps nothing.</p>
 
 #### `last_export_status` {#function-last-export-status}
 
@@ -504,6 +532,35 @@ class CONJURE_API editor_context
 
 <p>Advances <code><a href="#function-asset-folder-revision-1">asset_folder_revision</a>()</code>.</p>
 
+#### `note_file_of_today` {#function-note-file-of-today}
+
+<div class="function-declaration" id="function-note-file-of-today-1"><pre><code><span class="k">void</span> note_file_of_today(
+    <span class="k">const</span> <a href="../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;file,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> size,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> writeTime);</code></pre></div>
+
+<p>Notes that the prefab&#x27;s or scene&#x27;s file <code>file</code> was read as a file of today while it had this size and write time.</p>
+
+#### `note_scene_saved` {#function-note-scene-saved}
+
+<div class="function-declaration" id="function-note-scene-saved-1"><pre><code><span class="k">void</span> note_scene_saved(
+    std::string_view path,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> digest,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> bytes);</code></pre></div>
+
+<p>Notes that a Save of the person wrote the open scene&#x27;s file at the asset path <code>path</code>: <code>bytes</code> bytes with the digest <code>digest</code>. From then on the file is the person&#x27;s, and a step of History that wrote it before leaves it alone (<code>saved_by_person</code>). Opening, closing, or making a scene forgets the note.</p>
+
+#### `note_step_file` {#function-note-step-file}
+
+<div class="function-declaration" id="function-note-step-file-1"><pre><code><span class="k">void</span> note_step_file(
+    std::string_view path,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> before,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> after,
+    <span class="k">bool</span> takenBack,
+    std::span&lt;<span class="k">const</span> std::pair&lt;std::string, std::string&gt;&gt; handed);</code></pre></div>
+
+<p>Notes that a step, or History with it, wrote the prefab file at <code>path</code> while the open scene has unsaved changes or gets them by it: <code>before</code> and <code>after</code> are digests of the file&#x27;s contents, <code>handed</code> the parts the step gave to a prefab, each with the prefab&#x27;s name, and <code>takenBack</code> says that an Undo wrote. Until the scene is saved, its file and the prefab&#x27;s do not fit together (#395): <code><a href="#function-unsaved-file-lines-1">unsaved_file_lines</a>()</code> says how. Saving the scene, or opening another, forgets the notes: the scene&#x27;s file and the prefabs fit together again.</p>
+
 #### `offer_project_rename` {#function-offer-project-rename}
 
 <div class="function-declaration" id="function-offer-project-rename-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; offer_project_rename(
@@ -556,6 +613,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-prebuilt-managed-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] std::filesystem::path prebuilt_managed_directory() <span class="k">const</span>;</code></pre></div>
 
 <p>The folder <code>project.export</code> copies the prebuilt SDK from whenever it holds the manifest <code>export_pipeline::MANAGED_SDK_MANIFEST_NAME</code>, before it considers <code><a href="#function-bootstrap-project-1">bootstrap_project</a>()</code>: the one <code><a href="#function-set-prebuilt-managed-directory-1">set_prebuilt_managed_directory</a>()</code> named, otherwise <code><a href="#function-engine-1">engine</a>()</code>.<code>managed_directory()</code>, the managed/ folder beside the editor that an installed editor also runs its scripts from. A build tree&#x27;s development SDK (bin/managed) never holds the manifest.</p>
+
+#### `prefab_following` {#function-prefab-following}
+
+<div class="function-declaration" id="function-prefab-following-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-context.html">prefab_follow</a> &amp;prefab_following() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What lets the copies in the open scene follow their prefabs, once per <code><a href="#function-tick-1">tick</a>()</code> and at the end of a play session.</p>
 
 #### `project` {#function-project}
 
@@ -659,6 +722,15 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-safe-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> safe_mode() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while the project is open in Safe Mode: none of its scripts, native modules, and builds runs, and the commands flagged <code>RUNS_PROJECT_CODE</code> answer <code>SAFE_MODE</code>. Read from the running engine (<code>engine_config::runsProjectCode</code>), so it cannot differ from what the engine loaded.</p>
+
+#### `saved_by_person` {#function-saved-by-person}
+
+<div class="function-declaration" id="function-saved-by-person-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> saved_by_person(
+    std::string_view path,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> digest,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> bytes) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the file at the asset path <code>path</code> holds what the person&#x27;s last Save of the open scene wrote.</p>
 
 #### `scene` {#function-scene}
 
@@ -1084,6 +1156,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-unregister-response-sink-1"><pre><code><span class="k">void</span> unregister_response_sink(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
 
+#### `unsaved_file_lines` {#function-unsaved-file-lines}
+
+<div class="function-declaration" id="function-unsaved-file-lines-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;std::string&gt; unsaved_file_lines() <span class="k">const</span>;</code></pre></div>
+
+<p>What the question about unsaved changes adds for the prefab files that are no longer as they were when the scene was saved last: at most one sentence about parts that a prefab has now and the scene&#x27;s file still has too (&quot;<code>light</code> is in <code>wheel</code> now. Without saving, it&#x27;s there twice.&quot;), and one about parts an Undo took back from a prefab after the scene was saved (&quot;<code>door</code> was taken back by Undo after this scene was saved. Without saving, it&#x27;s gone from the scene.&quot;). Empty when every file is as it was.</p>
+
 #### `user_config_directory` {#function-user-config-directory}
 
 <div class="function-declaration" id="function-user-config-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;user_config_directory() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -1126,6 +1204,13 @@ class CONJURE_API editor_context
 #### `world` {#function-world}
 
 <div class="function-declaration" id="function-world-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/ecs/world/world.html">ecs::world</a> &amp;world() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `write_scene` {#function-write-scene}
+
+<div class="function-declaration" id="function-write-scene-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;std::string&gt; write_scene(
+    std::shared_ptr&lt;<span class="k">const</span> <a href="../../../engine/scene/prefab-nested/scene-text.html">scene::scene_text</a>&gt; *kept = nullptr);</code></pre></div>
+
+<p>The text of the open scene as Save writes it, made by <code>scene::write_scene_text</code> from the entities and from what the scene&#x27;s text keeps beside them since it was opened or last saved: what it says that no entity shows at the moment, such as the changes of a copy whose prefab is missing. Every writer of the open scene takes its text here (Save, the autosave, File Recovery, the size line), or the next file loses those. <code>kept</code> gets what stays beside the scene once this text is its file: a Save hands it to <code><a href="#function-keep-scene-text-1">keep_scene_text</a>()</code> after the file is written, a writer of a copy leaves it out.</p>
 
 ### Private
 
@@ -1181,6 +1266,13 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-release-held-requests-1"><pre><code><span class="k">void</span> release_held_requests();</code></pre></div>
 
 <p>Hands what waited for something that has ended to the frame&#x27;s requests, ahead of the others. They are looked at again there: one may have to wait for something else now.</p>
+
+#### `release_scene_text_values` {#function-release-scene-text-values}
+
+<div class="function-declaration" id="function-release-scene-text-values-1"><pre><code><span class="k">void</span> release_scene_text_values(
+    std::span&lt;<span class="k">const</span> <a href="../../../engine/core/types.html#symbol-u16">u16</a>&gt; ids);</code></pre></div>
+
+<p>The kept text of the open scene lets go of the values of these components (<code>scene::without_component_values</code>): the module whose code made them is about to close.</p>
 
 #### `report_modules_failed_before` {#function-report-modules-failed-before}
 

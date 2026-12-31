@@ -56,6 +56,13 @@ class CONJURE_API asset_manager
 
 ### Public
 
+#### `add_component_release_listener` {#function-add-component-release-listener}
+
+<div class="function-declaration" id="function-add-component-release-listener-1"><pre><code><span class="k">void</span> add_component_release_listener(
+    <a href="../asset-manager.html#symbol-component-release-listener">component_release_listener</a> listener);</code></pre></div>
+
+<p>Main thread. Registers a callback that <code>release_component_values</code> runs after the loaders, with the same ids and reason and with the binary still mapped: for a holder outside the manager that shares decoded component values with a payload and has to let go of them too (an open scene keeps the prefab versions its copies were joined with). The callback answers whether it still listens: one that answers <code>false</code> is dropped, so a holder that may end before the manager needs no call to take its callback back. It must not call into the manager.</p>
+
 #### `add_source` {#function-add-source}
 
 <div class="function-declaration" id="function-add-source-1"><pre><code><span class="k">void</span> add_source(

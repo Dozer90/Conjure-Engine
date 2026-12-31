@@ -43,6 +43,14 @@ enum class entity_diff_kind : u8 {
 
 How an instance entity differs from its prefab entry.
 
+## Forward Declarations
+
+### `joined_tree` {#symbol-joined-tree}
+
+```cpp
+struct joined_tree;
+```
+
 ## Functions
 
 ### Public
@@ -89,11 +97,29 @@ How an instance entity differs from its prefab entry.
 
 <p><code>count</code> instances in one batch; <code>outRoots</code> receives the roots in order. As with instantiate, an incomplete prefab gives <code>PREFAB_NOT_LOADED</code> before placing any copy.</p>
 
+#### `prefab::link_for_create` {#function-prefab-link-for-create}
+
+<div class="function-declaration" id="function-prefab-link-for-create-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="components/prefab-link.html">prefab_link</a> link_for_create( <span class="k">const</span> <a href="scene/scene.html">scene</a> &amp;source, <a href="../ecs/entity/entity.html">ecs::entity</a> root, <a href="../ecs/entity/entity.html">ecs::entity</a> member, <span class="k">const</span> <a href="../core/uuid/uuid.html">core::uuid</a> &amp;id );</code></pre></div>
+
+<p>The link Create gives a member. The root keeps a proven tie to a containing instance. Flat nested instances and their parts remain unassigned until matched against their own assets.</p>
+
+#### `prefab::link_owner` {#function-prefab-link-owner}
+
+<div class="function-declaration" id="function-prefab-link-owner-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../ecs/entity/entity.html">ecs::entity</a> link_owner(<span class="k">const</span> <a href="scene/scene.html">scene</a> &amp;source, <a href="../ecs/entity/entity.html">ecs::entity</a> member) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The live instance above a linked member (including itself). Only an unset owner falls back to the nearest marker. A removed owner or a move out of the instance leaves no effective tie.</p>
+
 #### `prefab::mark_instance` {#function-prefab-mark-instance}
 
 <div class="function-declaration" id="function-prefab-mark-instance-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; mark_instance( <a href="scene/scene.html">scene</a> &amp;target, <a href="../ecs/entity/entity.html">ecs::entity</a> root, <a href="../assets/asset-ref/asset-ref.html">assets::asset_ref</a>&lt;<a href="prefab/prefab-asset.html">prefab_asset</a>&gt; asset );</code></pre></div>
 
-<p>Marks a subtree as an instance of <code>asset</code>: <code><a href="components/prefab-instance.html">prefab_instance</a></code> on the root, <code><a href="components/prefab-link.html">prefab_link</a></code> with the current guid on every entity (guids are generated where missing).</p>
+<p>Marks a subtree as an instance of <code>asset</code> with links as in <code>link_for_create</code>. Generates missing guids.</p>
+
+#### `prefab::place_copies` {#function-prefab-place-copies}
+
+<div class="function-declaration" id="function-prefab-place-copies-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; place_copies( <a href="scene/scene.html">scene</a> &amp;target, <span class="k">const</span> <a href="prefab/prefab-asset.html">prefab_asset</a> &amp;asset, std::span&lt;<span class="k">const</span> <a href="../core/uuid/uuid.html">core::uuid</a>&gt; guids, <span class="k">const</span> <a href="scene/instantiate-options.html">instantiate_options</a> &amp;options, std::span&lt;<a href="../ecs/entity/entity.html">ecs::entity</a>&gt; outRoots );</code></pre></div>
+
+<p>Places one copy per guid of <code>guids</code> as a file that names the prefab holds it: the copy&#x27;s root gets that guid, and every part below it the guid a scene&#x27;s text derives for it from there (<code>derived_member_guid</code>), so the same guid gives the same copy on every run. A part whose derived guid an entity of the scene carries takes the next free one of the same chain. Each part is tied to the copy it belongs to, a copy inside the prefab to the copy around it, and an entity that stands for a prefab nobody can read stands where the prefab has it: the scene&#x27;s text reads the copy as one entry. <code>outRoots</code> receives the roots in the order of <code>guids</code>. A root&#x27;s name and transform are the prefab&#x27;s unless <code>options</code> gives others, and <code>options.guids</code> is not asked. <code>PREFAB_NOT_LOADED</code> when the prefab has no table of its parts or lost component values, <code>DUPLICATE_GUID</code> when a guid of <code>guids</code> is in use, <code>PREFAB_TOO_LARGE</code> when all copies together would run out of entry indices, and the errors of <code>instantiate_archive</code>. Nothing is created then.</p>
 
 #### `prefab::refresh_instances` {#function-prefab-refresh-instances}
 

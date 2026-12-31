@@ -12,10 +12,15 @@ for each event, and each registry entry becomes a property of `UI.Instances`: th
 <!-- doc-content:body:start -->
 ## Generating the code
 
-The editor command `ui.generate` writes the code. This version of the editor has no menu item for it: type
-`ui.generate` in the **AI Session** panel (**Window** > **AI Session**) and press Enter, or have an agent send it
-([Authoring UI with an agent](authoring-ui-with-an-agent.md)). The editor then compiles the new code by itself, as after
-every change to your scripts ([Your first C# script](first-csharp-script.md#compile-your-scripts)).
+Open **Edit** > **Project Settings...**, choose the **UI** page, and press **Generate UI** beside **Registry**. The
+line underneath says when your UI names are out of date, and what became of the last generation.
+
+**Recompile scripts after UI regeneration**, under **Registry**, compiles your scripts as soon as the new names are
+written. The line then says whether they are compiling, are compiled, or have errors. The checkbox is ticked at first,
+and the editor remembers your choice for every project. Without it, compile the scripts yourself with **Assets** >
+**Compile scripts**. With [Hot reload](project-settings.md#scripting) on, changed scripts always compile by themselves.
+
+An agent sends the command `ui.generate` instead ([Authoring UI with an agent](authoring-ui-with-an-agent.md)).
 
 Generate the code again after you:
 
@@ -25,7 +30,7 @@ Generate the code again after you:
 
 A change to a default, a `maxBytes`, an element, a binding or a route does not change the code.
 
-`ui.generate` checks the documents and registry before writing. A missing image or font gives
+Generating checks the documents and registry before writing. A missing image or font gives
 `UI_ASSET_NOT_FOUND` and stops generation. See [UI documents](ui-documents.md#when-a-document-has-a-problem).
 The editor removes obsolete generated files. Generating is one step in
 the **History** panel, named **Generate UI code**, so **Undo** takes it back. A generation that changes nothing adds

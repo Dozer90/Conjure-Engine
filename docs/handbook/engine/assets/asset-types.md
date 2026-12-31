@@ -51,8 +51,14 @@ enum class asset_type_flags : u32 {
     RELOAD_WITH_DEPENDENCIES = 1 << 0,   // hot reload reloads instances when a dependency changed
     EXCLUDE_FROM_PACK = 1 << 1,          // never cooked into content.cpak (script sources)
     PINNED_FALLBACK = 1 << 2,            // the fallback is created at registration, not lazily
-    COOK_WHEN_REFERENCED = 1 << 3        // an export cooks it only when the closure of its roots reaches it:
+    COOK_WHEN_REFERENCED = 1 << 3,       // an export cooks it only when the closure of its roots reaches it:
                                          // never a root by its engine mount or under includeAll (fonts, UI)
+    DEPENDENTS_HOLD_COPY = 1 << 4        // an asset that depends on one of these takes what it published into its
+                                         // own payload when it is finalised (a scene and the prefabs it holds):
+                                         // when one publishes again, every loaded asset that depends on it loads
+                                         // again and a failed one is tried again, by whatever way the new payload
+                                         // came. A dependent is as incomplete as one of these that lost values
+                                         // to an unloading module (asset_slot::componentValuesStripped)
 };
 ```
 

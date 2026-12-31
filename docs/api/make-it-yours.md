@@ -446,6 +446,7 @@ every project. For settings that belong to your game, open [Project Settings](pr
 | Show on Play (`showOnPlay`) | brings the **Game** panel to the front when you press Play | on (`true`) | **Show on Play** in the **Game** panel's header |
 | Scene view exposure (`matchGameExposure`) | gives the 3D **Scene** view the exposure of the game's camera, so both look equally bright | on (`true`) | **Match game exposure** on the **Scene View** page in **Preferences**, or on the **Scene** panel's shading menu |
 | Startup check (`checkGameStartup`) | runs a game you export [before the export finishes](exporting.md#checking-that-the-game-starts) | on (`true`) | **Check Game Startup** in the **Export** window |
+| Compiling after Generate UI (`recompileScriptsAfterUi`) | compiles your scripts once **Generate UI** has [written the new names](generated-ui-code.md#generating-the-code) | on (`true`) | **Recompile scripts after UI regeneration** on the **UI** page of **Project Settings** |
 
 The editor saves a change you make in the editor at once, for every project.
 

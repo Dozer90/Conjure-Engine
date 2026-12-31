@@ -338,12 +338,16 @@ The settings of your game's UI.
 | Row | Key in the project file | What it is |
 |---|---|---|
 | **Registry** | `ui.registry` | the UI registry your game's UI starts from, such as `assets://ui/project.uiregistry.json`; empty for a game without UI ([UI registry](ui-registry.md)) |
+| **Start screen** | `startScreen` in the registry | the screen your game shows before its first script runs; **None** at first ([The Start Screen](ui-registry.md#the-start-screen)) |
 | **Default font** | `ui.default_font` | the font document a label without a font of its own uses, such as `engine://fonts/inter/inter.font.json`; empty for none ([Fonts](fonts.md#text-with-no-font)) |
 | **Engine font fallback** | `ui.engine_font_fallback` | with it on, the engine font, Inter, draws the characters that a label's own fonts lack; off at first ([Fonts](fonts.md#the-engine-font-as-a-fallback-for-every-font)) |
 | **Scale policy** | `ui.scale_policy` | how lengths adapt to the game picture |
 | **Reference size** | `ui.reference_size` | width and height in order, each from 1 to 16,384, initially 1920 and 1080 |
 | **Text memory** | `ui.text.dynamic_pool_pages` | under **Advanced**: the memory for letters drawn while the game runs, 4 MB at first. The file counts it in pages, four to a megabyte: 16 at first, from 1 to 16383 ([Fonts](fonts.md#text-settings)) |
 | **New characters per frame** | `ui.text.rasterise_per_frame` | under **Advanced**: how many new letters one frame draws, 256 at first and at least 1 ([Fonts](fonts.md#text-settings)) |
+
+**Generate UI**, beside **Registry**, writes the C# names your scripts use for these screens, and the checkbox under it
+compiles your scripts afterwards ([Generating the code](generated-ui-code.md#generating-the-code)).
 
 **Registry** must name a file ending in `.uiregistry.json` and **Default font** one ending in `.font.json`, as an asset
 path such as `assets://...` or `engine://...`. The window refuses any other value. It does not check that the file
@@ -358,7 +362,7 @@ See [Sizes On Any Screen](ui-elements.md#sizes-on-any-screen) for examples.
 The registry, font, fallback, and scale settings apply the next time you press Play. The two text budgets apply
 the next time the project opens.
 
-When an AI agent makes your project's first UI document, it fills in **Registry** and, if it was empty, **Default
+Making your project's first screen, with **Assets** > **Create** > **UI...** or through an AI agent, fills in **Registry** and, if it was empty, **Default
 font** ([Authoring UI with an agent](authoring-ui-with-an-agent.md)).
 
 ## Extensions
