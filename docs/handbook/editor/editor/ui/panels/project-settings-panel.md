@@ -35,6 +35,12 @@ enum class settings_match : u8;
 
 ## Forward Declarations
 
+### `ui::include_files` {#symbol-ui-include-files}
+
+```cpp
+class include_files;
+```
+
 ### `ui::project_icon` {#symbol-ui-project-icon}
 
 ```cpp

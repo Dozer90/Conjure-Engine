@@ -32,6 +32,7 @@ struct step_row
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">errors</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">files</code></td><td><code class="signature">std::<wbr>map&lt;<wbr>usize,<wbr> <a href="../../../../../engine/engine/export/export-file-hint.html">engine::<wbr>export_<wbr>file_<wbr>hint</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">log</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../prompt/ui-string-builder.html">string_<wbr>builder</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">numbers</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">open</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>

@@ -25,12 +25,26 @@ kind: header
 |---|---|
 | [`ui::export_dialog`](export-dialog/ui-export-dialog.md) |  |
 
+## Type Aliases
+
+### `ui::export_dialog::backend` {#symbol-ui-export-dialog-backend}
+
+```cpp
+using backend = engine::rhi_backend_choice;
+```
+
 ## Forward Declarations
 
 ### `ui::export_dialog::export_state` {#symbol-ui-export-dialog-export-state}
 
 ```cpp
 struct export_state;
+```
+
+### `ui::include_files` {#symbol-ui-include-files}
+
+```cpp
+class include_files;
 ```
 
 ## Implementation Notes

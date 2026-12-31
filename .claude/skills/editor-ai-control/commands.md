@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `bbce9e5aca74529d`
+- schemaHash: `0f7eb1c7f3a46edc`
 - commands: 143
 
 ## `asset.create_folder`
@@ -2332,13 +2332,13 @@ gives the Scene panel's settings from engine defaults, the project's rendering.d
 render_settings component. For every view, local Post Process Volumes blend at the current camera position. With
 Match Game Exposure on, the lit 3D Scene takes the game camera's exposure or skips post-processing if the camera
 does. Group sources still describe the editor's own layers. In 2D the Scene panel skips post-processing, so
-postProcessDisabled is true for the editor camera. For "game" or a camera entity (guid, path or name), the camera's
-post_process groups apply on top and its own post-processing switch determines postProcessDisabled. The settings
-retain their configured values in both cases. sources name each group's layer ("project", "scene", "volume", or
-"camera"). Only postProcess and ssao can change through volumes or camera overrides. sceneEntities gives the scene
-winner per group (null if absent or without a guid). ambiguous flags ties at a group's top priority. The
-antiAliasing group is the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not reflected
-here. The MSAA sample count actually in use, after a script override and the device's fallback, shows as
+postProcessDisabled is true for the editor camera. For "game" or a camera entity (guid, path or name), higher
+post_process or volume priorities apply later. The camera wins ties. Its switch determines postProcessDisabled. The
+settings retain their configured values in both cases. sources name each group's layer ("project", "scene",
+"volume", or "camera"). Only postProcess and ssao can change through volumes or camera overrides. sceneEntities
+gives the scene winner per group (null if absent or without a guid). ambiguous flags ties at a group's top priority.
+The antiAliasing group is the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not
+reflected here. The MSAA sample count actually in use, after a script override and the device's fallback, shows as
 profiler.frame_stats renderer.msaaSampleCount. Without a scene the omitted or editor camera gives the project level,
 any other SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the engine has published its rendering
 defaults.

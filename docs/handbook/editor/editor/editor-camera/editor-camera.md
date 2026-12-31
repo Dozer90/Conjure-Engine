@@ -68,7 +68,7 @@ class CONJURE_API editor_camera
 <tr><td>private</td><td><code class="signature">mTarget</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTurn</code></td><td><code class="signature">std::optional&lt;<a href="editor-camera-axis-turn.html">axis_turn</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUp</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>(<span class="mi">0.0</span>f,<wbr> <span class="mi">1.0</span>f,<wbr> <span class="mi">0.0</span>f)</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Vertical<wbr>Fov<wbr>Radians</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0472</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Vertical<wbr>Fov<wbr>Radians</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0471976</span>f</code></td><td></td></tr>
 </tbody>
 </table>
 

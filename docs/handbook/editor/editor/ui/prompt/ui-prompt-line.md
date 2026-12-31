@@ -31,6 +31,7 @@ struct line
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">actions</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-prompt-log-action.html">prompt_<wbr>log_<wbr>action</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">box</code></td><td><code class="signature"><a href="ui-content-box.html">content_box</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">cell</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><span class="k">void</span>(<span class="k">const</span> <a href="../../kit/layout/kit-rect.html">kit::<wbr>rect</a> &amp;)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">checked</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>

@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Changes the picture near this object. Start with <code><a href="PostProcessVolumeData.html#property-default">Default</a></code>, set the values you want, and turn on their Override flags. Numbers fade outside the shape. Modes, looks, and switches change at half strength. The camera's own <code><a href="PostProcessData.html">PostProcessData</a></code> can replace either group after the volumes blend.</p>
+<p>Changes the picture near this object. Start with <code><a href="PostProcessVolumeData.html#property-default">Default</a></code>, set the values you want, and turn on their Override flags. Numbers fade outside the shape. Modes, looks, and switches change at half strength. Higher priorities apply later. The camera's own <code><a href="PostProcessData.html">PostProcessData</a></code> wins ties for the groups it overrides.</p>
 
 ## Syntax
 

@@ -30,7 +30,9 @@ class CONJURE_API export_dialog final : public editor_panel
 <table class="member-table">
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">export_dialog();</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">export_dialog();</code></td><td>Reads the installed player&#x27;s graphics choices on opening the form and before dispatch.</td></tr>
+<tr><td>public</td><td><code class="signature"><span class="k">explicit</span> export_dialog(
+    std::function&lt;std::vector&lt;<a href="../export-dialog.html#symbol-ui-export-dialog-backend">backend</a>&gt;(<span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;)&gt; playerBackends);</code></td><td>A host supplying its own <code>project.export</code> provides the graphics choices of the player that command uses.</td></tr>
 </tbody>
 </table>
 
@@ -58,16 +60,20 @@ class CONJURE_API export_dialog final : public editor_panel
 <tr><td>public</td><td><code class="signature">KEEP_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"keep"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">LOG_FILE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"log_file"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Append<wbr>Timecode</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mBackend</code></td><td><code class="signature">std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mBackend</code></td><td><code class="signature">std::optional&lt;<a href="../export-dialog.html#symbol-ui-export-dialog-backend">backend</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../../../editor-context/editor-context.html">editor_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDirectory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"exported/"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFailed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFiles</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../export-dialog.html">include_<wbr>files</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFollows</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLogFile</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLogged</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLogProblem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMostSteps</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mName</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Player<wbr>Backends</code></td><td><code class="signature">std::<wbr>function&lt;<wbr>std::<wbr>vector&lt;<wbr><a href="../export-dialog.html#symbol-ui-export-dialog-backend">backend</a>&gt;(<span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_<wbr>context</a> &amp;)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Player<wbr>Changed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Refresh<wbr>Targets</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRefused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Folder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mReview</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../../../../../engine/engine/export/export-review.html">engine::<wbr>export_<wbr>review</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -81,6 +87,9 @@ class CONJURE_API export_dialog final : public editor_panel
 <tr><td>private</td><td><code class="signature">mStopped</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStopping</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSubmitted</code></td><td><code class="signature"><a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Submitted<wbr>Backend</code></td><td><code class="signature">std::optional&lt;<a href="../export-dialog.html#symbol-ui-export-dialog-backend">backend</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTargetRoot</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTargets</code></td><td><code class="signature">std::vector&lt;<a href="../export-dialog.html#symbol-ui-export-dialog-backend">backend</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUnasked</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUnseen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWaiting</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -251,6 +260,11 @@ class CONJURE_API export_dialog final : public editor_panel
     <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span>;</code></pre></div>
 
 <p>The status of the export that shows, whatever has begun since; <code>null</code> before its first step.</p>
+
+#### `refresh_targets` {#function-refresh-targets}
+
+<div class="function-declaration" id="function-refresh-targets-1"><pre><code><span class="k">void</span> refresh_targets(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `release_callbacks` {#function-release-callbacks}
 

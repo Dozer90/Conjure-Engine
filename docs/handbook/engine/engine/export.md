@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`export_file_hint`](export/export-file-hint.md) | A script warning that a project can address by listing files. Empty type means any packable file. A computed path has a call site and may have a known prefix. The log text stays independent of the picker. |
 | [`export_piece`](export/export-piece.md) | Detail within the current step for a window. Zero total means the amount of work is not known yet. |
 | [`export_report`](export/export-report.md) |  |
 | [`export_review`](export/export-review.md) | One interactive export. After a failed player check a polling host can keep the staged export (still subject to verification), discard it, or leave keep empty until the person decides. Releasing the review while waiting discards the stage. Blocking exports never ask. |

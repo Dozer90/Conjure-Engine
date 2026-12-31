@@ -1051,6 +1051,7 @@ nav:
               - "exit_code.h": handbook/engine/engine/exit-code.md
               - "export.h":
                   - handbook/engine/engine/export.md
+                  - "export_file_hint": handbook/engine/engine/export/export-file-hint.md
                   - "export_piece": handbook/engine/engine/export/export-piece.md
                   - "export_pipeline": handbook/engine/engine/export/export-pipeline.md
                   - "export_report": handbook/engine/engine/export/export-report.md
@@ -2217,6 +2218,7 @@ nav:
                   - "ui::prompt::line": handbook/editor/editor/ui/prompt/ui-prompt-line.md
                   - "ui::prompt::placement": handbook/editor/editor/ui/prompt/ui-prompt-placement.md
                   - "ui::prompt_icon": handbook/editor/editor/ui/prompt/ui-prompt-icon.md
+                  - "ui::prompt_log_action": handbook/editor/editor/ui/prompt/ui-prompt-log-action.md
                   - "ui::prompt_option": handbook/editor/editor/ui/prompt/ui-prompt-option.md
                   - "ui::prompt_step": handbook/editor/editor/ui/prompt/ui-prompt-step.md
                   - "ui::prompts::broken_reference": handbook/editor/editor/ui/prompt/ui-prompts-broken-reference.md

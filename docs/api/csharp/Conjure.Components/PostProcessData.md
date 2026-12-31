@@ -35,6 +35,7 @@ public struct PostProcessData : IComponent
 <tr id="field-pad0"><td><code class="signature"><span class="k">byte</span> Pad0</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
 <tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td><p>Reserved. Leave at zero.</p></td></tr>
 <tr id="field-postprocess"><td><code class="signature"><a href="PostProcessSettings.html">PostProcessSettings</a> PostProcess</code></td><td><p>This camera's exposure, bloom, and tone mapping when <code><a href="PostProcessData.html#field-overridepostprocess">OverridePostProcess</a></code> is on.</p></td></tr>
+<tr id="field-priority"><td><code class="signature"><span class="k">int</span> Priority</code></td><td><p>Higher numbers apply later. This camera wins a tie with a Post Process Volume. Starts at zero. This does not change which camera shows the game.</p></td></tr>
 <tr id="field-ssao"><td><code class="signature"><a href="SsaoSettings.html">SsaoSettings</a> Ssao</code></td><td><p>This camera's ambient occlusion settings when <code><a href="PostProcessData.html#field-overridessao">OverrideSsao</a></code> is on.</p></td></tr>
 </tbody>
 </table>

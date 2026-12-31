@@ -90,6 +90,14 @@ CONJURE_ENUM_FLAGS(view_flags)
 
 ### Public
 
+#### `camera_layer_index` {#function-camera-layer-index}
+
+<div class="function-declaration" id="function-camera-layer-index-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-usize">usize</a> camera_layer_index(
+    std::span&lt;<span class="k">const</span> <a href="render-scene/post-process-region.html">post_process_region</a>&gt; regions,
+    <a href="../core/types.html#symbol-i32">i32</a> priority) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The camera&#x27;s slot among regions in ascending priority order. All equal priorities go before it.</p>
+
 #### `effective_view_settings` {#function-effective-view-settings}
 
 <div class="function-declaration" id="function-effective-view-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="render-scene/view-render-settings.html">view_render_settings</a> effective_view_settings(
@@ -98,7 +106,7 @@ CONJURE_ENUM_FLAGS(view_flags)
     <span class="k">const</span> <a href="render-scene/render-view.html">render_view</a> &amp;view,
     std::span&lt;<span class="k">const</span> <a href="render-scene/post-process-region.html">post_process_region</a>&gt; regions = {}) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The given scene groups blended with regions in order at the view position, then replaced for each group the view names in <code>settingsOverride</code> by the view&#x27;s own, unsanitised. Turning post-processing off (<code>view_flags::NO_POST_PROCESS</code>) and <code>debugMode</code> are not applied here: the result is the configured values.</p>
+<p>Blend the regions in ascending priority order at the view position. At <code>postProcessPriority</code>, replace each group named in <code>settingsOverride</code> by the view&#x27;s own unsanitised group, winning ties. Turning post-processing off (<code>view_flags::NO_POST_PROCESS</code>) and <code>debugMode</code> are not applied here: the result is the configured values.</p>
 
 #### `match_exposure` {#function-match-exposure}
 

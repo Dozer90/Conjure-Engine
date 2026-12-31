@@ -2867,7 +2867,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The engine's defaults: perspective, 1.0472 rad (60 degrees), 10 m, near 0.1 m, far 1000 m."
+            "summary": "The engine's defaults: perspective, 60 degrees, 10 m, near 0.1 m, far 1000 m."
           }
         }
       ]
@@ -6339,6 +6339,18 @@
           }
         },
         {
+          "id": "F:Conjure.Components.PostProcessData.Priority",
+          "kind": "field",
+          "name": "Priority",
+          "access": "public",
+          "declaration": [
+            "public int Priority"
+          ],
+          "doc": {
+            "summary": "Higher numbers apply later. This camera wins a tie with a Post Process Volume. Starts at zero.\nThis does not change which camera shows the game."
+          }
+        },
+        {
           "id": "F:Conjure.Components.PostProcessData.PostProcess",
           "kind": "field",
           "name": "PostProcess",
@@ -6604,7 +6616,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Changes the picture near this object. Start with Default, set the values you want, and turn on their\nOverride flags. Numbers fade outside the shape. Modes, looks, and switches change at half strength.\nThe camera's own PostProcessData can replace either group after the volumes blend."
+        "summary": "Changes the picture near this object. Start with Default, set the values you want, and turn on their\nOverride flags. Numbers fade outside the shape. Modes, looks, and switches change at half strength.\nHigher priorities apply later. The camera's own PostProcessData wins ties for the groups it overrides."
       },
       "members": [
         {
@@ -20921,7 +20933,7 @@
         "public static class RenderSettings"
       ],
       "doc": {
-        "summary": "The rendering settings the renderer applies, resolved now through render_resolve_settings: the project\ndefaults, then per group the scene's winning RenderSettingsData (the highest Priority among the enabled ones\nthat override the group, a tie going to the lowest scene guid), then for Resolve(camera) the local volumes,\nthe camera's PostProcessData groups, and its CameraSettings.PostProcess switch. Anti-aliasing is shared,\nand a value set through Rendering.AntiAliasing replaces it in the picture (not in this report). Changes made by\nSetComponent earlier in the frame are included. An AddComponent made inside an open ComponentQuery scope, and a\nSetComponent on an entity created in it, are applied when the scope ends and are seen by Resolve only after that.\nSeed a new override from it, so ticking an override flag does not change the picture:\n\n  ResolvedRenderSettings now = RenderSettings.Resolve(camera);\n  PostProcessData pp = new PostProcessData { PostProcess = now.PostProcess, Ssao = now.Ssao };\n  pp.OverridePostProcess = true;\n  pp.PostProcess.ExposureCompensation = 2.0f;\n  camera.AddComponent(pp);\n\nFailures: EntityNotAliveException for a dead or null camera; InvalidOperationException when the camera entity\nhas no CameraSettings, or off the main thread; NotSupportedException in a build without the renderer or when\nthe engine publishes no project rendering defaults."
+        "summary": "The rendering settings the renderer applies, resolved now through render_resolve_settings: the project\ndefaults, then per group the scene's winning RenderSettingsData (the highest Priority among the enabled ones\nthat override the group, a tie going to the lowest scene guid). Resolve(camera) then applies local volumes\nand PostProcessData in priority order. Higher numbers apply later. The camera wins ties. Anti-aliasing is shared,\nand a value set through Rendering.AntiAliasing replaces it in the picture (not in this report). Changes made by\nSetComponent earlier in the frame are included. An AddComponent made inside an open ComponentQuery scope, and a\nSetComponent on an entity created in it, are applied when the scope ends and are seen by Resolve only after that.\nSeed a new override from it, so ticking an override flag does not change the picture:\n\n  ResolvedRenderSettings now = RenderSettings.Resolve(camera);\n  PostProcessData pp = new PostProcessData { PostProcess = now.PostProcess, Ssao = now.Ssao };\n  pp.OverridePostProcess = true;\n  pp.PostProcess.ExposureCompensation = 2.0f;\n  camera.AddComponent(pp);\n\nFailures: EntityNotAliveException for a dead or null camera; InvalidOperationException when the camera entity\nhas no CameraSettings, or off the main thread; NotSupportedException in a build without the renderer or when\nthe engine publishes no project rendering defaults."
       },
       "members": [
         {
@@ -20962,7 +20974,7 @@
             " camera)"
           ],
           "doc": {
-            "summary": "Sample enabled Post Process Volumes at the camera's current world position, including moves and edits\nalready made this frame. A changed group reports Volume until the camera replaces it with PostProcessData.\nPostProcessDisabled tells you when the camera skips the configured effects."
+            "summary": "Sample enabled Post Process Volumes at the camera's current world position, including moves and edits\nalready made this frame. A higher priority volume can change a group set by PostProcessData.\nPostProcessDisabled tells you when the camera skips the configured effects."
           }
         }
       ]

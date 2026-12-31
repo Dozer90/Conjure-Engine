@@ -35,7 +35,7 @@ struct camera
 <tr><td>public</td><td><code class="signature">nearPlane</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.1</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">orthographic<wbr>Height</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">10.0</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">projection</code></td><td><code class="signature"><a href="../camera.html#symbol-projection-type">projection_type</a></code></td><td><code class="signature">projection_<wbr>type::<wbr>PERSPECTIVE</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">vertical<wbr>Fov<wbr>Radians</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0472</span>f</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">vertical<wbr>Fov<wbr>Radians</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0471976</span>f</code></td><td></td></tr>
 </tbody>
 </table>
 

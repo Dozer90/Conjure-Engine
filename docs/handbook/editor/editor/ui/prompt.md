@@ -22,6 +22,7 @@ kind: header
 | [`ui::prompt::line`](prompt/ui-prompt-line.md) |  |
 | [`ui::prompt::placement`](prompt/ui-prompt-placement.md) | Where the lines of a box are, from the top of its content. It stays with the box, so a prompt that is kept measures its texts once. |
 | [`ui::prompt_icon`](prompt/ui-prompt-icon.md) | An icon of the kit&#x27;s registry and its colour: beside a prompt&#x27;s title, or in front of a name. |
+| [`ui::prompt_log_action`](prompt/ui-prompt-log-action.md) | An optional button below a log entry that has a remedy. |
 | [`ui::prompt_option`](prompt/ui-prompt-option.md) | One choice of a prompt&#x27;s dropdown. |
 | [`ui::prompt_step`](prompt/ui-prompt-step.md) | One step of something that takes a while (<code>prompt::add_step</code>). |
 | [`ui::prompts::broken_reference`](prompt/ui-prompts-broken-reference.md) |  |
