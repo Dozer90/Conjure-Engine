@@ -179,6 +179,14 @@ namespace conjure::editor::ui::support {
     );
 
     /// <summary>
+    /// Why a scene couldn't be saved to 'path', in plain words. The temporary file of an atomic write and the
+    /// system's error number are left out; the Console has them.
+    /// </summary>
+    [[nodiscard]] std::string scene_save_problem(
+      std::string_view path, const core::error &error, std::string_view consequence = {}
+    );
+
+    /// <summary>
     /// The theme the editor shows: the Theme editor's preview while the attached UI layer's theme applier has one,
     /// otherwise the library's active theme (complete and valid either way).
     /// </summary>

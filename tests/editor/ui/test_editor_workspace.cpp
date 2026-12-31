@@ -8580,9 +8580,49 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(workspace.unsaved_prompt_pending());
         CHECK_FALSE(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::SAVE).has_value());
         CHECK(workspace.unsaved_prompt_pending());
-        CHECK_FALSE(workspace.dialog_problem().empty());
+        CHECK(workspace.dialog_problem().starts_with("Couldn't save '"));
+        CHECK(workspace.dialog_problem().ends_with(" Your changes are still open in the editor."));
         CHECK(editor.context().scene_dirty());
         CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+    }
+
+    TEST_CASE("editor_workspace - a scene that can't be saved says so in a prompt and stays changed") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        // The scene's folder is a file now: scene.save cannot write.
+        const std::filesystem::path scenes = editor.project_directory() / "assets" / "scenes";
+        std::filesystem::remove_all(scenes);
+        std::ofstream(scenes, std::ios::binary | std::ios::trunc) << "taken";
+        workspace.request_save_scene(editor.context());
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "message"));
+        CHECK(label_contains("Couldn't save '"));
+        CHECK(label_contains("Your changes are still open in the editor."));
+        CHECK(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("support - a scene's save problem names the scene and the reason, not the temporary file") {
+        const core::error locked(
+          core::error_code::IO_FAILURE,
+          "cannot save 'assets://scenes/main.scene.json': replace 'D:/Game/assets/scenes/main.scene.json' with "
+          "'D:/Game/assets/scenes/main.scene.json.tmp-1': The file is in use. (error 32)"
+        );
+        CHECK(support::scene_save_problem("assets://scenes/main.scene.json", locked) ==
+          "Couldn't save 'main'. The file is in use.");
+        CHECK(support::scene_save_problem("", locked, "Try again.") ==
+          "Couldn't save the scene. The file is in use. Try again.");
+        const core::error full(core::error_code::IO_FAILURE, "The disk is full (0 bytes left)");
+        CHECK(support::scene_save_problem("scenes/main", full) ==
+          "Couldn't save 'main'. The disk is full (0 bytes left).");
+        const auto playing = core::error::from(protocol_error_code::WRONG_PLAY_STATE, "needs the edit state");
+        CHECK(support::scene_save_problem("scenes/main", playing) ==
+          "Couldn't save 'main'. Stop the game before saving the scene.");
     }
 
     TEST_CASE("editor_workspace - New scene and Quit ask first while the scene has unsaved changes") {

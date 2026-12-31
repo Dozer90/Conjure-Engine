@@ -319,6 +319,30 @@ namespace conjure::editor::ui::support {
         return text;
     }
 
+    std::string scene_save_problem(std::string_view path, const core::error &error, std::string_view consequence) {
+        auto name = core::str::trim(path.substr(path.find_last_of("/\\") + 1));
+        constexpr std::string_view SUFFIX = ".scene.json";
+        if (core::str::iends_with(name, SUFFIX)) {
+            name.remove_suffix(SUFFIX.size());
+        }
+        const auto action = name.empty() ? "Couldn't save the scene." : std::format("Couldn't save '{}'.", name);
+        if (error.is(protocol_error_code::WRONG_PLAY_STATE)) {
+            return failure_text(action, "Stop the game before saving the scene.", consequence);
+        }
+        // "cannot save '<path>': replace '<file>' with '<temporary file>': <the system's reason> (error 32)"
+        std::string_view reason = error.message();
+        if (reason.starts_with("cannot save '")) {
+            constexpr std::string_view END = "': ";
+            if (const auto end = reason.rfind(END); end != std::string_view::npos) {
+                reason.remove_prefix(end + END.size());
+            }
+            if (const auto code = reason.rfind(" (error "); code != std::string_view::npos && reason.ends_with(')')) {
+                reason = reason.substr(0, code);
+            }
+        }
+        return failure_text(action, reason, consequence);
+    }
+
     bool frame_is_open() noexcept {
         return kit::frame_is_open();
     }

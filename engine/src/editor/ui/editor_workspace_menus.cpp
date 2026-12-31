@@ -165,6 +165,7 @@ namespace conjure::editor::ui {
         // scene without it.
         constexpr menu_command NEW_SCENE_ITEM = {"scene.new", R"({"name":"Untitled","discard":true})"};
         constexpr menu_command SAVE_SCENE_ITEM = {"scene.save", "{}"};
+        constexpr std::string_view CHANGES_STAY = "Your changes are still open in the editor.";
         constexpr menu_command SAVE_PROJECT_ITEM = {"project.save", "{}"};
         constexpr menu_command LIST_SCENES_ITEM = {"project.list_scenes", "{}"};
         constexpr menu_command CLOSE_PROJECT_ITEM = {"project.close", R"({"discard":true})"};
@@ -418,7 +419,9 @@ namespace conjure::editor::ui {
             request_save_scene_as(context);
             return;
         }
-        fire_menu_item(context, SAVE_SCENE_ITEM);
+        if (const auto saved = run_menu_item(context, SAVE_SCENE_ITEM); !saved.has_value()) {
+            show_message(support::scene_save_problem(context.scene_path(), saved.get_error(), CHANGES_STAY));
+        }
     }
 
     void editor_workspace::request_save_scene_as(editor_context &context) {
@@ -460,17 +463,7 @@ namespace conjure::editor::ui {
           core::json::object({{"path", path}})
         );
         if (!saved.has_value()) {
-            auto name = core::str::trim(path.substr(path.find_last_of("/\\") + 1));
-            constexpr std::string_view SUFFIX = ".scene.json";
-            if (core::str::iends_with(name, SUFFIX)) {
-                name.remove_suffix(SUFFIX.size());
-            }
-            const auto action = name.empty() ? "Couldn't save the scene." : std::format("Couldn't save '{}'.", name);
-            const auto &error = saved.get_error();
-            mSaveAsError = support::failure_text(
-              action, error.is(protocol_error_code::WRONG_PLAY_STATE) ?
-                "Stop the game before saving the scene." : error.message()
-            );
+            mSaveAsError = support::scene_save_problem(path, saved.get_error());
             return false;
         }
         mSaveAsError.clear();
@@ -744,7 +737,7 @@ namespace conjure::editor::ui {
             const core::result<void> saved = run_menu_item(context, SAVE_SCENE_ITEM);
             if (!saved.has_value()) {
                 // The prompt stays up with the reason: nothing was lost and nothing was switched.
-                mDialogProblem = saved.get_error().message();
+                mDialogProblem = support::scene_save_problem(context.scene_path(), saved.get_error(), CHANGES_STAY);
                 return saved;
             }
         }
