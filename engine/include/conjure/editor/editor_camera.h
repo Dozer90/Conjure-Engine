@@ -58,7 +58,7 @@ namespace conjure::editor {
             // Keep the small relative values that rounding a distant eye and target to world coordinates loses.
             math::vec3 mFlightAim = math::vec3(0.0f);
             math::vec3 mFlightRemainder = math::vec3(0.0f);
-            f32 mVerticalFovRadians = 1.0472f;              // 60 degrees
+            f32 mVerticalFovRadians = 1.0471976f;           // 60 degrees
             f32 mOrthographicHeight = DEFAULT_ORTHOGRAPHIC_HEIGHT;
             f32 mNearPlane = 0.1f;
             f32 mFarPlane = 1000.0f;

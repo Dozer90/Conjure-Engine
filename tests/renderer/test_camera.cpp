@@ -39,7 +39,7 @@ TEST_SUITE("renderer/camera") {
     TEST_CASE("camera - the default is a 60 degree perspective camera from 0.1 to 1000 metres") {
         const camera value = {};
         CHECK(value.projection == projection_type::PERSPECTIVE);
-        CHECK(value.verticalFovRadians == doctest::Approx(1.0472f));
+        CHECK(value.verticalFovRadians == math::radians(60.0f));
         CHECK(value.orthographicHeight == doctest::Approx(10.0f));
         CHECK(value.nearPlane == doctest::Approx(0.1f));
         CHECK(value.farPlane == doctest::Approx(1000.0f));

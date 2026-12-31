@@ -2429,6 +2429,26 @@ TEST_SUITE("editor/ui/property_drawer") {
         }
     }
 
+    TEST_CASE("property_drawer_registry - the angle of a new camera reads 60 degrees") {
+        const core::reflect::type_info camera = core::reflect::describe_struct<renderer::camera>();
+        const core::reflect::field_info *fov = camera.find_field("verticalFovRadians");
+        REQUIRE(fov != nullptr);
+        core::reflect::type_info type = {};
+        type.name = "test.new_camera";
+        type.fields = {*fov};
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        core::json::document object = core::json::object(
+          {{"verticalFovRadians", renderer::camera().verticalFovRadians}}
+        );
+        const section_body body = [&](kit::property_section &section) {
+            (void) registry.draw_object(type, object, false, section);
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        CHECK(number_texts(frame) == std::vector<std::string>{angle_text("60")});
+    }
+
     TEST_CASE("regression - code sweep F628 property_drawer_registry shows a radian angle in degrees and writes what "
       "is typed back in radians") {
         // The camera's own field description: tagged RADIANS, with its limits (0.01, 3.1) authored in radians.

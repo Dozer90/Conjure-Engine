@@ -20,7 +20,7 @@ namespace conjure::renderer {
 
     struct camera {
         projection_type projection = projection_type::PERSPECTIVE;
-        f32 verticalFovRadians = 1.0472f;       // 60 degrees
+        f32 verticalFovRadians = 1.0471976f;    // 60 degrees
         f32 orthographicHeight = 10.0f;         // world units visible vertically
         f32 nearPlane = 0.1f;
         // Perspective: a distance from the camera, and an object that reaches across it is drawn whole (R22).

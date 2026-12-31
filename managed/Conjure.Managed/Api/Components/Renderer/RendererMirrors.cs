@@ -169,12 +169,12 @@ public struct CameraData
     public float FarPlane;
 
     /// <summary>
-    /// The engine's defaults: perspective, 1.0472 rad (60 degrees), 10 m, near 0.1 m, far 1000 m.
+    /// The engine's defaults: perspective, 60 degrees, 10 m, near 0.1 m, far 1000 m.
     /// </summary>
     public static CameraData Default => new CameraData
     {
         Projection = ProjectionType.Perspective,
-        VerticalFovRadians = 1.0472f,
+        VerticalFovRadians = 1.0471976f,
         OrthographicHeight = 10.0f,
         NearPlane = 0.1f,
         FarPlane = 1000.0f,
