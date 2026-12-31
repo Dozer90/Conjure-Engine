@@ -115,14 +115,16 @@ links fail strict builds. Design records remain outside navigation and are liste
 **Screenshots** (D11). `tools/docs_screenshots.py` takes the Create pages' pictures. A marker
 `<!-- screenshot: <page>/<id>: <what it shows>; <editor state> -->` stands where each picture goes, and
 `docs/api/images/<page>/commands.json` takes it: an optional project to copy into the run root, `vars`, and the
-requests, which are protocol requests, shots (an optional crop and ignored rectangles in window pixels, frames to
-wait, the pointer shown or not) and input (click, move, drag, text, key). The tool starts the editor in a window,
-replays the file over `--ai-stdio`, moves the real pointer for input, and captures the window with Windows' own
-capture (`tools/docs_window.py`). A run stops at its next step when anyone else uses the mouse or keyboard or another
-window takes the front, and it refuses a run root, an editor folder or a log that would put the user's name in a
-picture. A picture is written as lossless JPEG XL with libjxl's `cjxl` beside the command file, only when it
-differs from the committed one beyond a small tolerance. `--markers` checks markers against command files without an
-editor, on any OS. The page shows the picture as `![...](images/<page>/<id>.jxl)` below its marker.
+requests, which are protocol requests, shots (an optional crop, highlighted controls, and ignored rectangles in window
+pixels, frames to wait, the pointer shown or not) and input (click, move, drag, text, key). The tool starts the editor
+in a window, replays the file over `--ai-stdio`, moves the real pointer for input, and captures the window with
+Windows' own capture (`tools/docs_window.py`). A highlight, drawn on the captured picture, is an orange box around a
+control, with the step's number when the page gives one and the rest of the picture darkened. A run stops at its next
+step when anyone else uses the mouse or keyboard or another window takes the front, and it refuses a run root, an
+editor folder or a log that would put the user's name in a picture. A picture is written as lossless JPEG XL with
+libjxl's `cjxl` beside the command file, only when it differs from the committed one beyond a small tolerance.
+`--markers` checks markers against command files without an editor, on any OS. The page shows the picture as
+`![...](images/<page>/<id>.jxl)` below its marker.
 
 `tools/docs_pictures.py`, a MkDocs hook registered after `tools/docs_site.py`, rewrites each `.jxl` image into a
 `<picture>` with a PNG copy that `djxl` decodes, and leaves the command files out of the site. libjxl's tools are

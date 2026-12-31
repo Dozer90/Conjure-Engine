@@ -18,6 +18,7 @@ import contextlib
 import dataclasses
 import functools
 import json
+import math
 import ntpath
 import os
 import pathlib
@@ -137,6 +138,179 @@ class Picture:
         stride = self.width * 4
         rows = (self.pixels[(y + row) * stride + x * 4:(y + row) * stride + (x + width) * 4] for row in range(height))
         return Picture(width, height, b"".join(rows))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Highlights
+
+
+@dataclasses.dataclass(frozen=True)
+class Highlight:
+    """A control that a picture points at: its rectangle, in the picture's pixels, and the number on its box, for a
+    page whose steps are numbered."""
+    rect: Rect
+    number: int | None = None
+
+
+# The box: the documentation's orange, which no theme of the editor uses for a selection, around the control's
+# rectangle and never on it.
+HIGHLIGHT_COLOUR = (255, 168, 0)
+HIGHLIGHT_STROKE = 3.0
+HIGHLIGHT_OUTSET = 3.0
+HIGHLIGHT_RADIUS = 6.0
+# What is left of the brightness around the controls, in percent.
+FOCUS_BRIGHTNESS = 42
+BADGE_RADIUS = 11.0
+# How far the number's middle lies outside the box's corner, so that it covers little of the control.
+BADGE_OUTSET = 3.0
+BADGE_INK = (20, 20, 20)
+MAX_BADGE_NUMBER = 99
+DIGIT_WIDTH, DIGIT_HEIGHT, DIGIT_STROKE = 6.0, 10.0, 1.9
+DIGIT_GAP = 2.4
+# Two digits are drawn at this scale, so that they fit the badge.
+TWO_DIGIT_SCALE = 0.85
+
+
+def highlighted(picture: Picture, highlights: list[Highlight], focus: bool = True) -> Picture:
+    """The picture with a box around every highlight, the highlight's number at the box's top left corner (at the bottom
+    left one when the picture ends just above the box) and, with 'focus', everything outside the boxes darkened. A box
+    or number that would leave the picture is moved inside it.
+    ValueError for a rectangle that does not lie inside the picture and a number that no badge holds."""
+    for highlight in highlights:
+        x, y, width, height = highlight.rect
+        if x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > picture.width or y + height > picture.height:
+            raise ValueError(f"{list(highlight.rect)} does not lie inside a {picture.width}x{picture.height} picture")
+        if highlight.number is not None and not 1 <= highlight.number <= MAX_BADGE_NUMBER:
+            raise ValueError(f"a highlight's number is 1 to {MAX_BADGE_NUMBER}, not {highlight.number}")
+    pixels = bytearray(picture.pixels)
+    if focus and highlights:
+        pixels = bytearray(picture.pixels.translate(bytes(value * FOCUS_BRIGHTNESS // 100 for value in range(256))))
+        pixels[3::4] = picture.pixels[3::4]
+    boxes = [box_around(highlight.rect, picture) for highlight in highlights]
+    # Every inside comes back before the first line is drawn, so that a box keeps its line where another overlaps it.
+    for box in boxes:
+        uncover(pixels, picture, box)
+    for box in boxes:
+        draw_box(pixels, picture, box)
+    for highlight, (left, top, _, bottom) in zip(highlights, boxes):
+        if highlight.number is not None:
+            above, below = top - BADGE_OUTSET, bottom + BADGE_OUTSET
+            fits_below = below <= picture.height - BADGE_RADIUS
+            y = below if above < BADGE_RADIUS and fits_below else above
+            draw_badge(pixels, picture, left - BADGE_OUTSET, y, highlight.number)
+    return Picture(picture.width, picture.height, bytes(pixels))
+
+
+def box_around(rect: Rect, picture: Picture) -> tuple[float, float, float, float]:
+    """The middle of the line around 'rect': left, top, right and bottom, with the whole line inside the picture."""
+    x, y, width, height = rect
+    edge = HIGHLIGHT_STROKE / 2
+    return (max(edge, x - HIGHLIGHT_OUTSET), max(edge, y - HIGHLIGHT_OUTSET),
+            min(picture.width - edge, x + width + HIGHLIGHT_OUTSET),
+            min(picture.height - edge, y + height + HIGHLIGHT_OUTSET))
+
+
+def box_distance(x: float, y: float, box: tuple[float, float, float, float]) -> float:
+    """How far a point lies outside the box's line with its round corners; negative inside."""
+    left, top, right, bottom = box
+    radius = min(HIGHLIGHT_RADIUS, (right - left) / 2, (bottom - top) / 2)
+    beside = abs(x - (left + right) / 2) - (right - left) / 2 + radius
+    above = abs(y - (top + bottom) / 2) - (bottom - top) / 2 + radius
+    return math.hypot(max(beside, 0.0), max(above, 0.0)) + min(max(beside, above), 0.0) - radius
+
+
+def box_edge(picture: Picture, box: tuple[float, float, float, float]):
+    """The pixels near the box's line, as (x, y, distance). The rest of a large box needs no look at each pixel."""
+    left, top, right, bottom = box
+    reach = math.ceil(HIGHLIGHT_RADIUS + HIGHLIGHT_STROKE)
+    columns = range(max(0, int(left) - reach), min(picture.width, int(right) + reach + 1))
+    for y in range(max(0, int(top) - reach), min(picture.height, int(bottom) + reach + 1)):
+        whole_row = y < top + reach or y > bottom - reach
+        for x in columns if whole_row else (x for x in columns if x < left + reach or x > right - reach):
+            yield x, y, box_distance(x + 0.5, y + 0.5, box)
+
+
+def uncover(pixels: bytearray, picture: Picture, box: tuple[float, float, float, float]) -> None:
+    """Puts the picture's own pixels back inside the box."""
+    left, top, right, bottom = box
+    reach = math.ceil(HIGHLIGHT_RADIUS + HIGHLIGHT_STROKE)
+    first, last = math.ceil(left + reach), math.floor(right - reach)
+    for y in range(math.ceil(top + reach) - 1, math.floor(bottom - reach) + 2):
+        if first <= last and 0 <= y < picture.height:
+            begin, end = (y * picture.width + max(0, first - 1)) * 4, (y * picture.width + last + 1) * 4
+            pixels[begin:end] = picture.pixels[begin:end]
+    for x, y, distance in box_edge(picture, box):
+        if distance < 0:
+            at = (y * picture.width + x) * 4
+            pixels[at:at + 4] = picture.pixels[at:at + 4]
+
+
+def draw_box(pixels: bytearray, picture: Picture, box: tuple[float, float, float, float]) -> None:
+    for x, y, distance in box_edge(picture, box):
+        blend(pixels, picture, x, y, HIGHLIGHT_COLOUR, HIGHLIGHT_STROKE / 2 + 0.5 - abs(distance))
+
+
+def draw_badge(pixels: bytearray, picture: Picture, x: float, y: float, number: int) -> None:
+    """A filled circle with the number in it, its middle at (x, y) or as near as the picture's edges allow."""
+    x = max(BADGE_RADIUS, min(picture.width - BADGE_RADIUS, x))
+    y = max(BADGE_RADIUS, min(picture.height - BADGE_RADIUS, y))
+    digits = str(number)
+    scale = 1.0 if len(digits) == 1 else TWO_DIGIT_SCALE
+    width = len(digits) * DIGIT_WIDTH + (len(digits) - 1) * DIGIT_GAP
+    lines = [[((point_x + index * (DIGIT_WIDTH + DIGIT_GAP) - width / 2) * scale,
+               (point_y - DIGIT_HEIGHT / 2) * scale) for point_x, point_y in line]
+             for index, digit in enumerate(digits) for line in digit_lines(digit)]
+    for row in range(max(0, int(y - BADGE_RADIUS) - 1), min(picture.height, int(y + BADGE_RADIUS) + 2)):
+        for column in range(max(0, int(x - BADGE_RADIUS) - 1), min(picture.width, int(x + BADGE_RADIUS) + 2)):
+            beside, below = column + 0.5 - x, row + 0.5 - y
+            blend(pixels, picture, column, row, HIGHLIGHT_COLOUR, BADGE_RADIUS + 0.5 - math.hypot(beside, below))
+            ink = min(line_distance(beside, below, line) for line in lines)
+            blend(pixels, picture, column, row, BADGE_INK, DIGIT_STROKE * scale / 2 + 0.5 - ink)
+
+
+def arc(x: float, y: float, across: float, down: float, start: int, end: int) -> list[tuple[float, float]]:
+    """Points of an ellipse round (x, y), from one angle in degrees to another; 0 is right and 90 below."""
+    steps = max(2, abs(end - start) // 15)
+    angles = (math.radians(start + (end - start) * step / steps) for step in range(steps + 1))
+    return [(x + across * math.cos(angle), y + down * math.sin(angle)) for angle in angles]
+
+
+def digit_lines(digit: str) -> list[list[tuple[float, float]]]:
+    """The lines that draw a digit in a DIGIT_WIDTH x DIGIT_HEIGHT cell. The standard library has no fonts."""
+    lines = {
+        "0": [arc(3, 5, 2.7, 4.6, 0, 360)],
+        "1": [[(1.1, 2.2), (3.6, 0.4), (3.6, 9.6)]],
+        "2": [arc(3, 3.1, 2.6, 2.7, -170, 25) + [(0.5, 9.6), (5.7, 9.6)]],
+        "3": [arc(2.8, 2.8, 2.4, 2.4, -155, 90) + arc(2.8, 7.2, 2.8, 2.4, -90, 155)],
+        "4": [[(4.4, 9.6), (4.4, 0.4), (0.3, 6.9), (6.0, 6.9)]],
+        "5": [[(5.3, 0.4), (1.1, 0.4), (0.7, 4.5)] + arc(2.8, 6.7, 2.8, 2.9, -125, 150)],
+        "6": [[(4.7, 0.4), (0.9, 5.2)], arc(3, 6.8, 2.7, 2.8, 0, 360)],
+        "7": [[(0.4, 0.4), (5.7, 0.4), (2.1, 9.6)]],
+        "8": [arc(3, 2.7, 2.2, 2.3, 0, 360), arc(3, 7.3, 2.7, 2.3, 0, 360)],
+        "9": [[(1.3, 9.6), (5.1, 4.8)], arc(3, 3.2, 2.7, 2.8, 0, 360)],
+    }
+    return lines[digit]
+
+
+def line_distance(x: float, y: float, line: list[tuple[float, float]]) -> float:
+    """How far a point lies from the nearest part of a line through the given points."""
+    nearest = math.inf
+    for (start_x, start_y), (end_x, end_y) in zip(line, line[1:]):
+        along_x, along_y = end_x - start_x, end_y - start_y
+        length = along_x * along_x + along_y * along_y
+        part = max(0.0, min(1.0, ((x - start_x) * along_x + (y - start_y) * along_y) / length)) if length > 0 else 0.0
+        nearest = min(nearest, math.hypot(x - start_x - part * along_x, y - start_y - part * along_y))
+    return nearest
+
+
+def blend(pixels: bytearray, picture: Picture, x: int, y: int, colour: tuple[int, int, int], cover: float) -> None:
+    """Lays 'colour' over a pixel; 'cover' is how much of the pixel it takes, from 0 or less to 1 or more."""
+    if cover <= 0:
+        return
+    at = (y * picture.width + x) * 4
+    for channel, value in enumerate(colour):
+        below = pixels[at + channel]
+        pixels[at + channel] = round(below + (value - below) * min(cover, 1.0))
 
 
 # ---------------------------------------------------------------------------------------------------------------------

@@ -228,7 +228,8 @@ The pictures on Create with Conjure pages are captures of the real editor window
 `tools/docs_screenshots.py`; its docstring documents the markers, the command files and how to run it. A page marks
 each picture with `<!-- screenshot: <page>/<id>: <what it shows>; <editor state> -->`, keeps the command file that
 takes it in `docs/api/images/<page>/commands.json`, and shows the lossless JPEG XL picture below the marker as
-`![...](images/<page>/<id>.jxl)`. Check markers against command files on any OS, without an editor:
+`![...](images/<page>/<id>.jxl)`. A shot's `highlight` boxes the controls a step is about and darkens the rest, with a
+number on each box where the page numbers its steps. Check markers against command files on any OS, without an editor:
 
 ```bash
 python tools/docs_screenshots.py --markers

@@ -220,9 +220,13 @@ with a project, the default layout.
    - `files` places files in the run root before the editor starts, each in a folder of its own: a text, an empty
      folder (a name that ends in `/`, its text empty), or `{"copy": "<file of the repository>"}`.
    - `requests` are protocol requests (`{"id", "cmd", "args"}`) with shots and input among them. A shot is
-     `{"shot": "<id>", "crop"?, "ignore"?, "waitFrames"?, "cursor"?}`: `crop` and `ignore` are `[x, y, width,
-     height]` rectangles in window pixels, measured on a whole-window picture, since the editor cannot say where a
-     panel is.
+     `{"shot": "<id>", "crop"?, "highlight"?, "focus"?, "ignore"?, "waitFrames"?, "cursor"?}`: `crop`, `highlight`
+     and `ignore` hold `[x, y, width, height]` rectangles in window pixels, measured on a whole-window picture, since
+     the editor cannot say where a panel is.
+   - A picture that guides a step points at its control. `"highlight": [[x, y, width, height]]` puts an orange box
+     around it and darkens the rest; `"focus": false` keeps the rest bright. Where the page numbers what to press,
+     `{"rect": [x, y, width, height], "number": 1}` puts that number on the box. Crop to the panel, and leave about
+     25 pixels around a numbered control, so that its number covers nothing.
    - What the protocol cannot do is input: `{"click": [x, y], "button"?}`, `{"move": [x, y]}`,
      `{"drag": [[x, y], [x, y]]}`, `{"text": "..."}` and `{"key": "enter"}`. Clicks, moves and drags move the real
      pointer. No modifier keys.

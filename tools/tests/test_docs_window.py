@@ -2,7 +2,8 @@
 """Self-test for tools/docs_window.py, the pictures of the docs screenshot runner.
 
 The PPM and PAM files of cjxl and djxl are written and read, the PNG writer's rows are checked, the comparison is
-checked with and without ignored rectangles, the messages of posted input are checked against a stand-in for user32,
+checked with and without ignored rectangles, the highlights' boxes, numbers and darkened rest are checked pixel by
+pixel, the messages of posted input are checked against a stand-in for user32,
 the real pointer's and the run's guards against a stand-in desktop, and the SendInput entries, the input watch's
 ledger, the hook procedures (with the structures a run uses, their layout checked), the held-button marker (its run's
 process and the last input it saw), the buttons read, the title bar's point, the kept-awake request and the drawn
@@ -111,6 +112,96 @@ MEASURED_SCAN_CODES = {0x0D: 0x1C, 0x1B: 0x01, 0x09: 0x0F, 0x08: 0x0E, 0x2E: 0x5
                        0x27: 0x4D, 0x28: 0x50, 0x24: 0x47, 0x23: 0x4F}
 # The scan codes of the chords' keys and of left Alt for an orbit.
 CHORD_SCAN_CODES = {**MEASURED_SCAN_CODES, 0xA2: 0x1D, 0xA0: 0x2A, 0xA4: 0x38, 0x5A: 0x2C, 0x59: 0x15, 0x74: 0x3F}
+
+
+def plain(width: int, height: int, level: int = 200) -> docs_window.Picture:
+    return docs_window.Picture(width, height, bytes((level, level, level, 255)) * (width * height))
+
+
+class HighlightTests(unittest.TestCase):
+    DARK = 200 * docs_window.FOCUS_BRIGHTNESS // 100
+    ORANGE = docs_window.HIGHLIGHT_COLOUR
+
+    def pixel(self, picture: docs_window.Picture, x: int, y: int) -> tuple[int, ...]:
+        at = (y * picture.width + x) * 4
+        self.assertEqual(picture.pixels[at + 3], 255)
+        return tuple(picture.pixels[at:at + 3])
+
+    def test_the_control_keeps_its_pixels_inside_a_box_and_the_rest_is_darkened(self) -> None:
+        # A control whose every pixel differs, so that a pixel moved or changed inside the box shows.
+        picture = docs_window.Picture(120, 90, bytes(value for y in range(90) for x in range(120)
+                                                     for value in (x * 2, y * 2, (x + y) % 256, 255)))
+        marked = docs_window.highlighted(picture, [docs_window.Highlight((40, 30, 50, 25))])
+        self.assertEqual((marked.width, marked.height), (120, 90))
+        for y in range(90):
+            for x in range(120):
+                before, after = self.pixel(picture, x, y), self.pixel(marked, x, y)
+                if 40 <= x < 90 and 30 <= y < 55:
+                    self.assertEqual(after, before, (x, y))
+                elif not (34 <= x < 96 and 24 <= y < 61):
+                    self.assertEqual(after, tuple(value * docs_window.FOCUS_BRIGHTNESS // 100 for value in before),
+                                     (x, y))
+        # The line's middle lies HIGHLIGHT_OUTSET outside the control, on every side.
+        for x, y in ((65, 26), (65, 57), (36, 42), (92, 42)):
+            self.assertEqual(self.pixel(marked, x, y), self.ORANGE)
+
+    def test_without_focus_only_the_box_is_drawn(self) -> None:
+        marked = docs_window.highlighted(plain(120, 90), [docs_window.Highlight((40, 30, 50, 25))], focus=False)
+        self.assertEqual(self.pixel(marked, 5, 5), (200, 200, 200))
+        self.assertEqual(self.pixel(marked, 65, 26), self.ORANGE)
+        self.assertEqual(docs_window.highlighted(PICTURE, []), PICTURE)
+
+    def test_overlapping_boxes_both_keep_their_line_and_their_inside(self) -> None:
+        marked = docs_window.highlighted(plain(160, 120), [docs_window.Highlight((20, 20, 80, 60)),
+                                                           docs_window.Highlight((60, 50, 80, 60))])
+        self.assertEqual(self.pixel(marked, 80, 46), self.ORANGE)   # the second box's top line, inside the first
+        self.assertEqual(self.pixel(marked, 102, 60), self.ORANGE)  # the first box's right line, inside the second
+        self.assertEqual(self.pixel(marked, 40, 40), (200, 200, 200))
+        self.assertEqual(self.pixel(marked, 120, 90), (200, 200, 200))
+        self.assertEqual(self.pixel(marked, 130, 30), (self.DARK,) * 3)
+
+    def test_a_box_at_the_edge_stays_inside_the_picture(self) -> None:
+        marked = docs_window.highlighted(plain(60, 40), [docs_window.Highlight((0, 0, 60, 40))])
+        for x, y in ((30, 1), (30, 38), (1, 20), (58, 20)):
+            self.assertEqual(self.pixel(marked, x, y), self.ORANGE)
+        self.assertEqual(self.pixel(marked, 30, 20), (200, 200, 200))
+
+    def badge(self, picture: docs_window.Picture, number: int | None, rect: tuple) -> set[tuple[int, int]]:
+        """The pixels that the number adds to the box alone."""
+        without = docs_window.highlighted(picture, [docs_window.Highlight(rect)])
+        marked = docs_window.highlighted(picture, [docs_window.Highlight(rect, number)])
+        return {(x, y) for y in range(picture.height) for x in range(picture.width)
+                if self.pixel(without, x, y) != self.pixel(marked, x, y)}
+
+    def test_a_number_sits_at_the_top_left_corner_or_below_when_the_picture_ends_above(self) -> None:
+        # Its middle lies at the corner of the box's line, BADGE_OUTSET further out, and is moved inside the picture.
+        for rect, middle in (((60, 50, 60, 30), (54, 44)), ((60, 2, 60, 30), (54, 38)), ((0, 50, 60, 30), (11, 44)),
+                             ((60, 0, 60, 120), (54, 11))):
+            with self.subTest(rect=rect):
+                added = self.badge(plain(160, 120), 3, rect)
+                left, right = min(x for x, _ in added), max(x for x, _ in added)
+                top, bottom = min(y for _, y in added), max(y for _, y in added)
+                self.assertAlmostEqual((left + right + 1) / 2, middle[0], delta=1)
+                self.assertAlmostEqual((top + bottom + 1) / 2, middle[1], delta=1)
+                self.assertLessEqual(max(right - left, bottom - top), 24)
+
+    def test_every_digit_looks_different(self) -> None:
+        def ink(number: int) -> frozenset:
+            marked = docs_window.highlighted(plain(120, 90), [docs_window.Highlight((40, 30, 50, 25), number)])
+            return frozenset((x, y) for y in range(12, 38) for x in range(22, 48)
+                             if sum(self.pixel(marked, x, y)) < 150)
+
+        seen = {number: ink(number) for number in range(1, docs_window.MAX_BADGE_NUMBER + 1)}
+        self.assertEqual(len(set(seen.values())), docs_window.MAX_BADGE_NUMBER)
+        self.assertTrue(all(len(pixels) > 10 for pixels in seen.values()))
+
+    def test_a_rectangle_outside_the_picture_and_an_impossible_number_are_refused(self) -> None:
+        for rect in ((100, 10, 30, 10), (-1, 0, 5, 5), (0, 0, 0, 5), (0, 85, 5, 10)):
+            with self.subTest(rect=rect), self.assertRaisesRegex(ValueError, "does not lie inside a 120x90 picture"):
+                docs_window.highlighted(plain(120, 90), [docs_window.Highlight(rect)])
+        for number in (0, 100):
+            with self.subTest(number=number), self.assertRaisesRegex(ValueError, "number is 1 to 99"):
+                docs_window.highlighted(plain(120, 90), [docs_window.Highlight((0, 0, 5, 5), number)])
 
 
 class FakeUser32:

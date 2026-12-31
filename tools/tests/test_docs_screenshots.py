@@ -645,7 +645,7 @@ class CommandFileTests(TestCase):
         expected = ["unknown member(s) extra", "request 1 is not an object", "request 2 has no \"cmd\"",
                     "request 3: editor.quit is refused", "request 4: view.screenshot is refused",
                     "request 5: 'Bad Id' is no screenshot id",
-                    "request 6: a shot takes shot, crop, ignore, waitFrames and cursor (not panel)",
+                    "request 6: a shot takes shot, crop, highlight, focus, ignore, waitFrames and cursor (not panel)",
                     "request 7: waitFrames", "request 8: waitFrames",
                     "request 9: crop must be [x, y, width, height]",
                     "request 10: crop [1900, 0, 21, 10] does not lie inside the 1920x1080 window",
@@ -665,6 +665,41 @@ class CommandFileTests(TestCase):
         for problem, text in zip(problems, expected):
             self.assertIn(text, problem)
 
+    def test_highlights_are_rectangles_in_the_crop_with_or_without_a_number(self) -> None:
+        commands, problems = self.load({"vars": {"position": [1694, 246, 217, 24]}, "requests": [
+            {"shot": "main-window", "highlight": ["${position}", {"rect": [0, 0, 1920, 1080], "number": 99}]},
+            {"shot": "inspector", "crop": INSPECTOR_CROP, "highlight": [INSPECTOR_CROP], "focus": False}]})
+        self.assertEqual(problems, [])
+        whole, inspector = commands.shots
+        self.assertEqual(whole.highlights, (docs_window.Highlight((1694, 246, 217, 24)),
+                                            docs_window.Highlight((0, 0, 1920, 1080), 99)))
+        self.assertEqual((whole.focus, inspector.focus), (True, False))
+        self.assertEqual(inspector.highlights, (docs_window.Highlight(tuple(INSPECTOR_CROP)),))
+
+        area = [left, top, width, height] = [400, 60, 300, 200]
+        crop = {"shot": "inspector", "crop": area}
+        for entry, expected in (
+            ({**crop, "highlight": []}, "highlight must list at least one rectangle"),
+            ({**crop, "highlight": {"rect": [0, 0, 5, 5]}}, "highlight must list at least one rectangle"),
+            ({**crop, "highlight": [[left, top, 5, 5], [left - 1, top, 5, 5]]},
+             f"highlight 2 [{left - 1}, {top}, 5, 5] does not lie inside the crop {area}"),
+            ({**crop, "highlight": [[left, top + height - 4, 5, 5]]}, "does not lie inside the crop"),
+            ({**crop, "highlight": [[left + width - 4, top, 5, 5]]}, "does not lie inside the crop"),
+            ({**crop, "highlight": [[left, top, 5]]}, "highlight 1 must be [x, y, width, height]"),
+            ({**crop, "highlight": [{"rect": [left, top, 5, 5]}]}, "highlight 1 must be a rectangle, or a rect and"),
+            ({**crop, "highlight": [{"rect": [left, top, 5, 5], "number": 0}]}, "a number from 1 to 99"),
+            ({**crop, "highlight": [{"rect": [left, top, 5, 5], "number": 100}]}, "a number from 1 to 99"),
+            ({**crop, "highlight": [{"rect": [left, top, 5, 5], "number": True}]}, "a number from 1 to 99"),
+            ({**crop, "highlight": [{"rect": [left, top, 5, 5], "number": 1, "text": "Here"}]}, "highlight 1 must be"),
+            ({**crop, "highlight": [[left, top, 5, 5]], "focus": 1}, "focus must be true or false"),
+            ({**crop, "focus": True}, "focus needs a highlight"),
+        ):
+            with self.subTest(entry=entry):
+                commands, problems = self.load({"requests": [{"shot": "main-window"}, entry]})
+                self.assertIsNone(commands)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(expected, problems[0])
+
     def test_until_waits_on_an_input_alone_for_an_event_the_editor_sends(self) -> None:
         # The page check (--markers) refuses it, before any run: on a request or a shot, and with an unknown event.
         page, problems = self.tree.load(self.tree.page("tour", commands={"requests": [
@@ -679,7 +714,7 @@ class CommandFileTests(TestCase):
         ]}))
         self.assertIsNone(page.commands)
         expected = ["request 5: until belongs to an input (click, move, drag, text or key)",
-                    "request 6: a shot takes shot, crop, ignore, waitFrames and cursor (not until)",
+                    "request 6: a shot takes shot, crop, highlight, focus, ignore, waitFrames and cursor (not until)",
                     "request 7: until must be one of script.compiled, script.reloaded (got 'script.built')",
                     "request 8: until must be one of script.compiled, script.reloaded (got True)"]
         self.assertEqual(len(problems), len(expected), problems)
@@ -1222,6 +1257,34 @@ class RunTests(TestCase):
                 summary, problems, _ = self.run_commands(requests, capture)
                 self.assertEqual(problems, [])
                 self.assertEqual(capture.cursors, [False, False] + expected)  # the exposure settle's captures first
+
+    def test_a_highlight_marks_its_control_in_the_cropped_picture_and_a_changed_one_retakes_it(self) -> None:
+        body = (100, 20, 30, 255)  # what the stand-in captures above the status bar
+        left, top = INSPECTOR_CROP[0], INSPECTOR_CROP[1]
+        control = [left + 100, top + 200, 120, 24]
+        shot = {"shot": "inspector", "crop": INSPECTOR_CROP, "highlight": [{"rect": control, "number": 2}]}
+        summary, problems, _ = self.run_commands([{"shot": "main-window"}, shot], FakeCapture(body=100))
+        self.assertEqual(problems, [])
+        page, _ = self.tree.load(self.source)
+        picture = docs_window.read_pnm(page.images / "inspector.jxl")
+        self.assertEqual((picture.width, picture.height), tuple(INSPECTOR_CROP[2:]))
+        expected = docs_window.highlighted(
+          docs_window.Picture(picture.width, picture.height, bytes(body) * (len(picture.pixels) // 4)),
+          [docs_window.Highlight((100, 200, 120, 24), 2)]
+        )
+        self.assertEqual(picture, expected)
+        whole = docs_window.read_pnm(page.images / "main-window.jxl")
+        self.assertEqual(whole.pixels[:4], bytes(body))  # a shot without one stays as captured
+
+        _, problems, review = self.run_commands([{"shot": "main-window"}, shot], FakeCapture(body=100))
+        self.assertEqual((problems, review), ([], []))
+        moved = {**shot, "highlight": [{"rect": control, "number": 3}]}
+        _, problems, review = self.run_commands([{"shot": "main-window"}, moved], FakeCapture(body=100))
+        self.assertEqual((problems, [path.name for path in review]), ([], ["inspector.jxl"]))
+        bright = {**shot, "focus": False}
+        _, problems, review = self.run_commands([{"shot": "main-window"}, bright], FakeCapture(body=100))
+        self.assertEqual((problems, [path.name for path in review]), ([], ["inspector.jxl"]))
+        self.assertEqual(docs_window.read_pnm(page.images / "inspector.jxl").pixels[:4], bytes(body))
 
     def created(self, capture: FakeCapture, before: list | None = None, path: str = "${work}", **environment: str):
         """Takes the page whose project.create comes after 'before', then a click and the two shots."""

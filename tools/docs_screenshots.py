@@ -23,6 +23,7 @@ The command file is a JSON object:
       "requests": [
         {"id": "select", "cmd": "selection.set", "args": {"entities": ["${hero}"]}},
         {"shot": "inspector", "crop": [1500, 60, 420, 700], "waitFrames": 20},
+        {"shot": "add-component", "crop": [1500, 60, 420, 700], "highlight": [[1620, 700, 180, 28]]},
         {"click": "${heroRow}", "button": "right"},
         {"shot": "hierarchy-menu", "crop": [0, 0, 420, 500]}
       ]
@@ -35,7 +36,14 @@ CONJURE_TEST_DOWNLOADED_ASSET_ROOT names; without it the editor starts on its st
 the editor's protocol requests, with shots among them. A shot captures the window's client area when it is reached,
 after "waitFrames" frames (default DEFAULT_WAIT_FRAMES). "crop" keeps one rectangle of it, [x, y, width, height] in
 window pixels: the editor cannot say where a panel is, so the rectangle is measured on a whole-window picture. "ignore"
-lists rectangles, in window pixels too, whose pixels may change from run to run (the console's times). In any text,
+lists rectangles, in window pixels too, whose pixels may change from run to run (the console's times).
+
+"highlight" points at the controls a step is about: it lists their rectangles, in window pixels, inside the crop. Each
+gets an orange box, and everything outside the boxes is darkened, so the reader's eye goes to the control; "focus":
+false leaves the rest as bright as it is. {"rect": [x, y, width, height], "number": 3} in place of a rectangle also
+puts a number from 1 to 99 on the box, for a page that numbers its steps: the numbers are the page's own, so a lesson's
+second picture can go on from its first. The boxes are drawn on the captured picture, never in the editor, and are
+compared with the rest of the picture. In any text,
 ${work} is the run root, where a page's project.create makes its project. The tool then opens that project as a game
 maker opens a project they made: it trusts it (project.trust, remember false; the editor may already have remembered
 the project it made, in the run's own trust store: nothing is kept in the user's) and sends project.open, which
@@ -263,6 +271,8 @@ class Shot:
     ignore: tuple[docs_window.Rect, ...]
     wait_frames: int
     cursor: bool | None = None  # None: the pointer shows when the last input before the shot moved it
+    highlights: tuple[docs_window.Highlight, ...] = ()  # inside the crop
+    focus: bool = True          # with highlights: everything outside them is darkened
 
 
 @dataclasses.dataclass(frozen=True)
@@ -485,12 +495,13 @@ def expand(value, variables: dict, where: str, problems: list[str]):
 
 
 def parse_shot(entry: dict, where: str) -> tuple[Shot | None, list[str]]:
-    """A shot entry ({"shot": id, "crop"?: rect, "ignore"?: [rect, ...], "waitFrames"?: count, "cursor"?: bool})
-    and its problems."""
+    """A shot entry ({"shot": id, "crop"?: rect, "highlight"?: [rect or {"rect", "number"}, ...], "focus"?: bool,
+    "ignore"?: [rect, ...], "waitFrames"?: count, "cursor"?: bool}) and its problems."""
     problems = []
-    unknown = sorted(set(entry) - {"shot", "crop", "ignore", "waitFrames", "cursor"})
+    unknown = sorted(set(entry) - {"shot", "crop", "highlight", "focus", "ignore", "waitFrames", "cursor"})
     if unknown:
-        problems.append(f"{where}: a shot takes shot, crop, ignore, waitFrames and cursor (not {', '.join(unknown)})")
+        problems.append(f"{where}: a shot takes shot, crop, highlight, focus, ignore, waitFrames and cursor "
+                        f"(not {', '.join(unknown)})")
     cursor = entry.get("cursor")
     if cursor is not None and not isinstance(cursor, bool):
         problems.append(f"{where}: cursor must be true or false")
@@ -501,6 +512,8 @@ def parse_shot(entry: dict, where: str) -> tuple[Shot | None, list[str]]:
     if "crop" in entry:
         crop, found = parse_rect(entry["crop"], f"{where}: crop")
         problems += found
+    highlights, found = parse_highlights(entry, crop, where)
+    problems += found
     ignore = []
     rectangles = entry.get("ignore", [])
     if not isinstance(rectangles, list):
@@ -516,7 +529,45 @@ def parse_shot(entry: dict, where: str) -> tuple[Shot | None, list[str]]:
         problems.append(f"{where}: waitFrames must be a whole number from 0")
     if problems:
         return None, problems
-    return Shot(shot_id, crop, tuple(ignore), wait, cursor), []
+    return Shot(shot_id, crop, tuple(ignore), wait, cursor, highlights, entry.get("focus", True)), []
+
+
+def parse_highlights(entry: dict, crop: docs_window.Rect | None,
+                     where: str) -> tuple[tuple[docs_window.Highlight, ...], list[str]]:
+    """A shot entry's "highlight" list, and the problems of it and its "focus"."""
+    problems = []
+    if "focus" in entry:
+        if not isinstance(entry["focus"], bool):
+            problems.append(f"{where}: focus must be true or false")
+        elif "highlight" not in entry:
+            problems.append(f"{where}: focus needs a highlight to focus on")
+    if "highlight" not in entry:
+        return (), problems
+    values = entry["highlight"]
+    if not isinstance(values, list) or not values:
+        return (), [*problems, f"{where}: highlight must list at least one rectangle"]
+    highlights = []
+    for index, value in enumerate(values, start=1):
+        name = f"{where}: highlight {index}"
+        number = None
+        if isinstance(value, dict):
+            number = value.get("number")
+            if set(value) != {"rect", "number"} or isinstance(number, bool) or not isinstance(number, int) or \
+                    not 1 <= number <= docs_window.MAX_BADGE_NUMBER:
+                problems.append(f"{name} must be a rectangle, or a rect and a number from 1 to "
+                                f"{docs_window.MAX_BADGE_NUMBER}")
+                continue
+            value = value["rect"]
+        rect, found = parse_rect(value, name)
+        problems += found
+        if rect is None:
+            continue
+        if crop is not None and not (crop[0] <= rect[0] and rect[0] + rect[2] <= crop[0] + crop[2] and
+                                     crop[1] <= rect[1] and rect[1] + rect[3] <= crop[1] + crop[3]):
+            problems.append(f"{name} {list(rect)} does not lie inside the crop {list(crop)}")
+            continue
+        highlights.append(docs_window.Highlight(rect, number))
+    return tuple(highlights), problems
 
 
 def parse_input(entry: dict, where: str) -> tuple[Input | None, list[str]]:
@@ -1191,8 +1242,14 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
                                        f"\"until\", before the shot")
                 cursor = step.cursor if step.cursor is not None else last_input in POINTER_KINDS
                 picture = capture.capture(window, cursor)
+                left, top = 0, 0
                 if step.crop is not None:
                     picture = picture.crop(step.crop)
+                    left, top = step.crop[0], step.crop[1]
+                if step.highlights:
+                    moved = [docs_window.Highlight((x - left, y - top, w, h), highlight.number)
+                             for highlight in step.highlights for x, y, w, h in (highlight.rect,)]
+                    picture = docs_window.highlighted(picture, moved, step.focus)
                 docs_window.write_ppm(run / "pictures" / f"{step.id}.ppm", picture)
                 last_input = None
                 continue
