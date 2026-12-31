@@ -395,7 +395,7 @@ namespace {
         return importer != nullptr && !importer->never_packed() ? importer : nullptr;
     }
 
-    // Always Include names files, not their parts. On a cold export, a scene or prefab
+    // Always Export names files, not their parts. On a cold export, a scene or prefab
     // can already be recognised by its importer even before its first successful import.
     class covered_paths {
         private:
@@ -649,7 +649,7 @@ engine::detail::script_asset_use::script_asset_use(
             mComplete = false;
             if (!includeAll && script.use == script_use::COMPILED) {
                 mSourceWarnings.push_back(std::format(
-                  "Could not check all of {} for assets. Add files it uses to Always Include.", script.assetPath
+                  "Could not check all of {} for assets. Add files it uses to Always Export.", script.assetPath
                 ));
             }
         } else {
@@ -684,7 +684,7 @@ engine::detail::script_asset_use::script_asset_use(
         for (auto &site : code.sites) {
             if (site.use == csharp::source_use::UNREADABLE_PATH) {
                 mSourceWarnings.push_back(std::format(
-                  "{}, line {}, {} cannot read the path {}. Add the file to Always Include.",
+                  "{}, line {}, {} cannot read the path {}. Add the file to Always Export.",
                   script.assetPath, site.line, site.name, site.path
                 ));
                 continue;
@@ -714,7 +714,7 @@ engine::detail::script_asset_use::script_asset_use(
             std::vector<script_asset_value> values = {};
             if (!source_defaults(mTypes, derived, site, values)) {
                 mSourceWarnings.push_back(std::format(
-                  "{}, line {}, {} has an unknown asset default. Add files it can use to Always Include.",
+                  "{}, line {}, {} has an unknown asset default. Add files it can use to Always Export.",
                   path, site.line, site.name
                 ));
             }
@@ -752,7 +752,7 @@ engine::detail::script_asset_use::script_asset_use(
         }
         const auto from = site.path.empty() ? std::string() : std::format(" from '{}'", site.path);
         mSourceWarnings.push_back(std::format(
-          "{}, line {}, {} builds an asset path{}. Add the files it can use to Always Include.",
+          "{}, line {}, {} builds an asset path{}. Add the files it can use to Always Export.",
           path, site.line, site.name, from
         ));
     }

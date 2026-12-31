@@ -9041,7 +9041,7 @@ namespace {
     }
 
     // The startup scene is always covered. A different candidate makes a computed name distinguishable
-    // from a typed argument even when the project has no Always Include entries.
+    // from a typed argument even when the project has no Always Export entries.
     void write_unlisted_scene(const temp_directory &directory) {
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/scenes/unlisted.scene.json",
             R"({"format":"conjure.scene","version":1,"name":"B","settings":{},"roots":[],"archive":{"entities":[]}})"
@@ -9232,7 +9232,7 @@ class Spawner : ScriptBehaviour {
         CHECK(exported_project_assets(directory) ==
           "data/entity.bytes, data/listed.bytes, data/nested.bytes, data/single.bytes, "
           "prefabs/chest.prefab.json, scenes/start.scene.json");
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
     }
 
     TEST_CASE("export_pipeline - a literal scene followed by another argument needs no path warning") {
@@ -9324,7 +9324,7 @@ class Spawner : ScriptBehaviour {
         CHECK(count_warnings(result.value(), "Choices.cs, line 4, Prefab.Find(folder)") == 1);
         CHECK(count_warnings(result.value(), "Choices.cs, line 5, Scene.Load builds") == 1);
         CHECK(count_warnings(result.value(), "Choices.cs, line 6, Scene.Load builds") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 4);
+        CHECK(count_warnings(result.value(), "Always Export") == 4);
         CHECK(exported_project_assets(directory) == "data/listed.bytes, data/single.bytes, scenes/start.scene.json");
     }
 
@@ -9351,7 +9351,7 @@ class Spawner : ScriptBehaviour {
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
         CHECK(count_warnings(result.value(), "Menu.cs, line 12, Scene.Load") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 1);
+        CHECK(count_warnings(result.value(), "Always Export") == 1);
         CHECK(exported_project_assets(directory) == "data/single.bytes, scenes/start.scene.json");
     }
 
@@ -9405,7 +9405,7 @@ class Menu : BaseMenu {
         CHECK(count_warnings(result.value(), "Menu.cs, line 5, Scene.Load(level) builds") == 1);
         CHECK(count_warnings(result.value(), "Menu.cs, line 6, Scene.Load(save.Level) builds") == 1);
         CHECK(count_warnings(result.value(), "Menu.cs, line 9, Scene.Load(level) builds") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 3);
+        CHECK(count_warnings(result.value(), "Always Export") == 3);
     }
 
     TEST_CASE("export_pipeline - a folder constant and a fixed suffix pack the single named file") {
@@ -9429,7 +9429,7 @@ class Menu {
 })cs"));
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
         CHECK(exported_project_assets(directory) ==
             "data/listed.bytes, data/nested.bytes, data/single.bytes, "
             "prefabs/chest.prefab.json, scenes/start.scene.json");
@@ -9471,7 +9471,7 @@ class Menu { void Go() { Scene.Load(Folder + "exit.scene.json"); } })cs"));
         }
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
         CHECK(exported_project_assets(directory) ==
           "one/exit.scene.json, scenes/start.scene.json, two/exit.scene.json");
     }
@@ -9508,7 +9508,7 @@ class Menu {
         const auto result = export_script_scene(directory, R"("fields": {})", settings);
         CONJURE_REQUIRE_OK(result);
         CHECK(count_warnings(result.value(), "from 'assets://levels/'") == folder);
-        CHECK(count_warnings(result.value(), "Always Include") == folder + unknown);
+        CHECK(count_warnings(result.value(), "Always Export") == folder + unknown);
     }
 
     TEST_CASE("export_pipeline - compiled whole paths and literal ids work in every expression") {
@@ -9535,7 +9535,7 @@ class Assets {
         CHECK(exported_project_assets(directory) ==
               "data/entity.bytes, data/listed.bytes, data/nested.bytes, data/single.bytes, "
               "prefabs/chest.prefab.json, scenes/start.scene.json");
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
         CHECK(count_warnings(result.value(), "is no asset of this project") == 0);
     }
 
@@ -9598,7 +9598,7 @@ class Assets {
         CHECK(count_warnings(result.value(), "Door.cs, line 4, AssetRef.Find(path)") == 1);
         CHECK(count_warnings(result.value(), "Door.cs, line 5, Scene.Load(dynamicName)") == 1);
         CHECK(count_warnings(result.value(), "Door.cs, line 6, Prefab.Find(folder)") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 4);
+        CHECK(count_warnings(result.value(), "Always Export") == 4);
         CHECK(exported_project_assets(directory) == "data/single.bytes, scenes/start.scene.json");
     }
 
@@ -9629,7 +9629,7 @@ class Assets {
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
         CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
         CHECK(count_warnings(result.value(), "is no asset of this project") == 0);
     }
 
@@ -9657,7 +9657,7 @@ class Paths {
 })cs"));
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
         CHECK(exported_project_assets(directory) ==
               "data/nested.bytes, data/single.bytes, prefabs/chest.prefab.json, scenes/start.scene.json");
     }
@@ -9711,7 +9711,7 @@ class Paths {
         CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
     }
 
-    TEST_CASE("export_pipeline - Always Include checks only plausible targets of a computed call") {
+    TEST_CASE("export_pipeline - Always Export checks only plausible targets of a computed call") {
         log_capture logs = {};
         const temp_directory directory("engine_export_matching_candidates");
         auto call = "Prefab.Find(Paths.Folder + kind)";
@@ -9749,7 +9749,7 @@ class Paths {
         ));
         const auto result = export_script_scene(directory, R"("fields": {})", settings);
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == (covered ? 0u : 1u));
+        CHECK(count_warnings(result.value(), "Always Export") == (covered ? 0u : 1u));
         CHECK(count_warnings(result.value(), "from 'assets://prefabs/'") == (covered ? 0u : 1u));
         CHECK(count_warnings(result.value(), "is no asset of this project") == 0);
     }
@@ -9771,7 +9771,7 @@ class Paths {
         CONJURE_REQUIRE_OK(result);
         CHECK(count_warnings(result.value(), "from 'engine://shapes/'") == 1);
         CHECK(count_warnings(result.value(), "from 'engine://skies/'") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 2);
+        CHECK(count_warnings(result.value(), "Always Export") == 2);
         CHECK(count_warnings(result.value(), "Could not check all of") == 0);
     }
 
@@ -9782,7 +9782,7 @@ class Paths {
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
         CHECK(count_warnings(result.value(), "Could not check all of") == 0);
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
     }
 
     TEST_CASE("export_pipeline - a whole project needs no computed path warning") {
@@ -9794,7 +9794,7 @@ class Paths {
         ));
         const auto result = export_content(loaded, directory.path() / "out");
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
     }
 
     TEST_CASE("export_pipeline - matching ids in short constructors pack from scalar list array and property") {
@@ -9809,7 +9809,7 @@ class Paths {
 })cs"));
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
         CHECK(exported_project_assets(directory) ==
             "data/entity.bytes, data/listed.bytes, data/nested.bytes, data/single.bytes, scenes/start.scene.json");
     }
@@ -9828,7 +9828,7 @@ class Paths {
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
         CHECK(count_warnings(result.value(), "Holder.cs, line 7, Reward") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 1);
+        CHECK(count_warnings(result.value(), "Always Export") == 1);
     }
 
     TEST_CASE("export_pipeline - ambiguous bare constants keep one warning without an invented folder") {
@@ -9841,7 +9841,7 @@ class Door { void Open() { Prefab.Find(Folder + name); } })cs"));
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
         CHECK(count_warnings(result.value(), "Prefab.Find(Folder) builds an asset path.") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 1);
+        CHECK(count_warnings(result.value(), "Always Export") == 1);
     }
 
     TEST_CASE("export_pipeline - code-only classes supply compiled defaults including a direct base field") {
@@ -9863,7 +9863,7 @@ class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); 
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/Spawn.cs", CODE));
         const auto result = export_script_scene(directory, R"("fields": {})");
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
         CHECK(exported_project_assets(directory) == "data/listed.bytes, data/single.bytes, scenes/start.scene.json");
     }
 
@@ -9992,11 +9992,11 @@ class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); 
         CHECK(count_warnings(result.value(), "Menu.cs, line 3, Scene.Load builds an asset path from 'assets'") == 1);
         CHECK(count_warnings(result.value(), "Prefab.Find builds an asset path from 'asse'") == 1);
         CHECK(count_warnings(result.value(), "AssetRef.Find builds an asset path from 'assets:/'") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 3);
+        CHECK(count_warnings(result.value(), "Always Export") == 3);
         CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
     }
 
-    TEST_CASE("export_pipeline - computed paths warn once unless Always Include covers the known prefix") {
+    TEST_CASE("export_pipeline - computed paths warn once unless Always Export covers the known prefix") {
         log_capture logs = {};
         const temp_directory directory("engine_export_code_paths");
         std::string_view call = R"(AssetRef<Sound>.Find("assets://data/si" + suffix))";
@@ -10022,7 +10022,7 @@ class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); 
         ));
         const auto result = export_script_scene(directory, R"("fields": {})", settings);
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == (covered ? 0u : 1u));
+        CHECK(count_warnings(result.value(), "Always Export") == (covered ? 0u : 1u));
         if (!covered) {
             CHECK(count_warnings(result.value(), "Doors.cs, line 3") == 1);
             CHECK(count_warnings(result.value(), "assets://data/") == 1);
@@ -10043,7 +10043,7 @@ class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); 
         );
         CONJURE_REQUIRE_OK(result);
         CHECK(count_warnings(result.value(), "Half.cs") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 1);
+        CHECK(count_warnings(result.value(), "Always Export") == 1);
         CHECK(exported_project_assets(directory) ==
           "data/nested.bytes, prefabs/chest.prefab.json, scenes/start.scene.json");
     }
@@ -10061,7 +10061,7 @@ class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); 
         CONJURE_REQUIRE_OK(result);
         CHECK(count_warnings(result.value(), "Treasure.cs, line 1, Drop") == 1);
         CHECK(count_warnings(result.value(), "Treasure.cs, line 2, Bell") == 1);
-        CHECK(count_warnings(result.value(), "Always Include") == 2);
+        CHECK(count_warnings(result.value(), "Always Export") == 2);
     }
 
     TEST_CASE("export_pipeline - the reachable class uses its current default unless the field is overridden") {
@@ -11257,7 +11257,7 @@ namespace {
 
 TEST_SUITE("engine/export") {
 
-    TEST_CASE("export_pipeline - Always Include for a model covers a computed mesh suffix") {
+    TEST_CASE("export_pipeline - Always Export for a model covers a computed mesh suffix") {
         log_capture logs = {};
         const temp_directory directory("engine_export_model_suffix");
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/models/tree.gltf", export_model()));
@@ -11268,7 +11268,7 @@ TEST_SUITE("engine/export") {
           directory, R"("fields": {})", R"("assets":{"always_include":["assets://models/tree.gltf"]})"
         );
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
     }
 
     TEST_CASE("export_pipeline - including a model covers its parts for a computed path") {
@@ -11282,7 +11282,7 @@ TEST_SUITE("engine/export") {
           directory, R"("fields": {})", R"("assets":{"always_include":["assets://models/tree.gltf"]})"
         );
         CONJURE_REQUIRE_OK(result);
-        CHECK(count_warnings(result.value(), "Always Include") == 0);
+        CHECK(count_warnings(result.value(), "Always Export") == 0);
     }
 
     TEST_CASE("export_pipeline - a model that cannot be cooked is one failure of a refused export, used by the scene "

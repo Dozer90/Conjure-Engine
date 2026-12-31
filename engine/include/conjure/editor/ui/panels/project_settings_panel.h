@@ -37,7 +37,7 @@
 // was sends nothing. A refused edit keeps the stored value and shows the error, wrapped, under the row it is about.
 // Read only, as text: the project folder, the engine version, the asset and cooked roots (the editor's file system is
 // mounted on them), other extensions, and lists such as module paths. The memory for letters drawn while the game runs
-// (ui.text.dynamic_pool_pages) is edited in megabytes, four pages each. The Always include group edits export roots as
+// (ui.text.dynamic_pool_pages) is edited in megabytes, four pages each. The Always Export group edits export roots as
 // paths, with asset drops, a blank slot to append and a row menu to reorder or remove. The startup scene, the UI
 // registry, and the default font are slots with the asset's name, and its path in the tooltip over it.
 //

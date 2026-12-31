@@ -945,6 +945,31 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(tooltip_text() == "Choose Add to name an object layer.");
     }
 
+    TEST_CASE("project_settings_panel - Always Export finds an existing list by title and saved key without a write") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("assets":{"always_include":["assets://old.bytes"]})";
+        editor_test::headless_editor editor(options);
+        const auto file = editor.context().project()->file_path();
+        const auto original = editor_test::read_text_file(file);
+        const auto before = editor.context().undo().size();
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        for (const auto *query : {"Always Export", "assets.always_include"}) {
+            CAPTURE(query);
+            const auto &field = CONJURE_REQUIRE_NOT_NULL(record().find(SEARCH_FIELD));
+            type_into(editor, panel, scope, field.id, query);
+            CHECK(record().text_of(record().items()[group_index("always_include")]) == "Always Export");
+            CHECK(has_row("/assets/always_include/0"));
+            CHECK_FALSE(has_row("/assets/hot_reload"));
+        }
+        REQUIRE(description(editor).alwaysInclude.size() == 1);
+        CHECK(description(editor).alwaysInclude.front() == "assets://old.bytes");
+        CHECK(editor.context().undo().size() == before);
+        CHECK(editor_test::read_text_file(file) == original);
+    }
+
     TEST_CASE("project_settings_panel - a search finds rows on every page by label, help, and name in the file") {
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};

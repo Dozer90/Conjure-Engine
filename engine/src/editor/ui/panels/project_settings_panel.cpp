@@ -333,6 +333,9 @@ namespace conjure::editor::ui {
         /// A member's label: its name in sentence words, except where people know it by another one.
         /// </summary>
         [[nodiscard]] std::string label_of(std::string_view section, std::string_view key) {
+            if (section == "assets" && key == "always_include") {
+                return "Always Export";
+            }
             if (section.empty() && key == "engine_version") {
                 return "Made with";
             }
@@ -1626,7 +1629,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view NAME = "assets.always_include";
         const std::string_view hint = help::setting_text("assets", "always_include");
         const kit::property_group group(section, group_key("always_include"), {
-          .label = "Always include",
+          .label = label_of("assets", "always_include"),
           .hint = hint,
           .defaultOpen = true,
         });
@@ -1712,7 +1715,7 @@ namespace conjure::editor::ui {
                 if (picked && std::any_of(stored.begin(), stored.end(), [&](const core::json::value &item) {
                     return item.as_string() == path;
                 })) {
-                    CONJURE_LOG_WARN(LOG_EDITOR, "'{}' is already in Always include.", path);
+                    CONJURE_LOG_WARN(LOG_EDITOR, "'{}' is already in Always Export.", path);
                 } else {
                     change = action::SET;
                     position = index;
@@ -1748,7 +1751,7 @@ namespace conjure::editor::ui {
             const auto current = context.project()->to_json();
             if (current.at_pointer(POINTER) != stored) {
                 mErrorPointer = POINTER;
-                mLastError = "Always include changed. Make the edit again on the current list.";
+                mLastError = "Always Export changed. Make the edit again on the current list.";
             } else {
                 auto paths = context.project()->description().alwaysInclude;
                 if (change == action::REMOVE) {
