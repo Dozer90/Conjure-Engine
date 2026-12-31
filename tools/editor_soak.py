@@ -980,16 +980,31 @@ OUTSIDE_SCRIPTS = ("InputProbe",)
 SCRIPT_COMPONENT = "conjure.scripting.script_component"
 
 
+def scene_entities(data, scene: pathlib.Path) -> list:
+    """The entities a scene file holds as its own, in either version of the format: below "archive" before version 2,
+    and at the top from version 2 on, where a scene without any may leave the list out. UsageError for a file of
+    neither shape: a scene this tool cannot read is not one to pass over."""
+    if isinstance(data, dict):
+        archive = data.get("archive")
+        if isinstance(archive, dict):
+            entities = archive.get("entities")
+        elif data.get("format") == "conjure.scene" and "archive" not in data:
+            entities = data.get("entities", [])
+        else:
+            entities = None
+        if isinstance(entities, list):
+            return entities
+    raise UsageError(f"{scene} is no scene file of a version this tool reads")
+
+
 def drop_outside_scripts(project: pathlib.Path) -> list[str]:
-    """Drops the script component of each entity OUTSIDE_SCRIPTS names from the scenes of the project's copy. What it
-    dropped, as "scene: entity"."""
+    """Drops the script component of each entity OUTSIDE_SCRIPTS names from the scenes of the project's copy: of an
+    entity the scene holds as its own, in either version of the format. What it dropped, as "scene: entity"."""
     dropped = []
     for scene in sorted((project / "assets").rglob("*.scene.json")):
         data = json.loads(scene.read_text(encoding="utf-8"))
-        archive = data.get("archive") if isinstance(data, dict) else None
-        entities = archive.get("entities") if isinstance(archive, dict) else None
         found = []
-        for entity in entities if isinstance(entities, list) else []:
+        for entity in scene_entities(data, scene):
             components = entity.get("components") if isinstance(entity, dict) else None
             if not isinstance(components, dict):
                 continue

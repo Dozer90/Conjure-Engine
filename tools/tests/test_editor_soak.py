@@ -1730,13 +1730,47 @@ class StageTests(unittest.TestCase):
         self.assertIn(soak.SCRIPT_COMPONENT, entities[1]["components"])
         self.assertEqual((scenes / "b.scene.json").read_text(encoding="utf-8"), untouched)
         self.assertEqual(soak.drop_outside_scripts(project / "none"), [])
-        (scenes / "c.scene.json").write_text('[1, {"archive": 2}]', encoding="utf-8")  # no scene's shape: passed over
-        self.assertEqual(soak.drop_outside_scripts(project), [])
+
+    def test_a_scene_that_names_its_parts_is_read_too(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        project = pathlib.Path(folder.name)
+        scenes = project / "assets" / "scenes"
+        scenes.mkdir(parents=True)
+        probe = dict(probe_entity("InputProbe"), guid="11111111-0000-4000-8000-000000000001")
+        mover = dict(probe_entity("Mover"), guid="11111111-0000-4000-8000-000000000002")
+        (scenes / "a.scene.json").write_text(json.dumps({
+            "format": "conjure.scene", "version": 2, "name": "a", "entities": [probe, mover],
+            "instances": [{"guid": "11111111-0000-4000-8000-000000000003", "prefab": "x", "name": "InputProbe"}],
+        }), encoding="utf-8")
+        copies_only = json.dumps({"format": "conjure.scene", "version": 2, "name": "b", "instances": []})
+        (scenes / "b.scene.json").write_text(copies_only, encoding="utf-8")
+        self.assertEqual(soak.drop_outside_scripts(project), ["a.scene.json: InputProbe"])
+        data = json.loads((scenes / "a.scene.json").read_text(encoding="utf-8"))
+        self.assertNotIn(soak.SCRIPT_COMPONENT, data["entities"][0]["components"])
+        self.assertEqual(data["entities"][0]["guid"], probe["guid"])
+        self.assertIn(soak.SCRIPT_COMPONENT, data["entities"][1]["components"])
+        self.assertEqual(len(data["instances"]), 1)
+        self.assertEqual((scenes / "b.scene.json").read_text(encoding="utf-8"), copies_only)
+
+    def test_a_scene_file_of_neither_shape_is_an_error(self) -> None:
+        for text in ('[1, {"archive": 2}]', '{"format": "conjure.prefab", "version": 2, "entities": []}',
+                     '{"archive": {"entities": 3}}', '{"format": "conjure.scene", "entities": {}}'):
+            with self.subTest(text=text):
+                folder = tempfile.TemporaryDirectory()
+                self.addCleanup(folder.cleanup)
+                project = pathlib.Path(folder.name)
+                scenes = project / "assets" / "scenes"
+                scenes.mkdir(parents=True)
+                (scenes / "c.scene.json").write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(soak.UsageError, "c.scene.json is no scene file"):
+                    soak.drop_outside_scripts(project)
+                self.assertEqual((scenes / "c.scene.json").read_text(encoding="utf-8"), text)
 
     def test_the_feature_test_sample_s_clipboard_probe_is_one_of_them(self) -> None:
         scene = shots.ROOT / "samples" / "feature_test" / "assets" / "scenes" / "feature_test.scene.json"
         names = [entity["components"].get("conjure.scene.name", {}).get("value")
-                 for entity in json.loads(scene.read_text(encoding="utf-8"))["archive"]["entities"]
+                 for entity in soak.scene_entities(json.loads(scene.read_text(encoding="utf-8")), scene)
                  if soak.SCRIPT_COMPONENT in entity["components"]]
         self.assertIn("InputProbe", names)
         self.assertIn("InputProbe", soak.OUTSIDE_SCRIPTS)

@@ -1,1 +1,12 @@
-{"format":"conjure.prefab","version":1,"name":"SpriteCellTemplate","archive":{"entities":[{"components":{"conjure.renderer.sprite":{"texture":"9dda2d2e-b1b3-4ad1-9370-86f3278a8dc9","uvRect":[0.0,0.0,0.25,0.25],"colour":[1.0,1.0,1.0,1.0],"size":[0.45,0.45],"space":"WORLD","layer":0,"order":0},"conjure.scene.guid":{"value":"304e53f4-5185-5ffd-996e-52cfd661e133"},"conjure.scene.layer":{"index":2},"conjure.scene.local_transform":{"position":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},"conjure.scene.name":{"value":"SpriteCellTemplate"}}}]}}
+{
+  "format": "conjure.prefab",
+  "version": 2,
+  "name": "SpriteCellTemplate",
+  "entities": [
+    {"guid":"968117f4-6b24-8275-bb69-87916ead0085","parent":null,"after":null,"order":0,"components":{"conjure.renderer.sprite":{"colour":[1.0,1.0,1.0,1.0],"layer":0,"order":0,"size":[0.45,0.45],"space":"WORLD","texture":"9dda2d2e-b1b3-4ad1-9370-86f3278a8dc9","uvRect":[0.0,0.0,0.25,0.25]},"conjure.scene.layer":{"index":2},"conjure.scene.local_transform":{"position":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},"conjure.scene.name":{"value":"SpriteCellTemplate"}}}
+  ],
+  "instances": [],
+  "changes": [],
+  "references": {},
+  "oldIds": {}
+}
