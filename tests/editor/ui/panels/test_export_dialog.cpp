@@ -1127,6 +1127,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
             shown.parked->reply.fail(
               protocol_error_code::IO_ERROR, "Export already exists.", core::json::object({{"exportedGame", "game"}})
             );
+            finish_export(shown.editor, shown.dialog);
             shown.draw(4);
             REQUIRE(shown.dialog.asks_to_replace());
             replacing = true;
@@ -1211,11 +1212,13 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         SUBCASE("the export is stopped") {
             shown.start();
             shown.parked->reply.fail(protocol_error_code::CANCELLED, "Export cancelled.");
+            finish_export(shown.editor, shown.dialog);
             shown.draw(3);
         }
         SUBCASE("no player was copied") {
             shown.start();
             shown.parked->reply.succeed(core::json::object({{"runtimePath", nullptr}}));
+            finish_export(shown.editor, shown.dialog);
             shown.draw(3);
         }
         CHECK_FALSE(shown.dialog.is_running());
