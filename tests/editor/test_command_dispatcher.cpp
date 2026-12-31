@@ -1782,6 +1782,8 @@ TEST_SUITE("editor/command_dispatcher") {
           session.request("project.open", core::json::object({{"path", "elsewhere"}})).errorCode ==
           protocol_error_code::UNAUTHORISED
         );
+        CHECK(session.request("project.close").errorCode == protocol_error_code::UNAUTHORISED);
+        CHECK_FALSE(editor.application().has_pending_project_open());
         CHECK_FALSE(editor.application().is_quit_requested());
         // A full-control client's quit waits, and the audit log has it from the moment it was accepted.
         (void) session.ok("session.hello", hello_args(FULL_TOKEN));

@@ -39,6 +39,7 @@ Usage and complete examples are described in the reference sections below.
 | Put the panels back where they started | Window > Reset layout, the toolbar's Layout menu, `editor_workspace::request_layout_reset()`, or `editor.layout.reset` over the protocol |
 | Ask a question or tell something once | `editor_workspace::show(prompt)` ([Prompts](#prompts)) |
 | Open or create a project from the UI | the start screen, or File > Open project..., New project... and Recent projects (`request_open_project`, `request_create_project`) |
+| Go back to the start screen | File > Show Start Screen (`request_start_screen`), or `project.close` over the protocol |
 | Draw a field kind differently | `property_drawer_registry::set(field_kind, drawer)` |
 | Keep a value tuned during play | its pin in the Inspector, or Alt+click its row; the Persist panel lists the pins ([Persist in the workspace](#persist-in-the-workspace)) |
 | Change the editor's look | Edit > Preferences... > Themes > Edit Themes... ([Themes](themes.md)) |
@@ -193,7 +194,7 @@ project is opened again.
 
 | Menu | Items |
 |---|---|
-| File | New project..., Open project..., Recent projects (the user's recent list, each with its project file), New scene, Open scene... (the scenes `project.list_scenes` finds), Save scene (Ctrl+S), Save scene as..., Save project, Export..., Quit |
+| File | New project..., Open project..., Recent projects (the user's recent list, each with its project file), Show Start Screen (`project.close`), New scene, Open scene... (the scenes `project.list_scenes` finds), Save scene (Ctrl+S), Save scene as..., Save project, Export..., Quit |
 | Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Create Entity, Delete Selection (Del, which means entities only while the Hierarchy or the Scene has the keyboard; in the Assets panel it deletes the selected files), Preferences... (opens the Preferences window) |
 | Assets | Create, with Folder... (`asset.create_folder`), Material... (`asset.create_material`), Script... (`script.create {name, template, location}`), and Audio, with Music... and Sound... (`asset.import` with `options.kind`); Import... (`asset.import`); then Compile scripts (`script.compile`, then `script.reload`; only in a build with scripting) |
 | Entity | Create Empty, Create Child (of the primary selection), the ready-made objects, such as a cube, a light, or a camera (`entity.create {kind}`), Duplicate (Ctrl+D), Delete (Del), then Attach Script... (`script.attach {entity, className}`; only in a build with scripting, also while playing) and Create Prefab... (`prefab.create {entity, path}`; only while editing), both for the primary selection, then Focus (F; `view.focus`: the selection, or the whole scene when nothing is selected) |

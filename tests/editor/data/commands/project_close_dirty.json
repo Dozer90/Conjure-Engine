@@ -1,0 +1,21 @@
+{
+  "setup": [
+    {
+      "cmd": "entity.create",
+      "args": {
+        "name": "Unsaved"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "project.close",
+    "args": {}
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS",
+      "messageContains": "unsaved changes"
+    }
+  }
+}

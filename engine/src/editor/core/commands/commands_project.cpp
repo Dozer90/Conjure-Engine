@@ -738,6 +738,26 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        core::result<command_outcome> project_close(command_invocation &invocation) {
+            editor_context &context = invocation.context;
+            if (context.host() == nullptr) {
+                return not_available("project.close: this session has no process host to restart the engine");
+            }
+            if (!context.play().is_editing()) {
+                return core::make_error(
+                  protocol_error_code::WRONG_PLAY_STATE,
+                  "stop playing before closing the project"
+                );
+            }
+            // At request time, as for project.open: the restart that drops them happens at the end of the frame.
+            CONJURE_TRY(require_applied_imports_or_discard(invocation));
+            CONJURE_TRY(require_clean_or_discard(invocation));
+            CONJURE_TRY(context.host()->request_close_project());
+            command_outcome outcome = {};
+            outcome.result = core::json::object({{"pending", true}});
+            return outcome;
+        }
+
         core::result<command_outcome> project_trust_grant(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
@@ -2507,6 +2527,20 @@ namespace conjure::editor::support {
             ANY_OBJECT_SCHEMA.data(),
             command_flags::NOT_IN_BATCH,
             &project_open
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "project.close",
+            "Close Project",
+            "Closes the open project at the next frame boundary: the engine restarts without one, and the window shows "
+            "the start screen. Unsaved scene changes or unapplied import settings in Properties require discard: true, "
+            "which drops them.",
+            R"({"type":"object","properties":{"discard":{"type":"boolean"}}})",
+            R"({"type":"object","properties":{"pending":{"type":"boolean"}}})",
+            command_flags::NOT_IN_BATCH | command_flags::REQUIRES_PROJECT,
+            &project_close
           )
         );
         add_command(

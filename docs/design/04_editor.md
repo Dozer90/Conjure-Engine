@@ -366,7 +366,7 @@ editor_layer::on_update(frameTime)      (headless: editor_application::headless_
     2. dispatcher.resolve_completed()         async jobs that finished since last frame -> responses
     3. for request in inbound (max 256/frame): response = dispatcher.dispatch(request); queue it
                                               held instead: nearly all while the start's imports run, and an
-                                              editor.quit or project.open while an export does
+                                              editor.quit, project.open or project.close while an export does
     3a. imports.tick(); scene_assets.look_again()   the files whose import the start put off (below)
     4. play_controller.tick(frameTime)        decides simulation mask / single steps for the engine
     5. screenshot_service.tick()              completes readbacks that became ready
@@ -377,10 +377,10 @@ editor_layer::on_imgui()
 ```
 
 The 256/frame cap prevents a flooding client from stalling rendering; `editor.batch` counts as one. Once a request
-leaves a `project.open` pending, the requests polled after it are held, in order, and dispatched first in the next
-frame, after the restart, within the same cap; the held requests of a client that left are dropped. `editor.exec_file`
-stops dispatching its file while an open is pending, so nothing after the open runs on the project about to close
-(amended 2026-12-15).
+leaves a `project.open` or `project.close` pending, the requests polled after it are held, in order, and dispatched
+first in the next frame, after the restart, within the same cap; the held requests of a client that left are dropped.
+`editor.exec_file` stops dispatching its file while one is pending, so nothing after it runs on the project about to
+close (amended 2026-12-15).
 
 **Imports the start puts off (amended 2026-12-24, code sweep F732).** A project with many new or changed files kept the
 window closed until all of them were imported. The window opens now once the startup scene and what it uses are imported
@@ -395,10 +395,10 @@ list ends with an ERROR and the next start goes on with it.
   it after its import.
 - **Requests of clients wait** in `mHeldRequests` until the list is done, each client's in their order: a file that was
   never imported has no type, and an answer without it would look complete. `session.hello`, `session.ping`,
-  `session.subscribe`, `project.trust`, `project.trust_state`, `editor.quit` and `project.open` run at once unless the
-  client has an earlier request waiting, and `project.cancel_export` always does. When a client leaves, its waiting
-  requests are dropped, but for a `project.export`, what it sent before that, and an `editor.quit` or `project.open`
-  behind it.
+  `session.subscribe`, `project.trust`, `project.trust_state`, `editor.quit`, `project.open` and `project.close` run
+  at once unless the client has an earlier request waiting, and `project.cancel_export` always does. When a client leaves, its waiting
+  requests are dropped, but for a `project.export`, what it sent before that, and an `editor.quit`, `project.open`
+  or `project.close` behind it.
 - **A request that waited is meant for the scene and the play session it was sent to** (`protocol_request::heldSince`, a
   `scene_moment`). When another scene was opened or play changed meanwhile, a scene edit, `scene.save`, `scene.save_as`,
   `scene.close`, `play.start`, `history.undo`, `history.redo` and `history.clear`, and an `editor.batch` that holds a
@@ -1556,8 +1556,8 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   open dialog and a success closes it; Cancel while waiting only closes the dialog and the request still completes,
   after which a refusal becomes a held message and `CANCELLED` is silent. What an answer opens (a message or Script
   Errors) waits while another workspace dialog, Save Scene As, or the trust prompt (D27) is up, one at a time.
-- **Unsaved changes.** Opening a project, creating one, opening a scene (from File or from the asset browser), New
-  Scene, Quit, and closing the window ask Save / Don't Save / Cancel while the scene has unsaved changes. The
+- **Unsaved changes.** Opening a project, creating one, going back to the start screen, opening a scene (from File or
+  from the asset browser), New Scene, Quit, and closing the window ask Save / Don't Save / Cancel while the scene has unsaved changes. The
   question names the scene. Before a project switch or quit, the editor asks about a running export and any
   unapplied changes in Properties and Project Settings (4.4).
   A window close reaches the editor through the engine's
@@ -1566,8 +1566,8 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   keeps the pins (D16), then saves. Save on a scene without a file goes through Save Scene As first; cancelling that,
   or the scene going away while it is up, cancels the action. Once the question is answered the workspace sends its
   request with `discard: true`, since the answer settled the scene. A protocol client is not asked: `scene.new`,
-  `scene.open`, `scene.close`, `project.open` and `editor.quit` refuse a scene with unsaved changes (`INVALID_ARGS`)
-  unless the request passes `discard: true` (or, for `editor.quit`, `saveChanges: true`), 4.4. An untrusted project
+  `scene.open`, `scene.close`, `project.open`, `project.close` and `editor.quit` refuse a scene with unsaved changes
+  (`INVALID_ARGS`) unless the request passes `discard: true` (or, for `editor.quit`, `saveChanges: true`), 4.4. An untrusted project
   is asked about first: File > Open Project raises the trust question (D27) before anything else, and *Trust and Open*
   then sends `project.trust` and goes through this question, so each question is asked once; while this question or
   Save Scene As holds another action (a waiting Quit), *Trust and Open* is refused: nothing is recorded, the trust
@@ -2654,6 +2654,7 @@ Required args in **bold**. Every mutating result includes `revision`. `entity` a
 | `console.read` / `console.clear` | | `{sinceSeq?, minLevel?, category?, limit?}` -> `{entries:[{seq, frame, level, category, message}]}` |
 | `project.create` | M | `{path, name, scene?:"simple"\|"empty"}` -> `{path, projectFile, trust}` (`path` is a folder, where the file is named after the project, or the `.cnjr` file itself (#471); `scene` writes `assets/scenes/main.scene.json` as the startup scene, with a ground, a sun, a sky, and a camera or empty, and without it the project has no scene (#470); D19: no `template`; `trust` is `session` or `remembered` for a project made in a folder that did not exist, `untrusted` for one made in an existing folder, empty or not, D27) |
 | `project.open` | | `{path, discard?, safeMode?}` -> `project.info` with `pending: true` and `safeMode` (`path` is a `.cnjr` file or its folder (#471); `PATH_NOT_FOUND` for a missing directory or project file, `IO_ERROR` for one that cannot be read; `WRONG_PLAY_STATE` while playing; a scene with unsaved changes, or import settings not yet applied in Properties, is refused, `INVALID_ARGS`, unless `discard` is true, which drops them, checked for a trusted project only, so an untrusted one answers `PROJECT_NOT_TRUSTED` first (amended 2026-12-11, code sweep F103); the engine restarts at the end of the frame, `play.start` answers `BUSY` until then, and the restart stops any play session first; `PROJECT_NOT_TRUSTED` with `details {path, state, prompt}` for a project nobody answered for, in which case nothing is scheduled and, in a window, the person at it is asked, D27. `safeMode: true` opens without project code and needs no trust decision) |
+| `project.close` | P | `{discard?}` -> `{pending: true}` (the engine restarts without a project at the next frame boundary, as for `project.open`, and the window shows the start screen; File > Show Start Screen; `WRONG_PLAY_STATE` while playing; unsaved scene changes and unapplied import settings need `discard: true`) |
 | `project.trust` | | `{path, remember?=true}` -> `{path, state, trusted, remembered}` (D27: the explicit answer; `state` is `remembered` when the trust store took it, `session` otherwise; the path must hold a project, with the errors of `project.open`; not in a batch; needs no open project) |
 | `project.revoke_trust` | | `{path}` -> `{path, state, trusted, revoked}` (takes the answer back for the session and in the store; the folder need not exist; `IO_ERROR` when the store names the project and cannot be rewritten; the open project stays open; not in a batch) |
 | `project.trust_state` | | `{path?}` -> `{path, state, trusted}` (`untrusted`, `session` or `remembered`; without `path` the open project, `INVALID_ARGS` when none is open; reads no folder and asks nobody) |

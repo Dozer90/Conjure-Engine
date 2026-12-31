@@ -160,12 +160,14 @@ namespace conjure::editor::ui {
             const char *argsJson = "{}";
         };
 
-        // New scene and Quit run once the unsaved-changes prompt has been answered (guard_scene, perform), so they
-        // carry discard: the user chose Discard there, or saved, and the commands refuse a dirty scene without it.
+        // New scene, Show Start Screen and Quit run once the unsaved-changes prompt has been answered (guard_action,
+        // perform), so they carry discard: the user chose Discard there, or saved, and the commands refuse a dirty
+        // scene without it.
         constexpr menu_command NEW_SCENE_ITEM = {"scene.new", R"({"name":"Untitled","discard":true})"};
         constexpr menu_command SAVE_SCENE_ITEM = {"scene.save", "{}"};
         constexpr menu_command SAVE_PROJECT_ITEM = {"project.save", "{}"};
         constexpr menu_command LIST_SCENES_ITEM = {"project.list_scenes", "{}"};
+        constexpr menu_command CLOSE_PROJECT_ITEM = {"project.close", R"({"discard":true})"};
         constexpr menu_command QUIT_ITEM = {"editor.quit", R"({"discard":true})"};
         constexpr menu_command UNDO_ITEM = {"history.undo", "{}"};
         constexpr menu_command REDO_ITEM = {"history.redo", "{}"};
@@ -180,9 +182,10 @@ namespace conjure::editor::ui {
                                                                         // PAUSE_ITEM while playing)
         constexpr menu_command STOP_ITEM = {"play.stop", "{}"};
 
-        constexpr std::array<menu_command, 14> MENU_ITEMS = {
-            NEW_SCENE_ITEM, SAVE_SCENE_ITEM, SAVE_PROJECT_ITEM, LIST_SCENES_ITEM, QUIT_ITEM, UNDO_ITEM, REDO_ITEM,
-            CREATE_ENTITY_ITEM, FOCUS_ITEM, PLAY_ITEM, PAUSE_ITEM, RESUME_ITEM, STEP_ITEM, STOP_ITEM,
+        constexpr std::array<menu_command, 15> MENU_ITEMS = {
+            NEW_SCENE_ITEM, SAVE_SCENE_ITEM, SAVE_PROJECT_ITEM, LIST_SCENES_ITEM, CLOSE_PROJECT_ITEM, QUIT_ITEM,
+            UNDO_ITEM, REDO_ITEM, CREATE_ENTITY_ITEM, FOCUS_ITEM, PLAY_ITEM, PAUSE_ITEM, RESUME_ITEM, STEP_ITEM,
+            STOP_ITEM,
         };
 
         /// <summary>
@@ -669,6 +672,16 @@ namespace conjure::editor::ui {
         }
     }
 
+    void editor_workspace::request_start_screen(editor_context &context) {
+        if (!context.has_project() || !context.play().is_editing()) {
+            return;
+        }
+        const core::result<void> done = guard_action(context, pending_action(pending_kind::CLOSE_PROJECT));
+        if (!done.has_value()) {
+            show_message(done.get_error().message());
+        }
+    }
+
     void editor_workspace::request_quit(editor_context &context) {
         const core::result<void> done = guard_action(context, pending_action(pending_kind::QUIT));
         if (!done.has_value()) {
@@ -814,7 +827,8 @@ namespace conjure::editor::ui {
         // The scene question and Save scene as can still be cancelled after Discard. Even project.open can
         // succeed by raising a trust question, without having queued a switch.
         if (done.has_value() && action.imports == import_step::DISCARD &&
-            (action.kind == pending_kind::QUIT || !context.trust_prompt().has_value())) {
+            (action.kind == pending_kind::QUIT || action.kind == pending_kind::CLOSE_PROJECT ||
+              !context.trust_prompt().has_value())) {
             if (auto *properties = workspace_properties(*this); properties != nullptr) {
                 properties->discard_all();
             }
@@ -829,6 +843,7 @@ namespace conjure::editor::ui {
         switch (trigger) {
             case pending_kind::OPEN_PROJECT:
             case pending_kind::CREATE_PROJECT:
+            case pending_kind::CLOSE_PROJECT:
             case pending_kind::QUIT:
                 return true;
             case pending_kind::OPEN_SCENE:
@@ -867,6 +882,8 @@ namespace conjure::editor::ui {
                 return open_scene_once_imported(context, action.path, mSceneToAskAgain);
             case pending_kind::NEW_SCENE:
                 return run_menu_item(context, NEW_SCENE_ITEM);
+            case pending_kind::CLOSE_PROJECT:
+                return run_menu_item(context, CLOSE_PROJECT_ITEM);
             case pending_kind::QUIT:
                 return run_menu_item(context, QUIT_ITEM);
         }
@@ -1097,6 +1114,9 @@ namespace conjure::editor::ui {
             }
         } else {
             mRecentPaths.clear();
+        }
+        if (item("Show Start Screen", {}, canSwitch && hasProject)) {
+            request_start_screen(context);
         }
         kit::menu_separator();
         if (item("New scene", {}, canOpenScene)) {

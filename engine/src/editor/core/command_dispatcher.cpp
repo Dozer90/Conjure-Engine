@@ -208,7 +208,8 @@ namespace conjure::editor {
               "{} of client {} waited for {} and was then refused: {}",
               request.command,
               request.clientId,
-              request.command == "editor.quit" || request.command == "project.open" ? "an export" : "the imports",
+              request.command == "editor.quit" || request.command == "project.open" ||
+                request.command == "project.close" ? "an export" : "the imports",
               response->errorMessage
             );
         }

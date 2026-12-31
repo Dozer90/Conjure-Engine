@@ -1745,6 +1745,50 @@ TEST_SUITE("editor/commands_scene_project") {
         ) == protocol_error_code::PATH_NOT_FOUND);
     }
 
+    TEST_CASE("project.close - restarts the engine without a project between frames, and the project opens again") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path root = editor.project_directory();
+        (void) editor.create_entity("Kept");
+        (void) editor.ok("scene.save");
+        editor.clear_events();
+        CHECK(editor.ok("project.close").root()["pending"].as_bool());
+        CHECK(editor.application().has_pending_project_open());
+        // This frame still ends on the open project.
+        CHECK(editor.context().project() != nullptr);
+        editor.pump(1);
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        CHECK_FALSE(editor.application().is_quit_requested());
+        CHECK(editor.application().startup_problem().empty());
+        CHECK(editor.application().options().projectPath.empty());
+        CHECK(editor.context().project() == nullptr);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor.fail("project.info") == protocol_error_code::PROJECT_NOT_OPEN);
+        CHECK(editor.fail("project.close") == protocol_error_code::PROJECT_NOT_OPEN);
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        (void) editor.ok("project.open", core::json::object({{"path", root.generic_string()}}));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->root_directory() == root);
+    }
+
+    TEST_CASE("project.close - refuses unsaved changes without discard, and while the game plays") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Unsaved");
+        const auto refused = editor.send("project.close", core::json::document::object());
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorMessage.find("discard: true") != std::string::npos);
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        const auto discard = core::json::object({{"discard", true}});
+        (void) editor.ok("play.start");
+        CHECK(editor.fail("project.close", discard) == protocol_error_code::WRONG_PLAY_STATE);
+        (void) editor.ok("play.stop");
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        (void) editor.ok("project.close", discard);
+        editor.pump(1);
+        CHECK(editor.context().project() == nullptr);
+    }
+
     TEST_CASE("regression - N2 a play session never crosses a project restart") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path other = editor.project_directory() / "second";

@@ -171,7 +171,7 @@ namespace conjure::editor {
         }
 
         [[nodiscard]] bool ends_the_project(std::string_view command) noexcept {
-            return command == "editor.quit" || command == "project.open";
+            return command == "editor.quit" || command == "project.open" || command == "project.close";
         }
 
         /// <summary>

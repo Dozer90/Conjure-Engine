@@ -680,6 +680,15 @@ namespace conjure::editor {
         return core::result<void>::success();
     }
 
+    core::result<void> editor_application::request_close_project() {
+        if (mPendingRename || (mContext != nullptr && mContext->rename_prompt())) {
+            return core::make_error(protocol_error_code::BUSY, "Finish the project rename first.");
+        }
+        mPendingProject = std::filesystem::path();
+        mPendingMode = project_open_mode::TRUSTED;
+        return core::result<void>::success();
+    }
+
     core::result<void> editor_application::request_project_rename(
       std::shared_ptr<const project_rename> request,
       project_open_mode mode
@@ -1006,7 +1015,9 @@ namespace conjure::editor {
     }
 
     core::result<void> editor_application::apply_pending_project_open() {
+        // Empty when the open project closes and no other follows.
         const std::filesystem::path next = *mPendingProject;
+        const std::string_view command = next.empty() ? "project.close" : "project.open";
         mPendingProject.reset();
         const auto rename = std::exchange(mPendingRename, {});
         const project_open_mode mode = std::exchange(mPendingMode, project_open_mode::TRUSTED);
@@ -1014,7 +1025,7 @@ namespace conjure::editor {
         // the request was accepted (project.revoke_trust in the same frame, another editor of this user). So may the
         // assets folder, which the start of Safe Mode checks only after the rename.
         auto allowed = core::result<void>::success();
-        if (mode != project_open_mode::SAFE_MODE) {
+        if (mode != project_open_mode::SAFE_MODE && !next.empty()) {
             allowed = require_trusted(next.parent_path());
         } else if (rename) {
             allowed = require_own_folders(next.parent_path(), rename->assets);
@@ -1056,7 +1067,13 @@ namespace conjure::editor {
           ? mContext->project()->file_path() : std::filesystem::path();
         const project_open_mode previousMode = mContext != nullptr && mContext->safe_mode()
           ? project_open_mode::SAFE_MODE : project_open_mode::TRUSTED;
-        CONJURE_LOG_INFO(LOG_EDITOR, "opening project '{}'", editor_application_utf8_text(next));
+        // What a failure is about: the project asked for, or the one that was to close.
+        const std::filesystem::path &concerned = next.empty() ? previous : next;
+        if (next.empty()) {
+            CONJURE_LOG_INFO(LOG_EDITOR, "closing project '{}'", editor_application_utf8_text(previous));
+        } else {
+            CONJURE_LOG_INFO(LOG_EDITOR, "opening project '{}'", editor_application_utf8_text(next));
+        }
         // The log file outlives the engine it was opened for: the next engine continues it, and what is logged
         // in between (a failed start, the fall-back to the previous project) reaches it too.
         const log_file_hold logFile(mEngine->desc().config.logFile);
@@ -1085,8 +1102,9 @@ namespace conjure::editor {
             autosave.reset();
             CONJURE_LOG_ERROR(
               LOG_EDITOR,
-              "project.open '{}' failed: {}",
-              editor_application_utf8_text(next),
+              "{} '{}' failed: {}",
+              command,
+              editor_application_utf8_text(concerned),
               started.get_error().to_string()
             );
             const std::string failure = rename
@@ -1123,9 +1141,10 @@ namespace conjure::editor {
                 // server still flushes.
                 warn_project_open_failed(
                   mContext.get(),
-                  next.parent_path(),
+                  concerned.parent_path(),
                   std::format(
-                    "project.open failed: {}; the previous project did not start again either ({}); the editor quits",
+                    "{} failed: {}; the previous project did not start again either ({}); the editor quits",
+                    command,
                     failure,
                     started.get_error().message()
                   )
@@ -1136,11 +1155,12 @@ namespace conjure::editor {
             mOptions.projectPath = fallback.parent_path();
             warn_project_open_failed(
               mContext.get(),
-              next.parent_path(),
+              concerned.parent_path(),
               fallback.empty()
-                ? std::format("project.open failed: {}; the editor goes on without a project", failure)
+                ? std::format("{} failed: {}; the editor goes on without a project", command, failure)
                 : std::format(
-                    "project.open failed: {}; the previous project '{}' is open again",
+                    "{} failed: {}; the previous project '{}' is open again",
+                    command,
                     failure,
                     editor_application_utf8_text(fallback)
                   )

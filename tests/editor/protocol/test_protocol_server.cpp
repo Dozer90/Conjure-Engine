@@ -2289,6 +2289,14 @@ TEST_SUITE("editor/protocol/protocol_server") {
             CHECK(responses.back().result.root()["name"].as_string() == "Next");
             CHECK(std::filesystem::is_regular_file(game));
         }
+        SUBCASE("project.close, which leaves the finished export behind") {
+            commands.emplace_back("project.close", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+            editor.pump(1);
+            CHECK(editor.context().project() == nullptr);
+            CHECK(std::filesystem::is_regular_file(game));
+        }
         SUBCASE("project.cancel_export does not wait behind the quit") {
             commands.emplace_back("editor.quit", core::json::document::object());
             commands.emplace_back("project.cancel_export", core::json::document::object());

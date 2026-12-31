@@ -77,7 +77,7 @@ namespace conjure::editor {
             std::unique_ptr<protocol_server> mServer = nullptr;
             project_trust mTrust = {};                              // which projects may be opened (D27)
             std::unique_ptr<script_build> mScripts{};               // null without the scripting module
-            std::optional<std::filesystem::path> mPendingProject = std::nullopt;
+            std::optional<std::filesystem::path> mPendingProject = std::nullopt;    // its file; empty for none
             project_open_mode mPendingMode = project_open_mode::TRUSTED;    // of mPendingProject
             std::shared_ptr<const project_rename> mPendingRename = {};
             std::vector<protocol_request> mExecRequests = {};       // the parsed --exec file, read by initialise()
@@ -191,6 +191,13 @@ namespace conjure::editor {
               std::shared_ptr<const project_rename> request,
               project_open_mode mode = project_open_mode::TRUSTED
             ) override;
+
+            /// <summary>
+            /// Schedules the restart without a project, onto the start screen. Refused while a project's file is being
+            /// renamed. When the engine cannot start without a project, the one before comes back in the mode it was
+            /// open in.
+            /// </summary>
+            [[nodiscard]] core::result<void> request_close_project() override;
             [[nodiscard]] bool has_pending_project_open() const noexcept override;
 
             /// <summary>

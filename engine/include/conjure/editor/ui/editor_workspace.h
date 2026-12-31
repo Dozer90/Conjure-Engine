@@ -167,6 +167,7 @@ namespace conjure::editor::ui {
                 CREATE_PROJECT,     // File > New project
                 OPEN_SCENE,         // File > Open scene, a scene opened from the Assets panel
                 NEW_SCENE,          // File > New scene
+                CLOSE_PROJECT,      // File > Show Start Screen
                 QUIT                // File > Quit, closing the window (request_close)
             };
 
@@ -713,6 +714,12 @@ namespace conjure::editor::ui {
             /// (asset_browser_panel::import_folder); "" for the top of assets://, or without the panel.
             /// </summary>
             [[nodiscard]] std::string open_assets_folder(editor_context &context);
+
+            /// <summary>
+            /// File > Show Start Screen: project.close, asking first about a running export, unapplied import settings
+            /// and unsaved scene changes. Does nothing without a project or while playing.
+            /// </summary>
+            void request_start_screen(editor_context &context);
 
             /// <summary>
             /// File > Quit: editor.quit, asking first about a running export, unapplied import settings and unsaved

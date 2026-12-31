@@ -4319,7 +4319,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::headless_editor editor = {};
         const command_registry &registry = editor.context().registry();
         const std::vector<menu_request> requests = editor_workspace::menu_requests();
-        REQUIRE(requests.size() == 14);
+        REQUIRE(requests.size() == 15);
         bool newScene = false;
         bool listScenes = false;
         bool step = false;
@@ -5519,6 +5519,82 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor.pump();
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->description().name == "other");
+    }
+
+    TEST_CASE("editor_workspace - File > Show Start Screen closes the project once the scene question is answered") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto choose = [&] {
+            ImGuiWindow *file = open_menu(editor, workspace, scope, "File");
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(file).GetID("Show Start Screen"));
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+        };
+        bool closes = true;
+        SUBCASE("a saved scene closes at once") {
+            choose();
+            CHECK_FALSE(workspace.unsaved_prompt_pending());
+            CHECK(editor.application().has_pending_project_open());
+        }
+        SUBCASE("while playing the item does nothing") {
+            (void) editor.ok("play.start");
+            choose();
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            workspace.request_start_screen(editor.context());
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            (void) editor.ok("play.stop");
+            closes = false;
+        }
+        SUBCASE("Cancel leaves the project open") {
+            (void) editor.create_entity("Unsaved");
+            choose();
+            REQUIRE(workspace.unsaved_prompt_pending());
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            CHECK(editor.context().scene_dirty());
+            closes = false;
+        }
+        SUBCASE("Save writes the scene first") {
+            (void) editor.create_entity("Saved on the way out");
+            choose();
+            REQUIRE(workspace.unsaved_prompt_pending());
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            const auto file = editor.project_directory() / "assets" / "scenes" / "test.scene.json";
+            CHECK(editor_test::read_text_file(file).find("Saved on the way out") == std::string::npos);
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::SAVE));
+            CHECK(editor.application().has_pending_project_open());
+            CHECK(editor_test::read_text_file(file).find("Saved on the way out") != std::string::npos);
+        }
+        SUBCASE("a running export is asked about first") {
+            const std::shared_ptr<bool> running = std::make_shared<bool>(false);
+            editor.context().set_export_cancel_flag(running);
+            choose();
+            REQUIRE(workspace.export_question_pending());
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            CONJURE_REQUIRE_OK(workspace.resolve_export_question(editor.context(), true));
+            CHECK(editor.application().has_pending_project_open());
+        }
+        SUBCASE("Don't Save drops the changes") {
+            (void) editor.create_entity("Unsaved");
+            choose();
+            REQUIRE(workspace.unsaved_prompt_pending());
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+            CHECK(editor.application().has_pending_project_open());
+        }
+        editor.pump(1);
+        CHECK((editor.context().project() == nullptr) == closes);
+        CHECK_FALSE(editor.application().is_quit_requested());
+        if (!closes) {
+            return;
+        }
+        // Without a project the start screen is there already.
+        workspace.request_start_screen(editor.context());
+        CHECK_FALSE(editor.application().has_pending_project_open());
     }
 
     TEST_CASE("regression - File > Recent projects opens while a project's drive does not answer") {
@@ -7269,7 +7345,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const ImGuiWindow *file = open_menu(editor, workspace, scope, "File");
         draw_frame(editor, workspace, scope);
         const usize projects = glyph_vertices("New project...") + glyph_vertices("Open project...") +
-          glyph_vertices("Recent projects");
+          glyph_vertices("Recent projects") + glyph_vertices("Show Start Screen");
         const usize scenes = glyph_vertices("New scene") + glyph_vertices("Open scene...") +
           glyph_vertices("Save scene") + glyph_vertices("Ctrl+S") + glyph_vertices("Save scene as...");
         CHECK(editor_test::count_text_vertices(file, disabled) == projects + scenes);
@@ -7450,6 +7526,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     CHECK(text == "AI Session");
                 } else if (key == "project_settings") {
                     CHECK(text == "Project Settings");
+                } else if (key == "Show Start Screen") {
+                    CHECK(text == "Show Start Screen");
                 } else {
                     CHECK(sentence_case(text));
                 }
@@ -7639,9 +7717,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(editor.context().user_settings().recentProjects.empty());
         const ImGuiWindow *file = open_menu(editor, workspace, scope, "File");
         draw_frame(editor, workspace, scope);
-        const usize items = glyph_vertices("Recent projects") + glyph_vertices("New scene") +
-          glyph_vertices("Open scene...") + glyph_vertices("Save scene") + glyph_vertices("Ctrl+S") +
-          glyph_vertices("Save scene as...") + glyph_vertices("Save project") + glyph_vertices("Export...");
+        const usize items = glyph_vertices("Recent projects") + glyph_vertices("Show Start Screen") +
+          glyph_vertices("New scene") + glyph_vertices("Open scene...") + glyph_vertices("Save scene") +
+          glyph_vertices("Ctrl+S") + glyph_vertices("Save scene as...") + glyph_vertices("Save project") +
+          glyph_vertices("Export...");
         CHECK(editor_test::count_text_vertices(file, disabled) == items);
         CHECK(editor_test::count_vertices(file, disabled) > items);
         CHECK(editor_test::count_vertices(file, faded) == 0);
@@ -9140,7 +9219,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.application().is_quit_requested());
         // The menu table carries the flag the commands' schemas accept.
         for (const menu_request &request : editor_workspace::menu_requests()) {
-            if (request.command == "scene.new" || request.command == "editor.quit") {
+            if (request.command == "scene.new" || request.command == "editor.quit" ||
+                request.command == "project.close") {
                 CAPTURE(request.command);
                 CHECK(request.args.root()["discard"].as_bool());
             }

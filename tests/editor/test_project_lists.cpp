@@ -205,7 +205,8 @@ TEST_SUITE("editor/project_lists") {
         CHECK(editor_test::read_text_file(file) == before);
     }
 
-    TEST_CASE("project lists - project.open and quit identify unsaved lists alongside pending import files") {
+    TEST_CASE("project lists - project.open, project.close and quit identify unsaved lists alongside pending import "
+      "files") {
         editor_test::headless_editor editor = {};
         const auto other = (editor.project_directory() / "second").generic_string();
         (void) editor.ok("project.create", core::json::object({{"path", other}, {"name", "Second"}}));
@@ -223,7 +224,7 @@ TEST_SUITE("editor/project_lists") {
             editor.context().set_pending_import_query(files);
         }
         const auto waiting = editor.context().pending_import_files();
-        for (const auto command : {"project.open", "editor.quit"}) {
+        for (const auto command : {"project.open", "project.close", "editor.quit"}) {
             const auto args = std::string_view(command) == "project.open"
               ? core::json::object({{"path", other}}) : core::json::document::object();
             const auto refused = editor.send(command, args);

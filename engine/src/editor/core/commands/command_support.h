@@ -316,15 +316,15 @@ namespace conjure::editor::support {
 
     /// <summary>
     /// The guard of every command that replaces or closes the open scene (scene.new, scene.open, scene.close,
-    /// project.open; code sweep F103, the owner's 'prompt' ruling of 2026-12-10): INVALID_ARGS "the scene has unsaved
-    /// changes: save it or pass discard: true" while a scene is open with unsaved changes and args.discard is not
-    /// true, or does not count (require_current_discard). A scene with no unsaved changes passes, the fresh untitled
-    /// scene of a new session among them.
+    /// project.open, project.close; code sweep F103, the owner's 'prompt' ruling of 2026-12-10): INVALID_ARGS "the
+    /// scene has unsaved changes: save it or pass discard: true" while a scene is open with unsaved changes and
+    /// args.discard is not true, or does not count (require_current_discard). A scene with no unsaved changes passes,
+    /// the fresh untitled scene of a new session among them.
     /// </summary>
     [[nodiscard]] core::result<void> require_clean_or_discard(const command_invocation &invocation);
 
     /// <summary>
-    /// Only project.open and editor.quit abandon a project's waiting import settings.
+    /// Only project.open, project.close, and editor.quit abandon a project's waiting import settings.
     /// </summary>
     [[nodiscard]] core::result<void> require_applied_imports_or_discard(const command_invocation &invocation);
 

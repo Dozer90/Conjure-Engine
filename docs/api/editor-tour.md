@@ -1565,7 +1565,7 @@ the checks when you choose **Continue Without Undo**.
 
 | Menu | Items |
 |---|---|
-| **File** | **New project...**, **Open project...**, **Recent projects**; **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes the project's `.cnjr` file); **Export...**; **Quit** |
+| **File** | **New project...**, **Open project...**, **Recent projects**, **Show Start Screen** (closes the project); **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes the project's `.cnjr` file); **Export...**; **Quit** |
 | **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y), **Create Entity**, **Delete Selection** (Del), and [**Preferences...**](make-it-yours.md) |
 | **Assets** | **Create** with **Folder...**, **Material...**, **Script...** (see [Your first C# script](first-csharp-script.md)), and **Audio** with **Music...** and **Sound...** ([Music and sounds](#music-and-sounds)); **Import...** (a file and the folder to copy it into, which starts as the one open in the Assets panel); **Compile scripts** |
 | **Entity** | **Create Empty** (a root entity), **Create Child** (under the selected entity), and **Shape**, **Light**, **Camera**, **Sprite**, and **Sound**, as in the [Hierarchy](#hierarchy); **Duplicate** (Ctrl+D), **Delete** (Del); **Attach Script...** and **Create Prefab...** for the selected entity; **Focus** (F) |
@@ -1696,8 +1696,8 @@ fixed the same way when Conjure imports its file.
 
 The dot after the scene's name in the menu bar means the scene has changes you have not saved.
 
-The editor asks before anything throws them away: opening or creating a project, opening or creating a scene
-(the Assets panel's double-click included), **Quit**, and closing the window. The **Unsaved Changes** dialog names
+The editor asks before anything throws them away: opening or creating a project, **Show Start Screen**, opening or
+creating a scene (the Assets panel's double-click included), **Quit**, and closing the window. The **Unsaved Changes** dialog names
 the scene and offers three answers:
 
 - **Save** saves the scene, then carries on. A scene without a file goes through **Save Scene As** first; cancelling

@@ -1,0 +1,13 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "project.close",
+    "args": {}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "pending": true
+    }
+  }
+}

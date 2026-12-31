@@ -150,7 +150,13 @@ namespace conjure::editor {
             ) = 0;
 
             /// <summary>
-            /// True after request_open_project until the restart happened.
+            /// Schedules an engine restart without a project for the next frame boundary, which brings the start screen
+            /// back. The current frame finishes on the open project.
+            /// </summary>
+            [[nodiscard]] virtual core::result<void> request_close_project() = 0;
+
+            /// <summary>
+            /// True after request_open_project or request_close_project until the restart happened.
             /// </summary>
             [[nodiscard]] virtual bool has_pending_project_open() const noexcept = 0;
 
