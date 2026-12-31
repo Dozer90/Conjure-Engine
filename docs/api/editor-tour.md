@@ -659,8 +659,10 @@ Drag a prefab or a model from the list or the tiles into your scene, and let go.
 
 - **Into the Scene view,** it lands where you drop it: on the surface under the pointer, or on the ground grid when
   there is none. Over empty sky it lands about as far away as the point the camera turns around. In 2D it keeps its own
-  depth. An outline around the whole picture shows that the view takes it. While [snapping](#snapping) is on, it follows
-  the Move tool's step, whichever tool you use: in 3D along the ground only, so the height stays.
+  depth. An outline around the whole picture shows that the view takes it. With [snapping](#snapping) on, the drop
+  follows the Move tool's step along the grid, whichever tool you use. In 3D the height doesn't snap to the grid.
+  The editor rounds each unsnapped coordinate to the nearest 0.0001 m if it lies between −1,024 m and 1,024 m.
+  It leaves larger distances and snapped coordinates alone.
 - **Into the Hierarchy,** drop it on an entity to make it that entity's child, or on the scene's row or below the rows
   for a root entity. An outline or a line shows the place. It keeps the position saved in the prefab.
 
