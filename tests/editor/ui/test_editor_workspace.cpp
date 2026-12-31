@@ -11626,16 +11626,20 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 return item.kind == kit::widget_kind::LABEL && record.text_of(item) == line;
             });
         };
-        const auto names = editor.project_directory() / "assets/scripts/Generated/UI/UiInstances.g.cs";
+        const auto generated = editor.project_directory() / "assets/scripts/Generated/UI";
+        const auto names = generated / "UiInstances.g.cs";
         const testing::log_capture logs;
 
         SUBCASE("ticked, and the scripts are good") {
             editor_test::use_building_dotnet(editor, tools);
+            // The build starts in the press itself, so its list names the files that Generate UI is about to write.
+            editor_test::write_build_list(
+              editor, {mover_file(editor), names, generated / "GlobalUsings.g.cs", generated / "Hud.g.cs"}
+            );
             generate();
             REQUIRE(std::filesystem::is_regular_file(names));
             CHECK(context.script_compile_pending());
             CHECK(says("UI names updated. Compiling your scripts."));
-            editor_test::write_build_list(editor);
             pump_answer(editor, workspace, scope);
             CHECK(context.scripts()->state() == script_build_state::CURRENT);
             CHECK(says("UI names updated, and your scripts are compiled."));
