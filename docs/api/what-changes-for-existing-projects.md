@@ -151,6 +151,10 @@ alone does not rewrite its numbers.
 
 ### The Camera Picture
 
+- **Post-processing.** A volume with **Priority** above 0 now wins over an existing camera override.
+  To keep the old look, raise [Priority on Post process](post-processing.md#choose-which-settings-win)
+  to match the highest volume priority.
+
 - **Orthographic cameras.** Point lights and spotlights now reach the correct parts of the picture.
   Ambient occlusion keeps the same reach on screen at every depth. Check the lighting near the edges
   of the picture and behind distant objects.
@@ -180,9 +184,13 @@ alone does not rewrite its numbers.
 
 ### Exporting An Existing Game
 
+- **Platform Target.** Choose a target in the [Export window](exporting.md#exporting-your-game) before
+  your first export. The editor remembers the choice for this project after a successful export.
+
 - **Assets used by scripts.** A script field or a complete asset path in a C# string can bring more
   files into the game. Review [what goes into the pack](exporting.md#what-goes-into-the-pack).
-  For paths assembled while the game runs, list the possible files in **Always include**.
+  For paths assembled while the game runs, list the possible files in [Always Export](project-settings.md#assets).
+  Your existing list still works. The project file still calls it `assets.always_include`.
 - **Add-ons.** If you added an add-on while the editor was open, reopen the project before exporting.
   If a preset build was interrupted and there is no finished backup,
   [rebuild the named add-on](exporting.md#c-add-ons) before shipping.
