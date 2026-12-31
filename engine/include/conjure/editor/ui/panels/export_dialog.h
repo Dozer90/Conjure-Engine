@@ -9,8 +9,10 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/types.h"
+#include "conjure/engine/engine_config.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -56,6 +58,8 @@ namespace conjure::editor::ui {
             static constexpr std::string_view STOP_DIALOG_KEY = "stop_export";
 
         private:
+            using backend = engine::rhi_backend_choice;
+
             // Shared with the callbacks the export registers, so a late callback never touches a dead dialog.
             struct export_state;
 
@@ -87,7 +91,13 @@ namespace conjure::editor::ui {
             editor_context *mContext = nullptr;         // the context the running export registered with
             std::string mDirectory = "exported/";
             std::string mName = "";
-            std::optional<usize> mBackend = {};
+            std::function<std::vector<backend>(const editor_context &)> mPlayerBackends = {};
+            std::vector<backend> mTargets = {};
+            std::filesystem::path mTargetRoot = {};
+            std::optional<backend> mBackend = {};
+            std::optional<backend> mSubmittedBackend = {};   // frozen until the answer to Replace
+            bool mRefreshTargets = true;
+            bool mPlayerChanged = false;
             bool mAppendTimecode = false;
             bool mWarned = false;
             core::json::document mSubmitted = {};
@@ -113,7 +123,15 @@ namespace conjure::editor::ui {
             bool mRefused = false;                      // the person's own export did not start: another one runs
 
         public:
+            /// <summary>
+            /// Reads the installed player's graphics choices on opening the form and before dispatch.
+            /// </summary>
             export_dialog();
+
+            /// <summary>
+            /// A host supplying its own project.export provides the graphics choices of the player that command uses.
+            /// </summary>
+            explicit export_dialog(std::function<std::vector<backend>(const editor_context &)> playerBackends);
             ~export_dialog() override;
 
         public:
@@ -231,6 +249,7 @@ namespace conjure::editor::ui {
             void end_export();
             void draw_buttons(editor_context &context);
             void draw_log_file_button(editor_context &context);
+            void refresh_targets(editor_context &context);
             void draw_form(editor_context &context);
             void draw_stop_question(editor_context &context);
             void send_export(editor_context &context, bool replaces);

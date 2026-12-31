@@ -18,6 +18,7 @@
 
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/engine/engine_config.h"
@@ -30,12 +31,14 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::ui {
 
@@ -97,8 +100,31 @@ namespace conjure::editor::ui {
 
         constexpr std::string_view OTHER_EXPORT_TEXT = "Another export is running. Wait for it, or cancel it.";
 
+        constexpr std::string_view NO_PLAYER_TEXT = "The player is missing or incomplete. Reinstall Conjure.";
+        constexpr std::string_view CHANGED_PLAYER_TEXT = "The player has changed. Choose a new platform target.";
+
+        [[nodiscard]] std::string_view target_label(engine::rhi_backend_choice choice) {
+            if (choice == engine::rhi_backend_choice::D3D12) {
+                return "Windows (Direct3D 12)";
+            }
+            return CONJURE_PLATFORM_WINDOWS ? "Windows (Vulkan)" : "Linux (Vulkan)";
+        }
+
         constexpr std::string_view SAFE_MODE_TEXT =
           "The game can't be exported in Safe Mode: the project's scripts and modules are off.";
+
+        [[nodiscard]] std::string_view export_requirement(bool safeMode, bool folder, bool player, bool chosen) {
+            if (safeMode) {
+                return SAFE_MODE_TEXT;
+            }
+            if (!player) {
+                return NO_PLAYER_TEXT;
+            }
+            if (!folder) {
+                return chosen ? "Choose an export folder." : "Choose an export folder and a platform target.";
+            }
+            return chosen ? "" : "Choose a platform target.";
+        }
 
         constexpr std::string_view UNFINISHED_TEXT = "The export did not finish. The folder is as it was before.";
 
@@ -292,7 +318,17 @@ namespace conjure::editor::ui {
     };
 
     export_dialog::export_dialog() :
-        editor_panel("Export", false) {}
+        export_dialog([](const editor_context &context) {
+            if constexpr (CONJURE_PLATFORM_MACOS == 1) {
+                return std::vector<backend>{};
+            } else {
+                return editor::support::player_backends(editor::support::player_directory(context));
+            }
+        }) {}
+
+    export_dialog::export_dialog(std::function<std::vector<backend>(const editor_context &)> playerBackends) :
+        editor_panel("Export", false),
+        mPlayerBackends(std::move(playerBackends)) {}
 
     export_dialog::~export_dialog() {
         // Destroyed mid-export (a project.open restart): nothing would ever release the callbacks otherwise.
@@ -301,6 +337,7 @@ namespace conjure::editor::ui {
 
     void export_dialog::update(editor_context &context) {
         if (!is_open() && !mRunning && !mUnseen) {
+            mRefreshTargets = true;
             leave_steps();
         }
         if (context.export_cancel_flag() == nullptr) {
@@ -433,6 +470,7 @@ namespace conjure::editor::ui {
 
     void export_dialog::leave_steps() {
         if (std::exchange(mShowsSteps, false)) {
+            mRefreshTargets = true;
             mSteps.clear();
             mStatus.clear();
             mFailed = false;
@@ -625,6 +663,27 @@ namespace conjure::editor::ui {
         shell.set_prompt("steps", height_around_steps(tokens) + lay_out_steps(mMostSteps, tokens).height);
     }
 
+    void export_dialog::refresh_targets(editor_context &context) {
+        const auto &root = context.project()->root_directory();
+        if (mTargetRoot != root) {
+            mTargetRoot = root;
+            mBackend.reset();
+            mPlayerChanged = false;
+        }
+        const auto offered = mPlayerBackends ? mPlayerBackends(context) : std::vector<backend>{};
+        mTargets.clear();
+        for (const auto choice : {backend::D3D12, backend::VULKAN}) {
+            if (std::ranges::find(offered, choice) != offered.end()) {
+                mTargets.push_back(choice);
+            }
+        }
+        if (mBackend && std::ranges::find(mTargets, *mBackend) == mTargets.end()) {
+            mBackend.reset();
+            mPlayerChanged = true;
+        }
+        mRefreshTargets = false;
+    }
+
     void export_dialog::draw_form(editor_context &context) {
         const engine::project &project = *context.project();
         kit::prompt_form_row("Folder", true);
@@ -644,12 +703,36 @@ namespace conjure::editor::ui {
           mName,
           {.placeholder = project.game_name(), .height = kit::field_height::REGULAR, .live = true}
         );
-        kit::prompt_form_row("Graphics", false);
-        static constexpr std::array<std::string_view, 4> BACKENDS = {"Auto", "D3D12", "Vulkan", "Null"};
-        usize selected = mBackend.value_or(static_cast<usize>(project.description().rendering.backend));
-        const kit::enum_field_props graphics = {.names = BACKENDS, .height = kit::field_height::REGULAR};
-        if (kit::enum_field(BACKEND_KEY, selected, graphics).committed) {
-            mBackend = selected;
+        // Check the package on entry, not every frame. The selection follows the API, never its row number.
+        if (mRefreshTargets || mTargetRoot != project.root_directory()) {
+            refresh_targets(context);
+        }
+        kit::prompt_form_row("Platform Target", false);
+        {
+            const kit::disabled_scope unavailable(mTargets.empty());
+            std::array<std::string_view, 2> names = {};
+            const usize count = mTargets.size();
+            usize selected = count;
+            for (usize i = 0; i < count; ++i) {
+                names[i] = target_label(mTargets[i]);
+                if (mBackend == mTargets[i]) {
+                    selected = i;
+                }
+            }
+            const kit::enum_field_props targets = {
+                .names = {names.data(), count},
+                .placeholder = "Choose...",
+                .height = kit::field_height::REGULAR
+            };
+            if (kit::enum_field(BACKEND_KEY, selected, targets).committed) {
+                mBackend = mTargets[selected];
+                mPlayerChanged = false;
+            }
+        }
+        if (mTargets.empty()) {
+            support::problem_line(NO_PLAYER_TEXT);
+        } else if (mPlayerChanged) {
+            support::hint_line(CHANGED_PLAYER_TEXT);
         }
         // The checkboxes stand in the fields' column, their rows as close as the others.
         kit::prompt_form_row("", false);
@@ -843,7 +926,12 @@ namespace conjure::editor::ui {
             choices.push_back({
               EXPORT_KEY,
               {.label = "Export", .look = MAIN},
-              context.safe_mode() ? SAFE_MODE_TEXT : std::string_view{}
+              export_requirement(
+                context.safe_mode(),
+                !support::trim_path_text(mDirectory).empty(),
+                !mTargets.empty(),
+                mBackend.has_value()
+              )
             });
         } else if (!mRunning && (mFailed || mStopped)) {
             choices.push_back({BACK_KEY, {.label = "Back"}});
@@ -892,6 +980,7 @@ namespace conjure::editor::ui {
             mStopping = context.export_cancel_flag();
         } else if (!pressed.empty()) {
             leave_steps();
+            mRefreshTargets = true;
             set_open(false);
         }
     }
@@ -959,14 +1048,15 @@ namespace conjure::editor::ui {
         if (mRunning || asks_to_replace() || project == nullptr || context.safe_mode() || directory.empty()) {
             return;
         }
-        const auto backend = mBackend ? static_cast<engine::rhi_backend_choice>(*mBackend)
-                                      : project->description().rendering.backend;
+        // The command also has callers without a form. Keep its project default, including Auto, for them.
+        mSubmittedBackend = mBackend;
+        const auto choice = mSubmittedBackend.value_or(project->description().rendering.backend);
         // Freeze all choices across the Replace question. Editing the form cannot redirect that answer.
         mSubmitted = core::json::object({
           {"directory", directory},
           {"name", mName},
           {"appendTimecode", mAppendTimecode},
-          {"graphicsBackend", engine::to_string(backend)},
+          {"graphicsBackend", engine::to_string(choice)},
           {"checkStartup", context.user_settings().checkGameStartup},
         });
         mReview = std::make_shared<engine::export_review>();
@@ -983,6 +1073,17 @@ namespace conjure::editor::ui {
             return;
         }
         mReplaceFolder.clear();
+        if (mSubmittedBackend) {
+            // Installation can change while the form or the Replace question is open. Never fall through to
+            // the command's no-player export or silently substitute another API.
+            const bool sameProject = mTargetRoot == context.project()->root_directory();
+            refresh_targets(context);
+            if (!sameProject || std::ranges::find(mTargets, *mSubmittedBackend) == mTargets.end()) {
+                mPlayerChanged = true;
+                mReview.reset();
+                return;
+            }
+        }
         show_export(context, false);
         const std::shared_ptr<export_state> state = mState;
         context.register_response_sink(state->clientId, [state](const protocol_response &response) {

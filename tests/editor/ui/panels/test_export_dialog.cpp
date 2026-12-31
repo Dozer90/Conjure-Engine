@@ -5,6 +5,8 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/commands/command_support.h"
+
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 
@@ -12,6 +14,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/command_dispatcher.h"
@@ -137,6 +140,34 @@ namespace {
       std::string_view key
     ) {
         press_item(editor, dialog, scope, recorded(key).id);
+    }
+
+    constexpr std::string_view VULKAN_TARGET = CONJURE_PLATFORM_WINDOWS ? "Windows (Vulkan)" : "Linux (Vulkan)";
+
+    // A private player to read choices from. None of these cases puts a player beside the test executable,
+    // so a real project.export still uses this build's usual no-player path.
+    [[nodiscard]] auto packaged_player(const testing::temp_directory &directory, bool both = false) {
+        for (const auto &entry : editor::support::player_entries()) {
+            CONJURE_REQUIRE_OK(directory.write_text("player/" + entry, "x"));
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/a.spv", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/a.dxil", "x"));
+        const auto row = core::json::object({
+          {"name", "a"}, {"entry", "main"}, {"stage", "pixel"}, {"spirv", "a.spv"}, {"dxil", both ? "a.dxil" : ""}
+        });
+        const auto index = core::json::object({{"version", 1}, {"shaders", core::json::array({row})}});
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/index.json", index.to_string()));
+        return [player = directory.file("player")](const editor_context &) {
+            return editor::support::player_backends(player);
+        };
+    }
+
+    void choose_vulkan(editor_test::headless_editor &editor, export_dialog &dialog, imgui_frame_scope &scope) {
+        press_button(editor, dialog, scope, export_dialog::BACKEND_KEY);
+        const auto *row = find_text(kit::widget_kind::LIST_ROW, VULKAN_TARGET);
+        REQUIRE(row != nullptr);
+        press_item(editor, dialog, scope, row->id);
+        REQUIRE(record().text_of(recorded(export_dialog::BACKEND_KEY)) == VULKAN_TARGET);
     }
 
     void press_escape(editor_test::headless_editor &editor, export_dialog &dialog, imgui_frame_scope &scope) {
@@ -481,6 +512,13 @@ namespace {
         shown_export() {
             dialog.set_open(true);
             draw(3);
+        }
+
+        explicit shown_export(const testing::temp_directory &package) :
+            dialog(packaged_player(package)) {
+            dialog.set_open(true);
+            draw(3);
+            choose_vulkan(editor, dialog, scope);
         }
 
         void draw(u32 count = 2) {
@@ -992,6 +1030,110 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.is_running());
     }
 
+    TEST_CASE("export_dialog - Platform Target waits for a choice and a folder even with one player option") {
+        const testing::temp_directory package = {};
+        editor_test::headless_editor editor = {};
+        auto &projectChoice = editor.context().project()->description().rendering.backend;
+        projectChoice = engine::rhi_backend_choice::D3D12;
+        const auto parked = park_exports(editor);
+        export_dialog dialog(packaged_player(package));
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frames(editor, dialog, scope, 3);
+        REQUIRE(find_text(kit::widget_kind::LABEL, "Platform Target") != nullptr);
+        CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == "Choose...");
+        const auto needs = [&](std::string_view reason) {
+            const auto &button = recorded(export_dialog::EXPORT_KEY);
+            CHECK(button.has(kit::item_state_flags::DISABLED));
+            scope.set_mouse(button.bounds.centre(), false);
+            draw_frames(editor, dialog, scope, 60);
+            CHECK(find_text(kit::widget_kind::LABEL, reason) != nullptr);
+            scope.set_mouse({}, false);
+            draw_frames(editor, dialog, scope);
+        };
+        needs("Choose a platform target.");
+        dialog.set_directory("  \"  \"  ");
+        draw_frames(editor, dialog, scope);
+        needs("Choose an export folder and a platform target.");
+        press_button(editor, dialog, scope, export_dialog::BACKEND_KEY);
+        CHECK(record().count(kit::widget_kind::LIST_ROW) == 1);
+        const auto *only = find_text(kit::widget_kind::LIST_ROW, VULKAN_TARGET);
+        REQUIRE(only != nullptr);
+        press_item(editor, dialog, scope, only->id);
+        needs("Choose an export folder.");
+        CHECK_FALSE(parked->reply.is_valid());
+        dialog.set_directory("builds");
+        draw_frames(editor, dialog, scope);
+        CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        press_button(editor, dialog, scope, export_dialog::EXPORT_KEY);
+        REQUIRE(parked->reply.is_valid());
+        CHECK(parked->args.root()["graphicsBackend"].as_string() == "vulkan");
+        CHECK(projectChoice == engine::rhi_backend_choice::D3D12);
+        succeed(*parked, editor, dialog, scope);
+    }
+
+    TEST_CASE("export_dialog - the player determines the list and the form does not rescan each frame") {
+        const testing::temp_directory package = {};
+        editor_test::headless_editor editor = {};
+        const auto installed = packaged_player(package, true);
+        usize reads = 0;
+        export_dialog dialog([&](const editor_context &context) {
+            ++reads;
+            return installed(context);
+        });
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frames(editor, dialog, scope, 20);
+        CHECK(reads == 1);
+        press_button(editor, dialog, scope, export_dialog::BACKEND_KEY);
+        CHECK(record().count(kit::widget_kind::LIST_ROW) == (CONJURE_PLATFORM_WINDOWS ? 2u : 1u));
+        CHECK(find_text(kit::widget_kind::LIST_ROW, VULKAN_TARGET) != nullptr);
+        const auto *direct = find_text(kit::widget_kind::LIST_ROW, "Windows (Direct3D 12)");
+        CHECK((direct != nullptr) == (CONJURE_PLATFORM_WINDOWS == 1));
+        press_escape(editor, dialog, scope);
+        CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == "Choose...");
+    }
+
+    TEST_CASE("export_dialog - a missing player disables submission and explains the remedy") {
+        const testing::temp_directory package = {};
+        editor_test::headless_editor editor = {};
+        export_dialog dialog(packaged_player(package));
+        REQUIRE(std::filesystem::remove(package.file("player/shaders/index.json")));
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frames(editor, dialog, scope, 3);
+        CHECK(recorded(export_dialog::BACKEND_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(find_text(kit::widget_kind::LABEL, "The player is missing or incomplete. Reinstall Conjure.") != nullptr);
+    }
+
+    TEST_CASE("export_dialog - losing a target before Export or Replace never sends a fallback") {
+        const testing::temp_directory package = {};
+        shown_export shown(package);
+        bool replacing = false;
+        SUBCASE("the form is open") {}
+        SUBCASE("the Replace question is open") {
+            shown.start();
+            REQUIRE(shown.parked->reply.is_valid());
+            shown.parked->reply.fail(
+              protocol_error_code::IO_ERROR, "Export already exists.", core::json::object({{"exportedGame", "game"}})
+            );
+            shown.draw(4);
+            REQUIRE(shown.dialog.asks_to_replace());
+            replacing = true;
+        }
+        REQUIRE(std::filesystem::remove(package.file("player/shaders/a.spv")));
+        shown.press(replacing ? "confirm" : export_dialog::EXPORT_KEY);
+        CHECK_FALSE(shown.dialog.is_running());
+        CHECK_FALSE(shown.parked->reply.is_valid());
+        CHECK_FALSE(shown.dialog.asks_to_replace());
+        CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == "Choose...");
+        CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+    }
+
     TEST_CASE("export_dialog - Export is disabled in Safe Mode, and its tooltip says why") {
         editor_test::headless_editor_options options = {};
         SUBCASE("Safe Mode") {
@@ -999,12 +1141,14 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         }
         SUBCASE("a trusted project") {}
         editor_test::headless_editor editor(options);
-        export_dialog dialog = {};
+        const testing::temp_directory package = {};
+        export_dialog dialog(packaged_player(package));
         dialog.set_open(true);
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
         draw_dialog(editor, dialog, scope);
         draw_dialog(editor, dialog, scope);
+        choose_vulkan(editor, dialog, scope);
         constexpr std::string_view REASON =
           "The game can't be exported in Safe Mode: the project's scripts and modules are off.";
         CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED) == options.safeMode);
@@ -1057,12 +1201,14 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
             return command_outcome{};
         };
         CONJURE_REQUIRE_OK(registry.add(std::move(waiting)));
-        export_dialog dialog = {};
+        const testing::temp_directory package = {};
+        export_dialog dialog(packaged_player(package));
         dialog.set_open(true);
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
         draw_dialog(editor, dialog, scope);
         draw_dialog(editor, dialog, scope);
+        choose_vulkan(editor, dialog, scope);
         // The field starts at the project's relative export folder, in MONO beside its label.
         const std::filesystem::path suggested = "exported/";
         const kit::record_item &field = recorded(field_key(export_dialog::DIRECTORY_KEY));
@@ -1194,7 +1340,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(ended->text == kit::colour_token::MUTED);
     }
 
-    TEST_CASE("export_dialog - the form submits its controls and saves only the startup choice") {
+    TEST_CASE("export_dialog - the form submits its controls and saves the startup choice") {
         editor_test::headless_editor editor(exporting_editor());
         editor.context().set_keeps_column_widths(true);
         editor.context().project()->description().rendering.backend = engine::rhi_backend_choice::VULKAN;
@@ -1214,7 +1360,8 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
             return result;
         };
         CONJURE_REQUIRE_OK(registry.add(std::move(recording)));
-        export_dialog dialog = {};
+        const testing::temp_directory package = {};
+        export_dialog dialog(packaged_player(package));
         dialog.set_open(true);
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
@@ -1223,6 +1370,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
             draw_dialog(editor, dialog, scope);
         };
         frames();
+        choose_vulkan(editor, dialog, scope);
         REQUIRE(find_text(kit::widget_kind::DIALOG, "Export Your Game") != nullptr);
         const auto &cancel = recorded(export_dialog::CANCEL_KEY);
         const auto start = recorded(export_dialog::EXPORT_KEY);
@@ -1633,12 +1781,14 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         testing::log_capture logs = {};
         editor_test::headless_editor editor(exporting_editor());
         (void) editor.ok("scene.save");
-        export_dialog dialog = {};
+        const testing::temp_directory package = {};
+        export_dialog dialog(packaged_player(package));
         dialog.set_open(true);
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
         draw_dialog(editor, dialog, scope);
         draw_dialog(editor, dialog, scope);
+        choose_vulkan(editor, dialog, scope);
         CHECK(record().find(export_dialog::CANCEL_KEY) != nullptr);
         const std::filesystem::path output = editor.project_directory() / "cancelled_export";
         dialog.set_directory(output.generic_string());
@@ -1789,7 +1939,8 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.is_open());
         dialog.set_open(true);
         draw_frames(editor, dialog, scope, 3);
-        CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == "Choose...");
+        CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
         agent.reset();
         CHECK(editor.context().events().client_count() == clientsBefore);
     }
@@ -2598,7 +2749,8 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
     }
 
     TEST_CASE("export_dialog - a refusal marks the step it names, and Back leads to the form as it was") {
-        shown_export shown;
+        const testing::temp_directory package = {};
+        shown_export shown(package);
         u32 opened = 0;
         shown.editor.context().set_file_opener([&opened](const std::filesystem::path &, bool) {
             ++opened;
@@ -2631,6 +2783,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(shown.dialog.failed());
         CHECK(shown.dialog.status().empty());
         CHECK(record().text_of(recorded(field_key(export_dialog::DIRECTORY_KEY))) == "games/Evening Sky");
+        CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == VULKAN_TARGET);
         CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
         CHECK(record().find(export_dialog::BACK_KEY) == nullptr);
         CHECK(record().find(export_dialog::LOG_FILE_KEY) == nullptr);
@@ -2931,7 +3084,8 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
     }
 
     TEST_CASE("export_dialog - Escape closes the window of an export that has ended, and the form comes next") {
-        shown_export shown;
+        const testing::temp_directory package = {};
+        shown_export shown(package);
         shown.start();
         shown.tell("cook_assets");
         SUBCASE("it worked") {
@@ -2948,6 +3102,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         shown.dialog.set_open(true);
         shown.draw(3);
         CHECK(heading() == "Export Your Game");
+        CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == VULKAN_TARGET);
         CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
     }
 }
