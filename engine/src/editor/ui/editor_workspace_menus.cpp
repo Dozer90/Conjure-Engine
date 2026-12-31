@@ -683,6 +683,10 @@ namespace conjure::editor::ui {
     }
 
     bool editor_workspace::request_close(editor_context &context) {
+        // No preview edits to resolve. Show any normal save question over the level it belongs to.
+        while (context.viewed_prefab()) {
+            context.leave_prefab();
+        }
         if (mPending.has_value() || mSaveAsPending) {
             // A question is up already: the user answers it first.
             return true;

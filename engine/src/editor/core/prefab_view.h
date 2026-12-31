@@ -23,6 +23,7 @@ namespace conjure::editor {
         u64 token = 0;
         std::string name = {};
         std::string path = {};
+        std::string previousTitle = {};
         bool fromModel = false;
         scene_assets assets = {};
         ecs::world world;

@@ -12,6 +12,8 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/ecs/scheduler.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/project.h"
+#include "conjure/platform/window.h"
 #include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/transform_system.h"
 
@@ -95,6 +97,14 @@ namespace conjure::editor {
         view->assets.hold(made.assetIds);
         view->selected = view->root;
         view->focus(view->root);
+        if (auto *window = engine_context().window) {
+            view->previousTitle = window->title();
+            const auto *owner = project();
+            const std::string title = std::format(
+              "{} — Prefab — {}", view->name, owner ? owner->description().name : "Conjure"
+            );
+            window->set_title(title);
+        }
         view->token = ++mNextPrefabView;
         mPrefabViews.push_back(std::move(view));
         return core::status::success();
@@ -102,6 +112,9 @@ namespace conjure::editor {
 
     void editor_context::leave_prefab() {
         if (!mPrefabViews.empty()) {
+            if (auto *window = engine_context().window) {
+                window->set_title(mPrefabViews.back()->previousTitle);
+            }
             mPrefabViews.pop_back();
         }
     }

@@ -5,6 +5,7 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/entity_menu.h"
+#include "editor/ui/prefab_screen.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/entity_ref.h"
@@ -442,6 +443,13 @@ namespace conjure::editor::ui {
         }
         // Beginning a rename can refresh a filtered cache.
         const std::span<const hierarchy_row> rows = mCache.rows();
+        if (events.open && *events.open > 0 && *events.open - 1 < rows.size()) {
+            const auto target = rows[*events.open - 1].entity;
+            if (const auto *copy = scene.world().get<const scene::prefab_instance>(target)) {
+                request_prefab_view(context, copy->prefab.id());
+            }
+            return;
+        }
         if (events.activate.has_value() && *events.activate > 0 && *events.activate - 1 < rows.size()) {
             const std::string guid = guid_text(scene, rows[*events.activate - 1].entity);
             support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
@@ -609,6 +617,9 @@ namespace conjure::editor::ui {
                     row.count = write_number(texts.count, entry.children, {});
                 }
                 row.hint = hint_of(entry);
+                if (!playing && has_flag(entry.flags, hierarchy_row_flags::PREFAB_INSTANCE)) {
+                    row.openHint = "Open Prefab";
+                }
                 if (!dragged.is_null() && lies_under(rows, cacheIndex, dragged)) {
                     row.drops = kit::tree_drop_flags::NONE;
                 }

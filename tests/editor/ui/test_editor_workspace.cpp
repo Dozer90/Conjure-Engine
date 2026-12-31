@@ -6,6 +6,7 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/prefab_view.h"
 #include "editor/core/project_rename.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
@@ -51,6 +52,7 @@
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/kit/views.h"
 #include "conjure/editor/kit/widget.h"
 #include "conjure/editor/panel_desc.h"
 #include "conjure/editor/play_controller.h"
@@ -85,6 +87,7 @@
 #include "conjure/engine/game_screen.h"
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
+#include "conjure/platform/window.h"
 #include "conjure/scene/scene.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
@@ -1365,6 +1368,75 @@ TEST_SUITE("editor/ui/editor_workspace") {
     /*===========================================================================*/
     /*===========================================================================*/
     // Panels
+
+    TEST_CASE("editor_workspace - the instance arrow and Back preserve the level and its open branches") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Lamp");
+        (void) editor.create_entity("Bulb", root);
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "lamp"}}));
+        const auto other = editor.create_entity("Table");
+        select_only(editor, other);
+        auto &context = editor.context();
+        const auto steps = context.undo().size();
+        const auto selected = context.selection().primary();
+        const auto lamp = context.scene().find_guid(core::uuid::parse(root).value());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto clickAt = [&](math::vec2 point) {
+            for (const bool down : {false, true, false}) {
+                scope.set_mouse(point, down);
+                frame();
+            }
+        };
+        frame();
+        frame();
+        REQUIRE(workspace.show_panel("hierarchy"));
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        panel.cache().set_expanded(context.scene(), lamp, true);
+        frame();
+        frame();
+        const auto position = context.camera().position();
+        auto *window = context.engine_context().window;
+        const std::string title(window ? window->title() : std::string_view{});
+        const auto &record = uiKit.kit().record();
+        const auto rows = record.items();
+        const auto item = std::ranges::find_if(rows, [&](const kit::record_item &row) {
+            return row.kind == kit::widget_kind::TREE_ROW && record.text_of(row).starts_with("Lamp");
+        });
+        REQUIRE(item != rows.end());
+        kit::tree_row copy = {};
+        copy.openHint = "Open Prefab";
+        const auto parts = kit::arrange_tree_row(copy, item->bounds, uiKit.kit().metrics(), uiKit.kit().tokens());
+        clickAt(parts.open.centre());
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK(view.id.to_string() == made.root()["uuid"].as_string());
+        if (window) {
+            CHECK(window->title().find("lamp") != std::string_view::npos);
+        }
+        frame();
+        frame();
+        CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &row) {
+            return record.text_of(row) == view.path;
+        }));
+        CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &row) {
+            return record.text_of(row) == "Read-only.";
+        }));
+        view.camera.orbit(0.3f, 0.2f);
+        clickAt(CONJURE_REQUIRE_NOT_NULL(record.find("prefab_back")).bounds.centre());
+        REQUIRE(context.viewed_prefab() == nullptr);
+        frame();
+        CHECK(context.selection().primary() == selected);
+        CHECK(context.camera().position() == position);
+        CHECK(panel.cache().is_expanded(context.scene(), lamp));
+        CHECK(context.undo().size() == steps);
+        CHECK(context.scene_dirty());
+        if (window) {
+            CHECK(window->title() == title);
+        }
+    }
 
     TEST_CASE("editor_workspace - unfinished Intensity calculations stay in their own scene and Play session") {
         editor_test::headless_editor editor = {};

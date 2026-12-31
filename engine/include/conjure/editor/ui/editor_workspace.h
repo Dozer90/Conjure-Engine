@@ -90,6 +90,7 @@ namespace conjure::editor::ui {
     struct layout_menu_state;
     struct layout_snapshot;
     class new_project_form;
+    class prefab_screen;
 
     namespace project_flow {
         enum class project_template : u8;
@@ -270,6 +271,7 @@ namespace conjure::editor::ui {
             toolbar_panel mToolbar = {};
             status_bar mStatusBar = {};
             start_screen mStartScreen = {};
+            std::unique_ptr<prefab_screen> mPrefabScreen = {};
             std::optional<pending_action> mPending = std::nullopt;  // what a scene, export or import question holds
             std::vector<std::string> mSceneList = {};   // project.list_scenes, read when Open scene opens
             std::vector<std::string> mPanelsToHide = {};    // the Window menu's hides, done once the panels drew
@@ -910,7 +912,7 @@ namespace conjure::editor::ui {
             void save_layout_now(editor_context &context);
             // The workspace's calls into ImGui's docking and settings, beside the layout code (the one file of the
             // workspace the kit-only rule lets reach ImGui), so the rest of it draws with the kit alone.
-            void submit_dockspace() const;
+            void submit_dockspace(bool keepAlive = false) const;
             [[nodiscard]] static bool layout_save_due() noexcept;
             static void focus_next_window() noexcept;
             [[nodiscard]] static u64 imgui_frame() noexcept;

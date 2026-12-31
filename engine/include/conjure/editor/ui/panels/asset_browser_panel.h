@@ -56,7 +56,7 @@
 // - The pointer resting on a row shows its whole path and, for an asset, its uuid. A double click on a row, or Enter on
 //   the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of the workspace
 //   (take_open_scene_request), which opens it as File > Open scene does, asking first while the open scene has unsaved
-//   changes. A prefab is instantiated into the open scene (prefab.instantiate). A script opens by path (script.open).
+//   changes. A prefab opens its own read-only view. A script opens by path (script.open).
 //   Other files request Properties. A selection follows in that tab only while it is open and unlocked.
 // - An asset's context menu (the right button released over it, which also selects it) starts with Properties.
 //   Scripts then have Open script and Show in folder, followed by a separator. The usual items are Reimport, Change
@@ -392,11 +392,13 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Opens an asset as a double click on its row does: a scene (".scene.json") becomes the request the
-            /// workspace takes (take_open_scene_request), a prefab (".prefab.json") is instantiated into the open scene
-            /// through prefab.instantiate, and a script opens by path through script.open. Other files and prefabs
-            /// without an open scene ask for Properties. Returns whether the asset was asked to open.
+            /// workspace takes (take_open_scene_request), a prefab opens in a separate view, and a script opens
+            /// by path through script.open. Other files ask for Properties. Returns whether an open was requested.
             /// </summary>
             bool open_asset(editor_context &context, std::string_view path, std::string_view uuid);
+
+            /// <summary>Instantiate places a copy in the level, waiting for outstanding imports when needed.</summary>
+            bool instantiate(editor_context &context, std::string_view uuid);
 
             /// <summary>
             /// Takes the scene the panel last asked to open (its asset path), once: the workspace opens it through

@@ -579,6 +579,11 @@ namespace conjure::editor {
                 return mPrefabViews.empty() ? nullptr : mPrefabViews.back().get();
             }
 
+            /// <summary>Number of prefab documents above the level, including the one on screen.</summary>
+            [[nodiscard]] usize prefab_depth() const noexcept {
+                return mPrefabViews.size();
+            }
+
             /// <summary>Returns to the preceding document without reopening or saving either one.</summary>
             void leave_prefab();
 

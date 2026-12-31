@@ -985,13 +985,13 @@ namespace conjure::editor::ui {
         }
     }
 
-    void editor_workspace::submit_dockspace() const {
+    void editor_workspace::submit_dockspace(bool keepAlive) const {
         // The dockspace lays out and submits the docked nodes' tab bars: in the dock chrome's font and metrics.
         const kit::dockspace_scope chrome{};
         ImGui::DockSpaceOverViewport(
           static_cast<ImGuiID>(dockspace_id()),
           ImGui::GetMainViewport(),
-          ImGuiDockNodeFlags_PassthruCentralNode
+          keepAlive ? ImGuiDockNodeFlags_KeepAliveOnly : ImGuiDockNodeFlags_PassthruCentralNode
         );
     }
 

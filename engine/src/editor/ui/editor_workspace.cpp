@@ -9,6 +9,7 @@
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/new_project_form.h"
 #include "editor/ui/own_layouts.h"
+#include "editor/ui/prefab_screen.h"
 #include "editor/ui/safe_mode_bar.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -301,6 +302,10 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::update(editor_context &context) {
+        // Panel updates queue the Game picture and the previous frame's Scene camera.
+        if (context.viewed_prefab()) {
+            return;
+        }
         sync_module_panels(context);
         for (panel_instance &entry : mInstances) {
             entry.panel->update(context);
@@ -338,6 +343,20 @@ namespace conjure::editor::ui {
         }
         // The dock chrome on this frame's context: the floating nodes of the next NewFrame take its font and metrics.
         mDockChrome.begin_frame();
+        if (context.viewed_prefab()) {
+            // Keep the level's docking nodes, panel caches, selection, and camera parked together.
+            submit_dockspace(true);
+            if (!mPrefabScreen) {
+                mPrefabScreen = std::make_unique<prefab_screen>();
+            }
+            mPrefabScreen->draw(context);
+            draw_dialogs(context);
+            draw_import_wait(context);
+            draw_prompts();
+            ++mFramesDrawn;
+            return;
+        }
+        mPrefabScreen.reset();
         // A panel hidden since the last frame ended (an agent, a module) leaves its node before the dockspace lays
         // the node's bar out.
         retire_closed_tabs();

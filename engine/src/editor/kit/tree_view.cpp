@@ -371,10 +371,13 @@ namespace conjure::editor::kit {
             }
             if (!item.disabled()) {
                 take_pointer(index, row, parts, item);
-                if (!row.payload.empty() && !renaming) {
-                    (void) detail::carry_row(row.payload, row.name);
-                } else {
-                    take_drag(index, row, identity);
+                const auto &down = context.IO.MouseClickedPos[ImGuiMouseButton_Left];
+                if (row.openHint.empty() || !parts.open.contains(math::vec2(down.x, down.y))) {
+                    if (!row.payload.empty() && !renaming) {
+                        (void) detail::carry_row(row.payload, row.name);
+                    } else {
+                        take_drag(index, row, identity);
+                    }
                 }
                 // A drag that began on this row this frame is its own: never dropped on itself.
                 if (!(mDragging && identity == mDragKey)) {
@@ -395,7 +398,7 @@ namespace conjure::editor::kit {
         // The keys that need the keyboard's row are resolved at it: where its row is drawn now, once it was drawn.
         const bool cursorRow = mCursorStartId != 0 ? rowId == mCursorStartId : index == mCursor;
         const bool waiting = mPendingKey == pending_key::LEFT || mPendingKey == pending_key::RIGHT ||
-          mPendingKey == pending_key::ENTER;
+          mPendingKey == pending_key::ENTER || mPendingKey == pending_key::OPEN;
         if (cursorRow && waiting) {
             resolve_key(index, row);
         }
@@ -405,13 +408,14 @@ namespace conjure::editor::kit {
         }
 
         // A row's hint shows while the pointer rests on its trailing parts (what a badge or the change dot means).
-        if (!row.hint.empty() && !renaming && item.hovered()) {
+        if ((!row.hint.empty() || !row.openHint.empty()) && !renaming && item.hovered()) {
             const ImVec2 pointer = ImGui::GetIO().MousePos;
             const rect trailing = trailing_of(parts, bounds);
             const math::vec2 at(pointer.x, pointer.y);
-            if ((row.heading || trailing.contains(at) || status.contains(at)) &&
+            const bool open = !row.openHint.empty() && parts.open.contains(at);
+            if ((open || (!row.hint.empty() && (row.heading || trailing.contains(at) || status.contains(at)))) &&
                 detail::tooltip_due(ImGuiHoveredFlags_None)) {
-                show_tooltip(row.hint);
+                show_tooltip(open ? row.openHint : row.hint);
             }
         }
 
@@ -437,6 +441,11 @@ namespace conjure::editor::kit {
             paint.fill(parts.fill, look.fill, radius);
             if (look.line != colour_token::CLEAR) {
                 paint.stroke(parts.fill, look.line, radius);
+            }
+            if (!row.openHint.empty()) {
+                const f32 size = tokens.px(metric::ICON);
+                const math::vec2 corner(parts.open.min.x, centre_in(bounds.min.y, bounds.height(), size));
+                paint.icon(CHEVRON_ICON, corner, size, look.ink(colour_token::BODY_TEXT), icon_turn::QUARTER);
             }
             if (row.hasChildren) {
                 const f32 size = tokens.px(metric::ICON_TINY);
@@ -642,6 +651,7 @@ namespace conjure::editor::kit {
         const bool enterMain = tree_key(ImGuiKey_Enter);
         const bool enterKeypad = tree_key(ImGuiKey_KeypadEnter);
         const bool enter = enterMain || enterKeypad;
+        const bool open = tree_key(ImGuiMod_Ctrl | ImGuiKey_Enter);
         const usize rows = mProps.rows;
         if (rows == 0) {
             return;
@@ -702,6 +712,8 @@ namespace conjure::editor::kit {
             mPendingKey = pending_key::LEFT;
         } else if (right) {
             mPendingKey = pending_key::RIGHT;
+        } else if (open) {
+            mPendingKey = pending_key::OPEN;
         } else if (enter) {
             mPendingKey = pending_key::ENTER;
         }
@@ -751,6 +763,12 @@ namespace conjure::editor::kit {
     void tree_view::resolve_key(usize index, const tree_row &row) {
         const pending_key key = mPendingKey;
         mPendingKey = pending_key::NONE;
+        if (key == pending_key::OPEN) {
+            if (!row.openHint.empty()) {
+                mEvents.open = index;
+            }
+            return;
+        }
         if (key == pending_key::ENTER) {
             mEvents.activate = index;
             return;
@@ -870,6 +888,13 @@ namespace conjure::editor::kit {
         const ImGuiIO &io = context.IO;
         const math::vec2 down(io.MouseClickedPos[ImGuiMouseButton_Left].x, io.MouseClickedPos[ImGuiMouseButton_Left].y);
         const bool byKeyboard = context.NavActivateId == item.id();
+        if (!byKeyboard && !row.openHint.empty() && parts.open.contains(down) &&
+          (item.pressed() || ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) {
+            if (item.pressed() && parts.open.contains(math::vec2(io.MousePos.x, io.MousePos.y))) {
+                mEvents.open = index;
+            }
+            return;
+        }
         const bool onChevron = row.hasChildren && !byKeyboard && parts.chevron.contains(down);
         if (item.pressed()) {
             if (onChevron) {

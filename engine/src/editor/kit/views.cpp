@@ -282,6 +282,11 @@ namespace conjure::editor::kit {
         // pinned row keeps the dot's column too, so its pin always sits left of it.
         f32 end = parts.fill.max.x - view_px(VIEW_ROW_PADDING, tokens);
         bool trailing = false;
+        if (!row.openHint.empty()) {
+            const f32 side = tokens.px(metric::ICON);
+            parts.open = rect{math::vec2(end - side, area.min.y), math::vec2(end, area.max.y)};
+            end -= side + gap;
+        }
         if (row.changed || row.markers || row.pinned) {
             const f32 dot = tokens.px(metric::DOT);
             parts.dot = square_at(end - dot, area, dot);
@@ -332,7 +337,7 @@ namespace conjure::editor::kit {
         }
         // The pin's column took GAP_ICON_TEXT after it; the name keeps GAP_ROW from the trailing parts in every case.
         const f32 nameGap = joined ? gap - tokens.px(metric::GAP_ICON_TEXT) : gap;
-        const f32 nameEnd = trailing ? end - nameGap : parts.fill.max.x - view_px(VIEW_ROW_PADDING, tokens);
+        const f32 nameEnd = trailing ? end - nameGap : end;
         parts.name = rect{math::vec2(nameStart, area.min.y), math::vec2(std::max(nameStart, nameEnd), area.max.y)};
         return parts;
     }

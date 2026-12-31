@@ -410,6 +410,7 @@ namespace {
     struct tree_log {
         std::vector<tree_select> selects = {};
         std::vector<tree_toggle> toggles = {};
+        std::vector<usize> opens = {};
         std::vector<usize> activates = {};
         std::vector<usize> contexts = {};
         std::vector<tree_drop> drops = {};
@@ -421,6 +422,9 @@ namespace {
             }
             if (events.toggle.has_value()) {
                 toggles.push_back(*events.toggle);
+            }
+            if (events.open.has_value()) {
+                opens.push_back(*events.open);
             }
             if (events.activate.has_value()) {
                 activates.push_back(*events.activate);
@@ -440,6 +444,7 @@ namespace {
         void clear() {
             selects.clear();
             toggles.clear();
+            opens.clear();
             activates.clear();
             contexts.clear();
             drops.clear();
@@ -1591,6 +1596,40 @@ TEST_SUITE("editor/kit/views") {
         CHECK(tree.log.selects[1] == tree_select{3, select_mode::TOGGLE});
         CHECK(tree.log.selects[2] == tree_select{3, select_mode::RANGE});
         CHECK(tree.log.selects[3] == tree_select{1, select_mode::RANGE_ADD});
+        CHECK(tree.log.toggles.empty());
+        CHECK(tree.log.activates.empty());
+    }
+
+    TEST_CASE("tree_view - the open arrow and Ctrl Enter open a source separately from selection and folding") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.rows[3].openHint = "Open Prefab";
+        const std::function<void()> body = [&] { tree.draw(); };
+        frames(frame, body, 2);
+        const auto *board = item_with(frame, widget_kind::TREE_ROW, "Board");
+        REQUIRE(board != nullptr);
+        const auto bounds = board->bounds;
+        const auto parts = arrange_tree_row(tree.rows[3], bounds, frame.kit().metrics(), frame.kit().tokens());
+        click(frame, parts.open.centre(), body);
+        wait(frame, body);
+        CHECK(tree.log.opens == std::vector<usize>{3});
+        CHECK(tree.log.selects.empty());
+        CHECK(tree.log.toggles.empty());
+        CHECK(tree.log.activates.empty());
+
+        click(frame, bounds.centre(), body);
+        wait(frame, body);
+        REQUIRE(tree.cursor == 3);
+        tree.log.clear();
+        kit_test::key(ImGuiMod_Ctrl, true);
+        frames(frame, body);
+        press(frame, ImGuiKey_Enter, body);
+        kit_test::key(ImGuiMod_Ctrl, false);
+        frames(frame, body);
+        CHECK(tree.log.opens == std::vector<usize>{3});
+        CHECK(tree.log.selects.empty());
         CHECK(tree.log.toggles.empty());
         CHECK(tree.log.activates.empty());
     }

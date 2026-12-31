@@ -13,6 +13,7 @@
 #include "editor/ui/panels/asset_folders.h"
 #include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/asset_tile.h"
+#include "editor/ui/prefab_screen.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -1627,14 +1628,22 @@ namespace conjure::editor::ui {
         mConfirmOpenRequested = false;
     }
 
+    bool asset_browser_panel::instantiate(editor_context &context, std::string_view uuid) {
+        if (!context.has_scene() || context.viewed_prefab()) {
+            return false;
+        }
+        instantiate_prefab(context, uuid);
+        return true;
+    }
+
     bool asset_browser_panel::open_asset(editor_context &context, std::string_view path, std::string_view uuid) {
         if (core::str::ends_with(path, SCENE_SUFFIX)) {
             // Not scene.open from here: the workspace opens it behind its unsaved-changes question.
             mOpenSceneRequest = std::string(path);
             return true;
         }
-        if (core::str::ends_with(path, PREFAB_SUFFIX) && context.has_scene()) {
-            instantiate_prefab(context, uuid);
+        if (core::str::iends_with(path, PREFAB_SUFFIX)) {
+            request_prefab_view(context, core::uuid::parse(uuid).value_or(core::uuid{}));
             return true;
         }
         const assets::asset_database *database = context.asset_database();
@@ -2866,9 +2875,9 @@ namespace conjure::editor::ui {
         }
         if (core::str::ends_with(row.path, PREFAB_SUFFIX)) {
             // A disabled item never presses, not even through an activation by id.
-            const kit::menu_item_props instantiate = {.label = "Instantiate", .enabled = context.has_scene()};
-            if (kit::menu_item(INSTANTIATE_ITEM, instantiate)) {
-                instantiate_prefab(context, row.uuid);
+            const kit::menu_item_props place = {.label = "Instantiate", .enabled = context.has_scene()};
+            if (kit::menu_item(INSTANTIATE_ITEM, place)) {
+                (void) instantiate(context, row.uuid);
             }
         }
         draw_location(context, row.path, &row);

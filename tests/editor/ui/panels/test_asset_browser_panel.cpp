@@ -1358,7 +1358,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(editor.context().imports().progress().remaining == 1);
         asset_browser_panel panel = {};
         const usize undoSteps = editor.context().undo().size();
-        CHECK(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
+        CHECK(panel.instantiate(editor.context(), prefab));
         CHECK(editor.context().undo().size() == undoSteps);
         editor.pump(1);
         CHECK_FALSE(editor.context().imports().has_waiting_action());
@@ -1376,7 +1376,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         editor_test::loopback_session session(editor);
         editor_test::put_off_pictures(editor, 0);
         asset_browser_panel panel = {};
-        CHECK(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
+        CHECK(panel.instantiate(editor.context(), prefab));
         background_imports &imports = editor.context().imports();
         REQUIRE(imports.has_waiting_action());
         // Sent while the prefab waits, so it runs first.
@@ -1390,6 +1390,52 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.ok("entity.find", core::json::object({{"name", "Cell"}})).root()["total"].as_u64(9) == 0);
         CHECK(imports.take_refusal().starts_with("The prefab was not placed"));
         CHECK(imports.take_refusal().empty());
+    }
+
+    TEST_CASE("asset_browser_panel - a double click waits for the prefab in that scene and project only") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        make_prefab(editor);
+        const auto other = editor.project_directory() / "second";
+        editor_test::write_project(other, "second");
+        editor.trust_project(other);
+        editor_test::loopback_session session(editor);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto file = editor.project_directory() / "assets" / "prefabs" / "cell.prefab.json";
+        std::ofstream(file, std::ios::binary | std::ios::app) << "\n\n";
+        editor_test::put_off_pictures(editor, 0);
+        auto &context = editor.context();
+        const usize steps = context.undo().size();
+        double_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
+        REQUIRE(context.imports().has_waiting_action());
+        REQUIRE(context.viewed_prefab() == nullptr);
+
+        SUBCASE("the same scene") {
+            REQUIRE(editor_test::pump_until(editor, [&] { return context.viewed_prefab() != nullptr; }));
+            CHECK(context.undo().size() == steps);
+            context.leave_prefab();
+        }
+        SUBCASE("the scene changed") {
+            const auto scene = core::json::object({{"name", "other"}, {"path", "scenes/o.scene.json"}});
+            REQUIRE(session.request("scene.new", scene).ok);
+            CHECK(context.scene_path() == "assets://scenes/o.scene.json");
+        }
+        SUBCASE("the project changed") {
+            const auto project = core::json::object({{"path", other.generic_string()}, {"discard", true}});
+            REQUIRE(session.request("project.open", project).ok);
+            REQUIRE(editor_test::pump_until(editor, [&] {
+                return context.project() && context.project()->description().name == "second";
+            }));
+        }
+        REQUIRE(editor_test::pump_until(editor, [&] { return !context.imports().has_waiting_action(); }));
+        CHECK(context.viewed_prefab() == nullptr);
+        // Selection can follow into an already open Properties tab. Activation must not open it.
+        const auto following = panel.take_properties_request();
+        if (following) {
+            CHECK_FALSE(following->open);
+        }
     }
 
     TEST_CASE("asset_browser_panel - lists the assets mount only, never the rows of another mount") {
@@ -3441,6 +3487,11 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         double_click(editor, panel, scope, row_of(editor, panel, scope, TEST_SCENE));
         CHECK(panel.take_open_scene_request() == std::optional<std::string>(std::string(TEST_SCENE)));
         double_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
+        REQUIRE(editor.context().viewed_prefab() != nullptr);
+        CHECK(editor.context().undo().size() == steps);
+        editor.context().leave_prefab();
+        const usize cell = row_of(editor, panel, scope, "prefabs/cell.prefab.json");
+        click_asset_menu(editor, panel, scope, cell, asset_browser_panel::INSTANTIATE_ITEM);
         CHECK(editor.context().undo().size() == steps + 1);
         CHECK(attempts == 1);
 
@@ -3926,7 +3977,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "second"));
     }
 
-    TEST_CASE("asset_browser_panel - a click selects a row, a double click asks for a scene, instantiates a prefab") {
+    TEST_CASE("asset_browser_panel - a click selects a row, a double click opens a scene or prefab") {
         editor_test::headless_editor editor = {};
         make_prefab(editor);
         (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
@@ -3947,10 +3998,15 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(panel.take_open_scene_request() == std::optional<std::string>(std::string(TEST_SCENE)));
         CHECK_FALSE(panel.take_open_scene_request().has_value());
         CHECK(editor.context().scene_path() == "assets://scenes/other.scene.json");
-        // On the prefab: an instance of it in the open scene, one undo step.
+        // Only the explicit Instantiate action adds a copy and an Undo step.
         const usize undoSteps = editor.context().undo().size();
         double_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
         CHECK(panel.selected_path().ends_with("prefabs/cell.prefab.json"));
+        REQUIRE(editor.context().viewed_prefab() != nullptr);
+        CHECK(editor.context().undo().size() == undoSteps);
+        editor.context().leave_prefab();
+        const usize prefab = row_of(editor, panel, scope, "prefabs/cell.prefab.json");
+        click_asset_menu(editor, panel, scope, prefab, asset_browser_panel::INSTANTIATE_ITEM);
         CHECK(editor.context().undo().size() == undoSteps + 1);
     }
 
@@ -4016,19 +4072,25 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(panel.open_asset(editor.context(), TEST_SCENE, uuid_of(editor, TEST_SCENE)));
         CHECK(panel.take_open_scene_request() == std::optional<std::string>(std::string(TEST_SCENE)));
         const usize undoSteps = editor.context().undo().size();
-        CHECK(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
+        CHECK(panel.instantiate(editor.context(), prefab));
         CHECK(editor.context().undo().size() == undoSteps + 1);
         CHECK_FALSE(panel.take_properties_request().has_value());
-        CHECK(panel.open_asset(editor.context(), "assets://one.png", prefab));
-        REQUIRE(panel.take_properties_request().has_value());
-        // Without a scene a prefab opens Properties too, without a refused instantiation.
-        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
-        const testing::log_capture logs;
         CHECK(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
+        REQUIRE(editor.context().viewed_prefab() != nullptr);
+        CHECK_FALSE(panel.take_properties_request().has_value());
+        editor.context().leave_prefab();
+        CHECK(panel.open_asset(editor.context(), "assets://one.png", prefab));
         const auto request = panel.take_properties_request();
         REQUIRE(request.has_value());
         CHECK(request->open);
         CHECK(request->uuid == prefab);
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        const testing::log_capture logs;
+        CHECK(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
+        REQUIRE(editor.context().viewed_prefab() != nullptr);
+        CHECK_FALSE(panel.take_properties_request().has_value());
+        CHECK_FALSE(editor.context().has_scene());
+        editor.context().leave_prefab();
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 

@@ -153,6 +153,7 @@ namespace conjure::editor::kit {
                                                 // siblings' (an entity of no particular type)
         std::string_view nameDotKey = {};       // status dot after the name, separate from the Play marker columns
         std::string_view payload = {};          // external drag, shared with table rows and grid tiles
+        std::string_view openHint = {};         // nonempty adds a separate right arrow (Ctrl+Enter)
     };
 
     /// <summary>
@@ -171,6 +172,7 @@ namespace conjure::editor::kit {
         rect count = {};
         rect pin = {};
         rect dot = {};
+        rect open = {};
 
         [[nodiscard]] bool operator==(const tree_row_parts &) const = default;
     };
@@ -264,6 +266,7 @@ namespace conjure::editor::kit {
     struct tree_view_events {
         std::optional<tree_select> select = std::nullopt;
         std::optional<tree_toggle> toggle = std::nullopt;
+        std::optional<usize> open = std::nullopt;       // the trailing arrow, independent of activation
         std::optional<usize> activate = std::nullopt;   // a double click or Enter on a row
         std::optional<usize> context = std::nullopt;    // the right button released where it went down: the row, or
                                                         // NO_VIEW_ROW below the rows (the caller opens its menu)
@@ -334,6 +337,7 @@ namespace conjure::editor::kit {
                 LEFT,
                 RIGHT,
                 ENTER,
+                OPEN,
                 FIRST_CHILD
             };
 
