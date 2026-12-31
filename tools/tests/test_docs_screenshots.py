@@ -116,6 +116,11 @@ FAKE_EDITOR = textwrap.dedent("""\
         if request["cmd"] == "script.write":
             script = pathlib.Path(arguments[arguments.index("--project") + 1], "assets", request["args"]["path"])
             script.write_text(request["args"]["source"], encoding="utf-8")
+        if request["cmd"] == "project.create":
+            for name in request["args"].get("starter", []):
+                script = pathlib.Path(request["args"]["path"], "assets", name + ".cs")
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text("class " + name + " {}", encoding="utf-8")
         if request["cmd"] == "script.compile":
             seq += 1
             print(json.dumps({"event": "script.compiled", "seq": seq, "frame": 1, "data": {}}), flush=True)
@@ -533,6 +538,36 @@ class CommandFileTests(TestCase):
             f"{shots.COMMAND_FILE_NAME}: request 2: waitFrames must be a whole number from 0"])
         self.assertEqual(self.load({"vars": [], "requests": []})[1],
                          [f"{shots.COMMAND_FILE_NAME}: vars must be an object of names and their values"])
+
+    def test_a_page_s_files_lie_in_folders_of_their_own(self) -> None:
+        files = {"Old Game/scripts/Door.cs": "class Door {}", "Old Game/assets/note.txt": "", "Empty Game/": ""}
+        commands, problems = self.load({"files": files, "requests": []})
+        self.assertEqual((problems, commands.files), ([], files))
+        self.assertEqual(self.load({"requests": []})[0].files, {})
+        write_json(self.tree.root / "samples" / "demo" / "demo.cnjr", {"name": "demo"})
+        for name in ("Door.cs", "/", "../", "Demo/", "../out/Door.cs", "C:/out/Door.cs", "/out/Door.cs",
+                     "Demo/assets/Door.cs", f"{shots.TOOL_FOLDER}/Door.cs"):
+            with self.subTest(name):
+                commands, problems = self.load({"project": "samples/demo", "files": {name: ""}, "requests": []})
+                self.assertIsNone(commands)
+                self.assertEqual(problems, [f"{shots.COMMAND_FILE_NAME}: files: {name!r} must lie in a folder of its "
+                                            "own below the run root"])
+        for text in (1, {"copy": "a", "too": "b"}, {}):
+            self.assertEqual(self.load({"files": {"Old Game/Door.cs": text}, "requests": []})[1],
+                             [f"{shots.COMMAND_FILE_NAME}: files: Old Game/Door.cs must be a text or a copy"])
+        picture = self.tree.root / "samples" / "demo" / "demo.cnjr"
+        commands, problems = self.load({"files": {"Art/Demo.cnjr": {"copy": "samples/demo/demo.cnjr"}},
+                                        "requests": []})
+        self.assertEqual((problems, commands.files), ([], {"Art/Demo.cnjr": picture}))
+        for source in ("samples/demo", "samples/demo/none.jxl", "../demo.cnjr", 1):
+            with self.subTest(source):
+                self.assertEqual(self.load({"files": {"Art/Demo.cnjr": {"copy": source}}, "requests": []})[1],
+                                 [f"{shots.COMMAND_FILE_NAME}: files: Art/Demo.cnjr must copy a file of the "
+                                  f"repository (got {source!r})"])
+        self.assertEqual(self.load({"files": {"Empty Game/": "text"}, "requests": []})[1],
+                         [f"{shots.COMMAND_FILE_NAME}: files: Empty Game/ must be empty"])
+        self.assertEqual(self.load({"files": [], "requests": []})[1],
+                         [f"{shots.COMMAND_FILE_NAME}: files must be an object of paths and their texts"])
 
     def test_a_good_file_gives_its_requests_and_shots_in_order(self) -> None:
         commands, problems = self.load(COMMANDS)
@@ -1769,6 +1804,48 @@ class RunTests(TestCase):
         shutil.rmtree(self.tree.root / "samples" / "demo")
         problems, _ = self.run_scripted(between=(write, {"cmd": "script.compile"}))
         self.assertEqual(problems, [])
+
+    def test_a_page_s_files_are_there_when_the_editor_starts_and_gone_after(self) -> None:
+        door = self.root / "Old Game" / "scripts" / "Door.cs"
+
+        root = self.root
+
+        class Looking(FakeCapture):
+            text = None
+            empty = None
+            copy = None
+
+            def attach(self, *arguments):
+                self.text = door.read_text(encoding="utf-8")
+                self.empty = list((root / "Empty Game").iterdir())
+                self.copy = (root / "Art" / "Raw.bin").read_bytes()
+                return super().attach(*arguments)
+
+        (self.tree.root / "raw.bin").write_bytes(b"\xff\r\n\x00")
+        capture = Looking()
+        self.source = self.tree.page("tour", commands={
+            "files": {"Old Game/scripts/Door.cs": "class Door {}\n", "Empty Game/": "",
+                      "Art/Raw.bin": {"copy": "raw.bin"}},
+            "requests": [{"shot": "main-window"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
+        self.assertEqual(self.run_page(capture)[1], [])
+        self.assertEqual((capture.text, capture.empty), ("class Door {}\n", []))
+        self.assertEqual(capture.copy, b"\xff\r\n\x00")
+        self.assertFalse(self.root.exists())
+
+    def test_a_picture_after_project_create_counts_the_new_project_s_scripts(self) -> None:
+        # The sample had a script and the new project has none, which is no change a build has to end for.
+        def make(**more):
+            return {"cmd": "project.create", "args": {"path": "${work}", "name": "My Game", **more}}
+
+        problems, sent = self.run_scripted(between=(make(),))
+        self.assertEqual(problems, [])
+        self.assertEqual(sent.count("script.compile"), 1)  # the sample's own, before the first step
+        # Scripts the new project starts with are loaded before its first picture, as the sample's are.
+        shutil.rmtree(self.tree.root / "samples" / "demo")
+        problems, sent = self.run_scripted(between=(make(starter=["Spin"]),))
+        self.assertEqual(problems, [])
+        self.assertEqual([command for command in sent[sent.index("project.open"):] if command.startswith("script.")],
+                         ["script.compile", "script.reload"])
 
     def test_scripts_that_are_never_loaded_fail_the_page_after_a_limit(self) -> None:
         capture = FakeCapture()

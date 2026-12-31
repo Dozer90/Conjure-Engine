@@ -47,6 +47,11 @@ project are the tool's. "vars", optional too, names values that requests use as 
 says what it shows once: a text that is only "${heroRow}" becomes the value itself, of whatever type, and inside a
 longer text the value must be text or a number. Values are used as written, and "work" is not a variable's name.
 
+"files", optional as well, holds files that lie in the run root before the editor starts, such as an older project's
+scripts: {"files": {"Old Game/scripts/Door.cs": "using Conjure;..."}}. Each lies in a folder of its own below the root,
+apart from the project's copy. A name that ends in "/" is an empty folder, its text "". {"copy": "<file>"} in place of
+a text copies a file of the repository, such as a picture that the page imports.
+
 What the protocol cannot do (open a menu, hover, drag, type in a field) is input. The editor (GLFW) takes the pointer
 from the real one only, so {"click": [x, y]} ("button": "right" for a context menu), {"move": [x, y]} (hover) and
 {"drag": [[x, y], [x, y]]} ("button" too) move and press the REAL pointer, in window pixels: the editor's window comes
@@ -285,6 +290,7 @@ class CommandFile:
     project: pathlib.Path | None
     requests: list[dict | Input]
     shots: list[Shot]
+    files: dict[str, str | pathlib.Path] = dataclasses.field(default_factory=dict)  # a text, or the file to copy
 
 
 @dataclasses.dataclass
@@ -353,7 +359,7 @@ def load_command_file(path: pathlib.Path, root: pathlib.Path = ROOT) -> tuple[Co
     if not isinstance(document, dict):
         return None, [f"{COMMAND_FILE_NAME} must hold a JSON object"]
     problems = []
-    unknown = sorted(set(document) - {"project", "vars", "requests"})
+    unknown = sorted(set(document) - {"project", "files", "vars", "requests"})
     if unknown:
         problems.append(f"{COMMAND_FILE_NAME}: unknown member(s) {', '.join(unknown)}")
 
@@ -366,6 +372,30 @@ def load_command_file(path: pathlib.Path, root: pathlib.Path = ROOT) -> tuple[Co
             problems.append(f"{COMMAND_FILE_NAME}: project {named} holds no unique .cnjr file")
         else:
             project = root / named
+
+    files = document.get("files", {})
+    if not isinstance(files, dict):
+        problems.append(f"{COMMAND_FILE_NAME}: files must be an object of paths and their texts")
+        files = {}
+    placed = {}
+    kept = {TOOL_FOLDER.lower(), project.name.lower() if project is not None else TOOL_FOLDER.lower()}
+    for name, text in files.items():
+        parts = pathlib.PureWindowsPath(name).parts
+        folder = name.endswith("/")
+        if len(parts) < (1 if folder else 2) or not stays_inside(root, name) or parts[0].lower() in kept:
+            problems.append(f"{COMMAND_FILE_NAME}: files: {name!r} must lie in a folder of its own below the run root")
+        elif not folder and isinstance(text, dict) and list(text) == ["copy"]:
+            source = text["copy"]
+            if not isinstance(source, str) or not stays_inside(root, source) or not (root / source).is_file():
+                problems.append(f"{COMMAND_FILE_NAME}: files: {name} must copy a file of the repository "
+                                f"(got {source!r})")
+            else:
+                placed[name] = root / source
+        elif not isinstance(text, str) or (folder and text):
+            problems.append(f"{COMMAND_FILE_NAME}: files: {name} must be "
+                            f"{'empty' if folder else 'a text or a copy'}")
+        else:
+            placed[name] = text
 
     variables = document.get("vars", {})
     if not isinstance(variables, dict):
@@ -421,7 +451,7 @@ def load_command_file(path: pathlib.Path, root: pathlib.Path = ROOT) -> tuple[Co
         requests.append(entry)
     if problems:
         return None, problems
-    return CommandFile(path, project, requests, shots), []
+    return CommandFile(path, project, requests, shots, placed), []
 
 
 def expand(value, variables: dict, where: str, problems: list[str]):
@@ -871,9 +901,9 @@ def editor_arguments(editor: pathlib.Path, root: pathlib.Path, project: pathlib.
 
 
 def prepare_run(page: Page, root: pathlib.Path) -> tuple[list[dict | Shot | Input], pathlib.Path | None]:
-    """Writes a run's files in 'root': the user settings and the pictures' folder in its TOOL_FOLDER, and the
-    project's copy with its downloaded assets. Returns the run's steps and the project's copy. ValueError when the
-    project cannot be staged as it runs in its tests."""
+    """Writes a run's files in 'root': the user settings and the pictures' folder in its TOOL_FOLDER, the page's own
+    files, and the project's copy with its downloaded assets. Returns the run's steps and the project's copy.
+    ValueError when the project cannot be staged as it runs in its tests."""
     run = root / TOOL_FOLDER
     user = run / "user"
     user.mkdir(parents=True)
@@ -886,6 +916,14 @@ def prepare_run(page: Page, root: pathlib.Path) -> tuple[list[dict | Shot | Inpu
         shutil.copytree(page.commands.project, project, ignore=shutil.ignore_patterns(*PROJECT_COPY_IGNORED))
         stage_downloaded(page.commands.project, project,
                          pathlib.Path(os.environ.get(DOWNLOADED_ROOT_VARIABLE) or DOWNLOADED_ROOT))
+    for name, text in page.commands.files.items():
+        path = root / name
+        note_made(root, path.relative_to(root).parts[0])
+        (path if name.endswith("/") else path.parent).mkdir(parents=True, exist_ok=True)
+        if isinstance(text, pathlib.Path):
+            shutil.copyfile(text, path)
+        elif not name.endswith("/"):
+            path.write_text(text, encoding="utf-8", newline="\n")
     (run / "pictures").mkdir()
     return plan(page, root), project
 
@@ -1182,6 +1220,13 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
                 pointer = capture.pointer(window)
                 pointer.park()
                 session.wait_frames(SETTLE_FRAMES)
+                # The scripts are the new project's from here on; starter content can bring some.
+                built, builds = script_files(project), session.count("script.compiled")
+                if built:
+                    idle = run_scripts(session, project, pointer.check)
+                    if idle:
+                        raise SessionError(idle)
+                    builds = session.count("script.compiled")
                 settled = False
                 last_input = None
     except docs_window.Interrupted:

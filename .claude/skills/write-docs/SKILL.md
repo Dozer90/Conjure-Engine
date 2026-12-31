@@ -213,10 +213,12 @@ with a project, the default layout.
    `<!-- screenshot: <page>/<id>: <what it shows>; <editor state> -->`. `<page>` is the page's path under `docs/api`
    without `.md`, and `<id>` is lower-case words joined by hyphens. The state says what a reader would need to get
    the same picture: the project and scene, the selection, playing or editing, the theme and the scale.
-2. **Write the page's command file**, `docs/api/images/<page>/commands.json`: `{"project"?, "vars"?, "requests"}`.
+2. **Write the page's command file**, `docs/api/images/<page>/commands.json`: `{"project"?, "files"?, "vars"?, "requests"}`.
    - `project` is a project folder of the repository, copied into the run root; without it the editor starts on
      its start screen. `${work}` is the run root, where a page's `project.create` makes its project, which the tool
      then opens.
+   - `files` places files in the run root before the editor starts, each in a folder of its own: a text, an empty
+     folder (a name that ends in `/`, its text empty), or `{"copy": "<file of the repository>"}`.
    - `requests` are protocol requests (`{"id", "cmd", "args"}`) with shots and input among them. A shot is
      `{"shot": "<id>", "crop"?, "ignore"?, "waitFrames"?, "cursor"?}`: `crop` and `ignore` are `[x, y, width,
      height]` rectangles in window pixels, measured on a whole-window picture, since the editor cannot say where a
