@@ -41,6 +41,7 @@ bright relic against a dark background. A whole board is hard to recognise at ic
    under **Preview** to see how the corners might look. The export keeps the square picture.
 
 <!-- screenshot: grid-sweeper-prove-the-game-travels/icon: the Icon setting and the small previews beside the chosen picture; Grid Sweeper with Play stopped, Project Settings on Project, Midnight theme, 100 % scale -->
+![Project Settings with a gold relic as the game's icon, large and in three smaller previews](images/grid-sweeper-prove-the-game-travels/icon.jxl)
 
 ## Export the Game
 
@@ -52,6 +53,7 @@ The export builds them again.
    full path of a new folder called `First Flight` outside your project.
    Leave **Name** empty and **Append Current Timecode** off.
    This puts the game directly in `First Flight` under its project name.
+   Under **Platform Target**, choose your system, such as **Windows (Direct3D 12)**.
 2. Tick **Check Game Startup** and press **Export**. Watch for the startup check. It runs the
    game for 60 frames without a window or sound. It can't tell you whether the controls feel
    right or whether you can hear a pickup.
@@ -61,6 +63,7 @@ The export builds them again.
    [Your Game's Icon](exporting.md#your-games-icon) for the Windows program and Linux launcher.
 
 <!-- screenshot: grid-sweeper-prove-the-game-travels/export: the completed export with the startup check and size visible; Grid Sweeper exported to First Flight with Check Game Startup on, Midnight theme, 100 % scale -->
+![The finished export: every step ticked, the final checks too, and the size below](images/grid-sweeper-prove-the-game-travels/export.jxl)
 
 ### If the Export Stops
 

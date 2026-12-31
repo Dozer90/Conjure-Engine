@@ -1,0 +1,44 @@
+{
+  "project": "samples/feature_test",
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "console.clear"
+    },
+    {
+      "click": [
+        25,
+        13
+      ]
+    },
+    {
+      "click": [
+        60,
+        258
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r2",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "export-panel",
+      "crop": [
+        740,
+        378,
+        440,
+        324
+      ],
+      "cursor": false
+    }
+  ]
+}

@@ -1,0 +1,212 @@
+{
+  "project": "samples/games/grid_sweeper",
+  "files": {
+    "Pictures/Relic.jxl": {
+      "copy": "docs/api/images/grid-sweeper-prove-the-game-travels/source/Relic.jxl"
+    }
+  },
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "asset.import",
+      "args": {
+        "source": "${work}/Pictures/Relic.jxl",
+        "destination": "assets://Relic.jxl"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "project.set_settings",
+      "args": {
+        "settings": {
+          "icon": "assets://Relic.jxl"
+        }
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "click": [
+        330,
+        152
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r4",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "icon",
+      "crop": [
+        510,
+        282,
+        900,
+        560
+      ],
+      "cursor": false
+    },
+    {
+      "click": [
+        1396,
+        296
+      ]
+    },
+    {
+      "click": [
+        25,
+        13
+      ]
+    },
+    {
+      "click": [
+        60,
+        258
+      ]
+    },
+    {
+      "click": [
+        1000,
+        449
+      ]
+    },
+    {
+      "key": "end"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "text": "../First Flight"
+    },
+    {
+      "click": [
+        1011,
+        511
+      ]
+    },
+    {
+      "click": [
+        950,
+        552
+      ]
+    },
+    {
+      "click": [
+        1058,
+        650
+      ]
+    },
+    {
+      "id": "r5",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 600
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 600
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 600
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 600
+      }
+    },
+    {
+      "id": "r9",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 600
+      }
+    },
+    {
+      "id": "r10",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 600
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r11",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "export",
+      "crop": [
+        740,
+        310,
+        440,
+        460
+      ],
+      "cursor": false
+    }
+  ]
+}

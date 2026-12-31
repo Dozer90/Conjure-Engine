@@ -42,6 +42,7 @@ For example, you can change the window width or default font and export again st
 or modules.
 
 <!-- screenshot: exporting/export-panel: the Export window before an export, showing Folder, Name, and Platform Target set to Choose..., the Append Current Timecode and Check Game Startup boxes, and the grey Export button; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+![The Export window before the first export: Platform Target still says Choose, so Export is grey](images/exporting/export-panel.jxl)
 
 You can keep working and saving while Conjure exports. While it prepares your assets and copies files, a note
 below the steps tells you what it's doing. When it knows the total, you'll see a count such as **Packing assets
