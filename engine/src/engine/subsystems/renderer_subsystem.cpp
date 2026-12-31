@@ -815,6 +815,13 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mServices->shaders.reset();
 }
 
+bool renderer_subsystem::has_volumes(const ecs::world &world) const noexcept {
+    if (mServices != nullptr && mServices->world.get() == &world) {
+        return mVolumeCount != 0;
+    }
+    return world.instance_count(world.registry().id_of<renderer::post_process_volume_component>()) != 0;
+}
+
 renderer_subsystem *renderer_subsystem::find(std::span<const std::unique_ptr<engine_subsystem>> subsystems) noexcept {
     for (const std::unique_ptr<engine_subsystem> &subsystem : subsystems) {
         renderer_subsystem *found = dynamic_cast<renderer_subsystem *>(subsystem.get());
@@ -964,9 +971,7 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
     extract_scene_settings(context, target);
     // A stand-alone extraction over a different world has no observers attached to it.
     const ecs::world &world = context.world();
-    const bool hasVolumes = mServices->world.get() == &world ? mVolumeCount != 0 :
-      world.instance_count(world.registry().id_of<renderer::post_process_volume_component>()) != 0;
-    if (hasVolumes) {
+    if (has_volumes(world)) {
         extract_volumes(context, target);
     }
 

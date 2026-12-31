@@ -3000,6 +3000,13 @@ namespace conjure::editor::ui {
             property_draw_context context = {};
             context.field = &field;
             context.label = display::field_title(field.name);
+            if (type.name == "conjure.renderer.post_process") {
+                if (field.name == "ssao") {
+                    context.label = "Ambient Occlusion";
+                } else if (field.name == "postProcess") {
+                    context.label = "Post Process";
+                }
+            }
             if (field.name == "layer" && (type.name == "conjure.physics.rigid_body" ||
                 type.name == "conjure.physics.character_controller")) {
                 context.label = "Collision Layer";

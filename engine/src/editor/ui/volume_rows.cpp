@@ -1,7 +1,9 @@
 #include "editor/ui/volume_rows.h"
 
 #include "editor/core/property_help.h"
+#include "editor/kit/widget_look.h"
 #include "editor/ui/copy_name_menu.h"
+#include "editor/ui/display_text.h"
 #include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/property_edit.h"
 
@@ -13,12 +15,27 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/type_info.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/ecs/world.h"
+    #include "conjure/editor/editor_context.h"
+    #include "conjure/editor/selection_set.h"
+    #include "conjure/engine/application.h"
+    #include "conjure/engine/main_camera.h"
+    #include "conjure/scene/scene.h"
+    #include "engine/subsystems/renderer_components.h"
+    #include "engine/subsystems/renderer_subsystem.h"
+    #include "engine/volume_settings.h"
+#endif
+
+#include <algorithm>
 #include <array>
+#include <format>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::ui {
     namespace {
@@ -133,7 +150,262 @@ namespace conjure::editor::ui {
             const auto area = row.place(math::vec2(height - tokens.px(kit::metric::GAP_ROW), height));
             return kit::checkbox("tick", props, area);
         }
+
+        // Keep the camera mark outside the number's drag target and the switch's menu.
+        class marked_value final : public kit::layout_host {
+            private:
+                kit::property_row &mRow;
+                f32 mGutter = 0.0f;
+
+            public:
+                explicit marked_value(kit::property_row &row) :
+                    mRow(row) {
+                    auto &kit = kit::require_kit();
+                    const auto &tokens = kit.tokens();
+                    const f32 size = tokens.px(kit::metric::ICON);
+                    const auto area = row.values();
+                    mGutter = size + tokens.px(kit::metric::GAP_ROW);
+                    const auto at = math::vec2(area.max.x - size, area.min.y + (area.height() - size) * 0.5f);
+                    const auto options = kit::detail::frame_options(kit::widget_kind::CONTAINER);
+                    kit::widget_scope mark("camera_mark", kit::rect::at(at, math::vec2(size)), options);
+                    mark.paint().icon("entity.camera", at, size, kit::colour_token::WARNING);
+                    kit.set_host(this);
+                }
+
+                ~marked_value() override {
+                    kit::require_kit().set_host(&mRow);
+                }
+
+                [[nodiscard]] kit::rect place(const math::vec2 &size) override {
+                    auto field = mRow.place(size);
+                    field.max.x = std::max(field.min.x, std::min(field.max.x, mRow.values().max.x - mGutter));
+                    return field;
+                }
+        };
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    namespace {
+        struct priority_note {
+            ecs::entity first = {};
+            ecs::entity second = {};
+            i32 priority = 0;
+            i32 other = 0;
+            f32 weight = 1.0f;
+            bool several = false;
+            std::string fields = {};
+        };
+
+        // Collapse fields with the same explanation. Walk the actual contributors, so an unchecked
+        // row, a switch below half weight or a box the camera has left cannot generate a warning.
+        [[nodiscard]] std::vector<priority_note> comparisons(
+          const std::vector<engine::volume_setting> &layers,
+          ecs::entity camera,
+          const renderer::post_process_component &overrides,
+          ecs::entity selected,
+          bool onCamera,
+          std::vector<std::string_view> &cameraFields
+        ) {
+            std::vector<priority_note> notes = {};
+            for (const auto &row : VOLUME_ROWS) {
+                if (row.tick.empty()) {
+                    continue;
+                }
+                const auto field = row.value.substr(1);
+                const engine::volume_setting *local = nullptr;
+                const engine::volume_setting *last = nullptr;
+                const engine::volume_setting *previous = nullptr;
+                for (const auto &layer : layers) {
+                    if (layer.field == field) {
+                        if (onCamera || layer.entity == selected) {
+                            local = &layer;
+                        }
+                        previous = last;
+                        last = &layer;
+                    }
+                }
+                if (local == nullptr || last == nullptr) {
+                    continue;
+                }
+                const bool ao = local->group == renderer::render_settings_group::SSAO;
+                if (!(ao ? overrides.overrideSsao : overrides.overridePostProcess)) {
+                    continue;
+                }
+                priority_note match = {};
+                if (last->afterCamera) {
+                    match.first = last->entity;
+                    match.priority = last->priority;
+                    match.weight = last->weight;
+                    const bool compareLocal = !onCamera && last != local && match.weight == 1.0f;
+                    match.second = compareLocal ? local->entity : camera;
+                    match.other = compareLocal ? local->priority : overrides.priority;
+                    if (match.weight < 1.0f && previous != nullptr && previous->afterCamera) {
+                        match.second = previous->entity;
+                        match.other = previous->priority;
+                        match.several = previous->weight < 1.0f;
+                    }
+                } else {
+                    match.first = camera;
+                    match.priority = overrides.priority;
+                    match.second = local->entity;
+                    match.other = local->priority;
+                    cameraFields.push_back(field);
+                }
+                const auto found = std::ranges::find_if(notes, [&](const priority_note &note) {
+                    return note.first == match.first && note.second == match.second &&
+                      note.weight == match.weight && note.several == match.several;
+                });
+                if (found == notes.end()) {
+                    match.fields = display::field_title(field);
+                    notes.push_back(std::move(match));
+                } else {
+                    found->fields += ", " + display::field_title(field);
+                }
+            }
+            return notes;
+        }
+
+        // Wrap the whole sentence once. Only the other object's name is a button, even when it
+        // wraps or the priority changes while the button is down.
+        [[nodiscard]] bool priority_card(
+          kit::property_section &section,
+          std::string_view text,
+          usize start,
+          usize length
+        ) {
+            const auto &kit = kit::require_kit();
+            const auto &tokens = kit.tokens();
+            const auto &metrics = kit.metrics();
+            const auto pad = tokens.px(kit::metric::PAD_CONTROL);
+            const auto indent = tokens.px(kit::metric::ICON) + tokens.px(kit::metric::GAP_ICON_TEXT);
+            const auto room = std::max(1.0f, section.header().width() - 4.0f * pad - indent);
+            constexpr auto ROLE = kit::type_role::BODY;
+            const auto line = metrics.measure(ROLE, "Ag").y;
+            f32 height = 2.0f * pad;
+            kit::detail::for_each_wrapped_line(text, room, metrics, ROLE, [&](std::string_view) { height += line; });
+            const auto area = section.place({0.0f, height});
+            const auto origin = area.min + math::vec2(pad);
+            {
+                kit::widget_scope box("priority_note", area, kit::detail::frame_options(kit::widget_kind::CONTAINER));
+                const auto paint = box.paint();
+                paint.fill(area, kit::colour_token::SUNKEN, tokens.px(kit::metric::RADIUS_CONTROL));
+                paint.icon("entity.camera", origin, tokens.px(kit::metric::ICON), kit::colour_token::WARNING);
+            }
+            const kit::layout_guard below;
+            const f32 left = origin.x + indent;
+            f32 y = origin.y;
+            bool pressed = false;
+            kit::detail::for_each_wrapped_line(text, room, metrics, ROLE, [&](std::string_view part) {
+                const auto offset = static_cast<usize>(part.data() - text.data());
+                const auto begin = std::clamp(start, offset, offset + part.size()) - offset;
+                const auto end = std::clamp(start + length, offset, offset + part.size()) - offset;
+                f32 x = left;
+                const auto plain = [&](std::string_view piece) {
+                    if (!piece.empty()) {
+                        const auto width = metrics.measure(ROLE, piece).x;
+                        kit::label({piece, ROLE, kit::colour_token::WARNING}, kit::rect::at({x, y}, {width, line}));
+                        x += width;
+                    }
+                };
+                plain(part.substr(0, begin));
+                if (end > begin) {
+                    const kit::id_scope fragment(offset);
+                    const auto name = part.substr(begin, end - begin);
+                    const auto width = metrics.measure(ROLE, name).x;
+                    const auto bounds = kit::rect::at({x, y}, {width, line});
+                    const auto options = kit::detail::options_of(kit::widget_kind::BUTTON);
+                    kit::widget_scope link("priority_target", bounds, options);
+                    kit::detail::pointer_cursor(link);
+                    const auto paint = link.paint();
+                    paint.text_in(ROLE, bounds, kit::colour_token::ACCENT, name);
+                    const f32 base = bounds.max.y - 1.0f;
+                    paint.line({x, base}, {x + width, base}, kit::colour_token::ACCENT);
+                    pressed = link.pressed() || pressed;
+                    x += width;
+                }
+                plain(part.substr(end));
+                y += line;
+            });
+            return pressed;
+        }
+    }
+
+    bool volume_rows::priority_notes(
+      editor_context &context,
+      kit::property_section &section,
+      ecs::entity selected,
+      bool onCamera,
+      std::vector<std::string_view> &cameraFields
+    ) {
+        const auto &world = context.world();
+        const auto &scene = context.scene();
+        const auto eye = onCamera ? selected : engine::find_main_camera(world);
+        if (eye.is_null() || !scene.is_active(eye)) {
+            return false;
+        }
+        const auto *camera = world.get_enabled<renderer::camera_component>(eye);
+        const auto *overrides = world.get_enabled<renderer::post_process_component>(eye);
+        if (camera == nullptr || overrides == nullptr) {
+            return false;
+        }
+        if (onCamera && !camera->postProcess) {
+            section.note("Post processing is off on this camera.", kit::colour_token::WARNING);
+            return false;
+        }
+        if (!overrides->overridePostProcess && !overrides->overrideSsao) {
+            return false;
+        }
+        const auto *subsystem = engine::renderer_subsystem::find(context.engine().subsystems());
+        if (subsystem != nullptr && !subsystem->has_volumes(world)) {
+            return false;
+        }
+        auto resolved = renderer::resolve_camera_settings({}, *camera, overrides);
+        std::vector<engine::volume_setting> layers = {};
+        engine::apply_volume_settings(world, eye, resolved, &layers);
+        const auto notes = comparisons(layers, eye, *overrides, selected, onCamera, cameraFields);
+        if (!camera->postProcess && !notes.empty()) {
+            cameraFields.clear();
+            section.note("Post processing is off on the game camera.", kit::colour_token::WARNING);
+            return false;
+        }
+        const auto name = [&](ecs::entity entity) {
+            const auto label = scene.name_of(entity).view();
+            return label.empty() ? std::string_view("Unnamed") : label;
+        };
+        for (const auto &note : notes) {
+            const auto first = name(note.first);
+            const auto second = name(note.second);
+            const bool linkFirst = note.first != selected;
+            const auto target = scene.guid_of(linkFirst ? note.first : note.second);
+            if (!target) {
+                continue;
+            }
+            std::string text = std::format("{} ({}) ", first, note.priority);
+            const bool tie = note.priority == note.other && note.weight == 1.0f;
+            if (note.weight < 1.0f) {
+                text += std::format("blends {} at {:.3g}% in the fade with ", note.fields, note.weight * 100.0f);
+            } else if (tie) {
+                text += std::format("sets {} instead of ", note.fields);
+            } else {
+                text += std::format("sets {} because its priority is higher than ", note.fields);
+            }
+            const usize start = linkFirst ? 0 : text.size();
+            text += std::format("{} ({})", second, note.other);
+            text += note.several ? " and earlier settings." : ".";
+            if (tie) {
+                text += note.first == eye ? " The camera wins a tie." : " The lower volume ID wins a tie.";
+            }
+            const kit::id_scope destination(target->to_string());
+            const kit::id_scope group(note.fields);
+            const usize length = linkFirst ? first.size() : second.size();
+            if (priority_card(section, text, start, length)) {
+                context.selection().set(std::array{*target});
+                return true;
+            }
+        }
+        return false;
+    }
+#endif
 
     void volume_rows::heading(kit::property_section &section, std::string_view text) {
         const auto &tokens = kit::require_kit().tokens();
@@ -263,6 +535,11 @@ namespace conjure::editor::ui {
                 const bool active = checked && !partly;
                 const kit::disabled_scope inactive(!active);
                 context.readOnly = context.readOnly || !active;
+                std::optional<marked_value> marked = {};
+                if (active && walk.values != nullptr && std::ranges::find(walk.values->cameraFields, field->name) !=
+                    walk.values->cameraFields.end()) {
+                    marked.emplace(row);
+                }
                 const bool moved = field->kind == field_kind::BOOL ? volume_switch(context, value) :
                   draw(field->kind, context, value);
                 valueChanged = !tickChanged && moved && !context.readOnly;

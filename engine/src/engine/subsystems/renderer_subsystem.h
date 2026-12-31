@@ -199,6 +199,9 @@ namespace conjure::engine {
                 return mStats;
             }
 
+            /// <summary>Can a volume affect this world's cameras? Includes volumes under inactive parents.</summary>
+            [[nodiscard]] bool has_volumes(const ecs::world &world) const noexcept;
+
             /// <summary>
             /// The renderer subsystem among an application's subsystems (application::subsystems()), or nullptr
             /// when there is none.

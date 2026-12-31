@@ -22,6 +22,7 @@
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/play_edit_log.h"
+#include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/property_drawer.h"
@@ -413,10 +414,185 @@ namespace volume_test {
             return pointers;
         }
     };
+
+    struct comparison : inspector {
+        std::string eye = {};
+
+        comparison() {
+            const auto components = core::json::object({
+              {"camera", core::json::object({{"priority", 50}})},
+              {"post_process", core::json::object({{"priority", 10}, {"overridePostProcess", true}})},
+            });
+            const auto created = editor.ok("entity.create", core::json::object({
+              {"name", "Main Camera"}, {"components", components},
+            }));
+            eye = created.root()["guid"].as_string();
+            editor.pump(2);
+            select();
+            set("priority", 10);
+        }
+
+        void camera(std::string_view path, bool enabled) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", eye}, {"path", path}, {"value", enabled},
+            }));
+            refresh();
+        }
+
+        // Reassemble the painted link and the amber words across line breaks.
+        [[nodiscard]] std::string note(usize index = 0) {
+            const kit::record_item *card = nullptr;
+            for (const auto &item : record().items()) {
+                if (record().key_of(item) == "priority_note") {
+                    if (index == 0) {
+                        card = &item;
+                        break;
+                    }
+                    --index;
+                }
+            }
+            if (card == nullptr) {
+                return {};
+            }
+            std::string message = {};
+            for (const auto &item : record().items()) {
+                if ((item.kind == kind::BUTTON || item.kind == kind::LABEL) &&
+                  card->bounds.contains(item.bounds.centre())) {
+                    const auto piece = record().text_of(item);
+                    if (!piece.empty() && !message.empty() && message.back() != ' ' && piece.front() != ' ') {
+                        message += ' ';
+                    }
+                    message += piece;
+                }
+            }
+            return message;
+        }
+
+        [[nodiscard]] bool says(std::string_view label) {
+            return std::ranges::any_of(record().items(), [&](const kit::record_item &item) {
+                return record().text_of(item) == label;
+            });
+        }
+    };
 }
 
 TEST_SUITE("editor/ui/panels/volume_rows") {
     using namespace volume_test;
+
+    TEST_CASE("volume_rows - a tie links to the camera and a stronger volume links back") {
+        comparison view = {};
+        CHECK(view.note().empty());
+        view.set("overrideBloomIntensity", true);
+        const auto depth = view.depth();
+        CHECK(view.note() == "Main Camera (10) sets Bloom intensity instead of Cave 1 (10). The camera wins a tie.");
+        const auto mark = CONJURE_REQUIRE_NOT_NULL(view.record().find("camera_mark"));
+        CHECK(mark.bounds.min.x > view.number("bloomIntensity").bounds.max.x);
+        view.press(CONJURE_REQUIRE_NOT_NULL(view.record().find("priority_target")).id);
+        CHECK(view.editor.context().selection().primary().to_string() == view.eye);
+        CHECK(view.depth() == depth);
+        CHECK(view.says("Post Process"));
+        CHECK(view.says("Ambient Occlusion"));
+        CHECK(view.says("Priority"));
+        CHECK(view.note() == "Main Camera (10) sets Bloom intensity instead of Cave 1 (10). The camera wins a tie.");
+        view.set("priority", 11);
+        CHECK(view.note() == "Cave 1 (11) sets Bloom intensity because its priority is higher than Main Camera (10).");
+        view.press(CONJURE_REQUIRE_NOT_NULL(view.record().find("priority_target")).id);
+        CHECK(view.editor.context().selection().primary().to_string() == view.volumes.front());
+        CHECK(view.record().find("camera_mark") == nullptr);
+        view.set("priority", 5);
+        CHECK(view.note() == "Main Camera (10) sets Bloom intensity because its priority is higher than Cave 1 (5).");
+    }
+
+    TEST_CASE("volume_rows - a fade names the blend and a switch joins only at half weight") {
+        comparison view = {};
+        view.set("priority", 11);
+        view.set("fadeDistance", 2.0);
+        view.set("overrideBloomIntensity", true);
+        view.set("overrideBloomEnabled", true);
+        view.set("offset", core::json::array({2.5, 0.0, 0.0}));
+        // Three quarters through the fade leaves 15.625% after smoothstep.
+        CHECK(view.note() == "Cave 1 (11) blends Bloom intensity at 15.6% in the fade with Main Camera (10).");
+        view.set("offset", core::json::array({2.0, 0.0, 0.0}));
+        CHECK(view.note() == "Cave 1 (11) sets Bloom enabled because its priority is higher than Main Camera (10).");
+        CHECK(view.note(1) == "Cave 1 (11) blends Bloom intensity at 50% in the fade with Main Camera (10).");
+        view.set("offset", core::json::array({3.0, 0.0, 0.0}));
+        CHECK(view.note().empty());
+    }
+
+    TEST_CASE("volume_rows - only enabled groups and participating fields get a note") {
+        comparison view = {};
+        view.set("overrideSsaoIntensity", true);
+        CHECK(view.note().empty());
+        view.camera("post_process.overrideSsao", true);
+        CHECK(view.note() == "Main Camera (10) sets SSAO intensity instead of Cave 1 (10). The camera wins a tie.");
+        view.set("overrideMaxEv100", true);
+        view.camera("post_process.overridePostProcess", false);
+        CHECK(view.note() == "Main Camera (10) sets SSAO intensity instead of Cave 1 (10). The camera wins a tie.");
+        view.camera("camera.postProcess", false);
+        CHECK(view.note().empty());
+        CHECK(view.says("Post processing is off on the game camera."));
+        CHECK(view.record().find("camera_mark") == nullptr);
+        (void) view.editor.ok("selection.set", core::json::object({{"entities", core::json::array({view.eye})}}));
+        view.refresh();
+        CHECK(view.says("Post processing is off on this camera."));
+        view.camera("camera.postProcess", true);
+        view.select();
+        REQUIRE_FALSE(view.note().empty());
+        for (const bool enabled : {false, true}) {
+            (void) view.editor.ok("component.set_enabled", core::json::object({
+              {"entity", view.eye}, {"type", "post_process"}, {"enabled", enabled},
+            }));
+            view.refresh();
+            CHECK(view.note().empty() == !enabled);
+        }
+        view.set("overrideSsaoIntensity", false);
+        CHECK(view.note().empty());
+    }
+
+    TEST_CASE("volume_rows - a third stronger source is the actual linked winner until removed") {
+        comparison view = {};
+        view.set("overrideBloomIntensity", true);
+        const auto door = view.editor.create_entity("Door");
+        (void) view.editor.ok("component.add", core::json::object({{"entity", door}, {"type", TYPE}}));
+        view.volumes.push_back(door);
+        view.set("priority", 12, 1);
+        view.set("overrideBloomIntensity", true, 1);
+        view.volumes.pop_back();
+        view.select();
+        CHECK(view.note() == "Door (12) sets Bloom intensity because its priority is higher than Cave 1 (10).");
+        CHECK(view.record().find("camera_mark") == nullptr);
+        (void) view.editor.ok("component.remove", core::json::object({{"entity", door}, {"type", TYPE}}));
+        view.refresh();
+        CHECK(view.note() == "Main Camera (10) sets Bloom intensity instead of Cave 1 (10). The camera wins a tie.");
+    }
+
+    TEST_CASE("volume_rows - changing the game camera updates the link and drops a disabled volume") {
+        comparison view = {};
+        view.set("overrideBloomIntensity", true);
+        const auto components = core::json::object({
+          {"camera", core::json::object({{"priority", 49}})},
+          {"post_process", core::json::object({{"priority", 12}, {"overridePostProcess", true}})},
+        });
+        const auto other = view.editor.ok("entity.create", core::json::object({
+          {"name", "Rear"}, {"components", components},
+        }));
+        view.editor.pump(2);
+        view.select();
+        CHECK(view.note().starts_with("Main Camera (10) sets Bloom intensity"));
+        (void) view.editor.ok("component.set", core::json::object({
+          {"entity", view.eye}, {"path", "camera.priority"}, {"value", 48},
+        }));
+        view.refresh();
+        CHECK(view.note() == "Rear (12) sets Bloom intensity because its priority is higher than Cave 1 (10).");
+        view.press(CONJURE_REQUIRE_NOT_NULL(view.record().find("priority_target")).id);
+        CHECK(view.editor.context().selection().primary().to_string() == other.root()["guid"].as_string());
+        REQUIRE_FALSE(view.note().empty());
+        (void) view.editor.ok("component.set_enabled", core::json::object({
+          {"entity", view.volumes.front()}, {"type", TYPE}, {"enabled", false},
+        }));
+        view.refresh();
+        CHECK(view.note().empty());
+    }
 
     /*-----------------------------------------------------------------------*/
     // The table

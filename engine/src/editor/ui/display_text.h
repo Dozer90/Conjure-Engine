@@ -299,6 +299,9 @@ namespace conjure::editor::ui::display {
         if (registered == "conjure.renderer.post_process_volume") {
             return "Post Process Volume";
         }
+        if (registered == "conjure.renderer.post_process") {
+            return "Post Process";
+        }
         if (registered == "conjure.renderer.particle_emitter") {
             return "Particle Emitter";
         }

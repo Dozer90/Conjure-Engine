@@ -233,6 +233,9 @@ namespace conjure::editor::ui {
             if (registered == "conjure.renderer.post_process_volume") {
                 return "view.bounds";
             }
+            if (registered == "conjure.renderer.post_process") {
+                return "view.shading";
+            }
             if (registered == skylight_rows::TYPE) {
                 return "entity.light.skylight";
             }
@@ -2744,6 +2747,18 @@ namespace conjure::editor::ui {
             choose_value_form(context, formKey, form);
         };
         walk.values = &values;
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        std::vector<std::string_view> cameraFields = {};
+        const bool onCamera = typeName == renderer::POST_PROCESS_COMPONENT_TYPE_NAME;
+        if (!multi && (onCamera || typeName == volume_rows::TYPE)) {
+            const kit::id_scope source(valueScope);
+            if (volume_rows::priority_notes(context, section, entity, onCamera, cameraFields)) {
+                return;
+            }
+            values.cameraFields = cameraFields;
+        }
+#endif
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
         if (typeName == audio::AUDIO_SOURCE_TYPE_NAME && live.root()["spatial"].as_bool(false) &&

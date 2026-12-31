@@ -314,6 +314,7 @@ namespace conjure::editor::ui {
         // Before fits, constrain the clipboard copy as for a typed edit. False refuses it. Reset bypasses this.
         std::function<bool(const property_field &, core::json::document &)> preparePaste = {};
         inspector_values *selection = nullptr;  // only while several objects are edited together
+        std::span<const std::string_view> cameraFields = {};   // volume rows superseded by the camera
     };
 
     /// <summary>
