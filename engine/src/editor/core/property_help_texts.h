@@ -80,7 +80,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 281> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 282> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -478,6 +478,8 @@ namespace conjure::editor::help {
         {"conjure.renderer.post_process", "overrideSsao",
           "This entity's camera uses all the ambient occlusion settings below instead of the scene's. The camera's "
           "own Post process has to be on."},
+        {"conjure.renderer.post_process", "priority",
+          "Higher numbers apply later. This camera wins a tie with a volume. This does not choose the game camera."},
         {"conjure.renderer.post_process", "postProcess",
           "This camera's exposure, bloom and tone mapping. Used only while the matching override above is on."},
         {"conjure.renderer.post_process", "ssao",
@@ -493,7 +495,7 @@ namespace conjure::editor::help {
         {"conjure.renderer.post_process_volume", "offset",
           "Moves the volume away from the object's position."},
         {"conjure.renderer.post_process_volume", "priority",
-          "Higher priorities blend last. A camera's own overrides still take precedence."},
+          "Higher priorities blend last. A camera wins a tie for the settings it overrides."},
         {"conjure.renderer.post_process_volume", "fadeDistance",
           "How far the effect fades outside the shape in world metres. Zero gives a hard edge."},
         {"conjure.renderer.post_process_volume", "overrideManualEv100",

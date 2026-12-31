@@ -2565,7 +2565,7 @@ namespace conjure::editor::ui {
         if (typeName == "conjure.physics.moving_platform") {
             props.hint = "Help loose objects ride along when this surface starts, turns, or stops.";
         } else if (typeName == "conjure.renderer.post_process_volume") {
-            props.hint = "Blend checked values as the camera enters. The camera's own overrides take precedence.";
+            props.hint = "Blend checked values as the camera enters. Higher numbers win. The camera wins ties.";
         } else if (typeName == skylight_rows::TYPE) {
             props.hint = "The sun and the sky of this scene. Turn the object to change the time of day.";
             props.initialLabelWidth = skylight_rows::label_width();

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <type_traits>
 
 using namespace conjure;
 
@@ -55,16 +56,20 @@ namespace {
     }
 }
 
-void conjure::engine::apply_volume_settings(
+bool conjure::engine::apply_volume_settings(
   const ecs::world &world,
   const std::variant<ecs::entity, math::vec3> &camera,
-  renderer::resolved_render_settings &resolved
+  renderer::resolved_render_settings &resolved,
+  std::vector<volume_setting> *layers
 ) {
+    if (layers != nullptr) {
+        layers->clear();
+    }
     using volume = renderer::post_process_volume_component;
     const auto &registry = world.registry();
     const auto volumeId = registry.id_of<volume>();
     if (!volumeId.is_valid()) {
-        return;
+        return false;
     }
     const auto disabled = registry.id_of<scene::disabled>();
     const auto inactive = registry.id_of<scene::inactive>();
@@ -83,19 +88,19 @@ void conjure::engine::apply_volume_settings(
         }
     }
     if (candidates.empty()) {
-        return;
+        return false;
     }
     renderer::render_view view = {};
     if (const auto *entity = std::get_if<ecs::entity>(&camera)) {
         const auto matrix = volume_world_matrix(world, *entity);
         if (!matrix) {
-            return;
+            return true;
         }
         view.cameraPosition = math::vec3((*matrix)[3]);
     } else if (const auto *position = std::get_if<math::vec3>(&camera)) {
         view.cameraPosition = *position;
     } else {
-        return;
+        return false;
     }
     std::sort(candidates.begin(), candidates.end(), volume_precedes<live_volume>);
     core::small_vector<renderer::post_process_region, 8> regions = {};
@@ -103,25 +108,67 @@ void conjure::engine::apply_volume_settings(
         const auto matrix = volume_world_matrix(world, item.entity);
         if (matrix) {
             if (const auto region = renderer::make_post_process_region(*item.component, *matrix)) {
+                // Keep the owner of each accepted region, discarding any earlier invalid candidates.
+                candidates[regions.size()].entity = item.entity;
                 regions.push_back(*region);
             }
         }
     }
     if (regions.empty()) {
-        return;
+        return false;
     }
     // The query reports the configured groups even for a camera with post-processing turned off.
     // A region outside the fade or a switch below half weight leaves the previous source intact.
     auto &settings = resolved.settings;
+    using group = renderer::render_settings_group;
+    using source = renderer::render_settings_source;
+    using flags = renderer::view_settings_override_flags;
+    auto &post = resolved.source[static_cast<usize>(group::POST_PROCESS)];
+    auto &ao = resolved.source[static_cast<usize>(group::SSAO)];
+    view.postProcessPriority = resolved.postProcessPriority;
+    if (post == source::CAMERA) {
+        view.settingsOverride |= flags::POST_PROCESS;
+        view.postProcess = settings.postProcess;
+    }
+    if (ao == source::CAMERA) {
+        view.settingsOverride |= flags::SSAO;
+        view.ssao = settings.ssao;
+    }
     const auto blended = renderer::effective_view_settings(settings.postProcess, settings.ssao, view, regions);
+    // Keep the historical changed-group rule for the scene layer. For competing camera and volume
+    // settings, even an identical value has a winner. Report it independently of the numeric comparison.
+    if (layers != nullptr || view.settingsOverride != flags::NONE) {
+        const usize split = renderer::camera_layer_index(regions, view.postProcessPriority);
+        for (usize i = layers != nullptr ? 0 : split; i < regions.size(); ++i) {
+            const auto &region = regions[i];
+            const f32 weight = renderer::region_weight(region, view.cameraPosition);
+            if (weight <= 0.0f) {
+                continue;
+            }
+            region.visit_settings(weight, [&]<typename Group, typename Value>(
+              std::string_view field, Value Group::*, Value, f32 strength
+            ) {
+                constexpr bool isAo = std::is_same_v<Group, renderer::ssao_settings>;
+                auto &origin = isAo ? ao : post;
+                if (i >= split && origin == source::CAMERA) {
+                    origin = source::VOLUME;
+                }
+                if (layers != nullptr) {
+                    layers->push_back({
+                      candidates[i].entity, field, isAo ? group::SSAO : group::POST_PROCESS,
+                      region.priority, strength, i >= split,
+                    });
+                }
+            });
+        }
+    }
     if (blended.postProcess != settings.postProcess) {
         settings.postProcess = blended.postProcess;
-        resolved.source[static_cast<usize>(renderer::render_settings_group::POST_PROCESS)] =
-          renderer::render_settings_source::VOLUME;
+        post = source::VOLUME;
     }
     if (blended.ssao != settings.ssao) {
         settings.ssao = blended.ssao;
-        resolved.source[static_cast<usize>(renderer::render_settings_group::SSAO)] =
-          renderer::render_settings_source::VOLUME;
+        ao = source::VOLUME;
     }
+    return true;
 }

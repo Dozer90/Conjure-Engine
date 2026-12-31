@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <string_view>
+#include <type_traits>
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -33,30 +35,24 @@ f32 conjure::renderer::region_weight(const post_process_shape &region, const mat
 
 namespace {
     void blend_region(view_render_settings &settings, const post_process_region &region, f32 weight) noexcept {
-        const auto blend = [weight](f32 &field, const std::optional<f32> &target) {
-            if (target) {
-                field = std::lerp(field, *target, weight);
+        const auto blend = [&]<typename Group, typename Value>(
+          std::string_view, Value Group::*member, Value target, f32 strength
+        ) {
+            auto &group = [&]() -> Group & {
+                if constexpr (std::is_same_v<Group, ssao_settings>) {
+                    return settings.ssao;
+                } else {
+                    return settings.postProcess;
+                }
+            }();
+            if constexpr (std::is_same_v<Value, f32>) {
+                group.*member = std::lerp(group.*member, target, strength);
+            } else {
+                group.*member = target;
             }
         };
+        region.visit_settings(weight, blend);
         auto &post = settings.postProcess;
-        blend(post.manualEv100, region.manualEv100);
-        blend(post.exposureCompensation, region.exposureCompensation);
-        blend(post.adaptationSpeedUp, region.adaptationSpeedUp);
-        blend(post.adaptationSpeedDown, region.adaptationSpeedDown);
-        blend(post.minEv100, region.minEv100);
-        blend(post.maxEv100, region.maxEv100);
-        blend(post.bloomIntensity, region.bloomIntensity);
-        blend(post.reinhardWhitePoint, region.reinhardWhitePoint);
-        blend(settings.ssao.radius, region.ssaoRadius);
-        blend(settings.ssao.intensity, region.ssaoIntensity);
-        blend(settings.ssao.thickness, region.ssaoThickness);
-        if (weight >= 0.5f) {
-            post.exposure = region.exposure.value_or(post.exposure);
-            post.tonemap = region.tonemap.value_or(post.tonemap);
-            post.agxLook = region.agxLook.value_or(post.agxLook);
-            post.bloomEnabled = region.bloomEnabled.value_or(post.bloomEnabled);
-            settings.ssao.enabled = region.ssaoEnabled.value_or(settings.ssao.enabled);
-        }
         // An override of just one limit must never move the other. For a crossed pair, as for
         // sanitise(), the lower limit wins.
         if (post.maxEv100 < post.minEv100) {
@@ -82,6 +78,11 @@ void conjure::renderer::match_exposure(
     destination.adaptationSpeedDown = source.adaptationSpeedDown;
 }
 
+usize conjure::renderer::camera_layer_index(std::span<const post_process_region> regions, i32 priority) noexcept {
+    return static_cast<usize>(std::ranges::upper_bound(regions, priority, {}, &post_process_region::priority) -
+      regions.begin());
+}
+
 view_render_settings conjure::renderer::effective_view_settings(
   const post_process_settings &scenePostProcess,
   const ssao_settings &sceneSsao,
@@ -90,15 +91,21 @@ view_render_settings conjure::renderer::effective_view_settings(
 ) noexcept {
     const bool ownPostProcess = has_flag(view.settingsOverride, view_settings_override_flags::POST_PROCESS);
     const bool ownSsao = has_flag(view.settingsOverride, view_settings_override_flags::SSAO);
-    if (regions.empty() || (ownPostProcess && ownSsao)) {
+    if (regions.empty()) {
         return {ownPostProcess ? view.postProcess : scenePostProcess, ownSsao ? view.ssao : sceneSsao};
     }
     view_render_settings settings{scenePostProcess, sceneSsao};
-    for (const auto &region : regions) {
-        const f32 weight = region_weight(region, view.cameraPosition);
-        if (weight > 0.0f) {
-            blend_region(settings, region, weight);
+    const auto blend = [&](std::span<const post_process_region> layers) {
+        for (const auto &region : layers) {
+            const f32 weight = region_weight(region, view.cameraPosition);
+            if (weight > 0.0f) {
+                blend_region(settings, region, weight);
+            }
         }
+    };
+    const usize split = ownPostProcess || ownSsao ? camera_layer_index(regions, view.postProcessPriority) : 0;
+    if (!ownPostProcess || !ownSsao) {
+        blend(regions.first(split));
     }
     if (ownPostProcess) {
         settings.postProcess = view.postProcess;
@@ -106,6 +113,7 @@ view_render_settings conjure::renderer::effective_view_settings(
     if (ownSsao) {
         settings.ssao = view.ssao;
     }
+    blend(regions.subspan(split));
     return settings;
 }
 

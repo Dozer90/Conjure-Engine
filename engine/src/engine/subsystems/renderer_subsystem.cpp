@@ -56,6 +56,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -1037,6 +1038,8 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
               target.postProcess, target.ssao, view, target.regions
             ).postProcess;
             renderer::match_exposure(view.postProcess, game.postProcess);
+            // Both positions have already been sampled. Do not fade local bloom or exposure a second time.
+            view.postProcessPriority = std::numeric_limits<i32>::max();
             view.settingsOverride |= POST;
         }
     }

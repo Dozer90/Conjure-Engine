@@ -107,13 +107,15 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// The camera layer of the rendering settings, for the entity of a camera_component (56 bytes): each
-    /// override flag replaces that whole group for the camera's view (resolve_camera_settings, make_camera_view).
+    /// The camera layer of the rendering settings, for the entity of a camera_component (60 bytes). Each
+    /// override replaces a group after volumes of equal priority and before volumes of higher priority.
+    /// This priority does not choose which camera renders.
     /// Shadows are shared by every view and are not overridable here.
     /// </summary>
     struct post_process_component {
         bool overridePostProcess = false;
-        bool overrideSsao = false;                      // bytes 2 and 3 are padding; byte 2 is kept for a later flag
+        bool overrideSsao = false;                      // bytes 2 and 3 are padding
+        i32 priority = 0;
         post_process_settings postProcess = {};
         ssao_settings ssao = {};
 
@@ -131,7 +133,7 @@ namespace conjure::renderer {
     /// <summary>
     /// Local changes to the picture, sampled at the camera. Only checked fields contribute.
     /// Numbers fade continuously. Modes, looks and on/off controls switch at half weight.
-    /// Larger priorities blend later. The camera's own group overrides take precedence.
+    /// Larger priorities blend later. The camera's own group overrides win ties.
     /// Dimensions are local metres. The transition outside the boundary is in world metres.
     /// </summary>
     struct post_process_volume_component {
@@ -432,6 +434,7 @@ namespace conjure::renderer {
         // camera_component::postProcess is false: settings.postProcess and settings.ssao are what is configured,
         // but the view renders without post-processing and SSAO.
         bool postProcessDisabled = false;
+        i32 postProcessPriority = 0;                    // where to insert any camera groups among local volumes
     };
 
     /// <summary>
@@ -550,6 +553,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::render_settings_component, "conjure.re
 CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_component, "conjure.renderer.post_process",
     CONJURE_FIELD(overridePostProcess),
     CONJURE_FIELD(overrideSsao),
+    CONJURE_FIELD(priority),
     CONJURE_FIELD(postProcess), CONJURE_FIELD(ssao));
 CONJURE_REFLECT_ENUM(conjure::renderer::volume_shape, "conjure.renderer.volume_shape", BOX, SPHERE);
 CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_volume_component, "conjure.renderer.post_process_volume",

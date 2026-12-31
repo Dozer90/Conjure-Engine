@@ -395,6 +395,8 @@ public sealed class VolumeSettingsProbe : ScriptBehaviour
     public string SceneOnly = "";
     public string SwitchedOff = "";
     public string SwitchedOn = "";
+    public string CameraTie = "";
+    public string StrongerVolume = "";
     public string Removed = "";
     public string Errors = "";
     public int Ran;
@@ -429,6 +431,19 @@ public sealed class VolumeSettingsProbe : ScriptBehaviour
             cave.ExposureCompensation = -3.0f;
             SetComponent(cave);
             SwitchedOn = Read();
+            PostProcessData look = PostProcessData.Default;
+            look.OverridePostProcess = true;
+            look.OverrideSsao = true;
+            look.PostProcess.ExposureCompensation = 2.0f;
+            look.Priority = 1;
+            Eye.AddComponent(look);
+            cave.Priority = 1;
+            SetComponent(cave);
+            CameraTie = Read();
+            look.Priority = -1;
+            Eye.SetComponent(look);
+            StrongerVolume = Read();
+            Eye.RemoveComponent<PostProcessData>();
             RemoveComponent<PostProcessVolumeData>();
             Removed = Read();
         }

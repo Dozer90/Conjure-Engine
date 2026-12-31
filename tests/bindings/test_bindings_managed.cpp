@@ -1888,6 +1888,8 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_string(probe, "SceneOnly") == project);
         CHECK(fixture.field_string(probe, "SwitchedOff") == project + " 0 on");
         CHECK(fixture.field_string(probe, "SwitchedOn") == "Volume,Project,Volume,Project -3000 off");
+        CHECK(fixture.field_string(probe, "CameraTie") == "Camera,Project,Camera,Project 2000 on");
+        CHECK(fixture.field_string(probe, "StrongerVolume") == "Volume,Project,Volume,Project -3000 off");
         CHECK(fixture.field_string(probe, "Removed") == project + " 0 on");
         CHECK_FALSE(world.has<renderer::post_process_volume_component>(cave));
     }

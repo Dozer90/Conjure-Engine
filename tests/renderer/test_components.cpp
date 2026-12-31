@@ -1173,13 +1173,15 @@ TEST_SUITE("renderer/components") {
 
     TEST_CASE("post_process_component - defaults, size and field order are pinned") {
         static_assert(std::is_trivially_copyable_v<post_process_component>, "memcpy relocated");
-        static_assert(sizeof(post_process_component) == 56);
+        static_assert(sizeof(post_process_component) == 60);
         CHECK(offsetof(post_process_component, overridePostProcess) == 0);
         CHECK(offsetof(post_process_component, overrideSsao) == 1);
         // Bytes 2 and 3 stay padding (byte 2 for a later group's flag).
-        CHECK(offsetof(post_process_component, postProcess) == 4);
-        CHECK(offsetof(post_process_component, ssao) == 40);
+        CHECK(offsetof(post_process_component, priority) == 4);
+        CHECK(offsetof(post_process_component, postProcess) == 8);
+        CHECK(offsetof(post_process_component, ssao) == 44);
         const post_process_component component = {};
+        CHECK(component.priority == 0);
         CHECK_FALSE(component.overridePostProcess);
         CHECK_FALSE(component.overrideSsao);
         CHECK(component.postProcess == post_process_settings());
@@ -1188,13 +1190,94 @@ TEST_SUITE("renderer/components") {
         CHECK(POST_PROCESS_COMPONENT_TYPE_NAME == "conjure.renderer.post_process");
 
         const core::reflect::type_info description = core::reflect::describe_struct<post_process_component>();
-        const std::vector<std::string> expected = {"overridePostProcess", "overrideSsao", "postProcess", "ssao"};
+        const std::vector<std::string> expected = {
+          "overridePostProcess", "overrideSsao", "priority", "postProcess", "ssao",
+        };
         std::vector<std::string> names = {};
         for (const core::reflect::field_info &field : description.fields) {
             names.push_back(field.name);
         }
         CHECK(names == expected);
-        CHECK(description.size == 56);
+        CHECK(description.size == 60);
+    }
+
+    TEST_CASE("post_process_component - an old camera wins both groups against priority zero exactly") {
+        const auto old = from_json_text<post_process_component>(
+          R"({"overridePostProcess":true,"overrideSsao":true,"postProcess":{"manualEv100":4},"ssao":{"radius":3}})"
+        );
+        CHECK(old.priority == 0);
+        CHECK(old.postProcess.manualEv100 == 4.0f);
+        CHECK(old.ssao.radius == 3.0f);
+        const auto view = make_camera_view({}, math::mat4(1.0f), {}, &old);
+        post_process_region region = {};
+        region.radius = 1.0f;
+        region.manualEv100 = 9.0f;
+        region.ssaoRadius = 0.25f;
+        const auto result = effective_view_settings({}, {}, view, std::span(&region, 1));
+        CHECK(result.postProcess == old.postProcess);
+        CHECK(result.ssao == old.ssao);
+        CHECK(result == effective_view_settings({}, {}, view));
+    }
+
+    TEST_CASE("post_process_component - the camera wins a priority one tie for both groups") {
+        camera_component camera = {};
+        camera.priority = -100;
+        post_process_component cameraLook = {};
+        cameraLook.priority = 1;
+        cameraLook.overridePostProcess = true;
+        cameraLook.overrideSsao = true;
+        const auto view = make_camera_view(camera, math::mat4(1.0f), {}, &cameraLook);
+        CHECK(view.postProcessPriority == 1);
+        post_process_volume_component cave = {};
+        cave.priority = 1;
+        cave.overrideBloomIntensity = true;
+        cave.bloomIntensity = 0.75f;
+        cave.overrideSsaoIntensity = true;
+        cave.ssaoIntensity = 4.0f;
+        const auto region = make_post_process_region(cave, math::mat4(1.0f));
+        REQUIRE(region.has_value());
+        CHECK(region->priority == 1);
+        const auto result = effective_view_settings({}, {}, view, std::span(&*region, 1));
+        CHECK(result.postProcess == cameraLook.postProcess);
+        CHECK(result.ssao == cameraLook.ssao);
+    }
+
+    TEST_CASE("post_process_component - stronger volumes fade from the camera and switch halfway") {
+        std::array<post_process_region, 2> regions = {};
+        regions[0].priority = -4;
+        regions[0].radius = 10.0f;
+        regions[0].manualEv100 = 5.0f;
+        regions[0].ssaoIntensity = 3.0f;
+        regions[1].priority = -2;
+        regions[1].radius = 1.0f;
+        regions[1].fadeDistance = 2.0f;
+        regions[1].manualEv100 = 10.0f;
+        regions[1].ssaoIntensity = 8.0f;
+        regions[1].ssaoEnabled = false;
+        regions[1].bloomEnabled = false;
+        render_view view = {};
+        view.postProcessPriority = -3;
+        view.settingsOverride = view_settings_override_flags::POST_PROCESS | view_settings_override_flags::SSAO;
+        view.postProcess.manualEv100 = 2.0f;
+        view.ssao.intensity = 4.0f;
+        const auto at = [&](f32 x) {
+            view.cameraPosition.x = x;
+            return effective_view_settings({}, {}, view, regions);
+        };
+        CHECK(at(1.0f).postProcess.manualEv100 == 10.0f);
+        CHECK(at(1.0f).ssao.intensity == 8.0f);
+        CHECK(at(2.0f).postProcess.manualEv100 == 6.0f);
+        CHECK(at(2.0f).ssao.intensity == 6.0f);
+        CHECK_FALSE(at(2.0f).postProcess.bloomEnabled);
+        CHECK_FALSE(at(2.0f).ssao.enabled);
+        CHECK(at(2.1f).postProcess.bloomEnabled);
+        CHECK(at(2.1f).ssao.enabled);
+        CHECK(at(3.0f).postProcess == view.postProcess);
+        CHECK(at(3.0f).ssao == view.ssao);
+        view.settingsOverride = view_settings_override_flags::POST_PROCESS;
+        CHECK(at(2.0f).ssao.intensity == 5.5f);
+        view.settingsOverride = view_settings_override_flags::SSAO;
+        CHECK(at(2.0f).postProcess.manualEv100 == 7.5f);
     }
 
     TEST_CASE("particle_emitter_component - authoring defaults and asset links survive reflection") {

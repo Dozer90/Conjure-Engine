@@ -376,7 +376,7 @@ public struct RenderSettingsData : IComponent
     };
 }
 
-// Mirrors renderer::post_process_component; 56 bytes.
+// Mirrors renderer::post_process_component; 60 bytes.
 /// <summary>
 /// The camera layer of the rendering settings, read only on an entity that carries CameraSettings. Each set override
 /// flag replaces that whole group for the camera's view. Shadows are shared by every view and cannot be overridden
@@ -406,6 +406,12 @@ public struct PostProcessData : IComponent
     /// Reserved. Leave at zero.
     /// </summary>
     public byte Pad1;
+
+    /// <summary>
+    /// Higher numbers apply later. This camera wins a tie with a Post Process Volume. Starts at zero.
+    /// This does not change which camera shows the game.
+    /// </summary>
+    public int Priority;
 
     /// <summary>
     /// This camera's exposure, bloom, and tone mapping when OverridePostProcess is on.
@@ -448,7 +454,7 @@ public enum VolumeShape : byte
 /// <summary>
 /// Changes the picture near this object. Start with Default, set the values you want, and turn on their
 /// Override flags. Numbers fade outside the shape. Modes, looks, and switches change at half strength.
-/// The camera's own PostProcessData can replace either group after the volumes blend.
+/// Higher priorities apply later. The camera's own PostProcessData wins ties for the groups it overrides.
 /// </summary>
 [NativeComponent("conjure.renderer.post_process_volume")]
 [StructLayout(LayoutKind.Sequential)]

@@ -563,22 +563,109 @@ TEST_SUITE("editor/commands_render") {
         };
         (void) add("First", LOW_GUID, -3.0);
         const auto later = add("Second", HIGH_GUID, -1.0);
-        const auto check = [&](f64 expected) {
+        const auto check = [&](f64 expected, std::string_view aoSource, f64 radius) {
             const auto result = resolved(editor, camera);
             const auto root = result.root();
             CHECK(root["settings"]["postProcess"]["exposureCompensation"].as_f64() == expected);
             CHECK(root["sources"]["postProcess"].as_string() == "volume");
-            CHECK(root["sources"]["ssao"].as_string() == "camera");
-            CHECK(root["settings"]["ssao"]["radius"].as_f64() == 5.0);
+            CHECK(root["sources"]["ssao"].as_string() == aoSource);
+            CHECK(root["settings"]["ssao"]["radius"].as_f64() == radius);
             CHECK(root["postProcessDisabled"].as_bool());
             CHECK(root["ambiguous"]["postProcess"].as_bool());
             CHECK(scene_entity(result, "postProcess") == HIGHER_GUID);
         };
-        check(-3.0);
+        check(-3.0, "camera", 5.0);
         (void) editor.ok("component.set", core::json::object({
           {"entity", later}, {"path", "post_process_volume.priority"}, {"value", 1},
         }));
-        check(-1.0);
+        check(-1.0, "volume", 2.0);
+    }
+
+    TEST_CASE("render.resolved_settings - a stronger volume changes the view and matched exposure independently") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        context.user_settings().matchGameExposure = true;
+        const auto eye = create_entity_with(editor, "Main", core::json::object({
+          {"camera", core::json::object({{"priority", 10}})},
+          {"post_process", core::json::object({
+            {"priority", 2}, {"overridePostProcess", true}, {"overrideSsao", true},
+            {"postProcess", core::json::object({{"exposureCompensation", 2.0}, {"bloomIntensity", 0.25}})},
+          })},
+        }));
+        (void) create_entity_with(editor, "Other", core::json::object({
+          {"camera", core::json::object({{"priority", 1}})},
+          {"post_process", core::json::object({{"priority", 20}, {"overridePostProcess", true}})},
+        }));
+        (void) create_entity_with(editor, "Door", core::json::object({
+          {"post_process_volume", core::json::object({
+            {"priority", 3}, {"fadeDistance", 2.0}, {"offset", core::json::array({2.0, 0.0, 0.0})},
+            {"overrideExposureCompensation", true}, {"exposureCompensation", -4.0},
+            {"overrideBloomIntensity", true}, {"bloomIntensity", 0.75},
+            {"overrideSsaoRadius", true}, {"ssaoRadius", 3.0},
+          })},
+        }));
+        context.camera().set_look_at(math::vec3(2.0f, 0.0f, 0.0f), math::vec3(0.0f));
+        const auto game = resolved(editor, "game");
+        CHECK(game == resolved(editor, eye));
+        CHECK(game.root()["sources"]["postProcess"].as_string() == "volume");
+        CHECK(game.root()["settings"]["postProcess"]["exposureCompensation"].as_f64() == -1.0);
+        CHECK(game.root()["settings"]["postProcess"]["bloomIntensity"].as_f64() == 0.5);
+        CHECK(game.root()["settings"]["ssao"]["radius"].as_f64() == 2.0);
+        const auto matched = resolved(editor, "editor");
+        CHECK(matched.root()["settings"]["postProcess"]["exposureCompensation"].as_f64() == -1.0);
+        CHECK(matched.root()["settings"]["postProcess"]["bloomIntensity"].as_f64() == 0.75);
+        CHECK(matched.root()["settings"]["ssao"]["radius"].as_f64() == 3.0);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", eye}, {"path", "post_process.priority"}, {"value", 3},
+        }));
+        const auto tied = resolved(editor, "game");
+        CHECK(tied.root()["sources"]["postProcess"].as_string() == "camera");
+        CHECK(tied.root()["sources"]["ssao"].as_string() == "camera");
+        CHECK(tied.root()["settings"]["postProcess"]["exposureCompensation"].as_f64() == 2.0);
+        CHECK(resolved(editor).root()["settings"]["postProcess"]["exposureCompensation"].as_f64() == 2.0);
+        (void) editor.ok("history.undo");
+        CHECK(resolved(editor, "game") == game);
+    }
+
+    TEST_CASE("post_process - missing and signed priorities survive a prefab copy and scene reopen") {
+        editor_test::headless_editor editor = {};
+        // Both files predate the camera's post-process priority, but already have a view priority.
+        (void) editor.ok("scene.save");
+        const auto file = editor_test::test_scene_file(editor);
+        const auto saved = core::json::document::parse_file(file);
+        CONJURE_REQUIRE_OK(saved);
+        const auto settings = core::json::document::from_value(saved.value().root()["settings"]);
+        constexpr std::string_view ENTITY = R"("version":2,"name":"Eye","entities":[{)"
+          R"("guid":"11111111-1111-5111-8111-111111111111","order":0,"components":{)"
+          R"("conjure.scene.name":{"value":"Eye"},"conjure.scene.local_transform":{},)"
+          R"("conjure.renderer.camera":{"priority":7},"conjure.renderer.post_process":{"overridePostProcess":true})"
+          R"(}}]})";
+        const std::string prefab = "eye.prefab.json";
+        const auto contents = std::string(R"({"format":"conjure.prefab",)") + std::string(ENTITY);
+        editor_test::write_file_with_folders(editor.project_directory() / "assets" / prefab, contents);
+        (void) editor.ok("asset.import", core::json::object({{"source", prefab}}));
+        (void) editor.ok("scene.new", core::json::object({{"name", "empty"}}));
+        editor_test::write_file_with_folders(
+          file, R"({"format":"conjure.scene","settings":)" + settings.to_string() + "," + std::string(ENTITY)
+        );
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}, {"discard", true}}));
+        const auto source = LOW_GUID;
+        CHECK(component_value(editor, source, "post_process").root()["priority"].as_i64(99) == 0);
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", "assets://eye.prefab.json"},
+        }));
+        REQUIRE(placed.root()["guids"].size() == 1);
+        const auto copy = placed.root()["guids"][0].as_string();
+        CHECK(component_value(editor, copy, "post_process").root()["priority"].as_i64(99) == 0);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", copy}, {"path", "post_process.priority"}, {"value", -2},
+        }));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", core::json::object({{"name", "after"}}));
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        CHECK(component_value(editor, source, "post_process").root()["priority"].as_i64(99) == 0);
+        CHECK(component_value(editor, copy, "post_process").root()["priority"].as_i64(99) == -2);
+        CHECK(component_value(editor, copy, "camera").root()["priority"].as_i64() == 7);
     }
 
     TEST_CASE("render.resolved_settings - a component that is switched off is the source of nothing") {

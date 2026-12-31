@@ -616,6 +616,37 @@ TEST_SUITE("bindings/render_bindings") {
         CHECK(resolve(fixture.api(), eye.to_u64()).sources == 0u);
     }
 
+    TEST_CASE("render_resolve_settings - camera priority and volume contributions update even for equal values") {
+        render_fixture fixture = {};
+        const auto eye = fixture.add_camera("eye");
+        const auto room = fixture.base.create("room");
+        auto &world = fixture.base.world;
+        renderer::post_process_component own = {};
+        own.overridePostProcess = true;
+        own.overrideSsao = true;
+        own.priority = -2;
+        own.postProcess.manualEv100 = 2.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::post_process_component>(eye, own));
+        renderer::post_process_volume_component local = {};
+        local.priority = -1;
+        local.overrideManualEv100 = true;
+        local.manualEv100 = 2.0f;
+        local.overrideSsaoEnabled = true;
+        local.ssaoEnabled = false;
+        CONJURE_REQUIRE_OK(world.add<renderer::post_process_volume_component>(room, local));
+        const auto sample = [&] { return resolve(fixture.api(), eye.to_u64()); };
+        CHECK(sample().sources == sources_word(SOURCE_VOLUME, 0, SOURCE_VOLUME));
+        CHECK_FALSE(sample().image.ssao.enabled);
+        world.get<renderer::post_process_volume_component>(room)->manualEv100 = 3.0f;
+        CHECK(sample().image.postProcess.manualEv100 == 3.0f);
+        world.get<renderer::post_process_component>(eye)->priority = -1;
+        CHECK(sample().sources == sources_word(SOURCE_CAMERA, 0, SOURCE_CAMERA));
+        CHECK(sample().image.postProcess.manualEv100 == 2.0f);
+        CHECK(sample().image.ssao.enabled);
+        fixture.enable<renderer::post_process_component>(eye, false);
+        CHECK(sample().image.postProcess.manualEv100 == 3.0f);
+    }
+
     TEST_CASE("render_resolve_settings - only changed groups claim volume source before camera overrides") {
         render_fixture fixture = {};
         using volume = renderer::post_process_volume_component;

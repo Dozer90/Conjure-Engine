@@ -3507,6 +3507,59 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK_FALSE(has_flag(views[1].flags, renderer::view_flags::NO_POST_PROCESS));
     }
 
+    TEST_CASE("renderer_subsystem - matching exposure applies stronger volumes once at each position") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &world = *app.context().world;
+        const auto camera = create_camera(app);
+        renderer::post_process_component look = {};
+        look.overridePostProcess = true;
+        look.priority = 3;
+        look.postProcess.exposureCompensation = 2.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::post_process_component>(camera, look));
+        renderer::render_settings_component level = {};
+        level.overridePostProcess = true;
+        level.postProcess.bloomIntensity = 0.25f;
+        const auto owner = create_settings_entity(app, core::uuid(0, 1), level);
+        renderer::post_process_volume_component cave = {};
+        cave.priority = 4;
+        cave.overrideExposureCompensation = true;
+        cave.exposureCompensation = 6.0f;
+        cave.overrideBloomIntensity = true;
+        cave.bloomIntensity = 0.75f;
+        cave.overrideSsaoIntensity = true;
+        cave.ssaoIntensity = 3.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::post_process_volume_component>(owner, cave));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        auto &instance = CONJURE_REQUIRE_NOT_NULL(app.context().renderer);
+        renderer::render_view local = {};
+        local.matchGameExposure = true;
+        local.cameraPosition.x = 1.5f;
+        instance.submit_view(local);
+        auto &subsystem = CONJURE_REQUIRE_NOT_NULL(renderer_subsystem::find(app.subsystems()));
+        render_extract_runner extraction(app.context(), subsystem);
+        renderer::render_scene extracted = {};
+        const auto check = [&](f32 exposure, f32 bloom, f32 ao) {
+            extraction.run(extracted);
+            const auto views = instance.submitted_views();
+            REQUIRE(views.size() == 1);
+            const auto settings = renderer::effective_view_settings(
+              extracted.postProcess, extracted.ssao, views[0], extracted.regions
+            );
+            CHECK(settings.postProcess.exposureCompensation == exposure);
+            CHECK(settings.postProcess.bloomIntensity == bloom);
+            CHECK(settings.ssao.intensity == ao);
+        };
+        check(2.0f, 0.5f, 2.0f); // Scene halfway through the fade, game camera outside.
+        world.get<renderer::post_process_volume_component>(owner)->offset = math::vec3(0.0f, 1.0f, 5.0f);
+        check(6.0f, 0.25f, 1.0f); // Only the game camera inside.
+        world.get<renderer::post_process_component>(camera)->priority = 4;
+        check(2.0f, 0.25f, 1.0f);
+    }
+
     TEST_CASE("renderer_subsystem - no volumes leave warmed extraction and sampling allocation free") {
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         engine_config config = engine_test::inline_config();

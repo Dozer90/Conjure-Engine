@@ -191,7 +191,8 @@ namespace conjure::editor::support {
                 return;
             }
             auto game = resolved;
-            engine::apply_volume_settings(context.world(), context.camera().position(), resolved);
+            const bool hasVolumes =
+              engine::apply_volume_settings(context.world(), context.camera().position(), resolved);
             const auto camera = scene_exposure_camera(context, {}, context.current_shading_mode());
             if (!camera) {
                 return;
@@ -202,11 +203,15 @@ namespace conjure::editor::support {
                 return;
             }
             if (has_flag(view.settingsOverride, renderer::view_settings_override_flags::POST_PROCESS)) {
-                renderer::match_exposure(resolved.settings.postProcess, view.postProcess);
-            } else {
-                engine::apply_volume_settings(context.world(), camera->entity, game);
-                renderer::match_exposure(resolved.settings.postProcess, game.settings.postProcess);
+                game.settings.postProcess = view.postProcess;
+                game.source[static_cast<usize>(renderer::render_settings_group::POST_PROCESS)] =
+                  renderer::render_settings_source::CAMERA;
+                game.postProcessPriority = view.postProcessPriority;
             }
+            if (hasVolumes) {
+                engine::apply_volume_settings(context.world(), camera->entity, game);
+            }
+            renderer::match_exposure(resolved.settings.postProcess, game.settings.postProcess);
         }
 
         /// <summary>
@@ -269,8 +274,8 @@ namespace conjure::editor::support {
               renderer::resolve_scene_settings(defaults->get(), candidates, choice);
             if (camera != "editor") {
                 CONJURE_TRY_ASSIGN(const named_camera named, resolve_named_camera(invocation, camera));
-                engine::apply_volume_settings(context.world(), named.entity, resolved);
                 resolved = renderer::resolve_camera_settings(resolved, *named.camera, named.overrides);
+                engine::apply_volume_settings(context.world(), named.entity, resolved);
             } else {
                 resolve_editor_view(context, resolved);
             }
@@ -373,7 +378,7 @@ namespace conjure::editor::support {
             "camera's exposure or skips post-processing if the camera does. Group sources still describe "
             "the editor's own layers. In 2D the Scene panel skips post-processing, so "
             "postProcessDisabled is true for the editor camera. For \"game\" or a camera entity (guid, path or name), "
-            "the camera's post_process groups apply on top and its own post-processing switch determines "
+            "higher post_process or volume priorities apply later. The camera wins ties. Its switch determines "
             "postProcessDisabled. The settings retain their configured values in both cases. "
             "sources name each group's layer (\"project\", \"scene\", \"volume\", or \"camera\"). Only postProcess and "
             "ssao can change through volumes or camera overrides. sceneEntities gives the scene winner per group "

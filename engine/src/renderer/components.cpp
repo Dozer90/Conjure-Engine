@@ -209,6 +209,7 @@ resolved_render_settings conjure::renderer::resolve_camera_settings(
     if (overrides == nullptr) {
         return resolved;
     }
+    resolved.postProcessPriority = overrides->priority;
     if (overrides->overridePostProcess) {
         resolved.settings.postProcess = overrides->postProcess;
         resolved.source[static_cast<usize>(render_settings_group::POST_PROCESS)] = render_settings_source::CAMERA;
@@ -239,6 +240,7 @@ render_view conjure::renderer::make_camera_view(
     if (overrides == nullptr) {
         return view;
     }
+    view.postProcessPriority = overrides->priority;
     if (overrides->overridePostProcess) {
         view.postProcess = overrides->postProcess;
         view.settingsOverride |= view_settings_override_flags::POST_PROCESS;
@@ -273,6 +275,7 @@ std::optional<post_process_region> conjure::renderer::make_post_process_region(
   const math::mat4 &world
 ) noexcept {
     post_process_region region = {};
+    region.priority = volume.priority;
     bool any = false;
     const auto set = [&](std::optional<f32> &target, bool use, f32 value, f32 low, f32 high) {
         if (use && std::isfinite(value)) {

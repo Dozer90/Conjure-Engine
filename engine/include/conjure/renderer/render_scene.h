@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -188,6 +189,7 @@ namespace conjure::renderer {
         // Not NONE: the renderer also draws the view without shadows and leaves it out of the shadow atlas
         // casters, as SKIP_SHADOWS does (whatever ISOLATED_SHADOWS says).
         view_debug_mode debugMode = view_debug_mode::NONE;
+        i32 postProcessPriority = 0;                    // independent of the priority that selects this camera
         post_process_settings postProcess = {};
         ssao_settings ssao = {};
         // What the view's final image shows where nothing drew (no geometry, sprite or debug line and no sky):
@@ -232,6 +234,7 @@ namespace conjure::renderer {
     /// A placed volume with the enabled settings shared by all views of one extracted scene.
     /// </summary>
     struct post_process_region : post_process_shape {
+        i32 priority = 0;
         std::optional<f32> manualEv100 = std::nullopt;
         std::optional<f32> exposureCompensation = std::nullopt;
         std::optional<f32> adaptationSpeedUp = std::nullopt;
@@ -248,7 +251,51 @@ namespace conjure::renderer {
         std::optional<agx_look> agxLook = std::nullopt;
         std::optional<bool> bloomEnabled = std::nullopt;
         std::optional<bool> ssaoEnabled = std::nullopt;
+
+        /// <summary>
+        /// Visit exactly the fields sampled by the renderer at a positive region weight. Each callback gets
+        /// the volume field name, destination member, target value and effective strength (one for a switch).
+        /// </summary>
+        template <typename Visitor>
+        void visit_settings(f32 weight, Visitor visit) const {
+            const auto number = [&](std::string_view name, auto member, const std::optional<f32> &target) {
+                if (target) {
+                    visit(name, member, *target, weight);
+                }
+            };
+            number("manualEv100", &post_process_settings::manualEv100, manualEv100);
+            number("exposureCompensation", &post_process_settings::exposureCompensation, exposureCompensation);
+            number("adaptationSpeedUp", &post_process_settings::adaptationSpeedUp, adaptationSpeedUp);
+            number("adaptationSpeedDown", &post_process_settings::adaptationSpeedDown, adaptationSpeedDown);
+            number("minEv100", &post_process_settings::minEv100, minEv100);
+            number("maxEv100", &post_process_settings::maxEv100, maxEv100);
+            number("bloomIntensity", &post_process_settings::bloomIntensity, bloomIntensity);
+            number("reinhardWhitePoint", &post_process_settings::reinhardWhitePoint, reinhardWhitePoint);
+            number("ssaoRadius", &ssao_settings::radius, ssaoRadius);
+            number("ssaoIntensity", &ssao_settings::intensity, ssaoIntensity);
+            number("ssaoThickness", &ssao_settings::thickness, ssaoThickness);
+            if (weight >= 0.5f) {
+                const auto choice = [&](std::string_view name, auto member, const auto &target) {
+                    if (target) {
+                        visit(name, member, *target, 1.0f);
+                    }
+                };
+                choice("exposure", &post_process_settings::exposure, exposure);
+                choice("tonemap", &post_process_settings::tonemap, tonemap);
+                choice("agxLook", &post_process_settings::agxLook, agxLook);
+                choice("bloomEnabled", &post_process_settings::bloomEnabled, bloomEnabled);
+                choice("ssaoEnabled", &ssao_settings::enabled, ssaoEnabled);
+            }
+        }
     };
+
+    /// <summary>
+    /// The camera's slot among regions in ascending priority order. All equal priorities go before it.
+    /// </summary>
+    [[nodiscard]] CONJURE_API usize camera_layer_index(
+      std::span<const post_process_region> regions,
+      i32 priority
+    ) noexcept;
 
     /// <summary>
     /// Copies only the exposure controls, leaving the destination's bloom and tone mapping intact.
@@ -256,9 +303,9 @@ namespace conjure::renderer {
     CONJURE_API void match_exposure(post_process_settings &destination, const post_process_settings &source) noexcept;
 
     /// <summary>
-    /// The given scene groups blended with regions in order at the view position, then replaced for
-    /// each group the view names in settingsOverride by the view's own,
-    /// unsanitised. Turning post-processing off (view_flags::NO_POST_PROCESS) and debugMode are not applied
+    /// Blend the regions in ascending priority order at the view position. At postProcessPriority,
+    /// replace each group named in settingsOverride by the view's own unsanitised group, winning ties.
+    /// Turning post-processing off (view_flags::NO_POST_PROCESS) and debugMode are not applied
     /// here: the result is the configured values.
     /// </summary>
     [[nodiscard]] CONJURE_API view_render_settings effective_view_settings(
