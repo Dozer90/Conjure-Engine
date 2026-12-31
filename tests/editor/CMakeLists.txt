@@ -47,6 +47,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_commands_render.cpp
     test_commands_scene_project.cpp
     test_starter_content.cpp
+    test_prefab_rows.cpp
     test_project_lists.cpp
     test_project_rename.cpp
     test_commands_script.cpp
@@ -85,6 +86,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_safe_mode.cpp
     test_scene_assets.cpp
     test_scene_autosave.cpp
+    test_scene_text.cpp
     test_scene_view.cpp
     test_schema_validator.cpp
     test_screenshot_service.cpp

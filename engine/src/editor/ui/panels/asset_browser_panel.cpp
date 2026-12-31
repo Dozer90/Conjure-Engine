@@ -485,7 +485,7 @@ namespace conjure::editor::ui {
                 });
             }
 
-            [[nodiscard]] resolving::inventory read_uses(editor_context &context) const {
+            [[nodiscard]] core::result<resolving::inventory> read_uses(editor_context &context) const {
                 const auto &database = *context.asset_database();
                 const auto records = database.records();
                 std::vector<assets::asset_id> ids = {};
@@ -525,7 +525,7 @@ namespace conjure::editor::ui {
                 args.set("dryRun", true);
                 args.set("referenceRevision", preview->root()["referenceRevision"]);
                 if (!uses) {
-                    uses = read_uses(context);
+                    CONJURE_TRY_ASSIGN(uses, read_uses(context));
                 }
                 const auto sent = args.root();
                 command_invocation invocation = {.context = context, .args = sent};

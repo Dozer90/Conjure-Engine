@@ -220,7 +220,7 @@ namespace {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    void attach_asset_script(editor_test::headless_editor &editor, const assets::asset_id &asset) {
+    std::string attach_asset_script(editor_test::headless_editor &editor, const assets::asset_id &asset) {
         auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
         REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
         scripting::script_class_info info = {};
@@ -241,6 +241,7 @@ namespace {
             {"fields", core::json::object({{"Link", asset.to_string()}})},
         }));
         runtime.on_late_writes();
+        return holder;
     }
 #endif
 #endif
@@ -778,6 +779,94 @@ TEST_SUITE("editor/scene_assets") {
         }
         (void) editor.ok("history.undo");
         CHECK(loads(editor, id));
+    }
+
+    TEST_CASE("scene_assets - a script that Revert gives its prefab's picture again loads it (#395)") {
+        editor_test::headless_editor editor = {};
+        const auto id = import_texture(editor, "box/short.png");
+        const std::string holder = attach_asset_script(editor, id);
+        REQUIRE(loads(editor, id));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "holder"}}));
+        // The copy's script names no picture any more, and nothing else in the scene does.
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", holder}, {"path", "script.scripts[0].fields.Link"}, {"value", ""},
+        }));
+        editor.pump(10);
+        forget(editor);
+        REQUIRE(state_of(editor, id) == asset_state::UNLOADED);
+        // Revert brings the entity to the prefab's text, and its script names the picture again.
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", holder}}));
+        CHECK(loads(editor, id));
+        // And once more by Undo and Redo, which bring the step's rows.
+        (void) editor.ok("history.undo");
+        editor.pump(10);
+        forget(editor);
+        REQUIRE(state_of(editor, id) == asset_state::UNLOADED);
+        (void) editor.ok("history.redo");
+        CHECK(loads(editor, id));
+    }
+
+    TEST_CASE("scene_assets - a script's switch ends as the text says when the text gives it another value (#395)") {
+        editor_test::headless_editor editor = {};
+        const auto id = import_texture(editor, "box/short.png");
+        const std::string holder = attach_asset_script(editor, id);
+        const auto read = [&] {
+            return editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+        };
+        // A script is switched by itself, inside the set that holds it.
+        const auto off = [&] {
+            return !read().root()["value"]["scripts"][0]["enabled"].as_bool(true);
+        };
+        const auto names_picture = [&] {
+            const std::string value = core::json::document::from_value(read().root()["value"]).to_canonical_string();
+            return value.find(id.to_string()) != std::string::npos;
+        };
+        const auto switch_off = [&] {
+            (void) editor.ok("component.set_enabled", core::json::object({
+              {"entity", holder}, {"type", "script"}, {"script", 0}, {"enabled", false},
+            }));
+        };
+        const auto clear_field = [&] {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", holder}, {"path", "script.scripts[0].fields.Link"}, {"value", ""},
+            }));
+        };
+        const auto make_prefab = [&] {
+            (void) editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "holder"}}));
+        };
+        SUBCASE("off in the prefab and in the copy: it stays off") {
+            switch_off();
+            make_prefab();
+            clear_field();
+            REQUIRE(off());
+            REQUIRE_FALSE(names_picture());
+            (void) editor.ok("prefab.revert", core::json::object({{"entity", holder}}));
+            CHECK(names_picture());
+            CHECK(off());
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(names_picture());
+            CHECK(off());
+            (void) editor.ok("history.redo");
+            CHECK(names_picture());
+            CHECK(off());
+        }
+        SUBCASE("switched off in the copy alone: the step switches it too") {
+            make_prefab();
+            clear_field();
+            switch_off();
+            REQUIRE(off());
+            // The prefab's script is on and names the picture: the Revert gives the copy both.
+            (void) editor.ok("prefab.revert", core::json::object({{"entity", holder}}));
+            CHECK(names_picture());
+            CHECK_FALSE(off());
+            // And the Undo takes both away again, in one step.
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(names_picture());
+            CHECK(off());
+            (void) editor.ok("history.redo");
+            CHECK(names_picture());
+            CHECK_FALSE(off());
+        }
     }
 
     TEST_CASE("scene_assets - script fields release module payloads on detach and reacquire on return") {

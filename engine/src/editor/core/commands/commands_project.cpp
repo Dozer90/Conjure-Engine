@@ -34,6 +34,7 @@
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
 #include "conjure/platform/window.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -221,9 +222,16 @@ namespace conjure::editor::support {
                 );
                 CONJURE_TRY(scene.set_local_transform(camera, pose));
             }
-            core::json::writer out = {};
-            CONJURE_TRY(scene::scene_serializer::save_scene(scene, out));
-            return out.finish();
+            // Written as a scene of today, so that the first step in it already names the parts of its copies.
+            scene::scene_text fresh = {};
+            fresh.file.kind = scene::prefab_file_kind::SCENE;
+            fresh.file.version = scene::NESTED_FORMAT_VERSION;
+            fresh.file.name = std::string(scene.name());
+            CONJURE_TRY_ASSIGN(
+              scene::written_scene written,
+              scene::write_scene_text(scene, fresh, scene::published_prefabs(nullptr))
+            );
+            return std::move(written.text);
         }
 
         /// <summary>

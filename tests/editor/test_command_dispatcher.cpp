@@ -1373,6 +1373,90 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK(logs.contains(core::log_level::WARN, "Blob: not recorded for undo.") == !isAsked);
     }
 
+    TEST_CASE("command_dispatcher - a command that finds no undo room after its wait is asked about like one refused "
+      "at its dispatch (#395)") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        context.set_unrecorded_prompt_enabled(true);
+        std::vector<async_reply> parked = {};
+        usize ran = 0;
+        command_descriptor late = {};
+        late.name = "test.late_blob";
+        late.flags = command_flags::ASYNC | command_flags::MUTATES;
+        late.handler = [&parked](command_invocation &invocation) -> core::result<command_outcome> {
+            parked.push_back(invocation.reply);
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(context.registry().add(std::move(late)));
+        // What such a command does when its wait is over: it asks for undo room before it changes anything, with an
+        // invocation of its own that says what the request allowed.
+        const auto finish = [&](const async_reply &reply, u32 clientId) {
+            const core::json::document none = core::json::document::object();
+            command_invocation later{context, none.root(), clientId, reply, {}};
+            later.allowUnrecorded = reply.allows_unrecorded();
+            undo_size size = {};
+            size.memory = context.undo().memory_budget() + 1;
+            const core::result<undo_keeping> keeping = context.dispatcher().reserve_undo(later, "Late Blob", size);
+            if (!keeping.has_value()) {
+                REQUIRE(keeping.get_error().is(protocol_error_code::UNDO_TOO_LARGE));
+                reply.fail(
+                  protocol_error_code::UNDO_TOO_LARGE,
+                  std::string(keeping.get_error().message()),
+                  std::move(later.errorDetails)
+                );
+                return;
+            }
+            REQUIRE(keeping.value() == undo_keeping::UNRECORDED);
+            ++ran;
+            command_outcome outcome = {};
+            outcome.label = "Late Blob";
+            outcome.unrecorded = true;
+            outcome.unrecordedReason = later.unrecordedReason;
+            reply.succeed_mutation(std::move(outcome));
+        };
+
+        SUBCASE("the window's own request: the question is raised, and Continue runs it without a record") {
+            const core::json::document args = core::json::document::object();
+            REQUIRE_FALSE(context.dispatcher().dispatch(request_of("test.late_blob", args, 0)).has_value());
+            REQUIRE(parked.size() == 1);
+            CHECK_FALSE(parked[0].allows_unrecorded());
+            REQUIRE_FALSE(context.unrecorded_prompt().has_value());
+            finish(parked[0], 0);
+            CHECK(ran == 0);
+            const std::optional<unrecorded_request> &asked = context.unrecorded_prompt();
+            REQUIRE(asked.has_value());
+            CHECK(asked->label == "Late Blob");
+            CHECK(asked->request.command == "test.late_blob");
+            CHECK_FALSE(asked->request.allowUnrecorded);
+            // The reply is answered: it allows nothing any more.
+            CHECK_FALSE(parked[0].allows_unrecorded());
+
+            const std::optional<protocol_request> allowed = context.take_unrecorded_prompt();
+            REQUIRE(allowed.has_value());
+            CHECK(allowed->allowUnrecorded);
+            REQUIRE_FALSE(context.dispatcher().dispatch(*allowed).has_value());
+            REQUIRE(parked.size() == 2);
+            CHECK(parked[1].allows_unrecorded());
+            finish(parked[1], 0);
+            CHECK(ran == 1);
+            CHECK_FALSE(context.unrecorded_prompt().has_value());
+        }
+        SUBCASE("a client's request gets the refusal with its details, and nobody is asked") {
+            editor_test::parked_client client(editor);
+            REQUIRE_FALSE(client.dispatch("test.late_blob").has_value());
+            REQUIRE(parked.size() == 1);
+            CHECK_FALSE(parked[0].allows_unrecorded());
+            finish(parked[0], client.client_id());
+            const protocol_response answered = client.wait();
+            REQUIRE_FALSE(answered.ok);
+            CHECK(answered.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+            CHECK(answered.errorDetails.root()["allowable"].as_bool());
+            CHECK_FALSE(answered.asked);
+            CHECK_FALSE(context.unrecorded_prompt().has_value());
+            CHECK(ran == 0);
+        }
+    }
+
     TEST_CASE("command_dispatcher - the question about a change stays until it is answered or its project goes") {
         editor_test::headless_editor editor = {};
         editor_context &context = editor.context();

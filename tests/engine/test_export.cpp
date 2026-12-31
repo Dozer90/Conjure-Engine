@@ -21,6 +21,7 @@
 #include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
@@ -29,9 +30,10 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
-#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
@@ -45,6 +47,9 @@
 #include "conjure/modules/module_manifest.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/prefab.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -1273,6 +1278,44 @@ TEST_SUITE("engine/export") {
         } else {
             CHECK(message.empty());
         }
+    }
+
+    TEST_CASE("export - a live prefab owner changes no bytes in the exported game pack") {
+        const temp_directory directory("engine_export_prefab_owner");
+        const auto output = directory.path() / "out";
+        const auto game = engine_test::write_project(directory.path() / "project", "lamp", "scenes/start.scene.json");
+        std::array<std::string, 2> scenes = {};
+        {
+            application authoring(engine_test::make_desc(engine_test::inline_config()));
+            CONJURE_REQUIRE_OK(authoring.initialise());
+            auto &draft = authoring.context().scenes->active();
+            const auto root = draft.create_entity(core::string_id("Lamp"));
+            CONJURE_REQUIRE_OK(root);
+            CONJURE_REQUIRE_OK(draft.world().add<scene::prefab_instance>(*root));
+            CONJURE_REQUIRE_OK(draft.world().add<scene::prefab_link>(*root, {core::uuid::generate()}));
+            for (auto &text : scenes) {
+                core::json::writer out = {};
+                CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene(draft, out));
+                text = out.finish();
+                CONJURE_REQUIRE_NOT_NULL(draft.world().get<scene::prefab_link>(*root)).owner = *root;
+            }
+            authoring.shutdown();
+        }
+        const auto pack = [&](std::string_view text) {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/scenes/start.scene.json", text));
+            CONJURE_REQUIRE_OK(export_content(game, output));
+            core::vfs::native_file_system files(output / "cooked", true);
+            assets::pack_reader reader = {};
+            CONJURE_REQUIRE_OK(reader.open(files, "content.cpak"));
+            REQUIRE(reader.find_by_name("assets://scenes/start.scene.json") != nullptr);
+            const auto bytes = files.read_file("content.cpak");
+            CONJURE_REQUIRE_OK(bytes);
+            return bytes.value();
+        };
+        const auto original = pack(scenes[0]);
+        CHECK(pack(scenes[1]) == original);
+        CHECK(scenes[1] == scenes[0]);
+        CHECK(scenes[1].find("owner") == std::string::npos);
     }
 
     TEST_CASE("regression - linux port 3 the export cooks from a scheme-qualified startup scene") {
@@ -9006,16 +9049,10 @@ namespace {
     }
 
     /// <summary>
-    /// Writes a project whose startup scene holds one script with the members 'script', and the assets that script
-    /// may name: two data files, a prefab whose own script names a third, one that only a field for entities holds
-    /// and one that nothing names. 'settings' are further members of project.json. Returns what the export of its
-    /// content answered.
+    /// Writes the assets a script of the startup scene may name: two data files, a prefab whose own script names a
+    /// third, one that only a field for entities holds and one that nothing names.
     /// </summary>
-    [[nodiscard]] core::result<export_report> export_script_scene(
-      const temp_directory &directory,
-      std::string_view script,
-      std::string_view settings = {}
-    ) {
+    void write_script_assets(const temp_directory &directory) {
         constexpr std::string_view BYTES = "conjure.assets.binary";
         write_script_asset(directory, "data/single.bytes", BYTES, SCRIPT_ASSET_SINGLE, "single");
         write_script_asset(directory, "data/listed.bytes", BYTES, SCRIPT_ASSET_LISTED, "listed");
@@ -9032,6 +9069,19 @@ namespace {
             R"({{"format": "conjure.prefab", "version": 1, "name": "Chest", {}}})", script_archive("Chest", inner)
           )
         );
+    }
+
+    /// <summary>
+    /// Writes a project whose startup scene holds one script with the members 'script', and the assets that script
+    /// may name (write_script_assets). 'settings' are further members of project.json. Returns what the export of
+    /// its content answered.
+    /// </summary>
+    [[nodiscard]] core::result<export_report> export_script_scene(
+      const temp_directory &directory,
+      std::string_view script,
+      std::string_view settings = {}
+    ) {
+        write_script_assets(directory);
         CONJURE_REQUIRE_OK(directory.write_text(
           "project/assets/scenes/start.scene.json",
           std::format(
@@ -10398,6 +10448,110 @@ class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); 
         const core::result<export_report> ran = export_script_scene(directory, script);
         CONJURE_REQUIRE_OK(ran);
         CHECK(exported_project_assets(directory) == joined_paths(expected));
+        CHECK(count_warnings(ran.value(), "is no asset of this project") == 0);
+    }
+
+    TEST_CASE("export_pipeline - version 2 copy changes carry typed assets and the defaults of added scripts") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_copy_defaults");
+        write_script_assets(directory);
+        constexpr std::string_view CODE =
+          "namespace Game; [EcsComponent] public struct Drop { public AssetId Item; } "
+          "class Bonus : ScriptBehaviour {}";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Bonus.cs", CODE));
+        CONJURE_REQUIRE_OK(directory.write_text("project/.conjure/scripts/classes.json", std::format(
+          R"({{"schema_version":1,"classes":[
+            {{"name":"Game.Bonus","file":"assets://Bonus.cs","hash":"{:016x}","fields":[
+              {{"name":"Reward","kind":"ASSET","default":"{}"}},
+              {{"name":"Key","kind":"STRING","default":""}}]}}]}})",
+          core::hash::fnv1a64(CODE), SCRIPT_ASSET_SINGLE
+        )));
+        const auto scene = std::format(
+          R"({{"format":"conjure.scene","version":2,"name":"start","settings":{{}},"entities":[],
+            "instances":[{{"guid":"33333333-0000-4000-8000-000000000002","prefab":"{}","name":"Chest",
+              "transform":{{}},"order":0}}],
+            "changes":[{{"part":["33333333-0000-4000-8000-000000000002"],"components":{{
+              "Game.Drop":{{"add":{{"item":"{}","retired":"{}"}}}},
+              "conjure.scripting.script_component":{{"list":[{{"add":{{
+                "class":"Game.Bonus","hash":{},"fields":{{"Key":"{}"}}
+              }}}}]}}
+            }}}}]}})",
+          SCRIPT_ASSET_PREFAB, SCRIPT_ASSET_LISTED, SCRIPT_ASSET_ENTITY_FIELD,
+          core::hash::fnv1a64("Game.Bonus"), SCRIPT_ASSET_DELETED
+        );
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/start.scene.json", scene));
+        const auto loaded = engine_test::write_project(directory.path() / "project", "changes", "start.scene.json");
+        const auto ran = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(exported_project_assets(directory) ==
+          "data/listed.bytes, data/nested.bytes, data/single.bytes, prefabs/chest.prefab.json, start.scene.json");
+        CHECK(count_warnings(ran.value(), SCRIPT_ASSET_DELETED) == 0);
+    }
+
+    TEST_CASE("export_pipeline - an export holds the assets that the script fields of a version 2 scene name") {
+        // A scene that holds copies has its scripts on its own parts and in what it says about the parts of a copy:
+        // the fields it sets on an entry of the prefab, and a whole script component it adds. A reader of the
+        // version 1 archive alone finds none of them, and the game would miss all three files.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_script_fields_nested");
+        constexpr std::string_view CRATE = "11111111-0000-4000-8000-000000000006";
+        write_script_assets(directory);
+        write_script_asset(
+          directory,
+          "prefabs/crate.prefab.json",
+          "conjure.scene.prefab_importer",
+          CRATE,
+          R"({"format": "conjure.prefab", "version": 1, "name": "Crate", "archive": {"entities": [{"components": {
+            "conjure.scene.guid": {"value": "22222222-0000-4000-8000-000000000002"},
+            "conjure.scene.name": {"value": "Crate"}}}]}})"
+        );
+        const std::string spawner = std::format(
+          R"({{"guid": "33333333-0000-4000-8000-000000000001", "order": 0, "components": {{
+            "conjure.scene.name": {{"value": "Spawn point"}},
+            "conjure.scripting.script_component": {{"scripts": [
+              {{"class": "Game.Spawner", "hash": 7, "fields": {{"Sound": "{}"}}}}]}}}}}})",
+          SCRIPT_ASSET_SINGLE
+        );
+        const std::string copies = std::format(
+          R"({{"guid": "33333333-0000-4000-8000-000000000002", "prefab": "{}", "name": "Chest", "transform": {{}},
+            "order": 1}},
+          {{"guid": "33333333-0000-4000-8000-000000000003", "prefab": "{}", "name": "Crate", "transform": {{}},
+            "order": 2}})",
+          SCRIPT_ASSET_PREFAB,
+          CRATE
+        );
+        // The chest's own script names the nested file; the scene gives that field another one. The crate has no
+        // script, and the scene adds one whose field for entities names no asset.
+        const std::string changes = std::format(
+          R"({{"part": ["33333333-0000-4000-8000-000000000002"], "components": {{
+            "conjure.scripting.script_component": {{"list": [{{"hash": 7, "nth": 0, "set": {{"Loot": "{}"}}}}]}}}}}},
+          {{"part": ["33333333-0000-4000-8000-000000000003"], "components": {{
+            "conjure.scripting.script_component": {{"add": {{"scripts": [
+              {{"class": "Game.Spawner", "hash": 7, "entityFields": ["Target"],
+                "fields": {{"Drop": "{}", "Target": "{}"}}}}]}}}}}}}})",
+          SCRIPT_ASSET_LISTED,
+          SCRIPT_ASSET_ENTITY_FIELD,
+          SCRIPT_ASSET_DELETED
+        );
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/scenes/start.scene.json",
+          std::format(
+            R"({{"format": "conjure.scene", "version": 2, "name": "start", "settings": {{}},
+            "entities": [{}], "instances": [{}], "changes": [{}]}})",
+            spawner,
+            copies,
+            changes
+          )
+        ));
+        const project loaded =
+          engine_test::write_project(directory.path() / "project", "script_fields", "scenes/start.scene.json");
+        const core::result<export_report> ran = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(
+          exported_project_assets(directory) ==
+          "data/entity.bytes, data/listed.bytes, data/nested.bytes, data/single.bytes, prefabs/chest.prefab.json, "
+          "prefabs/crate.prefab.json, scenes/start.scene.json"
+        );
         CHECK(count_warnings(ran.value(), "is no asset of this project") == 0);
     }
 
@@ -12980,5 +13134,134 @@ TEST_SUITE("engine/export") {
         CHECK(ran.get_error().message().find("cook_assets") != std::string::npos);
         CHECK(count_lines(fixture.logs, core::log_level::WARN, "always_include 'assets://absent.bytes'") == 1);
         fixture.check_earlier_export();
+    }
+}
+
+namespace {
+
+    [[nodiscard]] core::uuid nested_part(u64 number) {
+        return core::uuid(0x1D00000000000000ull, number);
+    }
+
+    [[nodiscard]] scene::file_entity nested_entity(
+      u64 number,
+      std::string_view name,
+      std::initializer_list<u64> parent
+    ) {
+        scene::file_entity entity = {};
+        entity.guid = nested_part(number);
+        for (const u64 above : parent) {
+            entity.place.parent.ids.push_back(nested_part(above));
+        }
+        auto components =
+          core::json::document::parse(std::format(R"({{"conjure.scene.name":{{"value":"{}"}}}})", name));
+        CONJURE_REQUIRE_OK(components);
+        entity.components = std::move(components).value();
+        return entity;
+    }
+
+    [[nodiscard]] scene::file_instance nested_copy(
+      u64 number,
+      const assets::asset_id &prefab,
+      std::string_view name,
+      std::initializer_list<u64> parent,
+      u32 order
+    ) {
+        scene::file_instance instance = {};
+        instance.guid = nested_part(number);
+        instance.prefab = prefab;
+        instance.name = std::string(name);
+        for (const u64 above : parent) {
+            instance.place.parent.ids.push_back(nested_part(above));
+        }
+        instance.place.order = order;
+        return instance;
+    }
+
+    void write_nested_file(
+      const temp_directory &directory,
+      std::string_view path,
+      const assets::asset_id &id,
+      const scene::prefab_file &file
+    ) {
+        const core::result<std::string> text = scene::write_prefab_file(file);
+        CONJURE_REQUIRE_OK(text);
+        const bool isScene = file.kind == scene::prefab_file_kind::SCENE;
+        write_script_asset(
+          directory,
+          path,
+          isScene ? "conjure.scene.scene_importer" : "conjure.scene.prefab_importer",
+          id.to_string(),
+          text.value()
+        );
+    }
+
+    /// <summary>
+    /// The names of 'from' and of everything below it, as "name(child, child)", with "@" after a part that belongs
+    /// to a copy of a prefab.
+    /// </summary>
+    [[nodiscard]] std::string nested_listing(const scene::scene &level, ecs::entity from) {
+        const scene::name *label = level.world().get<scene::name>(from);
+        std::string text = label != nullptr ? std::string(label->value.view()) : std::string("?");
+        if (!scene::prefab::link_owner(level, from).is_null()) {
+            text += "@";
+        }
+        std::string below = {};
+        for (const ecs::entity child : level.tree().children_of(from)) {
+            below += (below.empty() ? "" : ", ") + nested_listing(level, child);
+        }
+        return below.empty() ? text : text + "(" + below + ")";
+    }
+}
+
+TEST_SUITE("engine/export") {
+
+    TEST_CASE("export_pipeline - a version 2 scene comes up from the pack with every part of the prefabs it holds") {
+        // In the exported game nothing but the pack says which prefabs a scene holds. A pack that kept the files and
+        // lost that list would bring every copy up as an empty placeholder.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_nested_pack");
+        const assets::asset_id wheelId = core::uuid(0xA55E700000000000ull, 1);
+        const assets::asset_id carId = core::uuid(0xA55E700000000000ull, 2);
+        const assets::asset_id sceneId = core::uuid(0xA55E700000000000ull, 7);
+        scene::prefab_file wheel = {};
+        wheel.name = "wheel";
+        wheel.entities.push_back(nested_entity(1, "wheel", {}));
+        wheel.entities.push_back(nested_entity(2, "rim", {1}));
+        scene::prefab_file car = {};
+        car.name = "car";
+        car.entities.push_back(nested_entity(10, "car", {}));
+        car.instances.push_back(nested_copy(11, wheelId, "front", {10}, 0));
+        scene::prefab_file start = {};
+        start.kind = scene::prefab_file_kind::SCENE;
+        start.name = "start";
+        start.entities.push_back(nested_entity(30, "box", {}));
+        start.instances.push_back(nested_copy(20, carId, "car", {}, 1024));
+        start.instances.push_back(nested_copy(50, wheelId, "spare", {}, 2048));
+        write_nested_file(directory, "prefabs/wheel.prefab.json", wheelId, wheel);
+        write_nested_file(directory, "prefabs/car.prefab.json", carId, car);
+        write_nested_file(directory, "scenes/start.scene.json", sceneId, start);
+        const project loaded =
+          engine_test::write_project(directory.path() / "project", "nested_pack", "scenes/start.scene.json");
+        CONJURE_REQUIRE_OK(export_content(loaded, directory.path() / "out"));
+        CHECK(
+          exported_project_assets(directory) ==
+          "prefabs/car.prefab.json, prefabs/wheel.prefab.json, scenes/start.scene.json"
+        );
+
+        // The exported folder alone: no database, no source files.
+        core::result<project> exported = project::load(directory.path() / "out");
+        CONJURE_REQUIRE_OK(exported);
+        application cooked(project_desc(std::move(exported).value(), 1));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        REQUIRE(cooked.context().assetDatabase == nullptr);
+        const scene::scene &level = cooked.context().scenes->active();
+        std::string listing = {};
+        for (const scene::root_entry &root : level.roots()) {
+            listing += (listing.empty() ? "" : ", ") + nested_listing(level, root.entity);
+        }
+        CHECK(listing == "box, car@(front@(rim@)), spare@(rim@)");
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        cooked.shutdown();
     }
 }

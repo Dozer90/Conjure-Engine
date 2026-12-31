@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/core/prefab_follow.h"
 
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_context.h"
@@ -23,6 +24,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -1400,7 +1402,42 @@ namespace conjure::editor {
 
         std::vector<member> before = {};
         std::vector<member> after = {};
+        // A step that takes entities out of a scene that goes by its text, or puts them back from an archive
+        // (support::carry_scene_text): their roots, and what the scene's text said about them when they were last
+        // there. The archive holds what the entities show, and this what no entity shows.
+        std::vector<core::uuid> textRoots = {};
+        std::shared_ptr<carried_scene_text> carried = {};
     };
+
+    namespace {
+
+        /// <summary>
+        /// The text kept beside the open scene when the scene goes by it (version 2), and nullptr otherwise.
+        /// </summary>
+        [[nodiscard]] std::shared_ptr<const scene::scene_text> text_kept(editor_context &context) {
+            if (!context.has_scene() || !context.play().is_editing()) {
+                return nullptr;
+            }
+            std::shared_ptr<const scene::scene_text> kept = context.kept_scene_text();
+            return kept != nullptr && kept->file.version == scene::NESTED_FORMAT_VERSION ? kept : nullptr;
+        }
+
+        // What a record carries of the scene's text, and nullptr without, or once the engine has gone.
+        [[nodiscard]] std::shared_ptr<const scene::scene_text> said_by(const entity_links &links) {
+            return links.carried != nullptr ? links.carried->said : nullptr;
+        }
+
+        [[nodiscard]] std::vector<ecs::entity> text_roots(const scene::scene &scene, const entity_links &links) {
+            std::vector<ecs::entity> roots = {};
+            for (const core::uuid &guid : links.textRoots) {
+                if (const ecs::entity root = scene.find_guid(guid); !root.is_null()) {
+                    roots.push_back(root);
+                }
+            }
+            return roots;
+        }
+
+    }
 
     struct link_history {
         std::unordered_map<ecs::entity, ecs::entity> former = {};
@@ -1660,6 +1697,42 @@ namespace conjure::editor {
         repair_links(context);
     }
 
+    void support::note_brought(
+      editor_context &context,
+      std::span<const core::uuid> guids,
+      std::span<const ecs::entity> gone,
+      std::span<const ecs::entity> created,
+      std::shared_ptr<entity_links> *links
+    ) {
+        if (gone.empty() && (links == nullptr || created.empty())) {
+            return;
+        }
+        auto &history = link_history::acquire(context);
+        if (links != nullptr && *links == nullptr) {
+            *links = std::make_shared<entity_links>();
+        }
+        for (usize index = 0; index < gone.size(); ++index) {
+            const ecs::entity identity = history.identity_of(gone[index]);
+            history.former.emplace(gone[index], identity);
+            if (links != nullptr) {
+                (*links)->before.push_back({guids[index], identity});
+            }
+        }
+        if (links != nullptr) {
+            // An entity that was not there before the step starts a new identity, also used on a later Redo.
+            const scene::scene &scene = context.scene();
+            for (const ecs::entity made : created) {
+                if (const auto guid = scene.guid_of(made)) {
+                    (*links)->after.push_back({*guid, made});
+                }
+            }
+        }
+    }
+
+    std::shared_ptr<entity_links> support::no_links() {
+        return std::make_shared<entity_links>();
+    }
+
     void support::remember_creation(editor_context &context, command_inverse &inverse) {
         if (inverse.links != nullptr || (inverse.name != "entity.destroy" && inverse.name != "entity.destroy_many")) {
             return;
@@ -1696,6 +1769,116 @@ namespace conjure::editor {
         for (const auto &member : undo ? links->before : links->after) {
             history.publish(context.scene(), member);
         }
+        // Entities that came back from an archive show the prefabs as they were then. The scene's text holds
+        // those versions again (prepare_copies), so all copies follow to today's now, before anything reads them.
+        if (said_by(*links) != nullptr && text_kept(context) != nullptr &&
+            !text_roots(context.scene(), *links).empty()) {
+            const core::result<void> followed = context.prefab_following().follow(context);
+            if (!followed.has_value()) {
+                CONJURE_LOG_ERROR(LOG_EDITOR, "{}", followed.get_error().message());
+            }
+        }
+    }
+
+    void support::carry_scene_text(
+      editor_context &context,
+      const std::shared_ptr<entity_links> &links,
+      std::span<const ecs::entity> roots
+    ) {
+        const std::shared_ptr<const scene::scene_text> kept = text_kept(context);
+        if (links == nullptr || kept == nullptr) {
+            return;
+        }
+        const scene::scene &scene = context.scene();
+        links->textRoots.clear();
+        for (const ecs::entity root : roots) {
+            if (const std::optional<core::uuid> guid = scene.guid_of(root)) {
+                links->textRoots.push_back(*guid);
+            }
+        }
+        links->carried = context.prefab_following().carry(scene::said_about(scene, *kept, roots));
+    }
+
+    bool support::shows_version(
+      editor_context &context,
+      const assets::asset_id &prefab,
+      const std::shared_ptr<const scene::joined_tree> &tree
+    ) {
+        const std::shared_ptr<const scene::scene_text> kept = text_kept(context);
+        if (kept == nullptr) {
+            return true;
+        }
+        for (const scene::joined_version &version : kept->joinedWith) {
+            if (version.prefab == prefab) {
+                return version.tree == tree;
+            }
+        }
+        return true;
+    }
+
+    bool support::admit_copies(editor_context &context, ecs::entity root) {
+        const std::shared_ptr<const scene::scene_text> kept = text_kept(context);
+        if (kept == nullptr || !context.scene().contains(root)) {
+            return true;
+        }
+        const scene::scene &scene = context.scene();
+        const prefab_follow &following = context.prefab_following();
+        std::optional<scene::scene_text> now = {};
+        bool same = true;
+        scene.tree().for_each_in_subtree(root, [&](ecs::entity member) {
+            const scene::prefab_instance *marker = scene.world().get<scene::prefab_instance>(member);
+            if (marker == nullptr) {
+                return;
+            }
+            const assets::asset_id prefab = marker->prefab.id();
+            std::shared_ptr<const scene::joined_tree> tree = following.published(prefab);
+            if (tree == nullptr) {
+                return;     // a prefab that publishes nothing: its copy shows no version of it
+            }
+            const scene::scene_text &text = now.has_value() ? *now : *kept;
+            for (const scene::joined_version &version : text.joinedWith) {
+                if (version.prefab == prefab) {
+                    same = same && version.tree == tree;
+                    return;
+                }
+            }
+            if (!now.has_value()) {
+                now = *kept;
+            }
+            (void) scene::note_version(*now, prefab, std::move(tree));
+        });
+        if (now.has_value()) {
+            context.keep_scene_text(std::make_shared<const scene::scene_text>(std::move(*now)));
+        }
+        return same;
+    }
+
+    void support::prepare_copies(editor_context &context, const std::shared_ptr<entity_links> &links) {
+        if (links == nullptr || links->textRoots.empty()) {
+            return;
+        }
+        const std::shared_ptr<const scene::scene_text> kept = text_kept(context);
+        if (kept == nullptr) {
+            return;
+        }
+        // What the record holds was taken with the archive the entities come back from, and stays with it: the
+        // step takes them out again as that archive has them.
+        const std::shared_ptr<const scene::scene_text> said = said_by(*links);
+        if (said == nullptr || !text_roots(context.scene(), *links).empty()) {
+            return;
+        }
+        // They are about to come back. A scene shows one version of each prefab: where its copies show another one
+        // than the entities were made from, the scene is led to theirs first, and all follow once they are in.
+        if (scene::shows_other_versions(*kept, *said)) {
+            const core::result<void> led = context.prefab_following().show(context, *said);
+            if (!led.has_value()) {
+                CONJURE_LOG_ERROR(LOG_EDITOR, "{}", led.get_error().message());
+            }
+        }
+        // The text may be another one by now.
+        scene::scene_text now = *context.kept_scene_text();
+        scene::say_again(now, *said);
+        context.keep_scene_text(std::make_shared<const scene::scene_text>(std::move(now)));
     }
 
     void support::repair_links(editor_context &context) {
@@ -1781,7 +1964,10 @@ namespace conjure::editor {
             return 0;
         }
         const usize capacity = links->before.capacity() + links->after.capacity();
-        return sizeof(entity_links) + sizeof(entity_links::member) * capacity;
+        // What the step keeps of the scene's text is in nobody's hands but its own.
+        const usize text = links->textRoots.capacity() * sizeof(core::uuid) +
+          (links->carried != nullptr ? sizeof(carried_scene_text) + links->carried->bytes : 0);
+        return sizeof(entity_links) + sizeof(entity_links::member) * capacity + text;
     }
 
     usize support::history_bytes(const std::shared_ptr<link_history> &history) noexcept {

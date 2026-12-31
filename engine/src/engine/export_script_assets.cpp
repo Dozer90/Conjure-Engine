@@ -15,6 +15,7 @@
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/mount_table.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scripting/script_component.h"
@@ -122,33 +123,44 @@ namespace {
 
     void collect_components(
       const value &components,
+      bool changes,
       const csharp::asset_members &schemas,
       const assets::asset_database &database,
       engine::detail::script_document &found
     ) {
+        const value name = components[NAME_COMPONENT];
+        const auto entity = (changes ? name["set"] : name)["value"].as_string();
         for (const auto component : components.members()) {
             const auto known = schemas.find(component.key);
             if (component.key.ends_with(":off") ||
                 (known == schemas.end() ? component.key.starts_with("conjure.") : known->second.empty())) {
                 continue;
             }
-            for (const auto field : component.item.members()) {
-                if (!field.item.is_string() || (known != schemas.end() && !known->second.contains(field.key))) {
-                    continue;
+            const auto collect = [&](const value &values) {
+                for (const auto field : values.members()) {
+                    if (!field.item.is_string() || (known != schemas.end() && !known->second.contains(field.key))) {
+                        continue;
+                    }
+                    // A component from an unavailable assembly has no schema. Only take a direct
+                    // UUID the database knows. Never guess from an engine GUID or a nested value.
+                    const auto id = core::uuid::parse(field.item.as_string());
+                    if (!id || id->is_null() || (known == schemas.end() && !database.find(*id))) {
+                        continue;
+                    }
+                    found.values.push_back({
+                      .entity = std::string(entity),
+                      .script = std::string(component.key),
+                      .field = std::string(field.key),
+                      .id = *id,
+                      .component = true
+                    });
                 }
-                // A component from an unavailable assembly has no schema. Only take a direct
-                // UUID the database knows. Never guess from an engine GUID or a nested value.
-                const auto id = core::uuid::parse(field.item.as_string());
-                if (!id || id->is_null() || (known == schemas.end() && !database.find(*id))) {
-                    continue;
-                }
-                found.values.push_back({
-                  .entity = std::string(components[NAME_COMPONENT]["value"].as_string()),
-                  .script = std::string(component.key),
-                  .field = std::string(field.key),
-                  .id = *id,
-                  .component = true
-                });
+            };
+            if (changes) {
+                collect(component.item["set"]);
+                collect(component.item["add"]);
+            } else {
+                collect(component.item);
             }
         }
     }
@@ -185,8 +197,112 @@ namespace {
     }
 
     /// <summary>
-    /// All script entries and the id- or path-shaped values of their fields, read together from the cooked archive.
-    /// The hash is authoritative, as it is when loading an entry in the runtime.
+    /// The values of 'fields' that are no entity fields of 'from' (an entry, or the row of a change that sets them).
+    /// </summary>
+    void read_script_fields(
+      const value &fields,
+      const value &from,
+      const engine::detail::export_script_class *known,
+      engine::detail::script_asset_value where,
+      engine::detail::script_document &found
+    ) {
+        for (const auto field : fields.members()) {
+            if (names_entities(from, field.key)) {
+                continue;
+            }
+            where.field = std::string(field.key);
+            where.textField = known != nullptr &&
+              std::ranges::any_of(known->fields, [&](const auto &member) {
+                  using kind = scripting::script_field_kind;
+                  const auto scalar = member.kind == kind::LIST ? member.elementKind : member.kind;
+                  return member.name == field.key && scalar == kind::STRING;
+              });
+            collect_values(field.item, where, found.values);
+        }
+    }
+
+    /// <summary>
+    /// One script entry of the entity named 'entity', and the values of its fields. The hash is authoritative, as it
+    /// is when loading an entry in the runtime.
+    /// </summary>
+    void read_script_entry(
+      const value &script,
+      std::string_view entity,
+      const engine::detail::export_script_types &types,
+      engine::detail::script_document &found
+    ) {
+        const engine::detail::script_asset_value where = {
+            .entity = std::string(entity),
+            .script = std::string(script["class"].as_string()),
+        };
+        const u64 named = where.script.empty() ? 0 : core::hash::fnv1a64(where.script);
+        const u64 hash = script["hash"].is_number() ? script["hash"].as_u64() : named;
+        const auto known = types.classes.find(hash);
+        if (hash != 0) {
+            found.entries.push_back({where.entity, named == hash ? where.script : "", hash});
+            if (known != types.classes.end()) {
+                collect_defaults(known->second, script, where, found);
+            }
+        }
+        const auto *type = known == types.classes.end() ? nullptr : &known->second;
+        read_script_fields(script["fields"], script, type, where, found);
+    }
+
+    /// <summary>
+    /// The script entries of one entity's 'components', as an entity of either version and an added component hold
+    /// them.
+    /// </summary>
+    void read_script_components(
+      const value &components,
+      const engine::detail::export_script_types &types,
+      const assets::asset_database &database,
+      engine::detail::script_document &found
+    ) {
+        collect_components(components, false, types.components, database, found);
+        const std::string_view entity = components[NAME_COMPONENT]["value"].as_string();
+        for (const value script : components[scripting::SCRIPT_COMPONENT_NAME]["scripts"]) {
+            read_script_entry(script, entity, types, found);
+        }
+    }
+
+    /// <summary>
+    /// What one entry of "changes" says about the scripts of a part of a copy: a script component it adds or sets
+    /// whole, an entry a list row adds, and the fields a list row sets on an entry of the prefab inside (that entry
+    /// is the inner prefab's, so only the values are this file's). The part's name is known only if the change sets
+    /// it.
+    /// </summary>
+    void read_script_change(
+      const value &components,
+      const engine::detail::export_script_types &types,
+      const assets::asset_database &database,
+      engine::detail::script_document &found
+    ) {
+        collect_components(components, true, types.components, database, found);
+        const value name = components[NAME_COMPONENT]["set"]["value"];
+        const std::string_view entity = name.is_string() ? name.as_string() : std::string_view();
+        const value edit = components[scripting::SCRIPT_COMPONENT_NAME];
+        for (const std::string_view whole : {"set", "add"}) {
+            for (const value script : edit[whole]["scripts"]) {
+                read_script_entry(script, entity, types, found);
+            }
+        }
+        for (const value row : edit["list"]) {
+            if (row["add"].is_object()) {
+                read_script_entry(row["add"], entity, types, found);
+            } else {
+                // Defaults and class use belong to the prefab. This row supplies only the fields it sets.
+                const auto known = types.classes.find(row["hash"].as_u64());
+                const auto *type = known == types.classes.end() ? nullptr : &known->second;
+                read_script_fields(row["set"], row, type, {.entity = std::string(entity)}, found);
+            }
+        }
+    }
+
+    /// <summary>
+    /// All script entries and the id- or path-shaped values of their fields, read together from the cooked text of
+    /// a scene or prefab of either version: the entities of a version 1 archive, or a version 2 file's own parts
+    /// and its changes. Fails on a payload that is neither, so that a later layout is not read as a file without
+    /// scripts.
     /// </summary>
     [[nodiscard]] core::result<engine::detail::script_document> read_script_document(
       std::span<const std::byte> payload,
@@ -195,38 +311,27 @@ namespace {
     ) {
         const std::string_view text(reinterpret_cast<const char *>(payload.data()), payload.size());
         CONJURE_TRY_ASSIGN(const core::json::document document, core::json::document::parse(text));
+        const value root = document.root();
         engine::detail::script_document found = {};
-        for (const value entity : document.root()["archive"]["entities"]) {
-            const value components = entity["components"];
-            collect_components(components, types.components, database, found);
-            for (const value script : components[scripting::SCRIPT_COMPONENT_NAME]["scripts"]) {
-                engine::detail::script_asset_value where = {
-                    .entity = std::string(components[NAME_COMPONENT]["value"].as_string()),
-                    .script = std::string(script["class"].as_string()),
-                };
-                const u64 named = where.script.empty() ? 0 : core::hash::fnv1a64(where.script);
-                const u64 hash = script["hash"].is_number() ? script["hash"].as_u64() : named;
-                const auto known = types.classes.find(hash);
-                if (hash != 0) {
-                    found.entries.push_back({where.entity, named == hash ? where.script : "", hash});
-                    if (known != types.classes.end()) {
-                        collect_defaults(known->second, script, where, found);
-                    }
-                }
-                for (const auto field : script["fields"].members()) {
-                    if (names_entities(script, field.key)) {
-                        continue;
-                    }
-                    where.field = std::string(field.key);
-                    where.textField = known != types.classes.end() &&
-                      std::ranges::any_of(known->second.fields, [&](const auto &member) {
-                          using kind = scripting::script_field_kind;
-                          const auto scalar = member.kind == kind::LIST ? member.elementKind : member.kind;
-                          return member.name == field.key && scalar == kind::STRING;
-                      });
-                    collect_values(field.item, where, found.values);
-                }
+        if (root["archive"].is_object()) {
+            for (const value entity : root["archive"]["entities"]) {
+                read_script_components(entity["components"], types, database, found);
             }
+            return found;
+        }
+        CONJURE_TRY_ASSIGN(const u32 version, scene::read_file_version(root));
+        if (version != scene::NESTED_FORMAT_VERSION) {
+            return core::make_error(
+              engine_error::EXPORT_FAILED,
+              "a version {} file without an archive is no scene or prefab this export can read",
+              version
+            );
+        }
+        for (const value entity : root["entities"]) {
+            read_script_components(entity["components"], types, database, found);
+        }
+        for (const value change : root["changes"]) {
+            read_script_change(change["components"], types, database, found);
         }
         return found;
     }

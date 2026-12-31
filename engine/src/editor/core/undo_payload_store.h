@@ -403,6 +403,15 @@ namespace conjure::editor {
             /// between two renames: writes the copy beside 'path' and answers where it is, for place_copy(). "" when
             /// give_back() will move the file.
             /// </summary>
+            /// <summary>
+            /// The bytes of the file 'payload' has, which stays where it is. IO_ERROR naming the asset at 'path' when
+            /// the file is gone, another program changed it, or the undo folder cannot be reached.
+            /// </summary>
+            [[nodiscard]] core::result<std::vector<std::byte>> read(
+              const undo_payload &payload,
+              std::string_view path
+            ) const;
+
             [[nodiscard]] core::result<std::string> copy_beside(
               const undo_payload &payload,
               core::vfs::file_system &files,

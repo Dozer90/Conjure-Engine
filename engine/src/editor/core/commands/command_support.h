@@ -23,6 +23,7 @@
 #include "conjure/ecs/entity.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
 
 #include <cstddef>
@@ -214,14 +215,69 @@ namespace conjure::editor::support {
       bool reverting = false
     );
     void remember_revert(editor_context &context, const std::shared_ptr<entity_links> &links, ecs::entity root);
+    // A step brought the open scene to a text: 'gone' (with their guids) were destroyed for it and 'created' made.
+    // The entities that went can be led to their successors from now on. With 'links' the step's record gets
+    // them too (made when it is null): its Undo gives an entity that comes back the identity it had, and its Redo
+    // the one this run made. Publish them with restore_links(links, false) once the step is through.
+    void note_brought(
+      editor_context &context,
+      std::span<const core::uuid> guids,
+      std::span<const ecs::entity> gone,
+      std::span<const ecs::entity> created,
+      std::shared_ptr<entity_links> *links
+    );
+    // The record of a step that took no entity away and made none yet. A step that brings the scene to a text
+    // carries one from the start: its replay says what changed and not what is, so History keeps it as a pair of
+    // its own, and a later step under the same key never stands in for it.
+    [[nodiscard]] std::shared_ptr<entity_links> no_links();
     void remember_creation(editor_context &context, command_inverse &inverse);
     // Duplicate replays a private archive. Its members are creations, not former identities.
     void keep_replay_links(const scene::scene &scene, ecs::entity root, command_inverse &restore);
     void restore_links(editor_context &context, const std::shared_ptr<entity_links> &links, bool undo);
+    // A step that takes 'roots' out of the open scene, or puts them back from an archive, in a scene that goes by
+    // its text: the record keeps what the text says about them and which versions of their prefabs they show
+    // (scene::said_about). Call it when the archive of the entities is taken: the two belong together. Nothing
+    // for a scene from before version 2, and without a record.
+    void carry_scene_text(
+      editor_context &context,
+      const std::shared_ptr<entity_links> &links,
+      std::span<const ecs::entity> roots
+    );
+    // History is about to run a step with this record. Entities the record carries text for that are gone are
+    // about to come back from their archive: the text says again what it said about them, and the copies in the
+    // scene are led to the versions the entities show when they show others. restore_links lets all of them
+    // follow to the prefabs of today once the step is through.
+    void prepare_copies(editor_context &context, const std::shared_ptr<entity_links> &links);
+    // Copies of prefabs came into the open scene below 'root', made from the prefabs as they are published now:
+    // the scene's text records that version of every prefab it has none of. False when the scene shows another
+    // version of one of them: the caller takes the entities out again, lets the scene follow, and puts them in
+    // anew. Always true for a scene from before version 2.
+    [[nodiscard]] bool admit_copies(editor_context &context, ecs::entity root);
+    // True when a copy of 'prefab' made from 'tree' may be put into the open scene as it is: its text has no
+    // other version of that prefab.
+    [[nodiscard]] bool shows_version(
+      editor_context &context,
+      const assets::asset_id &prefab,
+      const std::shared_ptr<const scene::joined_tree> &tree
+    );
     void repair_links(editor_context &context);
     void freeze_links(editor_context &context, bool frozen, bool edited);
     [[nodiscard]] usize link_bytes(const std::shared_ptr<entity_links> &links) noexcept;
+    // About what 'root' would take as JSON text, without writing that text (the measure History uses for a step).
+    [[nodiscard]] usize json_bytes(const core::json::value &root);
     [[nodiscard]] usize history_bytes(const std::shared_ptr<link_history> &history) noexcept;
+
+    /// <summary>
+    /// No saved owner means an implicit v1 link. A dead explicit owner leaves a null guid instead.
+    /// </summary>
+    [[nodiscard]] std::optional<core::uuid> saved_prefab_owner(const scene::scene &scene, ecs::entity owner);
+
+    /// <summary>
+    /// A null entity keeps a v1 link implicit. No result means the link must be dropped.
+    /// </summary>
+    [[nodiscard]] std::optional<ecs::entity> restored_prefab_owner(
+      const scene::scene &scene, ecs::entity member, std::optional<core::uuid> guid
+    );
 
     /// <summary>
     /// The subtree in the prefab file format (guids kept), the payload of entity.restore.
@@ -310,6 +366,114 @@ namespace conjure::editor::support {
     /// PREFAB_NOT_LOADED) otherwise.
     /// </summary>
     [[nodiscard]] core::result<u32> prefab_override_count(const scene::scene &scene, ecs::entity root);
+
+    /// <summary>
+    /// Whether a step on a copy goes by the scene's text: the open scene has a text that names its parts, and is
+    /// not being played (the text is the edited scene's). Until every scene has such a text (#395), the others
+    /// keep the route they had.
+    /// </summary>
+    [[nodiscard]] bool steps_go_by_text(const editor_context &context);
+
+    /// <summary>
+    /// Whether the open scene has a text that names its parts and is being played. The text is the one of the scene
+    /// of before Play, and no copy follows a prefab until Stop. An Apply writes its file all the same, and Stop
+    /// gives the scene of before what it did to the text (rows_after_play).
+    /// </summary>
+    [[nodiscard]] bool plays_by_text(const editor_context &context);
+
+    /// <summary>
+    /// What differs between two texts of a scene, as the rows scene.restore_text takes: one for each entry, with
+    /// the section it is in, its key there, and what it "was" and is "now".
+    /// </summary>
+    [[nodiscard]] core::result<core::json::document> scene_text_rows(std::string_view before, std::string_view after);
+
+    /// <summary>
+    /// The rows that take 'rows' back: each entry's "was" and "now" change places.
+    /// </summary>
+    [[nodiscard]] core::json::document turned_rows(const core::json::value &rows);
+
+    /// <summary>
+    /// What rows_after_play found beside the rows.
+    /// </summary>
+    struct play_fit {
+        std::vector<core::uuid> handed = {};   // the own parts of the scene of before Play that the prefab takes
+        u32 lost = 0;                           // parts the prefab took while playing and no longer has
+    };
+
+    /// <summary>
+    /// The rows of an Apply that was made while the game played, fitted to the open scene, which is the one of
+    /// before Play again: the rows that bring_scene_rows takes now. An entry the scene of before says as the game's
+    /// scene said it becomes what the Apply left of it, so the copy follows its prefab there. One it says otherwise
+    /// stays the copy's own change. A part of its own that the prefab took goes to the prefab, and what it had
+    /// before Play stays as the copy's change on it. Two kinds of part stay the scene's own instead: one that hung
+    /// outside that copy before Play (the game hung it in; the copy gets its own from the file), and one the
+    /// published prefab no longer has (another program wrote the file since). Nothing is said about a copy that
+    /// only the game had. 'found' says what was handed and what stayed. STALE_STATE when the two scenes cannot be
+    /// compared.
+    /// </summary>
+    [[nodiscard]] core::result<core::json::document> rows_after_play(
+      editor_context &context,
+      const core::json::value &rows,
+      play_fit &found
+    );
+
+    /// <summary>
+    /// Which version of each prefab a scene's text is joined with when the open scene is brought to it.
+    /// </summary>
+    enum class text_versions : u8 {
+        SHOWN,      // the versions the open copies show: the step changes the scene, and no copy follows by it
+        TODAY,      // the versions that are published now: the step changed a prefab's file as well
+    };
+
+    /// <summary>
+    /// Puts 'rows' into the text the open scene has now and brings the scene to it. An entity whose part the text
+    /// still names stays the same entity. STALE_STATE when an entry is not what its row says it was. When it fails
+    /// the scene is as before, and 'command' names who asked in the ERROR about a scene that could not be put back.
+    /// 'links' is the record of a step, as for capture_links. 'refusedAtOnce' is set when the rows were refused
+    /// before anything of the scene was touched, as for a stale entry.
+    /// </summary>
+    [[nodiscard]] core::result<void> bring_scene_rows(
+      editor_context &context,
+      const core::json::value &rows,
+      std::string_view command,
+      std::shared_ptr<entity_links> *links = nullptr,
+      text_versions versions = text_versions::SHOWN,
+      bool *refusedAtOnce = nullptr
+    );
+
+    /// <summary>
+    /// Whether a copy of 'prefab' can be taken apart now: the prefab reads. For a copy in the open scene it is
+    /// enough that the scene shows it with its parts. Loads the prefab when it is not loaded.
+    /// </summary>
+    [[nodiscard]] bool prefab_can_be_unpacked(editor_context &context, const assets::asset_id &prefab, bool openScene);
+
+    /// <summary>
+    /// One copy a text names: the n-th of its "instances", or the part its n-th entry of "changes" makes a copy.
+    /// </summary>
+    struct text_copy {
+        bool change = false;
+        usize index = 0;
+    };
+
+    /// <summary>
+    /// 'text' as the writer of texts that name their prefabs writes it, after each of 'copies' is taken apart in
+    /// it as prefab.unpack takes a copy apart (scene::unpack_in_file). 'text' is a prefab's file or a scene's, or
+    /// the open scene's own text ('openScene'), which is joined with the prefabs its copies show. STALE_STATE when
+    /// 'copies' names an entry the text does not have, and the errors of an Unpack. 'name' is the file's.
+    /// </summary>
+    [[nodiscard]] core::result<std::string> nested_text_after(
+      editor_context &context,
+      const core::json::value &text,
+      std::string_view name,
+      std::span<const text_copy> copies,
+      bool openScene
+    );
+
+    /// <summary>
+    /// The number on the banner of the copy rooted at 'root' in the open scene: counted from the scene's text where
+    /// steps go by it (scene::count_scene_changes), and as prefab_override_count(scene, root) elsewhere.
+    /// </summary>
+    [[nodiscard]] core::result<u32> prefab_override_count(editor_context &context, ecs::entity root);
 
     /*-----------------------------------------------------------------------*/
     // The open scene
@@ -449,6 +613,26 @@ namespace conjure::editor::support {
     };
 
     /// <summary>
+    /// Whether 'text' is a prefab or a scene that names the prefabs inside it (a text of today).
+    /// </summary>
+    [[nodiscard]] bool names_its_prefabs(std::string_view text);
+
+    /// <summary>
+    /// The net below every route that writes a prefab's file: INVALID_ARGS when 'text' is a prefab file from before
+    /// prefabs stayed connected and the file at 'filePath' names the prefabs inside it. Written over it, the file
+    /// would lose those names, the ids its parts had before, and the changes that wait in it. Success for any
+    /// other file or text. The message names the file by 'assetPath' and what would replace it by 'replacement'
+    /// ("the file you're importing"). A step of history does not ask: it puts back what stood there.
+    /// </summary>
+    [[nodiscard]] core::result<void> keep_prefab_names(
+      core::vfs::file_system &files,
+      std::string_view filePath,
+      std::string_view assetPath,
+      std::string_view text,
+      std::string_view replacement
+    );
+
+    /// <summary>
     /// Checks a validated path for a writable mount and updates it to the spelling of the entries already on
     /// disk. A new asset must have both its names free. Save and import have their own replacement rules.
     /// </summary>
@@ -473,12 +657,18 @@ namespace conjure::editor::support {
             core::uuid entity = {};
             std::optional<core::uuid> before = std::nullopt;
             core::uuid after = {};
+            std::optional<core::uuid> beforeOwner = std::nullopt;
+            std::optional<core::uuid> afterOwner = std::nullopt;
         };
 
         core::uuid root = {};
         assets::asset_id asset = {};
         std::optional<assets::asset_id> previous = std::nullopt;
         std::vector<link_change> links = {};
+        // Create in a scene whose text names its parts: what the step changed in that text (scene_text_rows).
+        // The scene is brought to the rows, and no marker is written by hand.
+        std::shared_ptr<const core::json::document> rows = nullptr;
+        usize rowsBytes = 0;    // what the rows take, for undo's room: they hold every part the prefab took
         bool create = false;
         bool duringPlay = false;
 
@@ -605,6 +795,13 @@ namespace conjure::editor::support {
 
     /// <summary>Folder records retained once by the inverse and its replay.</summary>
     [[nodiscard]] usize folder_memory(const std::shared_ptr<asset_edit> &edit) noexcept;
+
+    /// <summary>
+    /// Lets go of the older files a model's prefab converted and that 'inverse' holds for its Undo, with one
+    /// WARN: Undo leaves them converted from then on. For a step that does not fit undo's room with them. False,
+    /// with nothing done, when the record holds none.
+    /// </summary>
+    bool drop_held_files(command_inverse &inverse);
 
     /// <summary>
     /// Whether a redo of 'entry', which has just been undone, would miss a file: the undo could not keep one that the

@@ -47,8 +47,10 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -63,6 +65,10 @@ namespace conjure::editor {
     /// The files undo keeps on disk (editor/core/undo_payload_store.h).
     /// </summary>
     class undo_payload_store;
+    /// <summary>
+    /// What lets the open scene's copies follow their prefabs (editor/core/prefab_follow.h).
+    /// </summary>
+    class prefab_follow;
     class scene_autosave;
     class script_build;
 
@@ -422,6 +428,7 @@ namespace conjure::editor {
 
             friend class scene_autosave;
             std::unique_ptr<scene_autosave> mAutosave{};
+            std::unique_ptr<prefab_follow> mPrefabFollow{};         // see prefab_following()
             // The files undo keeps on disk, for the open project. Above the stack, whose steps hold them.
             std::unique_ptr<undo_payload_store> mUndoPayloads{};
             undo_stack mUndo = {};
@@ -464,6 +471,10 @@ namespace conjure::editor {
             export_line_fn mExportLines = {};
             bool mReplacingExport = false;
             std::string mScenePath = "";
+            std::shared_ptr<const scene::scene_text> mSceneText = nullptr;   // see write_scene()
+            // Ends with the context or with its engine: the asset manager's release listener asks it whether the
+            // kept text is still this context's to let go of (listen_for_released_values).
+            std::shared_ptr<editor_context *> mReleaseTarget = nullptr;
             std::string mDotnetExecutable = "dotnet";
             // Where project.export finds the managed SDK it ships (owner decision OWN-INSTALL); set by the constructor.
             std::filesystem::path mBootstrapProject = {};
@@ -487,6 +498,30 @@ namespace conjure::editor {
             usize mRequestsPerFrame = protocol_server::DEFAULT_REQUESTS_PER_FRAME;
             bool mSceneOpen = false;
             bool mSceneDirty = false;
+            // A prefab file a step wrote since the open scene was saved: see note_step_file(). Cleared wherever the
+            // unsaved mark is cleared for a scene that was saved or opened.
+            struct step_file {
+                std::string path = "";
+                u64 atSave = 0;             // its contents when the scene was saved last
+                u64 now = 0;
+                bool takenBack = false;     // an Undo wrote it last
+                std::vector<std::pair<std::string, std::string>> handed = {};
+            };
+            std::vector<step_file> mStepFiles = {};
+            // The open scene's file as the person's own Save wrote it last: see note_scene_saved().
+            struct saved_scene_file {
+                std::string path = "";
+                u64 digest = 0;
+                u64 bytes = 0;
+            };
+            std::optional<saved_scene_file> mSavedScene = std::nullopt;
+            // The prefab and scene files that were read as files of today: see is_file_of_today(). Forgotten when
+            // another project is opened.
+            struct file_stamp {
+                u64 size = 0;
+                u64 writeTime = 0;
+            };
+            std::unordered_map<assets::asset_id, file_stamp> mFilesOfToday = {};
             editor_display_mode mDisplayMode = editor_display_mode::HEADLESS;
             bool mConsumerInstalled = false;
             bool mTrustPromptEnabled = false;           // a window is there to ask in (set by the application)
@@ -1115,6 +1150,39 @@ namespace conjure::editor {
             void set_scene_state(bool open, std::string path);
 
             /// <summary>
+            /// The text of the open scene as Save writes it, made by scene::write_scene_text from the entities and from
+            /// what the scene's text keeps beside them since it was opened or last saved: what it says that no entity
+            /// shows at the moment, such as the changes of a copy whose prefab is missing. Every writer of the open
+            /// scene takes its text here (Save, the autosave, File Recovery, the size line), or the next file loses
+            /// those. 'kept' gets what stays beside the scene once this text is its file: a Save hands it to
+            /// keep_scene_text() after the file is written, a writer of a copy leaves it out.
+            /// </summary>
+            [[nodiscard]] core::result<std::string> write_scene(
+              std::shared_ptr<const scene::scene_text> *kept = nullptr
+            );
+
+            /// <summary>
+            /// The open scene was saved as the text write_scene() gave with this 'kept'.
+            /// </summary>
+            void keep_scene_text(std::shared_ptr<const scene::scene_text> kept) noexcept;
+
+            /// <summary>
+            /// What lets the copies in the open scene follow their prefabs, once per tick() and at the end of a
+            /// play session.
+            /// </summary>
+            [[nodiscard]] prefab_follow &prefab_following() noexcept {
+                return *mPrefabFollow;
+            }
+
+            /// <summary>
+            /// What the open scene's text keeps beside its entities, nullptr for a scene that was never a file or
+            /// whose file is from before prefabs stayed connected: such a scene keeps nothing.
+            /// </summary>
+            [[nodiscard]] const std::shared_ptr<const scene::scene_text> &kept_scene_text() const noexcept {
+                return mSceneText;
+            }
+
+            /// <summary>
             /// Edits scene settings without replacing a script's gravity for an unrelated change.
             /// </summary>
             void set_scene_settings(core::json::document settings);
@@ -1225,6 +1293,57 @@ namespace conjure::editor {
                     ++mSceneEdits;
                 }
             }
+
+            /// <summary>
+            /// Notes that a step, or History with it, wrote the prefab file at 'path' while the open scene has
+            /// unsaved changes or gets them by it: 'before' and 'after' are digests of the file's contents, 'handed'
+            /// the parts the step gave to a prefab, each with the prefab's name, and 'takenBack' says that an Undo
+            /// wrote. Until the scene is saved, its file and the prefab's do not fit together (#395):
+            /// unsaved_file_lines() says how. Saving the scene, or opening another, forgets the notes: the scene's
+            /// file and the prefabs fit together again.
+            /// </summary>
+            void note_step_file(
+              std::string_view path,
+              u64 before,
+              u64 after,
+              bool takenBack,
+              std::span<const std::pair<std::string, std::string>> handed
+            );
+
+            /// <summary>
+            /// Notes that a Save of the person wrote the open scene's file at the asset path 'path': 'bytes' bytes
+            /// with the digest 'digest'. From then on the file is the person's, and a step of History that wrote it
+            /// before leaves it alone (saved_by_person). Opening, closing, or making a scene forgets the note.
+            /// </summary>
+            void note_scene_saved(std::string_view path, u64 digest, u64 bytes);
+
+            /// <summary>
+            /// Whether the file at the asset path 'path' holds what the person's last Save of the open scene wrote.
+            /// </summary>
+            [[nodiscard]] bool saved_by_person(std::string_view path, u64 digest, u64 bytes) const noexcept;
+
+            /// <summary>
+            /// True when note_file_of_today() was told about 'file' with this size and write time: the prefab's or
+            /// scene's file was one of today (version 2) then, and it has not been written since. An Apply asks
+            /// this about every file around its prefab, so that it reads only the files that are new to it or
+            /// changed (#395).
+            /// </summary>
+            [[nodiscard]] bool is_file_of_today(const assets::asset_id &file, u64 size, u64 writeTime) const;
+
+            /// <summary>
+            /// Notes that the prefab's or scene's file 'file' was read as a file of today while it had this size
+            /// and write time.
+            /// </summary>
+            void note_file_of_today(const assets::asset_id &file, u64 size, u64 writeTime);
+
+            /// <summary>
+            /// What the question about unsaved changes adds for the prefab files that are no longer as they were when
+            /// the scene was saved last: at most one sentence about parts that a prefab has now and the scene's file
+            /// still has too ("'light' is in 'wheel' now. Without saving, it's there twice."), and one about parts
+            /// an Undo took back from a prefab after the scene was saved ("'door' was taken back by Undo after this
+            /// scene was saved. Without saving, it's gone from the scene."). Empty when every file is as it was.
+            /// </summary>
+            [[nodiscard]] std::vector<std::string> unsaved_file_lines() const;
 
             /// <summary>
             /// Advances whenever the scene is marked dirty, also when it was dirty before: a request that waits
@@ -1628,6 +1747,12 @@ namespace conjure::editor {
 
         private:
             void bind_engine(engine::application &engine);
+
+            /// <summary>
+            /// The kept text of the open scene lets go of the values of these components
+            /// (scene::without_component_values): the module whose code made them is about to close.
+            /// </summary>
+            void release_scene_text_values(std::span<const u16> ids);
 
             /// <summary>
             /// Logs an ERROR for each module that failed to load before this context existed. The first engine of

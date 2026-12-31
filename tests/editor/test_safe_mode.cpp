@@ -133,7 +133,8 @@ namespace {
         const core::result<core::json::document> saved = core::json::document::parse_file(sceneFile);
         CONJURE_REQUIRE_OK(saved);
         std::string found = "";
-        for (const core::json::value entity : saved.value().root()["archive"]["entities"]) {
+        const core::json::document own = editor_test::own_entities(saved.value().root());
+        for (const core::json::value entity : own.root()) {
             const core::json::value component = entity["components"]["conjure.scripting.script_component"];
             if (component.is_object()) {
                 CHECK(found.empty());

@@ -1,0 +1,542 @@
+#include "conjure/testing/doctest.h"
+
+#include "editor_test_support.h"
+
+#include "editor/core/commands/asset_usage.h"
+#include "editor/core/prefab_follow.h"
+
+#include "conjure/core/json/document.h"
+#include "conjure/core/uuid.h"
+#include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/editor_camera.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/undo_stack.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/hierarchy.h"
+#include "conjure/scene/prefab_nested.h"
+#include "conjure/scene/scene.h"
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using namespace conjure;
+
+namespace prefab_rows {
+
+    [[nodiscard]] core::uuid id(u64 number) {
+        return core::uuid(1, number);
+    }
+
+    [[nodiscard]] core::json::document document_of(const scene::prefab_file &file) {
+        const auto written = scene::write_prefab_file(file);
+        CONJURE_REQUIRE_OK(written);
+        auto parsed = core::json::document::parse(written.value());
+        CONJURE_REQUIRE_OK(parsed);
+        return std::move(parsed).value();
+    }
+
+    [[nodiscard]] core::uuid import_parts(editor_test::headless_editor &editor, std::string_view name) {
+        scene::prefab_file file = {};
+        file.name = name;
+        for (u32 index = 1; index <= 3; ++index) {
+            scene::file_entity part = {};
+            part.guid = id(index);
+            part.components = core::json::object({{"conjure.scene.name", core::json::object({{"value", name}})}});
+            if (index > 1) {
+                part.place.parent.ids.push_back(id(1));
+                part.place.order = index * scene::ORDER_STEP;
+            }
+            file.entities.push_back(std::move(part));
+        }
+        const std::string path = std::string(name) + ".prefab.json";
+        CONJURE_REQUIRE_OK(document_of(file).write_file(editor.project_directory() / "assets" / path));
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", path}}));
+        return core::uuid::parse(imported.root()["uuid"].as_string()).value();
+    }
+
+    [[nodiscard]] scene::file_instance copy(u32 number, const core::uuid &asset) {
+        scene::file_instance row = {};
+        row.guid = id(number);
+        row.prefab = asset;
+        row.name = "Copy";
+        row.place.order = number * scene::ORDER_STEP;
+        return row;
+    }
+
+    [[nodiscard]] scene::prefab_file read_level(const std::filesystem::path &path) {
+        const auto parsed = core::json::document::parse_file(path);
+        CONJURE_REQUIRE_OK(parsed);
+        auto read = scene::read_prefab_file(parsed.value().root(), "level");
+        CONJURE_REQUIRE_OK(read);
+        return std::move(read).value();
+    }
+
+    [[nodiscard]] std::vector<std::string> users(editor_test::headless_editor &editor, core::uuid asset) {
+        conjure::editor::resolving::usage_search search;
+        const std::vector<conjure::editor::resolving::user_file> *rows = nullptr;
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            rows = search.poll(editor.context(), asset);
+            return rows != nullptr;
+        }));
+        std::vector<std::string> paths = {};
+        for (const auto &row : *rows) {
+            paths.push_back(row.path);
+        }
+        return paths;
+    }
+
+}   // namespace prefab_rows
+
+TEST_SUITE("editor/prefab_rows") {
+    using namespace prefab_rows;
+
+    TEST_CASE("Used By - several direct instances in a closed scene give the prefab one user") {
+        editor_test::headless_editor editor = {};
+        const auto wheel = import_parts(editor, "wheel");
+        scene::prefab_file level = {};
+        level.kind = scene::prefab_file_kind::SCENE;
+        level.name = "level";
+        level.instances = {copy(10, wheel), copy(20, wheel)};
+        (void) editor.ok("scene.save");
+        const auto path = editor_test::test_scene_file(editor).parent_path() / "closed.scene.json";
+        CONJURE_REQUIRE_OK(document_of(level).write_file(path));
+        (void) editor.ok("asset.import", core::json::object({{"source", "scenes/closed.scene.json"}}));
+        CHECK(users(editor, wheel) == std::vector<std::string>{"assets://scenes/closed.scene.json"});
+    }
+
+    TEST_CASE("Used By - a replacement waiting for an absent part still belongs to the open scene") {
+        editor_test::headless_editor editor = {};
+        const auto wheel = import_parts(editor, "wheel");
+        scene::prefab_file level = {};
+        level.kind = scene::prefab_file_kind::SCENE;
+        level.name = "level";
+        level.instances.push_back(copy(20, import_parts(editor, "car")));
+        auto &waiting = level.changes.emplace_back();
+        waiting.part.ids = {id(20), id(99)};
+        waiting.prefab = wheel;
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        CONJURE_REQUIRE_OK(document_of(level).write_file(editor_test::test_scene_file(editor)));
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}, {"discard", true}}));
+        const auto &text = CONJURE_REQUIRE_NOT_NULL(editor.context().kept_scene_text().get());
+        REQUIRE(text.unapplied == std::vector<scene::prefab_path>{waiting.part});
+        CHECK(users(editor, wheel) == std::vector<std::string>{std::string(editor_test::TEST_SCENE)});
+        (void) editor.ok("play.start");
+        CHECK(users(editor, wheel) == std::vector<std::string>{std::string(editor_test::TEST_SCENE)});
+        (void) editor.ok("play.stop");
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("Used By - a copy names only its own texture changes in Edit and in the Play snapshot") {
+        editor_test::headless_editor editor = {};
+        const auto image = [&](std::string_view name) {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / name);
+            const auto reply = editor.ok("asset.import", core::json::object({{"source", name}}));
+            return core::uuid::parse(reply.root()["uuid"].as_string()).value();
+        };
+        const auto brick = image("brick.png");
+        const auto stone = image("stone.png");
+        const auto root = editor.create_entity("Building");
+        const auto child = editor.create_entity("Wall", root);
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", child}, {"type", "sprite"}, {"value", core::json::object({{"texture", brick.to_string()}})}
+        }));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "building"}}));
+        (void) editor.ok("scene.save");
+        const std::vector<std::string> prefab = {"assets://building.prefab.json"};
+        const std::vector<std::string> level = {std::string(editor_test::TEST_SCENE)};
+        CHECK(users(editor, brick) == prefab);
+        CHECK(users(editor, stone).empty());
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", child}, {"path", "sprite.texture"}, {"value", stone.to_string()}
+        }));
+        CHECK(users(editor, stone) == level);
+        (void) editor.ok("play.start");
+        CHECK(users(editor, brick) == prefab);
+        CHECK(users(editor, stone) == level);
+        (void) editor.ok("play.stop");
+        (void) editor.ok("history.undo");
+        CHECK(users(editor, brick) == prefab);
+        CHECK(users(editor, stone).empty());
+        (void) editor.ok("scene.new", core::json::object({{"name", "Next"}, {"discard", true}}));
+        CHECK(users(editor, brick) == prefab);
+    }
+#endif
+
+    TEST_CASE("asset.delete - an unreadable open copy stops the scan before files change") {
+        editor_test::headless_editor editor = {};
+        const auto asset = import_parts(editor, "wheel");
+        const auto path = editor.project_directory() / "assets/wheel.prefab.json";
+        const auto before = editor_test::read_text_file(path);
+        scene::prefab_file level = {};
+        level.kind = scene::prefab_file_kind::SCENE;
+        level.name = "level";
+        level.entities.emplace_back().guid = id(10);
+        level.instances.push_back(copy(20, asset));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        CONJURE_REQUIRE_OK(document_of(level).write_file(editor_test::test_scene_file(editor)));
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}, {"discard", true}}));
+        CONJURE_REQUIRE_OK(editor.context().write_scene());
+
+        // A component write outside the scene API left two objects with one name in the file.
+        const auto entity = editor.scene().find_guid(id(10));
+        CONJURE_REQUIRE_NOT_NULL(editor.scene().world().get<scene::guid>(entity)).value = id(20);
+        const auto failed = editor.context().write_scene();
+        REQUIRE_FALSE(failed.has_value());
+        const auto args = core::json::object({{"asset", asset.to_string()}, {"dryRun", true}});
+        const auto answer = editor.send("asset.delete", args);
+        CHECK_FALSE(answer.ok);
+        CHECK(answer.errorMessage.find(failed.get_error().message()) != std::string::npos);
+        CHECK(editor_test::read_text_file(path) == before);
+        CONJURE_REQUIRE_NOT_NULL(editor.scene().world().get<scene::guid>(entity)).value = id(10);
+        (void) editor.ok("asset.delete", args);
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("scene - bringing a prefab change leaves an unrelated script and its live link alone") {
+        editor_test::headless_editor editor = {};
+        scene::prefab_file level = {};
+        level.kind = scene::prefab_file_kind::SCENE;
+        level.name = "level";
+        level.entities.emplace_back().guid = id(10);
+        auto &other = level.entities.emplace_back();
+        other.guid = id(30);
+        other.place.order = scene::ORDER_STEP;
+        level.instances.push_back(copy(20, import_parts(editor, "wheel")));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        CONJURE_REQUIRE_OK(document_of(level).write_file(editor_test::test_scene_file(editor)));
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}, {"discard", true}}));
+
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Follower";
+        type.hash = scripting::script_name_hash(type.fullName);
+        scripting::script_field_info target = {};
+        target.name = "Target";
+        target.hash = scripting::script_name_hash(target.name);
+        target.kind = scripting::script_field_kind::ENTITY;
+        target.defaultValue = core::json::document::parse("0").value();
+        type.fields.push_back(std::move(target));
+        auto &classes = runtime.classes_mutable();
+        classes.begin_staging();
+        CONJURE_REQUIRE_OK(classes.stage_class(std::move(type)));
+        classes.commit_staging();
+
+        auto &open = editor.scene();
+        const auto holder = open.find_guid(id(10));
+        const auto wheel = open.find_guid(id(20));
+        const auto first = open.find_guid(id(30));
+        const auto fields = core::json::object({{"Target", first.to_u64()}});
+        const auto added = runtime.add_script(holder, "Game.Follower", fields.root());
+        REQUIRE(added.is_valid());
+        const auto original = CONJURE_REQUIRE_NOT_NULL(runtime.entry(added)).identity;
+        std::shared_ptr<const scene::scene_text> kept = nullptr;
+        CONJURE_REQUIRE_OK(editor.context().write_scene(&kept));
+        REQUIRE(kept != nullptr);
+        auto next = kept->file;
+        REQUIRE(next.instances.size() == 1);
+        next.instances.front().name = "Changed wheel";
+        const auto published = scene::published_prefabs(editor.context().assets());
+        const auto brought = scene::bring_scene_to_text(open, *kept, next, published);
+        CONJURE_REQUIRE_OK(brought);
+        CHECK(open.name_of(wheel).to_string() == "Changed wheel");
+        const auto same = runtime.scripts_of(holder);
+        REQUIRE(same.size() == 1);
+        const auto &entry = CONJURE_REQUIRE_NOT_NULL(runtime.entry(same.front()));
+        CHECK(entry.identity == original);
+        CHECK(entry.fields.root()["Target"].as_u64() == first.to_u64());
+
+        // Same row number in the file, different live target. The comparison must follow the link first.
+        REQUIRE(next.references.size() == 1);
+        REQUIRE(next.references.front().part.ids == std::vector<core::uuid>{id(30)});
+        next.references.front().part.ids = {id(20)};
+        CONJURE_REQUIRE_OK(scene::bring_scene_to_text(open, brought->kept, next, published));
+        const auto changed = runtime.scripts_of(holder);
+        REQUIRE(changed.size() == 1);
+        const auto &after = CONJURE_REQUIRE_NOT_NULL(runtime.entry(changed.front()));
+        CHECK(after.fields.root()["Target"].as_u64() == wheel.to_u64());
+    }
+#endif
+
+    TEST_CASE("open copies follow - a published wheel waits for the value drag to end") {
+        editor_test::headless_editor editor = {};
+        const auto asset = import_parts(editor, "wheel");
+        scene::prefab_file level = {};
+        level.kind = scene::prefab_file_kind::SCENE;
+        level.name = "level";
+        level.instances.push_back(copy(20, asset));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        CONJURE_REQUIRE_OK(document_of(level).write_file(editor_test::test_scene_file(editor)));
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}, {"discard", true}}));
+        auto &open = editor.scene();
+        const auto wheel = open.find_guid(id(20));
+        REQUIRE(open.tree().children_of(wheel).size() == 2);
+        auto &context = editor.context();
+        const auto &following = context.prefab_following();
+        const auto first = following.published(asset);
+        REQUIRE(first != nullptr);
+        const auto path = editor.project_directory() / "assets/wheel.prefab.json";
+        auto file = read_level(path);
+        REQUIRE(file.entities.size() == 3);
+        file.entities.pop_back();
+        CONJURE_REQUIRE_OK(document_of(file).write_file(path));
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", asset.to_string()}}));
+        context.set_value_drag(true);
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            const auto now = following.published(asset);
+            return now != nullptr && now != first;
+        }));
+        editor.pump();
+        CHECK(open.tree().children_of(wheel).size() == 2);
+        const auto before = following.followed_count();
+        context.set_value_drag(false);
+        REQUIRE(editor_test::pump_until(editor, [&] { return open.tree().children_of(wheel).size() == 1; }));
+        CHECK(open.find_guid(id(20)) == wheel);
+        CHECK(following.followed_count() == before + 1);
+        CHECK(context.undo().size() == 0);
+    }
+
+    TEST_CASE("prefab.create - a loaded reply waits through a drag and records just one step") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Wheel");
+        auto &context = editor.context();
+        const auto before = context.undo().size();
+        editor_test::parked_client client(editor);
+        const auto args = core::json::object({{"entity", root}, {"path", "prefabs/wheel"}});
+        REQUIRE_FALSE(client.dispatch("prefab.create", args).has_value());
+        context.set_value_drag(true);
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return client.reply().has_value() || context.dispatcher().has_request_without_timeout(client.client_id());
+        }));
+        REQUIRE_FALSE(client.reply().has_value());
+        CHECK(context.undo().size() == before);
+        context.set_value_drag(false);
+        const auto finished = client.wait();
+        REQUIRE(finished.ok);
+        CHECK(finished.result.root()["guid"].as_string() == root);
+        CHECK(context.undo().size() == before + 1);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets/prefabs/wheel.prefab.json"));
+    }
+
+    TEST_CASE("prefab.instantiate - the last requested root cannot repeat an earlier ID in a full batch") {
+        editor_test::headless_editor editor = {};
+        const auto asset = import_parts(editor, "wheel");
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto steps = editor.context().undo().size();
+        constexpr u32 COUNT = 100000;
+        const auto repeated = id(45123).to_string();
+        auto guids = core::json::document::array();
+        for (u32 index = 1; index < COUNT; ++index) {
+            guids.push_back(id(index).to_string());
+        }
+        guids.push_back(repeated);
+        const auto answer = editor.send("prefab.instantiate", core::json::object({
+          {"prefab", asset.to_string()}, {"count", COUNT}, {"guids", guids}
+        }));
+        CHECK_FALSE(answer.ok);
+        CHECK(answer.errorMessage.find(repeated + " is listed twice") != std::string::npos);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
+
+    TEST_CASE("scene.new - the next scene inherits neither a pending turn nor the previous copies") {
+        editor_test::headless_editor editor = {};
+        scene::prefab_file level = {};
+        level.kind = scene::prefab_file_kind::SCENE;
+        level.name = "level";
+        level.instances.push_back(copy(20, import_parts(editor, "wheel")));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        CONJURE_REQUIRE_OK(document_of(level).write_file(editor_test::test_scene_file(editor)));
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}, {"discard", true}}));
+        const auto previous = editor.context().kept_scene_text();
+        REQUIRE(previous != nullptr);
+        REQUIRE_FALSE(previous->joinedWith.empty());
+        auto &camera = editor.context().camera();
+        camera.start_axis_turn({1.0f, 0.0f, 0.0f}, false, true, true);
+        camera.advance_axis_turn(0.1f);
+        (void) editor.ok("scene.new", core::json::object({{"name", "empty"}}));
+        const auto at = camera.position();
+        camera.advance_axis_turn(1.0f);
+        CHECK(camera.position() == at);
+        const auto current = editor.context().kept_scene_text();
+        CHECK(current != previous);
+        if (current != nullptr) {
+            CHECK(current->joinedWith.empty());
+        }
+    }
+
+    TEST_CASE("asset.delete - None follows the written copy through sorting of instances and changes") {
+        editor_test::headless_editor editor = {};
+        const auto keep = import_parts(editor, "keep");
+        const auto drop = import_parts(editor, "drop");
+        scene::prefab_file level = {};
+        level.kind = scene::prefab_file_kind::SCENE;
+        level.name = "level";
+        std::string table = "instances";
+        SUBCASE("two roots") {
+            level.instances = {copy(10, keep), copy(20, drop)};
+        }
+        SUBCASE("two parts of the same copy") {
+            table = "changes";
+            level.instances = {copy(10, import_parts(editor, "carrier"))};
+            scene::file_change first = {};
+            first.part.ids = {id(10), id(2)};
+            first.prefab = keep;
+            scene::file_change second = {};
+            second.part.ids = {id(10), id(3)};
+            second.prefab = drop;
+            level.changes = {first, second};
+        }
+        auto document = document_of(level);
+        const auto rows = document.root()[table];
+        REQUIRE(rows.size() == 2);
+        auto reversed = core::json::document::array();
+        reversed.push_back(rows[1]);
+        reversed.push_back(rows[0]);
+        document.set(table, reversed);
+        (void) editor.ok("scene.save");
+        const auto path = editor_test::test_scene_file(editor).parent_path() / "closed.scene.json";
+        CONJURE_REQUIRE_OK(document.write_file(path));
+        // The editor learns of the level as it learns of the prefabs above.
+        (void) editor.ok("asset.import", core::json::object({{"source", "scenes/closed.scene.json"}}));
+        const auto before = editor_test::read_text_file(path);
+        auto args = core::json::object({{"asset", drop.to_string()}, {"dryRun", true}});
+        auto answers = core::json::document::array();
+        answers.push_back(core::json::object({{"asset", drop.to_string()}, {"action", "clear"}}));
+        args.set("resolutions", answers);
+        const auto preview = editor.ok("asset.delete", args);
+        args.set("expected", preview.root()["expected"]);
+        args.set("dryRun", false);
+        (void) editor.ok("asset.delete", args);
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto saved = read_level(path);
+            CHECK(editor_test::read_text_file(path).find(drop.to_string()) == std::string::npos);
+            REQUIRE(saved.instances.size() == 1);
+            CHECK(saved.instances.front().guid == id(10));
+            if (table == "instances") {
+                CHECK(saved.instances.front().prefab == keep);
+            } else {
+                bool connected = false;
+                for (const auto &change : saved.changes) {
+                    if (change.part == level.changes.front().part) {
+                        connected = change.prefab == keep;
+                    }
+                }
+                CHECK(connected);
+            }
+            if (pass == 0) {
+                (void) editor.ok("history.undo");
+                CHECK(editor_test::read_text_file(path) == before);
+                (void) editor.ok("history.redo");
+            }
+        }
+    }
+
+    TEST_CASE("entity.duplicate - an unrelated plain subtree leaves the waiting copy and kept text untouched") {
+        editor_test::headless_editor editor = {};
+        scene::prefab_file level = {};
+        level.kind = scene::prefab_file_kind::SCENE;
+        level.name = "level";
+        level.entities.emplace_back().guid = id(10);
+        auto &child = level.entities.emplace_back();
+        child.guid = id(11);
+        child.place.parent.ids = {id(10)};
+        level.instances.push_back(copy(20, import_parts(editor, "wheel")));
+        scene::file_change move = {};
+        move.part.ids = {id(20), id(2)};
+        move.place.emplace();
+        move.place->parent.ids = {id(20), id(41)};
+        level.changes.push_back(move);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        CONJURE_REQUIRE_OK(document_of(level).write_file(editor_test::test_scene_file(editor)));
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}, {"discard", true}}));
+
+        const auto kept = editor.context().kept_scene_text();
+        REQUIRE(kept != nullptr);
+        REQUIRE(kept->file.version == scene::NESTED_FORMAT_VERSION);
+        REQUIRE(kept->file.changes.size() == 1);
+        REQUIRE(kept->file.changes.front().place.has_value());
+        CHECK(kept->file.changes.front().place->parent == move.place->parent);
+        const auto made = editor.ok("entity.duplicate", core::json::object({{"entity", id(10).to_string()}}));
+        CHECK(made.root()["guids"].size() == 1);
+        CHECK(editor.context().kept_scene_text() == kept);
+    }
+
+    TEST_CASE("entity.duplicate - waiting parts follow each twin through two Undo and Redo steps") {
+        editor_test::headless_editor editor = {};
+        const auto wheel = import_parts(editor, "wheel");
+        scene::prefab_file level = {};
+        level.kind = scene::prefab_file_kind::SCENE;
+        level.name = "level";
+        level.instances.push_back(copy(20, wheel));
+        scene::file_change move = {};
+        move.part.ids = {id(20), id(2)};
+        move.place.emplace();
+        move.place->parent.ids = {id(20), id(41)};
+        level.changes.push_back(move);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        const auto path = editor_test::test_scene_file(editor);
+        CONJURE_REQUIRE_OK(document_of(level).write_file(path));
+        const auto open = core::json::object({{"path", editor_test::TEST_SCENE}, {"discard", true}});
+        (void) editor.ok("scene.open", open);
+        const auto duplicate = [&](u32 count) {
+            const auto made = editor.ok("entity.duplicate", core::json::object({
+              {"entity", id(20).to_string()}, {"count", count}
+            }));
+            REQUIRE(made.root()["guids"].size() == count);
+        };
+        const auto check = [&](usize count) {
+            const auto written = editor.context().write_scene();
+            CONJURE_REQUIRE_OK(written);
+            const auto parsed = core::json::document::parse(written.value());
+            CONJURE_REQUIRE_OK(parsed);
+            const auto text = scene::read_prefab_file(parsed.value().root(), "level");
+            CONJURE_REQUIRE_OK(text);
+            REQUIRE(text.value().instances.size() == count);
+            for (const auto &instance : text.value().instances) {
+                const auto root = instance.guid;
+                const scene::prefab_path rim = {{root, id(2)}};
+                const scene::prefab_path hub = {{root, id(41)}};
+                bool waits = false;
+                for (const auto &row : text.value().changes) {
+                    if (row.part == rim && row.place.has_value()) {
+                        waits = row.place->parent == hub;
+                    }
+                }
+                CHECK(waits);
+            }
+        };
+        check(1);
+        duplicate(2);
+        duplicate(1);
+        check(4);
+        (void) editor.ok("history.undo");
+        check(3);
+        (void) editor.ok("history.undo");
+        check(1);
+        (void) editor.ok("history.redo");
+        check(3);
+        (void) editor.ok("history.redo");
+        check(4);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        (void) editor.ok("scene.open", open);
+        check(4);
+    }
+}

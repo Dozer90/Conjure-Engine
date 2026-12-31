@@ -15,6 +15,8 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <optional>
+#include <string_view>
 #include <utility>
 
 namespace conjure::editor {
@@ -22,6 +24,13 @@ namespace conjure::editor {
     namespace {
         // How much of an unknown command's name an error message echoes; real names are far shorter.
         constexpr usize MAX_ECHOED_NAME_BYTES = 128;
+
+        // One private argument per command. Only recorded history may supply it, never a client.
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 3> HISTORY_KEYS = {{
+          {"component.add", "prefabOwner"},
+          {"component.remove", "removedPrefabOwner"},
+          {"entity.set_parent", "departedParts"},
+        }};
 
         // Only these editor-local actions and reads can finish without recording a lasting change.
         // In particular, a screenshot can write a file and is not a camera or display adjustment.
@@ -381,6 +390,19 @@ namespace conjure::editor {
             CONJURE_ASSERT(false, "command_dispatcher::complete: ticket {} is not pending", ticket);
             return;
         }
+        if (!response.ok && !response.asked && response.errorCode == protocol_error_code::UNDO_TOO_LARGE &&
+            ticket != mDispatchingTicket) {
+            // A command that asks for undo room only after it waited was refused there: the window asks its question
+            // as it does for one that was refused at its dispatch.
+            protocol_request request = {};
+            request.id = position->id;
+            request.command = position->command;
+            request.args = position->args;
+            request.coalesceKey = position->coalesceKey;
+            request.allowUnrecorded = position->allowUnrecorded;
+            request.clientId = position->clientId;
+            offer_unrecorded(request, response);
+        }
         if (!response.ok && !response.asked && position->clientId == 0 && ticket != mDispatchingTicket) {
             // The UI fires its commands and moves on: without this line a parked UI request that fails later, a
             // prefab.instantiate from the asset browser among them, would fail silently. A failure inside the
@@ -452,6 +474,19 @@ namespace conjure::editor {
             mNotedSelection = std::make_shared<const std::vector<core::uuid>>(selection_of(*mContext));
         }
         return scene_note{mNotedSelection, mContext->scene_dirty()};
+    }
+
+    bool command_dispatcher::pending_allows_unrecorded(u64 ticket) const noexcept {
+        for (const pending_request &pending : mPending) {
+            if (pending.ticket == ticket) {
+                protocol_request request = {};
+                request.command = pending.command;
+                request.allowUnrecorded = pending.allowUnrecorded;
+                request.clientId = pending.clientId;
+                return allows_unrecorded(request);
+            }
+        }
+        return false;
     }
 
     bool command_dispatcher::is_pending(u64 ticket) const noexcept {
@@ -591,6 +626,7 @@ namespace conjure::editor {
                     canRestore = false;
                     continue;
                 }
+                support::prepare_copies(*mContext, inverse.links);
                 const auto rolledBack = dispatch_internal(request, {inverse.fileEdit.get(), true});
                 if (!rolledBack.has_value() || !rolledBack->ok) {
                     canRestore = false;
@@ -740,6 +776,7 @@ namespace conjure::editor {
             if (!prepared.value()) {
                 continue;
             }
+            support::prepare_copies(*mContext, inverse.links);
             const auto rolledBack = dispatch_internal(request, {inverse.fileEdit.get(), true});
             // An asset that is gone already (a client deleted it meanwhile) leaves nothing to take back.
             const bool gone = rolledBack.has_value() && !rolledBack->ok && inverse.name == "asset.delete" &&
@@ -799,6 +836,7 @@ namespace conjure::editor {
                 return step_failure{};
             }
             const bool outer = std::exchange(mProjectLocked, mProjectLocked || step.projectLock.held());
+            support::prepare_copies(*mContext, request.links);
             const auto args = request.fileEdit ? wrapped.args.root() : request.args.root();
             const auto response = dispatch_internal(wrapped, {request.fileEdit.get(), backwards}, args);
             mProjectLocked = outer;
@@ -940,6 +978,7 @@ namespace conjure::editor {
                 skipped = true;
                 continue;
             }
+            support::prepare_copies(*mContext, inverse.links);
             const auto response = dispatch_internal(request, {inverse.fileEdit.get(), true});
             // An asset or a folder that is gone already leaves nothing behind.
             if (response.has_value() && !response->ok && response->errorCode != protocol_error_code::ASSET_NOT_FOUND) {
@@ -1016,8 +1055,20 @@ namespace conjure::editor {
         const compiled_schema *schema = mRegistry->args_schema(request.command);
         const core::json::value args = heldArgs.is_valid() ? heldArgs : request.args.root();
         if (schema != nullptr) {
+            // Validate the public part of the recorded step. The handler still needs the original arguments.
+            std::optional<core::json::document> stripped = std::nullopt;
+            if (mSuppressRecording > 0) {
+                for (const auto &[command, key] : HISTORY_KEYS) {
+                    if (command == request.command && args.contains(key)) {
+                        stripped.emplace(core::json::document::from_value(args));
+                        (void) stripped->erase(key);
+                        break;
+                    }
+                }
+            }
+            const auto checked = stripped ? stripped->root() : args;
             const core::result<void> valid = schema->validate(
-              args.is_valid() ? args : core::json::document::object().root(),
+              checked.is_valid() ? checked : core::json::document::object().root(),
               "args"
             );
             if (!valid.has_value()) {
@@ -1329,11 +1380,19 @@ namespace conjure::editor {
             if (!outcome.replay.has_value()) {
                 outcome.replay = command_request{request.command, request.args};
             }
-            const undo_size size = mUndo->with_links(
-              undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse),
-              std::span(&*outcome.inverse, 1),
-              std::span(&*outcome.replay, 1)
-            );
+            const auto measured = [this, &outcome]() {
+                return mUndo->with_links(
+                  undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse),
+                  std::span(&*outcome.inverse, 1),
+                  std::span(&*outcome.replay, 1)
+                );
+            };
+            undo_size size = measured();
+            if (!mUndo->fits(size) && support::drop_held_files(*outcome.inverse)) {
+                // The older files a model's new export converted stay converted, and the import is not refused
+                // for them: each part of the step was asked on its own, and only the sum is too large.
+                size = measured();
+            }
             if (!mUndo->fits(size)) {
                 const undo_excess excess = excess_of(size);
                 if (!allows_unrecorded(request)) {

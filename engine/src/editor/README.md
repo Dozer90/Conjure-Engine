@@ -142,7 +142,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    rotations and non-uniform scales. Queries and history encode infinities as `"inf"` and `"-inf"`, and NaN as
    null. A position repair can therefore be undone. New `entity.set_transform` inputs still require finite numbers.
    Restoring a deleted subtree takes the prefab reader's path, so an unusable rotation becomes identity with a
-   warning.
+   warning. The editor keeps prefab owner guids beside the archive in `prefabOwners` for Undo and
+   Persist only. Reparenting removes links to instances left behind. Undo restores those links.
    For a numeric enum edit, the editor checks the reflected names and accepts combinations covered by a flag
    enum's declared bits. The check includes nested fields and arrays. Files can still load older numeric
    values. The Inspector may send them back unchanged with another edit, and undo can restore them.
@@ -745,8 +746,8 @@ Per-user preferences (04_editor.md D12, 3.15) live in `<user config>/editor_sett
 to 65536 (the limits of the undo history), `warnUnrecorded` (ask before a change too large to undo), `columnWidths` the
 dragged widths, `valueForms` with `rotationForm` and `colourForm` how the Inspector shows a value, `assetsView` the
 Assets panel's `list` or `tiles`, `boxSelection` what a box in the Scene view selects: `intersect`, `origin` or
-`encompass`, and the panels' check boxes `consoleLevels`, `groupDuplicates`, `showOnPlay`, `checkGameStartup` and
-`matchGameExposure`). Loading never fails (defaults plus one WARN for a file it cannot use); every change is
+`encompass`, and the panels' check boxes `consoleLevels`, `groupDuplicates`, `showOnPlay`, `checkGameStartup`,
+`recompileScriptsAfterUi`, and `matchGameExposure`). Loading never fails (defaults plus one WARN for a file it cannot use); every change is
 `update_user_settings`, an atomic read-modify-write that keeps unknown members, copies an unusable file to
 `editor_settings.json.bak` first and never writes over an unreadable one, because several editors share the file.
 `editor_application::boot_engine` resolves the folder (`user_config_directory_for`: `--user-config`, else

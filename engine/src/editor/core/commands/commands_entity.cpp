@@ -1,6 +1,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
+#include "editor/core/prefab_follow.h"
 #include "editor/core/scene_view_items.h"
 
 #include "conjure/editor/command_dispatcher.h"
@@ -20,7 +21,10 @@
 #include "conjure/core/reflect/json_conversion.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/ecs/command_buffer.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/prefab.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene_error.h"
 #include "conjure/scene/transform_system.h"
 
@@ -559,6 +563,7 @@ namespace conjure::editor::support {
             const std::string name = scene.name_of(entity).to_string();
             CONJURE_TRY_ASSIGN(command_inverse inverse, restore_inverse(scene, entity));
             inverse.links = capture_links(invocation.context, std::span(&entity, 1), std::span(&inverse, 1));
+            carry_scene_text(invocation.context, inverse.links, std::span(&entity, 1));
             const u32 subtreeSize = scene.tree().subtree_size(entity);
             std::vector<core::uuid> removed = {};
             scene.tree().for_each_in_subtree(entity, [&](ecs::entity member) {
@@ -623,6 +628,7 @@ namespace conjure::editor::support {
                 roots.push_back(root);
             }
             auto links = capture_links(invocation.context, roots, inverses);
+            carry_scene_text(invocation.context, links, roots);
             std::vector<core::uuid> removed = {};
             u32 destroyed = 0;
             for (usize index = 0; index < roots.size(); ++index) {
@@ -671,10 +677,19 @@ namespace conjure::editor::support {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity parent, optional_parent(invocation, invocation.args["parent"]));
             CONJURE_TRY_ASSIGN(const u32 index, u32_or(invocation.args, "index", scene::APPEND_CHILD));
-            CONJURE_TRY_ASSIGN(
-              const ecs::entity root,
-              restore_subtree(scene, invocation.args["archive"], parent, index)
-            );
+            CONJURE_TRY_ASSIGN(ecs::entity root, restore_subtree(scene, invocation.args["archive"], parent, index));
+            // A step of History brings the versions its entities show (prepare_copies). Everything else is taken
+            // as made from the prefabs of now: a scene shows one version of a prefab, so its copies of that prefab
+            // follow first, and the entities come in after them.
+            if (!invocation.takingBack && !admit_copies(invocation.context, root)) {
+                const core::result<void> gone = scene.destroy_now(root);
+                if (!gone.has_value()) {
+                    return wrap(gone.get_error());
+                }
+                CONJURE_TRY(invocation.context.prefab_following().follow(invocation.context));
+                CONJURE_TRY_ASSIGN(root, restore_subtree(scene, invocation.args["archive"], parent, index));
+                (void) admit_copies(invocation.context, root);
+            }
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, root));
             command_outcome outcome = {};
             outcome.label = std::format("Restore '{}'", scene.name_of(root).to_string());
@@ -696,13 +711,16 @@ namespace conjure::editor::support {
             }
             std::vector<ecs::entity> copies = {};
             std::vector<command_inverse> replays = {};
+            const auto failed = [&](core::error error) -> core::result<command_outcome> {
+                for (const ecs::entity made : copies) {
+                    (void) scene.destroy_now(made);
+                }
+                return error;
+            };
             for (u32 index = 0; index < count; ++index) {
                 const core::result<ecs::entity> copy = scene.duplicate_subtree(source);
                 if (!copy.has_value()) {
-                    for (const ecs::entity made : copies) {
-                        (void) scene.destroy_now(made);
-                    }
-                    return wrap(copy.get_error());
+                    return failed(wrap(copy.get_error()));
                 }
                 copies.push_back(copy.value());
                 if (offset != math::vec3(0.0f)) {
@@ -716,11 +734,39 @@ namespace conjure::editor::support {
             }
             std::vector<core::uuid> guids = {};
             for (const ecs::entity copy : copies) {
-                CONJURE_TRY_ASSIGN(const core::uuid guid, entity_ref::guid_of(scene, copy));
-                guids.push_back(guid);
-                CONJURE_TRY_ASSIGN(command_inverse restore, restore_inverse(scene, copy));
-                keep_replay_links(scene, copy, restore);
-                replays.push_back(std::move(restore));
+                const auto guid = entity_ref::guid_of(scene, copy);
+                if (!guid.has_value()) {
+                    return failed(guid.get_error());
+                }
+                guids.push_back(guid.value());
+                auto restore = restore_inverse(scene, copy);
+                if (!restore.has_value()) {
+                    return failed(restore.get_error());
+                }
+                keep_replay_links(scene, copy, restore.value());
+                replays.push_back(std::move(restore).value());
+            }
+            // The archives only know where the parts hang today. Record where they wait before history
+            // takes its copy, and publish no rows until every twin and its replay are ready.
+            // A plain root can have a connected child. If the whole subtree is plain, skip both the
+            // scene text copy and the full scene capture inside note_duplicate.
+            const auto needsRows = [&]() {
+                bool connected = false;
+                scene.tree().for_each_in_subtree(source, [&](ecs::entity member) {
+                    connected = connected || scene.world().has_raw(member, scene.ids().prefabLink) ||
+                      scene.world().has_raw(member, scene.ids().prefabInstance);
+                });
+                return connected;
+            };
+            if (steps_go_by_text(invocation.context) && needsRows()) {
+                auto kept = std::make_shared<scene::scene_text>(*invocation.context.kept_scene_text());
+                const auto noted = scene::note_duplicate(
+                  *kept, scene, source, copies, scene::published_prefabs(invocation.context.assets())
+                );
+                if (!noted.has_value()) {
+                    return failed(wrap(noted.get_error()));
+                }
+                invocation.context.keep_scene_text(std::move(kept));
             }
             command_outcome outcome = {};
             outcome.label = std::format("Duplicate '{}'", scene.name_of(source).to_string());
@@ -728,6 +774,9 @@ namespace conjure::editor::support {
             outcome.inverse = command_inverse{"entity.destroy_many", core::json::object(
               {{"entities", guid_array(guids)}}
             )};
+            // A Redo brings the duplicates back from their archives: with the versions of their prefabs they show.
+            remember_creation(invocation.context, *outcome.inverse);
+            carry_scene_text(invocation.context, outcome.inverse->links, copies);
             command_request replay = {};
             replay.name = "editor.batch";
             replay.args = batch_args(replays, "Duplicate");
@@ -760,6 +809,44 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        // Decide against the old hierarchy, especially for a v1 link whose owner is implicit.
+        // Nothing is removed until the move succeeds. An instance carried along keeps its own parts.
+        std::vector<ecs::entity> departing_parts(const scene::scene &scene, ecs::entity root, ecs::entity parent) {
+            std::vector<ecs::entity> parts = {};
+            const auto &tree = scene.tree();
+            const auto previous = tree.parent_of(root);
+            if (previous == parent || scene::prefab::instance_root_of(scene, previous).is_null()) {
+                return parts;
+            }
+            tree.for_each_in_subtree(root, [&](ecs::entity member) {
+                const auto owner = scene::prefab::link_owner(scene, member);
+                if (!owner.is_null() && owner != root && !tree.is_ancestor_of(root, owner) &&
+                  owner != parent && !tree.is_ancestor_of(owner, parent)) {
+                    parts.push_back(member);
+                }
+            });
+            return parts;
+        }
+
+        void restore_departed_parts(scene::scene &scene, ecs::entity root, const core::json::value &parts) {
+            ecs::command_buffer commands(scene.world());
+            for (const auto row : parts) {
+                const auto id = core::uuid::parse(row["entry"].as_string());
+                const auto asset = core::uuid::parse(row["assetGuid"].as_string());
+                if (!id || !asset) {
+                    continue;
+                }
+                const auto member = scene.find_guid(*id);
+                if (member != root && !scene.tree().is_ancestor_of(root, member)) {
+                    continue;
+                }
+                const auto owner = core::uuid::parse(row["owner"].as_string());
+                const scene::prefab_link link{*asset, owner ? scene.find_guid(*owner) : ecs::NULL_ENTITY};
+                commands.add<scene::prefab_link>(member, link);
+            }
+            (void) scene.world().flush(commands);
+        }
+
         core::result<command_outcome> entity_set_parent(command_invocation &invocation) {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
@@ -781,6 +868,7 @@ namespace conjure::editor::support {
             const std::optional<math::transform> previousLocal = scene.local_transform_of(entity);
             const scene::reparent_mode mode =
               keepWorld ? scene::reparent_mode::KEEP_WORLD : scene::reparent_mode::KEEP_LOCAL;
+            const auto departing = departing_parts(scene, entity, parent);
             const core::result<void> moved = scene.set_parent(entity, parent, mode, index);
             if (!moved.has_value()) {
                 const auto &failure = moved.get_error();
@@ -803,6 +891,23 @@ namespace conjure::editor::support {
               {"keepWorld", false},
               {"index", previousIndex},
             });
+            if (!departing.empty()) {
+                ecs::command_buffer commands(scene.world());
+                auto parts = core::json::document::array();
+                for (const auto member : departing) {
+                    const auto *link = scene.world().get<scene::prefab_link>(member);
+                    parts.push_back(core::json::object({
+                      {"entry", guid_or_empty(scene, member)}, {"assetGuid", link->assetGuid.to_string()},
+                      {"owner", guid_or_empty(scene, link->owner)}
+                    }));
+                    commands.remove<scene::prefab_link>(member);
+                }
+                (void) scene.world().flush(commands);
+                inverseArgs.set("departedParts", parts);
+            }
+            if (invocation.takingBack && invocation.args.contains("departedParts")) {
+                restore_departed_parts(scene, entity, invocation.args["departedParts"]);
+            }
             if (previousParent.is_null()) {
                 inverseArgs.set_null("parent");
             } else {
@@ -821,9 +926,13 @@ namespace conjure::editor::support {
                 outcome.result.set("parent", guid_or_empty(scene, parent));
             }
             outcome.inverse = command_inverse{"entity.set_parent", std::move(inverseArgs)};
-            if (wantedLocal.has_value()) {
+            if (wantedLocal.has_value() || invocation.args.contains("departedParts")) {
                 auto replay = core::json::document::from_value(invocation.args);
-                replay.set("localTransform", transform_json(*wantedLocal));
+                // Only our inverse can supply these links. Never promote client arguments on Redo.
+                (void) replay.erase("departedParts");
+                if (wantedLocal.has_value()) {
+                    replay.set("localTransform", transform_json(*wantedLocal));
+                }
                 outcome.replay = command_request{"entity.set_parent", std::move(replay)};
             }
             return outcome;

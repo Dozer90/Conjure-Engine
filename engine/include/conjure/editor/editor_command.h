@@ -148,6 +148,14 @@ namespace conjure::editor {
             [[nodiscard]] bool is_valid() const noexcept;
 
             /// <summary>
+            /// Whether the parked request may run without an undo record: what command_invocation::allowUnrecorded
+            /// said at its dispatch, for a handler that asks for undo room (command_dispatcher::reserve_undo) only
+            /// once it has waited. It builds an invocation for that, and fails with its errorDetails, so the window
+            /// can ask "Continue without undo?" then as well. False on a reply that is no longer valid.
+            /// </summary>
+            [[nodiscard]] bool allows_unrecorded() const noexcept;
+
+            /// <summary>
             /// The former name of is_valid(), kept for one wave (code sweep F624); returns is_valid().
             /// </summary>
             [[deprecated("use is_valid()")]] [[nodiscard]] bool valid() const noexcept;

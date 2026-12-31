@@ -1300,6 +1300,33 @@ namespace conjure::editor {
         return place_copy(payload, files, beside, path);
     }
 
+    core::result<std::vector<std::byte>> undo_payload_store::read(
+      const undo_payload &payload,
+      std::string_view path
+    ) const {
+        switch (state_of(payload)) {
+            case undo_file_state::INTACT:
+                break;
+            case undo_file_state::GONE:
+                return undo_io_error(std::format("the copy undo kept of '{}' is gone", path));
+            case undo_file_state::CHANGED:
+                return undo_io_error(std::format("another program changed the copy undo kept of '{}'", path));
+            case undo_file_state::UNREACHABLE:
+                return undo_io_error(std::format("cannot reach the copy undo kept of '{}'", path));
+        }
+        if (payload.mMemory.has_value()) {
+            return *payload.mMemory;
+        }
+        core::vfs::native_file_system folder(mSession->folder);
+        core::result<std::vector<std::byte>> bytes = folder.read_file(payload.name());
+        if (!bytes.has_value()) {
+            return undo_io_error(
+              std::format("cannot read the copy undo kept of '{}': {}", path, bytes.get_error().message())
+            );
+        }
+        return bytes;
+    }
+
     core::result<std::string> undo_payload_store::copy_beside(
       const undo_payload &payload,
       core::vfs::file_system &files,

@@ -331,6 +331,16 @@ namespace conjure::editor::support {
               const ecs::component_id id,
               access::resolve_component_type(context.components(), typeName, &invocation.errorDetails)
             );
+            ecs::entity linkOwner = ecs::NULL_ENTITY;
+            if (invocation.takingBack && id == scene.ids().prefabLink && invocation.args.contains("prefabOwner") &&
+              !scene.world().has_raw(entity, id)) {
+                const auto guid = core::uuid::parse(invocation.args["prefabOwner"].as_string()).value_or(core::uuid{});
+                const auto owner = restored_prefab_owner(scene, entity, guid);
+                if (!owner) {
+                    return command_outcome{.skipRecording = true};
+                }
+                linkOwner = *owner;
+            }
             const auto state = invocation.args["enabled"];
             const bool switchable = context.components().info(id).is_switchable();
             if (state.is_valid() && (!switchable || !state.is_bool())) {
@@ -375,6 +385,9 @@ namespace conjure::editor::support {
               state.as_bool(true),
               invocation.args["entity"].as_string()
             ));
+            if (!linkOwner.is_null()) {
+                scene.world().get<scene::prefab_link>(entity)->owner = linkOwner;
+            }
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             CONJURE_TRY_ASSIGN(const core::json::document stored, access::read_component(scene, entity, id));
             command_outcome outcome = {};
@@ -413,6 +426,14 @@ namespace conjure::editor::support {
             );
             if (id == scene.ids().localTransform) {
                 return invalid_args("the transform cannot be removed: every scene entity carries one");
+            }
+            // Only the paired replay may pass over a link its inverse could not restore.
+            if (invocation.takingBack && id == scene.ids().prefabLink &&
+              invocation.args.contains("removedPrefabOwner") && !scene.world().has_raw(entity, id)) {
+                const auto guid = core::uuid::parse(invocation.args["removedPrefabOwner"].as_string());
+                if (!restored_prefab_owner(scene, entity, guid.value_or(core::uuid{}))) {
+                    return command_outcome{.skipRecording = true};
+                }
             }
             CONJURE_TRY_ASSIGN(const core::json::document previous, access::read_component(scene, entity, id));
             const bool enabled = scene.world().is_component_enabled(entity, id);
@@ -471,6 +492,8 @@ namespace conjure::editor::support {
                 return removed;
             }
 #endif
+            const auto owner = id == scene.ids().prefabLink ?
+              scene.world().get<scene::prefab_link>(entity)->owner : ecs::NULL_ENTITY;
             CONJURE_TRY(access::remove_component(scene, entity, id));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             const std::string registered = access::component_name(context.components(), id);
@@ -481,6 +504,13 @@ namespace conjure::editor::support {
               "component.add",
               core::json::object({{"entity", guid}, {"type", registered}, {"value", previous}}),
             };
+            if (!owner.is_null()) {
+                const auto recorded = guid_or_empty(scene, owner);
+                outcome.inverse->args.set("prefabOwner", recorded);
+                outcome.replay = command_request{"component.remove", core::json::object({
+                  {"entity", guid}, {"type", registered}, {"removedPrefabOwner", recorded},
+                })};
+            }
             if (context.components().info(id).is_switchable()) {
                 outcome.inverse->args.set("enabled", enabled);
             }

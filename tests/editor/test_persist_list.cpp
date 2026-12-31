@@ -233,7 +233,8 @@ namespace {
         const std::string text = editor_test::read_text_file(editor_test::test_scene_file(editor));
         const core::result<core::json::document> saved = core::json::document::parse(text);
         REQUIRE(saved.has_value());
-        for (const core::json::value entity : saved.value().root()["archive"]["entities"]) {
+        const core::json::document own = editor_test::own_entities(saved.value().root());
+        for (const core::json::value entity : own.root()) {
             const core::json::value components = entity["components"];
             if (components["conjure.scene.guid"]["value"].as_string() == guid) {
                 return core::json::document::from_value(components["conjure.scene.local_transform"]["position"]);
@@ -824,8 +825,9 @@ TEST_SUITE("editor/persist_list") {
         }));
         REQUIRE_FALSE(result.ok);
         REQUIRE(result.errorDetails.root()["failedIndex"].as_i64() == 2);
+        // A part the prefab has is the entity it was through a Revert.
         REQUIRE_FALSE(entity_of(editor, child).is_null());
-        REQUIRE(entity_of(editor, child) != original);
+        REQUIRE(entity_of(editor, child) == original);
         CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == child);
     }
 
@@ -850,8 +852,9 @@ TEST_SUITE("editor/persist_list") {
                 (void) editor.ok("history.redo");
             }
             check();
+            // The root is the entity it was through a Revert and each of its replays.
             const auto reverted = entity_of(editor, root);
-            REQUIRE(reverted != prior);
+            REQUIRE(reverted == prior);
             if (pass == 0) {
                 (void) editor.ok("entity.destroy", args({{"entity", holder}}));
             } else {
@@ -864,7 +867,7 @@ TEST_SUITE("editor/persist_list") {
             (void) editor.ok("history.undo");
             check();
             prior = entity_of(editor, root);
-            REQUIRE(prior != reverted);
+            REQUIRE(prior == reverted);
         }
     }
 
@@ -891,11 +894,12 @@ TEST_SUITE("editor/persist_list") {
         SUBCASE("consecutive top-level requests") {
             REQUIRE_FALSE(history.has_transaction(client.client_id()));
         }
+        // The child is the entity it was through each Revert and replay.
         auto latest = entity_of(editor, child);
         const auto checkChild = [&]() {
             const auto now = entity_of(editor, child);
             REQUIRE_FALSE(now.is_null());
-            REQUIRE(now != latest);
+            REQUIRE(now == latest);
             latest = now;
         };
         for (i64 pass = 0; pass < 2; ++pass) {
@@ -977,12 +981,12 @@ TEST_SUITE("editor/persist_list") {
             REQUIRE(editor.fail("prefab.revert", target) == protocol_error_code::UNDO_TOO_LARGE);
             CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == child);
         }
-        SUBCASE("the child keeps its guid under a fresh id on each Revert and replay") {
+        SUBCASE("the child is the entity it was on each Revert and replay") {
             auto previous = entity_of(editor, child);
             const auto checkChild = [&]() {
                 const auto now = entity_of(editor, child);
                 REQUIRE_FALSE(now.is_null());
-                REQUIRE(now != previous);
+                REQUIRE(now == previous);
                 previous = now;
             };
             (void) editor.ok("prefab.revert", target);

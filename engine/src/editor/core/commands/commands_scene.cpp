@@ -7,6 +7,7 @@
 #include "conjure/editor/reflection_path.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/scene/scene_manager.h"
 #include "engine/scene_gravity.h"
@@ -15,6 +16,9 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -118,7 +122,12 @@ namespace conjure::editor::support {
             CONJURE_TRY(require_no_transaction(invocation, "scene.open"));
             CONJURE_TRY(require_clean_or_discard(invocation));
             const core::result<scene::scene_id> loaded =
-              context.scene_manager().load_file(context.filesystem(), path, scene::load_mode::REPLACE);
+              context.scene_manager().load_file(
+                context.filesystem(),
+                path,
+                scene::load_mode::REPLACE,
+                scene::older_scenes::TIED
+              );
             if (!loaded.has_value()) {
                 // The path argument named an existing file, so a malformed, too deep or too new scene is a fault
                 // of the file's content (IO_ERROR), not of the request (INVALID_ARGS).
@@ -149,24 +158,36 @@ namespace conjure::editor::support {
 
         core::result<void> save_to(editor_context &context, std::string &path) {
             auto *autosave = scene_autosave::get(context);
+            std::optional<std::pair<u64, u64>> written = std::nullopt;     // the digest and size of the text
             if (autosave && autosave->recovered()) {
                 CONJURE_TRY(autosave->save_recovered(context, path));
             } else {
                 CONJURE_TRY(prepare_asset_write(context, path));
-                const core::result<void> saved = scene::scene_serializer::save_scene_file(
-                  context.scene(),
-                  context.filesystem(),
-                  path
-                );
+                // The text says what the entities show and what the scene's text kept beside them. What stays
+                // beside the scene from now on is kept only once the file holds that text.
+                std::shared_ptr<const scene::scene_text> kept = nullptr;
+                const core::result<std::string> text = context.write_scene(&kept);
+                if (!text.has_value()) {
+                    return io_error(std::format("cannot save '{}': {}", path, text.get_error().message()));
+                }
+                const core::result<void> saved =
+                  context.filesystem().write_file_atomic(path, std::as_bytes(std::span(text.value())));
                 if (!saved.has_value()) {
                     return io_error(std::format("cannot save '{}': {}", path, saved.get_error().message()));
                 }
+                context.keep_scene_text(std::move(kept));
+                const std::span<const std::byte> bytes = std::as_bytes(std::span(text.value()));
+                written = std::pair<u64, u64>(core::hash::fnv1a64(bytes), bytes.size());
             }
             register_scene_file(context, path);
             set_first_startup_scene(context, path);
             release_unreferenced_assets(context);
             const bool renamed = path != context.scene_path();
             context.set_scene_path(path);
+            if (written.has_value()) {
+                // The file is the person's from here on: History never writes a step's record of it over it.
+                context.note_scene_saved(path, written->first, written->second);
+            }
             if (renamed) {
                 scene_autosave::set_loaded_path(context, path);
             }

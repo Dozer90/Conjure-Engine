@@ -1,0 +1,13 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "prefab.restore_files",
+    "args": {}
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS"
+    }
+  }
+}

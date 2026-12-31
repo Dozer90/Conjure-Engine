@@ -1162,10 +1162,9 @@ TEST_SUITE("editor/commands_script") {
         CONJURE_REQUIRE_OK(saved);
         const auto script = core::json::object({{"class", "Game.Mover"}, {"fields", core::json::object({})}});
         const auto component = core::json::object({{"scripts", core::json::array({script})}});
-        REQUIRE(saved.value().set_pointer(
-          "/archive/entities/0/components/conjure.scripting.script_component", component
-        ));
-        REQUIRE(saved.value().set_pointer("/archive/entities/0/components/Game.Unrelated", component));
+        const std::string components = editor_test::components_pointer(saved.value().root(), 0);
+        REQUIRE(saved.value().set_pointer(components + "conjure.scripting.script_component", component));
+        REQUIRE(saved.value().set_pointer(components + "Game.Unrelated", component));
         CONJURE_REQUIRE_OK(saved.value().write_file(path, true));
         (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}}));
 
@@ -3068,7 +3067,8 @@ TEST_SUITE("editor/commands_script") {
         CHECK(link() == restored.to_u64());
     }
 
-    TEST_CASE("regression - #439 Revert gives no link to one of two copies of a nested prefab") {
+    TEST_CASE("regression - #439 Revert keeps a part that stays, and a script's link to it, among two copies of a "
+      "nested prefab") {
         editor_test::headless_editor editor = {};
         const auto source = editor.create_entity("Wheel");
         (void) editor.create_entity("Rim", source);
@@ -3117,17 +3117,18 @@ TEST_SUITE("editor/commands_script") {
         if (count == 2) {
             (void) editor.ok("entity.destroy", core::json::object({{"entity", first}}));
         }
+        // A Revert changes what the scene says about the copy and brings the scene to that. The rim is a part the
+        // prefab has, so it is the entity it was, before and after and through Undo and Redo, and the script's link
+        // names it all along: it is never given to the other copy of the wheel.
         (void) editor.ok("prefab.revert", core::json::object({{"entity", root}}));
-        CHECK(current().is_null());
+        CHECK(current() == old);
         CHECK(link() == old.to_u64());
         (void) editor.ok("history.undo");
-        const auto back = current();
-        REQUIRE_FALSE(back.is_null());
-        REQUIRE(back != old);
-        CHECK(link() == back.to_u64());
+        CHECK(current() == old);
+        CHECK(link() == old.to_u64());
         (void) editor.ok("history.redo");
-        CHECK(current().is_null());
-        CHECK(link() == back.to_u64());
+        CHECK(current() == old);
+        CHECK(link() == old.to_u64());
     }
 
     TEST_CASE("regression - #439 Revert takes an added copy with the same prefab link for the prefab's own child") {
@@ -3177,7 +3178,7 @@ TEST_SUITE("editor/commands_script") {
         linked("Wheel");
     }
 
-    TEST_CASE("regression - #439 Revert reconnects outside script links by prefab identity across Undo and Redo") {
+    TEST_CASE("regression - #439 Revert keeps outside script links to the parts that stay across Undo and Redo") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Root");
         const std::string first = editor.create_entity("First", root);
@@ -3222,16 +3223,17 @@ TEST_SUITE("editor/commands_script") {
         check(second, false, false);
         const auto old = entity(root);
         auto prior = entity(second);
+        // A part the prefab has is the entity it was through a Revert and its replays: nothing is reconnected.
         const auto checkChild = [&]() {
             const auto now = entity(second);
             REQUIRE_FALSE(now.is_null());
-            REQUIRE(now != prior);
+            REQUIRE(now == prior);
             prior = now;
         };
         (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Revert pair"}}));
         const auto reverted = editor.ok("prefab.revert", core::json::object({{"entity", second}}));
         REQUIRE(reverted.root()["guid"].as_string() == root);
-        REQUIRE(entity(root) != old);
+        REQUIRE(entity(root) == old);
         const auto info = editor.ok("entity.get", core::json::object({{"entity", root}}));
         REQUIRE(info.root()["children"].size() == 2);
         // The linked child was first before Revert. Matching children by order would select First.

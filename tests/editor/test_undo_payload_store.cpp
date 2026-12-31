@@ -256,6 +256,36 @@ TEST_SUITE("editor/undo_payload_store") {
         CHECK(undo_files(project.path()).empty());
     }
 
+    TEST_CASE("undo_payload_store - a kept file is read where it is, and a lost or changed one is an error (#395)") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        const std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::COPY, STONE);
+        CONJURE_REQUIRE_OK(store.store(*payload, bytes_of("the old bytes")));
+        const core::result<std::vector<std::byte>> read = store.read(*payload, STONE);
+        CONJURE_REQUIRE_OK(read);
+        CHECK(read.value() == bytes_of("the old bytes"));
+        // Reading leaves the file with the store.
+        REQUIRE(undo_files(project.path()).size() == 1);
+        CHECK(payload->stored());
+
+        const std::filesystem::path file = undo_files(project.path()).front();
+        SUBCASE("another program changed it") {
+            {
+                std::ofstream changed(file, std::ios::binary | std::ios::trunc);
+                changed << "other bytes, and more of them";
+            }
+            const core::result<std::vector<std::byte>> refused = store.read(*payload, STONE);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(std::string(refused.get_error().message()).find(STONE) != std::string::npos);
+        }
+        SUBCASE("it is gone") {
+            std::filesystem::remove(file);
+            const core::result<std::vector<std::byte>> refused = store.read(*payload, STONE);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(std::string(refused.get_error().message()).find(STONE) != std::string::npos);
+        }
+    }
+
     TEST_CASE("undo_payload - a file nobody deleted is moved to the recovered folder under its own name") {
         const testing::temp_directory project("undo");
         undo_payload_store store(project.path());

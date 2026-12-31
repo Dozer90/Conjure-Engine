@@ -65,6 +65,14 @@ namespace conjure::editor {
             return bytes;
         }
 
+    }
+
+    usize support::json_bytes(const core::json::value &root) {
+        return approximate_size(root);
+    }
+
+    namespace {
+
         [[nodiscard]] usize memory_of(const command_inverse &inverse) {
             // Both directions share the same links. Charge them only once.
             return inverse.name.size() + approximate_size(inverse.args.root()) + support::link_bytes(inverse.links) +

@@ -1,0 +1,16 @@
+{
+  "_comment": "the rows of a step by the scene's text come from History alone: rows a client makes up could put an entry under a key that is not its own, and no Undo would find it again",
+  "request": {
+    "cmd": "scene.restore_text",
+    "args": {
+      "entries": []
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS",
+      "messageContains": "only History runs it"
+    }
+  }
+}

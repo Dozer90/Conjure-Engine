@@ -3,6 +3,7 @@
 #include "editor/core/commands/asset_move.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/core/prefab_follow.h"
 #include "editor/core/script_source.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/play_controller.h"
@@ -20,6 +21,8 @@
 #include "conjure/ecs/entity_archive.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/scene_snapshot.h"
 
@@ -33,6 +36,8 @@
 #include <atomic>
 #include <cstring>
 #include <format>
+#include <map>
+#include <memory>
 #include <stop_token>
 #include <system_error>
 #include <unordered_map>
@@ -48,6 +53,7 @@ namespace conjure::editor::resolving {
         constexpr std::string_view INSTANCE_TYPE = "conjure.scene.prefab_instance";
         constexpr std::string_view UNVERIFIED = "The field type is unknown. Keep this file or move it safely.";
         constexpr std::string_view NEEDED_BY_SOURCE = "Another source file needs this file.";
+        constexpr std::string_view UNREADABLE = "Its file can't be read, so its instances can't be unpacked.";
 
         [[nodiscard]] std::string token(std::string_view name) {
             return core::str::replace_all(core::str::replace_all(name, "~", "~0"), "/", "~1");
@@ -119,7 +125,9 @@ namespace conjure::editor::resolving {
             other_spellings spellings = {};
             std::vector<search_path> paths = {};
             std::unordered_map<const item *, std::unordered_set<std::string>> owners = {};    // the files in its sites
+            std::map<std::pair<assets::asset_id, bool>, bool> unpackable = {};
             site here = {};
+            bool textual = false;       // the places are in the open scene's text
             bool liveMatch = false;
 
             explicit reader(editor_context &context, bool background = false) :
@@ -179,6 +187,7 @@ namespace conjure::editor::resolving {
                 entry.pointer = pointer;
                 entry.kind = kind;
                 entry.reason = reason;
+                entry.text = textual;
             }
 
             void scalar(const core::json::value &value, const std::string &pointer, storage kind) {
@@ -192,7 +201,45 @@ namespace conjure::editor::resolving {
                 }
             }
 
-            void script(const core::json::value &value, const std::string &prefix, bool editable) {
+            // A copy of a prefab in a text that names the prefabs in it. Clearing it takes the copy apart, which
+            // needs the prefab: while its file can't be read, the place stays as it is.
+            void instance(const core::json::value &row, bool change) {
+                const auto id = core::uuid::parse(row["prefab"].as_string());
+                const auto found = id && !id->is_null() ? items.find(id->to_string()) : items.end();
+                if (found == items.end()) {
+                    return;
+                }
+                if (!editor) {
+                    add(found->second, "", storage::INSTANCE);
+                    return;
+                }
+                auto known = unpackable.find({*id, textual});
+                if (known == unpackable.end()) {
+                    known = unpackable.emplace(
+                      std::pair(*id, textual), support::prefab_can_be_unpacked(*editor, *id, textual)
+                    ).first;
+                }
+                std::string address = change ? "/changes" : "/instances";
+                const auto append = [&](const core::json::value &part) {
+                    address += "/" + core::uuid::parse(part.as_string()).value_or(core::uuid{}).to_string();
+                };
+                if (change) {
+                    for (const auto part : row["part"]) {
+                        append(part);
+                    }
+                } else {
+                    append(row["guid"]);
+                }
+                add(found->second, address, storage::INSTANCE, known->second ? std::string_view{} : UNREADABLE);
+                found->second.sites.back().expectedPrefab = *id;
+            }
+
+            // 'fields' is the member that holds the values: "fields" of a whole script, "set" of a row that changes
+            // one of a prefab inside.
+            void script(
+              const core::json::value &value, const std::string &prefix, bool editable,
+              std::string_view fieldKey = "fields"
+            ) {
                 const auto hash = value["hash"].as_u64(core::hash::fnv1a64(value["class"].as_string()));
                 const auto [first, last] = classes.equal_range(hash);
                 for (auto it = first; it != last; ++it) {
@@ -200,7 +247,7 @@ namespace conjure::editor::resolving {
                       "Deleting the class would leave a Missing Script.");
                 }
                 const auto entities = value["entityFields"];
-                for (const auto member : value["fields"].members()) {
+                for (const auto member : value[fieldKey].members()) {
                     if (std::any_of(entities.begin(), entities.end(), [&](const auto field) {
                         return field.as_string() == member.key;
                     })) {
@@ -229,7 +276,7 @@ namespace conjure::editor::resolving {
 #else
                     (void) editable;
 #endif
-                    const auto pointer = prefix + "/fields/" + token(member.key);
+                    const auto pointer = std::format("{}/{}/{}", prefix, fieldKey, token(member.key));
                     if (member.item.is_array()) {
                         usize index = 0;
                         for (const auto element : member.item) {
@@ -294,6 +341,50 @@ namespace conjure::editor::resolving {
                     if (const auto *type = access::reflection_of(registry, id)) {
                         reflected(value, *type, prefix);
                     }
+                }
+            }
+
+            void changed_components(const core::json::value &changes, const std::string &start) {
+                for (const auto member : changes.members()) {
+                    const auto prefix = start + "/components/" + token(member.key);
+                    for (const std::string_view whole : {"set", "add"}) {
+                        if (member.item[whole].is_object()) {
+                            component(member.key, member.item[whole], std::format("{}/{}", prefix, whole));
+                        }
+                    }
+                    usize row = 0;
+                    for (const auto edit : member.item["list"]) {
+                        const auto at = std::format("{}/list/{}", prefix, row++);
+                        if (member.key != SCRIPT_TYPE) {
+                            continue;
+                        }
+                        if (edit["add"].is_object()) {
+                            script(edit["add"], at + "/add", true);
+                        } else {
+                            script(edit, at, true, "set");
+                        }
+                    }
+                }
+            }
+
+            // The places of a text that names the prefabs in it (scene::prefab_file): what its own parts hold, the
+            // prefab of each copy, and what it says about a part of a copy.
+            void nested(const core::json::value &root) {
+                usize index = 0;
+                for (const auto part : root["entities"]) {
+                    const auto start = std::format("/entities/{}", index++);
+                    for (const auto member : part["components"].members()) {
+                        component(member.key, member.item, start + "/components/" + token(member.key));
+                    }
+                }
+                for (const auto copy : root["instances"]) {
+                    instance(copy, false);
+                }
+                index = 0;
+                for (const auto change : root["changes"]) {
+                    const auto start = std::format("/changes/{}", index++);
+                    instance(change, true);
+                    changed_components(change["components"], start);
                 }
             }
 
@@ -421,6 +512,10 @@ namespace conjure::editor::resolving {
                     }
                     return true;
                 }
+                if (scene::read_file_version(root).value_or(0) == scene::NESTED_FORMAT_VERSION) {
+                    nested(root);
+                    return true;
+                }
                 usize index = 0;
                 for (const auto entity : root["archive"]["entities"]) {
                     const auto prefix = std::format("/archive/entities/{}/components/", index++);
@@ -473,6 +568,20 @@ namespace conjure::editor::resolving {
                     match = matches(info, static_cast<const std::byte *>(world.get_raw(entity, id)));
                 });
                 return match;
+            }
+
+            [[nodiscard]] core::status live_text(editor_context &context) {
+                // Only the scene knows its unsaved changes. A failed capture cannot prove there are no uses.
+                CONJURE_TRY_ASSIGN(const auto text, context.write_scene());
+                CONJURE_TRY_ASSIGN(const auto parsed, core::json::document::parse(text));
+                here = {.owner = context.scene_path().empty() ? std::string(context.scene().name()) :
+                  std::string(context.scene_path())};
+                here.entity = "text";
+                here.stamp = core::hash::fnv1a64(text);
+                textual = true;
+                nested(parsed.root());
+                textual = false;
+                return core::status::success();
             }
 
             void live(editor_context &context, std::span<const ecs::entity> entities) {
@@ -716,11 +825,15 @@ namespace conjure::editor::resolving {
         }
     }
 
-    inventory inspect(
-      editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files
+    core::result<inventory> inspect(
+      editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files,
+      bool includeLive
     ) {
         reader scan{context};
         inspect_files(scan, ids, files, scan.database.records());
+        if (scan.items.empty()) {
+            return inventory{};
+        }
         // The base may come later in the scan. Only a direct editable site for this very asset can
         // stand in for an inherited use. In particular, an engine widget cannot be rewritten here.
         for (auto &[key, entry] : scan.items) {
@@ -740,10 +853,14 @@ namespace conjure::editor::resolving {
                 }
             }
         }
-        if (context.has_scene()) {
-            std::vector<ecs::entity> entities = {};
-            scene::scene_serializer::collect_hierarchy_order(context.scene(), entities);
-            scan.live(context, entities);
+        if (includeLive && context.has_scene()) {
+            if (support::steps_go_by_text(context)) {
+                CONJURE_TRY(scan.live_text(context));
+            } else {
+                std::vector<ecs::entity> entities = {};
+                scene::scene_serializer::collect_hierarchy_order(context.scene(), entities);
+                scan.live(context, entities);
+            }
         }
         return std::move(scan.items);
     }
@@ -771,6 +888,7 @@ namespace conjure::editor::resolving {
         u64 generation = 0;
         u64 edits = 0;
         u64 play = 0;
+        bool connected = false;
         bool started = false;
         bool finished = false;
         bool listed = false;
@@ -826,9 +944,240 @@ namespace conjure::editor::resolving {
         static constexpr usize OBJECTS_PER_POLL = 2048;
         static constexpr usize SCRIPTS_PER_POLL = 64;
 
+        // A copy uses the asset through the prefab unless the scene would write it in a change.
+        // Read the same columns in Edit and in Play's archive. No pointer to a component survives a poll.
+        struct part {
+            const ecs::world &world;
+            const ecs::entity_archive *archive = nullptr;
+            ecs::entity entity = {};
+
+            template <typename Component>
+            [[nodiscard]] const Component *get() const {
+                if (!archive) {
+                    return world.is_alive(entity) ? world.get<Component>(entity) : nullptr;
+                }
+                if (!entity.is_archive_local() || entity.index >= archive->entity_count()) {
+                    return nullptr;
+                }
+                const auto bytes = archive->component_bytes(entity.index, archive->registry().id_of<Component>());
+                const void *data = bytes.data();
+                return bytes.size() == sizeof(Component) ? static_cast<const Component *>(data) : nullptr;
+            }
+
+            // Only types that can name an asset. diff_part keeps explicit fields (even when equal to
+            // the prefab), compares arrays together and matches scripts by key as Save does.
+            [[nodiscard]] core::json::document values() const {
+                auto result = core::json::document::object();
+                const auto &types = world.registry();
+                const auto script = types.find(core::string_id(SCRIPT_TYPE));
+                const auto unknown = types.find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
+                const auto visit = [&](ecs::component_id id, const void *data) {
+                    if (data == nullptr || !types.is_registered(id)) {
+                        return;
+                    }
+                    if (id == unknown) {
+                        for (const auto &entry : static_cast<const ecs::unresolved_components *>(data)->entries) {
+                            if (entry.name == SCRIPT_TYPE) {
+                                const auto parsed = core::json::document::parse(entry.json);
+                                if (parsed.has_value()) {
+                                    result.set(entry.name, parsed.value());
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    const auto &info = types.info(id);
+                    if (id != script && (info.assetRefFieldOffsets.empty() || !access::is_editable(info))) {
+                        return;
+                    }
+                    core::json::writer out = {};
+                    if (ecs::write_component_json(info, data, out).has_value()) {
+                        const auto parsed = core::json::document::parse(out.finish());
+                        if (parsed.has_value()) {
+                            result.set(info.name.to_string(), parsed.value());
+                        }
+                    }
+                };
+                if (archive) {
+                    std::vector<std::byte> converted = {};
+                    for (const auto &column : archive->entries()[entity.index].components) {
+                        if (types.is_registered(column.id)) {
+                            const auto bytes = ecs::current_bytes(types.info(column.id), column, converted);
+                            if (bytes.has_value()) {
+                                visit(column.id, bytes.value().data());
+                            }
+                        }
+                    }
+                } else {
+                    world.mask_of(entity).for_each_set([&](ecs::component_id id) {
+                        if (types.is_registered(id) && !types.info(id).is_tag()) {
+                            visit(id, world.get_raw(entity, id));
+                        }
+                    });
+                }
+                return result;
+            }
+        };
+
+        struct part_index {
+            std::weak_ptr<const scene::joined_tree> tree = {};
+            std::map<scene::prefab_path, u32> entries = {};
+            u32 next = 0;
+        };
+
+        std::map<assets::asset_id, part_index> copies = {};
+        std::weak_ptr<const scene::scene_text> kept = {};
+        usize pending = 0;
+        usize indexBudget = 0;
+        u64 followed = 0;
+
+        [[nodiscard]] static const scene::file_change *change_at(
+          const scene::scene_text &text, const scene::prefab_path &path
+        ) {
+            const auto &rows = text.file.changes;
+            const auto row = std::ranges::lower_bound(rows, path, {}, &scene::file_change::part);
+            return row != rows.end() && row->part == path && !row->removed ? &*row : nullptr;
+        }
+
+        // A version held by the scene wins over a newer publication until the scene follows it.
+        // A newly placed copy may have no held version yet.
+        [[nodiscard]] static std::shared_ptr<const scene::joined_tree> version_of(
+          editor_context &context, const assets::asset_id &id
+        ) {
+            const auto &versions = context.kept_scene_text()->joinedWith;
+            const auto version = std::ranges::lower_bound(versions, id, {}, &scene::joined_version::prefab);
+            if (version != versions.end() && version->prefab == id) {
+                return version->tree;
+            }
+            return context.prefab_following().published(id);
+        }
+
+        // Look up parts by their ties, not their current parents. Build each prefab's index once,
+        // in bounded slices even when the first member we visit is last in a very large prefab.
+        // False leaves the scene cursor on this member for the next poll.
+        [[nodiscard]] bool visit_copy(editor_context &context, const part &member) {
+            auto owner = member.entity;
+            scene::prefab_path path = {};
+            while (const auto *link = part{member.world, member.archive, owner}.get<scene::prefab_link>()) {
+                if (link->owner == owner || link->owner.is_null() || path.size() == scene::MAX_PREFAB_PATH_LENGTH) {
+                    break;
+                }
+                path.ids.push_back(link->assetGuid);
+                owner = link->owner;
+            }
+            std::ranges::reverse(path.ids);
+            const part root{member.world, member.archive, owner};
+            const auto *marker = root.get<scene::prefab_instance>();
+            const auto *guid = root.get<scene::guid>();
+            scan.here.entity = "text";
+            if (marker == nullptr || guid == nullptr) {
+                // No longer in a copy. A tie can outlive its owner during Undo.
+                const auto own = member.values();
+                for (const auto field : own.root().members()) {
+                    scan.component(field.key, field.item, "");
+                }
+                return true;
+            }
+            // A change can itself put a different prefab inside the copy. The scene names that
+            // prefab, but its parts now inherit from the replacement, not from the outer file.
+            const auto &text = *context.kept_scene_text();
+            scene::prefab_path address = {};
+            address.ids.push_back(guid->value);
+            auto id = marker->prefab.id();
+            usize skip = 0;
+            for (const auto &step : path.ids) {
+                address.ids.push_back(step);
+                const auto *change = change_at(text, address);
+                if (change && change->prefab) {
+                    id = *change->prefab;
+                    skip = address.size() - 1;
+                }
+            }
+            if (skip != 0) {
+                path.ids.erase(path.ids.begin(), path.ids.begin() + static_cast<isize>(skip));
+            }
+            if (scan.targets.contains(id)) {
+                scan.liveMatch = true;
+                return true;
+            }
+            const auto tree = version_of(context, id);
+            auto inner = core::json::document::object();
+            if (tree && tree->archive && !tree->table.empty()) {
+                u32 index = 0;
+                if (!path.empty()) {
+                    auto &cache = copies[id];
+                    if (cache.tree.lock() != tree) {
+                        cache = {.tree = tree};
+                    }
+                    while (cache.next < tree->table.size() && !cache.entries.contains(path)) {
+                        if (indexBudget == 0) {
+                            return false;
+                        }
+                        --indexBudget;
+                        cache.entries.emplace(tree->table[cache.next].path, cache.next);
+                        ++cache.next;
+                    }
+                    const auto found = cache.entries.find(path);
+                    index = found != cache.entries.end() ? found->second : scene::NO_ENTRY;
+                }
+                if (index < tree->archive->entity_count()) {
+                    inner = part{member.world, tree->archive.get(), ecs::entity::archive_local(index)}.values();
+                }
+            }
+            const auto *old = change_at(text, address);
+            if (old && !tree) {
+                // No version is available to apply the row to a placeholder.
+                scan.changed_components(old->components.root(), "");
+            }
+            const auto now = member.values();
+            const auto nothing = core::json::document::object();
+            const auto changes = scene::diff_part(
+              now.root(), inner.root(), old ? old->components.root() : nothing.root(), {}, context.components()
+            );
+            if (changes.has_value()) {
+                scan.changed_components(changes.value().root(), "");
+            }
+            return true;
+        }
+
+        // An override can be waiting for a part that is not present in the world or snapshot.
+        [[nodiscard]] bool visit_pending(editor_context &context, const scene::scene_snapshot *snapshot) {
+            const auto &text = *context.kept_scene_text();
+            const usize end = std::min(text.unapplied.size(), pending + SCRIPTS_PER_POLL);
+            scan.here.entity = "text";
+            for (; pending < end; ++pending) {
+                const auto &path = text.unapplied[pending];
+                if (path.empty()) {
+                    continue;
+                }
+                const auto guid = path.ids.front();
+                if (snapshot) {
+                    if (!snapshot->has_component(guid, context.scene().ids().prefabInstance)) {
+                        continue;
+                    }
+                } else {
+                    const auto root = context.scene().find_guid(guid);
+                    const auto marker = context.scene().ids().prefabInstance;
+                    if (root.is_null() || !context.scene().world().has_raw(root, marker)) {
+                        continue;
+                    }
+                }
+                if (const auto *change = change_at(text, path)) {
+                    if (change->prefab && scan.targets.contains(*change->prefab)) {
+                        scan.liveMatch = true;
+                    }
+                    scan.changed_components(change->components.root(), "");
+                    if (scan.liveMatch) {
+                        return true;
+                    }
+                }
+            }
+            return pending == text.unapplied.size();
+        }
+
         // The edit path belongs to this archive for the whole Play session. The game may already
         // have replaced every root. Walk the flat entries in slices and keep only the index between polls.
-        void visit_snapshot(const scene::scene_snapshot &snapshot) {
+        void visit_snapshot(editor_context &context, const scene::scene_snapshot &snapshot) {
             const auto &types = snapshot.archive.registry();
             const auto script = types.find(core::string_id(SCRIPT_TYPE));
             const auto unresolved = types.find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
@@ -839,6 +1188,19 @@ namespace conjure::editor::resolving {
             std::vector<std::byte> converted = {};
             for (; next < end; ++next) {
                 const auto &entry = entries[next];
+                const auto &ids = context.scene().ids();
+                if (connected && (entry.mask.test(ids.prefabLink) || entry.mask.test(ids.prefabInstance))) {
+                    if (scriptsFound == SCRIPTS_PER_POLL) {
+                        return;
+                    }
+                    ++scriptsFound;
+                    const part member{context.scene().world(), &snapshot.archive,
+                      ecs::entity::archive_local(static_cast<u32>(next))};
+                    if (!visit_copy(context, member) || scan.liveMatch) {
+                        return;
+                    }
+                    continue;
+                }
                 if ((script.is_valid() && entry.mask.test(script)) ||
                   (unresolved.is_valid() && entry.mask.test(unresolved))) {
                     if (scriptsFound == SCRIPTS_PER_POLL) {
@@ -902,6 +1264,7 @@ namespace conjure::editor::resolving {
             std::array<ecs::entity, SCRIPTS_PER_POLL> scripted = {};
             usize scriptsFound = 0;
             usize visited = 0;
+            usize copiesFound = 0;
             while (!stack.empty()) {
                 auto &position = stack.back();
                 ecs::entity next = {};
@@ -922,15 +1285,26 @@ namespace conjure::editor::resolving {
                 if (visited == OBJECTS_PER_POLL) {
                     break;
                 }
-                if (hasScripts(next)) {
-                    if (scriptsFound == scripted.size()) {
-                        break;  // Leave the cursor on this object for the next poll.
+                if (connected && (world.has_raw(next, scene.ids().prefabLink) ||
+                    world.has_raw(next, scene.ids().prefabInstance))) {
+                    if (scriptsFound + copiesFound == SCRIPTS_PER_POLL) {
+                        break;
                     }
-                    scripted[scriptsFound++] = next;
-                }
-                if (scan.references(world, next)) {
-                    scan.liveMatch = true;
-                    return;
+                    ++copiesFound;
+                    if (!visit_copy(context, {world, nullptr, next}) || scan.liveMatch) {
+                        break;
+                    }
+                } else {
+                    if (hasScripts(next)) {
+                        if (scriptsFound + copiesFound == scripted.size()) {
+                            break;  // Leave the cursor on this object for the next poll.
+                        }
+                        scripted[scriptsFound++] = next;
+                    }
+                    if (scan.references(world, next)) {
+                        scan.liveMatch = true;
+                        return;
+                    }
                 }
                 ++visited;
                 ++position.next;
@@ -945,8 +1319,16 @@ namespace conjure::editor::resolving {
         [[nodiscard]] bool advance(editor_context &context) {
             const auto *snapshot = context.play().snapshot();
             const u64 editRevision = snapshot ? 0 : context.scene_edits();
-            if (!started || generation != context.scene_generation() || edits != editRevision ||
+            const auto &text = context.kept_scene_text();
+            const auto followCount = context.prefab_following().followed_count();
+            if (!started || followed != followCount || kept.lock() != text ||
+              generation != context.scene_generation() || edits != editRevision ||
               play != context.play().state_changes() || scenePath != context.scene_path()) {
+                followed = followCount;
+                kept = text;
+                connected = text && text->file.version == scene::NESTED_FORMAT_VERSION;
+                copies.clear();
+                pending = 0;
                 generation = context.scene_generation();
                 edits = editRevision;
                 play = context.play().state_changes();
@@ -963,8 +1345,13 @@ namespace conjure::editor::resolving {
                 return false;
             }
             if (!stack.empty()) {
-                if (snapshot) {
-                    visit_snapshot(*snapshot);
+                indexBudget = OBJECTS_PER_POLL;
+                if (connected && pending < text->unapplied.size()) {
+                    if (!visit_pending(context, snapshot) || !scan.liveMatch) {
+                        return false;
+                    }
+                } else if (snapshot) {
+                    visit_snapshot(context, *snapshot);
                 } else {
                     visit_scene(context);
                 }

@@ -225,7 +225,7 @@ TEST_SUITE("editor/ui/hierarchy_cache") {
         CHECK(found);
     }
 
-    TEST_CASE("regression - refresh_labels picks up an entity made a prefab instance without a rebuild") {
+    TEST_CASE("regression - refresh_labels picks up an entity made a prefab instance after Create's one rebuild") {
         editor_test::headless_editor editor = {};
         const std::string tree = editor.create_entity("Tree");
         hierarchy_cache cache = {};
@@ -235,13 +235,15 @@ TEST_SUITE("editor/ui/hierarchy_cache") {
         CHECK_FALSE(has_flag(cache.rows()[0].flags, hierarchy_row_flags::PREFAB_INSTANCE));
         const u32 rebuilds = cache.rebuild_count();
         (void) editor.ok("prefab.create", core::json::object({{"entity", tree}, {"path", "prefabs/tree"}}));
-        CHECK_FALSE(cache.refresh_if_dirty(editor.scene(), selection));
+        // Create brings the scene to its text, which tells the Hierarchy to look again: one rebuild.
+        CHECK(cache.refresh_if_dirty(editor.scene(), selection));
+        REQUIRE(cache.rows().size() == 1);
         cache.refresh_labels(editor.scene(), selection, 0, cache.rows().size());
         CHECK(has_flag(cache.rows()[0].flags, hierarchy_row_flags::PREFAB_INSTANCE));
         (void) editor.ok("prefab.unpack", core::json::object({{"entity", tree}}));
         cache.refresh_labels(editor.scene(), selection, 0, cache.rows().size());
         CHECK_FALSE(has_flag(cache.rows()[0].flags, hierarchy_row_flags::PREFAB_INSTANCE));
-        CHECK(cache.rebuild_count() == rebuilds);
+        CHECK(cache.rebuild_count() == rebuilds + 1);
     }
 
     TEST_CASE("hierarchy_cache - expansion survives a play and stop snapshot restore") {

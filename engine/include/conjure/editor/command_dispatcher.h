@@ -215,6 +215,13 @@ namespace conjure::editor {
             [[nodiscard]] bool is_pending(u64 ticket) const noexcept;
 
             /// <summary>
+            /// Whether the parked request of 'ticket' may run without an undo record, as allows_unrecorded() says of
+            /// a request at its dispatch: for a command that asks for undo room only once it has waited
+            /// (async_reply::allows_unrecorded). False for a ticket that is not parked.
+            /// </summary>
+            [[nodiscard]] bool pending_allows_unrecorded(u64 ticket) const noexcept;
+
+            /// <summary>
             /// Runs the children of editor.batch (docs 3.4): one undo entry, atomic rollback through the
             /// recorded inverses on a failure. Returns the children's responses; the error of the failing
             /// child with details.failedIndex when atomic. For a paired file step each child gets

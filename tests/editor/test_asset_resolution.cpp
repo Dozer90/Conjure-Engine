@@ -28,6 +28,7 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
 #include "conjure/renderer/renderer.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/ui/register.h"
 #include "conjure/ui/ui_document.h"
 #include "conjure/ui/ui_registry.h"
@@ -144,7 +145,7 @@ namespace {
               {"class", "Game.Unavailable"}, {"fields", core::json::object({{"values", core::json::array({named})}})}
             });
             REQUIRE(saved.value().set_pointer(
-              "/archive/entities/0/components/conjure.scripting.script_component",
+              editor_test::components_pointer(saved.value().root(), 0) + "conjure.scripting.script_component",
               core::json::object({{"scripts", core::json::array({script})}})
             ));
             CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
@@ -1396,8 +1397,16 @@ TEST_SUITE("editor/asset_resolution") {
         const auto marks = [](std::string_view text, std::string_view name) {
             return core::str::split(text, name).size() - 1;
         };
+        // A scene's file has each copy as one row: the deck, and the card inside it.
+        const auto copies = [](std::string_view text) {
+            const auto parsed = core::json::document::parse(text);
+            CONJURE_REQUIRE_OK(parsed);
+            auto file = scene::read_prefab_file(parsed->root(), "scene");
+            CONJURE_REQUIRE_OK(file);
+            return std::move(file).value().instances;
+        };
         REQUIRE(marks(before, id) == 1);
-        REQUIRE(marks(before, "conjure.scene.prefab_link") == 4);
+        REQUIRE(copies(before).size() == 2);
         const auto ask = [&](std::string_view action) {
             return core::json::object({
               {"asset", id}, {"dryRun", true},
@@ -1430,7 +1439,10 @@ TEST_SUITE("editor/asset_resolution") {
                 const auto text = editor_test::read_text_file(file);
                 CHECK(marks(text, id) == 0);
                 CHECK(marks(text, other) == 1);
-                CHECK(marks(text, "conjure.scene.prefab_link") == 2);
+                // The card is the one copy left, and the deck's parts are the scene's own.
+                const auto left = copies(text);
+                REQUIRE(left.size() == 1);
+                CHECK(left[0].prefab.to_string() == other);
                 CHECK(text.find("\"Tail\"") != std::string::npos);
             }
             (void) editor.ok("history.undo");
@@ -1452,7 +1464,7 @@ TEST_SUITE("editor/asset_resolution") {
           {"class", "Game.Unavailable"}, {"fields", core::json::object({{"values", core::json::array({test.sky})}})}
         });
         REQUIRE(saved.value().set_pointer(
-          "/archive/entities/0/components/conjure.scripting.script_component",
+          editor_test::components_pointer(saved.value().root(), 0) + "conjure.scripting.script_component",
           core::json::object({{"scripts", core::json::array({script})}})
         ));
         CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
@@ -1503,7 +1515,8 @@ TEST_SUITE("editor/asset_resolution") {
             const auto disk = core::json::document::parse_file(file);
             CONJURE_REQUIRE_OK(disk);
             const auto saved = disk.value().root().at_pointer(
-              "/archive/entities/0/components/conjure.scripting.script_component/scripts/0/fields"
+              editor_test::components_pointer(disk.value().root(), 0) +
+                "conjure.scripting.script_component/scripts/0/fields"
             );
             const auto live = editor.ok("component.get", core::json::object({
               {"entity", test.sprite}, {"path", "script"}
@@ -1599,7 +1612,10 @@ TEST_SUITE("editor/asset_resolution") {
         auto &editor = test.editor;
         const auto stone = test.texture("stone.png");
         const auto other = test.texture("other.png");
-        (void) editor.ok("prefab.create", core::json::object({{"entity", test.sprite}, {"path", "item"}}));
+        // The sky is shown by the scene's own sprite, and by a prefab's file.
+        const auto item = editor.create_entity("Item");
+        test.show(item, test.sky);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", item}, {"path", "item"}}));
         const auto file = test.assets / "item.prefab.json";
         const auto before = editor_test::read_text_file(file);
         (void) editor.ok("asset.delete", test.confirm(test.ask("replace", stone)));
@@ -1623,6 +1639,38 @@ TEST_SUITE("editor/asset_resolution") {
         (void) editor.ok("history.undo");
         CHECK(test.current() == test.sky);
         CHECK(editor_test::read_text_file(file) == before);
+    }
+
+    TEST_CASE("asset.delete - Undo of a replacement in a prefab keeps a copy's later texture as its own change") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        const auto stone = test.texture("stone.png");
+        const auto other = test.texture("other.png");
+        // The sprite becomes a copy of a prefab: the texture is the prefab's, and the replacement changes its file.
+        (void) editor.ok("prefab.create", core::json::object({{"entity", test.sprite}, {"path", "item"}}));
+        const auto file = test.assets / "item.prefab.json";
+        const auto before = editor_test::read_text_file(file);
+        (void) editor.ok("asset.delete", test.confirm(test.ask("replace", stone)));
+        const auto replaced = editor_test::read_text_file(file);
+        REQUIRE(replaced != before);
+        REQUIRE(test.current() == stone);
+        const auto cursor = editor.context().undo().cursor();
+        // The copy gets another texture without a history entry of its own. That is the copy's own change, and
+        // nothing the step did, so Undo has nothing to collide with.
+        const command_request edit{"component.set", core::json::object({
+          {"entity", test.sprite}, {"path", "sprite.texture"}, {"value", other}
+        })};
+        CONJURE_REQUIRE_OK(editor.context().dispatcher().dispatch_replays(std::span(&edit, 1), 0));
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().undo().cursor() == cursor - 1);
+        CHECK(test.current() == other);
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+        (void) editor.ok("history.redo");
+        CHECK(editor.context().undo().cursor() == cursor);
+        CHECK(test.current() == other);
+        CHECK(editor_test::read_text_file(file) == replaced);
+        CHECK_FALSE(std::filesystem::exists(test.assets / "box/sky.png"));
     }
 
     TEST_CASE("asset.delete - Redo rechecks the replacement before writing any references") {

@@ -5,9 +5,11 @@
 #include "conjure/editor/background_imports.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/undo_stack.h"
 
+#include "conjure/core/log.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -62,6 +64,7 @@ namespace conjure::editor::resolving {
 
     usize history::memory() const noexcept {
         usize total = sizeof(history) + scene.capacity() + folder.capacity();
+        total += textBefore.capacity() + textAfter.capacity() + rowsBytes;
         total += targets.capacity() * sizeof(replacement_target);
         for (const auto &target : targets) {
             total += target.path.capacity();
@@ -127,7 +130,17 @@ namespace conjure::editor::resolving {
         auto size = undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse);
         size.disk = saved->bytes;
         CONJURE_TRY_ASSIGN(const auto keeping, context.dispatcher().reserve_undo(invocation, outcome.label, size));
-        CONJURE_TRY(exchange(invocation, *saved, false, true));
+        CONJURE_TRY(exchange(invocation, *saved, false, true, false));
+        std::shared_ptr<entity_links> links = {};
+        if (const auto brought = bring_text(context, *saved, &links); !brought.has_value()) {
+            // The files are in place, and the open scene could not go along: the step is taken back.
+            CONJURE_TRY(exchange(invocation, *saved, true, false, false));
+            return brought.get_error();
+        }
+        // What led to an entity the step took away leads to the one in its place, and to it again after an Undo.
+        support::restore_links(context, links, false);
+        support::repair_links(context);
+        outcome.inverse->links = std::move(links);
         if (saved->closeScene) {
             // Close only after the journal has retired. A failed write must leave the open scene alone.
             command_request close = {};
@@ -136,7 +149,7 @@ namespace conjure::editor::resolving {
             close.clientId = invocation.clientId;
             const auto closed = context.dispatcher().execute(close);
             if (!closed.has_value()) {
-                CONJURE_TRY(exchange(invocation, *saved, true, false));
+                CONJURE_TRY(exchange(invocation, *saved, true, false, false));
                 return closed.get_error();
             }
         }
@@ -157,7 +170,18 @@ namespace conjure::editor::resolving {
     core::result<command_outcome> replay(command_invocation &invocation, const history &saved) {
         support::tell_history(invocation, true);
         CONJURE_TRY(check_editor(invocation));
-        CONJURE_TRY(exchange(invocation, saved, invocation.files.undo, false));
+        CONJURE_TRY(check_rows(invocation.context, saved));
+        CONJURE_TRY(exchange(invocation, saved, invocation.files.undo, false, false));
+        if (const auto brought = bring_rows(invocation.context, saved, invocation.files.undo); !brought.has_value()) {
+            // The files went, and the open scene could not go along: they go back, so the step can be tried again.
+            const auto back = exchange(invocation, saved, !invocation.files.undo, false, true);
+            if (!back.has_value()) {
+                support::tell_history(invocation, false);
+                CONJURE_LOG_ERROR(LOG_EDITOR, "The files of the step could not be put back: {}",
+                  back.get_error().message());
+            }
+            return brought.get_error();
+        }
         if (!invocation.files.undo) {
             release_removed(invocation.context, saved);
         }

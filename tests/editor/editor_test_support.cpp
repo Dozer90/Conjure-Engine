@@ -12,6 +12,7 @@
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/ecs/entity.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/headless_runner.h"
@@ -771,6 +772,53 @@ namespace editor_test {
 
     std::filesystem::path test_scene_file(const headless_editor &editor) {
         return editor.project_directory() / "assets" / "scenes" / "test.scene.json";
+    }
+
+    core::json::document own_entities(const core::json::value &fileRoot) {
+        const core::json::value older = fileRoot["archive"]["entities"];
+        if (older.is_valid()) {
+            return core::json::document::from_value(older);
+        }
+        core::json::document all = core::json::document::array();
+        for (const core::json::value entity : fileRoot["entities"]) {
+            core::json::document components = core::json::document::from_value(entity["components"]);
+            core::json::document guid = core::json::document::object();
+            guid.set("value", entity["guid"].as_string());
+            components.set("conjure.scene.guid", guid);
+            core::json::document item = core::json::document::object();
+            item.set("components", components);
+            all.push_back(item);
+        }
+        return all;
+    }
+
+    std::string components_pointer(const core::json::value &fileRoot, usize index) {
+        return std::format(
+          "{}/entities/{}/components/", fileRoot["archive"].is_valid() ? "/archive" : "", index
+        );
+    }
+
+    std::optional<usize> own_entity_named_by(const core::json::value &fileRoot, u64 field) {
+        const ecs::entity link = ecs::entity::from_u64(field);
+        if (!link.is_archive_local()) {
+            return std::nullopt;
+        }
+        const core::json::value older = fileRoot["archive"]["entities"];
+        if (older.is_valid()) {
+            return link.index < older.size() ? std::optional<usize>(link.index) : std::nullopt;
+        }
+        const core::json::value part = fileRoot["references"][std::to_string(link.index)];
+        if (!part.is_array() || part.size() != 1) {
+            return std::nullopt;
+        }
+        usize place = 0;
+        for (const core::json::value entity : fileRoot["entities"]) {
+            if (entity["guid"].as_string() == part[0].as_string()) {
+                return place;
+            }
+            ++place;
+        }
+        return std::nullopt;
     }
 
     std::vector<core::json::document> read_json_lines(const std::filesystem::path &path) {

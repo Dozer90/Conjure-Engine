@@ -9258,6 +9258,33 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.application().is_quit_requested());
     }
 
+    TEST_CASE("editor_workspace - the unsaved-changes question says what a changed prefab file means without a save "
+      "(#395)") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        const std::vector<std::pair<std::string, std::string>> handed = {{"light", "wheel"}};
+        std::string line = {};
+        SUBCASE("a part a prefab has now") {
+            editor.context().note_step_file("assets://wheel.prefab.json", 1, 2, false, handed);
+            line = "'light' is in 'wheel' now. Without saving, it's there twice.";
+        }
+        SUBCASE("a part an Undo took back after the save") {
+            editor.context().note_step_file("assets://wheel.prefab.json", 1, 2, true, handed);
+            line =
+              "'light' was taken back by Undo after this scene was saved. Without saving, it's gone from the scene.";
+        }
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        workspace.request_quit(editor.context());
+        check_unsaved_question(editor, workspace, scope, "Save your changes to test?");
+        CHECK(find_text(kit::widget_kind::LABEL, line) != nullptr);
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+    }
+
     TEST_CASE("editor_workspace - what would stop a running export asks about it first") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");

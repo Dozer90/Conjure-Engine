@@ -6,6 +6,7 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
 
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
@@ -24,6 +25,7 @@
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_serializer.h"
 
@@ -35,6 +37,7 @@
 #include <format>
 #include <initializer_list>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -377,6 +380,57 @@ namespace conjure::editor::support {
         return summary;
     }
 
+    std::optional<core::uuid> saved_prefab_owner(const scene::scene &scene, ecs::entity owner) {
+        if (owner.is_null()) {
+            return std::nullopt;
+        }
+        return scene.guid_of(owner).value_or(core::uuid{});
+    }
+
+    std::optional<ecs::entity> restored_prefab_owner(
+      const scene::scene &scene, ecs::entity member, std::optional<core::uuid> guid
+    ) {
+        if (!guid) {
+            return ecs::NULL_ENTITY;
+        }
+        const auto owner = scene.find_guid(*guid);
+        if (scene.contains(owner) && (owner == member || scene.tree().is_ancestor_of(owner, member))) {
+            return owner;
+        }
+        return std::nullopt;
+    }
+
+    namespace {
+        // The file image stays v1. Session history also needs the owner of a single captured part,
+        // which can be outside the archive. Record identities, never world handles.
+        void keep_prefab_owners(
+          core::json::document &archive, const scene::scene &scene, ecs::entity root, bool single
+        ) {
+            std::optional<core::json::document> owners = std::nullopt;
+            const auto keep = [&](ecs::entity member) {
+                const auto *link = scene.world().get<scene::prefab_link>(member);
+                // Only an unset owner is legacy. A dead handle must still leave a row, with an empty owner guid.
+                if (link == nullptr || link->owner.is_null()) {
+                    return;
+                }
+                if (!owners) {
+                    owners = core::json::document::array();
+                }
+                owners->push_back(core::json::object({
+                  {"entry", guid_or_empty(scene, member)}, {"owner", guid_or_empty(scene, link->owner)}
+                }));
+            };
+            if (single) {
+                keep(root);
+            } else if (scene.world().instance_count(scene.ids().prefabLink) != 0) {
+                scene.tree().for_each_in_subtree(root, keep);
+            }
+            if (owners) {
+                archive.set("prefabOwners", *owners);
+            }
+        }
+    }
+
     core::result<core::json::document> capture_subtree(const scene::scene &scene, ecs::entity root) {
         core::json::writer out = {};
         const core::result<void> saved = scene::scene_serializer::save_subtree(scene, root, out);
@@ -387,6 +441,7 @@ namespace conjure::editor::support {
         if (!parsed.has_value()) {
             return internal(std::format("subtree capture produced invalid JSON: {}", parsed.get_error().message()));
         }
+        keep_prefab_owners(parsed.value(), scene, root, false);
         return parsed;
     }
 
@@ -400,6 +455,7 @@ namespace conjure::editor::support {
         if (!parsed.has_value()) {
             return internal(std::format("entity capture produced invalid JSON: {}", parsed.get_error().message()));
         }
+        keep_prefab_owners(parsed.value(), scene, entity, true);
         return parsed;
     }
 
@@ -424,6 +480,32 @@ namespace conjure::editor::support {
                 return invalid_args("args.archive: an object with one of its guids is already in the scene");
             }
             return wrap(restored.get_error());
+        }
+        for (const auto row : archive["prefabOwners"]) {
+            const auto id = core::uuid::parse(row["entry"].as_string());
+            if (!id) {
+                continue;
+            }
+            const auto member = scene.find_guid(*id);
+            if (member != restored.value() && !scene.tree().is_ancestor_of(restored.value(), member)) {
+                continue;
+            }
+            auto *link = scene.world().get<scene::prefab_link>(member);
+            if (link == nullptr) {
+                continue;
+            }
+            // The subtree is attached now. An explicit tie that cannot follow its part must not turn
+            // into a legacy link that the nearest instance would adopt.
+            const auto guid = core::uuid::parse(row["owner"].as_string()).value_or(core::uuid{});
+            if (const auto owner = restored_prefab_owner(scene, member, guid)) {
+                link->owner = *owner;
+                continue;
+            }
+            const auto removed = scene.world().remove<scene::prefab_link>(member);
+            if (!removed.has_value()) {
+                (void) scene.destroy_now(*restored);
+                return wrap(removed.get_error());
+            }
         }
         return restored.value();
     }
@@ -548,6 +630,28 @@ namespace conjure::editor::support {
             }
         }
         return count;
+    }
+
+    bool steps_go_by_text(const editor_context &context) {
+        const std::shared_ptr<const scene::scene_text> &kept = context.kept_scene_text();
+        return kept != nullptr && kept->file.version == scene::NESTED_FORMAT_VERSION && context.play().is_editing();
+    }
+
+    bool plays_by_text(const editor_context &context) {
+        const std::shared_ptr<const scene::scene_text> &kept = context.kept_scene_text();
+        return kept != nullptr && kept->file.version == scene::NESTED_FORMAT_VERSION && !context.play().is_editing();
+    }
+
+    core::result<u32> prefab_override_count(editor_context &context, ecs::entity root) {
+        if (!steps_go_by_text(context)) {
+            return prefab_override_count(context.scene(), root);
+        }
+        return scene::count_scene_changes(
+          context.scene(),
+          *context.kept_scene_text(),
+          root,
+          scene::published_prefabs(context.assets())
+        );
     }
 
     core::result<ecs::entity> apply_restore_inverse(scene::scene &scene, const command_inverse &inverse) {
@@ -861,6 +965,39 @@ namespace conjure::editor::support {
             }
             return spelled;
         }
+    }
+
+    bool names_its_prefabs(std::string_view text) {
+        const core::result<core::json::document> parsed = core::json::document::parse(text);
+        return parsed.has_value() && parsed.value().root().is_object() &&
+          parsed.value().root()["version"].as_u64() == scene::NESTED_FORMAT_VERSION;
+    }
+
+    core::result<void> keep_prefab_names(
+      core::vfs::file_system &files,
+      std::string_view filePath,
+      std::string_view assetPath,
+      std::string_view text,
+      std::string_view replacement
+    ) {
+        if (!core::str::iends_with(filePath, scene::PREFAB_FILE_EXTENSION)) {
+            return core::result<void>::success();
+        }
+        // Only a text that is an older prefab's. What is no prefab at all is another refusal's business.
+        const core::result<core::json::document> parsed = core::json::document::parse(text);
+        if (!parsed.has_value() || !parsed.value().root().is_object() ||
+          parsed.value().root()["version"].as_u64() == scene::NESTED_FORMAT_VERSION) {
+            return core::result<void>::success();
+        }
+        const core::result<std::string> now = files.read_text_file(filePath);
+        if (!now.has_value() || !names_its_prefabs(now.value())) {
+            return core::result<void>::success();
+        }
+        return invalid_args(std::format(
+          "'{}' is newer than {}. Replacing it would lose its connections to other prefabs, so nothing was changed.",
+          assetPath,
+          replacement
+        ));
     }
 
     core::result<void> prepare_asset_write(editor_context &context, std::string &path, asset_write_target target) {

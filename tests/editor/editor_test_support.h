@@ -483,6 +483,30 @@ namespace editor_test {
     [[nodiscard]] std::filesystem::path test_scene_file(const headless_editor &editor);
 
     /// <summary>
+    /// The own entities of a scene's or a prefab's file in the shape a file from before version 2 lists them,
+    /// whichever of the two shapes the file has: an array of objects with "components", the entity's guid among them
+    /// as conjure.scene.guid. A file of today lists only the entities it writes itself: the parts of its copies are
+    /// not among them. 'fileRoot' is the root of the parsed file.
+    /// </summary>
+    [[nodiscard]] conjure::core::json::document own_entities(const conjure::core::json::value &fileRoot);
+
+    /// <summary>
+    /// The JSON pointer of the components of own entity 'index' in such a file, with the '/' at its end, for a case
+    /// that writes a component into the file by hand.
+    /// </summary>
+    [[nodiscard]] std::string components_pointer(const conjure::core::json::value &fileRoot, conjure::usize index);
+
+    /// <summary>
+    /// Which own entity of such a file an entity field of a script entry names, as its place in own_entities: a
+    /// file from before version 2 holds the place itself, a version 2 file a number of its "references". Nothing
+    /// when the value names no own entity.
+    /// </summary>
+    [[nodiscard]] std::optional<conjure::usize> own_entity_named_by(
+      const conjure::core::json::value &fileRoot,
+      conjure::u64 field
+    );
+
+    /// <summary>
     /// The lines of 'text' that are not empty, in order (one NDJSON record each in a runner's output).
     /// </summary>
     [[nodiscard]] std::vector<std::string> non_empty_lines(std::string_view text);

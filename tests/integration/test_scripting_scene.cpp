@@ -17,6 +17,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
@@ -29,6 +30,8 @@
 #include "conjure/scripting/script_host.h"
 #include "conjure/scripting/script_runtime.h"
 
+#include <array>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -45,6 +48,7 @@ using namespace conjure::testing;
 
 namespace {
 
+    constexpr std::string_view TARGETING_CLASS = "Game.Targeting";
     constexpr std::string_view PLAYER_CLASS = "Game.Player";
     constexpr std::string_view FIELDS_JSON = "{\"hp\": 4, \"speed\": 1.5}";
 
@@ -78,10 +82,32 @@ namespace {
         return info;
     }
 
+    [[nodiscard]] scripting::script_class_info targeting_class() {
+        scripting::script_class_info info = {};
+        info.fullName = std::string(TARGETING_CLASS);
+        info.hash = hash_of(TARGETING_CLASS);
+        info.fields.push_back(make_field("target", scripting::script_field_kind::ENTITY, "0"));
+        auto list = make_field("targets", scripting::script_field_kind::LIST, "[]");
+        list.elementKind = scripting::script_field_kind::ENTITY;
+        info.fields.push_back(std::move(list));
+        info.fields.push_back(make_field("speed", scripting::script_field_kind::FLOAT, "0.5"));
+        info.sort_fields();
+        return info;
+    }
+
+    [[nodiscard]] core::json::document script_row(std::string_view name, const core::json::document &fields) {
+        return core::json::object({{"class", name}, {"hash", hash_of(name)}, {"fields", fields}});
+    }
+
+    [[nodiscard]] core::json::document script_part(const core::json::document &entry) {
+        const auto component = core::json::object({{"scripts", core::json::array({entry})}});
+        return core::json::object({{scripting::SCRIPT_COMPONENT_NAME, component}});
+    }
+
     /// <summary>
     /// Registry with the scene components and script_component, a world, an asset manager over a memory
     /// source, a scene_manager and, declared last so it detaches first, a script_runtime over the null
-    /// host with the fake Game.Player class loaded.
+    /// host with Game.Player or the supplied script class loaded.
     /// </summary>
     class scripting_scene_fixture {
         public:
@@ -93,7 +119,9 @@ namespace {
             scripting::script_runtime runtime;                  // no default: built on the host
 
         public:
-            scripting_scene_fixture() :
+            scripting_scene_fixture() : scripting_scene_fixture(player_class()) {}
+
+            explicit scripting_scene_fixture(scripting::script_class_info scriptClass) :
                 world((register_types(registry), registry)),
                 assets(make_asset_desc()),
                 manager(world, assets),
@@ -104,7 +132,7 @@ namespace {
                 config.host.backend = scripting::script_backend::NULL_HOST;
                 CONJURE_REQUIRE_OK(runtime.initialise(config));
                 REQUIRE(runtime.status() == scripting::script_host_status::READY);
-                null_host().add_fake_class(player_class());
+                null_host().add_fake_class(std::move(scriptClass));
                 CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
             }
 
@@ -179,6 +207,174 @@ namespace {
 }
 
 TEST_SUITE("integration/scripting_scene") {
+
+    TEST_CASE("scripting_scene - prefab entries fill known class defaults without changing the stored fields") {
+        scripting_scene_fixture fixture = {};
+        const auto id = fixture.registry.id_of<scripting::script_component>();
+        const auto *hook = fixture.registry.info(id).serializer.keyedList;
+        REQUIRE(hook != nullptr);
+        REQUIRE(hook->fillDefaults != nullptr);
+        CHECK(hook->listMember == "scripts");
+        CHECK(hook->keyMember == "hash");
+        CHECK(hook->fieldsMember == "fields");
+        CHECK(hook->enabledMember == "enabled");
+        CHECK(hook->entityFieldsMember == "entityFields");
+
+        namespace json = core::json;
+        auto entry = json::object({
+          {"hash", hash_of(PLAYER_CLASS)}, {"enabled", false}, {"fields", json::object({{"hp", 9}, {"extra", 2}})}
+        });
+        json::document filled = {};
+        REQUIRE(hook->fillDefaults(entry.root(), filled));
+        CHECK(filled.root()["fields"] == json::object({{"hp", 9}, {"extra", 2}, {"speed", 0.5}}).root());
+        CHECK_FALSE(filled.root()["enabled"].as_bool(true));
+        CHECK_FALSE(entry.root()["fields"].contains("speed"));
+        entry.set("hash", hash_of("Game.Unavailable"));
+        const auto before = filled.to_string();
+        CHECK_FALSE(hook->fillDefaults(entry.root(), filled));
+        CHECK(filled.to_string() == before);
+    }
+
+    TEST_CASE("scripting_scene - prefab fields rewritten by Play keep following the class") {
+        scripting_scene_fixture fixture = {};
+        namespace json = core::json;
+        const auto part = [](const json::document &fields) { return script_part(script_row(PLAYER_CLASS, fields)); };
+        const auto inner = part(json::object({{"speed", 3}, {"hp", 4.0}}));
+        const auto now = part(json::object({{"speed", 3.0}, {"hp", 4}}));
+        const auto empty = json::document::object();
+        const auto same = scene::diff_part(now.root(), inner.root(), empty.root(), {}, fixture.registry);
+        CONJURE_REQUIRE_OK(same);
+        CHECK(same->root().size() == 0);
+        const auto precise = part(json::object({{"speed", 0.123456789}, {"hp", 4}}));
+        const auto edit = part(json::object({{"speed", 0.12345679f}, {"hp", 6}}));
+        const auto diff = scene::diff_part(edit.root(), precise.root(), empty.root(), {}, fixture.registry);
+        CONJURE_REQUIRE_OK(diff);
+        const auto row = diff->root()[scripting::SCRIPT_COMPONENT_NAME]["list"][0];
+        CHECK(row["set"] == json::object({{"hp", 6}}).root());
+    }
+
+    TEST_CASE("scripting_scene - prefab entity fields come from the class even when empty") {
+        scripting_scene_fixture fixture{targeting_class()};
+        namespace json = core::json;
+        const auto id = fixture.registry.id_of<scripting::script_component>();
+        const auto *hook = fixture.registry.info(id).serializer.keyedList;
+        REQUIRE(hook != nullptr);
+        REQUIRE(hook->fillDefaults != nullptr);
+        auto entry = script_row(TARGETING_CLASS, json::object({{"target", 0}, {"speed", 2}}));
+        entry.set("entityFields", json::array({"speed"}));
+        json::document filled = {};
+        REQUIRE(hook->fillDefaults(entry.root(), filled));
+        const auto names = filled.root()["entityFields"];
+        REQUIRE(names.size() == 2);
+        CHECK(names == json::array({"target", "targets"}).root());
+        const auto previous = script_row(TARGETING_CLASS, json::object({
+          {"target", ecs::entity::archive_local(2).to_u64()}, {"speed", 1}
+        }));
+        const scene::prefab_reference outside{scene::prefab_reference_kind::OUTSIDE, {}, ecs::entity{7, 1}};
+        const std::array refs = {scene::numbered_reference{2, outside}};
+        const auto empty = json::document::object();
+        const auto diff = scene::diff_part(
+          script_part(entry).root(), script_part(previous).root(), empty.root(), refs, fixture.registry
+        );
+        CONJURE_REQUIRE_OK(diff);
+        const auto change = diff->root()[scripting::SCRIPT_COMPONENT_NAME]["list"][0];
+        CHECK(change["set"] == entry.root()["fields"]);
+        CHECK(change["entityFields"] == json::array({"target"}).root());
+    }
+
+    TEST_CASE("scripting_scene - an unavailable script distinguishes ordinary unsigned values from marked links") {
+        scripting_scene_fixture fixture = {};
+        namespace json = core::json;
+        const auto part = [](u64 counter, u64 target) {
+            auto row = script_row("Game.Absent", json::object({{"counter", counter}, {"target", target}}));
+            row.set("entityFields", json::array({"target"}));
+            return script_part(row);
+        };
+        const auto limit = std::numeric_limits<u64>::max();
+        const auto inner = part(5, ecs::entity::archive_local(8).to_u64());
+        const auto now = part(limit, 0);
+        const auto empty = json::document::object();
+        const auto diff = scene::diff_part(now.root(), inner.root(), empty.root(), {}, fixture.registry);
+        CONJURE_REQUIRE_OK(diff);
+        const auto row = diff->root()[scripting::SCRIPT_COMPONENT_NAME]["list"][0];
+        CHECK(row["set"] == json::object({{"counter", limit}}).root());
+        CHECK_FALSE(row.contains("entityFields"));
+    }
+
+    TEST_CASE("scripting_scene - a new script keeps a missing target when its speed changes") {
+        scripting_scene_fixture fixture{targeting_class()};
+        namespace json = core::json;
+        const auto name = scripting::SCRIPT_COMPONENT_NAME;
+        const auto target = ecs::entity::archive_local(7).to_u64();
+        const auto row = script_row(TARGETING_CLASS, json::object({{"target", target}, {"speed", 1}}));
+        const auto changes = json::array({json::object({{"add", row}})});
+        const auto old = json::object({{name, json::object({{"list", changes}})}});
+        const auto inner = json::object({{name, json::object({{"scripts", json::document::array()}})}});
+        const auto now = script_part(script_row(TARGETING_CLASS, json::object({{"target", 0}, {"speed", 2}})));
+        const scene::prefab_reference missing{scene::prefab_reference_kind::PART, {}, {}};
+        const std::array refs = {scene::numbered_reference{7, missing, false}};
+        const auto diff = scene::diff_part(now.root(), inner.root(), old.root(), refs, fixture.registry);
+        CONJURE_REQUIRE_OK(diff);
+        const auto added = diff->root()[name]["list"][0]["add"];
+        CHECK(added["fields"] == json::object({{"target", target}, {"speed", 2}}).root());
+        const auto applied = scene::apply_part(inner.root(), diff->root(), fixture.registry);
+        CONJURE_REQUIRE_OK(applied);
+        CHECK(applied->root()[name]["scripts"][0] == added);
+    }
+
+    TEST_CASE("scripting_scene - a whole added script component keeps its missing links when a sibling changes") {
+        scripting_scene_fixture fixture{targeting_class()};
+        namespace json = core::json;
+        const auto name = scripting::SCRIPT_COMPONENT_NAME;
+        const auto target = ecs::entity::archive_local(8).to_u64();
+        const auto links = json::array({target, 0});
+        const auto saved = json::object({{"targets", links}, {"speed", 1}});
+        const auto original = script_part(script_row(TARGETING_CLASS, saved));
+        const auto old = json::object({{name, json::object({{"add", original.root()[name]}})}});
+        const auto fields = json::object({{"targets", json::array({0, 0})}, {"speed", 2}});
+        const auto now = script_part(script_row(TARGETING_CLASS, fields));
+        const scene::prefab_reference missing{scene::prefab_reference_kind::PART, {}, {}};
+        const std::array refs = {scene::numbered_reference{8, missing, false}};
+        const auto inner = json::document::object();
+        const auto diff = scene::diff_part(now.root(), inner.root(), old.root(), refs, fixture.registry);
+        CONJURE_REQUIRE_OK(diff);
+        const auto added = diff->root()[name]["add"]["scripts"][0];
+        CHECK(added["fields"] == json::object({{"targets", links}, {"speed", 2}}).root());
+        const auto next = scene::diff_part(now.root(), inner.root(), diff->root(), refs, fixture.registry);
+        CONJURE_REQUIRE_OK(next);
+        CHECK(next->to_string() == diff->to_string());
+    }
+
+    TEST_CASE("scripting_scene - prefab changes target the second real script and leave default values free") {
+        scripting_scene_fixture fixture = {};
+        namespace json = core::json;
+        const auto player = [](const json::document &fields) {
+            return json::object({{"class", PLAYER_CLASS}, {"hash", hash_of(PLAYER_CLASS)}, {"fields", fields}});
+        };
+        const auto part = [&](const json::document &second) {
+            const auto first = player(json::object({{"hp", 6}}));
+            const auto entries = json::array({first, player(second)});
+            return json::object({{scripting::SCRIPT_COMPONENT_NAME, json::object({{"scripts", entries}})}});
+        };
+        const auto inner = part(json::object({{"hp", 7}}));
+        const auto now = part(json::object({{"speed", 0.5}}));
+        const auto old = json::document::object();
+        const auto diff = scene::diff_part(now.root(), inner.root(), old.root(), {}, fixture.registry);
+        CONJURE_REQUIRE_OK(diff);
+        const auto list = diff->root()[scripting::SCRIPT_COMPONENT_NAME]["list"];
+        REQUIRE(list.size() == 1);
+        CHECK(list[0]["hash"].as_u64() == hash_of(PLAYER_CLASS));
+        CHECK(list[0]["nth"].as_u64() == 1);
+        CHECK(list[0]["clear"] == json::array({"hp"}).root());
+        CHECK_FALSE(list[0].contains("set"));
+        const auto applied = scene::apply_part(inner.root(), diff->root(), fixture.registry);
+        CONJURE_REQUIRE_OK(applied);
+        CHECK(applied->root() == part(json::document::object()).root());
+        const auto filled = part(json::object({{"hp", 1}, {"speed", 0.5}}));
+        const auto again = scene::diff_part(filled.root(), inner.root(), diff->root(), {}, fixture.registry);
+        CONJURE_REQUIRE_OK(again);
+        CHECK(again->to_string() == diff->to_string());
+    }
 
     TEST_CASE("scripting_scene - scripts survive scene save and load through the script_component serializer") {
         log_capture logs = {};

@@ -2,15 +2,17 @@
 # Run at build time by the custom command of engine/src/editor/CMakeLists.txt whenever an icon file or this script
 # changes, as core/themes/embed_builtin_themes.cmake embeds the built-in themes:
 #
-#   cmake -D CONJURE_ICON_FILES=<first.svg|second.svg|...> -D CONJURE_ICON_OUTPUT=<builtin_icon_data.cpp>
-#         -P embed_builtin_icons.cmake
+#   cmake -D CONJURE_ICON_DIR=<folder> -D CONJURE_ICON_FILES=<first.svg|second.svg|...>
+#         -D CONJURE_ICON_OUTPUT=<builtin_icon_data.cpp> -P embed_builtin_icons.cmake
 #
-# CONJURE_ICON_FILES lists absolute paths separated by '|'. An icon's name is its file name without ".svg"
+# CONJURE_ICON_FILES lists file names in CONJURE_ICON_DIR, separated by '|'. The folder is passed once: with a path per
+# icon, the command passed the 8,191 characters Windows allows as soon as the checkout's own path was long. An icon's
+# name is its file name without ".svg"
 # ("tool.select.svg" is the icon "tool.select"). The output implements engine/src/editor/kit/builtin_icon_data.h: one
 # constexpr byte array per file, in the given order, the table files() returns and the names names() returns.
 
-if(NOT CONJURE_ICON_FILES OR NOT CONJURE_ICON_OUTPUT)
-    message(FATAL_ERROR "embed_builtin_icons.cmake needs CONJURE_ICON_FILES and CONJURE_ICON_OUTPUT")
+if(NOT CONJURE_ICON_DIR OR NOT CONJURE_ICON_FILES OR NOT CONJURE_ICON_OUTPUT)
+    message(FATAL_ERROR "embed_builtin_icons.cmake needs CONJURE_ICON_DIR, CONJURE_ICON_FILES and CONJURE_ICON_OUTPUT")
 endif()
 
 string(REPLACE "|" ";" iconFiles "${CONJURE_ICON_FILES}")
@@ -19,7 +21,8 @@ set(arrays "")
 set(table "")
 set(names "")
 set(fileCount 0)
-foreach(iconFile IN LISTS iconFiles)
+foreach(iconName IN LISTS iconFiles)
+    set(iconFile "${CONJURE_ICON_DIR}/${iconName}")
     if(NOT EXISTS "${iconFile}")
         message(FATAL_ERROR "embed_builtin_icons.cmake: icon file '${iconFile}' does not exist")
     endif()

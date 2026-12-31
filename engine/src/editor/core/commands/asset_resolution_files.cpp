@@ -428,7 +428,7 @@ namespace conjure::editor::resolving {
                     autosave->source_rewritten("assets://" + doc.name, doc.before, doc.after);
                 }
             }
-            if (!saved.live.empty()) {
+            if (!saved.live.empty() || saved.inText) {
                 context.set_scene_dirty(unsaved);
             }
             store.set_copy_parked(*saved.slot, saved.bytes, !undo);
@@ -533,7 +533,9 @@ namespace conjure::editor::resolving {
         return core::status::success();
     }
 
-    core::result<void> exchange(command_invocation &invocation, const history &saved, bool undo, bool first) {
+    core::result<void> exchange(
+      command_invocation &invocation, const history &saved, bool undo, bool first, bool sceneStayed
+    ) {
         auto &context = invocation.context;
         const auto &root = saved.root;
         if (context.project()->root_directory() != root.project ||
@@ -562,11 +564,16 @@ namespace conjure::editor::resolving {
                 }
             }
             auto before = saved.uses;
-            auto now = references(inspect(context, saved.ids, saved.names), true);
+            CONJURE_TRY_ASSIGN(const auto uses, inspect(context, saved.ids, saved.names, !sceneStayed));
+            auto now = references(uses, true);
             // The open scene's components stand for its file. After a save under another name, the earlier file
             // needs no edit once it names nothing that goes.
             before.erase(context.scene_path());
             now.erase(context.scene_path());
+            if (sceneStayed) {
+                before.erase(OPEN_SCENE);
+                now.erase(OPEN_SCENE);
+            }
             savedOver = !now.contains(saved.scene);
             if (savedOver) {
                 before.erase(saved.scene);

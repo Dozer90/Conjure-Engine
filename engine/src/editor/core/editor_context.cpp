@@ -1,5 +1,6 @@
 #include "conjure/editor/editor_context.h"
 
+#include "editor/core/prefab_follow.h"
 #include "editor/core/project_rename.h"
 
 #include "editor/core/scene_autosave.h"
@@ -15,6 +16,8 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/delegate.h"
 #include "conjure/core/error.h"
+#include "conjure/core/json/writer.h"
+#include "conjure/core/log.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
@@ -26,6 +29,8 @@
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
+#include "conjure/scene/prefab_nested.h"
+#include "conjure/scene/scene_serializer.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/renderer.h"
@@ -238,6 +243,7 @@ namespace conjure::editor {
             return agent ? undo_source::AGENT : undo_source::CLIENT;
         });
         mPlay = std::make_unique<play_controller>(*this);
+        mPrefabFollow = std::make_unique<prefab_follow>();
         mScreenshots = std::make_unique<screenshot_service>(*this);
         mModuleConsumer = std::make_unique<editor_module_consumer>(mRegistry, mPlay.get());
         mEvents.register_client(0, {});
@@ -465,7 +471,10 @@ namespace conjure::editor {
         mSelection.clear();
         mSceneOpen = false;
         mScenePath.clear();
+        mSceneText = nullptr;
         mSceneDirty = false;
+        mStepFiles.clear();
+        mSavedScene.reset();
         ++mSceneGeneration;
         mCamera.forget_scene();
         mInbound.clear();
@@ -735,11 +744,30 @@ namespace conjure::editor {
         mSceneOpen = open;
         mScenePath = std::move(path);
         mSceneDirty = false;
+        mStepFiles.clear();
+        mSavedScene.reset();
         ++mSceneGeneration;
         mCamera.forget_scene();
+        // What the scene manager kept of the file it has just loaded. A new scene has no file: it starts with the
+        // empty text of today, so every step in it names the parts of its copies.
+        mSceneText = nullptr;
+        if (open) {
+            const std::vector<scene::loaded_scene_info> loaded = scene_manager().loaded_scenes();
+            if (!loaded.empty()) {
+                mSceneText = scene_manager().text_of(loaded.front().id);
+            }
+            if (mSceneText == nullptr) {
+                scene::scene_text fresh = {};
+                fresh.file.kind = scene::prefab_file_kind::SCENE;
+                fresh.file.version = scene::NESTED_FORMAT_VERSION;
+                fresh.file.name = std::string(scene().name());
+                mSceneText = std::make_shared<const scene::scene_text>(std::move(fresh));
+            }
+        }
         if (mAutosave) {
             mAutosave->reset_scene(*this);
         }
+        mPrefabFollow->forget();
         // The new scene's load batch holds what its file names. What only the edits of the previous one held outlived
         // the collect() of its unloading.
         if (mSceneAssets.clear() && assets() != nullptr) {
@@ -747,9 +775,51 @@ namespace conjure::editor {
         }
     }
 
+    core::result<std::string> editor_context::write_scene(std::shared_ptr<const scene::scene_text> *kept) {
+        if (mSceneText == nullptr) {
+            // Nothing is kept beside this scene, and its text is the one from before prefabs stayed connected: what
+            // write_scene_text writes for such a text too.
+            core::json::writer out = {};
+            CONJURE_TRY(scene::scene_serializer::save_scene(scene(), out));
+            if (kept != nullptr) {
+                *kept = nullptr;
+            }
+            return out.finish();
+        }
+        CONJURE_TRY_ASSIGN(
+          scene::written_scene written,
+          scene::write_scene_text(scene(), *mSceneText, scene::published_prefabs(assets()))
+        );
+        if (kept != nullptr) {
+            *kept = std::make_shared<const scene::scene_text>(std::move(written.kept));
+        }
+        return std::move(written.text);
+    }
+
+    void editor_context::release_scene_text_values(std::span<const u16> ids) {
+        if (mSceneText == nullptr || mEngine->context().scenes == nullptr) {
+            return;
+        }
+        std::vector<ecs::component_id> components = {};
+        components.reserve(ids.size());
+        for (const u16 id : ids) {
+            components.push_back(ecs::component_id{id});
+        }
+        std::optional<scene::scene_text> bare =
+          scene::without_component_values(*mSceneText, components, scene().world().registry());
+        if (bare.has_value()) {
+            mSceneText = std::make_shared<const scene::scene_text>(std::move(*bare));
+        }
+    }
+
+    void editor_context::keep_scene_text(std::shared_ptr<const scene::scene_text> kept) noexcept {
+        mSceneText = std::move(kept);
+    }
+
     void editor_context::set_scene_path(std::string path) {
         mScenePath = std::move(path);
         mSceneDirty = false;
+        mStepFiles.clear();
         // A recovered scene that lost its path keeps the name of its original.
         if (mAutosave && !mScenePath.empty()) {
             mAutosave->source_moved(mScenePath);
@@ -956,6 +1026,10 @@ namespace conjure::editor {
           std::make_move_iterator(mDeferredInbound.begin() + static_cast<isize>(carried))
         );
         mDeferredInbound.erase(mDeferredInbound.begin(), mDeferredInbound.begin() + static_cast<isize>(carried));
+
+        // The copies in the open scene follow the prefabs that arrived since the last frame, before a request sees
+        // them: all copies at once, after the last reload of a batch.
+        mPrefabFollow->tick(*this);
 
         // 2. Completed asynchronous replies.
         mResponses.clear();
@@ -1254,6 +1328,89 @@ namespace conjure::editor {
         });
     }
 
+    void editor_context::note_step_file(
+      std::string_view path,
+      u64 before,
+      u64 after,
+      bool takenBack,
+      std::span<const std::pair<std::string, std::string>> handed
+    ) {
+        auto found = std::ranges::find(mStepFiles, path, &step_file::path);
+        if (found == mStepFiles.end()) {
+            // The first write since the scene was saved: what the file held then is what it held before it.
+            step_file noted = {};
+            noted.path = std::string(path);
+            noted.atSave = before;
+            mStepFiles.push_back(std::move(noted));
+            found = mStepFiles.end() - 1;
+        }
+        found->now = after;
+        found->takenBack = takenBack;
+        found->handed.assign(handed.begin(), handed.end());
+    }
+
+    void editor_context::note_scene_saved(std::string_view path, u64 digest, u64 bytes) {
+        mSavedScene = saved_scene_file{std::string(path), digest, bytes};
+    }
+
+    bool editor_context::saved_by_person(std::string_view path, u64 digest, u64 bytes) const noexcept {
+        return mSavedScene.has_value() && mSavedScene->path == path && mSavedScene->digest == digest &&
+          mSavedScene->bytes == bytes;
+    }
+
+    bool editor_context::is_file_of_today(const assets::asset_id &file, u64 size, u64 writeTime) const {
+        const auto known = mFilesOfToday.find(file);
+        return known != mFilesOfToday.end() && known->second.size == size && known->second.writeTime == writeTime;
+    }
+
+    void editor_context::note_file_of_today(const assets::asset_id &file, u64 size, u64 writeTime) {
+        mFilesOfToday.insert_or_assign(file, file_stamp{.size = size, .writeTime = writeTime});
+    }
+
+    std::vector<std::string> editor_context::unsaved_file_lines() const {
+        // One sentence of each kind: it names the first part, and says how many more there are.
+        const std::pair<std::string, std::string> *twice = nullptr;
+        const std::pair<std::string, std::string> *back = nullptr;
+        usize twiceCount = 0;
+        usize backCount = 0;
+        for (const step_file &file : mStepFiles) {
+            if (file.now == file.atSave || file.handed.empty()) {
+                continue;
+            }
+            if (file.takenBack) {
+                back = back != nullptr ? back : &file.handed.front();
+                backCount += file.handed.size();
+            } else {
+                twice = twice != nullptr ? twice : &file.handed.front();
+                twiceCount += file.handed.size();
+            }
+        }
+        std::vector<std::string> lines = {};
+        if (twiceCount == 1) {
+            lines.push_back(std::format(
+              "'{}' is in '{}' now. Without saving, it's there twice.", twice->first, twice->second
+            ));
+        } else if (twiceCount > 1) {
+            lines.push_back(std::format(
+              "'{}' and {} more are in '{}' now. Without saving, they're there twice.",
+              twice->first, twiceCount - 1, twice->second
+            ));
+        }
+        if (backCount == 1) {
+            lines.push_back(std::format(
+              "'{}' was taken back by Undo after this scene was saved. Without saving, it's gone from the scene.",
+              back->first
+            ));
+        } else if (backCount > 1) {
+            lines.push_back(std::format(
+              "'{}' and {} more were taken back by Undo after this scene was saved. Without saving, they're gone "
+              "from the scene.",
+              back->first, backCount - 1
+            ));
+        }
+        return lines;
+    }
+
     void editor_context::release_engine_work() {
         // By index: a task's release may complete a reply, and nothing it does adds or removes tasks.
         for (usize index = 0; index < mFrameTasks.size(); ++index) {
@@ -1267,6 +1424,9 @@ namespace conjure::editor {
         discard_edit_queries();
         mSceneAssetsSubscription.release();
         mGravitySubscription.release();
+        mPrefabFollow->attach(nullptr);
+        // The kept text holds the prefabs the scene was joined with, whose parts are the engine's to destroy.
+        mSceneText = nullptr;
         mSceneAssets.attach(nullptr, nullptr);
         mImports.attach(nullptr, nullptr);
     }
@@ -1337,6 +1497,25 @@ namespace conjure::editor {
         const engine::engine_context &context = engine.context();
         mImports.attach(context.assetDatabase, context.jobs);
         mSceneAssets.attach(context.assets, context.assetDatabase);
+        mPrefabFollow->attach(context.assets);
+        // The open scene's text shares the prefab versions it was joined with. When a module's code is about to
+        // close, it lets go of the values that code made, as the asset manager's own payloads do. The listener of
+        // an engine this context left answers that it no longer listens.
+        mReleaseTarget = std::make_shared<editor_context *>(this);
+        if (context.assets != nullptr) {
+            context.assets->add_component_release_listener(
+              [target = std::weak_ptr<editor_context *>(mReleaseTarget)](
+                std::span<const u16> ids, assets::component_release_reason
+              ) {
+                  const std::shared_ptr<editor_context *> self = target.lock();
+                  if (self == nullptr) {
+                      return false;
+                  }
+                  (*self)->release_scene_text_values(ids);
+                  return true;
+              }
+            );
+        }
         if (context.scenes != nullptr) {
             mSceneAssetsSubscription = context.scenes->active().on_assets_bound().subscribe(
               [this](std::span<const assets::asset_id> ids) {
@@ -1365,6 +1544,7 @@ namespace conjure::editor {
             });
         }
 #endif
+        mFilesOfToday.clear();
         if (context.project != nullptr) {
             mProject = *context.project;
             // An absent key and a null one both mean engine defaults: from_value gives a null document for either.
@@ -1413,8 +1593,52 @@ namespace conjure::editor {
                 mSceneOpen = true;
                 mScenePath = std::move(path);
                 mSceneDirty = false;
+                mStepFiles.clear();
+                mSavedScene.reset();
                 ++mSceneGeneration;
                 mCamera.forget_scene();
+                // What its text keeps beside the entities. A scene the engine loaded from its asset kept none, so
+                // its file is read once more for that.
+                mSceneText = context.scenes->text_of(active.id);
+                core::vfs::file_system *files = context.filesystem;
+                if (mSceneText == nullptr && !mScenePath.empty() && files != nullptr && files->exists(mScenePath)) {
+                    core::result<scene::scene_text> kept = context.scenes->read_text(*files, mScenePath);
+                    if (kept.has_value()) {
+                        mSceneText = std::make_shared<const scene::scene_text>(std::move(kept).value());
+                    } else {
+                        CONJURE_LOG_WARN(
+                          LOG_EDITOR,
+                          "Could not read '{}' again for what it says beyond its entities. {}",
+                          mScenePath,
+                          kept.get_error().message()
+                        );
+                    }
+                }
+                // A scene from before prefabs stayed connected stands here as the engine loaded it: as written,
+                // while every step of the editor names the parts of a copy. It is opened once more the way
+                // scene.open does it, tied to the prefabs of its copies, so that it works and is saved as a scene
+                // of today. One whose prefab is missing stays an older scene, as it does after scene.open.
+                const bool older =
+                  mSceneText != nullptr && mSceneText->file.version < scene::NESTED_FORMAT_VERSION;
+                if (older && loaded.size() == 1 && files != nullptr && files->exists(mScenePath)) {
+                    const core::result<scene::scene_id> tied = context.scenes->load_file(
+                      *files,
+                      mScenePath,
+                      scene::load_mode::REPLACE,
+                      scene::older_scenes::TIED
+                    );
+                    if (tied.has_value()) {
+                        mSceneText = context.scenes->text_of(tied.value());
+                    } else {
+                        CONJURE_LOG_WARN(
+                          LOG_EDITOR,
+                          "Couldn't bring '{}' to today's format, so it stays an older scene. Open it again from "
+                          "the Assets panel. {}",
+                          mScenePath,
+                          tied.get_error().message()
+                        );
+                    }
+                }
             }
         }
         install_module_consumer();

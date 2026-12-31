@@ -159,8 +159,11 @@ namespace conjure::editor {
             /// labelled FILE_EDITS_LABEL (also after a failed restore: the files do not depend on the scene); the read
             /// values applied as one more entry (persist_list::apply) and the selection of before play put back once
             /// more, since the apply may destroy entities (the applied values mark the scene dirty like any scene
-            /// edit); the pins cleared. Before the read values are applied, every sound of the game ends; once they
-            /// have faded out, tick() gives the mix groups the gains and pauses of start() back.
+            /// edit); the pins cleared. When a prefab was applied while playing, the entry of the file edits comes
+            /// after the read values instead: the restored scene first gets what that Apply did to the scene's text,
+            /// which marks it dirty, and the entry takes that back with the file. Before the read values are applied,
+            /// every sound of the game ends; once they have faded out, tick() gives the mix groups the gains and
+            /// pauses of start() back.
             /// Emits persist.applied (APPLY_PINS with pins), persist.changed (when there were pins), play.state with
             /// the ended session's clocks, which stay until the next start(), and selection.changed. The default
             /// discards the pins: only the paths that keep the scene apply them.

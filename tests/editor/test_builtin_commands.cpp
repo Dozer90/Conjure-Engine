@@ -64,7 +64,7 @@ namespace {
         "project.set_settings", "project.move_scripts",
         "project.export", "project.cancel_export", "project.trust", "project.revoke_trust", "project.trust_state",
         "scene.new", "scene.open", "scene.save", "scene.save_as", "scene.close", "scene.info", "scene.query",
-        "scene.get_hierarchy", "scene.set_settings",
+        "scene.get_hierarchy", "scene.set_settings", "scene.restore_text",
         "entity.create", "entity.create_many", "entity.destroy", "entity.destroy_many", "entity.restore",
         "entity.duplicate", "entity.rename", "entity.set_parent", "entity.set_enabled", "entity.set_transform",
         "entity.get", "entity.find", "entity.bounds",
@@ -74,6 +74,7 @@ namespace {
         "asset.delete_folder", "asset.move", "asset.duplicate", "asset.reimport",
         "asset.create_material", "asset.set", "asset.restore", "asset.unload_unused",
         "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.revert", "prefab.unpack",
+        "prefab.restore_files",
         "ui.create", "ui.get", "ui.edit", "ui.registry.edit", "ui.generate",
         "script.create", "script.read", "script.write", "script.delete", "script.list", "script.compile",
         "script.open", "script.reload", "script.gc", "script.attach", "script.relink",
@@ -244,11 +245,13 @@ TEST_SUITE("editor/builtin_commands") {
         register_builtin_commands(registry);
         // Every undoable command whose effect lives in the project's files and whose inverse and replay touch no
         // scene state. prefab.create is not one: its inverse unpacks an entity (it is editing-only instead).
-        const std::array<std::string_view, 20> onDisk = {
+        // prefab.restore_files is one: History's step for the files a change of a prefab wrote. The rows it holds
+        // for the open scene's text it brings only while that scene is edited, and it marks the scene itself.
+        const std::array<std::string_view, 21> onDisk = {
             "asset.import", "asset.create_folder", "asset.delete", "asset.delete_folder", "asset.create_material",
             "asset.set", "asset.restore", "asset.reimport", "prefab.apply", "project.set_settings", "script.create",
             "script.write", "script.delete", "ui.create", "ui.edit", "ui.generate", "project.move_scripts",
-            "asset.move", "asset.duplicate", "ui.registry.edit",
+            "asset.move", "asset.duplicate", "ui.registry.edit", "prefab.restore_files",
         };
         for (const command_descriptor *descriptor : registry.descriptors()) {
             bool expected = false;

@@ -121,6 +121,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/opening.cpp
     core/opening.h
     core/project_rename.h
+    core/prefab_follow.cpp
+    core/prefab_follow.h
     core/project_rename.cpp
     core/editor_camera.cpp
     core/editor_command.cpp
@@ -222,6 +224,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/commands_physics.cpp
     core/commands/commands_play.cpp
     core/commands/commands_prefab.cpp
+    core/commands/prefab_files.cpp
+    core/commands/prefab_files.h
     core/commands/commands_profiler.cpp
     core/commands/commands_project.cpp
     core/commands/commands_reflection.cpp
@@ -641,10 +645,14 @@ set(CONJURE_EDITOR_ICON_FILES
 )
 set(CONJURE_EDITOR_ICON_SCRIPT "${CONJURE_EDITOR_ICON_DIR}/embed_builtin_icons.cmake")
 set(CONJURE_EDITOR_ICON_DATA "${CMAKE_CURRENT_BINARY_DIR}/generated/builtin_icon_data.cpp")
-string(REPLACE ";" "|" editorIconFileArgument "${CONJURE_EDITOR_ICON_FILES}")
+# File names only, as the folder is the same for all: one path per icon made the command too long for Windows.
+set(editorIconNames "${CONJURE_EDITOR_ICON_FILES}")
+list(TRANSFORM editorIconNames REPLACE "^.*/" "")
+string(REPLACE ";" "|" editorIconFileArgument "${editorIconNames}")
 add_custom_command(
     OUTPUT "${CONJURE_EDITOR_ICON_DATA}"
     COMMAND "${CMAKE_COMMAND}"
+        -D "CONJURE_ICON_DIR=${CONJURE_EDITOR_ICON_DIR}"
         -D "CONJURE_ICON_FILES=${editorIconFileArgument}"
         -D "CONJURE_ICON_OUTPUT=${CONJURE_EDITOR_ICON_DATA}"
         -P "${CONJURE_EDITOR_ICON_SCRIPT}"

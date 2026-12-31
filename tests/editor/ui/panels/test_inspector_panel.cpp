@@ -2209,7 +2209,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(editor_test::read_text_file(file).find("Renamed cell") == std::string::npos);
     }
 
-    TEST_CASE("inspector_panel - says below Apply why a prefab inside another one was not applied") {
+    TEST_CASE("inspector_panel - applies a prefab inside another one, and says below Apply why one was not applied") {
         editor_test::headless_editor editor = {};
         const testing::log_capture logs = {};
         const std::string source = editor.create_entity("Wheel");
@@ -2218,11 +2218,17 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
           core::json::object({{"entity", source}, {"path", "wheel"}})
         ).root()["uuid"].as_string());
         const std::string car = editor.create_entity("Car");
-        const std::string nested = std::string(editor.ok(
+        const std::string inCar = std::string(editor.ok(
           "prefab.instantiate",
           core::json::object({{"prefab", wheel}, {"parent", car}})
         ).root()["guids"][0].as_string());
-        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const std::string carPrefab = std::string(editor.ok(
+          "prefab.create", core::json::object({{"entity", car}, {"path", "car"}})
+        ).root()["uuid"].as_string());
+        // The wheel that stands by itself gets a car below it. The car holds the wheel, so this wheel can't be
+        // applied: the wheel would hold itself.
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", carPrefab}, {"parent", source}}));
+        const std::string &nested = source;
         (void) editor.ok("scene.save");
         property_drawer_registry drawers = {};
         inspector_panel panel(drawers);
@@ -2249,6 +2255,21 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             REQUIRE(apply != nullptr);
             activate(editor, panel, scope, apply->id);
         };
+        // A wheel inside a car's copy is applied like any other: no line.
+        select(editor, inCar);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(problem().empty());
+        const usize steps = editor.context().undo().size();
+        press();
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            draw(editor, panel, scope);
+            return editor.context().undo().size() == steps + 1;
+        }));
+        draw(editor, panel, scope);
+        CHECK(problem().empty());
+        CHECK(logs.messages(core::log_level::WARN).empty());
+
         select(editor, nested);
         draw(editor, panel, scope);
         draw(editor, panel, scope);
@@ -2259,14 +2280,14 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             return !problem().empty();
         }));
         const std::string refusal = problem();
-        CHECK_MESSAGE(refusal.find("'wheel' is part of the prefab 'car' here") == 0, refusal);
-        CHECK_MESSAGE(refusal.ends_with("on an instance of its own."), refusal);
+        CHECK_MESSAGE(refusal.find("'car' already contains 'wheel', so 'wheel' cannot contain 'car'.") == 0, refusal);
+        CHECK_MESSAGE(refusal.ends_with("Take 'car' out of 'wheel' first."), refusal);
         CHECK(logs.messages(core::log_level::WARN).size() == 1);
         draw(editor, panel, scope);
         CHECK(problem() == refusal);
 
         SUBCASE("another entity selected and back") {
-            select(editor, source);
+            select(editor, inCar);
             draw(editor, panel, scope);
             CHECK(problem().empty());
             select(editor, nested);
@@ -2281,17 +2302,14 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CHECK(problem().empty());
         }
         SUBCASE("pressed again on the same entity") {
-            // The prefab has to load again, so the answer is on the way for a while: no line stands there meanwhile.
-            assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
-            (void) editor.context().assets_of_scene().clear();
-            (void) manager.collect();
-            REQUIRE(manager.state_of(uuid_of(wheel)) == assets::asset_state::UNLOADED);
+            // An Apply reads the prefab's file and waits for nothing, so the new answer takes the line's place.
             press();
-            CHECK(problem().empty());
             CHECK(editor_test::pump_until(editor, [&] {
                 draw(editor, panel, scope);
-                return problem() == refusal;
+                return logs.messages(core::log_level::WARN).size() == 2;
             }));
+            draw(editor, panel, scope);
+            CHECK(problem() == refusal);
         }
         SUBCASE("the scene opened again, in which the entity has the same id") {
             (void) editor.ok("scene.open", core::json::object({{"path", editor.context().scene_path()}}));
@@ -2318,7 +2336,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CHECK(problem().empty());
         }
         SUBCASE("an Apply that works") {
-            select(editor, source);
+            select(editor, inCar);
             draw(editor, panel, scope);
             press();
             editor.pump(3);

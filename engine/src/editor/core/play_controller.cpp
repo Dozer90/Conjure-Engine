@@ -1,7 +1,9 @@
 #include "conjure/editor/play_controller.h"
 
+#include "editor/core/commands/prefab_files.h"
 #include "editor/core/component_access.h"
 #include "editor/core/play_placement.h"
+#include "editor/core/prefab_follow.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
 
@@ -187,6 +189,8 @@ namespace conjure::editor {
         if (check) {
             CONJURE_TRY(check());
         }
+        // The game starts on the prefabs of today: nothing follows while it runs.
+        mContext->prefab_following().catch_up(*mContext);
         std::optional<play_placement::placement> startPose = {};
         if (placed != nullptr) {
             mContext->discard_edit_queries();
@@ -281,6 +285,7 @@ namespace conjure::editor {
 #endif
         set_script_mode(true);
         mContext->engine().set_simulation_mode(engine::simulation_mode::RUNNING);
+        mContext->prefab_following().note_play(true);
         mState = play_state::PLAYING;
         update_audio_starts();
         ++mStateChanges;
@@ -390,14 +395,23 @@ namespace conjure::editor {
         };
         select_again(selectionBackup);
         mContext->undo().set_frozen(false);
-        if (!mFileEdits.undo.empty()) {
+        // An Apply made while playing is also a change of the scene of before Play, which it gets below, after the
+        // pins: its step takes that scene back to the one the pins left, so History gets it after theirs.
+        const bool settles = std::ranges::any_of(mFileEdits.undo, [](const command_inverse &inverse) {
+            return filing::waits_for_stop(inverse);
+        });
+        const auto push_file_edits = [this]() {
             // The restore above took back the scene, not the files: what the session wrote to disk becomes one
             // undoable step now that the stack records again (D21).
             mFileEdits.label = std::string(FILE_EDITS_LABEL);
             (void) mContext->push_undo_step(std::exchange(mFileEdits, {}));
+        };
+        if (!mFileEdits.undo.empty() && !settles) {
+            push_file_edits();
         }
         // After OnDestroy, which may still start a sound, and after the restore, which gives back those of entities.
         end_game_sound();
+        mContext->prefab_following().note_play(false);
         mState = play_state::EDITING;
         update_interpolation();
         update_audio_starts();
@@ -423,6 +437,22 @@ namespace conjure::editor {
                 }
             }
             select_again(kept);
+        }
+        // What an Apply while playing did to the scene's text is done to the scene of before Play: after the pins,
+        // which are its own changes by now, and before the copies follow. Followed first, the copy the Apply came
+        // from would keep saying what the prefab's file says now, and never follow it again.
+        if (settles) {
+            filing::settle_after_play(
+              *mContext, mFileEdits.undo, mode == play_stop_mode::APPLY_PINS && restoreFailure.empty()
+            );
+            push_file_edits();
+        }
+        // Last, the copies follow the prefabs that changed while the game played: after the scene of play.start is
+        // back, and after the pins are its own changes. Followed before, a component pinned as a whole would count
+        // as the old prefab's values. A scene that is thrown away next follows nothing. They follow here and not
+        // at the next frame: whoever looks at the scene after Stop sees the prefabs an Apply wrote meanwhile.
+        if (mode == play_stop_mode::APPLY_PINS && restoreFailure.empty()) {
+            mContext->prefab_following().catch_up(*mContext);
         }
         mPersist.clear();
         mTouched.clear();

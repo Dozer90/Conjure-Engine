@@ -1901,6 +1901,10 @@ namespace conjure::editor::ui {
                 string_builder line("Save your changes to ");
                 support::append_open_scene(line, context);
                 question.add_text_line(std::move(line.append("?")));
+                // What a prefab file and the scene's file would say together, if the scene is not saved (#395).
+                for (const std::string &consequence : context.unsaved_file_lines()) {
+                    question.add_text_line(string_builder(consequence));
+                }
                 question.add_problem(mDialogProblem);
                 // resolve_unsaved_prompt ends the dialog (mDialog moves on), which closes the popup below; a failed
                 // save keeps it up with the reason.

@@ -37,6 +37,7 @@
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/ecs/archetype.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/component_type_desc.h"
@@ -44,6 +45,7 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/play_controller.h"
@@ -51,6 +53,7 @@
 #include "conjure/editor/scene_assets.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/physics/collision_mesh_asset.h"
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
@@ -61,9 +64,14 @@
 #include "conjure/renderer/model_asset.h"
 #include "conjure/renderer/texture_asset.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/register.h"
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/prefab_files.h"
+#include "editor/core/prefab_follow.h"
+#include "editor/core/scene_autosave.h"
 #include "editor/core/undo_payload_store.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -83,6 +91,7 @@
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
+#include <initializer_list>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -482,13 +491,44 @@ namespace {
         return std::string(link);
     }
 
+    scene::prefab_link live_link(editor_test::headless_editor &editor, std::string_view guid) {
+        const auto entity = editor.scene().find_guid(core::uuid::parse(guid).value());
+        return CONJURE_REQUIRE_NOT_NULL(editor.scene().world().get<scene::prefab_link>(entity));
+    }
+
+    /// <summary>
+    /// The own entities of a prefab file that Create has just written, in the shape a file from before version 2
+    /// lists them, whichever of the two shapes the file has: each with its components, its guid among them.
+    /// </summary>
+    core::json::document made_entities(const core::json::document &made) {
+        return editor_test::own_entities(made.root());
+    }
+
+    /// <summary>
+    /// An entity's subtree as the text of a prefab file from before version 2, as the editor wrote one then.
+    /// </summary>
+    std::string older_prefab_text(
+      editor_test::headless_editor &editor,
+      const std::string &root,
+      std::string_view name
+    ) {
+        scene::scene &open = editor.scene();
+        const core::result<scene::prefab_document> document =
+          scene::prefab::build_document(open, open.find_guid(core::uuid::parse(root).value()), name);
+        CONJURE_REQUIRE_OK(document);
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(document.value(), out));
+        return std::string(out.finish());
+    }
+
     /// <summary>
     /// Read entry identities from the file independently of the live instance and its cached asset.
     /// </summary>
     std::vector<std::string> prefab_entry_guids(std::string_view text) {
         const auto parsed = core::json::document::parse(text);
         CONJURE_REQUIRE_OK(parsed);
-        const auto entries = parsed->root()["archive"]["entities"];
+        const core::json::document own = editor_test::own_entities(parsed->root());
+        const auto entries = own.root();
         std::vector<std::string> guids = {};
         for (usize index = 0; index < entries.size(); ++index) {
             const auto guid = entries[index]["components"]["conjure.scene.guid"]["value"].as_string();
@@ -498,6 +538,35 @@ namespace {
             guids.emplace_back(guid);
         }
         return guids;
+    }
+
+    /// <summary>
+    /// A prefab's file of today, read from its text.
+    /// </summary>
+    scene::prefab_file read_prefab_text_of(std::string_view text, std::string_view name) {
+        const auto parsed = core::json::document::parse(text);
+        CONJURE_REQUIRE_OK(parsed);
+        auto file = scene::read_prefab_file(parsed->root(), name);
+        CONJURE_REQUIRE_OK(file);
+        return std::move(file).value();
+    }
+
+    /// <summary>
+    /// The id a prefab's file gives its own entity called 'name': what a link to that part holds.
+    /// </summary>
+    std::string prefab_part_id(std::string_view text, std::string_view name) {
+        const auto parsed = core::json::document::parse(text);
+        CONJURE_REQUIRE_OK(parsed);
+        const core::json::document own = editor_test::own_entities(parsed->root());
+        std::string found = {};
+        for (const core::json::value entry : own.root()) {
+            if (entry["components"]["conjure.scene.name"]["value"].as_string() == name) {
+                REQUIRE(found.empty());
+                found = std::string(entry["components"]["conjure.scene.guid"]["value"].as_string());
+            }
+        }
+        REQUIRE_FALSE(found.empty());
+        return found;
     }
 
     /// <summary>
@@ -608,6 +677,261 @@ namespace {
             CHECK(editor_test::read_text_file(prefab_file(editor, "wheel")) == originalBytes);
         }
     };
+
+    enum class owner_edit : u8 {
+        CREATE,
+        APPLY,
+        REMOVE_LINK,
+        UNPACK,
+        DELETE_WITH_NONE
+    };
+
+    void check_owner_history(owner_edit edit) {
+        editor_test::headless_editor editor = {};
+        const auto id = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const auto car = editor.create_entity("Car");
+        const auto part = editor.create_entity("Part", car);
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        auto &scene = editor.scene();
+
+        // Two parts of other copies are moved under the car, and one of the copies they came from is deleted. A part
+        // that leaves its copy loses its tie, so both are the car's added entities, tied to nothing.
+        const auto donor = editor.create_entity("Donor");
+        const auto moved = editor.create_entity("Nut", donor);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", donor}, {"path", "donor"}}));
+        const auto copy = editor.ok("entity.duplicate", core::json::object({{"entity", donor}}));
+        const std::string other(copy.root()["guids"][0].as_string());
+        const auto parts = member_guids(editor, other);
+        REQUIRE(parts.size() == 1);
+        const auto &orphan = parts.front();
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", moved}, {"parent", car}}));
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", orphan}, {"parent", car}}));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", other}}));
+        const auto before = [&]() {
+            CHECK(live_link(editor, car).owner == id(car));
+            CHECK(live_link(editor, part).owner == id(car));
+            CHECK(scene::prefab::link_owner(scene, id(part)) == id(car));
+            for (const auto &added : {moved, orphan}) {
+                CHECK(scene.tree().parent_of(id(added)) == id(car));
+                CHECK(prefab_link_of(editor, added).empty());
+            }
+        };
+        before();
+
+        const auto root = core::json::object({{"entity", car}});
+        if (edit == owner_edit::CREATE) {
+            (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "second"}}));
+        } else if (edit == owner_edit::APPLY) {
+            (void) editor.ok("prefab.apply", root);
+        } else if (edit == owner_edit::REMOVE_LINK) {
+            (void) editor.ok("component.remove", core::json::object({{"entity", part}, {"type", "prefab_link"}}));
+        } else if (edit == owner_edit::UNPACK) {
+            (void) editor.ok("prefab.unpack", root);
+        } else {
+            const auto asset = made.root()["uuid"].as_string();
+            auto args = core::json::object({
+              {"asset", asset}, {"dryRun", true},
+              {"resolutions", core::json::array({core::json::object({{"asset", asset}, {"action", "clear"}})})}
+            });
+            const auto preview = editor.ok("asset.delete", args);
+            args.set("dryRun", false);
+            args.set("expected", preview.root()["expected"]);
+            (void) editor.ok("asset.delete", args);
+        }
+        const auto forward = [&]() {
+            // Create and Apply make the two added entities parts of the prefab. The other steps leave them untied.
+            for (const auto &added : {moved, orphan}) {
+                CHECK(scene.tree().parent_of(id(added)) == id(car));
+                if (edit == owner_edit::CREATE || edit == owner_edit::APPLY) {
+                    CHECK(live_link(editor, added).owner == id(car));
+                } else {
+                    CHECK(prefab_link_of(editor, added).empty());
+                }
+            }
+            if (edit == owner_edit::CREATE || edit == owner_edit::APPLY) {
+                CHECK(live_link(editor, part).owner == id(car));
+            } else {
+                CHECK(prefab_link_of(editor, part).empty());
+            }
+        };
+        forward();
+        REQUIRE(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        before();
+        REQUIRE(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        forward();
+    }
+
+    void private_component_key(bool adding) {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        const auto nut = editor.create_entity("Nut", car);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto args = core::json::object({{"entity", nut}, {"type", "prefab_link"}});
+        if (adding) {
+            (void) editor.ok("component.remove", args);
+        }
+        const std::string_view key = adding ? "prefabOwner" : "removedPrefabOwner";
+        auto forged = args;
+        forged.set(key, car);
+        if (adding) {
+            forged.set("value", core::json::object({{"assetGuid", nut}}));
+        }
+        const auto response = editor.send(adding ? "component.add" : "component.remove", forged);
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(response.errorMessage.find(std::format("args.{}", key)) != std::string::npos);
+        CHECK(prefab_link_of(editor, nut).empty() == adding);
+        if (!adding) {
+            (void) editor.ok("component.remove", args);
+        }
+        REQUIRE(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(live_link(editor, nut).owner == editor.scene().find_guid(core::uuid::parse(car).value()));
+        REQUIRE(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(prefab_link_of(editor, nut).empty());
+    }
+
+    enum class move_route : u8 {
+        SINGLE,
+        BATCH,
+        TRANSACTION,
+        PERSIST
+    };
+
+    void check_part_move(move_route route) {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        const auto nut = editor.create_entity("Nut", car);
+        const auto bench = editor.create_entity("Bench");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto move = core::json::object({{"entity", nut}, {"parent", bench}});
+        const auto attached = [&]() {
+            const auto root = editor.scene().find_guid(core::uuid::parse(car).value());
+            CHECK(editor.scene().tree().parent_of(editor.scene().find_guid(core::uuid::parse(nut).value())) == root);
+            CHECK(live_link(editor, nut).owner == root);
+        };
+        if (route == move_route::BATCH) {
+            const auto step = core::json::object({{"cmd", "entity.set_parent"}, {"args", move}});
+            const auto fail = core::json::object({
+              {"cmd", "component.remove"}, {"args", core::json::object({{"entity", car}, {"type", "transform"}})}
+            });
+            const auto before = editor.context().undo().size();
+            const auto rollback = editor.send(
+              "editor.batch", core::json::object({{"commands", core::json::array({step, fail})}})
+            );
+            REQUIRE_FALSE(rollback.ok);
+            CHECK(rollback.errorDetails.root()["failedIndex"].as_i64() == 1);
+            CHECK(rollback.errorDetails.root()["batchUnchanged"].as_bool());
+            CHECK(editor.context().undo().size() == before);
+            attached();
+            (void) editor.ok("editor.batch", core::json::object({{"commands", core::json::array({step})}}));
+        } else if (route == move_route::TRANSACTION) {
+            (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Take Out the Nut"}}));
+            (void) editor.ok("entity.set_parent", move);
+            (void) editor.ok("editor.end_transaction");
+        } else if (route == move_route::PERSIST) {
+            (void) editor.ok("play.start");
+            (void) editor.ok("entity.set_parent", move);
+            (void) editor.ok("play.persist", core::json::object({{"entity", nut}}));
+            const auto stopped = editor.ok("play.stop");
+            REQUIRE(stopped.root()["skipped"].size() == 0);
+        } else {
+            auto forged = move;
+            forged.set("departedParts", core::json::document::array());
+            const auto response = editor.send("entity.set_parent", forged);
+            REQUIRE_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(response.errorMessage.find("args.departedParts") != std::string::npos);
+            attached();
+            (void) editor.ok("entity.set_parent", move);
+        }
+        CHECK(prefab_link_of(editor, nut).empty());
+        REQUIRE(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        attached();
+        REQUIRE(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(prefab_link_of(editor, nut).empty());
+        const auto part = editor.scene().find_guid(core::uuid::parse(nut).value());
+        CHECK(editor.scene().tree().parent_of(part) == editor.scene().find_guid(core::uuid::parse(bench).value()));
+    }
+
+    enum class moved_part_owner : u8 {
+        LEFT_IN_PLAY,
+        DESTROYED,
+        PERSISTED
+    };
+
+    void persist_moved_part(moved_part_owner state) {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        const auto original = editor.create_entity("Nut", car);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        (void) editor.ok("play.start");
+        const auto copy = editor.ok("entity.duplicate", core::json::object({{"entity", car}}));
+        const std::string other(copy.root()["guids"][0].as_string());
+        const auto parts = member_guids(editor, other);
+        REQUIRE(parts.size() == 1);
+        const auto &nut = parts.front();
+        const auto id = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+
+        // Like a script, move the part directly. An editor drag would already remove its link.
+        const auto owner = id(other);
+        REQUIRE(live_link(editor, nut).owner == owner);
+        CONJURE_REQUIRE_OK(editor.scene().set_parent(id(nut), id(car)));
+        if (state == moved_part_owner::PERSISTED) {
+            // Restore in hierarchy order, so the owner exists before its former nut is restored.
+            CONJURE_REQUIRE_OK(editor.scene().set_parent(
+              owner, ecs::NULL_ENTITY, scene::reparent_mode::KEEP_LOCAL, 0
+            ));
+            (void) editor.ok("play.persist", core::json::object({{"entity", other}}));
+        } else if (state == moved_part_owner::DESTROYED) {
+            CONJURE_REQUIRE_OK(editor.scene().destroy_now(owner));
+        }
+        REQUIRE(live_link(editor, nut).owner == owner);
+        const auto saved = support::capture_entity(editor.scene(), id(nut));
+        CONJURE_REQUIRE_OK(saved);
+        const auto rows = saved->root()["prefabOwners"];
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0]["entry"].as_string() == nut);
+        REQUIRE(rows[0].contains("owner"));
+        CHECK(rows[0]["owner"].as_string() == (state == moved_part_owner::DESTROYED ? "" : other));
+        (void) editor.ok("play.persist", core::json::object({{"entity", nut}}));
+        const auto stopped = editor.ok("play.stop");
+        REQUIRE(stopped.root()["skipped"].size() == 0);
+        const auto check = [&]() {
+            REQUIRE(editor.scene().contains(id(nut)));
+            CHECK(editor.scene().tree().parent_of(id(nut)) == id(car));
+            CHECK_FALSE(editor.scene().world().has<scene::prefab_link>(id(nut)));
+            CHECK(scene::prefab::link_owner(editor.scene(), id(nut)).is_null());
+            CHECK(live_link(editor, original).owner == id(car));
+            CHECK(editor.scene().contains(id(other)) == (state == moved_part_owner::PERSISTED));
+        };
+        check();
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(id(nut).is_null());
+        CHECK(id(other).is_null());
+        CHECK(live_link(editor, original).owner == id(car));
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        check();
+    }
+
+    // The change-detection version of the chunk column that holds this entity's component, 0 without one.
+    [[nodiscard]] u64 column_version(const ecs::world &world, ecs::entity target, ecs::component_id id) {
+        for (const ecs::archetype *owner : world.archetypes()) {
+            if (owner->mask() != world.mask_of(target)) {
+                continue;
+            }
+            for (u32 chunkIndex = 0; chunkIndex < owner->chunk_count(); ++chunkIndex) {
+                const std::span<const ecs::entity> rows = owner->chunk_entities(chunkIndex);
+                if (std::find(rows.begin(), rows.end(), target) != rows.end()) {
+                    return owner->chunk_column_version(chunkIndex, id);
+                }
+            }
+        }
+        return 0;
+    }
 }
 
 TEST_SUITE("editor/commands_asset_prefab") {
@@ -4467,7 +4791,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
         const auto script = core::json::object({{"class", "Game.Keep"}, {"fields", fields}});
         REQUIRE(saved.value().set_pointer(
-          "/archive/entities/0/components/conjure.scripting.script_component",
+          editor_test::components_pointer(saved.value().root(), 0) + "conjure.scripting.script_component",
           core::json::object({{"scripts", core::json::array({script})}})
         ));
         auto args = core::json::object({{"path", "box"}, {"dryRun", true}});
@@ -4774,7 +5098,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
             script.set("hash", core::hash::fnv1a64("Game.Stamp"));
         }
         REQUIRE(saved.value().set_pointer(
-          "/archive/entities/0/components/conjure.scripting.script_component",
+          editor_test::components_pointer(saved.value().root(), 0) + "conjure.scripting.script_component",
           core::json::object({{"scripts", core::json::array({script, script})}})
         ));
         const auto before = editor.ok("asset.delete_folder", core::json::object({{"path", "box"}, {"dryRun", true}}));
@@ -4797,6 +5121,129 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(std::filesystem::exists(root / "box"));
         (void) editor.ok("history.undo");
         CHECK(std::filesystem::exists(root / "box/Stamp.cs"));
+    }
+
+    TEST_CASE("asset.delete_folder - a version 2 scene's script fields count wherever the file holds them") {
+        // A scene that holds copies has its scripts on its own parts and in what it says about the parts of a
+        // copy. Nothing but a script field names the image, so no cooked dependency does either.
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "box/Stamp.cs", "namespace Game { public class Stamp : Behaviour {} }");
+        (void) editor_test::write_tiny_png(root / "box/image.png");
+        const auto image = editor.ok("asset.import", core::json::object({{"source", "box/image.png"}}));
+        (void) editor.create_entity("Stamp");
+        (void) editor.ok("scene.save");
+        const auto file = test_scene_file(editor);
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        const auto saved = core::json::document::parse_file(file);
+        CONJURE_REQUIRE_OK(saved);
+        const u64 hash = core::hash::fnv1a64("Game.Stamp");
+        const std::string fields = std::format(R"({{"image":"{}"}})", image.root()["uuid"].as_string());
+        const std::string script = std::format(R"({{"class":"Game.Stamp","hash":{},"fields":{}}})", hash, fields);
+        constexpr std::string_view SCRIPTS = "conjure.scripting.script_component";
+        std::string own = {};
+        std::string change = {};
+        SUBCASE("on an own part") {
+            own = std::format(R"(,"{}":{{"scripts":[{}]}})", SCRIPTS, script);
+        }
+        SUBCASE("in a component it adds to a part of a copy") {
+            change = std::format(R"({{"add":{{"scripts":[{}]}}}})", script);
+        }
+        SUBCASE("in an entry it adds to a part of a copy") {
+            change = std::format(R"({{"list":[{{"add":{}}}]}})", script);
+        }
+        SUBCASE("in the fields it sets on an entry of the prefab") {
+            change = std::format(R"({{"list":[{{"hash":{},"nth":0,"set":{}}}]}})", hash, fields);
+        }
+        constexpr std::string_view COPY = "33333333-0000-4000-8000-000000000002";
+        const std::string changes = change.empty()
+          ? std::string()
+          : std::format(R"({{"part":["{}"],"components":{{"{}":{}}}}})", COPY, SCRIPTS, change);
+        const std::string text = std::format(
+          R"({{"format":"conjure.scene","version":2,"name":{},"settings":{},
+          "entities":[{{"guid":"33333333-0000-4000-8000-000000000001","order":0,
+            "components":{{"conjure.scene.name":{{"value":"Stamp"}}{}}}}}],
+          "instances":[{{"guid":"{}","prefab":"44444444-0000-4000-8000-000000000001","name":"Crate",
+            "transform":{{}},"order":1}}],
+          "changes":[{}]}})",
+          core::json::document::from_value(saved.value().root()["name"]).to_canonical_string(),
+          core::json::document::from_value(saved.value().root()["settings"]).to_canonical_string(),
+          own,
+          COPY,
+          changes
+        );
+        write_file(file, text);
+        const auto preview = editor.ok("asset.delete_folder", core::json::object({{"path", "box"}, {"dryRun", true}}));
+        CHECK(preview.root()["fileCount"].as_u64() == 2);
+        CHECK(preview.root()["usedCount"].as_u64() == 2);
+        CHECK(preview.root()["missingScripts"][0].as_string() == "assets://box/Stamp.cs");
+        CHECK(preview.root()["references"][0].as_string() == TEST_SCENE);
+        const auto refused = editor.send("asset.delete_folder", core::json::object({{"path", "box"}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorDetails.root()["usedCount"].as_u64() == 2);
+        CHECK(std::filesystem::exists(root / "box/image.png"));
+    }
+
+    TEST_CASE("scene.open - a version 2 scene comes up joined with the prefab it holds") {
+        // The file names the wheel once and says one thing about its rim. Opening it loads the wheel, which nothing
+        // has loaded since the scene was closed, and every part of the copy is tied to it.
+        editor_test::headless_editor editor = {};
+        const std::string wheelRoot = editor.create_entity("Wheel");
+        (void) editor.create_entity("Rim", wheelRoot);
+        const std::string wheel(
+          editor.ok("prefab.create", core::json::object({{"entity", wheelRoot}, {"path", "wheel"}}))
+            .root()["uuid"].as_string()
+        );
+        (void) editor.ok("scene.save");
+        const auto file = test_scene_file(editor);
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        (void) editor.context().assets_of_scene().clear();
+        (void) CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).collect();
+        const auto saved = core::json::document::parse_file(file);
+        CONJURE_REQUIRE_OK(saved);
+        const auto made =
+          core::json::document::parse_file(editor.project_directory() / "assets" / "wheel.prefab.json");
+        CONJURE_REQUIRE_OK(made);
+        const core::json::document entities = made_entities(made.value());
+        const auto parts = entities.root();
+        REQUIRE(parts.size() == 2);
+        const std::string rimId(parts[1]["components"]["conjure.scene.guid"]["value"].as_string());
+        constexpr std::string_view BOX = "33333333-0000-4000-8000-000000000001";
+        constexpr std::string_view COPY = "33333333-0000-4000-8000-000000000002";
+        write_file(file, std::format(
+          R"({{"format":"conjure.scene","version":2,"name":{},"settings":{},
+          "entities":[{{"guid":"{}","order":0,"components":{{"conjure.scene.name":{{"value":"Box"}}}}}}],
+          "instances":[{{"guid":"{}","prefab":"{}","name":"Spare","transform":{{}},"order":1}}],
+          "changes":[{{"part":["{}","{}"],"components":{{"conjure.scene.name":{{"set":{{"value":"Wide Rim"}}}}}}}}]}})",
+          core::json::document::from_value(saved.value().root()["name"]).to_canonical_string(),
+          core::json::document::from_value(saved.value().root()["settings"]).to_canonical_string(),
+          BOX,
+          COPY,
+          wheel,
+          COPY,
+          rimId
+        ));
+
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        scene::scene &level = editor.scene();
+        REQUIRE(level.roots().size() == 2);
+        const ecs::entity box = level.find_guid(core::uuid::parse(BOX).value());
+        const ecs::entity spare = level.find_guid(core::uuid::parse(COPY).value());
+        REQUIRE(level.world().is_alive(box));
+        REQUIRE(level.world().is_alive(spare));
+        CHECK(level.world().get<scene::prefab_link>(box) == nullptr);
+        const scene::prefab_instance &marker =
+          CONJURE_REQUIRE_NOT_NULL(level.world().get<scene::prefab_instance>(spare));
+        CHECK(marker.prefab.id().to_string() == wheel);
+        CHECK(scene::prefab::link_owner(level, spare) == spare);
+        const auto children = level.tree().children_of(spare);
+        REQUIRE(children.size() == 1);
+        const ecs::entity rim = children.front();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(level.world().get<scene::name>(rim)).value.to_string() == "Wide Rim");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(level.world().get<scene::prefab_link>(rim)).assetGuid.to_string() == rimId);
+        CHECK(scene::prefab::link_owner(level, rim) == spare);
     }
 
     TEST_CASE("asset.create_folder / asset.delete - folders and assets are removed and restored") {
@@ -7104,9 +7551,11 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto path = prefab_file(wheel.editor, "wheel_b");
         const auto file = core::json::document::parse(editor_test::read_text_file(path));
         CONJURE_REQUIRE_OK(file);
-        const auto entries = file->root()["archive"]["entities"];
-        REQUIRE(entries.size() == 1);
-        CHECK_FALSE(entries[0]["components"].contains("conjure.scene.prefab_instance"));
+        // The copy's one part is the new prefab's own entity, and the file holds no copy of the first wheel.
+        const core::json::document own = editor_test::own_entities(file->root());
+        REQUIRE(own.root().size() == 1);
+        CHECK_FALSE(own.root()[0]["components"].contains("conjure.scene.prefab_instance"));
+        CHECK(file->root()["instances"].size() == 0);
         const auto fresh = wheel.place(next);
         CHECK(wheel.owner(fresh) == next);
         wheel.reopen();
@@ -7123,10 +7572,12 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto path = prefab_file(wheel.editor, "wheel_b");
         const auto file = core::json::document::parse(editor_test::read_text_file(path));
         CONJURE_REQUIRE_OK(file);
-        const auto entries = file->root()["archive"]["entities"];
-        REQUIRE(entries.size() == 2);
-        CHECK_FALSE(entries[0]["components"].contains("conjure.scene.prefab_instance"));
-        CHECK(entries[1]["components"]["conjure.scene.prefab_instance"]["prefab"].as_string() == hub);
+        // One own entity, and the hub as one row of the copies the file holds.
+        const core::json::document own = editor_test::own_entities(file->root());
+        REQUIRE(own.root().size() == 1);
+        CHECK_FALSE(own.root()[0]["components"].contains("conjure.scene.prefab_instance"));
+        REQUIRE(file->root()["instances"].size() == 1);
+        CHECK(file->root()["instances"][0]["prefab"].as_string() == hub);
         const auto fresh = wheel.place(next);
         const auto members = member_guids(wheel.editor, fresh);
         REQUIRE(members.size() == 1);
@@ -7138,14 +7589,19 @@ TEST_SUITE("editor/commands_asset_prefab") {
         placed_wheel wheel;
         const auto next = wheel.create(wheel.copy, "wheel_b");
         const auto fresh = wheel.place(next);
-        CHECK(prefab_link_of(wheel.editor, fresh) == wheel.copy);
+        // A part is named by its id in the prefab's file, which Create derives from the prefab's id.
+        const auto ids = prefab_entry_guids(editor_test::read_text_file(prefab_file(wheel.editor, "wheel_b")));
+        REQUIRE(ids.size() == 1);
+        CHECK(prefab_link_of(wheel.editor, fresh) == ids.front());
+        CHECK(ids.front() != wheel.copy);
         wheel.check_apply(fresh, next);
     }
 
     TEST_CASE("prefab.instantiate - an older file with the first wheel's marker owns only its new copies") {
         placed_wheel wheel;
-        // Reproduce the old capture. The entry has the placed object's guid, but both marks point back.
-        auto legacy = core::json::document::parse(wheel.originalBytes);
+        // Reproduce the old capture, in a file from before version 2. The entry has the placed object's guid, but
+        // both marks point back.
+        auto legacy = core::json::document::parse(older_prefab_text(wheel.editor, wheel.source, "wheel"));
         CONJURE_REQUIRE_OK(legacy);
         auto &file = legacy.value();
         const std::string root = "/archive/entities/0/components/conjure.scene.";
@@ -7182,18 +7638,24 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto bytes = editor_test::read_text_file(file);
         const auto sidecar = editor_test::read_text_file(meta);
         REQUIRE(editor.context().undo().cursor() == cursor + 1);
+        // The copy's link is the root's id in the file of the prefab it belongs to.
+        const auto inNext = prefab_entry_guids(bytes);
+        const auto inOriginal = prefab_entry_guids(wheel.originalBytes);
+        REQUIRE(inNext.size() == 1);
+        REQUIRE(inOriginal.size() == 1);
+        REQUIRE(inNext.front() != inOriginal.front());
         CHECK(wheel.owner(wheel.copy) == next);
-        CHECK(prefab_link_of(editor, wheel.copy) == wheel.copy);
+        CHECK(prefab_link_of(editor, wheel.copy) == inNext.front());
         CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
         CHECK_FALSE(std::filesystem::exists(file));
         CHECK_FALSE(std::filesystem::exists(meta));
         CHECK(wheel.owner(wheel.copy) == wheel.original);
-        CHECK(prefab_link_of(editor, wheel.copy) == wheel.source);
+        CHECK(prefab_link_of(editor, wheel.copy) == inOriginal.front());
         CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
         CHECK(editor_test::read_text_file(file) == bytes);
         CHECK(editor_test::read_text_file(meta) == sidecar);
         CHECK(wheel.owner(wheel.copy) == next);
-        CHECK(prefab_link_of(editor, wheel.copy) == wheel.copy);
+        CHECK(prefab_link_of(editor, wheel.copy) == inNext.front());
         CHECK(wheel.owner(wheel.source) == wheel.original);
         CHECK(editor_test::read_text_file(prefab_file(editor, "wheel")) == wheel.originalBytes);
     }
@@ -7222,6 +7684,254 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(std::filesystem::exists(prefab_meta_file(editor, "wheel_b")));
         CHECK(wheel.owner(wheel.copy) == other);
         CHECK(editor.context().undo().cursor() == cursor);
+    }
+
+    TEST_CASE("prefab - reparent drops departing ties only after success and Undo restores them") {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        const auto axle = editor.create_entity("Axle", car);
+        const auto nut = editor.create_entity("Nut", axle);
+        const auto body = editor.create_entity("Body", car);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const std::string carFile = editor_test::read_text_file(prefab_file(editor, "car"));
+        const auto wheel = editor.create_entity("Wheel", axle);
+        const auto rim = editor.create_entity("Rim", wheel);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", wheel}, {"path", "wheel"}}));
+        const auto id = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const auto tied = [&]() {
+            // A part is named by its id in the car's file.
+            CHECK(prefab_link_of(editor, axle) == prefab_part_id(carFile, "Axle"));
+            CHECK(prefab_link_of(editor, nut) == prefab_part_id(carFile, "Nut"));
+            for (const auto &part : {axle, nut}) {
+                CHECK(live_link(editor, part).owner == id(car));
+                CHECK(scene::prefab::link_owner(editor.scene(), id(part)) == id(car));
+            }
+        };
+        const auto request = [&](const std::string &parent) {
+            return core::json::object({{"entity", axle}, {"parent", parent}});
+        };
+        CHECK_FALSE(editor.send("entity.set_parent", request(nut)).ok);
+        tied();
+        (void) editor.ok("entity.set_parent", request(body));
+        tied();
+        const auto garage = editor.create_entity("Garage");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", garage}, {"path", "garage"}}));
+        (void) editor.ok("entity.set_parent", request(garage));
+        for (int pass = 0; pass < 2; ++pass) {
+            CHECK(prefab_link_of(editor, axle).empty());
+            CHECK(prefab_link_of(editor, nut).empty());
+            CHECK(live_link(editor, wheel).owner == id(wheel));
+            CHECK(live_link(editor, rim).owner == id(wheel));
+            CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+            tied();
+            CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        }
+    }
+
+    TEST_CASE("prefab - owner is not a command field and an old restore payload stays unassigned") {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        const auto part = editor.create_entity("Part", car);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto root = editor.scene().find_guid(core::uuid::parse(car).value());
+        const auto member = editor.scene().find_guid(core::uuid::parse(part).value());
+        CHECK(editor.fail("component.set", core::json::object({
+          {"entity", part}, {"path", "prefab_link.owner"}, {"value", part}
+        })) == protocol_error_code::PATH_NOT_FOUND);
+        CHECK(live_link(editor, part).owner == root);
+        auto archive = support::capture_subtree(editor.scene(), member);
+        CONJURE_REQUIRE_OK(archive);
+        REQUIRE(archive->root()["prefabOwners"].size() == 1);
+        CHECK(archive->root()["prefabOwners"][0]["owner"].as_string() == car);
+        REQUIRE(archive->erase("prefabOwners"));
+        CONJURE_REQUIRE_OK(editor.scene().destroy_now(member));
+        const auto restored = support::restore_subtree(editor.scene(), archive->root(), root, scene::APPEND_CHILD);
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(live_link(editor, part).owner.is_null());
+        CHECK(scene::prefab::link_owner(editor.scene(), *restored) == root);
+    }
+
+    TEST_CASE("prefab - delete and duplicate history resolve owners by the restored guids") {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        const auto part = editor.create_entity("Part", car);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto check = [&](const std::string &id, const std::string &child) {
+            const auto root = editor.scene().find_guid(core::uuid::parse(id).value());
+            REQUIRE(editor.scene().contains(root));
+            CHECK(live_link(editor, id).owner == root);
+            CHECK(live_link(editor, child).owner == root);
+        };
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", part}}));
+        (void) editor.ok("history.undo");
+        check(car, part);
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", car}}));
+        (void) editor.ok("history.undo");
+        check(car, part);
+        const auto copy = editor.ok("entity.duplicate", core::json::object({{"entity", car}}));
+        const std::string root(copy.root()["guids"][0].as_string());
+        const auto children = member_guids(editor, root);
+        REQUIRE(children.size() == 1);
+        check(root, children.front());
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.redo");
+        check(root, children.front());
+        check(car, part);
+    }
+
+    TEST_CASE("prefab - Undo of Create gives parts moved in from other copies back without a tie") {
+        check_owner_history(owner_edit::CREATE);
+    }
+
+    TEST_CASE("prefab - Undo of Apply gives parts moved in from other copies back without a tie") {
+        check_owner_history(owner_edit::APPLY);
+    }
+
+    TEST_CASE("prefab - Undo of component removal gives parts moved in from other copies back without a tie") {
+        check_owner_history(owner_edit::REMOVE_LINK);
+    }
+
+    TEST_CASE("prefab - Undo of Unpack gives parts moved in from other copies back without a tie") {
+        check_owner_history(owner_edit::UNPACK);
+    }
+
+    TEST_CASE("prefab - Undo of Delete with None gives parts moved in from other copies back without a tie") {
+        check_owner_history(owner_edit::DELETE_WITH_NONE);
+    }
+
+    TEST_CASE("prefab - component.add rejects a client prefabOwner but restores one from history") {
+        private_component_key(true);
+    }
+
+    TEST_CASE("prefab - component.remove rejects a client removedPrefabOwner but accepts a paired Redo") {
+        private_component_key(false);
+    }
+
+    TEST_CASE("prefab - reparent rejects client departedParts but accepts the recorded ones on Undo") {
+        check_part_move(move_route::SINGLE);
+    }
+
+    TEST_CASE("prefab - a batch restores departed parts on rollback and on Undo") {
+        check_part_move(move_route::BATCH);
+    }
+
+    TEST_CASE("prefab - a reparent transaction restores the part on Undo") {
+        check_part_move(move_route::TRANSACTION);
+    }
+
+    TEST_CASE("prefab - Undo of Persist restores the part that left its car in Play") {
+        check_part_move(move_route::PERSIST);
+    }
+
+    TEST_CASE("prefab - Redo still refuses a missing component when Undo restored it") {
+        for (const bool link : {false, true}) {
+            CAPTURE(link);
+            editor_test::headless_editor editor = {};
+            const auto car = editor.create_entity("Car");
+            (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+            const auto entity = editor.scene().find_guid(core::uuid::parse(car).value());
+            const auto args = core::json::object({{"entity", car}, {"type", link ? "prefab_link" : "tag"}});
+            if (!link) {
+                (void) editor.ok("component.add", args);
+            }
+            (void) editor.ok("component.remove", args);
+            REQUIRE(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+            if (link) {
+                REQUIRE(live_link(editor, car).owner == entity);
+                CONJURE_REQUIRE_OK(editor.scene().world().remove<scene::prefab_link>(entity));
+            } else {
+                CONJURE_REQUIRE_OK(editor.scene().world().remove<scene::tag>(entity));
+            }
+            editor.log().allow_errors();
+            CHECK(editor.fail("history.redo") == protocol_error_code::INTERNAL);
+            CHECK(editor.log().contains(core::log_level::ERR, "redo of 'component.remove' failed"));
+        }
+    }
+
+    TEST_CASE("prefab - marker history retains owners across Create Apply Unpack and removal") {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        (void) editor.ok("history.undo");
+        CHECK(prefab_link_of(editor, car).empty());
+        (void) editor.ok("history.redo");
+        const auto root = editor.scene().find_guid(core::uuid::parse(car).value());
+        CHECK(live_link(editor, car).owner == root);
+        const auto part = editor.create_entity("Part", car);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", car}}));
+        CHECK(live_link(editor, part).owner == root);
+        (void) editor.ok("history.undo");
+        CHECK(prefab_link_of(editor, part).empty());
+        (void) editor.ok("history.redo");
+        CHECK(live_link(editor, part).owner == root);
+        (void) editor.ok("prefab.unpack", core::json::object({{"entity", car}}));
+        CHECK(prefab_link_of(editor, part).empty());
+        (void) editor.ok("history.undo");
+        CHECK(live_link(editor, car).owner == root);
+        CHECK(live_link(editor, part).owner == root);
+        (void) editor.ok("component.remove", core::json::object({{"entity", part}, {"type", "prefab_link"}}));
+        (void) editor.ok("history.undo");
+        CHECK(live_link(editor, part).owner == root);
+    }
+
+    TEST_CASE("prefab - Delete with None restores the live part owner") {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        const auto part = editor.create_entity("Part", car);
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto id = made.root()["uuid"].as_string();
+        auto args = core::json::object({
+          {"asset", id}, {"dryRun", true},
+          {"resolutions", core::json::array({core::json::object({{"asset", id}, {"action", "clear"}})})}
+        });
+        const auto preview = editor.ok("asset.delete", args);
+        args.set("dryRun", false);
+        args.set("expected", preview.root()["expected"]);
+        (void) editor.ok("asset.delete", args);
+        CHECK(prefab_link_of(editor, part).empty());
+        (void) editor.ok("history.undo");
+        const auto root = editor.scene().find_guid(core::uuid::parse(car).value());
+        CHECK(live_link(editor, car).owner == root);
+        CHECK(live_link(editor, part).owner == root);
+    }
+
+    TEST_CASE("prefab - Persist drops the tie to a Play owner left behind at Stop") {
+        persist_moved_part(moved_part_owner::LEFT_IN_PLAY);
+    }
+
+    TEST_CASE("prefab - Persist drops the tie to an owner destroyed before Stop") {
+        persist_moved_part(moved_part_owner::DESTROYED);
+    }
+
+    TEST_CASE("prefab - Persist drops the tie to a surviving owner outside the ancestry") {
+        persist_moved_part(moved_part_owner::PERSISTED);
+    }
+
+    TEST_CASE("prefab - Persist restores the owner outside each single member archive") {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        (void) editor.create_entity("Part", car);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        (void) editor.ok("play.start");
+        const auto made = editor.ok("entity.duplicate", core::json::object({{"entity", car}}));
+        const std::string copy(made.root()["guids"][0].as_string());
+        const auto members = member_guids(editor, copy);
+        REQUIRE(members.size() == 1);
+        (void) editor.ok("play.persist", core::json::object({{"entity", copy}, {"children", true}}));
+        const auto stopped = editor.ok("play.stop");
+        CHECK(stopped.root()["skipped"].size() == 0);
+        const auto check = [&]() {
+            const auto owner = editor.scene().find_guid(core::uuid::parse(copy).value());
+            REQUIRE(editor.scene().contains(owner));
+            CHECK(live_link(editor, copy).owner == owner);
+            CHECK(live_link(editor, members.front()).owner == owner);
+        };
+        check();
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.redo");
+        check();
     }
 
     TEST_CASE("prefab.* - create, instantiate, apply and unpack with undo at every step") {
@@ -7381,14 +8091,13 @@ TEST_SUITE("editor/commands_asset_prefab") {
             REQUIRE(applied.has_value());
             CHECK(applied->ok);
         }
-        SUBCASE("a prefab reloading after prefab.apply is waited for, so the next instance holds the applied state") {
-            // The prefab is not resident: this apply loads it over frames, writes the file and starts a reload.
+        SUBCASE("an Apply has the new version published when it answers: the next instance has the applied state") {
+            // The prefab is not resident: this apply reads its file, writes it, and has it read again.
             (void) editor.ok("component.set", sprite_size_args(root, 2.0f));
             (void) editor.ok("prefab.apply", core::json::object({{"entity", root}}));
-            // That reply arrives a frame after the reload started, and a worker may finish the reload before that
-            // frame finalises it, so its state is not known here (code sweep FT2). Once it has finished, an apply
-            // of the resident prefab answers inside its dispatch: no frame runs before the check, and only a frame
-            // finalises a reload, so the prefab is RELOADING, still holding the payload of the first apply.
+            // An Apply waits for the prefab it wrote before it answers: the open copies are brought to the new
+            // version inside the step. So nothing is left to wait for, and an instantiate right after it answers
+            // inside its dispatch with the applied state.
             REQUIRE(editor_test::pump_until(editor, [manager, &id]() {
                 return assets::is_terminal(manager->state_of(*id));
             }));
@@ -7401,11 +8110,11 @@ TEST_SUITE("editor/commands_asset_prefab") {
                 applied = client.dispatch("prefab.apply", core::json::object({{"entity", root}}));
                 REQUIRE(applied.has_value());
                 REQUIRE_MESSAGE(applied->ok, applied->errorMessage);
-                REQUIRE(manager->state_of(*id) == assets::asset_state::RELOADING);
+                REQUIRE(manager->state_of(*id) == assets::asset_state::LOADED);
                 immediate = client.dispatch("prefab.instantiate", core::json::object({{"prefab", uuid}}));
             }
-            CHECK_FALSE(immediate.has_value());
-            const protocol_response made = client.wait();
+            REQUIRE(immediate.has_value());
+            const protocol_response &made = *immediate;
             REQUIRE(made.ok);
             REQUIRE(made.result.root()["guids"].size() == 1);
             const std::string instance = std::string(made.result.root()["guids"][0].as_string());
@@ -7427,15 +8136,19 @@ TEST_SUITE("editor/commands_asset_prefab") {
         SUBCASE("instantiate waits for the reread") {
             REQUIRE(editor.context().assets()->state_of(fixture.id) == assets::asset_state::RELOADING);
         }
-        SUBCASE("revert of an already failed copy") {
+        // Revert and Apply read the prefab's own file, which has every value: they need no complete copy in memory.
+        bool readsFile = false;
+        SUBCASE("revert of an already failed copy answers from the prefab's file") {
             fixture.fail_read();
             command = "prefab.revert";
             args = core::json::object({{"entity", fixture.root}});
+            readsFile = true;
         }
-        SUBCASE("apply must not overwrite the original file") {
+        SUBCASE("apply of an already failed copy writes the complete file") {
             fixture.fail_read();
             command = "prefab.apply";
             args = core::json::object({{"entity", fixture.root}});
+            readsFile = true;
         }
         SUBCASE("a blocking read inside a batch encounters the missing blob") {
             args = core::json::object({
@@ -7460,6 +8173,17 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const u64 revision = editor.context().revision();
         const usize entries = editor.context().undo().size();
         const usize cursor = editor.context().undo().cursor();
+        if (readsFile) {
+            (void) editor.ok(command, args);
+            CHECK(editor.context().undo().size() == entries + 1);
+            const std::string now = editor.serialised_scene();
+            CHECK(occurrences(now, "from the prefab") == 1);
+            CHECK(occurrences(now, "Live edit") == (command == "prefab.revert" ? 0u : 1u));
+            const std::string file = editor_test::read_text_file(prefab_file(editor, "prefabs/cell"));
+            CHECK(occurrences(file, "from the prefab") == 1);
+            CHECK(occurrences(file, "Live edit") == (command == "prefab.apply" ? 1u : 0u));
+            return;
+        }
         // A repeat can now find the old copy LOADED at its original version.
         for (int attempt = 0; attempt < 2; ++attempt) {
             const protocol_response reply = editor.send(command, args);
@@ -7479,17 +8203,13 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.context().undo().size() == entries + 1);
         // The original instance already has the label. Both requested copies must bring their own.
         const std::string recovered = editor.serialised_scene();
-        const bool placed = command == "prefab.instantiate" || command == "editor.batch";
-        CHECK(occurrences(recovered, "from the prefab") == (placed ? 3u : 1u));
-        CHECK(occurrences(recovered, "Live edit") == (command == "prefab.revert" ? 0u : 1u));
-        if (command == "prefab.apply") {
-            const std::string applied = editor_test::read_text_file(prefab_file(editor, "prefabs/cell"));
-            CHECK(occurrences(applied, "from the prefab") == 1);
-            CHECK(occurrences(applied, "Live edit") == 1);
-        }
+        CHECK(occurrences(recovered, "from the prefab") == 3);
+        CHECK(occurrences(recovered, "Live edit") == 1);
     }
 
-    TEST_CASE("regression - #376 a refused Apply at the start of Redo keeps the entry for retry") {
+    TEST_CASE("regression - #376 Redo of an Apply needs no complete copy of the prefab in memory") {
+        // Redo puts the files of the step back as they were after it. It reads no prefab, so a copy that lost its
+        // values doesn't stop it.
         editor_test::headless_editor editor = {};
         editor_test::reload_prefab fixture(editor);
         (void) editor.create_entity("Live edit", fixture.root);
@@ -7497,47 +8217,23 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto file = prefab_file(editor, "prefabs/cell");
         const std::string original = editor_test::read_text_file(file);
         (void) editor.ok("prefab.apply", core::json::object({{"entity", fixture.root}}));
-        REQUIRE(editor_test::read_text_file(file) != original);
+        const std::string applied = editor_test::read_text_file(file);
+        REQUIRE(applied != original);
         (void) editor.ok("history.undo");
         REQUIRE(editor_test::read_text_file(file) == original);
-        // Undo removed the link Apply gave the added child. Start the refusal with that scene saved.
         (void) editor.ok("scene.save");
         fixture.strip();
         fixture.fail_read();
         const undo_stack &history = editor.context().undo();
         REQUIRE(history.can_redo());
-        REQUIRE_FALSE(editor.context().scene_dirty());
         const usize entries = history.size();
         const usize cursor = history.cursor();
-        const u64 revision = editor.context().revision();
-        const auto before = editor_test::capture_snapshot(editor);
-        const auto refused = editor.send("history.redo");
-        CHECK_FALSE(refused.ok);
-        CHECK(refused.errorCode == protocol_error_code::ASSET_NOT_FOUND);
-        CHECK(refused.errorMessage.find(fixture.id.to_string()) != std::string::npos);
-        CHECK(refused.errorDetails.root()["willSkip"].as_bool());
+        const auto redone = editor.ok("history.redo");
+        CHECK(redone.root()["applied"].as_u64() == 1);
         CHECK(history.size() == entries);
-        CHECK(history.cursor() == cursor);
-        CHECK(editor.context().revision() == revision);
-        CHECK_FALSE(editor.context().scene_dirty());
-        const auto after = editor_test::capture_snapshot(editor);
-        CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
-
-        SUBCASE("a complete reread lets the same Redo apply the edit") {
-            fixture.repair();
-            const auto retried = editor.ok("history.redo");
-            CHECK(retried.root()["applied"].as_u64() == 1);
-            CHECK(history.cursor() == cursor + 1);
-            CHECK(editor_test::read_text_file(file).find("Live edit") != std::string::npos);
-        }
-        SUBCASE("a second refusal skips that entry without applying it") {
-            const auto skipped = editor.ok("history.redo");
-            CHECK(skipped.root()["applied"].as_u64(1) == 0);
-            CHECK(skipped.root()["skipped"].size() == 1);
-            CHECK(history.size() == entries - 1);
-            CHECK_FALSE(editor.context().scene_dirty());
-            CHECK(editor_test::read_text_file(file) == original);
-        }
+        CHECK(history.cursor() == cursor + 1);
+        CHECK(editor_test::read_text_file(file) == applied);
+        CHECK(applied.find("Live edit") != std::string::npos);
     }
 
     TEST_CASE("prefab.instantiate - a loaded prefab waits for a value drag without timing out") {
@@ -7662,8 +8358,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
-    TEST_CASE("regression - code sweep F736 a prefab.instantiate or prefab.apply whose world changed before its "
-              "prefab loaded answers STALE_STATE and changes nothing") {
+    TEST_CASE("regression - code sweep F736 a prefab.instantiate whose world changed before its prefab loaded "
+              "answers STALE_STATE and changes nothing") {
         editor_test::headless_editor editor = {};
         std::string uuid = "";
         const std::string root = unloaded_prefab(editor, "prefabs/cell", uuid);
@@ -7696,10 +8392,6 @@ TEST_SUITE("editor/commands_asset_prefab") {
             (void) editor.ok("play.stop");
             (void) editor.ok("play.start");
         }
-        SUBCASE("prefab.apply after the entity left the instance") {
-            CHECK_FALSE(client.dispatch("prefab.apply", core::json::object({{"entity", root}})).has_value());
-            (void) editor.ok("prefab.unpack", core::json::object({{"entity", root}}));
-        }
         const usize entities = editor.context().has_scene() ? editor.scene().world().entity_count() : 0;
         const usize entries = editor.context().undo().size();
         const u64 revision = editor.context().revision();
@@ -7717,17 +8409,67 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
-    TEST_CASE("regression - code sweep F736 prefab.apply writes the instance as it is when its prefab has loaded") {
+    TEST_CASE("regression - code sweep F736 prefab.apply answers at once and writes the instance as it is then") {
+        // An Apply reads the prefab's file, so it needs no loaded prefab and nothing waits. What the file gets is the
+        // copy of that moment.
         editor_test::headless_editor editor = {};
         std::string uuid = "";
         const std::string root = unloaded_prefab(editor, "prefabs/cell", uuid);
+        (void) editor.ok("component.set", sprite_size_args(root, 2.5f));
         editor_test::parked_client client(editor);
-        CHECK_FALSE(client.dispatch("prefab.apply", core::json::object({{"entity", root}})).has_value());
-        // Edited after the dispatch, before the prefab has loaded: the edit is part of what is applied.
-        (void) editor.ok("component.set", sprite_size_args(root, 3.5f));
-        const protocol_response answered = client.wait();
-        REQUIRE(answered.ok);
-        CHECK(editor_test::read_text_file(prefab_file(editor, "prefabs/cell")).find("3.5") != std::string::npos);
+        const std::optional<protocol_response> answered =
+          client.dispatch("prefab.apply", core::json::object({{"entity", root}}));
+        REQUIRE(answered.has_value());
+        REQUIRE_MESSAGE(answered->ok, answered->errorMessage);
+        const std::string applied = editor_test::read_text_file(prefab_file(editor, "prefabs/cell"));
+        CHECK(applied.find("2.5") != std::string::npos);
+
+        SUBCASE("a later edit stays the copy's own change") {
+            (void) editor.ok("component.set", sprite_size_args(root, 3.5f));
+            CHECK(editor_test::read_text_file(prefab_file(editor, "prefabs/cell")) == applied);
+            CHECK(sprite_width(editor, root) == doctest::Approx(3.5f));
+            const core::json::document reverted = editor.ok("prefab.revert", core::json::object({{"entity", root}}));
+            CHECK(reverted.root()["overrides"].as_i64() == 1);
+            CHECK(sprite_width(editor, root) == doctest::Approx(2.5f));
+        }
+        SUBCASE("the copy can leave its prefab right after") {
+            (void) editor.ok("prefab.unpack", core::json::object({{"entity", root}}));
+            CHECK(editor_test::read_text_file(prefab_file(editor, "prefabs/cell")) == applied);
+            CHECK(sprite_width(editor, root) == doctest::Approx(2.5f));
+        }
+    }
+
+    TEST_CASE("prefab.revert - two Reverts under one key are undone and redone as what each of them did (#395)") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", root},
+          {"type", "sprite"},
+          {"value", core::json::object({{"size", core::json::array({0.9f, 0.9f})}})},
+        }));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/keyed"}}));
+        (void) editor.ok("component.set", sprite_size_args(root, 2.5f));
+        const usize steps = editor.context().undo().size();
+        const auto revert = [&](i64 sequence) {
+            protocol_request request = {};
+            request.id = make_id(sequence);
+            request.clientId = editor.client_id();
+            request.command = "prefab.revert";
+            request.args = core::json::object({{"entity", root}});
+            request.coalesceKey = 8;
+            const std::optional<protocol_response> response = editor.context().dispatcher().dispatch(request);
+            REQUIRE(response.has_value());
+            REQUIRE_MESSAGE(response->ok, response->errorMessage);
+        };
+        revert(1);
+        revert(2);
+        CHECK(sprite_width(editor, root) == doctest::Approx(0.9f));
+        // The second one changed nothing. Had it taken the first one's place in History, Redo would do nothing.
+        CHECK(editor.context().undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(sprite_width(editor, root) == doctest::Approx(2.5f));
+        (void) editor.ok("history.redo");
+        CHECK(sprite_width(editor, root) == doctest::Approx(0.9f));
     }
 
     TEST_CASE("regression - code sweep F736 prefab commands inside editor.batch and undo steps finish at once without "
@@ -8120,11 +8862,13 @@ TEST_SUITE("editor/commands_asset_prefab") {
               editor.ok("prefab.instantiate", core::json::object({{"prefab", uuid}}));
             const std::string_view guid = instance.root()["guids"][0].as_string();
             (void) editor.ok("scene.save");
-            const auto saved = core::json::document::parse(editor_test::read_text_file(test_scene_file(editor)));
-            CONJURE_REQUIRE_OK(saved);
-            const auto components = saved->root()["archive"]["entities"][0]["components"];
-            // Read at double precision so the old widened spelling would fail this check.
-            CHECK(components["conjure.renderer.sprite"]["size"][0].as_f64() == 0.1);
+            // The scene's file has the copy as one row and says nothing of its own about it. The old widened
+            // spelling would stand here as a change of the sprite.
+            const scene::prefab_file saved =
+              read_prefab_text_of(editor_test::read_text_file(test_scene_file(editor)), "scene");
+            REQUIRE(saved.instances.size() == 1);
+            CHECK(saved.entities.empty());
+            CHECK(saved.changes.empty());
             (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
             CHECK(editor_test::read_text_file(file) == original);
             const auto target = core::json::object({{"entity", guid}});
@@ -8180,6 +8924,41 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK(controller.last_report().reloaded == std::vector<assets::asset_id>{*id});
             CHECK(held.version() == version + 1);
         }
+    }
+
+    TEST_CASE("prefab.revert - a part brought from another instance cannot give its guid to the replacement") {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        const auto original = editor.create_entity("Nut", car);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const std::string nut = prefab_part_id(editor_test::read_text_file(prefab_file(editor, "car")), "Nut");
+        const auto copy = editor.ok("entity.duplicate", core::json::object({{"entity", car}}));
+        const std::string other(copy.root()["guids"][0].as_string());
+        const auto parts = member_guids(editor, other);
+        REQUIRE(parts.size() == 1);
+        const auto &imported = parts.front();
+        const auto id = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        // The car loses its nut, and the other copy's nut is moved under it. A part that leaves its copy loses its
+        // tie, so the car has an added entity where its own part was.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", original}}));
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", imported}, {"parent", car}}));
+        REQUIRE(prefab_link_of(editor, imported).empty());
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", car}}));
+        const auto fresh = member_guids(editor, car);
+        REQUIRE(fresh.size() == 1);
+        CHECK(fresh.front() != imported);
+        CHECK(id(imported).is_null());
+        CHECK(prefab_link_of(editor, fresh.front()) == nut);
+        CHECK(live_link(editor, fresh.front()).owner == id(car));
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        REQUIRE(editor.scene().contains(id(imported)));
+        CHECK(editor.scene().tree().parent_of(id(imported)) == id(car));
+        CHECK_FALSE(editor.scene().world().has<scene::prefab_link>(id(imported)));
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(member_guids(editor, car) == fresh);
+        CHECK(live_link(editor, fresh.front()).owner == id(car));
     }
 
     TEST_CASE("prefab.revert - drops the overrides, keeps the root's guid, name and place, and undo puts them back") {
@@ -8295,6 +9074,30 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.context().undo().revision() == before);
     }
 
+    TEST_CASE("prefab.revert - a copy on the deepest level that gets no deeper is reverted (#395)") {
+        // The refusal is for a copy that would not fit, and not for every copy that lies deep.
+        editor_test::headless_editor editor = {};
+        const auto source = editor.create_entity("Source");
+        (void) editor.ok("component.add", core::json::object({{"entity", source}, {"type", "sprite"}}));
+        (void) editor.ok("component.set", sprite_size_args(source, 1.0f));
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "leaf"}}));
+        const auto instance = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", created.root()["uuid"].as_string()}, {"name", "Twig"}
+        }));
+        const auto twig = std::string(instance.root()["guids"][0].as_string());
+        auto leaf = editor.create_entity("Root");
+        for (u32 depth = 2; depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
+            leaf = editor.create_entity("Branch", leaf);
+        }
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", twig}, {"parent", leaf}}));
+        (void) editor.ok("component.set", sprite_size_args(twig, 2.0f));
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", twig}}));
+        CHECK(sprite_width(editor, twig) == doctest::Approx(1.0f));
+        CHECK(is_instance(editor, twig));
+        (void) editor.ok("history.undo");
+        CHECK(sprite_width(editor, twig) == doctest::Approx(2.0f));
+    }
+
     TEST_CASE("prefab.revert - an entity of no instance is INVALID_ARGS and changes nothing") {
         editor_test::headless_editor editor = {};
         const std::string loose = editor.create_entity("Loose");
@@ -8309,8 +9112,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.context().undo().size() == undoBefore);
     }
 
-    TEST_CASE("prefab.revert - waits for a prefab that is not resident and reverts the instance as it is then") {
-        // Asynchronous like the other prefab commands that need the payload (code sweep F736).
+    TEST_CASE("prefab.revert - answers at once for a prefab that is not resident, without a blocking load") {
+        // A Revert reads the prefab's file, so it needs no loaded prefab and nothing waits (code sweep F736).
         editor_test::headless_editor editor = {};
         std::string uuid = "";
         const std::string root = unloaded_prefab(editor, "prefabs/cell", uuid);
@@ -8319,49 +9122,53 @@ TEST_SUITE("editor/commands_asset_prefab") {
         assets::asset_manager *manager = editor.context().assets();
         editor_test::parked_client client(editor);
         const testing::log_capture logs = {};
+        // The override the revert counts and drops.
+        (void) editor.ok("component.set", sprite_size_args(root, 3.5f));
+        REQUIRE(manager->state_of(*id) != assets::asset_state::LOADED);
         std::optional<protocol_response> immediate = std::nullopt;
         {
             // Dispatched inside a frame, where a blocking load would log its hitch WARN.
             const asset_frame_scope frame(*manager);
             immediate = client.dispatch("prefab.revert", core::json::object({{"entity", root}}));
         }
-        CHECK_FALSE(immediate.has_value());
-        CHECK(manager->state_of(*id) != assets::asset_state::LOADED);
-        // Edited after the dispatch, before the prefab has loaded: the override the revert counts and drops.
-        (void) editor.ok("component.set", sprite_size_args(root, 3.5f));
-        const protocol_response answered = client.wait();
+        REQUIRE(immediate.has_value());
+        const protocol_response &answered = *immediate;
         REQUIRE_MESSAGE(answered.ok, answered.errorMessage);
         CHECK(answered.result.root()["guid"].as_string() == root);
         CHECK(answered.result.root()["overrides"].as_i64() == 1);
         CHECK(sprite_width(editor, root) == doctest::Approx(0.9f));
         REQUIRE_FALSE(editor.context().undo().entries().empty());
         CHECK(editor.context().undo().entries().back()->label == "Revert prefab 'Cell'");
-        CHECK(manager->state_of(*id) == assets::asset_state::LOADED);
         CHECK_FALSE(logs.contains(core::log_level::WARN, "load_blocking"));
     }
 
-    TEST_CASE("prefab.revert - an instance that changed before its prefab loaded answers STALE_STATE and changes "
-              "nothing") {
+    TEST_CASE("prefab.revert - an instance that is gone when the command arrives is refused and changes nothing") {
+        // A Revert answers inside its dispatch, so nothing can change between the request and the answer. The three
+        // states a waiting Revert once met are refused where they are found.
         editor_test::headless_editor editor = {};
         std::string uuid = "";
         const std::string root = unloaded_prefab(editor, "prefabs/cell", uuid);
-        editor_test::parked_client client(editor);
-        CHECK_FALSE(client.dispatch("prefab.revert", core::json::object({{"entity", root}})).has_value());
+        protocol_error_code expected = protocol_error_code::INVALID_ARGS;
         SUBCASE("the entity left the instance") {
             (void) editor.ok("prefab.unpack", core::json::object({{"entity", root}}));
         }
         SUBCASE("the entity was destroyed") {
             (void) editor.ok("entity.destroy", core::json::object({{"entity", root}}));
+            expected = protocol_error_code::ENTITY_NOT_FOUND;
         }
         SUBCASE("the scene was closed") {
             (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+            expected = protocol_error_code::SCENE_NOT_OPEN;
         }
         const usize entities = editor.context().has_scene() ? editor.scene().world().entity_count() : 0;
         const usize entries = editor.context().undo().size();
         const u64 revision = editor.context().revision();
-        const protocol_response answered = client.wait();
-        CHECK_FALSE(answered.ok);
-        CHECK(answered.errorCode == protocol_error_code::STALE_STATE);
+        editor_test::parked_client client(editor);
+        const std::optional<protocol_response> answered =
+          client.dispatch("prefab.revert", core::json::object({{"entity", root}}));
+        REQUIRE(answered.has_value());
+        CHECK_FALSE(answered->ok);
+        CHECK(answered->errorCode == expected);
         if (editor.context().has_scene()) {
             CHECK(editor.scene().world().entity_count() == entities);
         }
@@ -9624,14 +10431,15 @@ TEST_SUITE("editor/commands_asset_prefab") {
             (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
             auto saved = core::json::document::parse_file(file);
             CONJURE_REQUIRE_OK(saved);
-            REQUIRE(saved.value().set_pointer("/archive/entities/0/components/test.stamp", core::json::object({
+            const std::string components = editor_test::components_pointer(saved.value().root(), 0);
+            REQUIRE(saved.value().set_pointer(components + "test.stamp", core::json::object({
               {"texture", moduleImage}
             })));
             const auto script = core::json::object({
               {"class", "Game.Stamp"}, {"fields", core::json::object({{"image", scriptImage}})}
             });
             REQUIRE(saved.value().set_pointer(
-              "/archive/entities/0/components/conjure.scripting.script_component",
+              components + "conjure.scripting.script_component",
               core::json::object({{"scripts", core::json::array({script})}})
             ));
             CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
@@ -9687,13 +10495,19 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto guid = editor.create_entity("Stamp");
         auto file = test_scene_file(editor);
         std::string_view path = TEST_SCENE;
+        // The file is one from before version 2: such a file can hold a component twice.
         SUBCASE("scene") {
             (void) editor.ok("scene.save");
+            core::json::writer out = {};
+            CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene(editor.scene(), out));
+            write_file(file, out.finish());
         }
         SUBCASE("prefab") {
+            const std::string older = older_prefab_text(editor, guid, "stamp");
             (void) editor.ok("prefab.create", core::json::object({{"entity", guid}, {"path", "stamp"}}));
             file = root / "stamp.prefab.json";
             path = "assets://stamp.prefab.json";
+            write_file(file, older);
         }
         (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
         auto text = editor_test::read_text_file(file);
@@ -10685,21 +11499,34 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.context().play().kept_file_edits() == 1);
 
         CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
-        // The scene is back at the snapshot, the prefab file is not.
+        // The scene is back at the snapshot and the prefab file is not: the copy, which says nothing of its own
+        // about the size, shows the file's.
         CHECK(editor.ok(
           "component.get",
           core::json::object({{"entity", root}, {"path", "sprite.size"}})
-        ).root()["value"][0].as_f32() == doctest::Approx(0.9f));
+        ).root()["value"][0].as_f32() == doctest::Approx(2.0f));
         CHECK(editor_test::read_text_file(file) == applied);
         REQUIRE(editor.context().undo().size() == historyBefore + 1);
 
+        // The copy shows what the file says after every step, once the prefab has arrived and a frame has passed.
+        const auto shown = [&]() {
+            CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+            editor.pump(1);
+            return editor.ok(
+              "component.get",
+              core::json::object({{"entity", root}, {"path", "sprite.size"}})
+            ).root()["value"][0].as_f32();
+        };
         (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) == before);
-        // The redo cannot apply again: the instance holds the snapshot's 0.9 now. It writes the applied bytes.
+        CHECK(shown() == doctest::Approx(0.9f));
+        // The redo cannot apply again: the game that held the 2.0 is over. It writes the applied bytes.
         (void) editor.ok("history.redo");
         CHECK(editor_test::read_text_file(file) == applied);
+        CHECK(shown() == doctest::Approx(2.0f));
         (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) == before);
+        CHECK(shown() == doctest::Approx(0.9f));
     }
 
     TEST_CASE("prefab.apply - while editing the redo applies the instance again") {
@@ -10723,13 +11550,18 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const undo_entry *entry = editor.context().undo().entries().back();
         REQUIRE(entry->redo.size() == 1);
         const std::string applied = editor_test::read_text_file(file);
-        CHECK(entry->redo[0].name == "asset.restore");
-        CHECK(entry->redo[0].args.root()["path"].as_string() == PATH);
-        const auto encoded = support::base64_encode(std::as_bytes(std::span(applied)));
-        CHECK(entry->redo[0].args.root()["contentBase64"].as_string() == encoded);
+        // History holds the step as the files it wrote: the prefab's file, as it was and as the Apply left it.
+        CHECK(entry->redo[0].name == "prefab.restore_files");
+        const filing::history *step = filing::kept_files(entry->redo[0].fileEdit.get());
+        REQUIRE(step != nullptr);
+        REQUIRE(step->files.size() == 1);
+        CHECK(step->files[0].path == PATH);
+        CHECK(step->files[0].before.text == before);
+        CHECK(step->files[0].after.text == applied);
+        // The one entry is the root, under the id Create gave it in the file. An Apply doesn't change that id.
         const auto guids = prefab_entry_guids(applied);
         REQUIRE(guids.size() == 1);
-        CHECK(guids.front() == root);
+        CHECK(guids == prefab_entry_guids(before));
         (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) != applied);
         CHECK(editor_test::read_text_file(file) == before);
@@ -10737,7 +11569,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor_test::read_text_file(file) == applied);
         auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
         CHECK(database.find_by_path(PATH) == id);
-        CHECK(prefab_link_of(editor, root) == root);
+        CHECK(prefab_link_of(editor, root) == guids.front());
         (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) == before);
     }
@@ -10768,6 +11600,28 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(prefab_link_of(editor, child).empty());
     }
 
+    TEST_CASE("prefab - Undo of Create gives an existing inner instance its explicit owners back") {
+        editor_test::headless_editor editor = {};
+        const auto car = editor.create_entity("Car");
+        const auto wheel = editor.create_entity("Wheel", car);
+        const auto rim = editor.create_entity("Rim", wheel);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", wheel}, {"path", "wheel"}}));
+        const auto owner = editor.scene().find_guid(core::uuid::parse(wheel).value());
+        REQUIRE(live_link(editor, rim).owner == owner);
+        // A copy inside the new prefab stays the wheel's copy: its parts keep the wheel's root as their owner. The
+        // root itself is what the car's file names by a row of its own, so it belongs to the car's copy.
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto holder = editor.scene().find_guid(core::uuid::parse(car).value());
+        CHECK(live_link(editor, wheel).owner == holder);
+        CHECK(live_link(editor, rim).owner == owner);
+        (void) editor.ok("history.undo");
+        CHECK(live_link(editor, wheel).owner == owner);
+        CHECK(live_link(editor, rim).owner == owner);
+        (void) editor.ok("history.redo");
+        CHECK(live_link(editor, wheel).owner == holder);
+        CHECK(live_link(editor, rim).owner == owner);
+    }
+
     TEST_CASE("regression - #379 prefab.apply keeps the entry guids of added and duplicated children across redo") {
         for (bool duplicate : {false, true}) {
             CAPTURE(duplicate);
@@ -10785,23 +11639,30 @@ TEST_SUITE("editor/commands_asset_prefab") {
             } else {
                 child = editor.create_entity("Arm", root);
             }
-            const std::string previousLink = duplicate ? original : "";
+            const std::string previousLink = "";   // A part copied on its own has no link until Apply.
             CHECK(prefab_link_of(editor, child) == previousLink);
             const auto target = core::json::object({{"entity", root}});
             (void) editor.ok("prefab.apply", target);
             const auto applied = editor_test::read_text_file(file);
+            // The file names its parts by ids of its own. The Apply keeps the two it had and adds one.
+            const std::string heroId = prefab_part_id(before, "Hero");
+            const std::string handId = prefab_part_id(before, "Hand");
             const auto entries = prefab_entry_guids(applied);
             REQUIRE(entries.size() == 3);
-            CHECK(entries[0] == root);
-            CHECK(entries[1] == original);
-            CHECK(entries[2] != root);
-            CHECK(entries[2] != original);
+            std::string added = {};
+            for (const std::string &entry : entries) {
+                if (entry != heroId && entry != handId) {
+                    REQUIRE(added.empty());
+                    added = entry;
+                }
+            }
+            REQUIRE_FALSE(added.empty());
             const auto checkLinks = [&](std::string_view childLink) {
-                CHECK(prefab_link_of(editor, root) == root);
-                CHECK(prefab_link_of(editor, original) == original);
+                CHECK(prefab_link_of(editor, root) == heroId);
+                CHECK(prefab_link_of(editor, original) == handId);
                 CHECK(prefab_link_of(editor, child) == childLink);
             };
-            checkLinks(entries[2]);
+            checkLinks(added);
 
             testing::log_capture logs = {};
             for (int cycle = 0; cycle < 2; ++cycle) {
@@ -10811,14 +11672,14 @@ TEST_SUITE("editor/commands_asset_prefab") {
                 checkLinks(previousLink);
                 CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
                 CHECK(editor_test::read_text_file(file) == applied);
-                checkLinks(entries[2]);
+                checkLinks(added);
             }
             CHECK_FALSE(logs.contains(core::log_level::WARN, "hero.prefab.json"));
 
             // With a missing or repeated link the next Apply would mint another entry guid.
             (void) editor.ok("prefab.apply", target);
             CHECK(prefab_entry_guids(editor_test::read_text_file(file)) == entries);
-            checkLinks(entries[2]);
+            checkLinks(added);
         }
     }
 
@@ -10852,16 +11713,582 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK_FALSE(editor.context().scene_dirty());
             cycle(false);
         }
-        SUBCASE("Play links belong to the running scene alone") {
+        SUBCASE("an Apply while playing hands the part to the prefab at Stop") {
+            const auto hands = [&]() {
+                u32 count = 0;
+                const scene::scene &scene = editor.scene();
+                const ecs::entity hero = scene.find_guid(core::uuid::parse(root).value());
+                scene.tree().for_each_in_subtree(hero, [&](ecs::entity member) {
+                    count += scene.name_of(member).to_string() == "Hand" ? 1u : 0u;
+                });
+                return count;
+            };
+            const auto file = editor.project_directory() / "assets" / "hero.prefab.json";
+            const std::string without = editor_test::read_text_file(file);
             (void) editor.ok("play.start");
             (void) editor.ok("prefab.apply", target);
-            CHECK_FALSE(prefab_link_of(editor, child).empty());
+            const std::string with = editor_test::read_text_file(file);
+            CHECK(with != without);
+            // Nothing follows in a running game: the part is the game's own until Stop.
+            CHECK(prefab_link_of(editor, child).empty());
             CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
-            CHECK_FALSE(editor.context().scene_dirty());
-            CHECK(prefab_link_of(editor, child).empty());
-            cycle(false);
-            CHECK(prefab_link_of(editor, child).empty());
+            CHECK(editor.context().scene_dirty());
+            CHECK_FALSE(prefab_link_of(editor, child).empty());
+            CHECK(hands() == 1);
+            for (std::string_view command : {"history.undo", "history.redo"}) {
+                CAPTURE(command);
+                const bool undone = command == "history.undo";
+                save();
+                CHECK(editor.ok(command).root()["applied"].as_u64() == 1);
+                CHECK(editor.context().scene_dirty());
+                CHECK(prefab_link_of(editor, child).empty() == undone);
+                CHECK(hands() == 1);
+                CHECK(editor_test::read_text_file(file) == (undone ? without : with));
+            }
         }
+    }
+
+    namespace {
+
+        /// <summary>
+        /// A saved level with two copies of the prefab "hero", whose root holds an "Arm" with a sprite.
+        /// </summary>
+        struct played_level {
+            std::string first = {};
+            std::string second = {};
+            std::filesystem::path file = {};
+
+            explicit played_level(editor_test::headless_editor &editor) {
+                first = editor.create_entity("Hero");
+                const std::string arm = editor.create_entity("Arm", first);
+                (void) editor.ok(
+                  "component.add",
+                  core::json::object({
+                    {"entity", arm},
+                    {"type", "sprite"},
+                    {"value", core::json::object({{"size", core::json::array({1.0f, 1.0f})}})},
+                  })
+                );
+                const core::json::document made =
+                  editor.ok("prefab.create", core::json::object({{"entity", first}, {"path", "hero"}}));
+                const std::string hero(made.root()["uuid"].as_string());
+                const core::json::document placed =
+                  editor.ok("prefab.instantiate", core::json::object({{"prefab", hero}}));
+                second = std::string(placed.root()["guids"][0].as_string());
+                file = editor.project_directory() / "assets" / "hero.prefab.json";
+                (void) editor.ok("scene.save");
+            }
+
+            /// <summary>
+            /// The guids of the entities called 'name' below the copy 'root', the copy itself included.
+            /// </summary>
+            [[nodiscard]] static std::vector<std::string> named(
+              editor_test::headless_editor &editor,
+              const std::string &root,
+              std::string_view name
+            ) {
+                std::vector<std::string> found = {};
+                const scene::scene &scene = editor.scene();
+                const ecs::entity copy = scene.find_guid(core::uuid::parse(root).value());
+                scene.tree().for_each_in_subtree(copy, [&](ecs::entity member) {
+                    if (scene.name_of(member).to_string() == name) {
+                        found.push_back(scene.guid_of(member).value().to_string());
+                    }
+                });
+                return found;
+            }
+
+            [[nodiscard]] static std::string one(
+              editor_test::headless_editor &editor,
+              const std::string &root,
+              std::string_view name
+            ) {
+                const std::vector<std::string> found = named(editor, root, name);
+                REQUIRE(found.size() == 1);
+                return found.front();
+            }
+        };
+
+    }   // namespace
+
+    TEST_CASE("prefab.apply - a value set before Play and applied while playing follows the prefab afterwards (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string arm = played_level::one(editor, level.first, "Arm");
+        (void) editor.ok("component.set", sprite_size_args(arm, 2.0f));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("play.start");
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        (void) editor.ok("play.stop");
+        CHECK(sprite_width(editor, arm) == doctest::Approx(2.0f));
+        const std::string other = played_level::one(editor, level.second, "Arm");
+        CHECK(sprite_width(editor, other) == doctest::Approx(2.0f));
+        // The copy the Apply came from says nothing about the size any more: a later change of the prefab reaches it.
+        (void) editor.ok("component.set", sprite_size_args(other, 3.0f));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.second}}));
+        CHECK(sprite_width(editor, arm) == doctest::Approx(3.0f));
+    }
+
+    TEST_CASE("prefab.apply - a component pinned as a whole and applied while playing follows the prefab (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string arm = played_level::one(editor, level.first, "Arm");
+        (void) editor.ok("play.start");
+        (void) editor.ok("component.set", sprite_size_args(arm, 4.0f));
+        (void) editor.ok("play.persist", core::json::object({{"entity", arm}, {"component", "sprite"}}));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        (void) editor.ok("play.stop");
+        CHECK(sprite_width(editor, arm) == doctest::Approx(4.0f));
+        const std::string other = played_level::one(editor, level.second, "Arm");
+        CHECK(sprite_width(editor, other) == doctest::Approx(4.0f));
+        // The pin is what the prefab's file has: the copy keeps no change of its own from it, and none from the
+        // prefab of before Play.
+        (void) editor.ok("component.set", sprite_size_args(other, 5.0f));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.second}}));
+        CHECK(sprite_width(editor, arm) == doctest::Approx(5.0f));
+    }
+
+    TEST_CASE("prefab.apply - a part the prefab took while playing keeps what it had before Play (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string hand = editor.create_entity("Hand", level.first);
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", hand},
+            {"type", "sprite"},
+            {"value", core::json::object({{"size", core::json::array({1.0f, 1.0f})}})},
+          })
+        );
+        const std::string finger = editor.create_entity("Finger", hand);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("play.start");
+        SUBCASE("a value the game changed stays the copy's own change") {
+            (void) editor.ok("component.set", sprite_size_args(hand, 7.0f));
+        }
+        SUBCASE("a part below it that the game destroyed stays the scene's own part") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", finger}}));
+        }
+        const bool changed = sprite_width(editor, hand) > 6.0f;
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        (void) editor.ok("play.stop");
+
+        // The copy holds the part once, as the prefab's, with the value of before Play.
+        REQUIRE(played_level::named(editor, level.first, "Hand") == std::vector<std::string>{hand});
+        CHECK_FALSE(prefab_link_of(editor, hand).empty());
+        CHECK(sprite_width(editor, hand) == doctest::Approx(1.0f));
+        // The other copy has the part as the file has it.
+        const std::string other = played_level::one(editor, level.second, "Hand");
+        CHECK(sprite_width(editor, other) == doctest::Approx(changed ? 7.0f : 1.0f));
+        // What hung below it: the prefab took it with the part, unless the game had destroyed it by then. Then it
+        // is the scene's own part still, below the part of the prefab.
+        REQUIRE(played_level::named(editor, level.first, "Finger") == std::vector<std::string>{finger});
+        CHECK(prefab_link_of(editor, finger).empty() == !changed);
+        CHECK(played_level::named(editor, level.second, "Finger").size() == (changed ? 1u : 0u));
+        const scene::scene &scene = editor.scene();
+        const ecs::entity below = scene.find_guid(core::uuid::parse(finger).value());
+        CHECK(scene.guid_of(scene.tree().parent_of(below)).value().to_string() == hand);
+
+        // Undo gives the scene its own parts back, and Redo hands them over again.
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(played_level::named(editor, level.first, "Hand") == std::vector<std::string>{hand});
+        CHECK(prefab_link_of(editor, hand).empty());
+        CHECK(played_level::named(editor, level.second, "Hand").empty());
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(played_level::named(editor, level.first, "Hand") == std::vector<std::string>{hand});
+        CHECK_FALSE(prefab_link_of(editor, hand).empty());
+        CHECK(sprite_width(editor, hand) == doctest::Approx(1.0f));
+        CHECK(played_level::named(editor, level.first, "Finger") == std::vector<std::string>{finger});
+    }
+
+    TEST_CASE("prefab.apply - a part made while playing and applied comes to the copy once, from the file (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string without = editor_test::read_text_file(level.file);
+        (void) editor.ok("play.start");
+        (void) editor.create_entity("Tail", level.first);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        CHECK(editor_test::read_text_file(level.file) != without);
+        CHECK(played_level::named(editor, level.second, "Tail").empty());
+        (void) editor.ok("play.stop");
+        const std::string tail = played_level::one(editor, level.first, "Tail");
+        CHECK_FALSE(prefab_link_of(editor, tail).empty());
+        CHECK(played_level::named(editor, level.second, "Tail").size() == 1);
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(level.file) == without);
+    }
+
+    TEST_CASE("prefab.apply - an Apply while playing marks the scene as changed and names what is there twice (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        (void) editor.create_entity("Hand", level.first);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("play.start");
+        (void) editor.create_entity("Tail", level.first);
+        REQUIRE(editor.context().unsaved_file_lines().empty());
+        // The scene's own mark is taken away again, so that only the Apply can set it.
+        editor.context().set_scene_dirty(false);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        // The prefab's file has the Hand, and the saved scene has it as its own part still. Closing the editor now
+        // has to ask. The Tail was made by the game: the saved scene never had it, so it is not there twice.
+        CHECK(editor.context().scene_dirty());
+        const std::vector<std::string> twice = {"'Hand' is in 'hero' now. Without saving, it's there twice."};
+        CHECK(editor.context().unsaved_file_lines() == twice);
+        (void) editor.ok("play.stop");
+        CHECK(editor.context().scene_dirty());
+        CHECK(editor.context().unsaved_file_lines() == twice);
+    }
+
+    TEST_CASE("prefab.apply - a part of the scene that the game hung into a copy keeps its place at Stop (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        bool fromCopy = false;
+        SUBCASE("it lay on the floor") {}
+        SUBCASE("it was the other copy's own part") {
+            fromCopy = true;
+        }
+        const std::string sword =
+          fromCopy ? editor.create_entity("Sword", level.second) : editor.create_entity("Sword");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("play.start");
+        // The game hangs the Sword into the first copy's arm (a pick-up), and the copy is applied.
+        const std::string arm = played_level::one(editor, level.first, "Arm");
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", sword}, {"parent", arm}}));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        (void) editor.ok("play.stop");
+
+        const auto parent_of = [&editor](const std::string &guid) {
+            const scene::scene &scene = editor.scene();
+            const ecs::entity entity = scene.find_guid(core::uuid::parse(guid).value());
+            REQUIRE_FALSE(entity.is_null());
+            return scene.tree().parent_of(entity);
+        };
+        // The scene's Sword is where it was before Play, and is nobody's part of a prefab.
+        const scene::scene &scene = editor.scene();
+        const ecs::entity second = scene.find_guid(core::uuid::parse(level.second).value());
+        CHECK(parent_of(sword) == (fromCopy ? second : parent_of(level.first)));
+        CHECK(prefab_link_of(editor, sword).empty());
+        // The applied copy has the prefab's own Sword, from the file, and so has the other copy.
+        const std::string own = played_level::one(editor, level.first, "Sword");
+        CHECK(own != sword);
+        CHECK_FALSE(prefab_link_of(editor, own).empty());
+        CHECK(played_level::named(editor, level.second, "Sword").size() == (fromCopy ? 2u : 1u));
+        // Undo takes the prefab's Sword out of the copies again, and the scene's own stays.
+        // The step is one over the prefab's file alone: the copies follow once it has arrived and a frame passed.
+        const auto follow = [&editor]() {
+            CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+            editor.pump(1);
+        };
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        follow();
+        CHECK(played_level::named(editor, level.first, "Sword").empty());
+        CHECK(parent_of(sword) == (fromCopy ? second : parent_of(level.first)));
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        follow();
+        CHECK(played_level::named(editor, level.first, "Sword").size() == 1);
+        CHECK(parent_of(sword) == (fromCopy ? second : parent_of(level.first)));
+    }
+
+    TEST_CASE("prefab.apply - a part stays the scene's own when the prefab's file lost it again before Stop (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string hand = editor.create_entity("Hand", level.first);
+        (void) editor.ok("scene.save");
+        const std::string without = editor_test::read_text_file(level.file);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        auto &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine().context().jobs);
+        (void) editor.ok("play.start");
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        REQUIRE(editor_test::read_text_file(level.file) != without);
+        // Another program puts the prefab's file back while the game runs (a checkout), and the editor's watcher
+        // sees it as it sees any file that changes.
+        assets::polling_file_watcher watcher(database.vfs(), jobs);
+        assets::hot_reload_controller controller(database, manager, watcher, jobs);
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        write_file(level.file, without);
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        controller.update();
+        manager.flush();
+
+        const testing::log_capture logs = {};
+        (void) editor.ok("play.stop");
+        // No file has the Hand but the scene's: it stays the copy's own part there, and the Console says why.
+        CHECK(played_level::named(editor, level.first, "Hand") == std::vector<std::string>{hand});
+        CHECK(prefab_link_of(editor, hand).empty());
+        CHECK(played_level::named(editor, level.second, "Hand").empty());
+        CHECK(logs.contains(core::log_level::WARN, "the prefab no longer has 1 part(s) it took while playing"));
+        CHECK(editor.context().unsaved_file_lines().empty());
+    }
+
+    TEST_CASE("prefab.apply - a part made while playing is taken back by Undo and comes again with Redo (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string without = editor_test::read_text_file(level.file);
+        (void) editor.ok("play.start");
+        (void) editor.create_entity("Tail", level.first);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        const std::string with = editor_test::read_text_file(level.file);
+        (void) editor.ok("play.stop");
+        // The scene of before Play never had the Tail: Undo leaves it in neither copy, and Redo in both, once. The
+        // step is one over the prefab's file alone, so the copies follow once it has arrived and a frame passed.
+        const auto follow = [&editor]() {
+            CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+            editor.pump(1);
+        };
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        follow();
+        CHECK(editor_test::read_text_file(level.file) == without);
+        CHECK(played_level::named(editor, level.first, "Tail").empty());
+        CHECK(played_level::named(editor, level.second, "Tail").empty());
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        follow();
+        CHECK(editor_test::read_text_file(level.file) == with);
+        for (const std::string &copy : {level.first, level.second}) {
+            CAPTURE(copy);
+            const std::vector<std::string> tails = played_level::named(editor, copy, "Tail");
+            REQUIRE(tails.size() == 1);
+            CHECK_FALSE(prefab_link_of(editor, tails.front()).empty());
+        }
+    }
+
+    TEST_CASE("prefab.apply - two prefabs applied in one Play are one step for Undo and Redo (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string pet = editor.create_entity("Pet");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", pet},
+            {"type", "sprite"},
+            {"value", core::json::object({{"size", core::json::array({1.0f, 1.0f})}})},
+          })
+        );
+        const core::json::document made =
+          editor.ok("prefab.create", core::json::object({{"entity", pet}, {"path", "pet"}}));
+        const core::json::document placed =
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", made.root()["uuid"].as_string()}}));
+        const std::string otherPet(placed.root()["guids"][0].as_string());
+        const std::string hand = editor.create_entity("Hand", level.first);
+        (void) editor.ok("scene.save");
+        const std::filesystem::path petFile = editor.project_directory() / "assets" / "pet.prefab.json";
+        const std::array<std::string, 2> before = {
+          editor_test::read_text_file(level.file), editor_test::read_text_file(petFile)
+        };
+        const auto on_disk = [&]() {
+            return std::array<std::string, 2>{
+              editor_test::read_text_file(level.file), editor_test::read_text_file(petFile)
+            };
+        };
+        (void) editor.ok("play.start");
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        (void) editor.ok("component.set", sprite_size_args(pet, 3.0f));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", pet}}));
+        const std::array<std::string, 2> applied = on_disk();
+        REQUIRE(applied[0] != before[0]);
+        REQUIRE(applied[1] != before[1]);
+        CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 2);
+        // The pet's half is one over its file alone: its copies follow once it has arrived and a frame passed.
+        const auto shown = [&](bool taken) {
+            CAPTURE(taken);
+            CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+            editor.pump(1);
+            CHECK(played_level::named(editor, level.first, "Hand") == std::vector<std::string>{hand});
+            CHECK(prefab_link_of(editor, hand).empty() == !taken);
+            CHECK(played_level::named(editor, level.second, "Hand").size() == (taken ? 1u : 0u));
+            CHECK(sprite_width(editor, otherPet) == doctest::Approx(taken ? 3.0f : 1.0f));
+        };
+        CHECK(on_disk() == applied);
+        shown(true);
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(on_disk() == before);
+        shown(false);
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(on_disk() == applied);
+        shown(true);
+    }
+
+    TEST_CASE("prefab.apply - an Apply of a Play is redone after another Play in between (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string hand = editor.create_entity("Hand", level.first);
+        (void) editor.ok("scene.save");
+        const std::string without = editor_test::read_text_file(level.file);
+        (void) editor.ok("play.start");
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        const std::string with = editor_test::read_text_file(level.file);
+        (void) editor.ok("play.stop");
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        REQUIRE(editor_test::read_text_file(level.file) == without);
+        REQUIRE(prefab_link_of(editor, hand).empty());
+        // A Play that changes no file leaves the step where it was.
+        (void) editor.ok("play.start");
+        CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 0);
+        CHECK(played_level::named(editor, level.first, "Hand") == std::vector<std::string>{hand});
+        CHECK(prefab_link_of(editor, hand).empty());
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(level.file) == with);
+        CHECK(played_level::named(editor, level.first, "Hand") == std::vector<std::string>{hand});
+        CHECK_FALSE(prefab_link_of(editor, hand).empty());
+        CHECK(played_level::named(editor, level.second, "Hand").size() == 1);
+    }
+
+    TEST_CASE("prefab.apply - an Apply while playing in a scene that was never saved hands the part over (#395)") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("Hero");
+        (void) editor.create_entity("Arm", first);
+        const core::json::document made =
+          editor.ok("prefab.create", core::json::object({{"entity", first}, {"path", "hero"}}));
+        const core::json::document placed =
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", made.root()["uuid"].as_string()}}));
+        const std::string second(placed.root()["guids"][0].as_string());
+        const std::string hand = editor.create_entity("Hand", first);
+        const std::filesystem::path file = editor.project_directory() / "assets" / "hero.prefab.json";
+        const std::string without = editor_test::read_text_file(file);
+        // No Save: the scene has no text on disk that names its parts.
+        (void) editor.ok("play.start");
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", first}}));
+        const std::string with = editor_test::read_text_file(file);
+        REQUIRE(with != without);
+        (void) editor.ok("play.stop");
+        const auto shown = [&](bool taken) {
+            CAPTURE(taken);
+            CHECK(played_level::named(editor, first, "Hand") == std::vector<std::string>{hand});
+            CHECK(prefab_link_of(editor, hand).empty() == !taken);
+            CHECK(played_level::named(editor, second, "Hand").size() == (taken ? 1u : 0u));
+        };
+        shown(true);
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(file) == without);
+        shown(false);
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(file) == with);
+        shown(true);
+        // The scene can be saved, and what is saved opens with the part once.
+        (void) editor.ok("scene.save");
+        CHECK(editor.context().unsaved_file_lines().empty());
+    }
+
+    TEST_CASE("prefab.apply - a copy that shows a prefab that changed while playing is refused (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string arm = played_level::one(editor, level.first, "Arm");
+        (void) editor.ok("play.start");
+        (void) editor.ok("component.set", sprite_size_args(arm, 2.0f));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        const std::string applied = editor_test::read_text_file(level.file);
+        // The same copy a second time, and the other copy: both still show the prefab of before.
+        for (const std::string &copy : {level.first, level.second}) {
+            CAPTURE(copy);
+            (void) editor.ok("component.set", sprite_size_args(played_level::one(editor, copy, "Arm"), 9.0f));
+            const auto refused = editor.send("prefab.apply", core::json::object({{"entity", copy}}));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::WRONG_PLAY_STATE);
+            const std::string_view text = "'hero' was changed while playing. Pin what you changed on this copy, "
+                                          "stop the game, and then apply it.";
+            CHECK(refused.errorMessage.find(text) != std::string::npos);
+            CHECK(editor_test::read_text_file(level.file) == applied);
+        }
+        CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
+        CHECK(sprite_width(editor, arm) == doctest::Approx(2.0f));
+        // Stopped, the copies show the prefab of today, and an Apply goes again.
+        (void) editor.ok("component.set", sprite_size_args(arm, 3.0f));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        CHECK(sprite_width(editor, played_level::one(editor, level.second, "Arm")) == doctest::Approx(3.0f));
+    }
+
+    TEST_CASE("prefab.apply - a copy with a wheel inside that shows a changed wheel is refused while playing (#395)") {
+        editor_test::headless_editor editor = {};
+        const std::string wheel = editor.create_entity("Wheel");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", wheel},
+            {"type", "sprite"},
+            {"value", core::json::object({{"size", core::json::array({1.0f, 1.0f})}})},
+          })
+        );
+        const core::json::document made =
+          editor.ok("prefab.create", core::json::object({{"entity", wheel}, {"path", "wheel"}}));
+        const std::string car = editor.create_entity("Car");
+        (void) editor.ok(
+          "prefab.instantiate",
+          core::json::object({{"prefab", made.root()["uuid"].as_string()}, {"parent", car}})
+        );
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        (void) editor.ok("scene.save");
+        const std::filesystem::path carFile = editor.project_directory() / "assets" / "car.prefab.json";
+        const std::string carBefore = editor_test::read_text_file(carFile);
+        (void) editor.ok("play.start");
+        // The wheel that stands alone is applied. The wheel inside the car still shows the wheel of before.
+        (void) editor.ok("component.set", sprite_size_args(wheel, 2.0f));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", wheel}}));
+        const std::string horn = editor.create_entity("Horn", car);
+        const auto refused = editor.send("prefab.apply", core::json::object({{"entity", car}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::WRONG_PLAY_STATE);
+        // The sentence names the prefab somebody changed, not the car that changed with it.
+        const std::string_view text = "'wheel' was changed while playing. Pin what you changed on this copy, "
+                                      "stop the game, and then apply it.";
+        CHECK(refused.errorMessage.find(text) != std::string::npos);
+        CHECK(editor_test::read_text_file(carFile) == carBefore);
+        CHECK(prefab_link_of(editor, horn).empty());
+        CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
+        // Stopped, the car shows the wheel of today, and an Apply goes again.
+        const std::string cap = editor.create_entity("Cap", car);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", car}}));
+        CHECK_FALSE(prefab_link_of(editor, cap).empty());
+        CHECK(editor_test::read_text_file(carFile) != carBefore);
+    }
+
+    TEST_CASE("prefab.apply - a second Apply on copies the game placed is refused (#395)") {
+        editor_test::headless_editor editor = {};
+        const std::string made = editor.create_entity("Enemy");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", made},
+            {"type", "sprite"},
+            {"value", core::json::object({{"size", core::json::array({1.0f, 1.0f})}})},
+          })
+        );
+        const core::json::document created =
+          editor.ok("prefab.create", core::json::object({{"entity", made}, {"path", "enemy"}}));
+        const std::string enemy(created.root()["uuid"].as_string());
+        // The level holds no enemy, and is opened as it was saved: its text names no version of that prefab.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", made}}));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        const std::filesystem::path file = editor.project_directory() / "assets" / "enemy.prefab.json";
+        (void) editor.ok("play.start");
+        const auto place = [&]() {
+            const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", enemy}}));
+            return std::string(placed.root()["guids"][0].as_string());
+        };
+        const std::string first = place();
+        const std::string second = place();
+        (void) editor.ok("component.set", sprite_size_args(first, 2.0f));
+        (void) editor.create_entity("Horn", first);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", first}}));
+        const std::string applied = editor_test::read_text_file(file);
+        // The second copy shows the enemy of before. Applied, it would take the size back and the Horn out. The
+        // first copy does not show its own Apply either: nothing follows in a running game.
+        for (const std::string &copy : {second, first}) {
+            CAPTURE(copy);
+            (void) editor.ok("component.set", sprite_size_args(copy, 9.0f));
+            const auto refused = editor.send("prefab.apply", core::json::object({{"entity", copy}}));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::WRONG_PLAY_STATE);
+            // Not the sentence of a copy the level holds: pinning does not help a copy that comes back whole.
+            const std::string_view text = "'enemy' was changed while playing, and this copy may be older. Stop the "
+                                          "game, and then change the prefab itself.";
+            CHECK(refused.errorMessage.find(text) != std::string::npos);
+            CHECK(editor_test::read_text_file(file) == applied);
+        }
+        CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(file) == applied);
     }
 
     TEST_CASE("regression - #379 two prefab applies can both be undone and redone after adding a child") {
@@ -10921,8 +12348,10 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto wheelFile = files / "wheel.prefab.json";
         const auto entries = prefab_entry_guids(editor_test::read_text_file(wheelFile));
         REQUIRE(entries.size() == 2);
-        CHECK(entries[0] == source);
-        CHECK(entries[1] == rim);
+        // The wheel's file names its two parts by ids of its own, and the copies' parts link to those.
+        const std::string wheelPart = prefab_part_id(editor_test::read_text_file(wheelFile), "wheel");
+        const std::string rimPart = prefab_part_id(editor_test::read_text_file(wheelFile), "rim");
+        (void) rim;
 
         const auto car = editor.create_entity("car");
         (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
@@ -10936,16 +12365,24 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE(members.size() == 4);
         // A member of the car after both wheels still needs its own link at the right archive index.
         const auto door = editor.create_entity("door", car);
+        // A wheel the scene holds names the wheel's root. One the car's file holds is named by its row there.
+        std::vector<std::string> rows = {};
         const auto checkWheels = [&]() {
             manager.flush();
             CHECK(prefab_entry_guids(editor_test::read_text_file(wheelFile)) == entries);
             for (usize index : {0u, 2u}) {
                 CAPTURE(index);
-                CHECK(prefab_link_of(editor, members[index]) == source);
-                CHECK(prefab_link_of(editor, members[index + 1]) == rim);
+                const std::string rootLink = prefab_link_of(editor, members[index]);
+                if (rows.empty()) {
+                    CHECK(rootLink == wheelPart);
+                } else {
+                    CHECK(std::ranges::find(rows, rootLink) != rows.end());
+                }
+                CHECK(prefab_link_of(editor, members[index + 1]) == rimPart);
                 const auto guid = core::uuid::parse(members[index]);
                 REQUIRE(guid.has_value());
-                const auto count = support::prefab_override_count(editor.scene(), editor.scene().find_guid(*guid));
+                // Counted as the Inspector counts it: by the scene's text.
+                const auto count = support::prefab_override_count(editor.context(), editor.scene().find_guid(*guid));
                 CONJURE_REQUIRE_OK(count);
                 CHECK(count.value() == 0);
             }
@@ -10953,18 +12390,28 @@ TEST_SUITE("editor/commands_asset_prefab") {
         checkWheels();
         (void) editor.ok("prefab.apply", core::json::object({{"entity", car}}));
         const auto applied = editor_test::read_text_file(carFile);
-        const auto carEntries = prefab_entry_guids(applied);
-        REQUIRE(carEntries.size() == 6);
-        CHECK(prefab_link_of(editor, door) == carEntries.back());
+        // The car's file has its two own entities, and each wheel as one row.
+        const scene::prefab_file carText = read_prefab_text_of(applied, "car");
+        REQUIRE(carText.entities.size() == 2);
+        REQUIRE(carText.instances.size() == 2);
+        const std::string doorPart = prefab_part_id(applied, "door");
+        CHECK(prefab_link_of(editor, door) == doorPart);
+        const std::vector<std::string> inCar = {
+          carText.instances[0].guid.to_string(), carText.instances[1].guid.to_string()
+        };
+        rows = inCar;
         checkWheels();
+        CHECK(prefab_link_of(editor, members[0]) != prefab_link_of(editor, members[2]));
 
         CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
         CHECK(editor_test::read_text_file(carFile) == before);
         CHECK(prefab_link_of(editor, door).empty());
+        rows.clear();
         checkWheels();
         CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
         CHECK(editor_test::read_text_file(carFile) == applied);
-        CHECK(prefab_link_of(editor, door) == carEntries.back());
+        CHECK(prefab_link_of(editor, door) == doorPart);
+        rows = inCar;
         checkWheels();
 
         const auto next = editor.ok("prefab.apply", core::json::object({{"entity", members[2]}}));
@@ -10973,63 +12420,85 @@ TEST_SUITE("editor/commands_asset_prefab") {
         checkWheels();
     }
 
-    TEST_CASE("regression - #379 applying a wheel linked to a car entry refuses to change the wheel prefab") {
-        for (bool fromCopy : {false, true}) {
-            CAPTURE(fromCopy);
-            editor_test::headless_editor editor = {};
-            const auto source = editor.create_entity("wheel");
-            (void) editor.create_entity("rim", source);
-            const auto wheel = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "wheel"}}));
-            const auto wheelId = wheel.root()["uuid"].as_string();
-            const auto car = editor.create_entity("car");
-            const auto create = core::json::object({{"entity", car}, {"path", "car"}});
-            std::string nested = {};
-            if (!fromCopy) {
-                (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", wheelId}, {"parent", car}}));
-                (void) editor.ok("prefab.create", create);
-                const auto members = member_guids(editor, car);
-                REQUIRE(members.size() == 2);
-                nested = members[0];
-            } else {
-                // In the car file, only the first occurrence can use the wheel's own entry guids.
-                const auto created = editor.ok("prefab.create", create);
-                (void) editor.ok(
-                  "prefab.instantiate",
-                  core::json::object({{"prefab", wheelId}, {"parent", car}, {"count", 2}})
-                );
-                (void) editor.ok("prefab.apply", core::json::object({{"entity", car}}));
-                const auto copy = editor.ok(
-                  "prefab.instantiate",
-                  core::json::object({{"prefab", created.root()["uuid"].as_string()}})
-                );
-                REQUIRE(copy.root()["guids"].size() == 1);
-                const auto members = member_guids(editor, std::string(copy.root()["guids"][0].as_string()));
-                REQUIRE(members.size() == 4);
-                nested = members[2];
-            }
-            REQUIRE(is_instance(editor, nested));
-            const auto link = prefab_link_of(editor, nested);
-            REQUIRE_FALSE(link.empty());
-            REQUIRE(link != source);
+    TEST_CASE("regression - #379 applying a wheel inside a car changes the wheel prefab and leaves the car's file "
+      "alone") {
+        editor_test::headless_editor editor = {};
+        const auto source = editor.create_entity("wheel");
+        (void) editor.create_entity("rim", source);
+        const auto wheel = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "wheel"}}));
+        const auto wheelId = wheel.root()["uuid"].as_string();
+        const auto car = editor.create_entity("car");
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", wheelId}, {"parent", car}}));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto members = member_guids(editor, car);
+        REQUIRE(members.size() == 2);
+        const std::string nested = members[0];
+        REQUIRE(is_instance(editor, nested));
+        const auto link = prefab_link_of(editor, nested);
+        REQUIRE_FALSE(link.empty());
+        REQUIRE(link != source);
+        const auto files = editor.project_directory() / "assets";
+        const std::string carBefore = editor_test::read_text_file(files / "car.prefab.json");
+        const std::string wheelBefore = editor_test::read_text_file(files / "wheel.prefab.json");
 
-            (void) editor.ok("scene.save");
-            REQUIRE_FALSE(editor.context().scene_dirty());
-            const auto before = editor_test::capture_snapshot(editor);
-            const auto revision = editor.context().revision();
-            const auto size = editor.context().undo().size();
-            const auto cursor = editor.context().undo().cursor();
-            const auto result = editor.send("prefab.apply", core::json::object({{"entity", nested}}));
-            CHECK_FALSE(result.ok);
-            CHECK(result.errorCode == protocol_error_code::INVALID_ARGS);
-            CHECK_MESSAGE(result.errorMessage.find("wheel") != std::string::npos, result.errorMessage);
-            CHECK_MESSAGE(result.errorMessage.find("car") != std::string::npos, result.errorMessage);
-            CHECK(editor.context().revision() == revision);
-            CHECK(editor.context().undo().size() == size);
-            CHECK(editor.context().undo().cursor() == cursor);
-            CHECK_FALSE(editor.context().scene_dirty());
-            const auto after = editor_test::capture_snapshot(editor);
-            CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
-        }
+        // The wheel is the wheel's copy inside the car's copy, so it is applied to the wheel.
+        (void) editor.ok("entity.rename", core::json::object({{"entity", members[1]}, {"name", "wide rim"}}));
+        const auto size = editor.context().undo().size();
+        const auto result = editor.ok("prefab.apply", core::json::object({{"entity", nested}}));
+        CHECK(result.root()["uuid"].as_string() == wheelId);
+        CHECK(editor.context().undo().size() == size + 1);
+        const std::string wheelAfter = editor_test::read_text_file(files / "wheel.prefab.json");
+        CHECK(wheelAfter != wheelBefore);
+        CHECK(wheelAfter.find("wide rim") != std::string::npos);
+        CHECK(editor_test::read_text_file(files / "car.prefab.json") == carBefore);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(files / "wheel.prefab.json") == wheelBefore);
+        CHECK(editor_test::read_text_file(files / "car.prefab.json") == carBefore);
+    }
+
+    TEST_CASE("regression - #379 a wheel in a placed car is the wheel's copy, and applying it changes the wheel "
+      "prefab") {
+        editor_test::headless_editor editor = {};
+        const auto source = editor.create_entity("wheel");
+        (void) editor.create_entity("rim", source);
+        const auto wheel = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "wheel"}}));
+        const auto wheelId = wheel.root()["uuid"].as_string();
+        const auto car = editor.create_entity("car");
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        (void) editor.ok(
+          "prefab.instantiate",
+          core::json::object({{"prefab", wheelId}, {"parent", car}, {"count", 2}})
+        );
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", car}}));
+        const auto copy = editor.ok(
+          "prefab.instantiate",
+          core::json::object({{"prefab", created.root()["uuid"].as_string()}})
+        );
+        REQUIRE(copy.root()["guids"].size() == 1);
+        const auto members = member_guids(editor, std::string(copy.root()["guids"][0].as_string()));
+        REQUIRE(members.size() == 4);
+        const std::string nested = members[2];
+        REQUIRE(is_instance(editor, nested));
+        // The second wheel in the car's copy is the wheel's copy too. Its root is named by the row the car's file
+        // has for it, and its parts link into the wheel.
+        const scene::prefab_file carText = read_prefab_text_of(
+          editor_test::read_text_file(editor.project_directory() / "assets" / "car.prefab.json"), "car"
+        );
+        REQUIRE(carText.instances.size() == 2);
+        const std::string rootLink = prefab_link_of(editor, nested);
+        CHECK(std::ranges::any_of(carText.instances, [&](const scene::file_instance &instance) {
+            return instance.guid.to_string() == rootLink;
+        }));
+        CHECK(prefab_link_of(editor, members[3]) == prefab_part_id(
+          editor_test::read_text_file(editor.project_directory() / "assets" / "wheel.prefab.json"), "rim"
+        ));
+
+        // So it is applied like a wheel that stands by itself, and the wheel prefab changes.
+        (void) editor.ok("entity.rename", core::json::object({{"entity", members[3]}, {"name", "wide rim"}}));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", nested}}));
+        const std::string written =
+          editor_test::read_text_file(editor.project_directory() / "assets" / "wheel.prefab.json");
+        CHECK(written.find("wide rim") != std::string::npos);
     }
 
     TEST_CASE("regression - #395 Apply does not write a prefab into one that it already contains") {
@@ -11152,8 +12621,9 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto wheelFile = files / "wheel.prefab.json";
         const auto wheelEntries = prefab_entry_guids(editor_test::read_text_file(wheelFile));
         REQUIRE(wheelEntries.size() == 2);
-        CHECK(wheelEntries[0] == source);
-        CHECK(wheelEntries[1] == rim);
+        // The wheel's file names its two parts by ids of its own, and every copy's parts link to those.
+        const std::string wheelPart = prefab_part_id(editor_test::read_text_file(wheelFile), "Wheel");
+        const std::string rimPart = prefab_part_id(editor_test::read_text_file(wheelFile), "Rim");
 
         const auto car = editor.create_entity("Car");
         (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", wheelId}, {"parent", car}}));
@@ -11163,8 +12633,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(members[1] != rim);
         const auto checkWheel = [&]() {
             CHECK(is_instance(editor, members[0]));
-            CHECK(prefab_link_of(editor, members[0]) == source);
-            CHECK(prefab_link_of(editor, members[1]) == rim);
+            CHECK(prefab_link_of(editor, members[0]) == wheelPart);
+            CHECK(prefab_link_of(editor, members[1]) == rimPart);
         };
         checkWheel();
         const auto created = editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
@@ -11200,8 +12670,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto applied = editor.ok("prefab.apply", core::json::object({{"entity", members[0]}}));
         CHECK(applied.root()["uuid"].as_string() == wheelId);
         CHECK(prefab_entry_guids(editor_test::read_text_file(wheelFile)) == wheelEntries);
-        CHECK(prefab_link_of(editor, source) == source);
-        CHECK(prefab_link_of(editor, rim) == rim);
+        CHECK(prefab_link_of(editor, source) == wheelPart);
+        CHECK(prefab_link_of(editor, rim) == rimPart);
         checkWheel();
     }
 
@@ -11259,8 +12729,9 @@ TEST_SUITE("editor/commands_asset_prefab") {
             checkOutside();
             CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
             CHECK(is_instance(editor, root));
-            CHECK(prefab_link_of(editor, root) == root);
-            CHECK(prefab_link_of(editor, child) == child);
+            // The parts are named by their ids in the prefab's file.
+            CHECK(prefab_link_of(editor, root) == prefab_part_id(outside, "Hero"));
+            CHECK(prefab_link_of(editor, child) == prefab_part_id(outside, "Hand"));
             checkOutside();
             CHECK(editor.ok("history.redo", two).root()["applied"].as_u64() == 2);
             CHECK(editor_test::read_text_file(file) == applied);
@@ -11915,15 +13386,15 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE(first.size() == 6);
 
         SUBCASE("the member guids are fixed version 8 uuids of the RFC variant, each its own") {
-            // Nested members keep their nested link (Pair, Left, Right of pair), so each link appears twice: ordinal 0
-            // in the first pair instance, 1 in the second.
+            // A member's guid is derived from the root's guid and the member's path through the prefabs: the row
+            // of its pair in outer's file, then its id in pair's file. So the two pairs' members differ.
             const std::array<std::string_view, 6> expected = {
-                "83368dc3-3284-8ed9-bf07-06bb01caa3ed",
-                "d234a38b-4599-871a-8fde-d372dcf27ecf",
-                "2132b953-58ae-8f5b-96f4-31f82291502d",
-                "643bc6ba-2795-84b8-aa22-e4a6046773cb",
-                "f12f6a94-5089-813b-87de-ad8647350aad",
-                "0237f24a-4dbf-853a-bcae-8500b819f90f",
+                "56f55c07-de1e-8e3f-91ce-920ce86e7ff1",
+                "6af4af47-e936-8d94-ad9e-7e934dca74a7",
+                "481fb411-f466-86d1-91c3-e1b3c39ccc8d",
+                "d4f74dc5-198c-81c8-9c2d-7d43f57e26a7",
+                "e39d4dd8-4200-8ca8-ae42-e92a8d6a7baf",
+                "e64384c1-1c34-8985-8416-4b072ff54ce5",
             };
             for (usize index = 0; index < first.size(); ++index) {
                 CAPTURE(index);
@@ -12231,7 +13702,13 @@ TEST_SUITE("editor/commands_asset_prefab") {
             const auto text = editor_test::read_text_file(prefab_file(editor, "models/rig"));
             const auto document = core::json::document::parse(text);
             CONJURE_REQUIRE_OK(document);
-            const auto entries = document.value().root()["archive"]["entities"];
+            // The generator's file gives each node a link to itself. A file of today, which an Apply writes, holds
+            // no links.
+            const core::result<u32> version = scene::read_file_version(document.value().root());
+            CONJURE_REQUIRE_OK(version);
+            const bool generated = version.value() < scene::NESTED_FORMAT_VERSION;
+            const core::json::document own = editor_test::own_entities(document.value().root());
+            const auto entries = own.root();
             REQUIRE(entries.size() == names.size());
             std::vector<std::string> ids = {};
             for (usize index = 0; index < names.size(); ++index) {
@@ -12241,7 +13718,9 @@ TEST_SUITE("editor/commands_asset_prefab") {
                 const auto parsed = core::uuid::parse(id);
                 REQUIRE(parsed.has_value());
                 CHECK_FALSE(parsed->is_null());
-                CHECK(components["conjure.scene.prefab_link"]["assetGuid"].as_string() == id);
+                if (generated) {
+                    CHECK(components["conjure.scene.prefab_link"]["assetGuid"].as_string() == id);
+                }
                 CHECK(std::find(ids.begin(), ids.end(), id) == ids.end());
                 ids.push_back(id);
             }
@@ -12802,20 +14281,26 @@ TEST_SUITE("editor/commands_asset_prefab") {
             const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
             return info.root()["components"]["conjure.scene.local_transform"]["position"][0].as_f32();
         };
-        CHECK(prefab_link_of(editor, members.front()) == before[1]);
-        CHECK(position(members.front()) == doctest::Approx(17.0f));
-        const auto rootId = core::uuid::parse(root);
-        REQUIRE(rootId.has_value());
-        const auto changes = scene::prefab::diff(editor.scene(), editor.scene().find_guid(*rootId));
-        CONJURE_REQUIRE_OK(changes);
-        const auto hasChange = [&](const std::string &id, scene::entity_diff_kind kind) {
-            return std::ranges::any_of(changes->entries, [&](const auto &change) {
-                return change.assetGuid.to_string() == id && change.kind == kind;
-            });
-        };
-        using kind = scene::entity_diff_kind;
-        CHECK(hasChange(before[1], keepBoth ? kind::MODIFIED : kind::ADDED));
-        CHECK(hasChange(after.back(), kind::REMOVED));
+        // The placed copy was saved as a copy of the prefab, so it follows the model's new version.
+        const auto shown = member_guids(editor, root);
+        REQUIRE(shown.size() == after.size() - 1);
+        CHECK((std::find(shown.begin(), shown.end(), members.front()) != shown.end()) == keepBoth);
+        if (keepBoth) {
+            // The authored child kept its id: it is the same entity, with the change the copy made.
+            CHECK(prefab_link_of(editor, members.front()) == before[1]);
+            CHECK(position(members.front()) == doctest::Approx(17.0f));
+        } else {
+            // Its part left the prefab, and so the copy. The namesake is another part: it shows what the model
+            // says, and the copy's change is not on it.
+            CHECK_FALSE(editor.send("entity.get", core::json::object({{"entity", members.front()}})).ok);
+            CHECK(prefab_link_of(editor, shown.front()) == after[1]);
+        }
+        // The part that arrived is in the copy as the prefab has it.
+        CHECK(prefab_link_of(editor, shown.back()) == after.back());
+        CHECK(position(shown.back()) == doctest::Approx(splitBefore ? 3.0f : 0.0f));
+        // The change stays in the scene's file, for the day the model brings its part back.
+        (void) editor.ok("scene.save");
+        CHECK(editor_test::read_text_file(test_scene_file(editor)).find(before[1]) != std::string::npos);
         const auto fresh = member_guids(editor, place());
         REQUIRE(fresh.size() == after.size() - 1);
         CHECK(prefab_link_of(editor, fresh.back()) == after.back());
@@ -12878,9 +14363,19 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto members = member_guids(editor, car);
         REQUIRE(members.size() == 4);
         (void) editor.ok("prefab.apply", core::json::object({{"entity", car}}));
-        for (usize index = 0; index < members.size(); ++index) {
-            CHECK(prefab_link_of(editor, members[index]) == entries[index % entries.size()]);
+        // A rig the car's file holds is named by its row there, and its wheel by the rig's own part.
+        const scene::prefab_file carText =
+          read_prefab_text_of(editor_test::read_text_file(prefab_file(editor, "car")), "car");
+        REQUIRE(carText.instances.size() == 2);
+        const std::vector<std::string> rows = {
+          carText.instances[0].guid.to_string(), carText.instances[1].guid.to_string()
+        };
+        for (const usize index : {0u, 2u}) {
+            CAPTURE(index);
+            CHECK(std::ranges::find(rows, prefab_link_of(editor, members[index])) != rows.end());
+            CHECK(prefab_link_of(editor, members[index + 1]) == entries[1]);
         }
+        CHECK(prefab_link_of(editor, members[0]) != prefab_link_of(editor, members[2]));
         (void) editor.ok("prefab.apply", core::json::object({{"entity", members[2]}}));
         const auto applied = model_prefab_ids(editor, {"Rig", "Wheel"});
         CHECK(applied == entries);
@@ -12890,12 +14385,11 @@ TEST_SUITE("editor/commands_asset_prefab") {
         );
         const auto nested = member_guids(editor, std::string(copy.root()["guids"][0].as_string()));
         REQUIRE(nested.size() == 4);
-        REQUIRE(prefab_link_of(editor, nested[2]) != entries[0]);
-        const auto file = editor.project_directory() / "assets" / "models" / "rig.prefab.json";
-        const auto contents = editor_test::read_text_file(file);
-        CHECK(editor.fail("prefab.apply", core::json::object({{"entity", nested[2]}})) ==
-          protocol_error_code::INVALID_ARGS);
-        CHECK(editor_test::read_text_file(file) == contents);
+        // The rig in the car's copy is the rig's copy, named by its row in the car's file. It is applied like the
+        // one above, and the prefab keeps the ids of its parts.
+        CHECK(std::ranges::find(rows, prefab_link_of(editor, nested[2])) != rows.end());
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", nested[2]}}));
+        CHECK(model_prefab_ids(editor, {"Rig", "Wheel"}) == entries);
     }
 
     TEST_CASE("regression - model prefab preserves matching branches and replaces a renamed subtree") {
@@ -12962,15 +14456,35 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(prefab_link_of(editor, fresh[0]) == after[1]);   // Cap
         CHECK(prefab_link_of(editor, fresh[5]) == after[6]);   // Panel
         CHECK(is_instance(editor, root));
-        CHECK(member_guids(editor, root) == members);
-        const auto info = editor.ok("entity.get", core::json::object({{"entity", members[1]}}));
-        const auto components = info.root()["components"];
-        CHECK(components["conjure.scene.prefab_link"]["assetGuid"].as_string() == before[2]);
-        CHECK(components["conjure.scene.local_transform"]["position"][0].as_f32() == doctest::Approx(17.0f));
+        // The placed copy follows the model's new version. A part that kept its id is the same entity: Left, and
+        // the Right branch with the change on its Blade.
+        const auto shown = member_guids(editor, root);
+        REQUIRE(shown.size() == after.size() - 1);
+        for (const usize index : {0u, 3u, 4u, 5u}) {
+            CAPTURE(index);
+            CHECK(std::find(shown.begin(), shown.end(), members[index]) != shown.end());
+        }
         const auto right = editor.ok("entity.get", core::json::object({{"entity", members[4]}}));
         const auto kept = right.root()["components"];
         CHECK(kept["conjure.scene.prefab_link"]["assetGuid"].as_string() == after[3]);
         CHECK(kept["conjure.scene.local_transform"]["position"][0].as_f32() == doctest::Approx(23.0f));
+        // The Blade below the old Left and its Bolt left the prefab, and so the copy. The change that Blade had is
+        // on no part: Panel and the Bolt below it show what the model says.
+        for (const usize index : {1u, 2u}) {
+            CAPTURE(index);
+            CHECK(std::find(shown.begin(), shown.end(), members[index]) == shown.end());
+        }
+        usize arrived = 0;
+        for (const std::string &member : shown) {
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", member}}));
+            const auto components = info.root()["components"];
+            const auto link = components["conjure.scene.prefab_link"]["assetGuid"].as_string();
+            if (link == after[6] || link == after[7]) {
+                ++arrived;
+                CHECK(components["conjure.scene.local_transform"]["position"][0].as_f32() == doctest::Approx(0.0f));
+            }
+        }
+        CHECK(arrived == 2);
     }
 
     TEST_CASE("regression - model prefab never gives C the override of A when mesh zero is reused") {
@@ -13026,22 +14540,18 @@ TEST_SUITE("editor/commands_asset_prefab") {
             return info.root()["components"]["conjure.scene.local_transform"]["position"][0].as_f32();
         };
         CHECK(position(fresh.front()) == doctest::Approx(3.0f));
-        CHECK(position(members.front()) == doctest::Approx(17.0f));
-        CHECK(prefab_link_of(editor, members.front()) == before[1]);
 
-        // Check the already placed instance against the new asset. C is absent there, never modified by A.
-        const auto rootId = core::uuid::parse(root);
-        REQUIRE(rootId.has_value());
-        const auto changes = scene::prefab::diff(editor.scene(), editor.scene().find_guid(*rootId));
-        CONJURE_REQUIRE_OK(changes);
-        bool absent = false;
-        for (const auto &entry : changes.value().entries) {
-            if (entry.assetGuid.to_string() == after[1]) {
-                CHECK(entry.kind == scene::entity_diff_kind::REMOVED);
-                absent = true;
-            }
-        }
-        CHECK(absent);
+        // The copy that was placed before follows the model. A's part left the prefab, and so the copy: C is
+        // there as the model has it, and the change A had is not on it.
+        const auto shown = member_guids(editor, root);
+        REQUIRE(shown.size() == 1);
+        CHECK(shown.front() != members.front());
+        CHECK_FALSE(editor.send("entity.get", core::json::object({{"entity", members.front()}})).ok);
+        CHECK(prefab_link_of(editor, shown.front()) == after[1]);
+        CHECK(position(shown.front()) == doctest::Approx(3.0f));
+        // A's change stays in the scene's file, for the day the model brings its part back.
+        (void) editor.ok("scene.save");
+        CHECK(editor_test::read_text_file(test_scene_file(editor)).find(before[1]) != std::string::npos);
     }
 
     TEST_CASE("asset.reimport - an unnamed or generated model prefab root keeps its id when the pair changes name") {
@@ -13200,4 +14710,5765 @@ TEST_SUITE("editor/commands_asset_prefab") {
         (void) editor.ok("history.redo");
         CHECK_FALSE(std::filesystem::exists(file));
     }
+
+    TEST_CASE("regression - #507 an Apply that is refused marks no part of the scene as changed") {
+        // A wheel that holds a car cannot be applied while the car holds the wheel. Finding that out reads the
+        // markers of the wheel and of the car below it and the car's link, and a read must not look like a change to
+        // whoever asks what changed since.
+        editor_test::headless_editor editor = {};
+        const std::string wheel = editor.create_entity("Wheel");
+        const std::string wheelId(
+          editor.ok("prefab.create", core::json::object({{"entity", wheel}, {"path", "wheel"}})).root()["uuid"]
+            .as_string()
+        );
+        const std::string car = editor.create_entity("Car");
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", wheelId}, {"parent", car}}));
+        const std::string carId(
+          editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}})).root()["uuid"]
+            .as_string()
+        );
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", carId}, {"parent", wheel}}));
+        REQUIRE(placed.root()["guids"].size() == 1);
+        scene::scene &level = editor.scene();
+        ecs::world &world = level.world();
+        const ecs::entity outer = level.find_guid(core::uuid::parse(wheel).value());
+        const ecs::entity inner = level.find_guid(core::uuid::parse(placed.root()["guids"][0].as_string()).value());
+        REQUIRE(world.has<scene::prefab_instance>(outer));
+        REQUIRE(world.has<scene::prefab_instance>(inner));
+        const u64 since = world.bump_version();
+        (void) world.bump_version();
+
+        editor.log().allow_errors();
+        CHECK(
+          editor.fail("prefab.apply", core::json::object({{"entity", wheel}})) == protocol_error_code::INVALID_ARGS
+        );
+
+        const u64 outerMarker = column_version(world, outer, level.ids().prefabInstance);
+        const u64 innerMarker = column_version(world, inner, level.ids().prefabInstance);
+        const u64 innerLink = column_version(world, inner, level.ids().prefabLink);
+        CHECK(outerMarker != 0);
+        CHECK(innerMarker != 0);
+        CHECK(innerLink != 0);
+        CHECK(outerMarker <= since);
+        CHECK(innerMarker <= since);
+        CHECK(innerLink <= since);
+    }
+
+    /*=======================================================================*/
+    // Steps by the Scene's Text (#395)
+
+    namespace {
+        constexpr std::string_view TEXT_BOX = "33333333-0000-4000-8000-000000000011";
+        constexpr std::string_view TEXT_COPY = "33333333-0000-4000-8000-000000000012";
+        constexpr std::string_view TEXT_BOLT = "33333333-0000-4000-8000-000000000013";
+        constexpr std::string_view TEXT_HUB = "33333333-0000-4000-8000-000000000014";
+
+        /// <summary>
+        /// An editor with a version 2 scene open that holds a copy ("Spare") of a version 2 wheel prefab. The
+        /// scene says two things about the copy: its rim is called "Wide Rim", and a bolt hangs on the rim.
+        /// </summary>
+        struct wheel_level {
+            std::string wheel = {};         // the prefab's uuid
+            std::filesystem::path file = {};    // the prefab's file
+            ecs::entity spare = {};
+            ecs::entity rim = {};
+
+            [[nodiscard]] static scene::prefab_path path_of(std::initializer_list<std::string_view> ids) {
+                scene::prefab_path path = {};
+                for (const std::string_view id : ids) {
+                    path.ids.push_back(core::uuid::parse(id).value());
+                }
+                return path;
+            }
+
+            // What a version 1 file says about an entity, as a version 2 file holds it for an own part.
+            [[nodiscard]] static core::json::document own_components(const core::json::value &components) {
+                core::json::document kept = core::json::document::object();
+                for (const auto [type, value] : components.members()) {
+                    if (type != "conjure.scene.guid" && type != "conjure.scene.parent" &&
+                      type != "conjure.scene.prefab_link" && type != "conjure.scene.prefab_instance") {
+                        kept.set(type, value);
+                    }
+                }
+                return kept;
+            }
+
+            explicit wheel_level(editor_test::headless_editor &editor) {
+                const std::string wheelRoot = editor.create_entity("Wheel");
+                (void) editor.create_entity("Rim", wheelRoot);
+                wheel = std::string(
+                  editor.ok("prefab.create", core::json::object({{"entity", wheelRoot}, {"path", "wheel"}}))
+                    .root()["uuid"].as_string()
+                );
+                (void) editor.ok("scene.save");
+                const auto sceneFile = test_scene_file(editor);
+                (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+                const auto saved = core::json::document::parse_file(sceneFile);
+                CONJURE_REQUIRE_OK(saved);
+
+                // The wheel's file as a prefab that names its parts: the same two entities.
+                file = editor.project_directory() / "assets" / "wheel.prefab.json";
+                const auto made = core::json::document::parse_file(file);
+                CONJURE_REQUIRE_OK(made);
+                const core::json::document entities = made_entities(made.value());
+                const auto parts = entities.root();
+                REQUIRE(parts.size() == 2);
+                const std::string rootId(parts[0]["components"]["conjure.scene.guid"]["value"].as_string());
+                const std::string rimId(parts[1]["components"]["conjure.scene.guid"]["value"].as_string());
+                scene::prefab_file prefab = {};
+                prefab.kind = scene::prefab_file_kind::PREFAB;
+                prefab.name = "wheel";
+                scene::file_entity root = {};
+                root.guid = core::uuid::parse(rootId).value();
+                root.components = own_components(parts[0]["components"]);
+                scene::file_entity rimPart = {};
+                rimPart.guid = core::uuid::parse(rimId).value();
+                rimPart.place.parent = path_of({rootId});
+                rimPart.place.order = 1024;
+                rimPart.components = own_components(parts[1]["components"]);
+                prefab.entities.push_back(std::move(root));
+                prefab.entities.push_back(std::move(rimPart));
+                const core::result<std::string> prefabText = scene::write_prefab_file(prefab);
+                CONJURE_REQUIRE_OK(prefabText);
+                write_file(file, prefabText.value());
+                (void) editor.ok("asset.reimport", core::json::object({{"asset", wheel}}));
+
+                scene::prefab_file level = {};
+                level.kind = scene::prefab_file_kind::SCENE;
+                level.name = std::string(saved.value().root()["name"].as_string());
+                level.settings = core::json::document::from_value(saved.value().root()["settings"]);
+                scene::file_entity box = {};
+                box.guid = core::uuid::parse(TEXT_BOX).value();
+                box.components = core::json::document::parse(R"({"conjure.scene.name":{"value":"Box"}})").value();
+                scene::file_entity bolt = {};
+                bolt.guid = core::uuid::parse(TEXT_BOLT).value();
+                bolt.place.parent = path_of({TEXT_COPY, rimId});
+                bolt.place.order = 1024;
+                bolt.components = core::json::document::parse(R"({"conjure.scene.name":{"value":"Bolt"}})").value();
+                level.entities.push_back(std::move(box));
+                level.entities.push_back(std::move(bolt));
+                scene::file_instance copy = {};
+                copy.guid = core::uuid::parse(TEXT_COPY).value();
+                copy.prefab = core::uuid::parse(wheel).value();
+                copy.name = "Spare";
+                copy.place.order = 1024;
+                level.instances.push_back(std::move(copy));
+                scene::file_change wide = {};
+                wide.part = path_of({TEXT_COPY, rimId});
+                wide.components =
+                  core::json::document::parse(R"({"conjure.scene.name":{"set":{"value":"Wide Rim"}}})").value();
+                level.changes.push_back(std::move(wide));
+                const core::result<std::string> levelText = scene::write_prefab_file(level);
+                CONJURE_REQUIRE_OK(levelText);
+                write_file(sceneFile, levelText.value());
+
+                (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+                scene::scene &open = editor.scene();
+                spare = open.find_guid(core::uuid::parse(TEXT_COPY).value());
+                REQUIRE(open.world().is_alive(spare));
+                REQUIRE(open.tree().children_of(spare).size() == 1);
+                rim = open.tree().children_of(spare).front();
+                REQUIRE(open.name_of(rim).to_string() == "Wide Rim");
+                REQUIRE(bolt_of(editor) != ecs::NULL_ENTITY);
+                REQUIRE(open.tree().parent_of(bolt_of(editor)) == rim);
+            }
+
+            [[nodiscard]] static ecs::entity bolt_of(editor_test::headless_editor &editor) {
+                return editor.scene().find_guid(core::uuid::parse(TEXT_BOLT).value());
+            }
+        };
+
+        constexpr std::string_view TEXT_CAR = "33333333-0000-4000-8000-000000000015";
+        constexpr std::string_view TEXT_FRONT = "33333333-0000-4000-8000-000000000016";
+        constexpr std::string_view TEXT_LATE = "33333333-0000-4000-8000-000000000017";
+        constexpr std::string_view TEXT_CAR_BOLT = "33333333-0000-4000-8000-000000000018";
+        constexpr std::string_view TYRE = "33333333-0000-4000-8000-0000000000a1";
+        constexpr std::string_view TYRE_ROOT = "33333333-0000-4000-8000-0000000000a2";
+        constexpr std::string_view TYRE_TREAD = "33333333-0000-4000-8000-0000000000a3";
+
+        [[nodiscard]] scene::prefab_file read_text(const std::filesystem::path &file, std::string_view name) {
+            const auto parsed = core::json::document::parse(editor_test::read_text_file(file));
+            CONJURE_REQUIRE_OK(parsed);
+            core::result<scene::prefab_file> text = scene::read_prefab_file(parsed.value().root(), name);
+            CONJURE_REQUIRE_OK(text);
+            return std::move(text).value();
+        }
+
+        void write_text(const std::filesystem::path &file, const scene::prefab_file &text) {
+            const core::result<std::string> written = scene::write_prefab_file(text);
+            CONJURE_REQUIRE_OK(written);
+            write_file(file, written.value());
+        }
+
+        [[nodiscard]] core::json::document components(std::string_view text) {
+            auto parsed = core::json::document::parse(text);
+            CONJURE_REQUIRE_OK(parsed);
+            return std::move(parsed).value();
+        }
+
+        [[nodiscard]] scene::prefab_file parse_text(std::string_view text, std::string_view name) {
+            const auto parsed = core::json::document::parse(text);
+            CONJURE_REQUIRE_OK(parsed);
+            core::result<scene::prefab_file> file = scene::read_prefab_file(parsed.value().root(), name);
+            CONJURE_REQUIRE_OK(file);
+            return std::move(file).value();
+        }
+
+        // The level of wheel_level gets one more copy, "Late", of the prefab with this id, and is opened again.
+        // Returns the copy's root. Entities found before are not the ones of the scene any more.
+        ecs::entity add_late_copy(editor_test::headless_editor &editor, std::string_view prefab) {
+            (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+            scene::prefab_file text = read_text(test_scene_file(editor), "level");
+            scene::file_instance late = {};
+            late.guid = core::uuid::parse(TEXT_LATE).value();
+            late.prefab = core::uuid::parse(prefab).value();
+            late.name = "Late";
+            late.place.order = 2048;
+            text.instances.push_back(std::move(late));
+            write_text(test_scene_file(editor), text);
+            (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+            const ecs::entity root = editor.scene().find_guid(core::uuid::parse(TEXT_LATE).value());
+            REQUIRE(editor.scene().world().is_alive(root));
+            return root;
+        }
+
+        // A prefab file "tyre" that nobody can read, and a prefab "garage" that holds a copy of it, "Tyre". The
+        // level of wheel_level is open afterwards. Errors are logged from here on. Returns the garage's uuid.
+        [[nodiscard]] std::string garage_with_tyre(editor_test::headless_editor &editor) {
+            assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            write_file(prefab_file(editor, "tyre"), "{");
+            core::result<assets::asset_meta> meta =
+              assets::parse_asset_meta(editor_test::read_text_file(prefab_meta_file(editor, "wheel")));
+            CONJURE_REQUIRE_OK(meta);
+            meta.value().id = core::uuid::parse(TYRE).value();
+            write_file(prefab_meta_file(editor, "tyre"), assets::serialize_asset_meta(meta.value()));
+            editor.log().allow_errors();
+            CONJURE_REQUIRE_OK(database.scan());
+            (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+            (void) editor.ok("scene.new", core::json::object({{"name", "Hall"}}));
+            const std::string body = editor.create_entity("Garage");
+            const std::string garage(
+              editor.ok("prefab.create", core::json::object({{"entity", body}, {"path", "garage"}}))
+                .root()["uuid"].as_string()
+            );
+            (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+            const auto made = core::json::document::parse_file(prefab_file(editor, "garage"));
+            CONJURE_REQUIRE_OK(made);
+            const core::json::document entities = made_entities(made.value());
+            const auto parts = entities.root();
+            const std::string bodyId(parts[0]["components"]["conjure.scene.guid"]["value"].as_string());
+            scene::prefab_file text = {};
+            text.kind = scene::prefab_file_kind::PREFAB;
+            text.name = "garage";
+            scene::file_entity root = {};
+            root.guid = core::uuid::parse(bodyId).value();
+            root.components = wheel_level::own_components(parts[0]["components"]);
+            text.entities.push_back(std::move(root));
+            scene::file_instance inside = {};
+            inside.guid = core::uuid::parse(TEXT_FRONT).value();
+            inside.prefab = core::uuid::parse(TYRE).value();
+            inside.name = "Tyre";
+            inside.place.parent = wheel_level::path_of({bodyId});
+            inside.place.order = 1024;
+            text.instances.push_back(std::move(inside));
+            write_text(prefab_file(editor, "garage"), text);
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", garage}}));
+            (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+            return garage;
+        }
+
+        // The wheel's file with a hub under its root, after its rim: somebody else's change of the file.
+        [[nodiscard]] scene::prefab_file wheel_with_hub(scene::prefab_file wheel) {
+            REQUIRE(wheel.entities.size() == 2);
+            scene::file_entity hub = {};
+            hub.guid = core::uuid::parse(TEXT_HUB).value();
+            hub.place.parent.ids.push_back(wheel.entities.front().guid);
+            hub.place.order = 2048;
+            hub.components = components(R"({"conjure.scene.name":{"value":"Hub"}})");
+            wheel.entities.push_back(std::move(hub));
+            return wheel;
+        }
+
+        [[nodiscard]] scene::prefab_file wheel_with_hub(const wheel_level &level) {
+            return wheel_with_hub(read_text(level.file, "wheel"));
+        }
+
+        /// <summary>
+        /// The level of wheel_level with a car beside the spare wheel: a copy ("Car") of a version 2 car prefab that
+        /// holds a copy of the wheel, "Front". The scene says two things about the wheel in the car: it is called
+        /// "Front Left", and its rim "Worn Rim". The scene is opened again, so the entities are these.
+        /// </summary>
+        struct car_level {
+            std::string prefab = {};        // the car prefab's uuid
+            ecs::entity car = {};
+            ecs::entity wheel = {};         // the wheel in the car
+            ecs::entity rim = {};           // and its rim
+            ecs::entity spare = {};
+            ecs::entity spareRim = {};
+
+            // The car prefab alone: its uuid. No scene is open afterwards.
+            [[nodiscard]] static std::string make_prefab(
+              editor_test::headless_editor &editor, const wheel_level &level
+            ) {
+                (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+                (void) editor.ok("scene.new", core::json::object({{"name", "Workshop"}}));
+                const std::string body = editor.create_entity("Car");
+                const std::string prefab(
+                  editor.ok("prefab.create", core::json::object({{"entity", body}, {"path", "car"}}))
+                    .root()["uuid"].as_string()
+                );
+                (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+                const std::filesystem::path carFile = editor.project_directory() / "assets" / "car.prefab.json";
+                const auto made = core::json::document::parse_file(carFile);
+                CONJURE_REQUIRE_OK(made);
+                const core::json::document entities = made_entities(made.value());
+                const auto parts = entities.root();
+                REQUIRE(parts.size() == 1);
+                const std::string bodyId(parts[0]["components"]["conjure.scene.guid"]["value"].as_string());
+                scene::prefab_file carText = {};
+                carText.kind = scene::prefab_file_kind::PREFAB;
+                carText.name = "car";
+                scene::file_entity root = {};
+                root.guid = core::uuid::parse(bodyId).value();
+                root.components = wheel_level::own_components(parts[0]["components"]);
+                carText.entities.push_back(std::move(root));
+                scene::file_instance front = {};
+                front.guid = core::uuid::parse(TEXT_FRONT).value();
+                front.prefab = core::uuid::parse(level.wheel).value();
+                front.name = "Front";
+                front.place.parent = wheel_level::path_of({bodyId});
+                front.place.order = 1024;
+                carText.instances.push_back(std::move(front));
+                write_text(carFile, carText);
+                (void) editor.ok("asset.reimport", core::json::object({{"asset", prefab}}));
+                return prefab;
+            }
+
+            car_level(editor_test::headless_editor &editor, const wheel_level &level) {
+                prefab = make_prefab(editor, level);
+                const std::string rimId = read_text(level.file, "wheel").entities[1].guid.to_string();
+                scene::prefab_file text = read_text(test_scene_file(editor), "level");
+                scene::file_instance copy = {};
+                copy.guid = core::uuid::parse(TEXT_CAR).value();
+                copy.prefab = core::uuid::parse(prefab).value();
+                copy.name = "Car";
+                copy.place.order = 2048;
+                text.instances.push_back(std::move(copy));
+                scene::file_change left = {};
+                left.part = wheel_level::path_of({TEXT_CAR, TEXT_FRONT});
+                left.components = components(R"({"conjure.scene.name":{"set":{"value":"Front Left"}}})");
+                text.changes.push_back(std::move(left));
+                scene::file_change worn = {};
+                worn.part = wheel_level::path_of({TEXT_CAR, TEXT_FRONT, rimId});
+                worn.components = components(R"({"conjure.scene.name":{"set":{"value":"Worn Rim"}}})");
+                text.changes.push_back(std::move(worn));
+                write_text(test_scene_file(editor), text);
+                (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+
+                scene::scene &open = editor.scene();
+                car = open.find_guid(core::uuid::parse(TEXT_CAR).value());
+                REQUIRE(open.world().is_alive(car));
+                REQUIRE(open.tree().children_of(car).size() == 1);
+                wheel = open.tree().children_of(car).front();
+                REQUIRE(open.name_of(wheel).to_string() == "Front Left");
+                REQUIRE(open.tree().children_of(wheel).size() == 1);
+                rim = open.tree().children_of(wheel).front();
+                REQUIRE(open.name_of(rim).to_string() == "Worn Rim");
+                spare = open.find_guid(core::uuid::parse(TEXT_COPY).value());
+                REQUIRE(open.world().is_alive(spare));
+                REQUIRE(open.tree().children_of(spare).size() == 1);
+                spareRim = open.tree().children_of(spare).front();
+                REQUIRE(open.name_of(spareRim).to_string() == "Wide Rim");
+            }
+        };
+
+        // What the editor would write for the open scene now.
+        [[nodiscard]] std::string text_now(editor_test::headless_editor &editor) {
+            core::result<std::string> text = editor.context().write_scene(nullptr);
+            CONJURE_REQUIRE_OK(text);
+            return std::move(text).value();
+        }
+    }
+
+    TEST_CASE("prefab.revert - by the scene's text: the copy's entities stay through Revert, Undo, and Redo") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const auto target = core::json::object({{"entity", TEXT_COPY}});
+        const core::uuid boltId = core::uuid::parse(TEXT_BOLT).value();
+        const core::uuid copyId = core::uuid::parse(TEXT_COPY).value();
+        (void) editor.ok(
+          "selection.set",
+          core::json::object({{"entities", core::json::array({TEXT_BOLT, TEXT_COPY})}})
+        );
+        REQUIRE(editor.context().selection().contains(boltId));
+
+        const core::json::document reverted = editor.ok("prefab.revert", target);
+        // The rim's name and the bolt: two things the scene said about the copy.
+        CHECK(reverted.root()["overrides"].as_i64(-1) == 2);
+        // The bolt is gone, and nothing that is gone stays selected.
+        CHECK_FALSE(editor.context().selection().contains(boltId));
+        CHECK(editor.context().selection().contains(copyId));
+        CHECK(reverted.root()["guid"].as_string() == TEXT_COPY);
+        REQUIRE(open.world().is_alive(level.rim));
+        CHECK(open.find_guid(core::uuid::parse(TEXT_COPY).value()) == level.spare);
+        CHECK(open.tree().children_of(level.spare).front() == level.rim);
+        CHECK(open.name_of(level.rim).to_string() == "Rim");
+        CHECK(open.name_of(level.spare).to_string() == "Spare");
+        CHECK(wheel_level::bolt_of(editor).is_null());
+        // The editor keeps the text the scene has now: the next step and the next Save start from it.
+        const std::shared_ptr<const scene::scene_text> kept = editor.context().kept_scene_text();
+        REQUIRE(kept != nullptr);
+        CHECK(kept->file.changes.empty());
+        CHECK(kept->file.entities.size() == 1);
+        CHECK(editor.ok("prefab.revert", target).root()["overrides"].as_i64(-1) == 0);
+        (void) editor.ok("history.undo");
+
+        // Undo brings the same entities back to what the scene said, and the bolt comes back under its guid.
+        (void) editor.ok("history.undo");
+        REQUIRE(open.world().is_alive(level.rim));
+        CHECK(open.tree().children_of(level.spare).front() == level.rim);
+        CHECK(open.name_of(level.rim).to_string() == "Wide Rim");
+        const ecs::entity bolt = wheel_level::bolt_of(editor);
+        REQUIRE(open.world().is_alive(bolt));
+        CHECK(open.tree().parent_of(bolt) == level.rim);
+        CHECK(open.name_of(bolt).to_string() == "Bolt");
+
+        (void) editor.ok("history.redo");
+        REQUIRE(open.world().is_alive(level.rim));
+        CHECK(open.name_of(level.rim).to_string() == "Rim");
+        CHECK(wheel_level::bolt_of(editor).is_null());
+
+        // What was reverted is what the file says after a Save.
+        (void) editor.ok("scene.save");
+        const auto saved = core::json::document::parse_file(test_scene_file(editor));
+        CONJURE_REQUIRE_OK(saved);
+        CHECK(saved.value().root()["version"].as_i64() == 2);
+        CHECK(saved.value().root()["changes"].size() == 0);
+        CHECK(saved.value().root()["entities"].size() == 1);
+    }
+
+    TEST_CASE("prefab.revert - by the scene's text: a change of the prefab's file is no change of the copy") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        // The wheel gets a hub in its file. The open copy was joined with the wheel as it was, and what the scene
+        // says about the copy is still the rim's name and the bolt, whatever the copy lacks beside today's wheel.
+        const auto parsed = core::json::document::parse(editor_test::read_text_file(level.file));
+        CONJURE_REQUIRE_OK(parsed);
+        core::result<scene::prefab_file> wheel = scene::read_prefab_file(parsed.value().root(), "wheel");
+        CONJURE_REQUIRE_OK(wheel);
+        REQUIRE(wheel.value().entities.size() == 2);
+        scene::file_entity hub = {};
+        hub.guid = core::uuid::parse(TEXT_HUB).value();
+        hub.place.parent.ids.push_back(wheel.value().entities.front().guid);
+        hub.place.order = 2048;
+        hub.components = core::json::document::parse(R"({"conjure.scene.name":{"value":"Hub"}})").value();
+        wheel.value().entities.push_back(std::move(hub));
+        const core::result<std::string> text = scene::write_prefab_file(wheel.value());
+        CONJURE_REQUIRE_OK(text);
+        write_file(level.file, text.value());
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+
+        const core::json::document reverted =
+          editor.ok("prefab.revert", core::json::object({{"entity", TEXT_COPY}}));
+        CHECK(reverted.root()["overrides"].as_i64(-1) == 2);
+        CHECK(wheel_level::bolt_of(editor).is_null());
+        CHECK(editor.scene().name_of(level.rim).to_string() == "Rim");
+    }
+
+    TEST_CASE("prefab.unpack - by the scene's text: the copy's entities become the scene's own, and back") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const ecs::entity bolt = wheel_level::bolt_of(editor);
+        REQUIRE(open.world().has<scene::prefab_instance>(level.spare));
+
+        const core::json::document unpacked = editor.ok("prefab.unpack", core::json::object({{"entity", TEXT_COPY}}));
+        CHECK(unpacked.root()["guid"].as_string() == TEXT_COPY);
+        CHECK(unpacked.root()["entities"].as_i64(-1) == 3);
+        // What one sees stays: the same three entities, with the names they had.
+        REQUIRE(open.world().is_alive(level.rim));
+        REQUIRE(open.world().is_alive(bolt));
+        CHECK_FALSE(open.world().has<scene::prefab_instance>(level.spare));
+        CHECK_FALSE(open.world().has<scene::prefab_link>(level.rim));
+        CHECK(open.tree().children_of(level.spare).front() == level.rim);
+        CHECK(open.name_of(level.rim).to_string() == "Wide Rim");
+        CHECK(open.tree().parent_of(bolt) == level.rim);
+        // The scene keeps the name each part had in the copy, for whoever still names it that way.
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(editor.context().kept_scene_text().get()).pendingNames.empty());
+        CHECK(CONJURE_REQUIRE_NOT_NULL(editor.context().kept_scene_text().get()).file.instances.empty());
+
+        (void) editor.ok("history.undo");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(editor.context().kept_scene_text().get()).pendingNames.empty());
+        REQUIRE(open.world().is_alive(level.rim));
+        REQUIRE(open.world().is_alive(bolt));
+        const scene::prefab_instance &marker =
+          CONJURE_REQUIRE_NOT_NULL(open.world().get<const scene::prefab_instance>(level.spare));
+        CHECK(marker.prefab.id().to_string() == level.wheel);
+        CHECK(scene::prefab::link_owner(open, level.rim) == level.spare);
+        CHECK(open.name_of(level.rim).to_string() == "Wide Rim");
+
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(open.world().has<scene::prefab_instance>(level.spare));
+        CHECK(open.tree().children_of(level.spare).front() == level.rim);
+    }
+
+    TEST_CASE("prefab.unpack - recursive is refused while a prefab inside the copy cannot be read (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        // The level holds a garage: in it an entity stands for a tyre whose file nobody can read.
+        const std::string garage = garage_with_tyre(editor);
+        const ecs::entity copy = add_late_copy(editor, garage);
+        scene::scene &open = editor.scene();
+        REQUIRE(open.tree().children_of(copy).size() == 1);
+        const std::string before = text_now(editor);
+        const u64 revision = editor.context().revision();
+
+        const auto response =
+          editor.send("prefab.unpack", core::json::object({{"entity", TEXT_LATE}, {"recursive", true}}));
+        CAPTURE(response.errorMessage);
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorMessage.find("'tyre' can't be read. Put its file back first.") != std::string::npos);
+        // Nothing was taken apart on the way to the refusal.
+        CHECK(editor.context().revision() == revision);
+        CHECK(open.world().has<scene::prefab_instance>(copy));
+        CHECK(text_now(editor) == before);
+        CHECK(editor.context().undo().size() == 0);
+        // The garage alone can be unpacked: what stands for the tyre stays connected.
+        (void) editor.ok("prefab.unpack", core::json::object({{"entity", TEXT_LATE}}));
+        CHECK_FALSE(open.world().has<scene::prefab_instance>(copy));
+        CHECK(open.world().has<scene::prefab_instance>(open.tree().children_of(copy).front()));
+    }
+
+    TEST_CASE("prefab.unpack - a copy whose prefab cannot be read is refused with the file's name") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+
+        // A prefab file that nobody can read, and a copy of it in the level: the scene shows a placeholder.
+        write_file(prefab_file(editor, "tyre"), "{");
+        core::result<assets::asset_meta> meta =
+          assets::parse_asset_meta(editor_test::read_text_file(prefab_meta_file(editor, "wheel")));
+        CONJURE_REQUIRE_OK(meta);
+        meta.value().id = core::uuid::parse(TYRE).value();
+        write_file(prefab_meta_file(editor, "tyre"), assets::serialize_asset_meta(meta.value()));
+        editor.log().allow_errors();
+        CONJURE_REQUIRE_OK(database.scan());
+        const ecs::entity placeholder = add_late_copy(editor, TYRE);
+        scene::scene &open = editor.scene();
+        REQUIRE(open.tree().children_of(placeholder).empty());
+        const std::string before = text_now(editor);
+        const u64 revision = editor.context().revision();
+
+        for (const std::string_view command : {"prefab.unpack", "prefab.revert"}) {
+            CAPTURE(command);
+            const auto response = editor.send(command, core::json::object({{"entity", TEXT_LATE}}));
+            CAPTURE(response.errorMessage);
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorMessage.find("'tyre' can't be read. Put its file back first.") != std::string::npos);
+        }
+        CHECK(editor.context().revision() == revision);
+        CHECK(open.world().has<scene::prefab_instance>(placeholder));
+        CHECK(text_now(editor) == before);
+        CHECK(editor.context().undo().size() == 0);
+    }
+
+    TEST_CASE("prefab.revert - by the scene's text: a file that changed says nothing about its other copy") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        // The level holds a second copy of the wheel, about which it says nothing.
+        const ecs::entity other = add_late_copy(editor, level.wheel);
+        scene::scene &open = editor.scene();
+        REQUIRE(open.tree().children_of(other).size() == 1);
+        const auto about_the_other = [&]() {
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            const scene::prefab_path prefix = wheel_level::path_of({TEXT_LATE});
+            return std::count_if(text.changes.begin(), text.changes.end(), [&](const scene::file_change &change) {
+                return change.part.starts_with(prefix);
+            });
+        };
+        REQUIRE(about_the_other() == 0);
+
+        // Somebody gives the wheel's file a hub. The editor has not read it: both copies show the wheel of before.
+        write_text(level.file, wheel_with_hub(level));
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", TEXT_COPY}}));
+        // The other copy was not asked: the scene does not say that it lacks a hub.
+        CHECK(about_the_other() == 0);
+        CHECK(open.tree().children_of(other).size() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(about_the_other() == 0);
+
+        // The file goes. What the scene shows can still be unpacked, and the other copy stays a copy.
+        std::filesystem::remove(level.file);
+        (void) editor.ok("prefab.unpack", core::json::object({{"entity", TEXT_COPY}}));
+        CHECK(about_the_other() == 0);
+        CHECK(open.world().has<scene::prefab_instance>(open.find_guid(core::uuid::parse(TEXT_LATE).value())));
+        CHECK_FALSE(open.world().has<scene::prefab_instance>(open.find_guid(core::uuid::parse(TEXT_COPY).value())));
+    }
+
+    TEST_CASE("prefab.revert - by the scene's text: what a scene says about a wheel inside a car is the car's") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const car_level cars(editor, level);
+        scene::scene &open = editor.scene();
+
+        // Both are changes of the car's copy: the scene holds the car, and the wheel only through it.
+        const core::json::document reverted =
+          editor.ok("prefab.revert", core::json::object({{"entity", TEXT_CAR}}));
+        CHECK(reverted.root()["overrides"].as_i64(-1) == 2);
+        REQUIRE(open.tree().children_of(cars.car).size() == 1);
+        CHECK(open.tree().children_of(cars.car).front() == cars.wheel);
+        CHECK(open.name_of(cars.wheel).to_string() == "Front");
+        CHECK(open.name_of(cars.rim).to_string() == "Rim");
+        // The other copy's changes are its own, and stay.
+        CHECK(open.name_of(cars.spareRim).to_string() == "Wide Rim");
+    }
+
+    TEST_CASE("prefab.revert - by the scene's text: a wheel inside a car goes back, and stays where the scene put it") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const car_level cars(editor, level);
+        scene::scene &open = editor.scene();
+
+        // The car's prefab gets a bolt of its own on the car's body, and the open copy follows.
+        const std::filesystem::path carFile = editor.project_directory() / "assets" / "car.prefab.json";
+        scene::prefab_file carText = read_text(carFile, "car");
+        scene::file_entity own = {};
+        own.guid = core::uuid::parse(TEXT_CAR_BOLT).value();
+        own.place.parent.ids.push_back(carText.entities[0].guid);
+        own.place.order = 2048;
+        own.components = components(R"({"conjure.scene.name":{"value":"Car Bolt"}})");
+        carText.entities.push_back(std::move(own));
+        write_text(carFile, carText);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", cars.prefab}}));
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return open.tree().children_of(cars.car).size() == 2;
+        }));
+        REQUIRE(open.tree().children_of(cars.car).front() == cars.wheel);
+        const ecs::entity bolt = open.tree().children_of(cars.car).back();
+        REQUIRE(open.name_of(bolt).to_string() == "Car Bolt");
+
+        // The scene moves the wheel in the car, and hangs the car's bolt on the wheel's rim.
+        const std::string wheelId = open.guid_of(cars.wheel).value().to_string();
+        const std::string rimId = open.guid_of(cars.rim).value().to_string();
+        const std::string boltId = open.guid_of(bolt).value().to_string();
+        CONJURE_REQUIRE_NOT_NULL(open.world().get<scene::local_transform>(cars.wheel)).position =
+          math::vec3(1.0f, 2.0f, 3.0f);
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", boltId}, {"parent", rimId}}));
+        REQUIRE(open.tree().parent_of(bolt) == cars.rim);
+        const auto wheel_at = [&] {
+            return CONJURE_REQUIRE_NOT_NULL(open.world().get<const scene::local_transform>(cars.wheel)).position;
+        };
+
+        // Revert on the wheel: its rim has the wheel's name again, and the car's bolt goes home to the car. The
+        // wheel keeps the name and the place the scene gave it: those say where the copy is, not what it is.
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", wheelId}}));
+        CHECK(open.name_of(cars.rim).to_string() == "Rim");
+        CHECK(open.name_of(cars.wheel).to_string() == "Front Left");
+        CHECK(wheel_at() == math::vec3(1.0f, 2.0f, 3.0f));
+        REQUIRE(open.world().is_alive(bolt));
+        CHECK(open.tree().parent_of(bolt) == cars.car);
+        CHECK(open.tree().parent_of(cars.wheel) == cars.car);
+
+        (void) editor.ok("history.undo");
+        CHECK(open.name_of(cars.rim).to_string() == "Worn Rim");
+        CHECK(wheel_at() == math::vec3(1.0f, 2.0f, 3.0f));
+        REQUIRE(open.world().is_alive(bolt));
+        CHECK(open.tree().parent_of(bolt) == cars.rim);
+
+        (void) editor.ok("history.redo");
+        CHECK(open.name_of(cars.rim).to_string() == "Rim");
+        CHECK(wheel_at() == math::vec3(1.0f, 2.0f, 3.0f));
+        REQUIRE(open.world().is_alive(bolt));
+        CHECK(open.tree().parent_of(bolt) == cars.car);
+        CHECK(open.find_guid(core::uuid::parse(boltId).value()) == bolt);
+    }
+
+    TEST_CASE("prefab.unpack - by the scene's text: recursive takes the copies inside apart, one Undo brings all") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const car_level cars(editor, level);
+        scene::scene &open = editor.scene();
+        const std::string before = text_now(editor);
+        const auto is_copy = [&](ecs::entity entity) {
+            return open.world().has<scene::prefab_instance>(entity);
+        };
+        REQUIRE(is_copy(cars.car));
+        REQUIRE(is_copy(cars.wheel));
+
+        (void) editor.ok("prefab.unpack", core::json::object({{"entity", TEXT_CAR}, {"recursive", true}}));
+        // No entity goes: the car, its wheel, and the rim are plain entities of the scene now, with their names.
+        REQUIRE(open.world().is_alive(cars.rim));
+        CHECK_FALSE(is_copy(cars.car));
+        CHECK_FALSE(is_copy(cars.wheel));
+        CHECK(open.tree().parent_of(cars.rim) == cars.wheel);
+        CHECK(open.name_of(cars.wheel).to_string() == "Front Left");
+        CHECK(open.name_of(cars.rim).to_string() == "Worn Rim");
+        const scene::prefab_file apart = parse_text(text_now(editor), "level");
+        REQUIRE(apart.instances.size() == 1);
+        CHECK(apart.instances[0].guid == core::uuid::parse(TEXT_COPY).value());
+        // The other copy is left alone.
+        CHECK(is_copy(cars.spare));
+
+        // The whole command is one step.
+        REQUIRE(editor.context().undo().entries().size() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(is_copy(cars.car));
+        CHECK(is_copy(cars.wheel));
+        CHECK(open.tree().parent_of(cars.rim) == cars.wheel);
+        CHECK(text_now(editor) == before);
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(is_copy(cars.car));
+        CHECK_FALSE(is_copy(cars.wheel));
+        CHECK(open.world().is_alive(cars.rim));
+    }
+
+    /*=======================================================================*/
+    // What Was Done Since the Text Was Kept (#395)
+
+    namespace {
+        [[nodiscard]] bool has_entity(const scene::prefab_file &text, const core::uuid &id) {
+            return std::any_of(text.entities.begin(), text.entities.end(), [&](const scene::file_entity &entity) {
+                return entity.guid == id;
+            });
+        }
+
+        [[nodiscard]] bool has_instance(const scene::prefab_file &text, const core::uuid &id) {
+            return std::any_of(text.instances.begin(), text.instances.end(), [&](const scene::file_instance &copy) {
+                return copy.guid == id;
+            });
+        }
+
+        [[nodiscard]] const scene::file_change *change_of(
+          const scene::prefab_file &text,
+          const scene::prefab_path &part
+        ) {
+            for (const scene::file_change &change : text.changes) {
+                if (change.part == part) {
+                    return &change;
+                }
+            }
+            return nullptr;
+        }
+
+        void save_and_open(editor_test::headless_editor &editor) {
+            (void) editor.ok("scene.save");
+            (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        }
+    }
+
+    TEST_CASE("entity.set_parent - a part dragged out of its copy is the scene's own from then on (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const core::uuid copyId = core::uuid::parse(TEXT_COPY).value();
+        const core::uuid boxId = core::uuid::parse(TEXT_BOX).value();
+        const core::uuid boltId = core::uuid::parse(TEXT_BOLT).value();
+        const core::uuid rimId = editor.scene().guid_of(level.rim).value();
+        const std::string rimText = rimId.to_string();
+        const scene::prefab_path inCopy = [&] {
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            for (const scene::file_change &change : text.changes) {
+                if (change.part.size() == 2 && change.part.ids[0] == copyId) {
+                    return change.part;
+                }
+            }
+            return scene::prefab_path{};
+        }();
+        REQUIRE(inCopy.size() == 2);
+        const auto drag_out = [&] {
+            (void) editor.ok("entity.set_parent", core::json::object({{"entity", rimText}, {"parent", TEXT_BOX}}));
+        };
+        // The rim as an entity of the scene on the box, with what it had, and the copy without it.
+        const auto check_taken_out = [&] {
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(has_entity(text, rimId));
+            const scene::file_change *copys = change_of(text, inCopy);
+            REQUIRE(copys != nullptr);
+            CHECK(copys->removed);
+            CHECK_FALSE(copys->place.has_value());
+            scene::scene &open = editor.scene();
+            const ecs::entity rim = open.find_guid(rimId);
+            REQUIRE(open.world().is_alive(rim));
+            CHECK(open.tree().parent_of(rim) == open.find_guid(boxId));
+            CHECK(open.name_of(rim).to_string() == "Wide Rim");
+            CHECK(open.tree().parent_of(open.find_guid(boltId)) == rim);
+            CHECK(open.tree().children_of(open.find_guid(copyId)).empty());
+        };
+
+        drag_out();
+        check_taken_out();
+        // Nothing was written for the move, so the same text comes out each time it is asked for.
+        CHECK(text_now(editor) == text_now(editor));
+
+        // Saved with the rim outside, and the move taken back after that: the rim is the copy's part again, with
+        // what the scene says about it, and the bolt on it.
+        (void) editor.ok("scene.save");
+        (void) editor.ok("history.undo");
+        {
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK_FALSE(has_entity(text, rimId));
+            const scene::file_change *copys = change_of(text, inCopy);
+            REQUIRE(copys != nullptr);
+            CHECK_FALSE(copys->removed);
+            CHECK(std::none_of(text.oldIds.begin(), text.oldIds.end(), [&](const scene::old_name &row) {
+                return row.was == inCopy;
+            }));
+        }
+        save_and_open(editor);
+        {
+            scene::scene &open = editor.scene();
+            const ecs::entity spare = open.find_guid(copyId);
+            REQUIRE(open.tree().children_of(spare).size() == 1);
+            const ecs::entity rim = open.tree().children_of(spare).front();
+            CHECK(open.name_of(rim).to_string() == "Wide Rim");
+            CHECK(open.world().has<scene::prefab_link>(rim));
+            CHECK(open.tree().parent_of(open.find_guid(boltId)) == rim);
+        }
+
+        // Dragged out again, saved, and opened: the rim stays where it was put.
+        drag_out();
+        save_and_open(editor);
+        check_taken_out();
+
+        // A Revert gives the copy a rim of its own again, and the one on the box stays the entity it is.
+        const ecs::entity onBox = editor.scene().find_guid(rimId);
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", TEXT_COPY}}));
+        {
+            scene::scene &open = editor.scene();
+            CHECK(open.find_guid(rimId) == onBox);
+            CHECK(open.tree().parent_of(onBox) == open.find_guid(boxId));
+            const ecs::entity spare = open.find_guid(copyId);
+            REQUIRE(open.tree().children_of(spare).size() == 1);
+            CHECK(open.name_of(open.tree().children_of(spare).front()).to_string() == "Rim");
+        }
+    }
+
+    TEST_CASE("entity.set_parent - a part dragged out stays the scene's own through a step before any Save (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const core::uuid rimId = open.guid_of(level.rim).value();
+        const ecs::entity box = open.find_guid(core::uuid::parse(TEXT_BOX).value());
+        (void) editor.ok(
+          "entity.set_parent", core::json::object({{"entity", rimId.to_string()}, {"parent", TEXT_BOX}})
+        );
+        // Nothing was saved since: the kept text still has the rim as a part of the copy.
+        const auto on_the_box = [&] {
+            CHECK(open.find_guid(rimId) == level.rim);
+            CHECK(open.tree().parent_of(level.rim) == box);
+            CHECK(open.name_of(level.rim).to_string() == "Wide Rim");
+            CHECK(open.tree().parent_of(wheel_level::bolt_of(editor)) == level.rim);
+        };
+        SUBCASE("a Revert gives the copy a rim of its own, and Undo takes that one away again") {
+            (void) editor.ok("prefab.revert", core::json::object({{"entity", TEXT_COPY}}));
+            on_the_box();
+            REQUIRE(open.tree().children_of(level.spare).size() == 1);
+            CHECK(open.name_of(open.tree().children_of(level.spare).front()).to_string() == "Rim");
+            (void) editor.ok("history.undo");
+            on_the_box();
+            CHECK(open.tree().children_of(level.spare).empty());
+        }
+        SUBCASE("an Unpack takes the copy apart without the rim, and Undo makes it a copy again") {
+            (void) editor.ok("prefab.unpack", core::json::object({{"entity", TEXT_COPY}}));
+            on_the_box();
+            CHECK_FALSE(open.world().has<scene::prefab_instance>(level.spare));
+            CHECK(open.tree().children_of(level.spare).empty());
+            (void) editor.ok("history.undo");
+            on_the_box();
+            CHECK(open.world().has<scene::prefab_instance>(level.spare));
+            CHECK(open.tree().children_of(level.spare).empty());
+        }
+        // And the scene is written with the rim outside.
+        const scene::prefab_file text = parse_text(text_now(editor), "level");
+        CHECK(has_entity(text, rimId));
+    }
+
+    TEST_CASE("prefab.unpack - Undo is taken when its entities only got another number at their place (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        // The copy stands before the box, at a number the editor would not have given it.
+        {
+            scene::prefab_file text = read_text(test_scene_file(editor), "level");
+            const core::uuid boxId = core::uuid::parse(TEXT_BOX).value();
+            for (scene::file_entity &entity : text.entities) {
+                if (entity.guid == boxId) {
+                    entity.place.order = 1500;
+                }
+            }
+            write_text(test_scene_file(editor), text);
+            (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        }
+        scene::scene &open = editor.scene();
+        const ecs::entity spare = open.find_guid(core::uuid::parse(TEXT_COPY).value());
+        const ecs::entity box = open.find_guid(core::uuid::parse(TEXT_BOX).value());
+        REQUIRE(open.roots().size() == 2);
+        REQUIRE(open.roots()[0].entity == spare);
+        (void) editor.ok("prefab.unpack", core::json::object({{"entity", TEXT_COPY}}));
+        REQUIRE_FALSE(open.world().has<scene::prefab_instance>(spare));
+
+        SUBCASE("deleted, saved, and brought back") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", TEXT_COPY}}));
+            (void) editor.ok("scene.save");
+            (void) editor.ok("history.undo");
+        }
+        SUBCASE("moved behind the box, saved, moved back, and saved") {
+            (void) editor.ok("entity.set_parent", core::json::object({{"entity", TEXT_COPY}, {"index", 1}}));
+            REQUIRE(open.roots()[0].entity == box);
+            (void) editor.ok("scene.save");
+            (void) editor.ok("history.undo");
+            (void) editor.ok("scene.save");
+        }
+        SUBCASE("moved away and back, and two crates put behind it since: it keeps the number it has now") {
+            (void) editor.ok("entity.set_parent", core::json::object({{"entity", TEXT_COPY}, {"index", 1}}));
+            (void) editor.ok("scene.save");
+            (void) editor.ok("history.undo");
+            // Without a step in the history, as a command of a C++ add-on does it. The copy's old number would
+            // sort it behind the first crate.
+            const core::result<ecs::entity> first = open.create_entity(core::string_id("First Crate"));
+            const core::result<ecs::entity> second = open.create_entity(core::string_id("Second Crate"));
+            CONJURE_REQUIRE_OK(first);
+            CONJURE_REQUIRE_OK(second);
+            const std::array<ecs::entity, 4> order = {spare, first.value(), second.value(), box};
+            CONJURE_REQUIRE_OK(open.set_root_order(order));
+            (void) editor.ok("scene.save");
+        }
+        const usize roots = open.roots().size();
+        const ecs::entity back = open.find_guid(core::uuid::parse(TEXT_COPY).value());
+        REQUIRE(open.world().is_alive(back));
+        REQUIRE(open.roots()[0].entity == back);
+        REQUIRE_FALSE(open.world().has<scene::prefab_instance>(back));
+
+        // Nobody changed the entities since the Unpack: its Undo is taken, and the copy stays where it stands.
+        (void) editor.ok("history.undo");
+        CHECK(open.world().has<scene::prefab_instance>(back));
+        REQUIRE(open.tree().children_of(back).size() == 1);
+        const ecs::entity rim = open.tree().children_of(back).front();
+        CHECK(open.world().has<scene::prefab_link>(rim));
+        CHECK(open.name_of(rim).to_string() == "Wide Rim");
+        CHECK(open.tree().parent_of(wheel_level::bolt_of(editor)) == rim);
+        REQUIRE(open.roots().size() == roots);
+        CHECK(open.roots()[0].entity == back);
+        save_and_open(editor);
+        scene::scene &again = editor.scene();
+        REQUIRE(again.roots().size() == roots);
+        CHECK(again.roots()[0].entity == again.find_guid(core::uuid::parse(TEXT_COPY).value()));
+        CHECK(has_instance(parse_text(text_now(editor), "level"), core::uuid::parse(TEXT_COPY).value()));
+    }
+
+    TEST_CASE("scene.restore_text - a step that is refused at once stays in the history (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", TEXT_COPY}}));
+        (void) editor.ok("scene.save");
+        REQUIRE(open.name_of(level.rim).to_string() == "Rim");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        const usize steps = editor.context().undo().entries().size();
+
+        // Something changes the copy without a step in the history, as a command of a C++ add-on does.
+        CONJURE_REQUIRE_OK(open.set_name(level.rim, core::string_id("Their Rim")));
+        editor.log().allow_errors();
+        const auto refused = editor.send("history.undo");
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::STALE_STATE);
+        // Nothing was touched: the step is still there, and the scene does not count as changed.
+        CHECK(editor.context().undo().entries().size() == steps);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(open.name_of(level.rim).to_string() == "Their Rim");
+
+        // With the copy as the step left it, the step is taken.
+        CONJURE_REQUIRE_OK(open.set_name(level.rim, core::string_id("Rim")));
+        (void) editor.ok("history.undo");
+        CHECK(open.name_of(level.rim).to_string() == "Wide Rim");
+    }
+
+    TEST_CASE("entity.set_parent - what stands for a missing prefab is dragged out of its copy like any part (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const core::uuid copyId = core::uuid::parse(TEXT_COPY).value();
+        // The wheel's file gets a tyre: a prefab that no file of the project is.
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        scene::prefab_file wheel = read_text(level.file, "wheel");
+        scene::file_instance tyre = {};
+        tyre.guid = core::uuid::parse(TEXT_HUB).value();
+        tyre.prefab = core::uuid::parse(TYRE).value();
+        tyre.name = "Tyre";
+        tyre.place.parent.ids = {wheel.entities[0].guid};
+        tyre.place.order = 2048;
+        wheel.instances.push_back(std::move(tyre));
+        write_text(level.file, wheel);
+        editor.log().allow_errors();
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+
+        const auto stand_in = [&]() {
+            scene::scene &open = editor.scene();
+            for (const ecs::entity child : open.tree().children_of(open.find_guid(copyId))) {
+                if (open.name_of(child).to_string() == "Tyre") {
+                    return child;
+                }
+            }
+            return ecs::entity{};
+        };
+        const ecs::entity stand = stand_in();
+        REQUIRE_FALSE(stand.is_null());
+        REQUIRE(editor.scene().tree().children_of(stand).empty());
+        const core::uuid standId = editor.scene().guid_of(stand).value();
+        const scene::prefab_path inCopy = wheel_level::path_of({TEXT_COPY, TEXT_HUB});
+        (void) editor.ok(
+          "entity.set_parent", core::json::object({{"entity", standId.to_string()}, {"parent", TEXT_BOX}})
+        );
+        // A copy of the tyre that the scene holds, and the wheel shows it as removed.
+        const auto on_the_box = [&](bool copyStands) {
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(has_instance(text, standId));
+            if (copyStands) {
+                CHECK(CONJURE_REQUIRE_NOT_NULL(change_of(text, inCopy)).removed);
+            }
+            scene::scene &open = editor.scene();
+            const ecs::entity now = open.find_guid(standId);
+            REQUIRE(open.world().is_alive(now));
+            CHECK(open.tree().parent_of(now) == open.find_guid(core::uuid::parse(TEXT_BOX).value()));
+            CHECK(open.world().has<scene::prefab_instance>(now));
+        };
+        on_the_box(true);
+
+        SUBCASE("saved and opened") {
+            save_and_open(editor);
+            on_the_box(true);
+            CHECK(stand_in().is_null());
+        }
+        SUBCASE("the wheel is deleted after it") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", TEXT_COPY}}));
+            on_the_box(false);
+            save_and_open(editor);
+            on_the_box(false);
+        }
+        SUBCASE("the move is taken back") {
+            (void) editor.ok("history.undo");
+            CHECK(stand_in() == stand);
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK_FALSE(has_instance(text, standId));
+            CHECK(change_of(text, inCopy) == nullptr);
+            save_and_open(editor);
+            CHECK_FALSE(stand_in().is_null());
+        }
+    }
+
+    TEST_CASE("entity.set_parent - a part dragged out of its copy stays when the copy is deleted (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const core::uuid rimId = editor.scene().guid_of(level.rim).value();
+        (void) editor.ok(
+          "entity.set_parent", core::json::object({{"entity", rimId.to_string()}, {"parent", TEXT_BOX}})
+        );
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", TEXT_COPY}}));
+
+        const scene::prefab_file text = parse_text(text_now(editor), "level");
+        CHECK(has_entity(text, rimId));
+        CHECK_FALSE(has_instance(text, core::uuid::parse(TEXT_COPY).value()));
+        save_and_open(editor);
+        scene::scene &open = editor.scene();
+        const ecs::entity rim = open.find_guid(rimId);
+        REQUIRE(open.world().is_alive(rim));
+        CHECK(open.tree().parent_of(rim) == open.find_guid(core::uuid::parse(TEXT_BOX).value()));
+        CHECK(open.name_of(rim).to_string() == "Wide Rim");
+        CHECK(open.tree().parent_of(wheel_level::bolt_of(editor)) == rim);
+    }
+
+    TEST_CASE("prefab.revert - by the scene's text: a link to a part the step took away leads to it after Undo") {
+        editor_test::headless_editor editor = {};
+        // A component with an entity field, as a joint or a script has one.
+        static const std::array<ecs::dynamic_field_desc, 2> FIELDS = {
+            ecs::dynamic_field_desc{core::string_id::intern("target"), core::reflect::type_id_of<ecs::entity>(), 0},
+            ecs::dynamic_field_desc{core::string_id::intern("weight"), core::reflect::type_id_of<u32>(), 8},
+        };
+        ecs::component_registry &registry = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().components);
+        ecs::dynamic_component_desc desc = {};
+        desc.name = core::string_id::intern("test.follow");
+        desc.fields = FIELDS;
+        desc.size = 12;
+        desc.alignment = 4;
+        CONJURE_REQUIRE_OK(registry.register_dynamic(desc));
+        const ecs::component_id follow = registry.find(core::string_id("test.follow"));
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const auto target_of = [&](ecs::entity holder) {
+            ecs::entity target = {};
+            const void *cell = std::as_const(open.world()).get_raw(holder, follow);
+            REQUIRE(cell != nullptr);
+            std::memcpy(&target, cell, sizeof(target));
+            return target;
+        };
+
+        // The scene hangs a bolt on the copy's rim, and a lamp outside names the bolt.
+        const std::string bolt = editor.create_entity("Bolt", open.guid_of(level.rim).value().to_string());
+        const std::string lamp = editor.create_entity("Lamp");
+        (void) editor.ok("component.add", core::json::object({{"entity", lamp}, {"type", "test.follow"}}));
+        const ecs::entity oldBolt = open.find_guid(core::uuid::parse(bolt).value());
+        const ecs::entity oldLamp = open.find_guid(core::uuid::parse(lamp).value());
+        std::memcpy(open.world().get_raw(oldLamp, follow, true), &oldBolt, sizeof(oldBolt));
+        REQUIRE(target_of(oldLamp) == oldBolt);
+
+        // The lamp is deleted, and then Revert takes the bolt away.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", lamp}}));
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", TEXT_COPY}}));
+        REQUIRE_FALSE(open.world().is_alive(oldBolt));
+
+        // Undo brings the bolt back as a new entity, and the second Undo the lamp, which still leads to it.
+        (void) editor.ok("history.undo");
+        const ecs::entity newBolt = open.find_guid(core::uuid::parse(bolt).value());
+        REQUIRE_FALSE(newBolt.is_null());
+        REQUIRE(newBolt != oldBolt);
+        (void) editor.ok("history.undo");
+        const ecs::entity newLamp = open.find_guid(core::uuid::parse(lamp).value());
+        REQUIRE_FALSE(newLamp.is_null());
+        CHECK(target_of(newLamp) == newBolt);
+
+        // Redo takes the lamp away again, then the bolt, and both Undos lead the lamp to the bolt of then.
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        CHECK(open.find_guid(core::uuid::parse(bolt).value()).is_null());
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        const ecs::entity lastBolt = open.find_guid(core::uuid::parse(bolt).value());
+        REQUIRE_FALSE(lastBolt.is_null());
+        CHECK(target_of(open.find_guid(core::uuid::parse(lamp).value())) == lastBolt);
+    }
+
+    TEST_CASE("prefab.revert - by the scene's text: Undo and Redo leave what was done elsewhere since (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const ecs::entity box = open.find_guid(core::uuid::parse(TEXT_BOX).value());
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", TEXT_COPY}}));
+        REQUIRE(open.name_of(level.rim).to_string() == "Rim");
+        // The step holds what it changed, and nothing of the rest of the scene.
+        REQUIRE(editor.context().undo().entries().size() == 1);
+        const std::string record = editor.context().undo().entries().back()->undo.front().args.to_string();
+        CHECK(record.find("Wide Rim") != std::string::npos);
+        CHECK(record.find(TEXT_BOX) == std::string::npos);
+
+        // Something changes the scene without a step in the history, as a command of a C++ add-on does.
+        const core::result<ecs::entity> crate = open.create_entity(core::string_id("Crate"));
+        CONJURE_REQUIRE_OK(crate);
+        CONJURE_REQUIRE_OK(open.set_name(box, core::string_id("Moved Box")));
+
+        (void) editor.ok("history.undo");
+        CHECK(open.name_of(level.rim).to_string() == "Wide Rim");
+        CHECK(open.world().is_alive(crate.value()));
+        CHECK(open.name_of(box).to_string() == "Moved Box");
+        (void) editor.ok("history.redo");
+        CHECK(open.name_of(level.rim).to_string() == "Rim");
+        CHECK(open.world().is_alive(crate.value()));
+        CHECK(open.name_of(box).to_string() == "Moved Box");
+
+        // The same thing changes the copy itself: the step cannot be taken back over that, and nothing is lost.
+        CONJURE_REQUIRE_OK(open.set_name(level.rim, core::string_id("Their Rim")));
+        editor.log().allow_errors();
+        const auto refused = editor.send("history.undo");
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("the scene changed in the same place since") != std::string::npos);
+        CHECK(open.name_of(level.rim).to_string() == "Their Rim");
+        CHECK(open.world().is_alive(crate.value()));
+    }
+
+    TEST_CASE("open copies follow - an editor context that outlives its engine lets go of nothing in it") {
+        // The engine is shut down first and the context goes afterwards, as every case does that drives a context
+        // without the editor's application. The asset manager is gone by then, and the second editor has used its
+        // memory again: a context that still let go of something there ended the test program.
+        testing::log_capture log = {};
+        engine::application_desc desc = {};
+        desc.config = engine::engine_config::headless_defaults();
+        desc.config.scripting.enabled = false;
+        engine::application application(std::move(desc));
+        CONJURE_REQUIRE_OK(application.initialise());
+        editor_context context(application, nullptr, editor_display_mode::HEADLESS_OFFSCREEN);
+        CHECK(context.prefab_following().followed_count() == 0);
+        application.shutdown();
+        editor_test::headless_editor editor = {};
+        CHECK(editor.context().prefab_following().followed_count() == 0);
+    }
+
+    TEST_CASE("open copies follow - a module that closes takes its values out of the open scene's kept text") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        scene::scene &open = editor.scene();
+        const ecs::component_id name = open.ids().name;
+        const auto holds_names = [&] {
+            usize parts = 0;
+            for (const scene::joined_version &version : editor.context().kept_scene_text()->joinedWith) {
+                if (version.tree != nullptr) {
+                    for (const ecs::archive_entry &entry : version.tree->archive->entries()) {
+                        parts += entry.mask.test(name) ? 1u : 0u;
+                    }
+                }
+            }
+            return parts;
+        };
+        REQUIRE(holds_names() != 0);
+        const std::string before = text_now(editor);
+
+        // The values of one component leave every payload, as when the module that made them closes: the kept
+        // text of the open scene lets go of them in the same call, while that module's code is still there.
+        const std::array<u16, 1> closing = {name.value};
+        (void) manager.release_component_values(closing, assets::component_release_reason::MODULE_CHANGE);
+        CHECK(holds_names() == 0);
+        CHECK(editor.context().kept_scene_text()->released.size() == 1);
+        // Meanwhile the text says what it said, though no prefab shows a name.
+        CHECK(text_now(editor) == before);
+
+        // The prefab is read again, and the scene follows it: the versions hold the values again.
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return editor.context().kept_scene_text()->released.empty();
+        }));
+        CHECK(holds_names() != 0);
+        CHECK(open.name_of(level.rim).to_string() == "Wide Rim");
+        CHECK(text_now(editor) == before);
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("prefab.create - an entity the scene's text names is a copy after Save and open (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const core::uuid boxId = core::uuid::parse(TEXT_BOX).value();
+        const core::uuid lidId = core::uuid::parse(editor.create_entity("Lid", TEXT_BOX)).value();
+        // The text names the box and its lid from here on.
+        (void) editor.ok("scene.save");
+        REQUIRE(has_entity(parse_text(text_now(editor), "level"), lidId));
+
+        const std::string made(
+          editor.ok("prefab.create", core::json::object({{"entity", TEXT_BOX}, {"path", "box"}}))
+            .root()["uuid"].as_string()
+        );
+        {
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(has_instance(text, boxId));
+            CHECK_FALSE(has_entity(text, boxId));
+            CHECK_FALSE(has_entity(text, lidId));
+        }
+        (void) editor.ok("scene.save");
+
+        // Taken back after the save, the box and its lid are plain entities of the scene again.
+        (void) editor.ok("history.undo");
+        {
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK_FALSE(has_instance(text, boxId));
+            CHECK(has_entity(text, boxId));
+            CHECK(has_entity(text, lidId));
+        }
+        (void) editor.ok("history.redo");
+        save_and_open(editor);
+        scene::scene &open = editor.scene();
+        const ecs::entity box = open.find_guid(boxId);
+        REQUIRE(open.world().is_alive(box));
+        const scene::prefab_instance *marker = open.world().get<const scene::prefab_instance>(box);
+        REQUIRE(marker != nullptr);
+        CHECK(marker->prefab.id().to_string() == made);
+        REQUIRE(open.tree().children_of(box).size() == 1);
+        const ecs::entity lid = open.tree().children_of(box).front();
+        CHECK(open.name_of(lid).to_string() == "Lid");
+        CHECK(open.world().has<scene::prefab_link>(lid));
+    }
+
+    TEST_CASE("scene.open - the kept text of the open scene goes before the engine does (#395)") {
+        // It holds the parts of the prefabs the scene was joined with, which only the engine can destroy.
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        REQUIRE(editor.context().kept_scene_text() != nullptr);
+        editor.application().engine_stopping();
+        CHECK(editor.context().kept_scene_text() == nullptr);
+    }
+
+    /*=======================================================================*/
+    // Open Copies Follow (#395)
+
+    TEST_CASE("open copies follow - a prefab's file changes, and the open copy shows it as the same entities") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const ecs::entity bolt = wheel_level::bolt_of(editor);
+        const core::uuid copyId = core::uuid::parse(TEXT_COPY).value();
+        const std::string before = text_now(editor);
+        const u64 revision = editor.context().revision();
+
+        // Somebody gives the wheel a hub.
+        const scene::prefab_file plain = read_text(level.file, "wheel");
+        write_text(level.file, wheel_with_hub(level));
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+        editor.clear_events();
+        const u64 imported = editor.context().revision();
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return open.tree().children_of(level.spare).size() == 2;
+        }));
+
+        // The copy is the same entities, with what the scene says about it, and the hub beside them.
+        CHECK(open.find_guid(copyId) == level.spare);
+        CHECK(open.tree().children_of(level.spare).front() == level.rim);
+        CHECK(open.name_of(level.rim).to_string() == "Wide Rim");
+        CHECK(wheel_level::bolt_of(editor) == bolt);
+        CHECK(open.tree().parent_of(bolt) == level.rim);
+        const ecs::entity hub = open.tree().children_of(level.spare).back();
+        CHECK(open.name_of(hub).to_string() == "Hub");
+        // Following is no step and no change of the scene: its text says what it said. Whoever shows the scene is
+        // told to look again.
+        CHECK(editor.context().undo().size() == 0);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().revision() > revision);
+        usize told = 0;
+        for (const protocol_event &event : editor.events()) {
+            if (event.name == "scene.changed" && event.data.root()["label"].as_string() == "Follow Prefabs") {
+                ++told;
+                CHECK(event.data.root()["revision"].as_u64() == imported + 1);
+                CHECK(event.data.root()["cmd"].as_string().empty());
+            }
+        }
+        CHECK(told == 1);
+        CHECK(editor.context().revision() == imported + 1);
+        CHECK(text_now(editor) == before);
+
+        // The hub goes again, and with it its place in the selection.
+        const std::optional<core::uuid> hubGuid = open.guid_of(hub);
+        REQUIRE(hubGuid.has_value());
+        const core::uuid hubId = *hubGuid;
+        (void) editor.ok(
+          "selection.set",
+          core::json::object({{"entities", core::json::array({hubId.to_string(), TEXT_COPY})}})
+        );
+        write_text(level.file, plain);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return open.tree().children_of(level.spare).size() == 1;
+        }));
+        CHECK_FALSE(open.world().is_alive(hub));
+        CHECK_FALSE(editor.context().selection().contains(hubId));
+        CHECK(editor.context().selection().contains(copyId));
+        CHECK(open.tree().children_of(level.spare).front() == level.rim);
+        CHECK(text_now(editor) == before);
+        CHECK(editor.context().undo().size() == 0);
+    }
+
+    TEST_CASE("open copies follow - a prefab that is loaded again with the same text is no new version (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const assets::asset_id wheel = core::uuid::parse(level.wheel).value();
+        const prefab_follow &following = editor.context().prefab_following();
+        const std::shared_ptr<const scene::joined_tree> first = following.published(wheel);
+        REQUIRE(first != nullptr);
+        const u64 followed = following.followed_count();
+
+        // The file is read again, and says what it said.
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+        const u64 imported = editor.context().revision();
+        editor.clear_events();
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            const std::shared_ptr<const scene::joined_tree> now = following.published(wheel);
+            return manager.state_of(wheel) == assets::asset_state::LOADED && now != nullptr && now != first;
+        }));
+        editor.pump(3);
+
+        // Nothing followed, nobody was told to look again, and the copy is the entities it was.
+        CHECK(following.followed_count() == followed);
+        CHECK(editor.context().revision() == imported);
+        for (const protocol_event &event : editor.events()) {
+            CHECK_FALSE((event.name == "scene.changed" && event.data.root()["label"].as_string() == "Follow Prefabs"));
+        }
+        CHECK(open.tree().children_of(level.spare).front() == level.rim);
+        // The copy shows the version that is published now: a step on it isn't held up as one of an older version.
+        CHECK(support::shows_version(editor.context(), wheel, following.published(wheel)));
+
+        // A file that says something else is a new version, once.
+        write_text(level.file, wheel_with_hub(level));
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return open.tree().children_of(level.spare).size() == 2;
+        }));
+        CHECK(following.followed_count() == followed + 1);
+    }
+
+    TEST_CASE("open copies follow - a wheel inside a car: every copy follows in one go, when the car has the wheel") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const car_level cars(editor, level);
+        scene::scene &open = editor.scene();
+        const std::string before = text_now(editor);
+        const u64 followed = editor.context().prefab_following().followed_count();
+
+        // The wheel gets a hub. The car holds the wheel, so it is read again after it: two reloads, one batch.
+        write_text(level.file, wheel_with_hub(level));
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return open.tree().children_of(cars.wheel).size() == 2;
+        }));
+
+        // The scene is one file: the spare wheel did not follow before the car's, nor the other way round.
+        CHECK(editor.context().prefab_following().followed_count() == followed + 1);
+        CHECK(open.tree().children_of(cars.spare).size() == 2);
+        CHECK(open.tree().children_of(cars.car).front() == cars.wheel);
+        CHECK(open.name_of(cars.wheel).to_string() == "Front Left");
+        CHECK(open.tree().children_of(cars.wheel).front() == cars.rim);
+        CHECK(open.name_of(cars.rim).to_string() == "Worn Rim");
+        CHECK(open.name_of(open.tree().children_of(cars.wheel).back()).to_string() == "Hub");
+        CHECK(open.tree().children_of(cars.spare).front() == cars.spareRim);
+        CHECK(open.name_of(cars.spareRim).to_string() == "Wide Rim");
+        CHECK(text_now(editor) == before);
+        // Nothing is left to follow.
+        editor.pump(3);
+        CHECK(editor.context().prefab_following().followed_count() == followed + 1);
+    }
+
+    TEST_CASE("open copies follow - nothing follows while the game plays, and Stop follows after the pins") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const core::uuid copyId = core::uuid::parse(TEXT_COPY).value();
+        const core::uuid wheelId = core::uuid::parse(level.wheel).value();
+        const std::optional<core::uuid> rimId = open.guid_of(level.rim);
+        REQUIRE(rimId.has_value());
+        const std::string rimGuid = rimId->to_string();
+        const std::shared_ptr<const scene::scene_text> kept = editor.context().kept_scene_text();
+        REQUIRE(kept != nullptr);
+        REQUIRE(kept->joinedWith.size() == 1);
+
+        (void) editor.ok("play.start");
+        // While the game plays, the wheel's file gets a hub, and a rim twice the size.
+        scene::prefab_file wheel = wheel_with_hub(level);
+        wheel.entities[1].components.set(
+          "conjure.scene.local_transform",
+          components(R"({"position":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[2.0,2.0,2.0]})")
+        );
+        write_text(level.file, wheel);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+        const scene::prefab_lookup published = scene::published_prefabs(&manager);
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            const std::shared_ptr<const scene::joined_tree> now = published.find(published.user, wheelId);
+            return now != nullptr && now != kept->joinedWith[0].tree;
+        }));
+        editor.pump(3);
+        // The scene that plays is the game's: its copy is as the game started with it.
+        CHECK(open.tree().children_of(open.find_guid(copyId)).size() == 1);
+        CHECK(editor.context().kept_scene_text() == kept);
+
+        // The game moves the rim, and its transform is pinned as a whole.
+        (void) editor.ok(
+          "component.set",
+          core::json::object({
+            {"entity", rimGuid}, {"path", "transform.position"}, {"value", core::json::array({5.0, 0.0, 0.0})},
+          })
+        );
+        (void) editor.ok("play.persist", core::json::object({{"entity", rimGuid}, {"component", "transform"}}));
+        (void) editor.ok("play.stop");
+
+        // The edited scene is back, and has followed: at once, without another frame.
+        const ecs::entity spare = open.find_guid(copyId);
+        REQUIRE(open.world().is_alive(spare));
+        REQUIRE(open.tree().children_of(spare).size() == 2);
+        const ecs::entity rim = open.tree().children_of(spare).front();
+        CHECK(open.name_of(rim).to_string() == "Wide Rim");
+        CHECK(open.name_of(open.tree().children_of(spare).back()).to_string() == "Hub");
+        CHECK(wheel_level::bolt_of(editor) != ecs::NULL_ENTITY);
+        CHECK(open.tree().parent_of(wheel_level::bolt_of(editor)) == rim);
+        // The pin is the scene's own change. The size is nobody's change here, so it is the wheel's: followed
+        // before the pins, the pinned transform would hold the old wheel's size as the scene's own.
+        const scene::local_transform &placed = CONJURE_REQUIRE_NOT_NULL(open.world().get<scene::local_transform>(rim));
+        CHECK(placed.position.x == doctest::Approx(5.0f));
+        CHECK(placed.scale.x == doctest::Approx(2.0f));
+        const std::shared_ptr<const scene::scene_text> after = editor.context().kept_scene_text();
+        REQUIRE(after != nullptr);
+        REQUIRE(after->joinedWith.size() == 1);
+        CHECK(after->joinedWith[0].tree == published.find(published.user, wheelId));
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("open copies follow - a script build counts like a change of every prefab") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        scripting::script_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
+        const ecs::entity bolt = wheel_level::bolt_of(editor);
+        const std::string before = text_now(editor);
+        editor.pump(2);
+        const u64 followed = editor.context().prefab_following().followed_count();
+
+        // The game's structs are given again. Whether one of them can be switched may have changed, so the scene's
+        // text is taken and joined again, though no prefab's file changed.
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return editor.context().prefab_following().followed_count() > followed;
+        }));
+        CHECK(open.find_guid(core::uuid::parse(TEXT_COPY).value()) == level.spare);
+        REQUIRE(open.tree().children_of(level.spare).size() == 1);
+        CHECK(open.tree().children_of(level.spare).front() == level.rim);
+        CHECK(open.name_of(level.rim).to_string() == "Wide Rim");
+        CHECK(wheel_level::bolt_of(editor) == bolt);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(text_now(editor) == before);
+    }
+#endif
+
+    TEST_CASE("open copies follow - a prefab that lost values when a module went is not followed") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const std::string before = text_now(editor);
+        REQUIRE(open.world().has<scene::local_transform>(level.rim));
+
+        // The wheel's payload loses every transform, the way it loses a module's values when the module goes, and
+        // nothing reads it again here: it stays published without them.
+        const std::array<u16, 1> gone = {open.ids().localTransform.value};
+        REQUIRE(manager.release_component_values(gone, assets::component_release_reason::SHUTDOWN) > 0);
+        editor.context().prefab_following().note_types_changed();
+        editor.pump(2);
+
+        // Such a prefab is not what its file says. The copy stays as it is until the prefab is whole again.
+        CHECK(open.find_guid(core::uuid::parse(TEXT_COPY).value()) == level.spare);
+        REQUIRE(open.tree().children_of(level.spare).size() == 1);
+        CHECK(open.tree().children_of(level.spare).front() == level.rim);
+        CHECK(open.world().has<scene::local_transform>(level.rim));
+        CHECK(open.world().has<scene::local_transform>(level.spare));
+        CHECK(text_now(editor) == before);
+    }
+
+    TEST_CASE("open copies follow - a copy whose prefab file was missing gets its parts when the file is put back") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        core::jobs::job_system &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine().context().jobs);
+        const core::uuid tyre = core::uuid::parse(TYRE).value();
+        const core::uuid lateId = core::uuid::parse(TEXT_LATE).value();
+
+        // The level gets a copy of a prefab that no file of the project is, and says one thing about a part of it.
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        scene::prefab_file text = read_text(test_scene_file(editor), "level");
+        scene::file_instance late = {};
+        late.guid = lateId;
+        late.prefab = tyre;
+        late.name = "Late";
+        late.place.order = 2048;
+        text.instances.push_back(std::move(late));
+        scene::file_change slick = {};
+        slick.part = wheel_level::path_of({TEXT_LATE, TYRE_TREAD});
+        slick.components = components(R"({"conjure.scene.name":{"set":{"value":"Slick"}}})");
+        text.changes.push_back(std::move(slick));
+        write_text(test_scene_file(editor), text);
+        editor.log().allow_errors();
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        scene::scene &open = editor.scene();
+        const ecs::entity placeholder = open.find_guid(lateId);
+        REQUIRE(open.world().is_alive(placeholder));
+        REQUIRE(open.tree().children_of(placeholder).empty());
+        const std::string before = text_now(editor);
+
+        // The file is put there, with the id the level names. The test editor runs no file watcher: the scan, the
+        // import, and the new try of the load that failed stand for what the watcher and the hot reload do.
+        scene::prefab_file prefab = {};
+        prefab.kind = scene::prefab_file_kind::PREFAB;
+        prefab.name = "tyre";
+        scene::file_entity root = {};
+        root.guid = core::uuid::parse(TYRE_ROOT).value();
+        root.components = components(R"({"conjure.scene.name":{"value":"Tyre"}})");
+        scene::file_entity tread = {};
+        tread.guid = core::uuid::parse(TYRE_TREAD).value();
+        tread.place.parent = wheel_level::path_of({TYRE_ROOT});
+        tread.place.order = 1024;
+        tread.components = components(R"({"conjure.scene.name":{"value":"Tread"}})");
+        prefab.entities.push_back(std::move(root));
+        prefab.entities.push_back(std::move(tread));
+        write_text(prefab_file(editor, "tyre"), prefab);
+        core::result<assets::asset_meta> meta =
+          assets::parse_asset_meta(editor_test::read_text_file(prefab_meta_file(editor, "wheel")));
+        CONJURE_REQUIRE_OK(meta);
+        meta.value().id = tyre;
+        write_file(prefab_meta_file(editor, "tyre"), assets::serialize_asset_meta(meta.value()));
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(jobs));
+        manager.retry_failed(tyre);
+        const assets::asset_handle held = manager.load(tyre);
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return open.tree().children_of(placeholder).size() == 1;
+        }));
+
+        // The entity that stood for the copy is its root, and what the scene said about its tread applies.
+        CHECK(open.find_guid(lateId) == placeholder);
+        CHECK(open.name_of(placeholder).to_string() == "Late");
+        CHECK(open.name_of(open.tree().children_of(placeholder).front()).to_string() == "Slick");
+        // The copy that was whole is as it was.
+        const ecs::entity spare = open.find_guid(core::uuid::parse(TEXT_COPY).value());
+        REQUIRE(open.tree().children_of(spare).size() == 1);
+        CHECK(open.name_of(open.tree().children_of(spare).front()).to_string() == "Wide Rim");
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(text_now(editor) == before);
+    }
+
+    /*=======================================================================*/
+    // Copies That Come In, and Entities That Come Back (#395)
+
+    namespace {
+        // Gives the wheel's file another content, as another program would, and waits until the editor publishes it.
+        void change_wheel(
+          editor_test::headless_editor &editor,
+          const wheel_level &level,
+          const scene::prefab_file &to
+        ) {
+            assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+            const core::uuid wheelId = core::uuid::parse(level.wheel).value();
+            const scene::prefab_lookup published = scene::published_prefabs(&manager);
+            const std::shared_ptr<const scene::joined_tree> before = published.find(published.user, wheelId);
+            write_text(level.file, to);
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+            REQUIRE(editor_test::pump_until(editor, [&]() {
+                const std::shared_ptr<const scene::joined_tree> now = published.find(published.user, wheelId);
+                return now != nullptr && now != before;
+            }));
+            editor.pump(3);
+        }
+
+        [[nodiscard]] scene::prefab_file wheel_without_rim(const wheel_level &level) {
+            scene::prefab_file wheel = read_text(level.file, "wheel");
+            REQUIRE(wheel.entities.size() == 2);
+            wheel.entities.pop_back();
+            return wheel;
+        }
+
+        [[nodiscard]] std::string place_wheel(editor_test::headless_editor &editor, const wheel_level &level) {
+            const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", level.wheel}}));
+            REQUIRE(placed.root()["guids"].size() == 1);
+            return std::string(placed.root()["guids"][0].as_string());
+        }
+
+        [[nodiscard]] usize children_of(editor_test::headless_editor &editor, std::string_view guid) {
+            const scene::scene &open = editor.scene();
+            const ecs::entity entity = open.find_guid(core::uuid::parse(guid).value());
+            REQUIRE(open.world().is_alive(entity));
+            return open.tree().children_of(entity).size();
+        }
+
+        [[nodiscard]] const scene::joined_version *version_kept(
+          editor_test::headless_editor &editor,
+          std::string_view prefab
+        ) {
+            const std::shared_ptr<const scene::scene_text> kept = editor.context().kept_scene_text();
+            REQUIRE(kept != nullptr);
+            const core::uuid id = core::uuid::parse(prefab).value();
+            for (const scene::joined_version &version : kept->joinedWith) {
+                if (version.prefab == id) {
+                    return &version;
+                }
+            }
+            return nullptr;
+        }
+    }
+
+    TEST_CASE("open copies follow - a copy placed since the scene's text was kept follows its prefab (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        // A level that holds no wheel, and whose text therefore knows no version of it.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", TEXT_COPY}}));
+        save_and_open(editor);
+        REQUIRE(version_kept(editor, level.wheel) == nullptr);
+
+        const std::string placed = place_wheel(editor, level);
+        // The text knows the wheel the copy was made from, by its handle.
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const scene::prefab_lookup published = scene::published_prefabs(&manager);
+        const core::uuid wheelId = core::uuid::parse(level.wheel).value();
+        const scene::joined_version &version = CONJURE_REQUIRE_NOT_NULL(version_kept(editor, level.wheel));
+        CHECK(version.tree == published.find(published.user, wheelId));
+        REQUIRE(children_of(editor, placed) == 1);
+
+        SUBCASE("the wheel gets a hub: the copy shows it, and the scene says nothing about the copy") {
+            change_wheel(editor, level, wheel_with_hub(level));
+            CHECK(children_of(editor, placed) == 2);
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(text.changes.empty());
+            // Taken back and made again, the copy comes from the archive of the old wheel, and follows at once.
+            (void) editor.ok("history.undo");
+            CHECK(editor.scene().find_guid(core::uuid::parse(placed).value()).is_null());
+            (void) editor.ok("history.redo");
+            CHECK(children_of(editor, placed) == 2);
+            CHECK(parse_text(text_now(editor), "level").changes.empty());
+        }
+
+        SUBCASE("the wheel loses its rim: the copy loses it, and the scene is saved") {
+            change_wheel(editor, level, wheel_without_rim(level));
+            CHECK(children_of(editor, placed) == 0);
+            CHECK(parse_text(text_now(editor), "level").changes.empty());
+            (void) editor.ok("scene.save");
+        }
+    }
+
+    TEST_CASE("open copies follow - a copy made from a newer prefab comes in after the scene has followed (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string before = text_now(editor);
+
+        SUBCASE("placed in the batch that reimports the wheel") {
+            write_text(level.file, wheel_with_hub(level));
+            const auto reimport = core::json::object(
+              {{"cmd", "asset.reimport"}, {"args", core::json::object({{"asset", level.wheel}})}}
+            );
+            const auto place = core::json::object(
+              {{"cmd", "prefab.instantiate"}, {"args", core::json::object({{"prefab", level.wheel}})}}
+            );
+            const auto ran =
+              editor.ok("editor.batch", core::json::object({{"commands", core::json::array({reimport, place})}}));
+            // Both show the wheel with its hub, without another frame.
+            REQUIRE(ran.root()["results"].size() == 2);
+            const std::string placed(ran.root()["results"][1]["result"]["guids"][0].as_string());
+            CHECK(children_of(editor, TEXT_COPY) == 2);
+            CHECK(children_of(editor, placed) == 2);
+            // The scene says about the spare wheel what it said, and nothing about the new copy.
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(text.changes.size() == parse_text(before, "level").changes.size());
+            editor.pump(3);
+            (void) editor.ok("scene.save");
+        }
+
+        SUBCASE("placed while the game plays, and pinned") {
+            (void) editor.ok("play.start");
+            change_wheel(editor, level, wheel_with_hub(level));
+            const std::string placed = place_wheel(editor, level);
+            REQUIRE(children_of(editor, placed) == 2);
+            (void) editor.ok("play.persist", core::json::object({{"entity", placed}, {"children", true}}));
+            (void) editor.ok("play.stop");
+            // The edited scene followed before the pinned copy came in: one version of the wheel for both.
+            CHECK(children_of(editor, TEXT_COPY) == 2);
+            CHECK(children_of(editor, placed) == 2);
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(text.changes.size() == parse_text(before, "level").changes.size());
+            (void) editor.ok("scene.save");
+        }
+    }
+
+    TEST_CASE("prefab.create - the scene's text knows the version of the prefab that was made (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string made(
+          editor.ok("prefab.create", core::json::object({{"entity", TEXT_BOX}, {"path", "box"}}))
+            .root()["uuid"].as_string()
+        );
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const scene::prefab_lookup published = scene::published_prefabs(&manager);
+        const std::shared_ptr<const scene::joined_tree> tree =
+          published.find(published.user, core::uuid::parse(made).value());
+        REQUIRE(tree != nullptr);
+        const scene::joined_version &version = CONJURE_REQUIRE_NOT_NULL(version_kept(editor, made));
+        CHECK(version.tree == tree);
+    }
+
+    TEST_CASE("entity.destroy - Undo brings a copy back with today's prefab and what the scene says about it "
+      "(#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const core::uuid copyId = core::uuid::parse(TEXT_COPY).value();
+        std::string other = {};
+        bool together = false;
+        SUBCASE("the only copy of the wheel") {
+        }
+        SUBCASE("beside another copy, which follows meanwhile") {
+            other = place_wheel(editor, level);
+        }
+        SUBCASE("deleted together with another copy") {
+            other = place_wheel(editor, level);
+            together = true;
+        }
+        const std::string before = text_now(editor);
+
+        if (together) {
+            (void) editor.ok(
+              "entity.destroy_many",
+              core::json::object({{"entities", core::json::array({std::string(TEXT_COPY), other})}})
+            );
+        } else {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", TEXT_COPY}}));
+        }
+        change_wheel(editor, level, wheel_with_hub(level));
+        if (!other.empty() && !together) {
+            REQUIRE(children_of(editor, other) == 2);
+        }
+
+        // The copy comes back from the archive of the old wheel, and shows today's at once: the hub, and what the
+        // scene said about it.
+        for (usize round = 0; round < 2; ++round) {
+            (void) editor.ok("history.undo");
+            const ecs::entity spare = open.find_guid(copyId);
+            REQUIRE(open.world().is_alive(spare));
+            REQUIRE(open.tree().children_of(spare).size() == 2);
+            const ecs::entity rim = open.tree().children_of(spare).front();
+            CHECK(open.name_of(rim).to_string() == "Wide Rim");
+            CHECK(open.name_of(open.tree().children_of(spare).back()).to_string() == "Hub");
+            CHECK(open.tree().parent_of(wheel_level::bolt_of(editor)) == rim);
+            if (!other.empty()) {
+                CHECK(children_of(editor, other) == 2);
+            }
+            // The scene says what it said before the copy was deleted: nothing about a hub. Beside another copy
+            // the number that sorts it among the roots may be another one.
+            const scene::prefab_file now = parse_text(text_now(editor), "level");
+            const scene::prefab_file was = parse_text(before, "level");
+            CHECK(now.changes.size() == was.changes.size());
+            CHECK(now.entities.size() == was.entities.size());
+            CHECK(now.instances.size() == was.instances.size());
+            if (other.empty()) {
+                CHECK(text_now(editor) == before);
+            } else {
+                const ecs::entity beside = open.find_guid(core::uuid::parse(other).value());
+                usize first = 0;
+                usize second = 0;
+                usize index = 0;
+                for (const scene::root_entry &root : open.roots()) {
+                    first = root.entity == spare ? index : first;
+                    second = root.entity == beside ? index : second;
+                    ++index;
+                }
+                CHECK(first < second);
+            }
+            if (round == 0) {
+                (void) editor.ok("history.redo");
+                CHECK(open.find_guid(copyId).is_null());
+            }
+        }
+        (void) editor.ok("scene.save");
+    }
+
+    TEST_CASE("prefab.instantiate - Redo brings the copy back with today's prefab (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string before = text_now(editor);
+        const std::string placed = place_wheel(editor, level);
+        const std::string with = text_now(editor);
+        (void) editor.ok("history.undo");
+        CHECK(text_now(editor) == before);
+
+        change_wheel(editor, level, wheel_with_hub(level));
+        REQUIRE(children_of(editor, TEXT_COPY) == 2);
+        (void) editor.ok("history.redo");
+        CHECK(children_of(editor, placed) == 2);
+        CHECK(children_of(editor, TEXT_COPY) == 2);
+        CHECK(text_now(editor) == with);
+    }
+
+    TEST_CASE("entity.duplicate - Redo brings the duplicate back with today's prefab (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const auto made = editor.ok("entity.duplicate", core::json::object({{"entity", TEXT_COPY}}));
+        REQUIRE(made.root()["guids"].size() == 1);
+        const std::string twin(made.root()["guids"][0].as_string());
+        REQUIRE(children_of(editor, twin) == 1);
+        const scene::prefab_file with = parse_text(text_now(editor), "level");
+        (void) editor.ok("history.undo");
+
+        change_wheel(editor, level, wheel_with_hub(level));
+        REQUIRE(children_of(editor, TEXT_COPY) == 2);
+        (void) editor.ok("history.redo");
+        CHECK(children_of(editor, twin) == 2);
+        CHECK(children_of(editor, TEXT_COPY) == 2);
+        // The scene says about the duplicate what it said: nothing about a hub.
+        const scene::prefab_file now = parse_text(text_now(editor), "level");
+        CHECK(now.changes.size() == with.changes.size());
+        CHECK(now.instances.size() == with.instances.size());
+        (void) editor.ok("scene.save");
+    }
+
+    TEST_CASE("open copies follow - what an undo step keeps of the scene's text is let go when the engine goes "
+      "first (#395)") {
+        prefab_follow following = {};
+        scene::scene_text text = {};
+        const core::uuid tyre = core::uuid::parse(TYRE).value();
+        text.joinedWith.push_back({tyre, std::make_shared<const scene::joined_tree>(), false});
+        const std::weak_ptr<const scene::joined_tree> version = text.joinedWith[0].tree;
+        const std::shared_ptr<carried_scene_text> carried = following.carry(std::move(text));
+        REQUIRE(carried->said != nullptr);
+        REQUIRE_FALSE(version.expired());
+        // The versions of prefabs are the engine's to destroy: nothing of them outlives it in the undo history.
+        following.attach(nullptr);
+        CHECK(carried->said == nullptr);
+        CHECK(version.expired());
+    }
+
+    TEST_CASE("entity.destroy - what the scene says about a copy whose prefab is missing comes back with it "
+      "(#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const core::uuid lateId = core::uuid::parse(TEXT_LATE).value();
+        const scene::prefab_path tread = wheel_level::path_of({TEXT_LATE, TYRE_TREAD});
+
+        // The level gets a copy of a prefab that no file of the project is, and says one thing about a part of it.
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        scene::prefab_file text = read_text(test_scene_file(editor), "level");
+        scene::file_instance late = {};
+        late.guid = lateId;
+        late.prefab = core::uuid::parse(TYRE).value();
+        late.name = "Late";
+        late.place.order = 2048;
+        text.instances.push_back(std::move(late));
+        scene::file_change slick = {};
+        slick.part = tread;
+        slick.components = components(R"({"conjure.scene.name":{"set":{"value":"Slick"}}})");
+        text.changes.push_back(std::move(slick));
+        write_text(test_scene_file(editor), text);
+        editor.log().allow_errors();
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        REQUIRE(editor.scene().world().is_alive(editor.scene().find_guid(lateId)));
+        const std::string before = text_now(editor);
+        REQUIRE(change_of(parse_text(before, "level"), tread) != nullptr);
+
+        // Deleted and saved: the level's file says nothing about the copy any more.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", TEXT_LATE}}));
+        (void) editor.ok("scene.save");
+        CHECK(change_of(read_text(test_scene_file(editor), "level"), tread) == nullptr);
+
+        // Nothing shows what the scene said about the tread: the Undo brings it with the copy.
+        (void) editor.ok("history.undo");
+        REQUIRE(editor.scene().world().is_alive(editor.scene().find_guid(lateId)));
+        CHECK(text_now(editor) == before);
+        (void) editor.ok("scene.save");
+        CHECK(change_of(read_text(test_scene_file(editor), "level"), tread) != nullptr);
+    }
+
+    namespace {
+        // The open level gets a copy of a prefab that no file of the project is, below the box when 'inBox' is set,
+        // and says one thing about a part of it. Nothing shows that: only the scene's text holds it.
+        void open_with_late_tyre(editor_test::headless_editor &editor, bool inBox) {
+            (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+            scene::prefab_file text = read_text(test_scene_file(editor), "level");
+            scene::file_instance late = {};
+            late.guid = core::uuid::parse(TEXT_LATE).value();
+            late.prefab = core::uuid::parse(TYRE).value();
+            late.name = "Late";
+            late.place.order = 2048;
+            if (inBox) {
+                late.place.parent = wheel_level::path_of({TEXT_BOX});
+            }
+            text.instances.push_back(std::move(late));
+            scene::file_change slick = {};
+            slick.part = wheel_level::path_of({TEXT_LATE, TYRE_TREAD});
+            slick.components = components(R"({"conjure.scene.name":{"set":{"value":"Slick"}}})");
+            text.changes.push_back(std::move(slick));
+            write_text(test_scene_file(editor), text);
+            editor.log().allow_errors();
+            (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+            REQUIRE(editor.scene().world().is_alive(editor.scene().find_guid(core::uuid::parse(TEXT_LATE).value())));
+        }
+    }
+
+    TEST_CASE("editor.batch - a batch that fails gives a deleted copy back with what the scene says about it "
+      "(#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        open_with_late_tyre(editor, false);
+        const scene::prefab_path tread = wheel_level::path_of({TEXT_LATE, TYRE_TREAD});
+        const std::string before = text_now(editor);
+        REQUIRE(change_of(parse_text(before, "level"), tread) != nullptr);
+
+        // The copy is deleted, a step on another copy takes the scene's text as it is then, and the last command
+        // fails: all of it is taken back.
+        const auto command = [](std::string_view name, core::json::document args) {
+            return core::json::object({{"cmd", name}, {"args", std::move(args)}});
+        };
+        const auto rollback = editor.send(
+          "editor.batch",
+          core::json::object({{"commands", core::json::array({
+            command("entity.destroy", core::json::object({{"entity", TEXT_LATE}})),
+            command("prefab.revert", core::json::object({{"entity", TEXT_COPY}})),
+            command("component.remove", core::json::object({{"entity", TEXT_COPY}, {"type", "transform"}})),
+          })}})
+        );
+        REQUIRE_FALSE(rollback.ok);
+        CHECK(rollback.errorDetails.root()["failedIndex"].as_i64() == 2);
+        CHECK(rollback.errorDetails.root()["batchUnchanged"].as_bool());
+
+        // Nothing shows what the scene said about the tread: it came back with the copy.
+        REQUIRE(editor.scene().world().is_alive(editor.scene().find_guid(core::uuid::parse(TEXT_LATE).value())));
+        CHECK(text_now(editor) == before);
+        (void) editor.ok("scene.save");
+        CHECK(change_of(read_text(test_scene_file(editor), "level"), tread) != nullptr);
+    }
+
+    TEST_CASE("play.stop - a pin that fails gives a copy it deleted back with what the scene says about it "
+      "(#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        open_with_late_tyre(editor, true);
+        const core::uuid lateId = core::uuid::parse(TEXT_LATE).value();
+        const scene::prefab_path tread = wheel_level::path_of({TEXT_LATE, TYRE_TREAD});
+        (void) editor.ok("component.add", core::json::object({{"entity", TEXT_BOX}, {"type", "layer"}}));
+        const std::string before = text_now(editor);
+        REQUIRE(change_of(parse_text(before, "level"), tread) != nullptr);
+
+        // The game deletes the copy below the box, and the box is pinned with what is below it.
+        (void) editor.ok("play.start");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", TEXT_LATE}}));
+        SUBCASE("the pin applies: the copy is gone") {
+            (void) editor.ok("play.persist", core::json::object({{"entity", TEXT_BOX}, {"children", true}}));
+            const auto stopped = editor.ok("play.stop");
+            REQUIRE(stopped.root()["skipped"].size() == 0);
+            CHECK(editor.scene().find_guid(lateId).is_null());
+            CHECK(change_of(parse_text(text_now(editor), "level"), tread) == nullptr);
+        }
+        SUBCASE("the pin fails on a value: the copy is back, and the scene says what it said") {
+            // A layer the editor refuses, written past it: the pin's own command for it fails at Stop.
+            scene::scene &playing = editor.scene();
+            scene::layer *layer =
+              playing.world().get<scene::layer>(playing.find_guid(core::uuid::parse(TEXT_BOX).value()));
+            REQUIRE(layer != nullptr);
+            layer->index = 40;
+            (void) editor.ok("play.persist", core::json::object({{"entity", TEXT_BOX}, {"children", true}}));
+            const auto stopped = editor.ok("play.stop");
+            REQUIRE(stopped.root()["skipped"].size() == 1);
+            REQUIRE(editor.scene().world().is_alive(editor.scene().find_guid(lateId)));
+            CHECK(text_now(editor) == before);
+            (void) editor.ok("scene.save");
+            CHECK(change_of(read_text(test_scene_file(editor), "level"), tread) != nullptr);
+        }
+        SUBCASE("the pin fails after it brought a copy of a newer wheel in: the scene says what it said") {
+            // The wheel's file changes while the game plays, and the game places a wheel below the box. At Stop
+            // the pin brings that copy into the edited scene, which follows the newer wheel first, and so reads
+            // its text without the deleted copy. Then the pin fails on the layer.
+            change_wheel(editor, level, wheel_with_hub(level));
+            const auto placed = editor.ok(
+              "prefab.instantiate", core::json::object({{"prefab", level.wheel}, {"parent", TEXT_BOX}})
+            );
+            const std::string made(placed.root()["guids"][0].as_string());
+            scene::scene &playing = editor.scene();
+            scene::layer *layer =
+              playing.world().get<scene::layer>(playing.find_guid(core::uuid::parse(TEXT_BOX).value()));
+            REQUIRE(layer != nullptr);
+            layer->index = 40;
+            (void) editor.ok("play.persist", core::json::object({{"entity", TEXT_BOX}, {"children", true}}));
+            const auto stopped = editor.ok("play.stop");
+            REQUIRE(stopped.root()["skipped"].size() == 1);
+            REQUIRE(editor.scene().world().is_alive(editor.scene().find_guid(lateId)));
+            CHECK(editor.scene().find_guid(core::uuid::parse(made).value()).is_null());
+            CHECK(change_of(parse_text(text_now(editor), "level"), tread) != nullptr);
+            (void) editor.ok("scene.save");
+            CHECK(change_of(read_text(test_scene_file(editor), "level"), tread) != nullptr);
+        }
+    }
+
+    TEST_CASE("entity.destroy - Undo brings back a part its prefab has lost since, as the scene's own (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const core::uuid copyId = core::uuid::parse(TEXT_COPY).value();
+        const core::uuid boxId = core::uuid::parse(TEXT_BOX).value();
+        const core::uuid rimId = open.guid_of(level.rim).value();
+        const std::string rimText = rimId.to_string();
+
+        SUBCASE("the part was deleted") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", rimText}}));
+        }
+        SUBCASE("the part was dragged out of its copy") {
+            (void) editor.ok(
+              "entity.set_parent", core::json::object({{"entity", rimText}, {"parent", std::string(TEXT_BOX)}})
+            );
+        }
+        const u64 followed = editor.context().prefab_following().followed_count();
+        change_wheel(editor, level, wheel_without_rim(level));
+        REQUIRE(editor.context().prefab_following().followed_count() == followed + 1);
+
+        (void) editor.ok("history.undo");
+        const ecs::entity spare = open.find_guid(copyId);
+        const ecs::entity rim = open.find_guid(rimId);
+        REQUIRE(open.world().is_alive(rim));
+        CHECK(open.tree().parent_of(rim) == spare);
+        CHECK(open.tree().parent_of(wheel_level::bolt_of(editor)) == rim);
+        // The wheel has no rim any more: the entity is the scene's own, below the copy. Its tie stays in memory.
+        const scene::prefab_file text = parse_text(text_now(editor), "level");
+        const auto own = std::find_if(text.entities.begin(), text.entities.end(), [&](const scene::file_entity &part) {
+            return part.guid == rimId;
+        });
+        REQUIRE(own != text.entities.end());
+        REQUIRE(own->place.parent.size() == 1);
+        CHECK(own->place.parent.ids[0] == copyId);
+        CHECK(has_entity(text, boxId));
+        CHECK(open.world().has<scene::prefab_link>(rim));
+
+        // The scene is saved, and opens with the rim and its bolt below the copy.
+        save_and_open(editor);
+        const ecs::entity again = editor.scene().find_guid(rimId);
+        REQUIRE(editor.scene().world().is_alive(again));
+        CHECK(editor.scene().tree().parent_of(again) == editor.scene().find_guid(copyId));
+        CHECK(editor.scene().tree().parent_of(wheel_level::bolt_of(editor)) == again);
+    }
+
+    /*=======================================================================*/
+    // Random Steps in an Open Scene (#395)
+
+    namespace {
+        constexpr u32 LEVEL_SEQUENCES = 12;
+        constexpr u32 LEVEL_STEPS = 24;
+
+        // The scene as the Hierarchy shows it: every entity with its name, its guid, and the prefab it is a copy
+        // of, in the order of the siblings.
+        [[nodiscard]] std::string look_of(editor_test::headless_editor &editor) {
+            const scene::scene &open = editor.scene();
+            std::string out = {};
+            const auto walk = [&](const auto &self, ecs::entity entity, u32 depth) -> void {
+                out.append(static_cast<usize>(depth) * 2, ' ');
+                out += open.name_of(entity).to_string();
+                out += ' ';
+                out += open.guid_of(entity).value_or(core::uuid()).to_string();
+                if (const auto *marker = open.world().get<const scene::prefab_instance>(entity)) {
+                    out += " copy of ";
+                    out += marker->prefab.id().to_string();
+                }
+                out += '\n';
+                for (const ecs::entity child : open.tree().children_of(entity)) {
+                    self(self, child, depth + 1);
+                }
+            };
+            for (const scene::root_entry &root : open.roots()) {
+                walk(walk, root.entity, 0);
+            }
+            return out;
+        }
+
+        // The level of wheel_level with two garages, in each of which an entity stands for a tyre nobody can read,
+        // and steps as somebody takes them in the editor, in a random order from a fixed seed.
+        struct random_level {
+            editor_test::headless_editor editor = {};
+            wheel_level level;
+            scene::prefab_file plainWheel = {};
+            std::string garage = {};
+            std::string car = {};
+            std::mt19937 chance;
+            u32 made = 0;
+            bool hub = false;
+            std::string steps = {};
+
+            explicit random_level(u32 seed) : level(editor), chance(seed) {
+                plainWheel = read_text(level.file, "wheel");
+                garage = garage_with_tyre(editor);
+                car = car_level::make_prefab(editor, level);
+                scene::prefab_file text = read_text(test_scene_file(editor), "level");
+                for (u32 index = 0; index < 2; ++index) {
+                    scene::file_instance copy = {};
+                    copy.guid = core::uuid::parse(std::format("66666666-0000-4000-8000-{:012x}", index + 1)).value();
+                    copy.prefab = core::uuid::parse(garage).value();
+                    copy.name = std::format("Garage {}", index);
+                    copy.place.order = 4096 + 1024 * index;
+                    text.instances.push_back(std::move(copy));
+                }
+                write_text(test_scene_file(editor), text);
+                (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+                REQUIRE(stand_ins().size() == 2);
+            }
+
+            [[nodiscard]] u32 pick(u32 count) {
+                return count == 0 ? 0 : static_cast<u32>(chance() % count);
+            }
+
+            void say(std::string_view step, std::string_view what = {}) {
+                steps += step;
+                if (!what.empty()) {
+                    steps += ' ';
+                    steps += what;
+                }
+                steps += "; ";
+            }
+
+            [[nodiscard]] std::string guid_of(ecs::entity entity) {
+                return editor.scene().guid_of(entity).value_or(core::uuid()).to_string();
+            }
+
+            [[nodiscard]] std::vector<ecs::entity> all() {
+                std::vector<ecs::entity> out = {};
+                for (const scene::root_entry &root : editor.scene().roots()) {
+                    editor.scene().tree().for_each_in_subtree(root.entity, [&](ecs::entity member) {
+                        out.push_back(member);
+                    });
+                }
+                return out;
+            }
+
+            [[nodiscard]] ecs::entity any_root() {
+                const auto roots = editor.scene().roots();
+                return roots[pick(static_cast<u32>(roots.size()))].entity;
+            }
+
+            // What stands for the tyre inside a garage.
+            [[nodiscard]] std::vector<ecs::entity> stand_ins() {
+                const scene::scene &open = editor.scene();
+                std::vector<ecs::entity> out = {};
+                for (const ecs::entity entity : all()) {
+                    const auto *marker = open.world().get<const scene::prefab_instance>(entity);
+                    const ecs::entity above = open.tree().parent_of(entity);
+                    if (marker != nullptr && marker->prefab.id().to_string() == TYRE && !above.is_null() &&
+                      !scene::prefab::instance_root_of(open, above).is_null()) {
+                        out.push_back(entity);
+                    }
+                }
+                return out;
+            }
+
+            // A wheel, a car that holds a wheel, or a garage that holds a tyre nobody can read.
+            void place() {
+                const u32 which = pick(3);
+                const std::string_view what = which == 0 ? "a wheel" : which == 1 ? "a car" : "a garage";
+                core::json::document args =
+                  core::json::object({{"prefab", which == 0 ? level.wheel : which == 1 ? car : garage}});
+                if (pick(3) == 0) {
+                    const ecs::entity above = any_root();
+                    say(std::format("place {} on", what), editor.scene().name_of(above).to_string());
+                    args.set("parent", guid_of(above));
+                } else {
+                    say(std::format("place {}", what));
+                }
+                (void) editor.ok("prefab.instantiate", args);
+            }
+
+            void create() {
+                const std::string body = editor.create_entity(std::format("Crate {}", made));
+                (void) editor.create_entity(std::format("Lid {}", made), body);
+                (void) editor.ok(
+                  "prefab.create", core::json::object({{"entity", body}, {"path", std::format("crate{}", made)}})
+                );
+                ++made;
+                say("create");
+            }
+
+            void duplicate() {
+                const ecs::entity root = any_root();
+                say("duplicate", editor.scene().name_of(root).to_string());
+                (void) editor.ok("entity.duplicate", core::json::object({{"entity", guid_of(root)}}));
+            }
+
+            void delete_and_undo() {
+                const std::vector<ecs::entity> entities = all();
+                const ecs::entity entity = entities[pick(static_cast<u32>(entities.size()))];
+                say("delete and Undo", editor.scene().name_of(entity).to_string());
+                (void) editor.ok("entity.destroy", core::json::object({{"entity", guid_of(entity)}}));
+                (void) editor.ok("history.undo");
+            }
+
+            void change_file() {
+                hub = !hub;
+                say("change the wheel's file", hub ? "(a hub more)" : "(the hub less)");
+                // A scene that holds a car follows once the car has the new wheel, which takes some frames more.
+                const u64 followed = editor.context().prefab_following().followed_count();
+                // Whatever an Apply made of the file, somebody else writes the wheel of the start over it.
+                change_wheel(editor, level, hub ? wheel_with_hub(plainWheel) : plainWheel);
+                REQUIRE(editor_test::pump_until(editor, [&]() {
+                    return editor.context().prefab_following().followed_count() > followed;
+                }));
+            }
+
+            void drag_stand_in() {
+                const std::vector<ecs::entity> inside = stand_ins();
+                if (inside.empty()) {
+                    say("no stand-in is inside a copy");
+                    return;
+                }
+                const ecs::entity stand = inside[pick(static_cast<u32>(inside.size()))];
+                core::json::document args = core::json::object({{"entity", guid_of(stand)}});
+                if (pick(2) == 0) {
+                    args.set("parent", std::string(TEXT_BOX));
+                }
+                say("drag a stand-in out");
+                (void) editor.ok("entity.set_parent", args);
+            }
+
+            // Apply on a copy, with whatever the steps before left in it. One that is refused changes nothing, and
+            // one that went through is taken back and made again as it was.
+            void apply() {
+                std::vector<ecs::entity> inside = {};
+                for (const ecs::entity entity : all()) {
+                    if (!scene::prefab::instance_root_of(editor.scene(), entity).is_null()) {
+                        inside.push_back(entity);
+                    }
+                }
+                if (inside.empty()) {
+                    say("no copy to apply");
+                    return;
+                }
+                const ecs::entity entity = inside[pick(static_cast<u32>(inside.size()))];
+                const ecs::entity root = scene::prefab::instance_root_of(editor.scene(), entity);
+                const std::string name = editor.scene().name_of(root).to_string();
+                const std::string before = look_of(editor);
+                const std::string text = text_now(editor);
+                editor.log().allow_errors();
+                const auto applied = editor.send("prefab.apply", core::json::object({{"entity", guid_of(entity)}}));
+                if (!applied.ok) {
+                    say(std::format("apply {} (refused: {})", name, applied.errorMessage));
+                    INFO("steps: ", steps);
+                    CHECK(look_of(editor) == before);
+                    CHECK(text_now(editor) == text);
+                    return;
+                }
+                say("apply", name);
+                INFO("steps: ", steps);
+                const std::string after = look_of(editor);
+                const std::string textAfter = text_now(editor);
+                (void) editor.ok("history.undo");
+                CHECK(look_of(editor) == before);
+                CHECK(text_now(editor) == text);
+                (void) editor.ok("history.redo");
+                CHECK(look_of(editor) == after);
+                CHECK(text_now(editor) == textAfter);
+            }
+
+            void step() {
+                switch (pick(7)) {
+                    case 0:
+                        place();
+                        break;
+                    case 6:
+                        apply();
+                        break;
+                    case 1:
+                        create();
+                        break;
+                    case 2:
+                        duplicate();
+                        break;
+                    case 3:
+                        delete_and_undo();
+                        break;
+                    case 4:
+                        change_file();
+                        break;
+                    default:
+                        drag_stand_in();
+                        break;
+                }
+            }
+        };
+    }
+
+    TEST_CASE("prefab.instantiate - a prefab that holds a prefab is placed with the copy inside connected (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string car = car_level::make_prefab(editor, level);
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        const std::string rimId = read_text(level.file, "wheel").entities[1].guid.to_string();
+        const scene::prefab_file before = parse_text(text_now(editor), "level");
+        const std::string placedId = "77777777-0000-4000-8000-000000000001";
+        const core::uuid placed = core::uuid::parse(placedId).value();
+
+        const auto made = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", car}, {"guids", core::json::array({placedId})}
+        }));
+        REQUIRE(made.root()["guids"].size() == 1);
+        CHECK(made.root()["guids"][0].as_string() == placedId);
+        const core::uuid frontGuid = scene::derived_member_guid(placed, wheel_level::path_of({TEXT_FRONT}));
+        const core::uuid rimGuid = scene::derived_member_guid(placed, wheel_level::path_of({TEXT_FRONT, rimId}));
+        const auto check = [&] {
+            const scene::scene &open = editor.scene();
+            const ecs::entity root = open.find_guid(placed);
+            REQUIRE(open.world().is_alive(root));
+            const auto *marker = open.world().get<const scene::prefab_instance>(root);
+            REQUIRE(marker != nullptr);
+            CHECK(marker->prefab.id().to_string() == car);
+            CHECK(open.name_of(root).to_string() == "Car");
+            // The wheel in it is a copy of the wheel, and each part has the guid the root's guid gives it.
+            REQUIRE(open.tree().children_of(root).size() == 1);
+            const ecs::entity front = open.tree().children_of(root).front();
+            const auto *inner = open.world().get<const scene::prefab_instance>(front);
+            REQUIRE(inner != nullptr);
+            CHECK(inner->prefab.id().to_string() == level.wheel);
+            CHECK(open.guid_of(front) == frontGuid);
+            REQUIRE(open.tree().children_of(front).size() == 1);
+            CHECK(open.guid_of(open.tree().children_of(front).front()) == rimGuid);
+            // The scene's text has one entry more, which is the car: no part of it is the scene's own, and
+            // nothing is said about it.
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(text.entities.size() == before.entities.size());
+            CHECK(text.changes.size() == before.changes.size());
+            REQUIRE(text.instances.size() == before.instances.size() + 1);
+            CHECK(std::ranges::any_of(text.instances, [&](const scene::file_instance &copy) {
+                return copy.guid == placed;
+            }));
+        };
+        check();
+        const std::string look = look_of(editor);
+        const std::string text = text_now(editor);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().find_guid(placed).is_null());
+        CHECK(editor.scene().find_guid(rimGuid).is_null());
+        (void) editor.ok("history.redo");
+        check();
+        CHECK(look_of(editor) == look);
+        CHECK(text_now(editor) == text);
+        save_and_open(editor);
+        check();
+        CHECK(look_of(editor) == look);
+
+        // Two more without a guid asked for are two cars of their own, each with its own wheel.
+        const auto more = editor.ok("prefab.instantiate", core::json::object({{"prefab", car}, {"count", 2}}));
+        REQUIRE(more.root()["guids"].size() == 2);
+        const scene::prefab_file three = parse_text(text_now(editor), "level");
+        CHECK(three.instances.size() == before.instances.size() + 3);
+        CHECK(three.entities.size() == before.entities.size());
+        CHECK(three.changes.size() == before.changes.size());
+        const std::string lookOfThree = look_of(editor);
+        save_and_open(editor);
+        CHECK(look_of(editor) == lookOfThree);
+    }
+
+    TEST_CASE("prefab.instantiate - a copy stands where its prefab's root stands, under its name (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string lamp = editor.create_entity("Lamp");
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", lamp}, {"path", "transform.position.x"}, {"value", 17.0f}
+        }));
+        const std::string prefab(
+          editor.ok("prefab.create", core::json::object({{"entity", lamp}, {"path", "lamp"}}))
+            .root()["uuid"].as_string()
+        );
+        const auto name = [&](std::string_view guid) {
+            return editor.scene().name_of(editor.scene().find_guid(core::uuid::parse(guid).value())).to_string();
+        };
+        const auto position = [&](std::string_view guid) {
+            return editor.ok("component.get", core::json::object({
+              {"entity", guid}, {"path", "transform.position.x"}
+            })).root()["value"].as_f64();
+        };
+        const auto made = editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab}}));
+        const std::string placed(made.root()["guids"][0].as_string());
+        CHECK(position(placed) == doctest::Approx(17.0));
+        CHECK(name(placed) == "Lamp");
+        // A name and a place that were asked for count.
+        const auto other = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", prefab}, {"name", "Lantern"},
+          {"transform", core::json::object({{"position", core::json::array({3.0, 0.0, 0.0})}})}
+        }));
+        const std::string second(other.root()["guids"][0].as_string());
+        CHECK(position(second) == doctest::Approx(3.0));
+        CHECK(name(second) == "Lantern");
+        const std::string look = look_of(editor);
+        save_and_open(editor);
+        CHECK(look_of(editor) == look);
+        CHECK(position(placed) == doctest::Approx(17.0));
+        CHECK(position(second) == doctest::Approx(3.0));
+    }
+
+    TEST_CASE("prefab.instantiate - a part whose guid is in use takes the next free one of its chain (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const core::uuid rimId = read_text(level.file, "wheel").entities[1].guid;
+        const std::string placedId = "77777777-0000-4000-8000-000000000002";
+        const core::uuid placed = core::uuid::parse(placedId).value();
+        const core::json::document place = core::json::object({
+          {"prefab", level.wheel}, {"guids", core::json::array({placedId})}
+        });
+        // Twice a wheel is placed, its rim dragged out, and the wheel deleted: each rim lives on as the scene's own,
+        // with the guid it had. The first has the guid its path gives it, the second the next one of the chain.
+        const core::uuid first = scene::derived_member_guid(placed, wheel_level::path_of({rimId.to_string()}));
+        const core::uuid second = scene::instance_member_guid(first, rimId, 0);
+        const core::uuid third = scene::instance_member_guid(second, rimId, 0);
+        for (const core::uuid &rim : {first, second}) {
+            (void) editor.ok("prefab.instantiate", place);
+            REQUIRE_FALSE(editor.scene().find_guid(rim).is_null());
+            (void) editor.ok("entity.set_parent", core::json::object({{"entity", rim.to_string()}}));
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", placedId}}));
+            REQUIRE_FALSE(editor.scene().find_guid(rim).is_null());
+            REQUIRE(editor.scene().find_guid(placed).is_null());
+        }
+
+        // A third wheel with the same guid: its rim takes the first guid of the chain that nobody has.
+        (void) editor.ok("prefab.instantiate", place);
+        const auto check = [&] {
+            const scene::scene &open = editor.scene();
+            const ecs::entity root = open.find_guid(placed);
+            REQUIRE(open.world().is_alive(root));
+            REQUIRE(open.tree().children_of(root).size() == 1);
+            const ecs::entity rim = open.tree().children_of(root).front();
+            CHECK(open.guid_of(rim) == third);
+            CHECK(scene::prefab::link_owner(open, rim) == root);
+            for (const core::uuid &old : {first, second}) {
+                const ecs::entity out = open.find_guid(old);
+                REQUIRE(open.world().is_alive(out));
+                CHECK(open.tree().parent_of(out).is_null());
+            }
+            // The scene's text need not say so: the rims that were dragged out are entries of its own with those
+            // guids, so whoever reads the file gives the wheel's rim the third as well.
+            CHECK(parse_text(text_now(editor), "level").guids.empty());
+        };
+        check();
+        std::string look = look_of(editor);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().find_guid(third).is_null());
+        (void) editor.ok("history.redo");
+        check();
+        save_and_open(editor);
+        CHECK(look_of(editor) == look);
+        check();
+
+        // The rims that were dragged out go. The wheel's rim keeps its guid, which the scene now has to list.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", first.to_string()}}));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", second.to_string()}}));
+        const scene::prefab_file text = parse_text(text_now(editor), "level");
+        REQUIRE(text.guids.size() == 1);
+        CHECK(text.guids[0].part == wheel_level::path_of({placedId, rimId.to_string()}));
+        CHECK(text.guids[0].guid == third);
+        look = look_of(editor);
+        save_and_open(editor);
+        CHECK(look_of(editor) == look);
+        CHECK(editor.scene().find_guid(first).is_null());
+        CHECK_FALSE(editor.scene().find_guid(third).is_null());
+    }
+
+    TEST_CASE("prefab.apply - what a copy shows goes into its prefab's file, entity by entity (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        // The scene hangs a nut on the copy's rim, beside the bolt it has there, and holds a second wheel.
+        const std::string rim = open.guid_of(level.rim).value().to_string();
+        const std::string nutId = editor.create_entity("Nut", rim);
+        const ecs::entity nut = open.find_guid(core::uuid::parse(nutId).value());
+        const ecs::entity bolt = open.find_guid(core::uuid::parse(TEXT_BOLT).value());
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", level.wheel}}));
+        const ecs::entity other = open.find_guid(core::uuid::parse(placed.root()["guids"][0].as_string()).value());
+        REQUIRE(open.tree().children_of(other).size() == 1);
+        const ecs::entity otherRim = open.tree().children_of(other).front();
+        REQUIRE(open.name_of(otherRim).to_string() == "Rim");
+        const std::string before = text_now(editor);
+        const std::string file = editor_test::read_text_file(level.file);
+        const usize steps = editor.context().undo().entries().size();
+
+        const auto applied = editor.ok("prefab.apply", core::json::object({{"entity", rim}}));
+        CHECK(applied.root()["uuid"].as_string() == level.wheel);
+        CHECK(applied.root()["guid"].as_string() == TEXT_COPY);
+        CHECK(editor.context().undo().entries().size() == steps + 1);
+        const std::string after = text_now(editor);
+        const std::string written = editor_test::read_text_file(level.file);
+        const auto check = [&] {
+            // The wheel's file has the bolt and the nut, and the rim's name.
+            const scene::prefab_file wheel = read_text(level.file, "wheel");
+            CHECK(wheel.version == scene::NESTED_FORMAT_VERSION);
+            CHECK(wheel.entities.size() == 4);
+            // What one saw is what one sees, as the same entities: the bolt and the nut belong to the copy now.
+            CHECK(open.find_guid(core::uuid::parse(TEXT_COPY).value()) == level.spare);
+            CHECK(open.tree().children_of(level.spare).front() == level.rim);
+            CHECK(open.find_guid(core::uuid::parse(TEXT_BOLT).value()) == bolt);
+            CHECK(open.find_guid(core::uuid::parse(nutId).value()) == nut);
+            CHECK(scene::prefab::link_owner(open, bolt) == level.spare);
+            CHECK(scene::prefab::link_owner(open, nut) == level.spare);
+            CHECK(open.tree().children_of(level.rim).size() == 2);
+            // The other wheel has followed: its rim has the name, a bolt, and a nut of its own.
+            CHECK(open.tree().children_of(other).front() == otherRim);
+            CHECK(open.name_of(otherRim).to_string() == "Wide Rim");
+            REQUIRE(open.tree().children_of(otherRim).size() == 2);
+            CHECK(open.tree().children_of(otherRim).front() != bolt);
+            // The scene's text says nothing about the copy any more but the guids its two parts keep.
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(text.changes.empty());
+            CHECK(text.entities.size() == 1);
+            CHECK(text.guids.size() == 2);
+        };
+        check();
+        const std::string look = look_of(editor);
+
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(level.file) == file);
+        CHECK(text_now(editor) == before);
+        CHECK(open.find_guid(core::uuid::parse(nutId).value()) == nut);
+        CHECK(scene::prefab::link_owner(open, nut).is_null());
+        CHECK(open.name_of(otherRim).to_string() == "Rim");
+        CHECK(open.tree().children_of(otherRim).empty());
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(level.file) == written);
+        CHECK(text_now(editor) == after);
+        check();
+        CHECK(look_of(editor) == look);
+        save_and_open(editor);
+        CHECK(look_of(editor) == look);
+        CHECK(parse_text(text_now(editor), "level").guids.size() == 2);
+    }
+
+    TEST_CASE("prefab.apply - a wheel whose file changed is applied onto what the file says now (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        // Somebody else gives the wheel a hub. The editor reads the file and applies in one go, so the scene has not
+        // followed when Apply is asked for.
+        write_text(level.file, wheel_with_hub(level));
+        const auto read = core::json::object({
+          {"cmd", "asset.reimport"}, {"args", core::json::object({{"asset", level.wheel}})}
+        });
+        const auto apply = core::json::object({
+          {"cmd", "prefab.apply"}, {"args", core::json::object({{"entity", std::string(TEXT_COPY)}})}
+        });
+        REQUIRE(open.tree().children_of(level.spare).size() == 1);
+        (void) editor.ok("editor.batch", core::json::object({{"commands", core::json::array({read, apply})}}));
+        // The copy had no hub when Apply was asked for: it is not what the copy says, so the file keeps it.
+        const scene::prefab_file wheel = read_text(level.file, "wheel");
+        CHECK(std::ranges::any_of(wheel.entities, [](const scene::file_entity &part) {
+            return part.guid == core::uuid::parse(TEXT_HUB).value();
+        }));
+        CHECK(open.tree().children_of(level.spare).size() == 2);
+        CHECK(wheel.entities.size() == 4);
+    }
+
+    TEST_CASE("entity.duplicate - a level with placed and duplicated copies is saved without a list of guids (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string car = car_level::make_prefab(editor, level);
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        const core::uuid rimId = read_text(level.file, "wheel").entities[1].guid;
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", car}, {"count", 2}}));
+        const std::string first(placed.root()["guids"][0].as_string());
+        const auto copies = editor.ok("entity.duplicate", core::json::object({{"entity", first}, {"count", 3}}));
+        REQUIRE(copies.root()["guids"].size() == 3);
+        // Every part of a duplicate has the guid its root's guid gives it.
+        const auto check = [&] {
+            const scene::scene &open = editor.scene();
+            for (usize index = 0; index < 3; ++index) {
+                CAPTURE(index);
+                const core::uuid name = core::uuid::parse(copies.root()["guids"][index].as_string()).value();
+                const ecs::entity root = open.find_guid(name);
+                REQUIRE(open.world().is_alive(root));
+                REQUIRE(open.tree().children_of(root).size() == 1);
+                const ecs::entity front = open.tree().children_of(root).front();
+                CHECK(open.guid_of(front) == scene::derived_member_guid(name, wheel_level::path_of({TEXT_FRONT})));
+                REQUIRE(open.tree().children_of(front).size() == 1);
+                CHECK(
+                  open.guid_of(open.tree().children_of(front).front()) ==
+                  scene::derived_member_guid(name, wheel_level::path_of({TEXT_FRONT, rimId.to_string()}))
+                );
+            }
+            CHECK(parse_text(text_now(editor), "level").guids.empty());
+        };
+        check();
+        // The wheel of a car alone, and a wheel of the level.
+        const std::string front =
+          scene::derived_member_guid(core::uuid::parse(first).value(), wheel_level::path_of({TEXT_FRONT})).to_string();
+        const auto wheel = editor.ok("entity.duplicate", core::json::object({{"entity", front}}));
+        const core::uuid wheelName = core::uuid::parse(wheel.root()["guids"][0].as_string()).value();
+        (void) editor.ok("entity.duplicate", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        const ecs::entity twin = editor.scene().find_guid(wheelName);
+        REQUIRE(editor.scene().world().is_alive(twin));
+        REQUIRE(editor.scene().tree().children_of(twin).size() == 1);
+        CHECK(
+          editor.scene().guid_of(editor.scene().tree().children_of(twin).front()) ==
+          scene::derived_member_guid(wheelName, wheel_level::path_of({rimId.to_string()}))
+        );
+        check();
+        const std::string look = look_of(editor);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        CHECK(look_of(editor) == look);
+        check();
+        save_and_open(editor);
+        CHECK(look_of(editor) == look);
+        check();
+    }
+
+    TEST_CASE("prefab.instantiate - what stands for a prefab nobody can read is a part of the placed copy (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string garage = garage_with_tyre(editor);
+        const scene::prefab_file before = parse_text(text_now(editor), "level");
+        const auto made = editor.ok("prefab.instantiate", core::json::object({{"prefab", garage}}));
+        const core::uuid placed = core::uuid::parse(made.root()["guids"][0].as_string()).value();
+        const auto check = [&] {
+            const scene::scene &open = editor.scene();
+            const ecs::entity root = open.find_guid(placed);
+            REQUIRE(open.world().is_alive(root));
+            REQUIRE(open.tree().children_of(root).size() == 1);
+            const ecs::entity tyre = open.tree().children_of(root).front();
+            const auto *marker = open.world().get<const scene::prefab_instance>(tyre);
+            REQUIRE(marker != nullptr);
+            CHECK(marker->prefab.id().to_string() == TYRE);
+            CHECK(open.name_of(tyre).to_string() == "Tyre");
+            // The text holds the garage, and what stands for the tyre is no entry of its own.
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(text.entities.size() == before.entities.size());
+            CHECK(text.changes.size() == before.changes.size());
+            CHECK(text.instances.size() == before.instances.size() + 1);
+        };
+        check();
+        const std::string look = look_of(editor);
+        save_and_open(editor);
+        check();
+        CHECK(look_of(editor) == look);
+    }
+
+    TEST_CASE("open scene - after random steps the scene saves, opens again, and looks the same (#395)") {
+        for (u32 seed = 1; seed <= LEVEL_SEQUENCES; ++seed) {
+            random_level made(seed);
+            for (u32 step = 0; step < LEVEL_STEPS; ++step) {
+                made.step();
+                INFO("seed ", seed, ", steps: ", made.steps);
+                const std::string before = look_of(made.editor);
+                save_and_open(made.editor);
+                REQUIRE(look_of(made.editor) == before);
+            }
+        }
+    }
+
+    namespace {
+        /// <summary>
+        /// An older prefab of one entity, made before the level is: its uuid. Its file is
+        /// assets/'folder'/'name'.prefab.json, in a folder of its own.
+        /// </summary>
+        [[nodiscard]] std::string make_older_prefab(
+          editor_test::headless_editor &editor,
+          std::string_view name,
+          std::string_view folder
+        ) {
+            std::filesystem::create_directories(editor.project_directory() / "assets" / folder);
+            const std::string entity = editor.create_entity(name);
+            const std::string file = std::format("{}/{}.prefab.json", folder, name);
+            write_file(editor.project_directory() / "assets" / file, older_prefab_text(editor, entity, name));
+            (void) editor.ok("asset.import", core::json::object({{"source", file}}));
+            const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            const auto id = database.find_by_path(std::format("assets://{}", file));
+            REQUIRE(id.has_value());
+            return id->to_string();
+        }
+
+        [[nodiscard]] std::string written(const scene::prefab_file &text) {
+            const core::result<std::string> made = scene::write_prefab_file(text);
+            CONJURE_REQUIRE_OK(made);
+            return made.value();
+        }
+
+        // The older prefab in 'file' as a prefab that names its parts: the same entity.
+        [[nodiscard]] std::string naming_its_parts(const std::filesystem::path &file, std::string_view name) {
+            const auto made = core::json::document::parse_file(file);
+            CONJURE_REQUIRE_OK(made);
+            const core::json::document entities = made_entities(made.value());
+            const auto parts = entities.root();
+            REQUIRE(parts.size() == 1);
+            scene::prefab_file text = {};
+            text.kind = scene::prefab_file_kind::PREFAB;
+            text.name = std::string(name);
+            scene::file_entity root = {};
+            root.guid = core::uuid::parse(parts[0]["components"]["conjure.scene.guid"]["value"].as_string()).value();
+            root.components = wheel_level::own_components(parts[0]["components"]);
+            text.entities.push_back(std::move(root));
+            return written(text);
+        }
+
+        // The wheels of the level and their children: the spare one, and the one in the car.
+        [[nodiscard]] std::string wheels_shown(editor_test::headless_editor &editor) {
+            scene::scene &open = editor.scene();
+            const ecs::entity spare = open.find_guid(core::uuid::parse(TEXT_COPY).value());
+            const ecs::entity car = open.find_guid(core::uuid::parse(TEXT_CAR).value());
+            REQUIRE(open.world().is_alive(spare));
+            REQUIRE(open.world().is_alive(car));
+            REQUIRE(open.tree().children_of(car).size() == 1);
+            std::string shown = {};
+            for (const ecs::entity wheel : {spare, open.tree().children_of(car).front()}) {
+                shown += open.name_of(wheel).to_string() + "(";
+                for (const ecs::entity child : open.tree().children_of(wheel)) {
+                    shown += open.name_of(child).to_string() + ";";
+                }
+                shown += ") ";
+            }
+            return shown;
+        }
+
+        constexpr std::string_view SHOWN_BEFORE = "Spare(Wide Rim;) Front Left(Worn Rim;) ";
+        constexpr std::string_view SHOWN_AFTER = "Spare(Rim;Hub;) Front(Rim;Hub;) ";
+
+        /// <summary>
+        /// The level of car_level, and a step over four files as a change of the wheel prefab makes it (#395): two
+        /// older prefabs ("crate", "barrel") and a scene that is not open ("yard") become files that name their
+        /// prefabs, and the wheel gets a hub. In the open scene the step takes away what the scene said about the
+        /// two wheels: the spare one's rim, the wheel in the car, and its rim. The command "test.change_wheel" runs
+        /// the step as it stands in 'step' then.
+        /// </summary>
+        struct files_level {
+            static constexpr usize COUNT = 4;
+            static constexpr usize CRATE = 0;
+            static constexpr usize BARREL = 1;
+            static constexpr usize YARD = 2;
+            static constexpr usize WHEEL = 3;
+
+            std::array<std::filesystem::path, COUNT> files = {};    // in the order the step writes them
+            std::array<std::string, COUNT> before = {};
+            std::array<std::string, COUNT> after = {};
+            std::string sceneBefore = {};
+            std::string sceneAfter = {};
+            std::shared_ptr<filing::history> step = std::make_shared<filing::history>();
+
+            // 'yardBytes' more bytes make the yard's older file as large as a case needs it.
+            files_level(
+              editor_test::headless_editor &editor,
+              const wheel_level &level,
+              std::string_view crate,
+              std::string_view barrel,
+              usize yardBytes = 0
+            ) {
+                const std::filesystem::path assets = editor.project_directory() / "assets";
+                files = {
+                  assets / "boxes" / "crate.prefab.json",
+                  assets / "barrels" / "barrel.prefab.json",
+                  assets / "yards" / "yard.scene.json",
+                  level.file,
+                };
+                std::filesystem::create_directories(assets / "yards");
+                const std::string note(yardBytes, 'y');
+                write_file(files[YARD], std::format(R"({{"version":1,"name":"yard","entities":[],"note":"{}"}})", note)
+                );
+                for (usize index = 0; index < COUNT; ++index) {
+                    before[index] = editor_test::read_text_file(files[index]);
+                }
+                after[CRATE] = naming_its_parts(files[CRATE], "crate");
+                after[BARREL] = naming_its_parts(files[BARREL], "barrel");
+                scene::prefab_file yard = {};
+                yard.kind = scene::prefab_file_kind::SCENE;
+                yard.name = "yard";
+                after[YARD] = written(yard);
+                after[WHEEL] = written(wheel_with_hub(level));
+
+                const std::array<std::string_view, COUNT> paths = {
+                  "assets://boxes/crate.prefab.json",
+                  "assets://barrels/barrel.prefab.json",
+                  "assets://yards/yard.scene.json",
+                  "assets://wheel.prefab.json",
+                };
+                const std::array<std::string_view, COUNT> ids = {crate, barrel, std::string_view(), level.wheel};
+                const std::array<filing::role, COUNT> roles = {
+                  filing::role::CONVERTED,
+                  filing::role::CONVERTED,
+                  filing::role::CONVERTED_SCENE,
+                  filing::role::APPLIED,
+                };
+                for (usize index = 0; index < COUNT; ++index) {
+                    filing::file entry = {};
+                    entry.path = std::string(paths[index]);
+                    if (!ids[index].empty()) {
+                        entry.id = core::uuid::parse(ids[index]).value();
+                    }
+                    entry.before = filing::contents_of(before[index]);
+                    entry.after = filing::contents_of(after[index]);
+                    entry.is = roles[index];
+                    step->files.push_back(std::move(entry));
+                }
+
+                sceneBefore = text_now(editor);
+                scene::prefab_file text = parse_text(sceneBefore, "level");
+                REQUIRE(text.changes.size() == 3);
+                text.changes.clear();
+                sceneAfter = written(text);
+                core::result<core::json::document> rows = support::scene_text_rows(sceneBefore, sceneAfter);
+                CONJURE_REQUIRE_OK(rows);
+                REQUIRE(rows.value().root().size() == 3);
+                step->rows = std::move(rows).value();
+                step->handed.push_back(filing::handed_part{"Hub", "wheel"});
+
+                command_descriptor change = {};
+                change.name = "test.change_wheel";
+                change.flags = command_flags::MUTATES | command_flags::ON_DISK | command_flags::REQUIRES_SCENE;
+                change.handler = [made = step](command_invocation &invocation) -> core::result<command_outcome> {
+                    command_outcome outcome = {};
+                    outcome.label = "Change Wheel";
+                    return filing::execute(invocation, std::move(outcome), std::make_shared<filing::history>(*made));
+                };
+                CONJURE_REQUIRE_OK(editor.context().registry().add(std::move(change)));
+            }
+
+            [[nodiscard]] std::array<std::string, COUNT> on_disk() const {
+                std::array<std::string, COUNT> now = {};
+                for (usize index = 0; index < COUNT; ++index) {
+                    now[index] = editor_test::read_text_file(files[index]);
+                }
+                return now;
+            }
+
+            // Gives every file an old time, so that written() can tell which of them a run wrote since.
+            void age() const {
+                for (const std::filesystem::path &file : files) {
+                    std::filesystem::last_write_time(file, old_time());
+                }
+            }
+
+            // Which files were written since age(): a file that was written and then written back counts.
+            [[nodiscard]] std::array<bool, COUNT> written_since() const {
+                std::array<bool, COUNT> touched = {};
+                for (usize index = 0; index < COUNT; ++index) {
+                    touched[index] = std::filesystem::last_write_time(files[index]) != old_time();
+                }
+                return touched;
+            }
+
+            [[nodiscard]] static std::filesystem::file_time_type old_time() {
+                static const std::filesystem::file_time_type old =
+                  std::filesystem::file_time_type::clock::now() - std::chrono::hours(48);
+                return old;
+            }
+        };
+
+        // Whether two texts of a scene say the same.
+        [[nodiscard]] bool says_the_same(std::string_view first, std::string_view second) {
+            const core::result<core::json::document> rows = support::scene_text_rows(first, second);
+            CONJURE_REQUIRE_OK(rows);
+            return rows.value().root().size() == 0;
+        }
+
+        /// <summary>
+        /// An editor with the level of files_level open.
+        /// </summary>
+        struct files_editor {
+            editor_test::headless_editor editor = {};
+            std::string crate = make_older_prefab(editor, "crate", "boxes");
+            std::string barrel = make_older_prefab(editor, "barrel", "barrels");
+            wheel_level level{editor};
+            car_level cars{editor, level};
+            files_level step;
+
+            explicit files_editor(usize yardBytes = 0) :
+                step(editor, level, crate, barrel, yardBytes) {
+                REQUIRE(wheels_shown(editor) == SHOWN_BEFORE);
+            }
+
+            // Sends "test.change_wheel" as a request that may run without an undo record.
+            [[nodiscard]] protocol_response change_unrecorded() {
+                protocol_request request = {};
+                request.command = "test.change_wheel";
+                request.args = core::json::document::object();
+                request.clientId = editor.client_id();
+                request.allowUnrecorded = true;
+                std::optional<protocol_response> response = editor.context().dispatcher().dispatch(request);
+                REQUIRE(response.has_value());
+                return std::move(*response);
+            }
+        };
+    }
+
+    namespace {
+        // Writes an entity's subtree as a prefab file from before version 2, as the editor wrote one then, and
+        // imports it. Gives the prefab's uuid.
+        [[nodiscard]] std::string older_prefab(
+          editor_test::headless_editor &editor,
+          const std::string &root,
+          std::string_view name
+        ) {
+            const std::string file = std::format("{}.prefab.json", name);
+            write_file(editor.project_directory() / "assets" / file, older_prefab_text(editor, root, name));
+            (void) editor.ok("asset.import", core::json::object({{"source", file}}));
+            const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            const auto id = database.find_by_path(std::format("assets://{}", file));
+            REQUIRE(id.has_value());
+            return id->to_string();
+        }
+
+        // Writes the open scene as a scene file from before version 2 and imports it. Gives the file.
+        [[nodiscard]] std::filesystem::path older_scene(editor_test::headless_editor &editor, std::string_view name) {
+            core::json::writer out = {};
+            CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene(editor.scene(), out));
+            const std::string file = std::format("{}.scene.json", name);
+            const std::filesystem::path path = editor.project_directory() / "assets" / file;
+            write_file(path, out.finish());
+            (void) editor.ok("asset.import", core::json::object({{"source", file}}));
+            return path;
+        }
+
+        [[nodiscard]] u32 version_of(const std::filesystem::path &file) {
+            const auto parsed = core::json::document::parse(editor_test::read_text_file(file));
+            CONJURE_REQUIRE_OK(parsed);
+            const core::result<u32> version = scene::read_file_version(parsed.value().root());
+            CONJURE_REQUIRE_OK(version);
+            return version.value();
+        }
+
+        [[nodiscard]] usize times_in(std::string_view text, std::string_view word) {
+            usize count = 0;
+            for (usize at = text.find(word); at != std::string_view::npos; at = text.find(word, at + word.size())) {
+                ++count;
+            }
+            return count;
+        }
+
+        // An older car (a body with a seat and a wheel) and an older garage with that car, both written as files
+        // from before version 2 from entities of the open level, which are removed again.
+        struct older_car {
+            std::string car = {};
+            std::string garage = {};
+
+            older_car(editor_test::headless_editor &editor, const wheel_level &level) {
+                const std::string body = editor.create_entity("Body");
+                (void) editor.create_entity("Seat", body);
+                (void) editor.ok(
+                  "prefab.instantiate", core::json::object({{"prefab", level.wheel}, {"parent", body}})
+                );
+                car = older_prefab(editor, body, "car");
+                (void) editor.ok("entity.destroy", core::json::object({{"entity", body}}));
+                const std::string hall = editor.create_entity("Hall");
+                (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", car}, {"parent", hall}}));
+                garage = older_prefab(editor, hall, "garage");
+                (void) editor.ok("entity.destroy", core::json::object({{"entity", hall}}));
+            }
+        };
+    }
+
+    TEST_CASE("scene.open - an older scene written by hand, whose ties name no owner and one of them a part that is "
+      "gone, goes through Create, Apply, Unpack, Undo, and Redo (#395)") {
+        editor_test::headless_editor editor = {};
+        // A crate with a lid, as a prefab file from before version 2. The hinge is not in it.
+        const std::string crate = editor.create_entity("Crate");
+        const std::string lid = editor.create_entity("Lid", crate);
+        const std::string prefab = older_prefab(editor, crate, "crate");
+        const std::string hinge = editor.create_entity("Hinge", crate);
+        const std::filesystem::path crateFile = prefab_file(editor, "crate");
+        const std::string olderCrate = editor_test::read_text_file(crateFile);
+
+        // The scene as a file of that time, by hand. Such a file says which part of a prefab an entity is, and
+        // never whose copy it belongs to. The hinge names a part the crate had once.
+        auto saved = core::json::document::parse(editor.serialised_scene());
+        CONJURE_REQUIRE_OK(saved);
+        const core::json::document own = editor_test::own_entities(saved.value().root());
+        const auto components_of = [&](std::string_view name) {
+            for (usize place = 0; place < own.root().size(); ++place) {
+                if (own.root()[place]["components"]["conjure.scene.name"]["value"].as_string() == name) {
+                    return editor_test::components_pointer(saved.value().root(), place) + "conjure.scene.";
+                }
+            }
+            FAIL("the scene's file holds no entity of that name");
+            return std::string();
+        };
+        const auto tie = [&](std::string_view name, std::string_view part) {
+            REQUIRE(saved.value().set_pointer(
+              components_of(name) + "prefab_link", core::json::object({{"assetGuid", part}})
+            ));
+        };
+        REQUIRE(saved.value().set_pointer(
+          components_of("Crate") + "prefab_instance", core::json::object({{"prefab", prefab}})
+        ));
+        tie("Crate", crate);
+        tie("Lid", lid);
+        tie("Hinge", "0a0a0a0a-0000-4000-8000-00000000000a");
+        const std::filesystem::path levelFile = editor.project_directory() / "assets" / "old_level.scene.json";
+        write_file(levelFile, saved.value().to_string());
+        (void) editor.ok("asset.import", core::json::object({{"source", "old_level.scene.json"}}));
+        REQUIRE(version_of(levelFile) < scene::NESTED_FORMAT_VERSION);
+        const auto open = core::json::object({{"path", "assets://old_level.scene.json"}, {"discard", true}});
+        (void) editor.ok("scene.open", open);
+
+        const auto entity = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        // The copy as the scene shows it: the lid belongs to the crate's copy, and the hinge is the scene's own.
+        const auto check_copy = [&](bool hingeIsCopy) {
+            REQUIRE_FALSE(entity(crate).is_null());
+            REQUIRE_FALSE(entity(lid).is_null());
+            REQUIRE_FALSE(entity(hinge).is_null());
+            CHECK(is_instance(editor, crate));
+            CHECK(live_link(editor, crate).owner == entity(crate));
+            CHECK(live_link(editor, lid).owner == entity(crate));
+            CHECK(is_instance(editor, hinge) == hingeIsCopy);
+            if (!hingeIsCopy) {
+                CHECK(prefab_link_of(editor, hinge).empty());
+            }
+            CHECK(editor.scene().tree().parent_of(entity(hinge)) == entity(crate));
+        };
+        check_copy(false);
+
+        // Create: the hinge becomes a prefab of its own, inside the crate's copy.
+        (void) editor.ok("prefab.create", core::json::object({{"entity", hinge}, {"path", "hinge"}}));
+        check_copy(true);
+        (void) editor.ok("history.undo");
+        check_copy(false);
+        CHECK_FALSE(std::filesystem::exists(prefab_file(editor, "hinge")));
+        (void) editor.ok("history.redo");
+        check_copy(true);
+
+        // Apply: the crate's file is written as one of today, with the hinge inside.
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", crate}}));
+        const std::string applied = editor_test::read_text_file(crateFile);
+        CHECK(version_of(crateFile) == scene::NESTED_FORMAT_VERSION);
+        CHECK(read_prefab_text_of(applied, "crate").instances.size() == 1);
+        CHECK(is_instance(editor, crate));
+        CHECK(live_link(editor, lid).owner == entity(crate));
+        CHECK(is_instance(editor, hinge));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(crateFile) == olderCrate);
+        check_copy(true);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(crateFile) == applied);
+        CHECK(live_link(editor, lid).owner == entity(crate));
+
+        // Unpack: the crate's parts are the scene's own, and the hinge stays the copy it is.
+        const auto check_unpacked = [&] {
+            CHECK_FALSE(is_instance(editor, crate));
+            CHECK(prefab_link_of(editor, crate).empty());
+            CHECK(prefab_link_of(editor, lid).empty());
+            CHECK(is_instance(editor, hinge));
+            CHECK(live_link(editor, hinge).owner == entity(hinge));
+        };
+        (void) editor.ok("prefab.unpack", core::json::object({{"entity", crate}}));
+        check_unpacked();
+        (void) editor.ok("history.undo");
+        CHECK(is_instance(editor, crate));
+        CHECK(live_link(editor, lid).owner == entity(crate));
+        CHECK(is_instance(editor, hinge));
+        (void) editor.ok("history.redo");
+        check_unpacked();
+
+        // The scene can be saved after all of it, as a file of today, and opens as it was left.
+        (void) editor.ok("scene.save");
+        CHECK(version_of(levelFile) == scene::NESTED_FORMAT_VERSION);
+        (void) editor.ok("scene.open", open);
+        check_unpacked();
+        CHECK(editor.scene().tree().parent_of(entity(lid)) == entity(crate));
+    }
+
+    TEST_CASE("prefab.apply - a copy of an older prefab is applied, and its file is written as today's (#395)") {
+        editor_test::headless_editor editor = {};
+        // A crate with a lid, as a prefab file from before version 2.
+        const std::string crateRoot = editor.create_entity("Crate");
+        (void) editor.create_entity("Lid", crateRoot);
+        const std::string prefab = older_prefab(editor, crateRoot, "crate");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", crateRoot}}));
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const std::string crate(
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab}})).root()["guids"][0].as_string()
+        );
+        const ecs::entity copy = open.find_guid(core::uuid::parse(crate).value());
+        REQUIRE(open.tree().children_of(copy).size() == 1);
+        const std::string lid = open.guid_of(open.tree().children_of(copy).front()).value().to_string();
+        const std::filesystem::path file = prefab_file(editor, "crate");
+        const std::string older = editor_test::read_text_file(file);
+        const auto olderText = core::json::document::parse(older);
+        CONJURE_REQUIRE_OK(olderText);
+        REQUIRE(scene::read_file_version(olderText.value().root()).value() < scene::NESTED_FORMAT_VERSION);
+
+        // A copy beside it is applied as before.
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        // And so is the crate's own copy, whose file is written as today's from then on.
+        (void) editor.ok("entity.rename", core::json::object({{"entity", lid}, {"name", "Big Lid"}}));
+        const std::string look = look_of(editor);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", crate}}));
+        CHECK(look_of(editor) == look);
+        const scene::prefab_file applied = read_text(file, "crate");
+        CHECK(applied.version == scene::NESTED_FORMAT_VERSION);
+        REQUIRE(applied.entities.size() == 2);
+        CHECK(std::ranges::any_of(applied.entities, [&](const scene::file_entity &part) {
+            return part.components.root()["conjure.scene.name"]["value"].as_string() == "Big Lid";
+        }));
+        const scene::prefab_file text = parse_text(text_now(editor), "level");
+        CHECK(std::ranges::none_of(text.changes, [&](const scene::file_change &change) {
+            return change.part.ids.front() == core::uuid::parse(crate).value();
+        }));
+
+        // Undo gives the file the bytes it had.
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == older);
+        CHECK(look_of(editor) == look);
+        (void) editor.ok("history.redo");
+        CHECK(read_text(file, "crate").version == scene::NESTED_FORMAT_VERSION);
+        CHECK(look_of(editor) == look);
+    }
+
+    TEST_CASE("prefab.apply - Undo and Redo work after the scene was saved under another name (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string wheelBefore = editor_test::read_text_file(level.file);
+        const std::string look = look_of(editor);
+        // The spare wheel's wide rim and the bolt on it go into the wheel's file, and out of the scene's text.
+        REQUIRE(parse_text(text_now(editor), "level").entities.size() == 2);
+        REQUIRE(parse_text(text_now(editor), "level").changes.size() == 1);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        const std::string wheelAfter = editor_test::read_text_file(level.file);
+        REQUIRE(wheelAfter != wheelBefore);
+        REQUIRE(parse_text(text_now(editor), "level").entities.size() == 1);
+        REQUIRE(parse_text(text_now(editor), "level").changes.empty());
+
+        // The scene is the same one under its new name, and the step is about that scene.
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(level.file) == wheelBefore);
+        CHECK(parse_text(text_now(editor), "other").entities.size() == 2);
+        CHECK(parse_text(text_now(editor), "other").changes.size() == 1);
+        CHECK(look_of(editor) == look);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(level.file) == wheelAfter);
+        CHECK(parse_text(text_now(editor), "other").entities.size() == 1);
+        CHECK(parse_text(text_now(editor), "other").changes.empty());
+        CHECK(look_of(editor) == look);
+    }
+
+    TEST_CASE("prefab.apply - the older prefabs and scenes around the applied prefab are converted with it (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const older_car older(editor, level);
+        // The open level holds a garage, and so does a level from before version 2 beside it.
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", older.garage}}));
+        const std::filesystem::path levelFile = older_scene(editor, "old_level");
+        const std::filesystem::path carFile = prefab_file(editor, "car");
+        const std::filesystem::path garageFile = prefab_file(editor, "garage");
+        const std::vector<std::filesystem::path> files = {carFile, garageFile, levelFile, level.file};
+        std::vector<std::string> before = {};
+        for (const std::filesystem::path &file : files) {
+            before.push_back(editor_test::read_text_file(file));
+        }
+        REQUIRE(version_of(carFile) < scene::NESTED_FORMAT_VERSION);
+        REQUIRE(version_of(garageFile) < scene::NESTED_FORMAT_VERSION);
+        REQUIRE(version_of(levelFile) < scene::NESTED_FORMAT_VERSION);
+        // The spare wheel's rim is wide. The wheel in the garage's car shows the rim the wheel has.
+        const std::string look = look_of(editor);
+        REQUIRE(times_in(look, "Wide Rim ") == 1);
+        REQUIRE(times_in(look, "Rim ") == 2);
+
+        // The line about what was converted is an INFO; the fixture's editor logs from WARN up.
+        const editor_test::info_log_scope infoLogging = {};
+        const auto applied = editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        // The reply names what was converted, and the Console says it once.
+        std::vector<std::string> converted = {};
+        for (usize index = 0; index < applied.root()["converted"].size(); ++index) {
+            converted.emplace_back(applied.root()["converted"][index].as_string());
+        }
+        std::ranges::sort(converted);
+        CHECK(converted == std::vector<std::string>{
+          "assets://car.prefab.json", "assets://garage.prefab.json", "assets://old_level.scene.json"
+        });
+        CHECK(editor.log().contains(
+          core::log_level::INFO,
+          "Applied 'wheel'. 2 older prefabs and 1 older scene that contain it were converted, so that they follow "
+          "it from now on."
+        ));
+        const auto converted_files = [&] {
+            // Each is a file of today that says only what differed from the wheel of before: nothing in the car
+            // and the garage, and the wide rim of the level's spare wheel.
+            const scene::prefab_file car = read_text(carFile, "car");
+            CHECK(car.version == scene::NESTED_FORMAT_VERSION);
+            CHECK(car.entities.size() == 2);
+            REQUIRE(car.instances.size() == 1);
+            CHECK(car.instances[0].prefab.to_string() == level.wheel);
+            CHECK(car.changes.empty());
+            const scene::prefab_file garage = read_text(garageFile, "garage");
+            CHECK(garage.version == scene::NESTED_FORMAT_VERSION);
+            CHECK(garage.entities.size() == 1);
+            REQUIRE(garage.instances.size() == 1);
+            CHECK(garage.instances[0].prefab.to_string() == older.car);
+            CHECK(garage.changes.empty());
+            const scene::prefab_file old = read_text(levelFile, "old_level");
+            CHECK(old.version == scene::NESTED_FORMAT_VERSION);
+            CHECK(old.instances.size() == 2);
+            CHECK(old.changes.size() == 1);
+            // So the wheel in the garage's car follows the wheel that was applied.
+            CHECK(times_in(look_of(editor), "Wide Rim ") == 2);
+        };
+        converted_files();
+
+        // Undo gives every file the bytes it had, and Redo converts them again.
+        (void) editor.ok("history.undo");
+        for (usize index = 0; index < files.size(); ++index) {
+            CAPTURE(index);
+            CHECK(editor_test::read_text_file(files[index]) == before[index]);
+        }
+        CHECK(look_of(editor) == look);
+        (void) editor.ok("history.redo");
+        converted_files();
+
+        // Nothing is left to convert at the next Apply.
+        const auto again = editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        CHECK(again.root()["converted"].size() == 0);
+    }
+
+    TEST_CASE("prefab.apply - an older file that can't be written stays as it is, and nothing is applied from inside "
+      "it (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const older_car older(editor, level);
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", older.car}}));
+        scene::scene &open = editor.scene();
+        const ecs::entity copy = open.find_guid(core::uuid::parse(placed.root()["guids"][0].as_string()).value());
+        ecs::entity inner = ecs::NULL_ENTITY;
+        for (const ecs::entity child : open.tree().children_of(copy)) {
+            if (open.world().get<const scene::prefab_instance>(child) != nullptr) {
+                inner = child;
+            }
+        }
+        REQUIRE_FALSE(inner.is_null());
+        const std::filesystem::path carFile = prefab_file(editor, "car");
+        const std::filesystem::path garageFile = prefab_file(editor, "garage");
+        const std::string car = editor_test::read_text_file(carFile);
+        const std::string garage = editor_test::read_text_file(garageFile);
+        const std::string wheel = editor_test::read_text_file(level.file);
+        const std::string look = look_of(editor);
+        const std::string text = text_now(editor);
+        std::filesystem::permissions(carFile, std::filesystem::perms::owner_read);
+
+        // From inside the car's copy the wheel is not applied: the car's file would have to follow, and can't.
+        const auto refused = editor.send(
+          "prefab.apply", core::json::object({{"entity", open.guid_of(inner).value().to_string()}})
+        );
+        CHECK(look_of(editor) == look);
+        CHECK(text_now(editor) == text);
+        CHECK(editor_test::read_text_file(level.file) == wheel);
+        // A wheel that stands by itself is applied. The car stays the file it is, and so does the garage around it.
+        const auto applied = editor.send("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        std::filesystem::permissions(carFile, std::filesystem::perms::owner_all);
+        REQUIRE_FALSE(refused.ok);
+        CHECK_MESSAGE(
+          refused.errorMessage.find(
+            "'car' is an older file that can't be written, so this 'wheel' can't be applied from inside it. Make "
+            "the file writable, or apply a 'wheel' that stands by itself."
+          ) != std::string::npos,
+          refused.errorMessage
+        );
+        REQUIRE_MESSAGE(applied.ok, applied.errorMessage);
+        CHECK(applied.result.root()["converted"].size() == 0);
+        CHECK(editor_test::read_text_file(carFile) == car);
+        CHECK(editor_test::read_text_file(garageFile) == garage);
+        CHECK(editor_test::read_text_file(level.file) != wheel);
+        CHECK(editor.log().contains(
+          core::log_level::WARN,
+          "Applied 'wheel'. 2 older files that contain it can't be written as files of today, so they keep the look "
+          "they have and don't follow it:"
+        ));
+        // Each with the reason.
+        CHECK(editor.log().contains(core::log_level::WARN, "assets://car.prefab.json (it is read-only)"));
+        CHECK(editor.log().contains(
+          core::log_level::WARN, "assets://garage.prefab.json ('car' inside it stays an older file)"
+        ));
+        // The car's copy keeps the look it had: its wheel has the rim of before.
+        CHECK(times_in(look_of(editor), "Wide Rim ") == 1);
+        CHECK(times_in(look_of(editor), "Rim ") == 2);
+    }
+
+    TEST_CASE("prefab.apply - after a fresh start the older files are converted, though the prefabs they hold are not "
+      "loaded yet (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        // A car with a wheel and an engine, and a level with a wheel and a tree, as files from before version 2.
+        // Neither the engine nor the tree stands in the level that is opened after the start.
+        const std::string engineRoot = editor.create_entity("Engine");
+        const std::string engine = older_prefab(editor, engineRoot, "engine");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", engineRoot}}));
+        const std::string body = editor.create_entity("Body");
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", level.wheel}, {"parent", body}}));
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", engine}, {"parent", body}}));
+        (void) older_prefab(editor, body, "car");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", body}}));
+        const std::string treeRoot = editor.create_entity("Tree");
+        const std::string tree = older_prefab(editor, treeRoot, "tree");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", treeRoot}}));
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", tree}}));
+        const std::filesystem::path levelFile = older_scene(editor, "old_level");
+        const std::filesystem::path carFile = prefab_file(editor, "car");
+
+        // The project is opened again: nothing is loaded but what the level shows, a wheel.
+        const std::filesystem::path project = editor.project_directory();
+        editor.trust_project(project);
+        (void) editor.ok("project.open", core::json::object({{"path", project.generic_string()}, {"discard", true}}));
+        editor.pump(1);
+        REQUIRE_FALSE(editor.application().has_pending_project_open());
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        REQUIRE(version_of(carFile) < scene::NESTED_FORMAT_VERSION);
+        REQUIRE(version_of(levelFile) < scene::NESTED_FORMAT_VERSION);
+
+        const auto applied = editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        std::vector<std::string> converted = {};
+        for (usize index = 0; index < applied.root()["converted"].size(); ++index) {
+            converted.emplace_back(applied.root()["converted"][index].as_string());
+        }
+        std::ranges::sort(converted);
+        CHECK(converted == std::vector<std::string>{"assets://car.prefab.json", "assets://old_level.scene.json"});
+        CHECK(version_of(carFile) == scene::NESTED_FORMAT_VERSION);
+        CHECK(version_of(levelFile) == scene::NESTED_FORMAT_VERSION);
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, "can't be written as"));
+        // The car holds its engine as a copy, and the level its tree.
+        const scene::prefab_file car = read_text(carFile, "car");
+        CHECK(car.instances.size() == 2);
+        const scene::prefab_file old = read_text(levelFile, "old_level");
+        CHECK(old.instances.size() == 2);
+    }
+
+    TEST_CASE("prefab.apply - an older file that holds a prefab whose file is gone stays, and the Console names the "
+      "prefab (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string engineRoot = editor.create_entity("Engine");
+        const std::string engine = older_prefab(editor, engineRoot, "engine");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", engineRoot}}));
+        const std::string body = editor.create_entity("Body");
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", level.wheel}, {"parent", body}}));
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", engine}, {"parent", body}}));
+        (void) older_prefab(editor, body, "car");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", body}}));
+        const std::filesystem::path carFile = prefab_file(editor, "car");
+        const std::string car = editor_test::read_text_file(carFile);
+
+        // The engine's file is gone when the project is opened the next time.
+        std::filesystem::remove(prefab_file(editor, "engine"));
+        const std::filesystem::path project = editor.project_directory();
+        editor.trust_project(project);
+        (void) editor.ok("project.open", core::json::object({{"path", project.generic_string()}, {"discard", true}}));
+        editor.pump(1);
+        REQUIRE_FALSE(editor.application().has_pending_project_open());
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+
+        const auto applied = editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        CHECK(applied.root()["converted"].size() == 0);
+        CHECK(editor_test::read_text_file(carFile) == car);
+        CHECK(editor.log().contains(
+          core::log_level::WARN,
+          "Applied 'wheel'. 1 older file that contains it can't be written as a file of today, so it keeps the look "
+          "it has and doesn't follow it: assets://car.prefab.json ('engine' is missing)"
+        ));
+    }
+
+    TEST_CASE("prefab.apply - a closed level nobody can read is named in the Console, and stays as it is (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::filesystem::path damaged = older_scene(editor, "damaged");
+        const std::filesystem::path whole = older_scene(editor, "whole");
+        // Another program leaves half a file behind.
+        const std::string half = editor_test::read_text_file(damaged).substr(0, 200);
+        write_file(damaged, half);
+
+        const auto applied = editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        // The level beside it is converted as always, and the damaged one is not touched.
+        CHECK(applied.root()["converted"].size() == 1);
+        CHECK(version_of(whole) == scene::NESTED_FORMAT_VERSION);
+        CHECK(editor_test::read_text_file(damaged) == half);
+        CHECK(editor.log().contains(
+          core::log_level::WARN,
+          "Applied 'wheel'. 1 file that contains it can't be read, so it was left as it is: "
+          "assets://damaged.scene.json ("
+        ));
+    }
+
+    TEST_CASE("prefab.apply - an older file that holds a prefab whose file holds itself stays, and the Console "
+      "names the prefab (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string engineRoot = editor.create_entity("Engine");
+        const std::string engine = older_prefab(editor, engineRoot, "engine");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", engineRoot}}));
+        const std::string body = editor.create_entity("Body");
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", level.wheel}, {"parent", body}}));
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", engine}, {"parent", body}}));
+        (void) older_prefab(editor, body, "car");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", body}}));
+        const std::filesystem::path carFile = prefab_file(editor, "car");
+        const std::string car = editor_test::read_text_file(carFile);
+
+        // Another program writes the engine's file as a file of today with a copy of the engine inside. The
+        // editor refuses to load such a prefab, so nothing of it is in memory after the next start.
+        constexpr std::string_view ENGINE_ROOT = "e0e0e0e0-0000-4000-8000-000000000001";
+        scene::prefab_file self = {};
+        self.kind = scene::prefab_file_kind::PREFAB;
+        self.name = "engine";
+        scene::file_entity own = {};
+        own.guid = core::uuid::parse(ENGINE_ROOT).value();
+        own.components = components(R"({"conjure.scene.name":{"value":"Engine"}})");
+        self.entities.push_back(std::move(own));
+        scene::file_instance inside = {};
+        inside.guid = core::uuid::parse("e0e0e0e0-0000-4000-8000-000000000002").value();
+        inside.prefab = core::uuid::parse(engine).value();
+        inside.name = "Engine";
+        inside.place.parent = wheel_level::path_of({ENGINE_ROOT});
+        inside.place.order = 1024;
+        self.instances.push_back(std::move(inside));
+        write_text(prefab_file(editor, "engine"), self);
+        editor.log().allow_errors();   // The importer reports the engine's file, which holds a copy of itself.
+        const std::filesystem::path project = editor.project_directory();
+        editor.trust_project(project);
+        (void) editor.ok("project.open", core::json::object({{"path", project.generic_string()}, {"discard", true}}));
+        editor.pump(1);
+        REQUIRE_FALSE(editor.application().has_pending_project_open());
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+
+        // The Apply reads the car's file to convert it, and the engine's for the car. Joining the engine asks for
+        // the engine again: that ends, and the car stays the older file it is.
+        const auto applied = editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        CHECK(applied.root()["converted"].size() == 0);
+        CHECK(editor_test::read_text_file(carFile) == car);
+        CHECK(editor.log().contains(
+          core::log_level::WARN,
+          "Applied 'wheel'. 1 older file that contains it can't be written as a file of today, so it keeps the look "
+          "it has and doesn't follow it: assets://car.prefab.json ('engine' can't be read)"
+        ));
+    }
+
+    TEST_CASE("prefab.apply - a component nobody knows stays in the prefab's file as it was, on a part of its own "
+      "and on a changed part (#376)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const car_level cars(editor, level);
+        const std::filesystem::path carFile = editor.project_directory() / "assets" / "car.prefab.json";
+        // By hand: the car's body has a component of a module that isn't loaded, and the car adds one to the rim of
+        // its wheel.
+        const std::string rimId = read_text(level.file, "wheel").entities[1].guid.to_string();
+        scene::prefab_file car = read_text(carFile, "car");
+        REQUIRE(car.entities.size() == 1);
+        car.entities[0].components.set("game.thruster", core::json::object({{"power", 3}, {"fuel", "peat"}}));
+        scene::file_change onRim = {};
+        onRim.part = wheel_level::path_of({std::string(TEXT_FRONT), rimId});
+        onRim.components = components(R"({"game.thruster":{"add":{"power":4,"fuel":"coal"}}})");
+        car.changes.push_back(std::move(onRim));
+        write_text(carFile, car);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", cars.prefab}}));
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return editor.context().assets()->state_of(core::uuid::parse(cars.prefab).value()) ==
+                   assets::asset_state::LOADED;
+        }));
+
+        // The car's copy gets a roof, and is applied.
+        (void) editor.create_entity("Roof", std::string(TEXT_CAR));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_CAR)}}));
+        const std::string text = editor_test::read_text_file(carFile);
+        REQUIRE(text.find("Roof") != std::string::npos);
+        const scene::prefab_file applied = read_text(carFile, "car");
+        const auto body = std::ranges::find_if(applied.entities, [](const scene::file_entity &entity) {
+            return entity.components.root()["conjure.scene.name"]["value"].as_string() == "Car";
+        });
+        REQUIRE(body != applied.entities.end());
+        CHECK(body->components.root()["game.thruster"]["power"].as_u64() == 3);
+        CHECK(body->components.root()["game.thruster"]["fuel"].as_string() == "peat");
+        const auto row = std::ranges::find_if(applied.changes, [](const scene::file_change &change) {
+            return change.components.root().contains("game.thruster");
+        });
+        REQUIRE(row != applied.changes.end());
+        REQUIRE(row->part.ids.size() == 2);
+        CHECK(row->part.ids[1].to_string() == rimId);
+        CHECK(row->components.root()["game.thruster"]["add"]["power"].as_u64() == 4);
+        CHECK(row->components.root()["game.thruster"]["add"]["fuel"].as_string() == "coal");
+        CHECK(times_in(text, "game.thruster") == 2);
+        CHECK(times_in(text, "peat") == 1);
+        CHECK(times_in(text, "coal") == 1);
+    }
+
+    TEST_CASE("prefab.apply - a closed older level keeps a component nobody knows and a script whose class is gone "
+      "when it is converted (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        (void) editor.create_entity("Crate");
+        const std::filesystem::path levelFile = older_scene(editor, "old_level");
+        // By hand: the crate has a component of a module that isn't loaded and a script whose class is gone, and
+        // the rim of the wheel's copy has such a component too.
+        auto file = core::json::document::parse_file(levelFile);
+        CONJURE_REQUIRE_OK(file);
+        const auto entries = file->root()["archive"]["entities"];
+        usize crate = entries.size();
+        usize rim = entries.size();
+        for (usize index = 0; index < entries.size(); ++index) {
+            const auto components = entries[index]["components"];
+            const auto name = components["conjure.scene.name"]["value"].as_string();
+            if (name == "Crate") {
+                crate = index;
+            } else if (name.ends_with("Rim") && components.contains("conjure.scene.prefab_link")) {
+                rim = index;
+            }
+        }
+        REQUIRE(crate < entries.size());
+        REQUIRE(rim < entries.size());
+        const auto thruster = core::json::object({{"power", 3}, {"fuel", "peat"}});
+        const auto script = core::json::object(
+          {{"class", "Game.Gone"}, {"fields", core::json::object({{"speed", 2.5}})}}
+        );
+        REQUIRE(file.value().set_pointer(
+          std::format("/archive/entities/{}/components/game.thruster", crate), thruster
+        ));
+        REQUIRE(file.value().set_pointer(
+          std::format("/archive/entities/{}/components/conjure.scripting.script_component", crate),
+          core::json::object({{"scripts", core::json::array({script})}})
+        ));
+        REQUIRE(file.value().set_pointer(std::format("/archive/entities/{}/components/game.thruster", rim), thruster));
+        CONJURE_REQUIRE_OK(file.value().write_file(levelFile, true));
+        (void) editor.ok("asset.import", core::json::object({{"source", "old_level.scene.json"}}));
+        REQUIRE(version_of(levelFile) < scene::NESTED_FORMAT_VERSION);
+
+        const auto applied = editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        REQUIRE(applied.root()["converted"].size() == 1);
+        REQUIRE(version_of(levelFile) == scene::NESTED_FORMAT_VERSION);
+        const scene::prefab_file converted = read_text(levelFile, "old_level");
+        // The crate is the scene's own entity with both, as they were written.
+        const auto own = std::ranges::find_if(converted.entities, [](const scene::file_entity &entity) {
+            return entity.components.root()["conjure.scene.name"]["value"].as_string() == "Crate";
+        });
+        REQUIRE(own != converted.entities.end());
+        const auto kept = own->components.root();
+        CHECK(kept["game.thruster"]["power"].as_u64() == 3);
+        CHECK(kept["game.thruster"]["fuel"].as_string() == "peat");
+        const auto keptScript = kept["conjure.scripting.script_component"]["scripts"][0];
+        CHECK(keptScript["class"].as_string() == "Game.Gone");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        CHECK(keptScript["hash"].as_u64() != 0);
+#else
+        // Without scripting the whole component is one nobody knows, and gets nothing it didn't have.
+        CHECK_FALSE(keptScript.contains("hash"));
+#endif
+        CHECK(keptScript["fields"]["speed"].as_f64() == doctest::Approx(2.5));
+        // The rim is a part of the wheel's copy, and the scene adds the component to it.
+        const std::string text = editor_test::read_text_file(levelFile);
+        CHECK(times_in(text, "game.thruster") == 2);
+        CHECK(times_in(text, "peat") == 2);
+    }
+
+    TEST_CASE("prefab.apply - a file of today around the prefab is read again only when its size or write time has "
+      "changed (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::filesystem::path levelFile = older_scene(editor, "old_level");
+        std::string older = editor_test::read_text_file(levelFile);
+        const std::string rim = editor.scene().guid_of(level.rim).value().to_string();
+        const auto apply = core::json::object({{"entity", std::string(TEXT_COPY)}});
+        u32 round = 0;
+        const auto apply_again = [&] {
+            (void) editor.ok(
+              "entity.rename", core::json::object({{"entity", rim}, {"name", std::format("Rim {}", ++round)}})
+            );
+            return editor.ok("prefab.apply", apply);
+        };
+        // The first Apply converts the level.
+        REQUIRE(editor.ok("prefab.apply", apply).root()["converted"].size() == 1);
+        std::string today = editor_test::read_text_file(levelFile);
+        // Both texts get the same length, so that only the write time can tell them apart.
+        older.resize(std::max(older.size(), today.size()), ' ');
+        today.resize(older.size(), ' ');
+        write_file(levelFile, today);
+        // This Apply reads the level, and learns that it is a file of today.
+        CHECK(apply_again().root()["converted"].size() == 0);
+        const std::filesystem::file_time_type written = std::filesystem::last_write_time(levelFile);
+
+        // An older file with the size and the write time of the file that was read: it isn't read again.
+        write_file(levelFile, older);
+        std::filesystem::last_write_time(levelFile, written);
+        CHECK(apply_again().root()["converted"].size() == 0);
+        CHECK(version_of(levelFile) < scene::NESTED_FORMAT_VERSION);
+        // With another write time it is read, and converted.
+        std::filesystem::last_write_time(levelFile, written + std::chrono::seconds(2));
+        CHECK(apply_again().root()["converted"].size() == 1);
+        CHECK(version_of(levelFile) == scene::NESTED_FORMAT_VERSION);
+    }
+
+    TEST_CASE("prefab.apply - what stands for a prefab nobody can read is refused under that prefab's name (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string garage = garage_with_tyre(editor);
+        const auto made = editor.ok("prefab.instantiate", core::json::object({{"prefab", garage}}));
+        const core::uuid placed = core::uuid::parse(made.root()["guids"][0].as_string()).value();
+        scene::scene &open = editor.scene();
+        const ecs::entity root = open.find_guid(placed);
+        REQUIRE(open.tree().children_of(root).size() == 1);
+        const std::string tyre = open.guid_of(open.tree().children_of(root).front()).value().to_string();
+        const std::string look = look_of(editor);
+        const std::string text = text_now(editor);
+
+        const auto refused = editor.send("prefab.apply", core::json::object({{"entity", tyre}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("'tyre' can't be read. Put its file back first.") != std::string::npos);
+        CHECK(look_of(editor) == look);
+        CHECK(text_now(editor) == text);
+    }
+
+    TEST_CASE("prefab.create - the entries a new prefab takes from the scene's text count for undo's room (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        // A cart with so many parts that what the scene's text says about them is a lot to keep.
+        const std::string cart = editor.create_entity("Cart");
+        for (u32 part = 0; part < 60; ++part) {
+            (void) editor.create_entity(std::format("Slat {}", part), cart);
+        }
+        const std::string before = text_now(editor);
+        const usize held = editor.context().undo().byte_size();
+
+        (void) editor.ok("prefab.create", core::json::object({{"entity", cart}, {"path", "cart"}}));
+        // The scene's text names one copy where it held 61 entities. The step keeps their entries for its Undo,
+        // and the history counts them: with the links of the entities that is over six times the text that left
+        // the scene, and under three times without the entries.
+        const std::string after = text_now(editor);
+        REQUIRE(before.size() > after.size() + 8 * KIB);
+        const usize grown = editor.context().undo().byte_size() - held;
+        CAPTURE(grown);
+        CHECK(grown >= 4 * (before.size() - after.size()));
+    }
+
+    TEST_CASE("entity.destroy - what the scene's text said about a deleted copy counts for undo's room (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        // A copy whose rim has a name of its own, so long that the saved scene says a lot about the copy.
+        constexpr usize NAME = 16 * KIB;
+        const std::string rim = editor.scene().guid_of(level.rim).value().to_string();
+        (void) editor.ok("entity.rename", core::json::object({{"entity", rim}, {"name", std::string(NAME, 'r')}}));
+        (void) editor.ok("scene.save");
+        const usize held = editor.context().undo().byte_size();
+
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        // The step keeps the name twice for the Undo that puts the copy back: in the entities it took out, and in
+        // what the scene's text said about the copy. History counts both. Measured: 35,910 bytes, and 18,565
+        // without the text's share.
+        const usize grown = editor.context().undo().byte_size() - held;
+        CAPTURE(grown);
+        CHECK(grown >= 2 * NAME);
+    }
+
+    TEST_CASE("prefab.create - in a scene that names its parts the new prefab names its parts too (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        // A cart with a handle of its own, and a wheel placed on it.
+        const std::string cart = editor.create_entity("Cart");
+        const std::string handle = editor.create_entity("Handle", cart);
+        const auto placed =
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", level.wheel}, {"parent", cart}}));
+        const std::string wheel(placed.root()["guids"][0].as_string());
+        const auto entity = [&](const std::string &guid) {
+            return open.find_guid(core::uuid::parse(guid).value());
+        };
+        const ecs::entity cartEntity = entity(cart);
+        const ecs::entity handleEntity = entity(handle);
+        const ecs::entity wheelEntity = entity(wheel);
+        REQUIRE(open.tree().children_of(wheelEntity).size() == 1);
+        const ecs::entity rimEntity = open.tree().children_of(wheelEntity).front();
+        const std::string look = look_of(editor);
+        const std::string before = text_now(editor);
+
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", cart}, {"path", "cart"}}));
+        const std::string id(made.root()["uuid"].as_string());
+        const std::filesystem::path path = prefab_file(editor, "cart");
+        // The file names its parts: the cart and the handle are its own, and the wheel is a copy of its prefab.
+        const std::string written = editor_test::read_text_file(path);
+        const scene::prefab_file file = read_text(path, "cart");
+        CHECK(file.version == scene::NESTED_FORMAT_VERSION);
+        CHECK(file.entities.size() == 2);
+        REQUIRE(file.instances.size() == 1);
+        CHECK(file.instances[0].prefab.to_string() == level.wheel);
+        CHECK(file.changes.empty());
+        // What one sees are the entities of before, as the new prefab's first copy: nothing else differs.
+        std::string copied = look;
+        const std::string line = std::format("Cart {}", cart);
+        REQUIRE(copied.find(line) != std::string::npos);
+        copied.replace(copied.find(line), line.size(), std::format("{} copy of {}", line, id));
+        const auto is_copy = [&] {
+            CHECK(entity(cart) == cartEntity);
+            CHECK(entity(handle) == handleEntity);
+            CHECK(entity(wheel) == wheelEntity);
+            CHECK(open.tree().children_of(wheelEntity).front() == rimEntity);
+            const auto *marker = open.world().get<const scene::prefab_instance>(cartEntity);
+            REQUIRE(marker != nullptr);
+            CHECK(marker->prefab.id().to_string() == id);
+            CHECK(scene::prefab::link_owner(open, handleEntity) == cartEntity);
+            CHECK(look_of(editor) == copied);
+        };
+        is_copy();
+        const std::string after = text_now(editor);
+        const scene::prefab_file text = parse_text(after, "level");
+        CHECK(std::ranges::any_of(text.instances, [&](const scene::file_instance &copy) {
+            return copy.prefab.to_string() == id && copy.guid.to_string() == cart;
+        }));
+        CHECK(std::ranges::none_of(text.entities, [&](const scene::file_entity &own) {
+            return own.guid.to_string() == cart || own.guid.to_string() == handle;
+        }));
+
+        // Undo takes the file away, and the scene's text is the one of before with the same entities.
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(path));
+        CHECK(text_now(editor) == before);
+        CHECK(look_of(editor) == look);
+        CHECK(entity(cart) == cartEntity);
+        CHECK(entity(handle) == handleEntity);
+        CHECK(entity(wheel) == wheelEntity);
+        CHECK(open.world().get<const scene::prefab_instance>(cartEntity) == nullptr);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(path) == written);
+        is_copy();
+        CHECK(text_now(editor) == after);
+
+        // The wheel in the cart is still a copy of the wheel: it gets the hub the wheel's file gets.
+        const usize followed = editor.context().prefab_following().followed_count();
+        change_wheel(editor, level, wheel_with_hub(level));
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return editor.context().prefab_following().followed_count() > followed;
+        }));
+        CHECK(open.tree().children_of(entity(wheel)).size() == 2);
+    }
+
+    TEST_CASE("prefab.create - a part of a placed copy becomes a prefab, and the other copies see no change (#409)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        // Two carts, each with a handle that has a knob on it.
+        const std::string cart = editor.create_entity("Cart");
+        const std::string handle = editor.create_entity("Handle", cart);
+        (void) editor.create_entity("Knob", handle);
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", cart}, {"path", "cart"}}));
+        const std::string cartId(made.root()["uuid"].as_string());
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", cartId}}));
+        const std::string other(placed.root()["guids"][0].as_string());
+        const auto entity = [&](const std::string &guid) {
+            return open.find_guid(core::uuid::parse(guid).value());
+        };
+        const auto changes_of = [&](const std::string &copy) {
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            return std::ranges::count_if(text.changes, [&](const scene::file_change &change) {
+                return change.part.size() > 1 && change.part.ids[0].to_string() == copy;
+            });
+        };
+        REQUIRE(changes_of(cart) == 0);
+        REQUIRE(changes_of(other) == 0);
+        const std::string before = text_now(editor);
+        const std::string look = look_of(editor);
+
+        // The first cart's handle becomes a prefab. That is a change of the first cart alone.
+        const auto part = editor.ok("prefab.create", core::json::object({{"entity", handle}, {"path", "handle"}}));
+        const std::string handleId(part.root()["uuid"].as_string());
+        CHECK(changes_of(cart) > 0);
+        CHECK(changes_of(other) == 0);
+        const auto holds_handle = [&](const std::string &copy) {
+            REQUIRE(open.tree().children_of(entity(copy)).size() == 1);
+            const ecs::entity held = open.tree().children_of(entity(copy)).front();
+            const auto *marker = open.world().get<const scene::prefab_instance>(held);
+            CHECK(open.name_of(held).to_string() == "Handle");
+            CHECK(open.tree().children_of(held).size() == 1);
+            return marker != nullptr && marker->prefab.id().to_string() == handleId;
+        };
+        CHECK(holds_handle(cart));
+        CHECK_FALSE(holds_handle(other));
+
+        // Applied, every cart has the handle as a copy of its prefab, and no cart has a change of its own.
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", cart}}));
+        const scene::prefab_file file = read_text(prefab_file(editor, "cart"), "cart");
+        CHECK(file.entities.size() == 1);
+        REQUIRE(file.instances.size() == 1);
+        CHECK(file.instances[0].prefab.to_string() == handleId);
+        CHECK(file.changes.empty());
+        const auto all_carts_have_it = [&] {
+            CHECK(holds_handle(cart));
+            CHECK(holds_handle(other));
+            CHECK(changes_of(cart) == 0);
+            CHECK(changes_of(other) == 0);
+        };
+        all_carts_have_it();
+
+        // Both steps go back, and come again.
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(text_now(editor) == before);
+        CHECK(look_of(editor) == look);
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        all_carts_have_it();
+    }
+
+    TEST_CASE("prefab.create - a subtree that changed while the new prefab loaded is refused, with no file left "
+              "(#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const std::string cart = editor.create_entity("Cart");
+        const std::string wheel(
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", level.wheel}, {"parent", cart}}))
+            .root()["guids"][0].as_string()
+        );
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(
+          client.dispatch("prefab.create", core::json::object({{"entity", cart}, {"path", "cart"}})).has_value()
+        );
+        const std::filesystem::path file = prefab_file(editor, "cart");
+        REQUIRE(std::filesystem::is_regular_file(file));
+        const std::string written = editor_test::read_text_file(file);
+
+        SUBCASE("a part was added to it: the file is not the cart one sees any more") {
+            (void) editor.create_entity("Added", cart);
+            const protocol_response answered = client.wait();
+            CHECK_FALSE(answered.ok);
+            CHECK(answered.errorCode == protocol_error_code::STALE_STATE);
+            CHECK_FALSE(std::filesystem::exists(file));
+            CHECK_FALSE(std::filesystem::exists(prefab_meta_file(editor, "cart")));
+            CHECK_FALSE(is_instance(editor, cart));
+        }
+        SUBCASE("another program wrote the new file, and the cart changed: that file is not taken away") {
+            const std::string theirs = written + "\n";
+            write_file(file, theirs);
+            (void) editor.create_entity("Added", cart);
+            const testing::log_capture logs = {};
+            const protocol_response answered = client.wait();
+            CHECK_FALSE(answered.ok);
+            CHECK(answered.errorCode == protocol_error_code::STALE_STATE);
+            CHECK(editor_test::read_text_file(file) == theirs);
+            CHECK(std::filesystem::exists(prefab_meta_file(editor, "cart")));
+            CHECK_FALSE(is_instance(editor, cart));
+            CHECK(logs.contains(
+              core::log_level::WARN,
+              "'assets://cart.prefab.json' was changed by another program while it was created, so it stays where "
+              "it is."
+            ));
+        }
+        SUBCASE("another program wrote the new file: the cart does not become a copy of it") {
+            const std::string theirs = written + "\n";
+            write_file(file, theirs);
+            const protocol_response answered = client.wait();
+            CHECK_FALSE(answered.ok);
+            CHECK(answered.errorCode == protocol_error_code::STALE_STATE);
+            CHECK(editor_test::read_text_file(file) == theirs);
+            CHECK(std::filesystem::exists(prefab_meta_file(editor, "cart")));
+            CHECK_FALSE(is_instance(editor, cart));
+        }
+        SUBCASE("the wheel in it got a hub from its own file: the cart's file still says what one sees") {
+            write_text(level.file, wheel_with_hub(level));
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", level.wheel}}));
+            const protocol_response answered = client.wait();
+            CHECK(answered.ok);
+            CHECK(editor_test::read_text_file(file) == written);
+            CHECK(is_instance(editor, cart));
+            REQUIRE(editor_test::pump_until(editor, [&] {
+                return open.tree().children_of(open.find_guid(core::uuid::parse(wheel).value())).size() == 2;
+            }));
+        }
+    }
+
+    TEST_CASE("prefab files - one undo step holds a prefab, the older files that hold it, and the scene's text "
+      "(#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        const usize steps = editor.context().undo().size();
+        const std::string rimId = read_text(made.level.file, "wheel").entities[1].guid.to_string();
+        const std::array<scene::prefab_path, 3> said = {
+          wheel_level::path_of({TEXT_COPY, rimId}),
+          wheel_level::path_of({TEXT_CAR, TEXT_FRONT}),
+          wheel_level::path_of({TEXT_CAR, TEXT_FRONT, rimId}),
+        };
+
+        (void) editor.ok("test.change_wheel");
+        // The files are written, and the scene shows the wheel's hub at once: no frame has passed.
+        CHECK(step.on_disk() == step.after);
+        CHECK(wheels_shown(editor) == SHOWN_AFTER);
+        CHECK(says_the_same(text_now(editor), step.sceneAfter));
+        CHECK(editor.context().scene_dirty());
+        REQUIRE(editor.context().undo().size() == steps + 1);
+        CHECK(editor.context().undo().entries().back()->label == "Change Wheel");
+        // An entity whose part the text still names is the entity it was.
+        REQUIRE(editor.scene().world().is_alive(made.cars.rim));
+        CHECK(editor.scene().name_of(made.cars.rim).to_string() == "Rim");
+
+        (void) editor.ok("history.undo");
+        CHECK(step.on_disk() == step.before);
+        CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+        CHECK(says_the_same(text_now(editor), step.sceneBefore));
+        // What the scene said about every copy is back: the spare wheel's rim, and the wheel in the car.
+        const scene::prefab_file back = parse_text(text_now(editor), "level");
+        for (const scene::prefab_path &part : said) {
+            CHECK(change_of(back, part) != nullptr);
+        }
+        REQUIRE(editor.scene().world().is_alive(made.cars.rim));
+        CHECK(editor.scene().name_of(made.cars.rim).to_string() == "Worn Rim");
+
+        (void) editor.ok("history.redo");
+        CHECK(step.on_disk() == step.after);
+        CHECK(wheels_shown(editor) == SHOWN_AFTER);
+        CHECK(says_the_same(text_now(editor), step.sceneAfter));
+        CHECK(editor.context().undo().size() == steps + 1);
+    }
+
+    TEST_CASE("prefab files - a write that fails leaves every byte as it was, and the step can be tried again (#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        const usize steps = editor.context().undo().size();
+
+        // The first run. The files that hold the wheel are written before it, so the files before the one that
+        // fails were written, and written back, and none after it was touched.
+        for (usize blocked = 0; blocked < files_level::COUNT; ++blocked) {
+            CAPTURE(blocked);
+            step.age();
+            {
+                const editor_test::replace_blocker blocker(step.files[blocked]);
+                if (!blocker.active()) {
+                    return;
+                }
+                CHECK(editor.fail("test.change_wheel") == protocol_error_code::IO_ERROR);
+            }
+            CHECK(step.on_disk() == step.before);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            CHECK(says_the_same(text_now(editor), step.sceneBefore));
+            CHECK(editor.context().undo().size() == steps);
+            CHECK(tree_undo_files(editor) == 0);
+            const std::array<bool, files_level::COUNT> touched = step.written_since();
+            for (usize index = 0; index < files_level::COUNT; ++index) {
+                CAPTURE(index);
+                CHECK(touched[index] == (index < blocked));
+            }
+        }
+        (void) editor.ok("test.change_wheel");
+        REQUIRE(step.on_disk() == step.after);
+        REQUIRE(wheels_shown(editor) == SHOWN_AFTER);
+
+        for (usize blocked = 0; blocked < files_level::COUNT; ++blocked) {
+            CAPTURE(blocked);
+            // Undo writes the wheel first, and the files that hold it after it: no older file ever stands beside
+            // the wheel it cannot read.
+            step.age();
+            {
+                const editor_test::replace_blocker blocker(step.files[blocked]);
+                REQUIRE(blocker.active());
+                CHECK(editor.fail("history.undo") == protocol_error_code::IO_ERROR);
+            }
+            CHECK(step.on_disk() == step.after);
+            CHECK(wheels_shown(editor) == SHOWN_AFTER);
+            CHECK(says_the_same(text_now(editor), step.sceneAfter));
+            std::array<bool, files_level::COUNT> touched = step.written_since();
+            for (usize index = 0; index < files_level::COUNT; ++index) {
+                CAPTURE(index);
+                CHECK(touched[index] == (index > blocked));
+            }
+            (void) editor.ok("history.undo");
+            REQUIRE(step.on_disk() == step.before);
+            REQUIRE(wheels_shown(editor) == SHOWN_BEFORE);
+
+            step.age();
+            {
+                const editor_test::replace_blocker blocker(step.files[blocked]);
+                REQUIRE(blocker.active());
+                CHECK(editor.fail("history.redo") == protocol_error_code::IO_ERROR);
+            }
+            CHECK(step.on_disk() == step.before);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            CHECK(says_the_same(text_now(editor), step.sceneBefore));
+            touched = step.written_since();
+            for (usize index = 0; index < files_level::COUNT; ++index) {
+                CAPTURE(index);
+                CHECK(touched[index] == (index < blocked));
+            }
+            (void) editor.ok("history.redo");
+            REQUIRE(step.on_disk() == step.after);
+            REQUIRE(wheels_shown(editor) == SHOWN_AFTER);
+        }
+        CHECK(editor.context().undo().size() == steps + 1);
+    }
+
+    TEST_CASE("prefab files - a file that is read-only fails the step before its first write (#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        step.age();
+        std::filesystem::permissions(step.files[files_level::WHEEL], std::filesystem::perms::owner_read);
+        const protocol_response refused = editor.send("test.change_wheel");
+        std::filesystem::permissions(step.files[files_level::WHEEL], std::filesystem::perms::owner_all);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::IO_ERROR);
+        CHECK_MESSAGE(refused.errorMessage.find("wheel.prefab.json") != std::string::npos, refused.errorMessage);
+        CHECK(step.on_disk() == step.before);
+        const std::array<bool, files_level::COUNT> touched = step.written_since();
+        CHECK(std::none_of(touched.begin(), touched.end(), [](bool was) {
+            return was;
+        }));
+        (void) editor.ok("test.change_wheel");
+        CHECK(step.on_disk() == step.after);
+    }
+
+    TEST_CASE("prefab files - a file the import refuses takes the whole step back (#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        const usize steps = editor.context().undo().size();
+        step.step->files[files_level::BARREL].after = filing::contents_of("{ this is no prefab");
+        editor.log().allow_errors();    // the import says which file it refused
+
+        const protocol_response refused = editor.send("test.change_wheel");
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::IO_ERROR);
+        CHECK_MESSAGE(refused.errorMessage.find("barrel.prefab.json") != std::string::npos, refused.errorMessage);
+        CHECK(step.on_disk() == step.before);
+        CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+        CHECK(says_the_same(text_now(editor), step.sceneBefore));
+        CHECK(editor.context().undo().size() == steps);
+        // The wheel that was imported meanwhile is the one of before again.
+        editor.pump(3);
+        CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+    }
+
+    TEST_CASE("prefab files - a step that leaves the scene's text alone writes its files (#395)") {
+        editor_test::headless_editor editor = {};
+        const std::string crate = make_older_prefab(editor, "crate", "boxes");
+        // A scene that holds none of the crate.
+        (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+        const std::filesystem::path file = editor.project_directory() / "assets" / "boxes" / "crate.prefab.json";
+        const std::string before = editor_test::read_text_file(file);
+        const std::string after = naming_its_parts(file, "crate");
+        const std::shared_ptr<filing::history> step = std::make_shared<filing::history>();
+        filing::file entry = {};
+        entry.path = "assets://boxes/crate.prefab.json";
+        entry.id = core::uuid::parse(crate).value();
+        entry.before = filing::contents_of(before);
+        entry.after = filing::contents_of(after);
+        entry.is = filing::role::APPLIED;
+        step->files.push_back(std::move(entry));
+        command_descriptor change = {};
+        change.name = "test.change_crate";
+        change.flags = command_flags::MUTATES | command_flags::ON_DISK;
+        change.handler = [step](command_invocation &invocation) -> core::result<command_outcome> {
+            command_outcome outcome = {};
+            outcome.label = "Change Crate";
+            return filing::execute(invocation, std::move(outcome), std::make_shared<filing::history>(*step));
+        };
+        CONJURE_REQUIRE_OK(editor.context().registry().add(std::move(change)));
+        const usize steps = editor.context().undo().size();
+
+        (void) editor.ok("test.change_crate");
+        CHECK(editor_test::read_text_file(file) == after);
+        CHECK(editor.context().undo().size() == steps + 1);
+        // The step handed nothing to a prefab, so the question about unsaved changes has nothing to add.
+        CHECK(editor.context().unsaved_file_lines().empty());
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == before);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == after);
+        // A file that holds what the step would write already is left alone, and the step counts as made.
+        (void) editor.ok("history.undo");
+        write_file(file, after);
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.redo");
+            // Nobody is told to put the file back first, as they are for one another program really changed.
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "did not touch"));
+        }
+        CHECK(editor_test::read_text_file(file) == after);
+    }
+
+    TEST_CASE("prefab files - a converted file another program changed stays as it is, and the rest is undone (#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        (void) editor.ok("test.change_wheel");
+        std::array<std::string, files_level::COUNT> undone = step.before;
+        std::array<std::string, files_level::COUNT> redone = step.after;
+
+        SUBCASE("it still names its prefabs: Redo leaves it as well") {
+            const std::string changed = step.after[files_level::CRATE] + "\n";
+            write_file(step.files[files_level::CRATE], changed);
+            undone[files_level::CRATE] = changed;
+            redone[files_level::CRATE] = changed;
+            {
+                const testing::log_capture logs = {};
+                (void) editor.ok("history.undo");
+                CHECK(logs.contains(core::log_level::WARN, "crate.prefab.json"));
+            }
+            CHECK(step.on_disk() == undone);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            {
+                const testing::log_capture logs = {};
+                (void) editor.ok("history.redo");
+                CHECK(logs.contains(core::log_level::WARN, "crate.prefab.json"));
+            }
+            CHECK(step.on_disk() == redone);
+            CHECK(wheels_shown(editor) == SHOWN_AFTER);
+        }
+        SUBCASE("it is an older file again: Redo would cut it off, and leaves the whole step") {
+            const std::string changed = step.before[files_level::CRATE] + "\n";
+            write_file(step.files[files_level::CRATE], changed);
+            undone[files_level::CRATE] = changed;
+            (void) editor.ok("history.undo");
+            CHECK(step.on_disk() == undone);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            step.age();
+            CHECK(editor.fail("history.redo") == protocol_error_code::STALE_STATE);
+            CHECK(step.on_disk() == undone);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            const std::array<bool, files_level::COUNT> touched = step.written_since();
+            CHECK(std::none_of(touched.begin(), touched.end(), [](bool was) {
+                return was;
+            }));
+        }
+        // The other three files hold what 'texts' says, and the crate is where the other program left it.
+        const auto rest_is = [&](const std::array<std::string, files_level::COUNT> &texts) {
+            for (usize index = files_level::BARREL; index < files_level::COUNT; ++index) {
+                CAPTURE(index);
+                CHECK(editor_test::read_text_file(step.files[index]) == texts[index]);
+            }
+        };
+        SUBCASE("it is gone: Undo and Redo do the rest, and neither writes the file again") {
+            const std::filesystem::path crate = step.files[files_level::CRATE];
+            REQUIRE(std::filesystem::remove(crate));
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            CHECK(logs.contains(
+              core::log_level::WARN, "did not touch 'assets://boxes/crate.prefab.json', which is gone."
+            ));
+            CHECK_FALSE(std::filesystem::exists(crate));
+            rest_is(step.before);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(std::filesystem::exists(crate));
+            rest_is(step.after);
+            CHECK(wheels_shown(editor) == SHOWN_AFTER);
+            CHECK(logs.count(core::log_level::WARN) == 2);
+        }
+        SUBCASE("it was moved: Undo and Redo do the rest, and the Console says where it lives now") {
+            auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            const std::filesystem::path crate = step.files[files_level::CRATE];
+            const std::filesystem::path moved = crate.parent_path() / "moved-crate.prefab.json";
+            const auto id = database.find_by_path("assets://boxes/crate.prefab.json");
+            REQUIRE(id.has_value());
+            std::filesystem::rename(crate, moved);
+            std::filesystem::rename(crate.string() + ".meta", moved.string() + ".meta");
+            const auto adopted = database.add_file("assets://boxes/moved-crate.prefab.json");
+            CONJURE_REQUIRE_OK(adopted);
+            REQUIRE(adopted.value() == *id);
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            CHECK(logs.contains(
+              core::log_level::WARN,
+              "did not touch 'assets://boxes/crate.prefab.json', which now lives at "
+              "'assets://boxes/moved-crate.prefab.json'."
+            ));
+            CHECK_FALSE(std::filesystem::exists(crate));
+            CHECK(editor_test::read_text_file(moved) == step.after[files_level::CRATE]);
+            rest_is(step.before);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(std::filesystem::exists(crate));
+            CHECK(editor_test::read_text_file(moved) == step.after[files_level::CRATE]);
+            rest_is(step.after);
+            CHECK(wheels_shown(editor) == SHOWN_AFTER);
+            CHECK(logs.count(core::log_level::WARN) == 2);
+        }
+    }
+
+    TEST_CASE("prefab.apply - Undo and Redo leave a converted level alone that another file replaced (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::filesystem::path old = older_scene(editor, "old");
+        const std::string wheelBefore = editor_test::read_text_file(level.file);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        const std::string wheelAfter = editor_test::read_text_file(level.file);
+        const std::string converted = editor_test::read_text_file(old);
+        REQUIRE(version_of(old) == scene::NESTED_FORMAT_VERSION);
+        REQUIRE(wheelAfter != wheelBefore);
+
+        // The level and its .meta are moved away outside the editor, and a copy of the level under another id
+        // takes its place: the same bytes, and another asset.
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = database.find_by_path("assets://old.scene.json");
+        REQUIRE(id.has_value());
+        const std::filesystem::path meta = old.string() + ".meta";
+        const std::string metaText = editor_test::read_text_file(meta);
+        REQUIRE(times_in(metaText, id->to_string()) == 1);
+        const std::filesystem::path away = editor.project_directory() / "away";
+        std::filesystem::create_directories(away);
+        std::filesystem::rename(old, away / "old.scene.json");
+        std::filesystem::rename(meta, away / "old.scene.json.meta");
+        std::string otherMeta = metaText;
+        otherMeta.replace(otherMeta.find(id->to_string()), 36, assets::asset_id::generate().to_string());
+        write_file(old, converted);
+        write_file(meta, otherMeta);
+
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            CHECK(logs.contains(
+              core::log_level::WARN, "did not touch 'assets://old.scene.json', which another file replaced."
+            ));
+        }
+        CHECK(editor_test::read_text_file(old) == converted);
+        CHECK(editor_test::read_text_file(meta) == otherMeta);
+        CHECK(editor_test::read_text_file(level.file) == wheelBefore);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(old) == converted);
+        CHECK(editor_test::read_text_file(meta) == otherMeta);
+        CHECK(editor_test::read_text_file(level.file) == wheelAfter);
+    }
+
+    TEST_CASE("prefab files - the changed prefab itself changed by another program: Undo and Redo do not touch it or "
+      "the scene, the rest goes, and the Console says how to take it along (#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        (void) editor.ok("test.change_wheel");
+        const std::string changed = step.after[files_level::WHEEL] + "\n";
+        write_file(step.files[files_level::WHEEL], changed);
+        std::array<std::string, files_level::COUNT> undone = step.before;
+        undone[files_level::WHEEL] = changed;
+        std::array<std::string, files_level::COUNT> redone = step.after;
+        redone[files_level::WHEEL] = changed;
+        // The scene's text fits the wheel as its file has it, so it stays with that file.
+        const auto scene_stays = [&] {
+            CHECK(wheels_shown(editor) == SHOWN_AFTER);
+            CHECK(says_the_same(text_now(editor), step.sceneAfter));
+        };
+
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(
+              core::log_level::WARN,
+              "Undo of 'Change Wheel' did not touch 'assets://wheel.prefab.json', which another program changed, or "
+              "what the step did to the open scene. To take that back as well, put the file back as it was, press "
+              "Redo, and then Undo."
+            ));
+        }
+        CHECK(step.on_disk() == undone);
+        scene_stays();
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.redo");
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(
+              core::log_level::WARN,
+              "Redo of 'Change Wheel' did not touch 'assets://wheel.prefab.json', which another program changed. To "
+              "make that again as well, put the file back as it was, press Undo, and then Redo."
+            ));
+        }
+        // The scene's text has the step already, so Redo names the file alone.
+        CHECK(step.on_disk() == redone);
+        scene_stays();
+
+        // What the Console says after Undo: the file as the step left it, Redo, and then Undo takes all of it back.
+        (void) editor.ok("history.undo");
+        CHECK(step.on_disk() == undone);
+        write_file(step.files[files_level::WHEEL], step.after[files_level::WHEEL]);
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.redo");
+            CHECK(step.on_disk() == step.after);
+            scene_stays();
+            (void) editor.ok("history.undo");
+            CHECK(step.on_disk() == step.before);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            CHECK(says_the_same(text_now(editor), step.sceneBefore));
+            (void) editor.ok("history.redo");
+            CHECK(step.on_disk() == step.after);
+            scene_stays();
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+    }
+
+    namespace {
+        // The one entity of the open scene with this name.
+        [[nodiscard]] ecs::entity named_in(editor_test::headless_editor &editor, std::string_view name) {
+            ecs::entity found = ecs::NULL_ENTITY;
+            u32 count = 0;
+            const scene::scene &open = editor.scene();
+            const auto walk = [&](const auto &self, ecs::entity entity) -> void {
+                if (open.name_of(entity).to_string() == name) {
+                    found = entity;
+                    ++count;
+                }
+                for (const ecs::entity child : open.tree().children_of(entity)) {
+                    self(self, child);
+                }
+            };
+            for (const scene::root_entry &root : open.roots()) {
+                walk(walk, root.entity);
+            }
+            REQUIRE(count == 1);
+            return found;
+        }
+
+        // A level with a spare wheel and a garage, whose car is from before version 2 as the garage is, and the
+        // same level beside it as a closed file from before version 2. The level renamed the rim of the wheel in
+        // the garage's car: it says something about a part three prefabs deep.
+        struct mixed_level {
+            static constexpr std::string_view CLOSED = "assets://old_level.scene.json";
+
+            editor_test::headless_editor editor = {};
+            wheel_level level{editor};
+            older_car older{editor, level};
+            // In the order the step writes them, and the wheel last.
+            std::vector<std::filesystem::path> files = {};
+            std::vector<std::string> before = {};
+            std::vector<std::string> after = {};
+            std::string look = {};      // what both levels show before Apply
+
+            static constexpr usize LEVEL = 2;
+            static constexpr usize WHEEL = 3;
+
+            mixed_level() {
+                (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", older.garage}}));
+                const std::string rim = editor.scene().guid_of(named_in(editor, "Rim")).value().to_string();
+                (void) editor.ok("entity.rename", core::json::object({{"entity", rim}, {"name", "Worn Rim"}}));
+                const std::filesystem::path levelFile = older_scene(editor, "old_level");
+                files = {prefab_file(editor, "car"), prefab_file(editor, "garage"), levelFile, level.file};
+                look = look_of(editor);
+                REQUIRE(times_in(look, "Wide Rim ") == 1);
+                REQUIRE(times_in(look, "Worn Rim ") == 1);
+                before = on_disk();
+                REQUIRE(version_of(files[LEVEL]) < scene::NESTED_FORMAT_VERSION);
+
+                const auto applied =
+                  editor.ok("prefab.apply", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+                REQUIRE(applied.root()["converted"].size() == 3);
+                after = on_disk();
+                REQUIRE(version_of(files[LEVEL]) == scene::NESTED_FORMAT_VERSION);
+                // Every wheel has the wide rim now, but the one whose rim the level renamed.
+                REQUIRE(times_in(look_of(editor), "Wide Rim ") == 1);
+                REQUIRE(times_in(look_of(editor), "Worn Rim ") == 1);
+            }
+
+            [[nodiscard]] std::vector<std::string> on_disk() const {
+                std::vector<std::string> texts = {};
+                for (const std::filesystem::path &file : files) {
+                    texts.push_back(editor_test::read_text_file(file));
+                }
+                return texts;
+            }
+
+            // Another program writes 'file' with 'word' in the place of 'was'. Gives the file's new text.
+            [[nodiscard]] std::string change_outside(usize file, std::string_view was, std::string_view word) {
+                std::string changed = after[file];
+                const usize at = changed.find(was);
+                REQUIRE(at != std::string::npos);
+                REQUIRE(changed.find(was, at + was.size()) == std::string::npos);
+                changed.replace(at, was.size(), word);
+                write_file(files[file], changed);
+                return changed;
+            }
+
+            void open_closed() {
+                (void) editor.ok("scene.open", core::json::object({{"path", CLOSED}, {"discard", true}}));
+            }
+        };
+    }
+
+    TEST_CASE("prefab files - Undo beside an applied prefab another program changed: the closed older level goes back "
+      "to its old form, and opens with what it showed before Apply (#395)") {
+        mixed_level made = {};
+        editor_test::headless_editor &editor = made.editor;
+        // Another program gives the wheel's rim another name, and the editor reads the file again.
+        const std::string changed = made.change_outside(mixed_level::WHEEL, "\"Wide Rim\"", "\"Outside Rim\"");
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", made.level.wheel}}));
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return times_in(look_of(editor), "Outside Rim ") == 1;
+        }));
+        const std::string shown = look_of(editor);
+        std::vector<std::string> undone = made.before;
+        undone[mixed_level::WHEEL] = changed;
+        std::vector<std::string> redone = made.after;
+        redone[mixed_level::WHEEL] = changed;
+
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(core::log_level::WARN, "did not touch 'assets://wheel.prefab.json'"));
+        }
+        // The wheel stays, and so does what the open scene says about its copies. The files that hold it are the
+        // older files again.
+        CHECK(made.on_disk() == undone);
+        CHECK(look_of(editor) == shown);
+        (void) editor.ok("history.redo");
+        CHECK(made.on_disk() == redone);
+        CHECK(look_of(editor) == shown);
+        (void) editor.ok("history.undo");
+        CHECK(made.on_disk() == undone);
+
+        // The older level holds its copies whole: every object and every name of before Apply, each once. What the
+        // other program did to the wheel shows where the level says nothing itself.
+        const testing::log_capture logs = {};
+        made.open_closed();
+        CHECK(look_of(editor) == made.look);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("prefab files - Undo beside a converted closed level another program changed: its prefabs go back to "
+      "their old form, and the level opens with what it showed before Apply and the other program's change (#395)") {
+        mixed_level made = {};
+        editor_test::headless_editor &editor = made.editor;
+        const std::string changed = made.change_outside(mixed_level::LEVEL, "\"Box\"", "\"Outside Box\"");
+        std::vector<std::string> undone = made.before;
+        undone[mixed_level::LEVEL] = changed;
+        std::vector<std::string> redone = made.after;
+        redone[mixed_level::LEVEL] = changed;
+
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(
+              core::log_level::WARN,
+              "did not touch 'assets://old_level.scene.json', which another program changed. To take that back as "
+              "well, put the file back as it was, press Redo, and then Undo."
+            ));
+        }
+        // The wheel, the car, and the garage are the files of before, and the open scene shows what it showed.
+        CHECK(made.on_disk() == undone);
+        CHECK(look_of(editor) == made.look);
+        (void) editor.ok("history.redo");
+        CHECK(made.on_disk() == redone);
+        (void) editor.ok("history.undo");
+        CHECK(made.on_disk() == undone);
+
+        // The level names the parts of prefabs that are older files again, three prefabs deep: every object and
+        // every name of before Apply, each once, and the box under the other program's name.
+        std::string expected = made.look;
+        const usize box = expected.find("Box ");
+        REQUIRE(box != std::string::npos);
+        expected.replace(box, 4, "Outside Box ");
+        const testing::log_capture logs = {};
+        made.open_closed();
+        CHECK(look_of(editor) == expected);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("prefab files - contents above the inline limit are kept as files in the undo folder (#395)") {
+        files_editor made(undo_payload_store::INLINE_LIMIT + 1024);
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        const usize steps = editor.context().undo().size();
+        REQUIRE(tree_undo_files(editor) == 0);
+
+        (void) editor.ok("test.change_wheel");
+        CHECK(step.on_disk() == step.after);
+        // Both sides of each of the four files.
+        CHECK(tree_undo_files(editor) == 2 * files_level::COUNT);
+        REQUIRE(editor.context().undo().size() == steps + 1);
+        // The step's memory is its rows, not its files.
+        CHECK(editor.context().undo().byte_size() < undo_payload_store::INLINE_LIMIT / 4);
+        // And the files count towards what undo may hold on disk: the yard of before alone is above the limit.
+        CHECK(editor.context().undo().disk_size() > undo_payload_store::INLINE_LIMIT + 1024);
+
+        (void) editor.ok("history.undo");
+        CHECK(step.on_disk() == step.before);
+        CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+        (void) editor.ok("history.redo");
+        CHECK(step.on_disk() == step.after);
+        CHECK(wheels_shown(editor) == SHOWN_AFTER);
+        CHECK(tree_undo_files(editor) == 2 * files_level::COUNT);
+
+        (void) editor.ok("history.clear");
+        CHECK(tree_undo_files(editor) == 0);
+        CHECK(editor.context().undo().disk_size() == 0);
+    }
+
+    TEST_CASE("prefab files - undo's room decides what the step's record holds (#395)") {
+        files_editor made(undo_payload_store::INLINE_LIMIT + 1024);
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        undo_stack &stack = editor.context().undo();
+        // Whether this account can be kept from replacing a file: the parts about a write that fails need it.
+        bool blocks = false;
+        {
+            const editor_test::replace_blocker probe(step.files[files_level::YARD]);
+            blocks = probe.active();
+        }
+
+        SUBCASE("room without the converted files: Undo leaves them converted, and one warning says so") {
+            stack.set_size_limit(undo_payload_store::INLINE_LIMIT / 2);
+            const usize steps = stack.size();
+            // A write that fails leaves every byte as it was in this row too.
+            if (blocks) {
+                const editor_test::replace_blocker blocker(step.files[files_level::YARD]);
+                REQUIRE(blocker.active());
+                CHECK(editor.fail("test.change_wheel") == protocol_error_code::IO_ERROR);
+            }
+            CHECK(step.on_disk() == step.before);
+            CHECK(stack.size() == steps);
+
+            core::json::document result = core::json::document::object();
+            {
+                const testing::log_capture logs = {};
+                result = editor.ok("test.change_wheel");
+                CHECK(logs.contains(core::log_level::WARN, "Earlier undo steps on those files no longer work"));
+            }
+            CHECK(result.root()["leftConverted"].size() == 3);
+            CHECK(step.on_disk() == step.after);
+            CHECK(wheels_shown(editor) == SHOWN_AFTER);
+            REQUIRE(stack.size() == steps + 1);
+            CHECK(tree_undo_files(editor) == 0);
+
+            std::array<std::string, files_level::COUNT> undone = step.after;
+            undone[files_level::WHEEL] = step.before[files_level::WHEEL];
+            if (blocks) {
+                const editor_test::replace_blocker blocker(step.files[files_level::WHEEL]);
+                REQUIRE(blocker.active());
+                CHECK(editor.fail("history.undo") == protocol_error_code::IO_ERROR);
+            }
+            CHECK(step.on_disk() == step.after);
+            CHECK(wheels_shown(editor) == SHOWN_AFTER);
+            (void) editor.ok("history.undo");
+            CHECK(step.on_disk() == undone);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            if (blocks) {
+                const editor_test::replace_blocker blocker(step.files[files_level::WHEEL]);
+                REQUIRE(blocker.active());
+                CHECK(editor.fail("history.redo") == protocol_error_code::IO_ERROR);
+            }
+            CHECK(step.on_disk() == undone);
+            (void) editor.ok("history.redo");
+            CHECK(step.on_disk() == step.after);
+            CHECK(wheels_shown(editor) == SHOWN_AFTER);
+        }
+        SUBCASE("no room at all: the step asks, and runs without a record when it may") {
+            stack.set_size_limit(64);
+            const usize steps = stack.size();
+            const protocol_response refused = editor.send("test.change_wheel");
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+            CHECK(refused.errorDetails.root()["allowable"].as_bool());
+            CHECK(step.on_disk() == step.before);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+            if (blocks) {
+                const editor_test::replace_blocker blocker(step.files[files_level::WHEEL]);
+                REQUIRE(blocker.active());
+                const protocol_response failed = made.change_unrecorded();
+                REQUIRE_FALSE(failed.ok);
+                CHECK(failed.errorCode == protocol_error_code::IO_ERROR);
+            }
+            CHECK(step.on_disk() == step.before);
+            CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+
+            const protocol_response ran = made.change_unrecorded();
+            REQUIRE(ran.ok);
+            CHECK(step.on_disk() == step.after);
+            CHECK(wheels_shown(editor) == SHOWN_AFTER);
+            CHECK(stack.size() == steps);
+            CHECK(tree_undo_files(editor) == 0);
+        }
+    }
+
+    TEST_CASE("prefab files - the recovery copy is written with the step, and not at its next turn (#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        scene_autosave::begin(editor.context());
+        REQUIRE(scene_autosave::get(editor.context()) != nullptr);
+        const auto copies = [&editor]() {
+            std::vector<std::string> found = {};
+            std::error_code missing = {};
+            const auto folder = editor.project_directory() / ".conjure" / "autosave";
+            for (const auto &entry : std::filesystem::directory_iterator(folder, missing)) {
+                if (entry.path().extension() == ".snapshot") {
+                    found.push_back(editor_test::read_text_file(entry.path()));
+                }
+            }
+            return found;
+        };
+        REQUIRE(copies().empty());
+
+        (void) editor.ok("test.change_wheel");
+        const std::vector<std::string> first = copies();
+        REQUIRE(first.size() == 1);
+        (void) editor.ok("history.undo");
+        const std::vector<std::string> second = copies();
+        REQUIRE(second.size() == 1);
+        CHECK(second != first);
+        (void) editor.ok("history.redo");
+        const std::vector<std::string> third = copies();
+        REQUIRE(third.size() == 1);
+        CHECK(third != second);
+    }
+
+    TEST_CASE("prefab files - the question about unsaved changes says what the prefab's file and the scene's would say "
+      "together (#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        const editor_context &context = editor.context();
+        const std::vector<std::string> none = {};
+        const std::vector<std::string> twice = {"'Hub' is in 'wheel' now. Without saving, it's there twice."};
+        const std::vector<std::string> gone = {
+          "'Hub' was taken back by Undo after this scene was saved. Without saving, it's gone from the scene."
+        };
+        REQUIRE(context.unsaved_file_lines() == none);
+
+        SUBCASE("one part") {
+            (void) editor.ok("test.change_wheel");
+            CHECK(context.unsaved_file_lines() == twice);
+            // Taken back, the prefab's file is as it was when the scene was saved.
+            (void) editor.ok("history.undo");
+            CHECK(context.unsaved_file_lines() == none);
+            (void) editor.ok("history.redo");
+            CHECK(context.unsaved_file_lines() == twice);
+
+            (void) editor.ok("scene.save");
+            CHECK(context.unsaved_file_lines() == none);
+            (void) editor.ok("history.undo");
+            CHECK(context.unsaved_file_lines() == gone);
+            (void) editor.ok("history.redo");
+            CHECK(context.unsaved_file_lines() == none);
+        }
+        SUBCASE("several parts") {
+            made.step.step->handed.push_back(filing::handed_part{"Cap", "wheel"});
+            made.step.step->handed.push_back(filing::handed_part{"Nut", "wheel"});
+            (void) editor.ok("test.change_wheel");
+            CHECK(context.unsaved_file_lines() == std::vector<std::string>{
+              "'Hub' and 2 more are in 'wheel' now. Without saving, they're there twice."
+            });
+            (void) editor.ok("scene.save");
+            (void) editor.ok("history.undo");
+            CHECK(context.unsaved_file_lines() == std::vector<std::string>{
+              "'Hub' and 2 more were taken back by Undo after this scene was saved. Without saving, they're gone "
+              "from the scene."
+            });
+        }
+        SUBCASE("another scene is opened: nothing is left to say") {
+            (void) editor.ok("test.change_wheel");
+            (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+            CHECK(context.unsaved_file_lines() == none);
+        }
+    }
+
+    /*=======================================================================*/
+    // Delete in Files That Name Their Prefabs (#395)
+
+    namespace {
+        constexpr std::string_view SPRITE = "conjure.renderer.sprite";
+
+        // What the Delete window sends: the uses are asked for first, and the answer goes back with what came.
+        [[nodiscard]] core::json::document delete_request(std::string_view asset, std::string_view action,
+          std::string_view to = {}) {
+            auto args = core::json::object({{"asset", asset}, {"dryRun", true}});
+            auto choices = core::json::document::array();
+            if (!action.empty()) {
+                choices.push_back(core::json::object({{"asset", asset}, {"action", action}, {"to", to}}));
+            }
+            args.set("resolutions", choices);
+            return args;
+        }
+
+        void delete_asset(editor_test::headless_editor &editor, std::string_view asset, std::string_view action,
+          std::string_view to = {}) {
+            auto args = delete_request(asset, action, to);
+            const auto preview = editor.ok("asset.delete", args);
+            args.set("dryRun", false);
+            args.set("expected", preview.root()["expected"]);
+            (void) editor.ok("asset.delete", args);
+        }
+
+        [[nodiscard]] std::string picture(editor_test::headless_editor &editor, const std::string &name) {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / name);
+            return std::string(
+              editor.ok("asset.import", core::json::object({{"source", name}})).root()["uuid"].as_string()
+            );
+        }
+
+        [[nodiscard]] usize count_of(std::string_view text, std::string_view word) {
+            usize count = 0;
+            for (usize at = text.find(word); at != std::string_view::npos; at = text.find(word, at + word.size())) {
+                ++count;
+            }
+            return count;
+        }
+
+        [[nodiscard]] std::vector<std::string> users_of(const core::json::document &preview) {
+            std::vector<std::string> users = {};
+            for (const auto user : preview.root()["referenceRows"][0]["users"]) {
+                users.emplace_back(user.as_string());
+            }
+            return users;
+        }
+    }
+
+    TEST_CASE("asset.delete - None on a prefab takes its copies apart where texts name their prefabs (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const car_level cars(editor, level);
+        // A second level with the same contents, which stays closed.
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/closed"}}));
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        const auto assets = editor.project_directory() / "assets";
+        const auto carFile = assets / "car.prefab.json";
+        const auto closedFile = assets / "scenes" / "closed.scene.json";
+        const std::string rimId = read_text(level.file, "wheel").entities[1].guid.to_string();
+        const std::string wheelBefore = editor_test::read_text_file(level.file);
+        const std::string carBefore = editor_test::read_text_file(carFile);
+        const std::string closedBefore = editor_test::read_text_file(closedFile);
+        const std::string openBefore = editor_test::read_text_file(test_scene_file(editor));
+        const std::string lookBefore = look_of(editor);
+        const std::string textBefore = text_now(editor);
+        const core::uuid spareId = core::uuid::parse(TEXT_COPY).value();
+        const core::uuid spareRim = editor.scene().guid_of(named_in(editor, "Wide Rim")).value();
+        const core::uuid wornRim = editor.scene().guid_of(named_in(editor, "Worn Rim")).value();
+
+        // Every file that holds the wheel is a place that can be cleared: the car, both levels, and the open scene.
+        const auto preview = editor.ok("asset.delete", delete_request(level.wheel, ""));
+        CHECK(preview.root()["referenceRows"][0]["reason"].as_string().empty());
+        const std::vector<std::string> users = users_of(preview);
+        CHECK(std::ranges::find(users, "assets://car.prefab.json") != users.end());
+        CHECK(std::ranges::find(users, "assets://scenes/closed.scene.json") != users.end());
+        CHECK(std::ranges::find(users, std::string(TEST_SCENE)) != users.end());
+        // An instance holds entities of its own prefab, so naming another prefab would leave it broken.
+        CHECK_FALSE(editor.send("asset.delete", delete_request(level.wheel, "replace", cars.prefab)).ok);
+
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        delete_asset(editor, level.wheel, "clear");
+        for (int pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            CHECK_FALSE(std::filesystem::exists(level.file));
+            // The scene's file was changed with the scene, so nothing is unsaved.
+            CHECK_FALSE(editor.context().scene_dirty());
+            // The open scene: the spare wheel is the scene's own, entity by entity, and the bolt hangs on its rim.
+            const scene::scene &open = editor.scene();
+            const ecs::entity spare = open.find_guid(spareId);
+            REQUIRE(open.world().is_alive(spare));
+            CHECK_FALSE(open.world().has<scene::prefab_instance>(spare));
+            const ecs::entity rim = open.find_guid(spareRim);
+            REQUIRE(open.world().is_alive(rim));
+            CHECK(open.name_of(rim).to_string() == "Wide Rim");
+            CHECK_FALSE(open.world().has<scene::prefab_link>(rim));
+            CHECK(open.tree().parent_of(wheel_level::bolt_of(editor)) == rim);
+            // The car is a copy still. Its wheel is the car's own by now: one wheel, one rim, named as the scene
+            // named them, and the rim is the entity it was.
+            const ecs::entity car = open.find_guid(core::uuid::parse(TEXT_CAR).value());
+            REQUIRE(open.world().is_alive(car));
+            CHECK(open.world().has<scene::prefab_instance>(car));
+            REQUIRE(open.tree().children_of(car).size() == 1);
+            const ecs::entity front = open.tree().children_of(car).front();
+            CHECK(open.name_of(front).to_string() == "Front Left");
+            CHECK_FALSE(open.world().has<scene::prefab_instance>(front));
+            REQUIRE(open.tree().children_of(front).size() == 1);
+            CHECK(open.name_of(open.tree().children_of(front).front()).to_string() == "Worn Rim");
+            CHECK(open.guid_of(open.tree().children_of(front).front()) == wornRim);
+            // Nothing names the wheel any more: not the scene's text, and no file.
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            REQUIRE(text.instances.size() == 1);
+            CHECK(text.instances[0].prefab == core::uuid::parse(cars.prefab).value());
+            CHECK(count_of(text_now(editor), level.wheel) == 0);
+            // The car's file holds the wheel's parts as its own, and leads who names the rim by its old name.
+            const scene::prefab_file carNow = read_text(carFile, "car");
+            CHECK(carNow.instances.empty());
+            CHECK(carNow.entities.size() == 3);
+            REQUIRE(carNow.oldIds.size() == 1);
+            CHECK(carNow.oldIds[0].was == wheel_level::path_of({TEXT_FRONT, rimId}));
+            // The closed level: its spare wheel is its own, and what it says about the rim in the car is there.
+            const std::string closedNow = editor_test::read_text_file(closedFile);
+            const scene::prefab_file closed = parse_text(closedNow, "closed");
+            REQUIRE(closed.instances.size() == 1);
+            CHECK(count_of(closedNow, level.wheel) == 0);
+            CHECK(count_of(closedNow, "Worn Rim") == 1);
+            CHECK(count_of(closedNow, "Wide Rim") == 1);
+            CHECK(count_of(editor_test::read_text_file(test_scene_file(editor)), level.wheel) == 0);
+
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(level.file) == wheelBefore);
+            CHECK(editor_test::read_text_file(carFile) == carBefore);
+            CHECK(editor_test::read_text_file(closedFile) == closedBefore);
+            CHECK(editor_test::read_text_file(test_scene_file(editor)) == openBefore);
+            CHECK(look_of(editor) == lookBefore);
+            CHECK(text_now(editor) == textBefore);
+            CHECK_FALSE(editor.context().scene_dirty());
+            (void) editor.ok("history.redo");
+        }
+
+        // The closed level opens with what it showed: the car's rim under the name the level gave it.
+        (void) editor.ok("scene.open", core::json::object({{"path", "assets://scenes/closed.scene.json"},
+          {"discard", true}}));
+        CHECK(editor.scene().guid_of(named_in(editor, "Worn Rim")) == wornRim);
+        CHECK(editor.scene().guid_of(named_in(editor, "Wide Rim")) == spareRim);
+        (void) named_in(editor, "Front Left");
+    }
+
+    TEST_CASE("asset.delete - None on a prefab leaves the prefab inside its copies connected (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const car_level cars(editor, level);
+        const std::string lookBefore = look_of(editor);
+        const std::string textBefore = text_now(editor);
+        const core::uuid wornRim = editor.scene().guid_of(cars.rim).value();
+        const core::uuid wheelId = core::uuid::parse(level.wheel).value();
+
+        delete_asset(editor, cars.prefab, "clear");
+        for (int pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            const scene::scene &open = editor.scene();
+            const ecs::entity car = open.find_guid(core::uuid::parse(TEXT_CAR).value());
+            REQUIRE(open.world().is_alive(car));
+            CHECK_FALSE(open.world().has<scene::prefab_instance>(car));
+            // The wheel in it is a copy of the wheel, with the one rim it had.
+            REQUIRE(open.tree().children_of(car).size() == 1);
+            const ecs::entity front = open.tree().children_of(car).front();
+            CHECK(open.name_of(front).to_string() == "Front Left");
+            const auto *marker = open.world().get<const scene::prefab_instance>(front);
+            REQUIRE(marker != nullptr);
+            CHECK(marker->prefab.id() == wheelId);
+            REQUIRE(open.tree().children_of(front).size() == 1);
+            CHECK(open.guid_of(open.tree().children_of(front).front()) == wornRim);
+            CHECK(open.name_of(open.tree().children_of(front).front()).to_string() == "Worn Rim");
+            const scene::prefab_file text = parse_text(text_now(editor), "level");
+            CHECK(text.instances.size() == 2);
+            CHECK(count_of(text_now(editor), cars.prefab) == 0);
+
+            (void) editor.ok("history.undo");
+            CHECK(look_of(editor) == lookBefore);
+            CHECK(text_now(editor) == textBefore);
+            (void) editor.ok("history.redo");
+        }
+        // Saved and opened again, the scene is the same.
+        const std::string after = look_of(editor);
+        save_and_open(editor);
+        CHECK(look_of(editor) == after);
+    }
+
+    TEST_CASE("asset.delete - a picture a prefab shows is replaced in the prefab, and no copy says so itself (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string old = picture(editor, "old.png");
+        const std::string fresh = picture(editor, "fresh.png");
+        // The wheel's rim shows the old picture, and so does the box, which is the scene's own.
+        scene::prefab_file wheel = read_text(level.file, "wheel");
+        wheel.entities[1].components.set(SPRITE, core::json::object({{"texture", old}}));
+        change_wheel(editor, level, wheel);
+        const std::string box = std::string(TEXT_BOX);
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", box}, {"type", "sprite"}, {"value", core::json::object({{"texture", old}})}
+        }));
+        (void) editor.ok("scene.save");
+        const auto shown = [&](ecs::entity entity) {
+            const std::string guid = editor.scene().guid_of(entity).value().to_string();
+            return std::string(editor.ok("component.get", core::json::object({
+              {"entity", guid}, {"path", "sprite.texture"}
+            })).root()["value"].as_string());
+        };
+        const auto count = [&] {
+            const auto counted = support::prefab_override_count(
+              editor.context(), editor.scene().find_guid(core::uuid::parse(TEXT_COPY).value())
+            );
+            CONJURE_REQUIRE_OK(counted);
+            return counted.value();
+        };
+        REQUIRE(shown(named_in(editor, "Wide Rim")) == old);
+        const u32 changes = count();
+        const std::string textBefore = text_now(editor);
+
+        delete_asset(editor, old, "replace", fresh);
+        // The scene's own part shows the new picture at once, and the scene's text says so.
+        CHECK(shown(named_in(editor, "Box")) == fresh);
+        CHECK(count_of(text_now(editor), fresh) == 1);
+        CHECK(count_of(text_now(editor), old) == 0);
+        // The copy follows the wheel's file, which names the new picture. The scene says nothing new about it.
+        // It does so with the step, and not some frames later.
+        CHECK(count_of(editor_test::read_text_file(level.file), fresh) == 1);
+        CHECK(shown(named_in(editor, "Wide Rim")) == fresh);
+        CHECK(count() == changes);
+        CHECK(parse_text(text_now(editor), "level").changes.size() == parse_text(textBefore, "level").changes.size());
+
+        (void) editor.ok("history.undo");
+        CHECK(shown(named_in(editor, "Box")) == old);
+        CHECK(shown(named_in(editor, "Wide Rim")) == old);
+        CHECK(text_now(editor) == textBefore);
+        (void) editor.ok("history.redo");
+        CHECK(shown(named_in(editor, "Box")) == fresh);
+        CHECK(shown(named_in(editor, "Wide Rim")) == fresh);
+    }
+
+    TEST_CASE("asset.delete - Undo after the scene was saved leaves it with something to save (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        // The scene has a change of its own, so the step leaves its file alone and the scene carries the change.
+        (void) editor.ok("entity.rename", core::json::object({{"entity", std::string(TEXT_BOX)}, {"name", "Crate"}}));
+        REQUIRE(editor.context().scene_dirty());
+        delete_asset(editor, level.wheel, "clear");
+        CHECK(editor.context().scene_dirty());
+        (void) editor.ok("scene.save");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        // The file says that the spare wheel is the scene's own. Taken back, the scene shows a copy again.
+        (void) editor.ok("history.undo");
+        const scene::scene &open = editor.scene();
+        CHECK(open.world().has<scene::prefab_instance>(open.find_guid(core::uuid::parse(TEXT_COPY).value())));
+        CHECK(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("asset.delete - an Undo or Redo the open scene can't go along with leaves the files as they were "
+      "(#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        scene::scene &open = editor.scene();
+        const auto sceneFile = test_scene_file(editor);
+        const std::string wheelBefore = editor_test::read_text_file(level.file);
+        const core::uuid rimId = open.guid_of(level.rim).value();
+        delete_asset(editor, level.wheel, "clear");
+        REQUIRE_FALSE(std::filesystem::exists(level.file));
+        editor.log().allow_errors();
+        std::string undone = {};
+        const auto change_rim = [&] {
+            // Something changes the rim without a step in the history, as a command of a C++ add-on does.
+            const ecs::entity rim = open.find_guid(rimId);
+            REQUIRE(open.world().is_alive(rim));
+            CONJURE_REQUIRE_OK(open.set_name(rim, core::string_id("Their Rim")));
+        };
+
+        SUBCASE("Undo: the wheel's file is put back for it, and is gone again") {
+            change_rim();
+        }
+        SUBCASE("Redo: the wheel's file is taken away for it, and is there again") {
+            (void) editor.ok("history.undo");
+            REQUIRE(editor_test::read_text_file(level.file) == wheelBefore);
+            undone = wheelBefore;
+            change_rim();
+        }
+        const std::string fileBefore = editor_test::read_text_file(sceneFile);
+        const std::string textBefore = text_now(editor);
+        const usize steps = editor.context().undo().size();
+        const auto refused = editor.send(undone.empty() ? "history.undo" : "history.redo");
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::STALE_STATE);
+        CHECK(refused.errorMessage.find("the scene changed in the same place since") != std::string::npos);
+        CHECK(std::filesystem::exists(level.file) == !undone.empty());
+        if (!undone.empty()) {
+            CHECK(editor_test::read_text_file(level.file) == undone);
+        }
+        CHECK(editor_test::read_text_file(sceneFile) == fileBefore);
+        CHECK(text_now(editor) == textBefore);
+        CHECK(open.name_of(open.find_guid(rimId)).to_string() == "Their Rim");
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("asset.delete - a scene that only shows copies goes along with their prefab's file at once (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const car_level cars(editor, level);
+        // The level keeps the car and gives up its own copy of the wheel: nothing in its text names the wheel.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", std::string(TEXT_COPY)}}));
+        (void) editor.ok("scene.save");
+        REQUIRE(count_of(text_now(editor), level.wheel) == 0);
+        const std::string lookBefore = look_of(editor);
+        const std::string textBefore = text_now(editor);
+        const core::uuid wornRim = editor.scene().guid_of(named_in(editor, "Worn Rim")).value();
+
+        delete_asset(editor, level.wheel, "clear");
+        for (int pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            // The car's wheel is the car's own, with what the level says about it, and nothing waits to be saved.
+            const scene::scene &open = editor.scene();
+            const ecs::entity front = named_in(editor, "Front Left");
+            CHECK_FALSE(open.world().has<scene::prefab_instance>(front));
+            CHECK(open.guid_of(named_in(editor, "Worn Rim")) == wornRim);
+            CHECK_FALSE(editor.context().scene_dirty());
+            (void) editor.ok("history.undo");
+            CHECK(look_of(editor) == lookBefore);
+            CHECK(text_now(editor) == textBefore);
+            CHECK(open.world().has<scene::prefab_instance>(named_in(editor, "Front Left")));
+            CHECK_FALSE(editor.context().scene_dirty());
+            (void) editor.ok("history.redo");
+        }
+    }
+
+    TEST_CASE("asset.delete - every place of a file that names its prefabs is found (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const car_level cars(editor, level);
+        const std::string onPart = picture(editor, "part.png");
+        const std::string added = picture(editor, "added.png");
+        const std::string changed = picture(editor, "changed.png");
+        const std::string inScript = picture(editor, "script.png");
+        const std::string rimId = read_text(level.file, "wheel").entities[1].guid.to_string();
+        // A second prefab, which the holder makes the car's wheel a copy of.
+        const std::string hubRoot = editor.create_entity("Hub");
+        const std::string hub(
+          editor.ok("prefab.create", core::json::object({{"entity", hubRoot}, {"path", "hub"}}))
+            .root()["uuid"].as_string()
+        );
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", hubRoot}}));
+
+        // The holder: a prefab with a part of its own, a copy of the car, and something said at each kind of place.
+        const std::string holderRoot = editor.create_entity("Holder");
+        const std::string holder(
+          editor.ok("prefab.create", core::json::object({{"entity", holderRoot}, {"path", "holder"}}))
+            .root()["uuid"].as_string()
+        );
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", holderRoot}}));
+        const auto holderFile = editor.project_directory() / "assets" / "holder.prefab.json";
+        // What Create wrote names its parts: the holder's root is the one entity of the file.
+        const scene::prefab_file made = read_text(holderFile, "holder");
+        REQUIRE(made.entities.size() == 1);
+        const std::string rootId = made.entities[0].guid.to_string();
+        scene::prefab_file text = {};
+        text.kind = scene::prefab_file_kind::PREFAB;
+        text.name = "holder";
+        scene::file_entity root = {};
+        root.guid = made.entities[0].guid;
+        root.components = core::json::document::from_value(made.entities[0].components.root());
+        root.components.set(SPRITE, core::json::object({{"texture", onPart}}));
+        text.entities.push_back(std::move(root));
+        scene::file_instance car = {};
+        car.guid = core::uuid::parse(TEXT_LATE).value();
+        car.prefab = core::uuid::parse(cars.prefab).value();
+        car.name = "Car";
+        car.place.parent = wheel_level::path_of({rootId});
+        car.place.order = 1024;
+        text.instances.push_back(std::move(car));
+        scene::file_change other = {};
+        other.part = wheel_level::path_of({TEXT_LATE, TEXT_FRONT});
+        other.prefab = core::uuid::parse(hub).value();
+        other.components = components(std::format(
+          R"({{"{}":{{"add":{{"texture":"{}"}}}},"conjure.scripting.script_component":{{"list":[)"
+          R"({{"add":{{"class":"Game.Unavailable","hash":77,"fields":{{"picture":"{}"}}}}}}]}}}})",
+          SPRITE, added, inScript
+        ));
+        text.changes.push_back(std::move(other));
+        scene::file_change set = {};
+        set.part = wheel_level::path_of({TEXT_LATE});
+        set.components = components(std::format(R"({{"{}":{{"set":{{"texture":"{}"}}}}}})", SPRITE, changed));
+        text.changes.push_back(std::move(set));
+        write_text(holderFile, text);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", holder}}));
+        (void) rimId;
+
+        // Each is a use in the holder that the inventory names by its place. Without a place it would say that the
+        // importer needs the file, and nothing could be cleared.
+        const std::string holderPath = "assets://holder.prefab.json";
+        for (const std::string &asset : {onPart, added, changed, inScript, cars.prefab, hub}) {
+            CAPTURE(asset);
+            const auto preview = editor.ok("asset.delete", delete_request(asset, ""));
+            const std::vector<std::string> users = users_of(preview);
+            CHECK(std::ranges::find(users, holderPath) != users.end());
+            const std::string reason(preview.root()["referenceRows"][0]["reason"].as_string());
+            CHECK(reason != "The importer needs this file.");
+            // Only the field of a class nobody knows can't be cleared.
+            CHECK(reason.empty() == (asset != inScript));
+        }
+        // Whatever the importer of the holder depends on is among them.
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const std::vector<std::string> found = {onPart, added, changed, cars.prefab, hub};
+        const auto needed = database.dependencies_of(core::uuid::parse(holder).value());
+        CHECK(needed.size() == found.size());
+        for (const assets::asset_id &id : needed) {
+            CHECK(std::ranges::find(found, id.to_string()) != found.end());
+        }
+
+        // Cleared, each place is written where it stood: the picture a part shows, and the one a change sets.
+        delete_asset(editor, changed, "clear");
+        const std::string cleared = editor_test::read_text_file(holderFile);
+        CHECK(count_of(cleared, changed) == 0);
+        CHECK(count_of(cleared, added) == 1);
+        const scene::prefab_file now = read_text(holderFile, "holder");
+        REQUIRE(now.changes.size() == 2);
+        (void) editor.ok("history.undo");
+        CHECK(count_of(editor_test::read_text_file(holderFile), changed) == 1);
+    }
+
+    TEST_CASE("asset.delete - None is not offered while the prefab's file can't be read, and its copies stay (#395)") {
+        editor_test::headless_editor editor = {};
+        const wheel_level level(editor);
+        const std::string garage = garage_with_tyre(editor);
+        const ecs::entity late = add_late_copy(editor, TYRE);
+        REQUIRE(editor.scene().world().is_alive(late));
+        const auto garageFile = prefab_file(editor, "garage");
+        const std::string garageBefore = editor_test::read_text_file(garageFile);
+        const std::string textBefore = text_now(editor);
+        const std::string lookBefore = look_of(editor);
+        const std::string tyre(TYRE);
+
+        // The file is there and cannot be read: nobody can turn its copies into parts.
+        const auto preview = editor.ok("asset.delete", delete_request(tyre, ""));
+        CHECK(preview.root()["referenceRows"][0]["reason"].as_string() ==
+          "Its file can't be read, so its instances can't be unpacked.");
+        CHECK_FALSE(preview.root()["referenceRows"][0]["canReplace"].as_bool());
+        CHECK_FALSE(editor.send("asset.delete", delete_request(tyre, "clear")).ok);
+        CHECK(editor_test::read_text_file(garageFile) == garageBefore);
+
+        // The file is gone: it can be deleted, and whoever names it keeps its entry and what it says about its parts.
+        std::filesystem::remove(prefab_file(editor, "tyre"));
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CONJURE_REQUIRE_OK(database.scan());
+        auto args = delete_request(tyre, "clear");
+        args.set("force", true);
+        const auto forced = editor.ok("asset.delete", args);
+        args.set("dryRun", false);
+        args.set("expected", forced.root()["expected"]);
+        (void) editor.ok("asset.delete", args);
+        CHECK(editor_test::read_text_file(garageFile) == garageBefore);
+        CHECK(text_now(editor) == textBefore);
+        CHECK(look_of(editor) == lookBefore);
+        CHECK(count_of(garageBefore, tyre) == 1);
+        (void) garage;
+    }
+
+    namespace {
+        // Whether the open scene's text is one from before prefabs stayed connected.
+        [[nodiscard]] bool scene_is_older(editor_test::headless_editor &editor) {
+            const std::shared_ptr<const scene::scene_text> kept = editor.context().kept_scene_text();
+            return kept == nullptr || kept->file.version < scene::NESTED_FORMAT_VERSION;
+        }
+
+        // Opens the project in 'project' as an editor that starts on it does, with its startup scene.
+        void start_on(editor_test::headless_editor &editor, const std::filesystem::path &project) {
+            (void) editor.ok(
+              "project.open", core::json::object({{"path", project.generic_string()}, {"discard", true}})
+            );
+            editor.pump(1);
+            REQUIRE_FALSE(editor.application().has_pending_project_open());
+        }
+    }
+
+    TEST_CASE("project.create - a new project's first scene works with connected prefabs, also once the project "
+      "is opened again (#395)") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path project = parent.path() / "Game";
+        (void) editor.ok("project.create", core::json::object({
+          {"path", project.generic_string()}, {"name", "Game"}, {"template", "empty"},
+        }));
+        CHECK(version_of(project / "assets/scenes/main.scene.json") == scene::NESTED_FORMAT_VERSION);
+        start_on(editor, project);
+        REQUIRE(editor.context().scene_path() == "assets://scenes/main.scene.json");
+        CHECK_FALSE(scene_is_older(editor));
+
+        // A car with a wheel, both made prefabs, and the scene saved.
+        const std::string car = editor.create_entity("Car");
+        const std::string wheel = editor.create_entity("Wheel", car);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", wheel}, {"path", "wheel"}}));
+        const std::string carPrefab(
+          editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}})).root()["uuid"].as_string()
+        );
+        (void) editor.ok("scene.save");
+        const std::filesystem::path carFile = project / "assets/car.prefab.json";
+        REQUIRE(version_of(carFile) == scene::NESTED_FORMAT_VERSION);
+        REQUIRE(read_text(carFile, "car").instances.size() == 1);
+
+        // The editor starts on the project again. Another car is placed, changed, and applied.
+        start_on(editor, project);
+        CHECK_FALSE(scene_is_older(editor));
+        const std::string placed(
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", carPrefab}})).root()["guids"][0].as_string()
+        );
+        (void) editor.ok("component.add", core::json::object({{"entity", placed}, {"type", "sprite"}}));
+        const std::string before = editor_test::read_text_file(carFile);
+        REQUIRE(before.find("sprite") == std::string::npos);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", placed}}));
+        CHECK(version_of(carFile) == scene::NESTED_FORMAT_VERSION);
+        CHECK(read_text(carFile, "car").instances.size() == 1);
+        CHECK(editor_test::read_text_file(carFile).find("sprite") != std::string::npos);
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(carFile) == before);
+    }
+
+    TEST_CASE("startup - an older scene a project starts with is tied to its prefabs as scene.open ties it (#395)") {
+        editor_test::headless_editor editor = {};
+        // A wheel as a prefab of today, and a level from before version 2 that shows one copy of it.
+        const std::string made = editor.create_entity("Wheel");
+        (void) editor.create_entity("Rim", made);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", made}, {"path", "wheel"}}));
+        const std::filesystem::path wheelFile = prefab_file(editor, "wheel");
+        REQUIRE(version_of(wheelFile) == scene::NESTED_FORMAT_VERSION);
+        const std::filesystem::path levelFile = older_scene(editor, "start");
+        REQUIRE(version_of(levelFile) < scene::NESTED_FORMAT_VERSION);
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"startup_scene", "start.scene.json"}})}
+        }));
+
+        const std::filesystem::path project = editor.project_directory();
+        editor.trust_project(project);
+        start_on(editor, project);
+        REQUIRE(editor.context().scene_path() == "assets://start.scene.json");
+        CHECK_FALSE(scene_is_older(editor));
+
+        // A change on the copy goes into the wheel's file, which still names its parts, and Undo takes it back.
+        (void) editor.ok("component.add", core::json::object({{"entity", "Wheel"}, {"type", "sprite"}}));
+        const std::string before = editor_test::read_text_file(wheelFile);
+        REQUIRE(before.find("sprite") == std::string::npos);
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", "Wheel"}}));
+        CHECK(version_of(wheelFile) == scene::NESTED_FORMAT_VERSION);
+        CHECK(editor_test::read_text_file(wheelFile).find("sprite") != std::string::npos);
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(wheelFile) == before);
+        // Saved, it is a scene of today.
+        (void) editor.ok("scene.save");
+        CHECK(version_of(levelFile) == scene::NESTED_FORMAT_VERSION);
+    }
+
+    TEST_CASE("prefab.apply - a refusal in an older scene marks no part of it as changed (#507)") {
+        // The crate's file is missing, so the level stays an older scene and is applied by the older route.
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::string crate = editor.create_entity("Crate");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", crate}, {"path", "crate"}}));
+        (void) older_scene(editor, "old_level");
+        std::filesystem::remove(prefab_file(editor, "crate"));
+        std::filesystem::remove(prefab_meta_file(editor, "crate"));
+        const std::filesystem::path project = editor.project_directory();
+        editor.trust_project(project);
+        start_on(editor, project);
+        (void) editor.ok("scene.open", core::json::object({
+          {"path", "assets://old_level.scene.json"}, {"discard", true},
+        }));
+        REQUIRE(scene_is_older(editor));
+
+        // A car with a wheel in it. The wheel there belongs to the car, so it can't be applied on its own.
+        const std::string made = editor.create_entity("Wheel");
+        const std::string wheelId(
+          editor.ok("prefab.create", core::json::object({{"entity", made}, {"path", "wheel"}})).root()["uuid"]
+            .as_string()
+        );
+        const std::string car = editor.create_entity("Car");
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", wheelId}, {"parent", car}}));
+        REQUIRE(placed.root()["guids"].size() == 1);
+        const std::string wheel(placed.root()["guids"][0].as_string());
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        REQUIRE(scene_is_older(editor));
+        scene::scene &level = editor.scene();
+        ecs::world &world = level.world();
+        const ecs::entity outer = level.find_guid(core::uuid::parse(car).value());
+        const ecs::entity inner = level.find_guid(core::uuid::parse(wheel).value());
+        REQUIRE(world.has<scene::prefab_instance>(outer));
+        REQUIRE(world.has<scene::prefab_instance>(inner));
+        const u64 since = world.bump_version();
+        (void) world.bump_version();
+
+        const auto refused = editor.send("prefab.apply", core::json::object({{"entity", wheel}}));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("is part of the prefab") != std::string::npos);
+        const std::array<std::pair<ecs::entity, ecs::component_id>, 3> read = {{
+          {inner, level.ids().prefabInstance},
+          {inner, level.ids().prefabLink},
+          {outer, level.ids().prefabInstance},
+        }};
+        for (const auto &[entity, component] : read) {
+            const u64 changed = column_version(world, entity, component);
+            CHECK(changed != 0);
+            CHECK(changed <= since);
+        }
+    }
+
+    TEST_CASE("prefab.apply - an older scene whose prefab is missing never writes an older file over a prefab of "
+      "today, and applies once the prefab is back (#395)") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();   // The level names a prefab whose file is missing.
+        // A placed copy of a wheel of today, beside a crate.
+        const std::string made = editor.create_entity("Wheel");
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", made}, {"path", "wheel"}}));
+        const std::string prefab(created.root()["uuid"].as_string());
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", made}}));
+        const std::string wheel(
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab}})).root()["guids"][0].as_string()
+        );
+        const std::string crate = editor.create_entity("Crate");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", crate}, {"path", "crate"}}));
+        const std::filesystem::path wheelFile = prefab_file(editor, "wheel");
+        const std::filesystem::path crateFile = prefab_file(editor, "crate");
+        const std::filesystem::path crateMeta = prefab_meta_file(editor, "crate");
+        REQUIRE(version_of(wheelFile) == scene::NESTED_FORMAT_VERSION);
+        (void) older_scene(editor, "old_level");
+        const std::string crateText = editor_test::read_text_file(crateFile);
+        const std::string crateMetaText = editor_test::read_text_file(crateMeta);
+
+        // The crate's file goes missing and the editor starts again, so nothing of the crate is in memory. The
+        // level can't be tied without it and stays an older scene.
+        std::filesystem::remove(crateFile);
+        std::filesystem::remove(crateMeta);
+        const std::filesystem::path project = editor.project_directory();
+        editor.trust_project(project);
+        start_on(editor, project);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        auto &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine().context().jobs);
+        assets::polling_file_watcher watcher(database.vfs(), jobs);
+        assets::hot_reload_controller controller(database, manager, watcher, jobs);
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        const core::json::document level = core::json::object({
+          {"path", "assets://old_level.scene.json"}, {"discard", true},
+        });
+        (void) editor.ok("scene.open", level);
+        REQUIRE(scene_is_older(editor));
+        (void) editor.ok("component.add", core::json::object({{"entity", wheel}, {"type", "sprite"}}));
+        const std::string before = editor_test::read_text_file(wheelFile);
+        const auto refused = editor.send("prefab.apply", core::json::object({{"entity", wheel}}));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("because one of its prefabs is missing") != std::string::npos);
+        CHECK(editor_test::read_text_file(wheelFile) == before);
+
+        // The crate is back, and the editor's watcher sees it as it sees any file that arrives. Opened again, the
+        // level is a scene of today and the change is applied.
+        write_file(crateFile, crateText);
+        write_file(crateMeta, crateMetaText);
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        controller.update();
+        manager.flush();
+        (void) editor.ok("scene.open", level);
+        REQUIRE_FALSE(scene_is_older(editor));
+        (void) editor.ok("component.add", core::json::object({{"entity", wheel}, {"type", "sprite"}}));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", wheel}}));
+        CHECK(version_of(wheelFile) == scene::NESTED_FORMAT_VERSION);
+        CHECK(editor_test::read_text_file(wheelFile).find("sprite") != std::string::npos);
+    }
+
+    TEST_CASE("asset.import - an older prefab file is not written over a prefab of today (#395)") {
+        editor_test::headless_editor editor = {};
+        const std::string wheel = editor.create_entity("Wheel");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", wheel}, {"path", "wheel"}}));
+        const std::filesystem::path wheelFile = prefab_file(editor, "wheel");
+        REQUIRE(version_of(wheelFile) == scene::NESTED_FORMAT_VERSION);
+        const std::string before = editor_test::read_text_file(wheelFile);
+        // A wheel as a file from before version 2, outside the assets.
+        const std::string loose = editor.create_entity("Loose");
+        const std::filesystem::path source = editor.project_directory() / "incoming" / "wheel.prefab.json";
+        write_file(source, older_prefab_text(editor, loose, "wheel"));
+        const auto refused = editor.send("asset.import", core::json::object({
+          {"source", source.generic_string()}, {"destination", "wheel.prefab.json"}, {"overwrite", true},
+        }));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorMessage.find("is newer than the file you're importing") != std::string::npos);
+        CHECK(editor_test::read_text_file(wheelFile) == before);
+    }
+
+    TEST_CASE("scene_autosave - a recovery copy from before prefabs stayed connected opens tied to its prefabs "
+      "(#395)") {
+        editor_test::headless_editor editor = {};
+        const std::string made = editor.create_entity("Wheel");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", made}, {"path", "wheel"}}));
+        (void) editor.ok("scene.save");
+        scene_autosave::begin(editor.context());
+        scene_autosave &interrupted = CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(editor.context()));
+        (void) editor.create_entity("Unsaved");
+        // The copy as an editor from before version 2 wrote it: of a scene that kept no text.
+        editor.context().keep_scene_text(nullptr);
+        interrupted.tick(editor.context(), true);
+        // Destroyed without retire(), so the file stays and its lock goes, as when the process dies.
+        (void) scene_autosave::detach(editor.context());
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+
+        scene_autosave::begin(editor.context());
+        scene_autosave &autosave = CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(editor.context()));
+        const auto &offer = CONJURE_REQUIRE_NOT_NULL(autosave.offer());
+        REQUIRE(offer.format < scene::NESTED_FORMAT_VERSION);
+        CONJURE_REQUIRE_OK(autosave.open_copy(editor.context()));
+        CHECK_FALSE(scene_is_older(editor));
+        // A change on the copy of the wheel goes into the wheel's file, which still names its parts.
+        (void) editor.ok("component.add", core::json::object({{"entity", "Wheel"}, {"type", "sprite"}}));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", "Wheel"}}));
+        CHECK(version_of(prefab_file(editor, "wheel")) == scene::NESTED_FORMAT_VERSION);
+        CHECK(editor_test::read_text_file(prefab_file(editor, "wheel")).find("sprite") != std::string::npos);
+    }
+
+    TEST_CASE("prefab.apply - Undo and Redo leave the open scene's file to the person once they saved it (#395)") {
+        editor_test::headless_editor editor = {};
+        // An older level that shows a copy of an older wheel. The level is opened and its wheel applied, which
+        // writes the level's file as a file of today in the same step.
+        const std::string made = editor.create_entity("Wheel");
+        const std::string wheel = older_prefab(editor, made, "wheel");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", made}}));
+        const std::string copy(
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", wheel}})).root()["guids"][0].as_string()
+        );
+        const std::filesystem::path levelFile = older_scene(editor, "old_level");
+        (void) editor.ok("scene.open", core::json::object({
+          {"path", "assets://old_level.scene.json"}, {"discard", true},
+        }));
+        (void) editor.ok("component.add", core::json::object({{"entity", copy}, {"type", "sprite"}}));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", copy}}));
+        REQUIRE(version_of(levelFile) == scene::NESTED_FORMAT_VERSION);
+
+        // The person saves. From here on the file is theirs: Undo and Redo neither write it nor warn about it.
+        (void) editor.ok("scene.save");
+        const std::string saved = editor_test::read_text_file(levelFile);
+        const testing::log_capture logs = {};
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(levelFile) == saved);
+        CHECK(version_of(prefab_file(editor, "wheel")) < scene::NESTED_FORMAT_VERSION);
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(levelFile) == saved);
+        CHECK(version_of(prefab_file(editor, "wheel")) == scene::NESTED_FORMAT_VERSION);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "old_level.scene.json"));
+    }
+
+    TEST_CASE("prefab.apply - Undo leaves a recovered scene's file to the person once they saved it (#395)") {
+        editor_test::headless_editor editor = {};
+        // An older level that shows a placed copy of an older wheel.
+        const std::string made = editor.create_entity("Wheel");
+        const std::string wheel = older_prefab(editor, made, "wheel");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", made}}));
+        const std::string copy(
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", wheel}})).root()["guids"][0].as_string()
+        );
+        const std::filesystem::path levelFile = older_scene(editor, "old_level");
+        const core::json::document level = core::json::object({
+          {"path", "assets://old_level.scene.json"}, {"discard", true},
+        });
+        (void) editor.ok("scene.open", level);
+        // A crash leaves a copy of the level with one more entity, which is opened as the recovered scene.
+        scene_autosave::begin(editor.context());
+        scene_autosave &interrupted = CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(editor.context()));
+        (void) editor.create_entity("Unsaved");
+        interrupted.tick(editor.context(), true);
+        (void) scene_autosave::detach(editor.context());
+        (void) editor.ok("scene.open", level);
+        scene_autosave::begin(editor.context());
+        scene_autosave &autosave = CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(editor.context()));
+        CONJURE_REQUIRE_OK(autosave.open_copy(editor.context()));
+        REQUIRE(autosave.recovered());
+        REQUIRE(editor.context().scene_path() == "assets://old_level.scene.json");
+
+        // The wheel is applied, which writes the level's file as a file of today, and the person saves.
+        (void) editor.ok("component.add", core::json::object({{"entity", copy}, {"type", "sprite"}}));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", copy}}));
+        REQUIRE(version_of(levelFile) == scene::NESTED_FORMAT_VERSION);
+        (void) editor.ok("scene.save");
+        const std::string saved = editor_test::read_text_file(levelFile);
+        const testing::log_capture logs = {};
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(levelFile) == saved);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "old_level.scene.json"));
+    }
+
+    TEST_CASE("prefab files - a converted file that was moved and is an older file again stops Redo (#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        (void) editor.ok("test.change_wheel");
+        (void) editor.ok("history.undo");
+        REQUIRE(step.on_disk() == step.before);
+        // Another program moves the crate, which is an older file again, with its .meta.
+        const std::filesystem::path crate = step.files[files_level::CRATE];
+        const std::filesystem::path moved = crate.parent_path() / "box.prefab.json";
+        std::filesystem::rename(crate, moved);
+        std::filesystem::rename(crate.string() + ".meta", moved.string() + ".meta");
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto adopted = database.add_file("assets://boxes/box.prefab.json");
+        CONJURE_REQUIRE_OK(adopted);
+        REQUIRE(adopted.value() == core::uuid::parse(made.crate).value());
+
+        // Redo would write the wheel as a newer prefab than the one the moved crate was written for.
+        CHECK(editor.fail("history.redo") == protocol_error_code::STALE_STATE);
+        CHECK(editor_test::read_text_file(moved) == step.before[files_level::CRATE]);
+        for (usize index = files_level::BARREL; index < files_level::COUNT; ++index) {
+            CAPTURE(index);
+            CHECK(editor_test::read_text_file(step.files[index]) == step.before[index]);
+        }
+        CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+    }
+
+    TEST_CASE("prefab files - an older file that took a converted file's place stops Redo (#395)") {
+        files_editor made{};
+        editor_test::headless_editor &editor = made.editor;
+        const files_level &step = made.step;
+        (void) editor.ok("test.change_wheel");
+        (void) editor.ok("history.undo");
+        REQUIRE(step.on_disk() == step.before);
+        // Another program deletes the crate, which is an older file again, and writes another prefab of the older
+        // kind in its place: the same text under another id.
+        const std::filesystem::path crate = step.files[files_level::CRATE];
+        const std::filesystem::path meta = crate.string() + ".meta";
+        std::string otherMeta = editor_test::read_text_file(meta);
+        REQUIRE(times_in(otherMeta, made.crate) == 1);
+        otherMeta.replace(otherMeta.find(made.crate), made.crate.size(), assets::asset_id::generate().to_string());
+        REQUIRE(std::filesystem::remove(crate));
+        REQUIRE(std::filesystem::remove(meta));
+        write_file(crate, step.before[files_level::CRATE]);
+        write_file(meta, otherMeta);
+
+        // Redo would write the wheel as a newer prefab than the one that file was written for.
+        CHECK(editor.fail("history.redo") == protocol_error_code::STALE_STATE);
+        CHECK(step.on_disk() == step.before);
+        CHECK(wheels_shown(editor) == SHOWN_BEFORE);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    namespace {
+        constexpr std::string_view RIG_NODES = R"([{"name":"Rig","children":[1]},{"name":"Wheel","mesh":0}])";
+        // The model's next export: the Rig gets a Cap beside its Wheel.
+        constexpr std::string_view RIG_WITH_CAP =
+          R"([{"name":"Rig","children":[1,2]},{"name":"Wheel","mesh":0},{"name":"Cap"}])";
+
+        // A model 'rig' whose prefab an older car and an older level hold: both are written as files from before
+        // version 2. 'files' are the car, the level, and the rig's prefab.
+        struct model_holders {
+            editor_test::headless_editor editor = {};
+            std::filesystem::path model = import_match_model(editor, RIG_NODES);
+            std::string car = {};
+            std::array<std::filesystem::path, 3> files = {};
+            std::array<std::string, 3> before = {};
+
+            model_holders() {
+                const std::string body = editor.create_entity("Car");
+                (void) editor.ok(
+                  "prefab.instantiate", core::json::object({{"prefab", "models/rig"}, {"parent", body}})
+                );
+                car = older_prefab(editor, body, "car");
+                (void) editor.ok("entity.destroy", core::json::object({{"entity", body}}));
+                (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", "models/rig"}}));
+                const std::filesystem::path level = older_scene(editor, "old_level");
+                files = {prefab_file(editor, "car"), level, prefab_file(editor, "models/rig")};
+                before = on_disk();
+                REQUIRE(version_of(files[0]) < scene::NESTED_FORMAT_VERSION);
+                REQUIRE(version_of(files[1]) < scene::NESTED_FORMAT_VERSION);
+            }
+
+            [[nodiscard]] std::array<std::string, 3> on_disk() const {
+                std::array<std::string, 3> texts = {};
+                for (usize index = 0; index < files.size(); ++index) {
+                    texts[index] = editor_test::read_text_file(files[index]);
+                }
+                return texts;
+            }
+
+            // The parts a newly placed car shows below its root.
+            [[nodiscard]] usize parts_of_a_car() {
+                CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+                const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", car}}));
+                return member_guids(editor, std::string(placed.root()["guids"][0].as_string())).size();
+            }
+        };
+    }
+
+    TEST_CASE("model prefab - the older files that hold it follow a new export, in the import's own step (#395)") {
+        model_holders made = {};
+        editor_test::headless_editor &editor = made.editor;
+        bool copiedOver = false;
+        SUBCASE("the model's file changed and is imported again") {}
+        SUBCASE("a new export is imported over the model") {
+            copiedOver = true;
+        }
+        const editor_test::info_log_scope infoLogging = {};
+        const testing::log_capture logs = {};
+        if (copiedOver) {
+            write_match_model(editor.project_directory() / "incoming.gltf", RIG_WITH_CAP);
+            (void) editor.ok("asset.import", core::json::object({
+              {"source", "incoming.gltf"}, {"destination", "models/rig.gltf"}, {"overwrite", true}
+            }));
+        } else {
+            write_match_model(made.model, RIG_WITH_CAP);
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        }
+        CHECK(logs.contains(
+          core::log_level::INFO,
+          "Renewed 'rig' from its model. 1 older prefab and 1 older scene that contain it were converted"
+        ));
+        // The car and the level are files of today, written against the rig of before: they hold no entry for the
+        // Cap, so they get it.
+        const std::array<std::string, 3> after = made.on_disk();
+        CHECK(version_of(made.files[0]) == scene::NESTED_FORMAT_VERSION);
+        CHECK(version_of(made.files[1]) == scene::NESTED_FORMAT_VERSION);
+        CHECK(after[2] != made.before[2]);
+        // One Undo takes the prefab back and makes the car and the level the older files they were, and Redo makes
+        // all three again.
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(made.on_disk() == made.before);
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(made.on_disk() == after);
+        // A new car has the rig's root, its Wheel, and the Cap.
+        CHECK(made.parts_of_a_car() == 3);
+    }
+
+    TEST_CASE("model prefab - Undo of a new export leaves a converted file alone that another program changed (#395)") {
+        model_holders made = {};
+        editor_test::headless_editor &editor = made.editor;
+        write_match_model(made.model, RIG_WITH_CAP);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        REQUIRE(version_of(made.files[0]) == scene::NESTED_FORMAT_VERSION);
+        const std::string changed = editor_test::read_text_file(made.files[0]) + "\n";
+        write_file(made.files[0], changed);
+        const testing::log_capture logs = {};
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(logs.contains(
+          core::log_level::WARN, "did not touch 'assets://car.prefab.json', which another program changed"
+        ));
+        CHECK(editor_test::read_text_file(made.files[0]) == changed);
+        CHECK(editor_test::read_text_file(made.files[1]) == made.before[1]);
+        CHECK(editor_test::read_text_file(made.files[2]) == made.before[2]);
+    }
+
+    TEST_CASE("model prefab - a Redo that can't cook the prefab leaves the older files as they were (#395)") {
+        model_holders made = {};
+        editor_test::headless_editor &editor = made.editor;
+        write_match_model(made.model, RIG_WITH_CAP);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        const std::array<std::string, 3> after = made.on_disk();
+        REQUIRE(version_of(made.files[0]) == scene::NESTED_FORMAT_VERSION);
+        REQUIRE(version_of(made.files[1]) == scene::NESTED_FORMAT_VERSION);
+        (void) editor.ok("history.undo");
+        REQUIRE(made.on_disk() == made.before);
+        // Redo converts the car and the level again and writes the prefab, which can't cook: a folder stands where
+        // its blob goes.
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        auto &files = cache.vfs();
+        const auto prefab = database.find_by_path("assets://models/rig.prefab.json");
+        REQUIRE(prefab.has_value());
+        const auto blocked = cache.blob_path(*prefab);
+        if (files.exists(blocked)) {
+            CONJURE_REQUIRE_OK(files.remove(blocked));
+        }
+        CONJURE_REQUIRE_OK(files.create_directories(blocked));
+        editor.log().allow_errors();   // The cache reports that it cannot install the prefab's blob.
+        const auto written = std::filesystem::last_write_time(made.files[0]);
+        REQUIRE_FALSE(editor.send("history.redo").ok);
+        // The car had been converted by then (it was written), and is the older file again: left converted, it
+        // would be a file of today beside a prefab the step never renewed.
+        CHECK(std::filesystem::last_write_time(made.files[0]) != written);
+        CHECK(made.on_disk() == made.before);
+        CONJURE_REQUIRE_OK(files.remove(blocked));
+        (void) editor.ok("history.redo");
+        CHECK(made.on_disk() == after);
+    }
+
+    TEST_CASE("model prefab - an import whose step has no room with the older files leaves them converted (#395)") {
+        model_holders made = {};
+        editor_test::headless_editor &editor = made.editor;
+        auto &undo = editor.context().undo();
+        // How much the whole step takes, with the car and the level: one import shows it.
+        write_match_model(made.model, RIG_WITH_CAP);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        REQUIRE(undo.cursor() > 0);
+        const u64 whole = undo.size_of(*undo.entries()[undo.cursor() - 1]).total();
+        (void) editor.ok("history.undo");
+        REQUIRE(made.on_disk() == made.before);
+        // One byte less than that: the import fits, the older files fit, and the two together do not.
+        undo.set_size_limit(whole - 1);
+        const testing::log_capture logs = {};
+        write_match_model(made.model, RIG_WITH_CAP);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        CHECK(logs.contains(core::log_level::WARN, "undo has no room for the 2 older file(s) it converted"));
+        CHECK(version_of(made.files[0]) == scene::NESTED_FORMAT_VERSION);
+        CHECK(version_of(made.files[1]) == scene::NESTED_FORMAT_VERSION);
+        const std::array<std::string, 3> after = made.on_disk();
+        // Undo takes the import back and leaves the two files converted: they read right beside the older rig.
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(made.files[0]) == after[0]);
+        CHECK(editor_test::read_text_file(made.files[1]) == after[1]);
+        CHECK(editor_test::read_text_file(made.files[2]) == made.before[2]);
+    }
+
+    TEST_CASE("model prefab - a prefab a person applied to keeps its file when the model is exported again (#395)") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path model = import_match_model(editor, RIG_NODES);
+        const std::filesystem::path file = prefab_file(editor, "models/rig");
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", "models/rig"}}));
+        const std::string root(placed.root()["guids"][0].as_string());
+        (void) editor.ok("component.add", core::json::object({{"entity", root}, {"type", "sprite"}}));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", root}}));
+        REQUIRE(version_of(file) == scene::NESTED_FORMAT_VERSION);
+        const std::string applied = editor_test::read_text_file(file);
+        // The prefab is the person's from here on: the generator leaves it alone, and says so.
+        write_match_model(model, RIG_WITH_CAP);
+        const testing::log_capture logs = {};
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        CHECK(logs.contains(core::log_level::WARN, "the prefab was edited since it was generated"));
+        CHECK(editor_test::read_text_file(file) == applied);
+    }
+
+    TEST_CASE("model prefab - a copy's change on one of two equal-named nodes is on neither after an export (#395)") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path model = import_match_model(
+          editor, R"([{"name":"Rig","children":[1,2]},{"name":"Leg","mesh":0},{"name":"Leg","mesh":0}])"
+        );
+        const auto before = model_prefab_ids(editor, {"Rig", "Leg", "Leg"});
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", "models/rig"}}));
+        const std::string root(placed.root()["guids"][0].as_string());
+        const auto members = member_guids(editor, root);
+        REQUIRE(members.size() == 2);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", members[0]}, {"path", "transform.position.x"}, {"value", 17.0f}
+        }));
+        // Nothing in the new export says which Leg is which, so neither keeps its id.
+        write_match_model(
+          model,
+          R"([{"name":"Rig","children":[1,2,3]},{"name":"Leg","mesh":0},{"name":"Leg","mesh":0},{"name":"Cap"}])"
+        );
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        const auto after = model_prefab_ids(editor, {"Rig", "Leg", "Leg", "Cap"});
+        for (const usize leg : {1u, 2u}) {
+            CAPTURE(leg);
+            CHECK(std::find(before.begin(), before.end(), after[leg]) == before.end());
+        }
+        // The prefab arrives, and the copy follows it at the editor's next frame.
+        CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+        editor.pump(1);
+        const auto shown = member_guids(editor, root);
+        REQUIRE(shown.size() == 3);
+        for (const std::string &member : shown) {
+            CAPTURE(member);
+            CHECK(std::find(members.begin(), members.end(), member) == members.end());
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", member}}));
+            const auto position = info.root()["components"]["conjure.scene.local_transform"]["position"];
+            CHECK(position[0].as_f32() == doctest::Approx(0.0f));
+        }
+    }
+#endif
 }

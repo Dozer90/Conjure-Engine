@@ -1298,9 +1298,10 @@ TEST_SUITE("editor/scene_autosave") {
             REQUIRE(at != std::string::npos);
             older.erase(at, FIELD.size());
             editor_test::write_file_with_folders(file, older);
+            // Save keeps what the file says about a component nobody changed, so it would write the file without
+            // the field: the copy has it, open or closed.
             open_scene(editor, LEVEL);
-            says("the same");
-            // Closed, only what the file holds is known.
+            says("10 bytes more");
             (void) editor.ok("scene.close");
             says("10 bytes more");
         }

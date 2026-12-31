@@ -289,14 +289,15 @@ TEST_SUITE("editor/editor_process") {
 
         const core::json::document saved =
           core::json::document::parse(editor_test::read_text_file(scene)).value();
-        const core::json::value entities = saved.root()["archive"]["entities"];
+        const core::json::document own = editor_test::own_entities(saved.root());
+        const core::json::value entities = own.root();
         REQUIRE(entities.size() == 2);
         const core::json::value holder = entities[0]["components"];
         REQUIRE(holder["conjure.scene.name"]["value"].as_string() == "Holder");
         REQUIRE(entities[1]["components"]["conjure.scene.name"]["value"].as_string() == "Target");
         const core::json::value script = holder["conjure.scripting.script_component"]["scripts"][0];
         CHECK(script["class"].as_string() == "Game.Follower");
-        CHECK(script["fields"]["Target"].as_u64() == ecs::entity::archive_local(1).to_u64());
+        CHECK(editor_test::own_entity_named_by(saved.root(), script["fields"]["Target"].as_u64()) == 1);
     }
 
     TEST_CASE("editor_process - conjure_editor builds Grid Sweeper headless and saves the same scene as the in-process "

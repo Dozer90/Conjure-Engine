@@ -85,6 +85,10 @@ namespace conjure::editor {
         return mDispatcher != nullptr && mTicket != 0 && mDispatcher->is_pending(mTicket);
     }
 
+    bool async_reply::allows_unrecorded() const noexcept {
+        return mDispatcher != nullptr && mTicket != 0 && mDispatcher->pending_allows_unrecorded(mTicket);
+    }
+
     bool async_reply::valid() const noexcept {
         return is_valid();
     }

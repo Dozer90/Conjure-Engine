@@ -4964,7 +4964,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CONJURE_REQUIRE_OK(saved);
         const auto script = core::json::object({{"class", "Game.Stamp"}});
         REQUIRE(saved.value().set_pointer(
-          "/archive/entities/0/components/conjure.scripting.script_component",
+          editor_test::components_pointer(saved.value().root(), 0) + "conjure.scripting.script_component",
           core::json::object({{"scripts", core::json::array({script})}})
         ));
         CONJURE_REQUIRE_OK(saved.value().write_file(file, true));

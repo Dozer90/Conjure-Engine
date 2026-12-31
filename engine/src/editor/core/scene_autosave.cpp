@@ -29,6 +29,7 @@
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 
@@ -310,18 +311,36 @@ namespace conjure::editor {
             return core::status::success();
         }
 
+        // The format version a scene's text names, 0 for a text that names none.
+        [[nodiscard]] u64 format_of(std::string_view text) {
+            const auto parsed = core::json::document::parse(text);
+            return parsed.has_value() ? parsed.value().root()["version"].as_u64() : 0;
+        }
+
         // How large Save would write a saved scene. 'text' is what its file holds.
         [[nodiscard]] u64 saved_size(editor_context &context, std::string_view path, const std::string &text) {
             if (context.has_scene() && !context.scene_dirty() && context.scene_path() == path) {
                 // The file may be older than some fields of its components, which the open scene has.
-                core::json::writer writer = {};
-                if (scene::scene_serializer::save_scene(context.scene(), writer).has_value()) {
-                    return writer.finish().size();
+                const core::result<std::string> now = context.write_scene();
+                if (now.has_value()) {
+                    return now.value().size();
                 }
             }
             // Another program may have written the file with line breaks and spaces, which Save leaves out.
             const auto parsed = core::json::document::parse(text);
-            return parsed.has_value() ? parsed.value().to_canonical_string().size() : text.size();
+            if (!parsed.has_value()) {
+                return text.size();
+            }
+            // A text of today has a writer of its own, which puts each entry on a line.
+            if (parsed.value().root()["version"].as_u64() == scene::NESTED_FORMAT_VERSION) {
+                const core::result<scene::prefab_file> file = scene::read_prefab_file(parsed.value().root(), path);
+                const core::result<std::string> written = file.has_value() ?
+                  scene::write_prefab_file(file.value()) : core::result<std::string>(file.get_error());
+                if (written.has_value()) {
+                    return written.value().size();
+                }
+            }
+            return parsed.value().to_canonical_string().size();
         }
 
         // Beside a sentence "310 B" would look like a typing error.
@@ -477,6 +496,7 @@ namespace conjure::editor {
             item.details.asset = info["asset"].as_string();
             item.details.metaHash = info["metaHash"].as_string();
             item.details.size = payload(record.value()).size();
+            item.details.format = format_of(payload(record.value()));
             mOffers.push_back(std::move(item));
         }
         std::ranges::sort(mOffers, {}, [](const slot &item) { return item.details.time; });
@@ -552,8 +572,8 @@ namespace conjure::editor {
         if (mComputer.empty()) {
             return io_error("This computer could not be identified.");
         }
-        core::json::writer writer = {};
-        CONJURE_TRY(scene::scene_serializer::save_scene(context.scene(), writer));
+        // A copy: what the scene keeps beside its entities stays as it is, the saved file has not changed.
+        CONJURE_TRY_ASSIGN(const std::string sceneText, context.write_scene());
         if (mActive.lock.held() && absent(mActive.lock.path())) {
             // Somebody emptied the folder, which only Windows prevents for a file in use. Without its name the lock
             // protects nothing, so the copy starts again under a new one.
@@ -596,7 +616,7 @@ namespace conjure::editor {
         });
         mWrite = std::make_shared<write_result>();
         auto write = [file = mActive.file, prior = mActive.checksum, result = mWrite,
-                      metadata = info.to_string(), scene = writer.finish()]() {
+                      metadata = info.to_string(), scene = sceneText]() {
             auto record = metadata + "\n" + scene;
             record.insert(0, digest(record) + "\n");
             const auto saved = write_copy(file, prior, record);
@@ -764,6 +784,11 @@ namespace conjure::editor {
         if (!saved.has_value()) {
             return size;
         }
+        const u64 format = format_of(saved.value());
+        if (copy.format != 0 && format != 0 && copy.format != format) {
+            // The two say the same things in different ways, so their sizes compare nothing.
+            return size;
+        }
         const auto before = saved_size(context, copy.path, saved.value());
         if (copy.size == before) {
             return std::format("{}, the same as the saved file", size);
@@ -796,7 +821,14 @@ namespace conjure::editor {
         const bool matches = !details.sourceHash.empty() && source_hash(context, details.path) == details.sourceHash;
         vfs::memory_file_system files;
         CONJURE_TRY(files.write_text_file("copy.scene.json", payload(record)));
-        CONJURE_TRY(context.scene_manager().load_file(files, "copy.scene.json", scene::load_mode::REPLACE));
+        // A copy from before prefabs stayed connected is tied to the prefabs of its copies, as scene.open ties a
+        // scene: the recovered scene works and is saved as one of today.
+        CONJURE_TRY(context.scene_manager().load_file(
+          files,
+          "copy.scene.json",
+          scene::load_mode::REPLACE,
+          scene::older_scenes::TIED
+        ));
         set_loaded_path(context, matches ? details.path : "");
         context.undo().start_new();
         context.selection().clear();
@@ -819,11 +851,18 @@ namespace conjure::editor {
         if (!scene_path(path)) {
             return support::invalid_args("Choose a scene name under Assets.");
         }
-        core::json::writer writer = {};
-        CONJURE_TRY(scene::scene_serializer::save_scene(context.scene(), writer));
-        const auto scene = writer.finish();
+        std::shared_ptr<const scene::scene_text> kept = nullptr;
+        CONJURE_TRY_ASSIGN(const std::string scene, context.write_scene(&kept));
+        // The file is the person's from here on, as after any other Save (editor_context::note_scene_saved).
+        const auto noted = [&context, &scene](std::string_view at) {
+            const std::span<const std::byte> bytes = std::as_bytes(std::span(scene));
+            context.note_scene_saved(at, core::hash::fnv1a64(bytes), bytes.size());
+        };
         if (path != context.scene_path()) {
-            return store_recovered(context, path, mOriginal, mActive.details, scene);
+            CONJURE_TRY(store_recovered(context, path, mOriginal, mActive.details, scene));
+            context.keep_scene_text(std::move(kept));
+            noted(path);
+            return core::status::success();
         }
         CONJURE_TRY(support::prepare_asset_write(context, path));
         if (mSourceHash.empty() || source_hash(context, path) != mSourceHash) {
@@ -833,7 +872,10 @@ namespace conjure::editor {
             context.set_scene_dirty(true);
             return io_error("The original is missing or changed. Use Save As to keep the recovered scene.");
         }
-        return context.filesystem().write_file_atomic(path, std::as_bytes(std::span(scene)));
+        CONJURE_TRY(context.filesystem().write_file_atomic(path, std::as_bytes(std::span(scene))));
+        context.keep_scene_text(std::move(kept));
+        noted(path);
+        return core::status::success();
     }
 
 }   // namespace conjure::editor

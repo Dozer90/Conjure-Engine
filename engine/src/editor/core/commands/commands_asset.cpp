@@ -11,6 +11,7 @@
 #include "editor/core/commands/asset_move.h"
 #include "editor/core/commands/asset_undo_files.h"
 #include "editor/core/commands/asset_resolution.h"
+#include "editor/core/commands/prefab_files.h"
 #include "editor/core/import_facts.h"
 #include "editor/core/import_help.h"
 #include "editor/core/script_source.h"
@@ -45,6 +46,7 @@
 #include "conjure/ecs/serialization.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/scene_snapshot.h"
@@ -139,6 +141,13 @@ namespace conjure::editor {
         std::shared_ptr<moving::history> relocation = {};
         std::shared_ptr<duplicating::history> duplication = {};
         std::shared_ptr<resolving::history> resolution = {};
+        std::shared_ptr<filing::history> files = {};
+        // The older files a model's prefab took along when it was renewed: on the prefab's record, and run with it.
+        std::shared_ptr<filing::history> holders = {};
+        // Which way 'holders' go when this record runs, whatever History says about the step. Set on the record a
+        // batch takes one half of a step back with: that one runs against the step.
+        std::optional<bool> holdersUndo = std::nullopt;
+        bool heldOnly = false;          // the record is about nothing but 'holders'
         bool sourceOnly = false;
         bool generated = false;
         bool settingsOnly = false;
@@ -160,6 +169,25 @@ namespace conjure::editor {
     void resolving::keep_resolution(command_inverse &inverse, std::shared_ptr<resolving::history> saved) {
         inverse.fileEdit = std::make_shared<asset_edit>();
         inverse.fileEdit->resolution = std::move(saved);
+    }
+
+    void filing::keep_files(command_inverse &inverse, std::shared_ptr<filing::history> saved) {
+        inverse.fileEdit = std::make_shared<asset_edit>();
+        inverse.fileEdit->files = std::move(saved);
+    }
+
+    filing::history *filing::kept_files(const asset_edit *edit) noexcept {
+        return edit != nullptr ? edit->files.get() : nullptr;
+    }
+
+    void filing::hold_files(command_inverse &inverse, std::shared_ptr<filing::history> saved) {
+        if (inverse.fileEdit != nullptr) {
+            inverse.fileEdit->holders = std::move(saved);
+        }
+    }
+
+    filing::history *filing::held_files(const asset_edit *edit) noexcept {
+        return edit != nullptr ? edit->holders.get() : nullptr;
     }
 
     void moving::keep_move(command_inverse &inverse, std::shared_ptr<moving::history> saved) {
@@ -2238,6 +2266,9 @@ namespace conjure::editor::support {
               invocation, database.vfs(), filePath, std::format("Import '{}'", assetPath)
             ));
             CONJURE_TRY_ASSIGN(const std::string content, read_source_file(source));
+            CONJURE_TRY(keep_prefab_names(
+              database.vfs(), filePath, assetPath, content, "the file you're importing"
+            ));
             if (const auto known = database.find_by_path(assetPath)) {
                 // A refused sidecar must leave even a large destination at its original name.
                 CONJURE_TRY(retry_import_source(database, *known, true));
@@ -2755,6 +2786,42 @@ namespace conjure::editor::support {
             }
         }
 
+        /// <summary>
+        /// The same for a version 2 file, which holds its scripts on its own parts and in what it says about the
+        /// parts of a copy: a whole script component it sets or adds, an entry a list row adds, and the fields a
+        /// list row sets on an entry of the prefab inside.
+        /// </summary>
+        void collect_nested_script_assets(
+          const core::json::value &root,
+          std::unordered_set<assets::asset_id> &ids,
+          std::unordered_set<u64> *classes
+        ) {
+            for (const auto entity : root["entities"]) {
+                collect_saved_script_assets(entity["components"][SAVED_SCRIPT_COMPONENT], ids, classes);
+            }
+            for (const auto change : root["changes"]) {
+                const auto edit = change["components"][SAVED_SCRIPT_COMPONENT];
+                collect_saved_script_assets(edit["set"], ids, classes);
+                collect_saved_script_assets(edit["add"], ids, classes);
+                for (const auto row : edit["list"]) {
+                    const bool added = row["add"].is_object();
+                    const auto script = added ? row["add"] : row;
+                    if (classes != nullptr && script["hash"].is_number()) {
+                        classes->insert(script["hash"].as_u64());
+                    }
+                    const auto names = script["entityFields"];
+                    for (const auto field : script[added ? "fields" : "set"].members()) {
+                        const bool entity = std::any_of(names.begin(), names.end(), [&](const auto name) {
+                            return name.as_string() == field.key;
+                        });
+                        if (!entity) {
+                            collect_script_value(field.item, ids);
+                        }
+                    }
+                }
+            }
+        }
+
         void collect_unresolved_script_assets(
           const ecs::unresolved_components &unknown,
           std::unordered_set<assets::asset_id> &ids,
@@ -2859,6 +2926,21 @@ namespace conjure::editor::support {
             const auto json = core::json::document::parse(text.value());
             if (!json.has_value()) {
                 return false;
+            }
+            const auto version = scene::read_file_version(json.value().root());
+            if (version.has_value() && version.value() == scene::NESTED_FORMAT_VERSION) {
+                // Nothing is decoded: the file's own typed fields and prefabs are read from its text, as its importer
+                // reads them, and a script field counts when it holds an id, with or without class information.
+                const auto nested = scene::read_prefab_file(json.value().root(), *file);
+                if (!nested.has_value()) {
+                    return false;
+                }
+                if (!current) {
+                    const auto named = scene::file_asset_ids(nested.value(), context.components());
+                    ids.insert(named.begin(), named.end());
+                }
+                collect_nested_script_assets(json.value().root(), ids, classes);
+                return !current;
             }
             if (current && context.scripting() == nullptr) {
                 // No class information to consult. Reading the fields directly avoids the warnings
@@ -3312,9 +3394,8 @@ namespace conjure::editor::support {
             if (!invocation.takingBack &&
                 (invocation.args.contains("resolutions") || invocation.args["dryRun"].as_bool())) {
                 command_outcome result = {};
-                CONJURE_TRY_ASSIGN(auto work, resolving::preview(
-                  invocation, result, resolving::inspect(context, removedIds), {}, {}
-                ));
+                CONJURE_TRY_ASSIGN(auto foundUses, resolving::inspect(context, removedIds));
+                CONJURE_TRY_ASSIGN(auto work, resolving::preview(invocation, result, std::move(foundUses), {}, {}));
                 if (invocation.args["dryRun"].as_bool()) {
                     return result;
                 }
@@ -3335,7 +3416,8 @@ namespace conjure::editor::support {
                           std::string(context.scene().name()) : context.scene_path());
                     }
                 }
-                users = resolving::broken_users(resolving::inspect(context, removedIds), owners);
+                CONJURE_TRY_ASSIGN(const auto foundUses, resolving::inspect(context, removedIds));
+                users = resolving::broken_users(foundUses, owners);
             }
             const std::string label = group ? std::format("Delete {} assets", targets.size()) :
               std::format("Delete '{}'", targets.front().path);
@@ -3978,9 +4060,9 @@ namespace conjure::editor::support {
             });
             if (previous == nullptr && invocation.args.contains("referenceRevision") &&
                 !invocation.args.contains("resolutions")) {
-                const auto fresh = resolving::inspect(
+                CONJURE_TRY_ASSIGN(const auto fresh, resolving::inspect(
                   context, uses.removed, std::set<std::string>(listing.files.begin(), listing.files.end())
-                );
+                ));
                 if (resolving::broken_users(fresh).root().size()) {
                     return core::make_error(protocol_error_code::STALE_STATE, "New references need resolving.");
                 }
@@ -3988,8 +4070,9 @@ namespace conjure::editor::support {
             if (previous == nullptr && invocation.args.contains("resolutions")) {
                 outcome.result.set("listingExpected", token);
                 const std::set<std::string> names(listing.files.begin(), listing.files.end());
+                CONJURE_TRY_ASSIGN(auto foundUses, resolving::inspect(context, uses.removed, names));
                 CONJURE_TRY_ASSIGN(auto work, resolving::preview(
-                  invocation, outcome, resolving::inspect(context, uses.removed, names), path, token
+                  invocation, outcome, std::move(foundUses), path, token
                 ));
                 if (!dry) {
                     return resolving::execute(invocation, std::move(outcome), work);
@@ -4028,9 +4111,8 @@ namespace conjure::editor::support {
             }
             if (!invocation.takingBack) {
                 const std::set<std::string> names(listing.files.begin(), listing.files.end());
-                outcome.result.set("brokenReferences", resolving::broken_users(
-                  resolving::inspect(context, uses.removed, names), uses.references
-                ));
+                CONJURE_TRY_ASSIGN(const auto foundUses, resolving::inspect(context, uses.removed, names));
+                outcome.result.set("brokenReferences", resolving::broken_users(foundUses, uses.references));
             }
             if (previous == nullptr && !uses.used.empty() && !bool_or(invocation.args, "force", false)) {
                 invocation.errorDetails = outcome.result;
@@ -4749,6 +4831,14 @@ namespace conjure::editor::support {
             if (source == nullptr) {
                 CONJURE_TRY_ASSIGN(const auto contentText, require_string(invocation.args, "contentBase64"));
                 CONJURE_TRY_ASSIGN(content, base64_decode(contentText));
+                // A step of history puts back what stood there. Any other writer, a model that renews its prefab
+                // among them, asks first whether the file would lose the prefabs it names.
+                if (!invocation.takingBack) {
+                    const std::string_view text(reinterpret_cast<const char *>(content.data()), content.size());
+                    CONJURE_TRY(keep_prefab_names(
+                      database->vfs(), filePath, assetPath, text, "what would replace it"
+                    ));
+                }
             }
             // What the asset and its .meta hold now: should the .meta be refused once the asset was replaced, or the
             // import fail after both were written over a file that was there, they get these bytes back (D4, code
@@ -5062,10 +5152,38 @@ namespace conjure::editor::support {
                 report();
                 return;
             }
+            // The older files that hold the prefab are written as files of today first, as they look with the
+            // prefab of before. So the model's new version reaches them as it reaches the files of today, and they
+            // do not keep the old look for good.
+            filing::older_files older = {};
+            filing::inside_step holders = {};
+            const std::optional<assets::asset_id> renewed =
+              plan.value()->previous.has_value() ? database.find_by_path(sibling) : std::nullopt;
+            if (renewed.has_value()) {
+                older = filing::older_files_around(invocation.context, database, *renewed);
+            }
+            if (!older.files.empty()) {
+                auto converted = filing::convert_inside(
+                  invocation, std::move(older.files), std::format("Renew '{}'", sibling)
+                );
+                if (!converted.has_value()) {
+                    // The import itself went through: what the step would tell History is not about it.
+                    (void) invocation.errorDetails.erase("unchanged");
+                    warn(converted.get_error());
+                    return;
+                }
+                holders = std::move(converted).value();
+            }
             auto saved = write_model_prefab(invocation, *plan.value());
             if (!saved.has_value()) {
+                filing::take_back_inside(invocation, holders);
+                (void) invocation.errorDetails.erase("unchanged");
                 warn(saved.get_error());
                 return;
+            }
+            filing::keep_inside(holders, saved.value().inverse.has_value() ? &*saved.value().inverse : nullptr);
+            if (renewed.has_value()) {
+                filing::say_converted(std::format("Renewed '{}' from its model.", older.name), older);
             }
             if (plan.value()->unmatched != 0) {
                 report(std::format(
@@ -5201,9 +5319,56 @@ namespace conjure::editor::support {
             // Metadata preflight and failed atomic writes leave the file intact. After a write, only
             // rollback can confirm the previous settings. Full content restores have a different contract.
             bool unchanged = invocation.args.contains("metaBase64") && !has_contents(invocation.args);
+            // A model's prefab took the older files that hold it along when it was renewed. Redo writes them
+            // first and the prefab last, Undo the prefab first: at no moment an older file stands beside a newer
+            // version of the prefab it holds.
+            const asset_edit *edit = invocation.takingBack ? invocation.files.edit : nullptr;
+            filing::history *holders = filing::held_files(edit);
+            const bool holdersUndo =
+              edit != nullptr && edit->holdersUndo.has_value() ? *edit->holdersUndo : invocation.files.undo;
+            const auto stay_converted = [holders](const core::error &why) {
+                // The prefab is the one of before. A converted file reads right beside it.
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "{}: the older files it converted stay converted. They look as before. {}",
+                  holders->label,
+                  why.message()
+                );
+            };
+            if (holders != nullptr && !holdersUndo) {
+                CONJURE_TRY(filing::replay(invocation, *holders, false));
+            }
             auto restored = restore_files(invocation, unchanged);
+            if (!restored.has_value() && holders != nullptr && !holdersUndo) {
+                // The prefab could not be written after the older files were: they go back, so that none is left
+                // converted behind a step that did not happen.
+                const auto back = filing::replay(invocation, *holders, true);
+                if (!back.has_value()) {
+                    stay_converted(back.get_error());
+                    (void) invocation.errorDetails.erase("unchanged");
+                    unchanged = false;
+                }
+            }
             if (!restored.has_value() && unchanged) {
                 invocation.errorDetails.set("unchanged", true);
+            }
+            if (restored.has_value() && holders != nullptr && holdersUndo) {
+                const auto back = filing::replay(invocation, *holders, true);
+                if (!back.has_value()) {
+                    stay_converted(back.get_error());
+                }
+            }
+            if (restored.has_value() && holders != nullptr && restored.value().inverse.has_value()) {
+                // A step whose other half fails takes this half back through the record made here. It holds the
+                // same older files, and runs them the other way: else they would be left behind the prefab they
+                // were written for, as older files beside a newer prefab or the other way round.
+                command_inverse &taken = *restored.value().inverse;
+                if (taken.fileEdit == nullptr) {
+                    taken.fileEdit = std::make_shared<asset_edit>();
+                    taken.fileEdit->heldOnly = true;
+                }
+                taken.fileEdit->holders = edit->holders;
+                taken.fileEdit->holdersUndo = !holdersUndo;
             }
             return restored;
         }
@@ -5409,9 +5574,46 @@ namespace conjure::editor::support {
         }
     }
 
+    bool drop_held_files(command_inverse &inverse) {
+        if (inverse.fileEdit == nullptr) {
+            return false;
+        }
+        std::vector<std::shared_ptr<filing::history>> held = {};
+        if (inverse.fileEdit->holders != nullptr) {
+            held.push_back(std::exchange(inverse.fileEdit->holders, nullptr));
+        }
+        for (asset_edit &member : inverse.fileEdit->together) {
+            if (member.holders != nullptr) {
+                held.push_back(std::exchange(member.holders, nullptr));
+            }
+        }
+        for (const std::shared_ptr<filing::history> &saved : held) {
+            for (filing::file &entry : saved->files) {
+                for (filing::contents *side : {&entry.before, &entry.after}) {
+                    if (side->stored != nullptr) {
+                        std::erase(inverse.payloads, side->stored);
+                        side->stored->expire();
+                        side->stored.reset();
+                    }
+                }
+            }
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "{}: undo has no room for the {} older file(s) it converted, so Undo leaves them converted. Earlier "
+              "undo steps on those files no longer work.",
+              saved->label,
+              saved->files.size()
+            );
+        }
+        return !held.empty();
+    }
+
     usize folder_memory(const std::shared_ptr<asset_edit> &edit) noexcept {
         if (edit && edit->resolution) {
             return sizeof(asset_edit) + edit->resolution->memory();
+        }
+        if (edit && edit->files) {
+            return sizeof(asset_edit) + edit->files->memory();
         }
         if (edit && edit->duplication) {
             return sizeof(asset_edit) + edit->duplication->memory();
@@ -5419,11 +5621,20 @@ namespace conjure::editor::support {
         if (edit && edit->relocation) {
             return sizeof(asset_edit) + edit->relocation->memory();
         }
+        // A Create in a scene whose text names its parts keeps the entries the prefab took from that text, and a
+        // model's prefab the older files it took along.
+        usize rows = edit && edit->prefab ? edit->prefab->rowsBytes : 0;
+        if (edit) {
+            rows += edit->holders ? edit->holders->memory() : 0;
+            for (const asset_edit &member : edit->together) {
+                rows += member.holders ? member.holders->memory() : 0;
+            }
+        }
         if (!edit || !edit->tree) {
-            return 0;
+            return rows == 0 ? 0 : sizeof(asset_edit) + rows;
         }
         return sizeof(asset_edit) + edit->path.size() + sizeof(kept_folder) + edit->tree->expected.size() +
-          edit->tree->records.memory();
+          edit->tree->records.memory() + rows;
     }
 
     bool lacks_redo_files(const undo_entry &entry) {
@@ -5630,7 +5841,7 @@ namespace conjure::editor::support {
                     CONJURE_TRY_ASSIGN(step.projectLock, lock_project_settings(context.project()->root_directory()));
                 }
             }
-            if (!edit || edit->relocation || edit->duplication || edit->resolution) {
+            if (!edit || edit->relocation || edit->duplication || edit->resolution || edit->files || edit->heldOnly) {
                 // asset.move checks the whole selection before touching a single name.
                 return true;
             }

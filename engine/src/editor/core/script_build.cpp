@@ -2,6 +2,7 @@
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "editor/core/commands/script_files.h"
+    #include "editor/core/prefab_follow.h"
     #include "editor/core/script_source.h"
 
     #include "conjure/editor/command_dispatcher.h"
@@ -625,6 +626,11 @@ namespace conjure::editor {
         mWarnedRevision.reset();
         if (mLoadedAssembly.has_value() && takes_part()) {
             note_classes();
+        }
+        // Whether a struct can be switched may have changed, which counts like a change of every prefab that holds
+        // it: the open scene's text is taken against what its copies show, and they are joined again.
+        if (mContext != nullptr) {
+            mContext->prefab_following().note_types_changed();
         }
         tell_about_components();
     }

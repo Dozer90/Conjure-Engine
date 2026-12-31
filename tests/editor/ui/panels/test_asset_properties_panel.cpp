@@ -284,6 +284,11 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
           {"entity", sprite}, {"type", "sprite"}, {"value", core::json::object({{"texture", texture}})}
         }));
         (void) editor.ok("prefab.create", core::json::object({{"entity", sprite}, {"path", "prefabs/brick"}}));
+        // The copy gets its texture through the prefab. Give the saved scene a use of its own too.
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", editor.create_entity("Wall")}, {"type", "sprite"},
+          {"value", core::json::object({{"texture", texture}})}
+        }));
         (void) editor.ok("scene.save");
         (void) editor.ok("scene.new", core::json::object({{"name", "Next"}}));
         view.panel.show(image, true);
@@ -442,6 +447,11 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
           {"entity", child}, {"type", "mesh_renderer"}, {"value", core::json::object({{"materials", materials}})}
         }));
         (void) editor.ok("prefab.create", core::json::object({{"entity", parent}, {"path", "trees"}}));
+        // A new child of the copy belongs to the scene, even before the first save.
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", editor.create_entity("Sapling", parent)}, {"type", "mesh_renderer"},
+          {"value", core::json::object({{"materials", materials}})}
+        }));
         for (const auto id : {*model, *leaf}) {
             view.panel.show(id, true);
             view.wait_for("trees.prefab.json");

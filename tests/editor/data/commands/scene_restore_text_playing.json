@@ -1,0 +1,21 @@
+{
+  "_comment": "a step by the scene's text belongs to the scene that is edited: while a game runs, the scene shown is the game's copy, and History keeps the step for after Stop",
+  "setup": [
+    {
+      "cmd": "play.start",
+      "args": {}
+    }
+  ],
+  "request": {
+    "cmd": "scene.restore_text",
+    "args": {
+      "entries": []
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "STALE_STATE"
+    }
+  }
+}

@@ -27,6 +27,7 @@ namespace conjure::editor {
                 std::string asset = "";
                 std::string metaHash = "";
                 u64 size = 0;               // of the scene alone, in bytes
+                u64 format = 0;             // the format version of the scene's text, 0 when it is not known
 
                 [[nodiscard]] std::string local_time() const;
             };

@@ -2,6 +2,7 @@
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/result.h"
 
 #include <filesystem>
 #include <map>
@@ -31,6 +32,10 @@ namespace conjure::editor {
         };
 
         // owner is the containing file. A nonempty entity identifies a live slot in the edit scene.
+        //
+        // An open scene whose text names its parts has its places in that text (text is true), and only there: what
+        // a copy shows by its prefab's word is no place of the scene's. 'pointer' leads into the text as it was
+        // written for the inventory, and 'entity' only says that the place is in the open scene.
         struct site {
             std::string owner = "";
             std::string entity = "";
@@ -39,6 +44,9 @@ namespace conjure::editor {
             storage kind = storage::UNCERTAIN;
             std::string reason = "";
             u64 stamp = 0;
+            bool text = false;
+            // A nested copy has a stable address in pointer (GUID or part path), even in unsorted text.
+            assets::asset_id expectedPrefab = {};
         };
 
         struct item {
@@ -101,8 +109,9 @@ namespace conjure::editor {
             [[nodiscard]] std::string find(std::string_view path) const;
         };
 
-        [[nodiscard]] inventory inspect(
-          editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files = {}
+        [[nodiscard]] core::result<inventory> inspect(
+          editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files = {},
+          bool includeLive = true
         );
         [[nodiscard]] core::json::document broken_users(
           const inventory &items, std::span<const std::string> otherOwners = {}

@@ -2504,7 +2504,7 @@ namespace conjure::editor::ui {
         mOverridesRevision = revision;
         mOverridesFrame = frame;
         ++mOverrideCounts;
-        const core::result<u32> counted = editor::support::prefab_override_count(scene, root);
+        const core::result<u32> counted = editor::support::prefab_override_count(context, root);
         mOverrides = counted.has_value() ? std::optional<u32>(counted.value()) : std::nullopt;
         return mOverrides;
     }
