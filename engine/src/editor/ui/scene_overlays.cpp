@@ -13,6 +13,7 @@
 #include <format>
 #include <limits>
 #include <span>
+#include <utility>
 
 namespace conjure::editor::ui {
 
@@ -102,6 +103,145 @@ namespace conjure::editor::ui {
         [[nodiscard]] bool overlap(const kit::rect &left, const kit::rect &right) noexcept {
             return left.min.x < right.max.x && right.min.x < left.max.x && left.min.y < right.max.y &&
               right.min.y < left.max.y;
+        }
+
+        /// <summary>
+        /// A line in the picture, from its left end to its right one.
+        /// </summary>
+        struct flat_line {
+            math::vec2 left = math::vec2(0.0f);
+            math::vec2 right = math::vec2(0.0f);
+        };
+
+        [[nodiscard]] flat_line left_to_right(const math::vec2 &one, const math::vec2 &other) noexcept {
+            return other.x < one.x ? flat_line{other, one} : flat_line{one, other};
+        }
+
+        /// <summary>
+        /// The part of a line inside 'area' (its edges included); nullopt when it misses it.
+        /// </summary>
+        [[nodiscard]] std::optional<flat_line> part_inside(const flat_line &line, const kit::rect &area) noexcept {
+            const math::vec2 along = line.right - line.left;
+            f32 first = 0.0f;
+            f32 last = 1.0f;
+            for (int axis = 0; axis < 2; ++axis) {
+                if (along[axis] == 0.0f) {
+                    if (line.left[axis] < area.min[axis] || line.left[axis] > area.max[axis]) {
+                        return std::nullopt;
+                    }
+                    continue;
+                }
+                const f32 low = (area.min[axis] - line.left[axis]) / along[axis];
+                const f32 high = (area.max[axis] - line.left[axis]) / along[axis];
+                first = std::max(first, std::min(low, high));
+                last = std::min(last, std::max(low, high));
+            }
+            if (first > last) {
+                return std::nullopt;
+            }
+            return flat_line{line.left + along * first, line.left + along * last};
+        }
+
+        /// <summary>
+        /// The least of a four-cornered outline's 'reads' between 'from' and 'to' of its other axis: with reads 1 how
+        /// high it reaches between two columns, with reads 0 how far left between two rows. Columns or rows beyond the
+        /// outline count as its nearest one.
+        /// </summary>
+        [[nodiscard]] f32 outline_least(
+          std::span<const math::vec2, 4> outline,
+          int reads,
+          f32 from,
+          f32 to
+        ) noexcept {
+            const int across = 1 - reads;
+            f32 low = outline[0][across];
+            f32 high = low;
+            for (const math::vec2 &corner : outline) {
+                low = std::min(low, corner[across]);
+                high = std::max(high, corner[across]);
+            }
+            from = std::clamp(from, low, high);
+            to = std::clamp(to, from, high);
+            f32 least = std::numeric_limits<f32>::max();
+            for (usize index = 0; index < outline.size(); ++index) {
+                math::vec2 start = outline[index];
+                math::vec2 end = outline[(index + 1) % outline.size()];
+                if (end[across] < start[across]) {
+                    std::swap(start, end);
+                }
+                const f32 enter = std::max(from, start[across]);
+                const f32 leave = std::min(to, end[across]);
+                if (enter > leave) {
+                    continue;
+                }
+                const f32 length = end[across] - start[across];
+                if (!(length > 0.0f)) {
+                    least = std::min({least, start[reads], end[reads]});
+                    continue;
+                }
+                const f32 rise = (end[reads] - start[reads]) / length;
+                least = std::min(least, start[reads] + rise * (enter - start[across]));
+                least = std::min(least, start[reads] + rise * (leave - start[across]));
+            }
+            return least;
+        }
+
+        /// <summary>
+        /// How low something between two columns may reach and still be 'gap' away from every line of an outline below
+        /// it. The highest f32 when no line comes that near.
+        /// </summary>
+        [[nodiscard]] f32 lowest_above(
+          std::span<const math::vec2, 4> outline,
+          f32 from,
+          f32 to,
+          f32 gap
+        ) noexcept {
+            // A line beside it that is this near to being clear counts as clear. Rounding would otherwise push it past
+            // the upper end of an upright line it stands exactly 'gap' beside.
+            constexpr f32 CLEAR = 15.0f / 16.0f;
+            const f32 reach = gap * CLEAR;
+            f32 lowest = std::numeric_limits<f32>::max();
+            for (usize index = 0; index < outline.size(); ++index) {
+                math::vec2 start = outline[index];
+                math::vec2 end = outline[(index + 1) % outline.size()];
+                if (end.x < start.x) {
+                    std::swap(start, end);
+                }
+                const f32 length = end.x - start.x;
+                const f32 rise = length > 0.0f ? (end.y - start.y) / length : 0.0f;
+                const auto keep_off = [&](f32 column, f32 height) {
+                    const f32 beside = std::max({from - column, column - to, 0.0f});
+                    if (beside <= reach) {
+                        lowest = std::min(lowest, height - std::sqrt(gap * gap - beside * beside));
+                    }
+                };
+                keep_off(start.x, start.y);
+                keep_off(end.x, end.y);
+                // Between its ends a line is nearest at an end of the columns, or a little past it where it is steep.
+                const f32 past = std::min(gap * std::abs(rise) / std::sqrt(1.0f + rise * rise), reach);
+                for (const f32 column : {from - past, from, to, to + past}) {
+                    if (column > start.x && column < end.x) {
+                        keep_off(column, start.y + rise * (column - start.x));
+                    }
+                }
+            }
+            return lowest;
+        }
+
+        /// <summary>
+        /// True when a point lies inside a four-cornered convex outline, whichever way round its corners go.
+        /// </summary>
+        [[nodiscard]] bool outline_holds(std::span<const math::vec2, 4> outline, const math::vec2 &point) noexcept {
+            bool left = false;
+            bool right = false;
+            for (usize index = 0; index < outline.size(); ++index) {
+                const math::vec2 edge = outline[(index + 1) % outline.size()] - outline[index];
+                const math::vec2 to = point - outline[index];
+                const f32 side = edge.x * to.y - edge.y * to.x;
+                left = left || side < 0.0f;
+                right = right || side > 0.0f;
+            }
+            return left != right;
         }
 
         // The grid's step stays between 10^-12 and 10^12 world units, whatever a camera's scale says.
@@ -483,14 +623,25 @@ namespace conjure::editor::ui {
     // The camera frame's label
 
     std::optional<kit::rect> place_frame_label(
-      const kit::rect &frame,
+      std::span<const math::vec2, 4> frame,
       const math::vec2 &size,
       f32 gap,
       std::span<const kit::rect> taken,
       const kit::rect &picture
     ) noexcept {
-        const kit::rect reached{glm::max(frame.min, picture.min), glm::min(frame.max, picture.max)};
-        if (reached.empty() || !finite(size) || !(size.x > 0.0f) || !(size.y > 0.0f)) {
+        if (picture.empty() || !finite(size) || !(size.x > 0.0f) || !(size.y > 0.0f)) {
+            return std::nullopt;
+        }
+        bool reached = outline_holds(frame, picture.centre());
+        for (usize index = 0; index < frame.size(); ++index) {
+            const math::vec2 &corner = frame[index];
+            if (!finite(corner)) {
+                return std::nullopt;
+            }
+            const math::vec2 &next = frame[(index + 1) % frame.size()];
+            reached = reached || part_inside(left_to_right(corner, next), picture).has_value();
+        }
+        if (!reached) {
             return std::nullopt;
         }
         const auto fits = [&](const kit::rect &area) {
@@ -504,18 +655,60 @@ namespace conjure::editor::ui {
             }
             return true;
         };
-        // Above the frame's top-left corner, else inside it below that corner; a corner off the picture counts as
-        // lying on its edge, and one too near its right edge for the label moves left until the label fits.
+        const f32 leftmost = picture.min.x + gap;
         const f32 rightmost = picture.max.x - gap - size.x;
-        const f32 left = frame.min.x < picture.min.x ? picture.min.x + gap : frame.min.x;
-        const std::array<math::vec2, 2> corners = {
-            math::vec2(std::min(left, rightmost), frame.min.y - gap - size.y),
-            math::vec2(
-              std::min(std::max(frame.min.x, picture.min.x) + gap, rightmost),
-              std::max(frame.min.y, picture.min.y) + gap
-            ),
-        };
-        for (const math::vec2 &corner : corners) {
+        std::array<math::vec2, 2> places = {};
+        usize count = 0;
+        // Above the frame: over the left end of its top edge (the camera's own, from its top right to its top left).
+        const flat_line top = left_to_right(frame[2], frame[3]);
+        const std::optional<flat_line> shown = part_inside(top, picture);
+        if (shown.has_value()) {
+            // The steeper the edge, the further left of that end the label goes, up to all of it. An edge seen end on
+            // is as steep as can be from both sides, so nothing jumps as the view passes it.
+            const math::vec2 along = top.right - top.left;
+            const f32 steep = std::abs(along.y);
+            const bool rises = along.y < 0.0f;
+            f32 back = 0.0f;
+            if (rises) {
+                // As far as it takes to stay clear of the edge two gaps above its end.
+                const f32 flat = along.x / steep;
+                back = std::max(size.x - gap * (2.0f * flat - std::sqrt(1.0f + flat * flat)), 0.0f);
+            } else {
+                constexpr f32 STEEPEST_FALL = 2.0f;
+                back = steep > STEEPEST_FALL * along.x ? size.x * (1.0f - STEEPEST_FALL * along.x / steep) : 0.0f;
+            }
+            // An edge hardly higher at one end than at the other turns from flat to steep within a pixel or two, so the
+            // label goes as far as the height allows.
+            constexpr f32 FULL_HEIGHT = 5.0f;
+            back *= std::clamp((steep / gap - 1.0f) / (FULL_HEIGHT - 1.0f), 0.0f, 1.0f);
+            const f32 left = std::min(std::max(shown->left.x - back, leftmost), rightmost);
+            f32 bottom = lowest_above(frame, left, left + size.x, gap);
+            if (left + size.x <= shown->left.x) {
+                bottom = std::min(bottom, shown->left.y - (rises ? 2.0f * gap : gap));
+            }
+            places[count++] = math::vec2(left, bottom - size.y);
+        }
+        // Inside it, under its top and right of its left edge. Moving right can bring the label under a lower part of
+        // a falling top, and moving down beside a part of the left edge that lies further right, so a few turns.
+        {
+            constexpr int TURNS = 8;
+            const f32 highest = outline_least(frame, 1, picture.min.x, picture.max.x);
+            math::vec2 inside(leftmost, std::max(shown.has_value() ? shown->left.y : highest, picture.min.y) + gap);
+            for (int turn = 0; turn < TURNS; ++turn) {
+                const f32 upper = outline_least(frame, 0, inside.y, inside.y);
+                const f32 lower = outline_least(frame, 0, inside.y + size.y, inside.y + size.y);
+                inside.x = std::min(std::max({upper, lower, picture.min.x}) + gap, rightmost);
+                const f32 start = outline_least(frame, 1, inside.x, inside.x);
+                const f32 end = outline_least(frame, 1, inside.x + size.x, inside.x + size.x);
+                const f32 under = std::max({inside.y, start + gap, end + gap});
+                if (under == inside.y) {
+                    break;
+                }
+                inside.y = under;
+            }
+            places[count++] = inside;
+        }
+        for (const math::vec2 &corner : std::span(places).first(count)) {
             const kit::rect area = kit::rect::at(corner, size);
             if (!inside_of(area, picture)) {
                 continue;

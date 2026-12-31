@@ -347,18 +347,20 @@ namespace conjure::editor::ui {
     // The camera frame's label
 
     /// <summary>
-    /// Where the game camera's frame label of 'size' goes (3.16.12): above the top-left corner of 'frame' (the
-    /// rectangle around the frame, screen pixels), 'gap' over it; where the frame's top lies too near the picture's top
-    /// for that, inside the frame, 'gap' in from that corner. A frame corner left of the picture counts as 'gap' in
-    /// from its left edge, one above its top as its top, and a corner too near the picture's right edge for the label
-    /// moves left until the label ends 'gap' in from it. A place that meets one of 'taken' (the overlays shown this
-    /// frame: the stats chip, the view-axes disc) moves 'gap' right of that overlay, else 'gap' below it. The place is
-    /// wholly inside the picture and meets no taken rectangle, so the label and the overlays never cover each other at
-    /// any width; nullopt where there is none (the label is left out that frame) and for a frame that does not reach
-    /// into the picture.
+    /// Where the game camera's frame label of 'size' goes (3.16.12). 'frame' is the frame's four corners in screen
+    /// pixels, in camera_frame's order: a rectangle seen straight on, else the quadrilateral the view turned it into.
+    /// The label rests 'gap' above the frame's own outline, at the left end of the frame's top edge or, where that
+    /// edge leaves the picture, of the part of it in the picture. The steeper that edge, the further left the label
+    /// moves, until it ends at that point, so a rising edge does not lift it off the corner. Where the frame's top
+    /// lies too near the picture's top for that, it goes inside the frame, 'gap' in from its edges. A place too near a
+    /// side of the picture moves until it lies 'gap' in from that side. A place that meets one of 'taken' (the
+    /// overlays shown this frame: the stats chip, the view-axes disc) moves 'gap' right of that overlay, else 'gap'
+    /// below it. The place is wholly inside the picture and meets no taken rectangle, so the label and the overlays
+    /// never cover each other at any width; nullopt where there is none (the label is left out that frame) and for a
+    /// frame that does not reach into the picture.
     /// </summary>
     [[nodiscard]] std::optional<kit::rect> place_frame_label(
-      const kit::rect &frame,
+      std::span<const math::vec2, 4> frame,
       const math::vec2 &size,
       f32 gap,
       std::span<const kit::rect> taken,

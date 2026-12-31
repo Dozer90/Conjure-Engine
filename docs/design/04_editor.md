@@ -1807,7 +1807,8 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   state, held in memory only and never saved. One line of the card shows with Info off as well: while Bounds or Physics
   leaves shapes out ("some bounds left out", "some colliders left out", or both), that line alone, so a missing shape is
   never silent. The game camera's frame label is the camera's name alone (its
-  short guid when it has no name). There is no play banner: while playing or paused the play outline (the `play` role, 2
+  short guid when it has no name). It rests just above the left end of the frame's own top edge, however the view
+  turns the frame, and inside the frame where there is no room above. There is no play banner: while playing or paused the play outline (the `play` role, 2
   px at 100 %) frames the picture, drawn last, over the picture, the marks, the gizmo and every overlay; popups and
   tooltips stay above it. Q, W, E and R pick Select, Move, Rotate and Scale while the panel is focused or hovered.
 

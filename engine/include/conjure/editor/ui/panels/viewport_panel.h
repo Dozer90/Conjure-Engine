@@ -192,11 +192,11 @@ namespace conjure::editor::ui {
             bool mRequestReveal = false;
             camera_drag mCameraDrag = camera_drag::NONE;    // pressed over the picture, held until released
             std::optional<math::vec3> mCursorPoint = std::nullopt;     // the world point under the pointer, last frame
-            // The camera frame's label and the rectangle around the frame, written where the frame is drawn (under the
-            // gizmo) and placed with the overlays, once they have claimed their room.
+            // The camera frame's label and the frame's corners in the picture, written where the frame is drawn (under
+            // the gizmo) and placed with the overlays, once they have claimed their room.
             std::array<char, CAMERA_LABEL_CAPACITY> mCameraLabel = {};
             usize mCameraLabelLength = 0;
-            kit::rect mCameraFrameArea = {};
+            std::array<math::vec2, 4> mCameraFrameCorners = {};
             bool mCameraFrame = false;          // the game camera's frame was drawn in the last frame
             bool mDrawnSinceUpdate = false;     // draw_contents ran since the last update()
             bool mShown = false;                // the window was visible in the last frame (decided in update())

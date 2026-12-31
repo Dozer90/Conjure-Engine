@@ -5685,7 +5685,12 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const std::array<strip_control, 9> controls = {{
             {viewport_panel::ORTHOGRAPHIC_KEY, "view.orthographic", "Orthographic"},
             {viewport_panel::SHADED_KEY, "view.shading", "Shading: Lit"},
-            {"fly.icon", "view.fly_speed", "Fly Speed"},
+            {
+                "fly.icon",
+                "view.fly_speed",
+                "Sets the flying speed of the viewport camera. To fly, hold the right mouse button and move with WASD. "
+                "You can set this value by scrolling the mouse wheel during flight.",
+            },
             {viewport_panel::GRID_KEY, "view.grid", "Grid"},
             {viewport_panel::BOUNDS_KEY, "view.bounds", "Bounds"},
             {viewport_panel::PHYSICS_KEY, "view.physics", "Physics"},
@@ -8357,7 +8362,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(panel.camera_frame_drawn());
     }
 
-    TEST_CASE("viewport_panel - a camera frame the 3D view turns is labelled above the rectangle around it") {
+    TEST_CASE("viewport_panel - a camera frame the 3D view turns is labelled at its own top left corner") {
         editor_test::headless_editor editor = {};
         const std::string camera = editor.create_entity("Main");
         (void) editor.ok(
@@ -8375,12 +8380,12 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
           core::json::object({{"entity", camera}, {"position", core::json::array({0.0f, 0.0f, 10.0f})}})
         );
         editor.pump(2);
-        // A perspective editor camera a little off the game camera's axis: the frame shows as a turned quadrilateral.
+        // A perspective editor camera to the side of the game camera: the frame shows as a turned quadrilateral.
         (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
         (void) editor.ok(
           "view.set_camera",
           core::json::object({
-            {"position", core::json::array({3.0f, 2.0f, 40.0f})},
+            {"position", core::json::array({24.0f, -16.0f, 32.0f})},
             {"target", core::json::array({0.0f, 0.0f, 0.0f})},
           })
         );
@@ -8393,15 +8398,26 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const kit::rect picture = picture_of(panel);
         const kit::rect dashes = bounds_in(panel, token(kit::colour_token::FRAME), picture);
         REQUIRE_FALSE(dashes.empty());
-        // Named as an upright frame is, above the top-left corner of the rectangle around the turned one.
+        // Named as an upright frame is, above its own top left corner. From down here on the right its top rises to the
+        // right, so the rectangle around it starts far above that corner.
         REQUIRE(has_recorded(viewport_panel::CAMERA_FRAME_KEY));
         // editor UX round 2, item 9: the camera's name alone.
         CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main");
         const kit::record_item &label = recorded(viewport_panel::CAMERA_FRAME_KEY);
         CHECK(label.role == kit::type_role::CAPTION);
         CHECK(label.text == kit::colour_token::FRAME);
-        CHECK(label.bounds.max.y <= dashes.min.y + 1.0f);
-        CHECK(std::abs(label.bounds.min.x - dashes.min.x) <= 2.0f);
+        const f32 reach = 40.0f;
+        const kit::rect corner = bounds_in(
+          panel,
+          token(kit::colour_token::FRAME),
+          kit::rect{math::vec2(dashes.min.x, dashes.min.y), math::vec2(dashes.min.x + reach, dashes.max.y)}
+        );
+        REQUIRE_FALSE(corner.empty());
+        CHECK(corner.min.y > dashes.min.y + reach);
+        CHECK(label.bounds.max.y <= corner.min.y + reach);
+        CHECK(label.bounds.max.y >= corner.min.y - reach);
+        CHECK(label.bounds.min.y > dashes.min.y);
+        CHECK(std::abs(label.bounds.max.x - dashes.min.x) <= reach);
     }
 
     TEST_CASE("viewport_panel - the game camera's frame, dashed in frame, with its label, for an orthographic camera") {

@@ -21,6 +21,7 @@
     #include "conjure/renderer/renderer.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -48,6 +49,43 @@ namespace {
 
     [[nodiscard]] bool close(const kit::rect &actual, const kit::rect &expected, f32 tolerance = TOLERANCE) noexcept {
         return close(actual.min, expected.min, tolerance) && close(actual.max, expected.max, tolerance);
+    }
+
+    /// <summary>
+    /// An upright frame's corners in camera_frame's order: bottom left, bottom right, top right, top left.
+    /// </summary>
+    [[nodiscard]] std::array<math::vec2, 4> corners_of(const kit::rect &frame) noexcept {
+        return {math::vec2(frame.min.x, frame.max.y), frame.max, math::vec2(frame.max.x, frame.min.y), frame.min};
+    }
+
+    [[nodiscard]] f32 from_line(const math::vec2 &point, const math::vec2 &start, const math::vec2 &end) noexcept {
+        const math::vec2 along = end - start;
+        const f32 length = glm::dot(along, along);
+        const f32 at = length > 0.0f ? std::clamp(glm::dot(point - start, along) / length, 0.0f, 1.0f) : 0.0f;
+        return glm::length(point - (start + along * at));
+    }
+
+    /// <summary>
+    /// How far a frame's lines pass from an area: 0 for one that runs through it.
+    /// </summary>
+    [[nodiscard]] f32 from_frame(const kit::rect &area, std::span<const math::vec2, 4> frame) noexcept {
+        const std::array<math::vec2, 4> around = corners_of(area);
+        f32 nearest = std::numeric_limits<f32>::max();
+        for (usize index = 0; index < frame.size(); ++index) {
+            const math::vec2 &start = frame[index];
+            const math::vec2 &end = frame[(index + 1) % frame.size()];
+            // In steps under a pixel: a line that crosses the area has a point in it.
+            const int steps = 1 + static_cast<int>(glm::length(end - start) * 2.0f);
+            for (int step = 0; step <= steps; ++step) {
+                const math::vec2 point = start + (end - start) * (static_cast<f32>(step) / static_cast<f32>(steps));
+                const math::vec2 inside = glm::clamp(point, area.min, area.max);
+                nearest = std::min(nearest, glm::length(point - inside));
+            }
+            for (const math::vec2 &corner : around) {
+                nearest = std::min(nearest, from_line(corner, start, end));
+            }
+        }
+        return nearest;
     }
 
     /// <summary>
@@ -884,29 +922,29 @@ TEST_SUITE("editor/ui/scene_overlays") {
         const math::vec2 size(160.0f, 15.0f);
         // Room above: the label's bottom 4 px over the frame's top, its left on the frame's.
         const kit::rect inset{math::vec2(400.0f, 200.0f), math::vec2(1000.0f, 500.0f)};
-        const std::optional<kit::rect> above = place_frame_label(inset, size, 4.0f, {}, picture);
+        const std::optional<kit::rect> above = place_frame_label(corners_of(inset), size, 4.0f, {}, picture);
         REQUIRE(above.has_value());
         CHECK(close(*above, kit::rect::at(math::vec2(400.0f, 181.0f), size)));
         // The frame at 100 %, its top on the picture's (the game shows what the view does, 10 units): inside it, 4 px
         // in from its corner.
         const kit::rect whole{math::vec2(338.0f, 130.0f), math::vec2(1184.0f, 606.0f)};
-        const std::optional<kit::rect> inside = place_frame_label(whole, size, 4.0f, {}, picture);
+        const std::optional<kit::rect> inside = place_frame_label(corners_of(whole), size, 4.0f, {}, picture);
         REQUIRE(inside.has_value());
         CHECK(close(*inside, kit::rect::at(math::vec2(342.0f, 134.0f), size)));
         // Larger than the picture (zoomed in): inside the picture's top-left corner.
         const kit::rect larger{math::vec2(100.0f, 50.0f), math::vec2(2000.0f, 900.0f)};
-        const std::optional<kit::rect> cornered = place_frame_label(larger, size, 4.0f, {}, picture);
+        const std::optional<kit::rect> cornered = place_frame_label(corners_of(larger), size, 4.0f, {}, picture);
         REQUIRE(cornered.has_value());
         CHECK(close(*cornered, kit::rect::at(math::vec2(267.0f, 134.0f), size)));
         // Left of the picture with room above: 4 px in from the picture's left edge.
         const kit::rect leftward{math::vec2(100.0f, 300.0f), math::vec2(700.0f, 500.0f)};
-        const std::optional<kit::rect> shifted = place_frame_label(leftward, size, 4.0f, {}, picture);
+        const std::optional<kit::rect> shifted = place_frame_label(corners_of(leftward), size, 4.0f, {}, picture);
         REQUIRE(shifted.has_value());
         CHECK(close(*shifted, kit::rect::at(math::vec2(267.0f, 281.0f), size)));
         // A frame that does not reach into the picture has no label; nor has an empty label a place.
         const kit::rect outside{math::vec2(1300.0f, 200.0f), math::vec2(1500.0f, 300.0f)};
-        CHECK_FALSE(place_frame_label(outside, size, 4.0f, {}, picture).has_value());
-        CHECK_FALSE(place_frame_label(inset, math::vec2(0.0f), 4.0f, {}, picture).has_value());
+        CHECK_FALSE(place_frame_label(corners_of(outside), size, 4.0f, {}, picture).has_value());
+        CHECK_FALSE(place_frame_label(corners_of(inset), math::vec2(0.0f), 4.0f, {}, picture).has_value());
     }
 
     TEST_CASE("regression - prelanding scene-8 a frame near the picture's right edge keeps its label, moved left") {
@@ -917,23 +955,23 @@ TEST_SUITE("editor/ui/scene_overlays") {
         // A narrow frame wholly in view, its left edge 100 px from the picture's right edge: above it, moved left
         // until it ends 4 px in from that edge.
         const kit::rect frame{math::vec2(1159.0f, 300.0f), math::vec2(1249.0f, 400.0f)};
-        const std::optional<kit::rect> above = place_frame_label(frame, size, 4.0f, {}, picture);
+        const std::optional<kit::rect> above = place_frame_label(corners_of(frame), size, 4.0f, {}, picture);
         REQUIRE(above.has_value());
         CHECK(close(*above, kit::rect::at(math::vec2(1099.0f, 281.0f), size)));
         // Its top on the picture's: inside, moved left the same way.
         const kit::rect high{math::vec2(1159.0f, 130.0f), math::vec2(1249.0f, 400.0f)};
-        const std::optional<kit::rect> inside = place_frame_label(high, size, 4.0f, {}, picture);
+        const std::optional<kit::rect> inside = place_frame_label(corners_of(high), size, 4.0f, {}, picture);
         REQUIRE(inside.has_value());
         CHECK(close(*inside, kit::rect::at(math::vec2(1099.0f, 134.0f), size)));
         // A frame running off the right edge, its left edge 60 px in: still labelled, inside the picture.
         const kit::rect running{math::vec2(1199.0f, 300.0f), math::vec2(1500.0f, 500.0f)};
-        const std::optional<kit::rect> clear = place_frame_label(running, size, 4.0f, {}, picture);
+        const std::optional<kit::rect> clear = place_frame_label(corners_of(running), size, 4.0f, {}, picture);
         REQUIRE(clear.has_value());
         CHECK(clear->max.x <= picture.max.x - 4.0f + TOLERANCE);
         CHECK(clear->min.x >= picture.min.x);
         // A frame far from the edge keeps its place at its corner.
         const kit::rect middle{math::vec2(600.0f, 300.0f), math::vec2(700.0f, 400.0f)};
-        const std::optional<kit::rect> unmoved = place_frame_label(middle, size, 4.0f, {}, picture);
+        const std::optional<kit::rect> unmoved = place_frame_label(corners_of(middle), size, 4.0f, {}, picture);
         REQUIRE(unmoved.has_value());
         CHECK(close(*unmoved, kit::rect::at(math::vec2(600.0f, 281.0f), size)));
     }
@@ -947,12 +985,12 @@ TEST_SUITE("editor/ui/scene_overlays") {
         const std::array<kit::rect, 2> taken = {chip, disc};
         const math::vec2 size(156.0f, 15.0f);
         const kit::rect frame{math::vec2(422.0f, 178.0f), math::vec2(1100.0f, 556.0f)};
-        const std::optional<kit::rect> label = place_frame_label(frame, size, 4.0f, taken, picture);
+        const std::optional<kit::rect> label = place_frame_label(corners_of(frame), size, 4.0f, taken, picture);
         REQUIRE(label.has_value());
         CHECK(close(*label, kit::rect::at(math::vec2(458.0f, 159.0f), size)));
         // At 100 % (the frame's top on the picture's), right of the chip inside the frame.
         const kit::rect whole{math::vec2(338.0f, 130.0f), math::vec2(1184.0f, 606.0f)};
-        const std::optional<kit::rect> inside = place_frame_label(whole, size, 4.0f, taken, picture);
+        const std::optional<kit::rect> inside = place_frame_label(corners_of(whole), size, 4.0f, taken, picture);
         REQUIRE(inside.has_value());
         CHECK(close(*inside, kit::rect::at(math::vec2(458.0f, 134.0f), size)));
         // A picture too narrow for it right of the chip (the disc is in the way): below the chip.
@@ -960,9 +998,103 @@ TEST_SUITE("editor/ui/scene_overlays") {
         const kit::rect narrowDisc = kit::rect::at(math::vec2(607.0f, 142.0f), math::vec2(64.0f, 64.0f));
         const std::array<kit::rect, 2> narrowTaken = {chip, narrowDisc};
         const kit::rect narrowFrame{math::vec2(300.0f, 130.0f), math::vec2(680.0f, 606.0f)};
-        const std::optional<kit::rect> below = place_frame_label(narrowFrame, size, 4.0f, narrowTaken, narrow);
+        const std::optional<kit::rect> below =
+          place_frame_label(corners_of(narrowFrame), size, 4.0f, narrowTaken, narrow);
         REQUIRE(below.has_value());
         CHECK(close(*below, kit::rect::at(math::vec2(304.0f, 234.0f), size)));
+    }
+
+    TEST_CASE("regression - the camera frame's label stays at the frame when the view turns it") {
+        // The hand check of Grid Sweeper: the label went by the upright rectangle around the frame, so in a view from
+        // the side it hung in the air, as far above the frame's corner as the frame's far end reached.
+        const kit::rect picture{math::vec2(0.0f), math::vec2(826.0f, 634.0f)};
+        const math::vec2 size(30.0f, 11.0f);
+        const auto placed = [&](const std::array<math::vec2, 4> &frame) {
+            const std::optional<kit::rect> label = place_frame_label(frame, size, 4.0f, {}, picture);
+            REQUIRE(label.has_value());
+            CHECK(from_frame(*label, frame) == doctest::Approx(4.0f).epsilon(0.05));
+            return *label;
+        };
+        const math::vec2 lowLeft(198.0f, 600.0f);
+        const math::vec2 lowRight(705.0f, 620.0f);
+        // The top falls away from its left end: over that end, as over an upright frame's corner.
+        const std::array<math::vec2, 4> falling = {
+            lowLeft, lowRight, math::vec2(700.0f, 300.0f), math::vec2(200.0f, 150.0f)
+        };
+        CHECK(close(placed(falling), kit::rect::at(math::vec2(200.0f, 135.0f), size)));
+        // It rises: the label moves left as far as the edge would run into it, and stays by the corner.
+        const std::array<math::vec2, 4> rising = {
+            lowLeft, lowRight, math::vec2(700.0f, 150.0f), math::vec2(200.0f, 300.0f)
+        };
+        CHECK(close(placed(rising), kit::rect::at(math::vec2(182.746f, 281.0f), size), 0.01f));
+        // The same frame seen from its other side, the camera's own top left on the right.
+        const std::array<math::vec2, 4> behind = {rising[1], rising[0], rising[3], rising[2]};
+        CHECK(close(placed(behind), placed(rising)));
+        // Its corner left of the picture: over the part of the top edge the picture shows.
+        const std::array<math::vec2, 4> running = {
+            math::vec2(-200.0f, 600.0f), lowRight, math::vec2(700.0f, 200.0f), math::vec2(-200.0f, 380.0f)
+        };
+        const kit::rect over = placed(running);
+        CHECK(over.min.x == doctest::Approx(4.0f));
+        CHECK(over.max.y < 340.0f);
+        // Its top above the picture: inside, right of the left edge where that edge is, not where the frame starts.
+        const std::array<math::vec2, 4> tall = {
+            math::vec2(100.0f, 500.0f), math::vec2(800.0f, 560.0f), math::vec2(760.0f, -300.0f),
+            math::vec2(300.0f, -100.0f)
+        };
+        const kit::rect within = placed(tall);
+        CHECK(within.min.y == doctest::Approx(4.0f));
+        CHECK(within.min.x > 260.0f);
+        CHECK(within.min.x < 275.0f);
+        // Beside the picture, though the rectangle around it reaches in: no label.
+        const std::array<math::vec2, 4> beside = {
+            math::vec2(-300.0f, 400.0f), math::vec2(-60.0f, 900.0f), math::vec2(60.0f, 1000.0f),
+            math::vec2(-200.0f, 300.0f)
+        };
+        CHECK_FALSE(place_frame_label(beside, size, 4.0f, {}, picture).has_value());
+    }
+
+    TEST_CASE("place_frame_label - all the way round a camera the label lies by the frame and never leaps") {
+        const kit::rect picture{math::vec2(0.0f), math::vec2(826.0f, 634.0f)};
+        const math::vec2 size(30.0f, 11.0f);
+        // The game's camera: an orthographic box 10 units high, 16:9, that looks down -z.
+        const kit::rect wide{math::vec2(0.0f), math::vec2(1600.0f, 900.0f)};
+        const math::mat4 game = glm::inverse(clip_from_world(two_d_camera(), wide));
+        usize placed = 0;
+        usize tried = 0;
+        for (const f32 height : {-12.0f, -3.0f, 0.0f, 3.0f, 4.0f, 4.9f, 5.1f, 6.0f, 15.0f}) {
+            std::optional<kit::rect> last = std::nullopt;
+            math::vec2 lastEnd(0.0f);
+            for (int step = 0; step < 720; ++step) {
+                const f32 angle = math::radians(0.5f * static_cast<f32>(step));
+                CAPTURE(height);
+                CAPTURE(step);
+                editor_camera eye = {};
+                eye.set_look_at(
+                  math::vec3(34.0f * std::sin(angle), height, 10.0f + 34.0f * std::cos(angle)),
+                  math::vec3(0.0f, 0.0f, 10.0f)
+                );
+                const std::optional<std::array<math::vec2, 4>> frame =
+                  camera_frame(game, clip_from_world(eye, picture), picture);
+                REQUIRE(frame.has_value());
+                const std::optional<kit::rect> label = place_frame_label(*frame, size, 4.0f, {}, picture);
+                ++tried;
+                const math::vec2 end = (*frame)[2].x < (*frame)[3].x ? (*frame)[2] : (*frame)[3];
+                if (label.has_value()) {
+                    ++placed;
+                    const f32 away = from_frame(*label, *frame);
+                    CHECK(away >= 3.7f);
+                    CHECK(away <= 4.1f);
+                    if (last.has_value()) {
+                        // Half a degree turns the frame by a few pixels, and the label goes with its end.
+                        CHECK(glm::length(label->min - last->min) <= glm::length(end - lastEnd) + 8.0f);
+                    }
+                }
+                last = label;
+                lastEnd = end;
+            }
+        }
+        CHECK(placed == tried);
     }
 
     TEST_CASE("place_frame_label - at any width the label lies in the picture, clear of the chip and the disc") {
@@ -982,7 +1114,7 @@ TEST_SUITE("editor/ui/scene_overlays") {
                 const math::vec2 frameSize(476.0f * zoom * 16.0f / 9.0f, 476.0f * zoom);
                 const kit::rect frame = kit::rect::at(picture.centre() - frameSize * 0.5f, frameSize);
                 const std::array<kit::rect, 2> taken = {chip, disc};
-                const std::optional<kit::rect> label = place_frame_label(frame, size, 4.0f, taken, picture);
+                const std::optional<kit::rect> label = place_frame_label(corners_of(frame), size, 4.0f, taken, picture);
                 if (!label.has_value()) {
                     continue;
                 }

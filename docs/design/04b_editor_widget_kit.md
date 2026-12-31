@@ -2367,7 +2367,7 @@ date below, and since then the approved editor, not the mockup, is the reference
     with `"fill"` (#329), labelled with its camera's name, "Camera, orthographic 10 units" (`resolve_camera`; its short
     guid when unnamed); a perspective camera's view is a frustum and is not drawn. Since
     2026-12-09 (owner) the label is the camera's name alone;
-  - a frame the projection turns is labelled above the corner of the rectangle around it, a long name cut with an
+  - a frame the projection turns is labelled at the left end of its own top edge, a long name cut with an
     ellipsis; a camera whose planes or height make no box (far at or before near) draws no frame;
   - the outermost selected ancestor groups the drawable meshes and sprites in its subtree into one silhouette.
     A loading mesh or sprite can keep a fallback box. Never outline an icon's one-metre pick bounds.

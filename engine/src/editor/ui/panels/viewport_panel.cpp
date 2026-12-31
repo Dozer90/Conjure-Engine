@@ -520,6 +520,11 @@ namespace conjure::editor::ui {
         constexpr f32 ORBIT_RADIANS_PER_PIXEL = 0.005f;
         constexpr f32 ZOOM_PER_WHEEL_TICK = 0.9f;
 
+        // Fly Speed's icon and its field.
+        constexpr std::string_view FLY_SPEED_TOOLTIP =
+          "Sets the flying speed of the viewport camera. To fly, hold the right mouse button and move with WASD. You "
+          "can set this value by scrolling the mouse wheel during flight.";
+
         // The selection box: its fill is the accent at this opacity under an outline in the accent.
         constexpr f32 BOX_FILL_OPACITY = 0.15f;
 
@@ -1704,7 +1709,7 @@ namespace conjure::editor::ui {
                         mark.paint().icon("view.fly_speed", origin, pixels, kit::colour_token::MUTED);
                     }
                 }
-                (void) kit::tooltip("Fly Speed");
+                (void) kit::tooltip(FLY_SPEED_TOOLTIP);
             }
             cursor = fieldLeft;
             const kit::number_field_props props = {
@@ -1720,7 +1725,7 @@ namespace conjure::editor::ui {
                 navigation.changed = true;
                 navigation.save(context);
             }
-            (void) kit::tooltip("Fly speed in metres per second. Scroll while flying to change it.");
+            (void) kit::tooltip(FLY_SPEED_TOOLTIP);
         }
         cursor = rightGroup;
 
@@ -2045,25 +2050,27 @@ namespace conjure::editor::ui {
         const kit::token_set &tokens = paint.tokens();
         const f32 dash = tokens.px(kit::metric::DASH);
         const std::optional<kit::rect> frame = axis_aligned_frame(std::span<const math::vec2, 4>(*corners));
-        // The rectangle around the frame, whose top-left corner its label goes by: the frame itself seen straight on,
-        // else the rectangle around the quadrilateral the projection turned it into (a 3D view off the camera's axis, a
-        // camera rolled in 2D).
-        kit::rect around{(*corners)[0], (*corners)[0]};
+        // The corners its label goes by, in camera_frame's order: the upright rectangle's seen straight on (a camera
+        // rolled a quarter turn in 2D has its label where any other has), else those of the quadrilateral the
+        // projection turned it into (a 3D view off the camera's axis, a camera rolled in 2D).
+        mCameraFrameCorners = *corners;
         if (frame.has_value()) {
             paint.dashed(*frame, kit::colour_token::FRAME, dash, dash);
-            around = *frame;
+            mCameraFrameCorners = {
+                math::vec2(frame->min.x, frame->max.y),
+                frame->max,
+                math::vec2(frame->max.x, frame->min.y),
+                frame->min,
+            };
         } else {
             // Turned by the projection: its four edges, dashed one by one.
             for (usize index = 0; index < corners->size(); ++index) {
                 const math::vec2 &from = (*corners)[index];
                 const math::vec2 &to = (*corners)[(index + 1) % corners->size()];
                 paint.dashed_line(from, to, kit::colour_token::FRAME, dash, dash);
-                around.min = glm::min(around.min, from);
-                around.max = glm::max(around.max, from);
             }
         }
         mCameraFrame = true;
-        mCameraFrameArea = around;
 
         // Its label in CAPTION: which camera, by its name alone (editor UX round 2, item 9: its entity's name, or its
         // short guid when it has none, as the Hierarchy reads it). It is placed once the overlays have claimed their
@@ -2090,7 +2097,7 @@ namespace conjure::editor::ui {
         const std::string_view label(mCameraLabel.data(), mCameraLabelLength);
         const math::vec2 size = kit.metrics().measure(kit::type_role::CAPTION, label);
         const f32 gap = kit.tokens().px(kit::metric::GAP_ICON_TEXT);
-        const std::optional<kit::rect> area = place_frame_label(mCameraFrameArea, size, gap, taken, picture);
+        const std::optional<kit::rect> area = place_frame_label(mCameraFrameCorners, size, gap, taken, picture);
         if (!area.has_value()) {
             return;
         }
