@@ -345,6 +345,9 @@ namespace conjure::editor::ui {
         mDockChrome.begin_frame();
         if (context.viewed_prefab()) {
             // Keep the level's docking nodes, panel caches, selection, and camera parked together.
+            // An external drop over this read-only view must not import files after Back.
+            mDroppedFiles.clear();
+            mDropWaitFrames = 0;
             submit_dockspace(true);
             if (!mPrefabScreen) {
                 mPrefabScreen = std::make_unique<prefab_screen>();

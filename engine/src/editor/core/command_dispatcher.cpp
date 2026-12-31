@@ -1,6 +1,7 @@
 #include "conjure/editor/command_dispatcher.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/undo_payload_store.h"
 
 #include "conjure/editor/editor_context.h"
@@ -1076,6 +1077,12 @@ namespace conjure::editor {
             }
         }
 
+        if (mContext->viewed_prefab() && support::blocked_in_prefab(*mRegistry, request.command, args)) {
+            return make_error_response(
+              id, protocol_error_code::BUSY,
+              std::format("A prefab is open for viewing. Choose Back before using '{}'.", request.command)
+            );
+        }
         const bool isStale = request.heldSince.has_value() && *request.heldSince != mContext->moment();
         if (isStale && acts_on_scene(*descriptor, args)) {
             return make_error_response(
@@ -1260,6 +1267,11 @@ namespace conjure::editor {
             );
         }
         command_outcome &value = outcome.value();
+        if (mContext->viewed_prefab() && request.command == "editor.batch") {
+            // Only reads got through. Do not announce a change to the parked level.
+            value.result.set("revision", mContext->revision());
+            return make_ok_response(id, std::move(value.result));
+        }
         if (has_flag(descriptor->flags, command_flags::MUTATES)) {
             value.before = std::move(before);
             return conclude_mutation(descriptor->flags, request, value);

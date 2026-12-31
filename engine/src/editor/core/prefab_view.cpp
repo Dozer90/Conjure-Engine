@@ -3,6 +3,7 @@
 #include "editor/core/commands/command_support.h"
 
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/screenshot_service.h"
@@ -38,12 +39,42 @@ namespace conjure::editor {
         }
     }
 
+    bool support::blocked_in_prefab(
+      const command_registry &registry,
+      std::string_view name,
+      const core::json::value &args
+    ) {
+        const auto *command = registry.find(name);
+        if (!command || has_flag(command->flags, command_flags::READ_ONLY)) {
+            return false;
+        }
+        if (name == "editor.batch") {
+            // Check every child before the first runs, even in a non-atomic batch.
+            for (const auto child : args["commands"]) {
+                const auto *part = registry.find(child["cmd"].as_string());
+                if (!part || !has_flag(part->flags, command_flags::READ_ONLY)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        // File edits can also close the level, repair references, or replace Undo entries. Camera,
+        // selection, project switches, and history actions need protection even without MUTATES.
+        return has_flag(command->flags, command_flags::MUTATES) ||
+          has_flag(command->flags, command_flags::REQUIRES_SCENE) ||
+          name.starts_with("scene.") || name.starts_with("history.") || name.starts_with("view.") ||
+          name == "editor.begin_transaction" || name == "editor.end_transaction" || name == "editor.exec_file" ||
+          name == "editor.preferences.set" || name == "editor.layout.reset" || name == "editor.quit" ||
+          name == "project.open" || name == "project.close" || name == "script.compile" || name == "script.reload" ||
+          name == "module.build";
+    }
+
     core::result<void> editor_context::open_prefab(const assets::asset_id &id) {
         if (!play().is_editing()) {
             return support::not_available("Stop Play before opening a prefab.");
         }
-        if (is_dragging() || scene_flying() || undo().has_open_transaction() ||
-          dispatcher().pending_count() != 0 || mScreenshots->pending_count() != 0 ||
+        if (is_dragging() || scene_flying() || undo().has_open_transaction() || mImports.has_waiting_action() ||
+          dispatcher().pending_count() != 0 || mScreenshots->pending_count() != 0 || !mFrameTasks.empty() ||
           (mHost && mHost->has_pending_project_open())) {
             return support::not_available("Finish the current action before opening a prefab.");
         }

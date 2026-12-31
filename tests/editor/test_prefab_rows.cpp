@@ -11,6 +11,8 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
@@ -176,14 +178,114 @@ TEST_SUITE("editor/prefab_rows") {
         const auto second = import_parts(editor, "Second");
         CONJURE_REQUIRE_OK(context.open_prefab(first));
         const auto *shown = context.viewed_prefab();
-        CHECK_FALSE(context.open_prefab(first).has_value());
-        CHECK_FALSE(context.open_prefab(id(900)).has_value());
+        const auto repeated = context.open_prefab(first);
+        REQUIRE_FALSE(repeated.has_value());
+        CHECK(repeated.get_error().message().find("already open") != std::string_view::npos);
+        const auto missing = context.open_prefab(id(900));
+        REQUIRE_FALSE(missing.has_value());
+        CHECK(missing.get_error().message().find("missing") != std::string_view::npos);
         CONJURE_REQUIRE_OK(core::json::document::array().write_file(
           editor.project_directory() / "assets" / "Second.prefab.json"
         ));
-        CHECK_FALSE(context.open_prefab(second).has_value());
+        const auto broken = context.open_prefab(second);
+        REQUIRE_FALSE(broken.has_value());
+        CHECK_FALSE(broken.get_error().message().empty());
         CHECK(context.viewed_prefab() == shown);
         context.leave_prefab();
+    }
+
+    TEST_CASE("Open Prefab - a circular source names the problem instead of showing a partial tree") {
+        editor_test::headless_editor editor = {};
+        const auto asset = import_parts(editor, "Loop");
+        scene::prefab_file loop = {};
+        loop.name = "Loop";
+        loop.instances.push_back(copy(1, asset));
+        const auto path = editor.project_directory() / "assets/Loop.prefab.json";
+        CONJURE_REQUIRE_OK(document_of(loop).write_file(path));
+        const auto before = editor_test::read_text_file(path);
+        const auto result = editor.context().open_prefab(asset);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.get_error().message().find("itself") != std::string_view::npos);
+        CHECK(editor.context().viewed_prefab() == nullptr);
+        CHECK(editor_test::read_text_file(path) == before);
+    }
+
+    TEST_CASE("Open Prefab - neither Play nor a transaction can straddle a preview") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto asset = import_parts(editor, "Board");
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Lights"}}));
+        CHECK_FALSE(context.open_prefab(asset).has_value());
+        (void) editor.ok("editor.end_transaction");
+        (void) editor.ok("play.start");
+        CHECK_FALSE(context.open_prefab(asset).has_value());
+        (void) editor.ok("play.pause");
+        CHECK_FALSE(context.open_prefab(asset).has_value());
+        (void) editor.ok("play.stop");
+        CONJURE_REQUIRE_OK(context.open_prefab(asset));
+        const auto *shown = context.viewed_prefab();
+        for (const bool here : {false, true}) {
+            const auto response = editor.send("play.start", core::json::object({{"fromHere", here}}));
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorMessage.find("Back") != std::string::npos);
+        }
+        CHECK_FALSE(context.play().start().has_value());
+        CHECK_FALSE(context.play().start_from_here({}).has_value());
+        CHECK(context.play().is_editing());
+        CHECK(context.viewed_prefab() == shown);
+        context.leave_prefab();
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("Open Prefab - agents can read the parked scene but cannot change it or its history") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto asset = import_parts(editor, "Wheel");
+        (void) editor.ok("scene.save");
+        const auto guid = editor.create_entity("Lamp");
+        const auto lamp = core::json::object({{"entity", guid}});
+        const auto inspect = core::json::object({{"cmd", "entity.get"}, {"args", lamp}});
+        const auto rename = core::json::object({{"entity", guid}, {"name", "Changed"}});
+        const auto change = core::json::object({{"cmd", "entity.rename"}, {"args", rename}});
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        const auto before = editor_test::read_text_file(editor_test::test_scene_file(editor));
+        const auto steps = context.undo().size();
+        const auto revision = context.revision();
+        CONJURE_REQUIRE_OK(context.open_prefab(asset));
+        const auto level = editor.ok("scene.info");
+        CHECK(level.root()["path"].as_string() == context.scene_path());
+        CHECK(editor.ok("entity.get", lamp).root()["name"].as_string() == "Lamp");
+        CHECK(editor.ok("entity.find", core::json::object({{"name", "Wheel"}})).root()["total"].as_u64(9) == 0);
+        const auto read = editor.ok("editor.batch", core::json::object({{"commands", core::json::array({inspect})}}));
+        CHECK(read.root()["count"].as_u64() == 1);
+        const auto refuse = [&](std::string_view cmd, const core::json::document &args) {
+            CAPTURE(cmd);
+            const auto response = editor.send(cmd, args);
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorCode == conjure::editor::protocol_error_code::BUSY);
+            CHECK(response.errorMessage.find("Back") != std::string::npos);
+        };
+        refuse("entity.rename", rename);
+        refuse("editor.batch", core::json::object({{"commands", core::json::array({inspect, change})}}));
+        refuse("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+        refuse("scene.close", core::json::object({{"discard", true}}));
+        refuse("scene.save", core::json::document::object());
+        refuse("history.undo", core::json::document::object());
+        refuse("history.redo", core::json::document::object());
+        refuse("history.clear", core::json::document::object());
+        refuse("selection.clear", core::json::document::object());
+        refuse("view.focus", lamp);
+        refuse("editor.begin_transaction", core::json::object({{"label", "Wrong Scene"}}));
+        CHECK(context.revision() == revision);
+        CHECK(context.undo().size() == steps);
+        CHECK(context.selection().primary().to_string() == guid);
+        CHECK(context.scene_dirty());
+        CHECK(editor_test::read_text_file(editor_test::test_scene_file(editor)) == before);
+        CHECK(editor.ok("entity.get", lamp).root()["name"].as_string() == "Lamp");
+        context.leave_prefab();
+        (void) editor.ok("entity.rename", rename);
+        CHECK(editor.ok("entity.get", lamp).root()["name"].as_string() == "Changed");
     }
 
     TEST_CASE("Used By - several direct instances in a closed scene give the prefab one user") {

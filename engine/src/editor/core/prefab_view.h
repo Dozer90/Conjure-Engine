@@ -4,6 +4,7 @@
 #include "conjure/editor/scene_assets.h"
 
 #include "conjure/assets/asset_types.h"
+#include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/ecs/entity_archive.h"
@@ -12,8 +13,10 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace conjure::editor {
+    class command_registry;
     class editor_context;
 
     // A snapshot of the source, independent of both the level and the copy that led here. Release the
@@ -41,6 +44,13 @@ namespace conjure::editor {
     };
 
     namespace support {
+        // Apply the same boundary before deferring an incoming request and at the point of dispatch.
+        [[nodiscard]] bool blocked_in_prefab(
+          const command_registry &registry,
+          std::string_view name,
+          const core::json::value &args
+        );
+
         [[nodiscard]] core::result<std::shared_ptr<const ecs::entity_archive>> prefab_source(
           editor_context &context,
           const assets::asset_id &id

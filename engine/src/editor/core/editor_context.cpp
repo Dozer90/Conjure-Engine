@@ -1203,6 +1203,10 @@ namespace conjure::editor {
     }
 
     bool editor_context::hold_request(protocol_request &request) {
+        // Let dispatch refuse the edit now, before Back could turn it into an edit of the level.
+        if (viewed_prefab() && support::blocked_in_prefab(mRegistry, request.command, request.args.root())) {
+            return false;
+        }
         if (request.command == "project.cancel_export") {
             return false;
         }

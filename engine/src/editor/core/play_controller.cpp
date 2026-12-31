@@ -149,6 +149,11 @@ namespace conjure::editor {
       const std::function<core::result<void>()> &check, core::json::document *placed
     ) {
         // play.start is refused before it gets here; this holds for whoever starts Play without the command.
+        if (mContext->viewed_prefab()) {
+            return core::make_error(
+              protocol_error_code::BUSY, "A prefab is open for viewing. Choose Back before starting Play."
+            );
+        }
         if (mContext->safe_mode()) {
             return core::make_error(
               protocol_error_code::SAFE_MODE,

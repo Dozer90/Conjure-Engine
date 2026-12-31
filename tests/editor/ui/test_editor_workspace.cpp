@@ -1438,6 +1438,31 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - a model prefab can be inspected and explains what will replace it") {
+        editor_test::headless_editor editor = {};
+        const auto model = editor_ui_test::register_elm(editor);
+        const auto made = editor.ok("prefab.create", core::json::object({{"asset", model}}));
+        const auto id = core::uuid::parse(made.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        auto &context = editor.context();
+        CONJURE_REQUIRE_OK(context.open_prefab(*id));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab()).fromModel);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const auto &record = uiKit.kit().record();
+        CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &row) {
+            return record.text_of(row) == "Read-only. Exporting the model again replaces this prefab.";
+        }));
+        press_escape(editor, workspace, scope);
+        CHECK(context.viewed_prefab() == nullptr);
+    }
+#endif
+
     TEST_CASE("editor_workspace - unfinished Intensity calculations stay in their own scene and Play session") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
