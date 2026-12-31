@@ -21,6 +21,7 @@
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/prefab.h"
@@ -1079,6 +1080,12 @@ namespace conjure::editor::support {
     /// regular file (links followed). Empty when the folder holds them all.
     /// </summary>
     [[nodiscard]] std::string missing_player_entry(const std::filesystem::path &directory);
+
+    /// <summary>
+    /// The graphics APIs with a complete set of shaders in this player. Unlike the command's graphicsBackend
+    /// argument, this list is for someone exporting from an installed editor. It has no automatic or null choice.
+    /// </summary>
+    [[nodiscard]] std::vector<engine::rhi_backend_choice> player_backends(const std::filesystem::path &directory);
 
     /// <summary>
     /// Whether 'directory' holds a player that export step 5 can copy into a game: every entry of player_entries().

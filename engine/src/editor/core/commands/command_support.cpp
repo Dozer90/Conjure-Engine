@@ -16,6 +16,7 @@
 #include "conjure/core/hash.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/native_path.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -1782,6 +1783,56 @@ namespace conjure::editor::support {
             }
         }
         return {};
+    }
+
+    std::vector<engine::rhi_backend_choice> player_backends(const std::filesystem::path &directory) {
+        if (!holds_player(directory)) {
+            return {};
+        }
+        // The Distribution build writes one column per enabled RHI (ConjureShaders.cmake). An old blob
+        // left by another build, or an API available to the editor itself, says nothing about this player.
+        const auto shaders = directory / "shaders";
+        const auto index = core::json::document::parse_file(shaders / "index.json");
+        if (!index.has_value() || index.value().root()["version"].as_i64(0) != 1) {
+            return {};
+        }
+        const auto rows = index.value().root()["shaders"];
+        if (!rows.is_array() || rows.size() == 0) {
+            return {};
+        }
+        const auto present = [&shaders](std::string_view name, std::string_view suffix) {
+            // The package index names files directly under shaders/. Never follow paths out of that folder.
+            if (!name.ends_with(suffix) || name.find_first_of("/\\:") != std::string_view::npos ||
+                name.find('\0') != std::string_view::npos) {
+                return false;
+            }
+            const auto file = core::native_path(shaders / std::u8string(name.begin(), name.end()));
+            std::error_code error = {};
+            return std::filesystem::is_regular_file(file, error) && std::filesystem::file_size(file, error) > 0 &&
+              !error;
+        };
+        bool direct3D = CONJURE_PLATFORM_WINDOWS == 1;
+        bool vulkan = true;
+        for (const auto row : rows) {
+            const auto stage = row["stage"].as_string();
+            if (row["name"].as_string().empty() || row["entry"].as_string().empty() ||
+                (stage != "vertex" && stage != "pixel" && stage != "compute")) {
+                return {};
+            }
+            direct3D = direct3D && present(row["dxil"].as_string(), ".dxil");
+            vulkan = vulkan && present(row["spirv"].as_string(), ".spv");
+            if (!direct3D && !vulkan) {
+                return {};
+            }
+        }
+        std::vector<engine::rhi_backend_choice> choices = {};
+        if (direct3D) {
+            choices.push_back(engine::rhi_backend_choice::D3D12);
+        }
+        if (vulkan) {
+            choices.push_back(engine::rhi_backend_choice::VULKAN);
+        }
+        return choices;
     }
 
     bool holds_player(const std::filesystem::path &directory) {

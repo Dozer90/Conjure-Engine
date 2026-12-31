@@ -14,6 +14,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/reflection_path.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 
@@ -22,6 +23,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -437,6 +439,61 @@ TEST_SUITE("editor/command_support") {
             if (!chosen.has_value()) {
                 CHECK(chosen.get_error().message().find(std::format("has no {}", missing)) != std::string::npos);
             }
+        }
+    }
+
+    TEST_CASE("player_backends - only the installed player's complete graphics choices are offered") {
+        using backend = engine::rhi_backend_choice;
+        const testing::temp_directory directory = {};
+        const auto player = make_player(directory, "player");
+        const auto index = [&](std::string_view text) {
+            CONJURE_REQUIRE_OK(directory.write_text("player/shaders/index.json", text));
+        };
+        const std::vector vulkan = {backend::VULKAN};
+        std::vector<backend> direct = {};
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            direct.push_back(backend::D3D12);
+        }
+        auto both = direct;
+        both.push_back(backend::VULKAN);
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/a.dxil", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/a.spv", "x"));
+        // Loose files from a previous install don't add a choice.
+        index(R"({"version":1,"shaders":[{"name":"a","entry":"main","stage":"pixel","spirv":"a.spv","dxil":""}]})");
+        CHECK(player_backends(player) == vulkan);
+        index(R"({"version":1,"shaders":[{"name":"a","entry":"main","stage":"pixel","spirv":"","dxil":"a.dxil"}]})");
+        CHECK(player_backends(player) == direct);
+        index(R"({"version":1,"shaders":[
+          {"name":"a","entry":"main","stage":"pixel","spirv":"a.spv","dxil":"a.dxil"},
+          {"name":"b","entry":"main","stage":"vertex","spirv":"b.spv","dxil":"b.dxil"}]})");
+        CHECK(player_backends(player).empty());
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/b.spv", "x"));
+        CHECK(player_backends(player) == vulkan);
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/b.dxil", "x"));
+        CHECK(player_backends(player) == both);
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/b.spv", ""));
+        CHECK(player_backends(player) == direct);
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/b.spv", "x"));
+        REQUIRE(std::filesystem::remove(player / engine::export_pipeline::runtime_executable_name()));
+        CHECK(player_backends(player).empty());
+    }
+
+    TEST_CASE("player_backends - a missing player or unusable shader index has no targets") {
+        const testing::temp_directory directory = {};
+        CHECK(player_backends(directory.file("absent")).empty());
+        const auto player = make_player(directory, "player");
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders/a.spv", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("player/outside.spv", "x"));
+        for (const auto *text : {
+               "{",
+               R"({"version":1,"shaders":[]})",
+               R"({"version":2,"shaders":[{"name":"a","entry":"main","stage":"pixel","spirv":"a.spv"}]})",
+               R"({"version":1,"shaders":[{"name":"a","entry":"main","stage":"unknown","spirv":"a.spv"}]})",
+               R"({"version":1,"shaders":[{"name":"a","entry":"main","stage":"pixel","spirv":"../outside.spv"}]})"
+             }) {
+            CAPTURE(text);
+            CONJURE_REQUIRE_OK(directory.write_text("player/shaders/index.json", text));
+            CHECK(player_backends(player).empty());
         }
     }
 
