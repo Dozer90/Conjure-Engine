@@ -15,6 +15,7 @@ namespace conjure::renderer {
 }
 
 namespace conjure::editor {
+    class editor_context;
     struct prefab_view;
 }
 

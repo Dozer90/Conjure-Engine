@@ -134,6 +134,9 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
+    // prefab_view also brings in the core command helpers. These calls exercise the UI helpers.
+    namespace support = conjure::editor::ui::support;
+
     /// <summary>
     /// Counts the items ImGui registers in the main menu bar and in popup windows by whether the canary was pushed on
     /// the stock-widget colours as they were submitted (PlotLines, which nothing else pushes): what a stock widget
@@ -1343,6 +1346,8 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/editor_workspace") {
+    namespace support = conjure::editor::ui::support;
+
     TEST_CASE("ui_common - a failure keeps its reason between the action and the consequence") {
         CHECK(support::failure_text("Couldn't save.", "  access denied  ", "Try again.") ==
           "Couldn't save. Access denied. Try again.");
@@ -14649,6 +14654,8 @@ namespace {
 #endif
 
 TEST_SUITE("editor/ui/editor_workspace") {
+    namespace support = conjure::editor::ui::support;
+
     TEST_CASE("regression - phase5 real window the Save scene as hint is true with or without .scene.json") {
         // Keep the path with its suffix for saving, but show just the stem in Name.
         editor_test::headless_editor editor = {};
