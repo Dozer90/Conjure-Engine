@@ -411,7 +411,7 @@ An export puts a font into your game only when the game uses it:
 - A font in the `fallback` list of a font that ships also ships.
 - The `ui.default_font` font ships only when at least one label has no font of its own. A game whose labels all name
   their fonts does not carry the default font for that setting.
-- A font that a script's field or [Always include](project-settings.md#assets) names ships too.
+- A font named in a script field or listed in [Always Export](project-settings.md#assets) ships too.
 - With **Engine font fallback** on, the engine font ships whenever another font does.
 
 The Console then says why the default font and the engine font are in the pack, in a line of the category `engine` such
