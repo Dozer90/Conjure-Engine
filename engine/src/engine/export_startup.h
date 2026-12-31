@@ -18,6 +18,10 @@
 
 namespace conjure::engine {
 
+    /// <summary>
+    /// Why the game stopped: the last line the player wrote about itself, without its own name in front, or the exit
+    /// code when it wrote none.
+    /// </summary>
     [[nodiscard]] std::string startup_failure(std::string_view text, i32 code);
 
     // A fresh report file belongs to this one attempt. Only new milestones buy time.

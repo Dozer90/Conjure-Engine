@@ -869,11 +869,9 @@ TEST_SUITE("engine/export") {
         const std::string tail(4096, 'x');
         CHECK(startup_failure(tail, 5) == "The game exited with code 5.");
         CHECK(startup_failure("note: conjure_runtime: not the cause\n", 2) == "The game exited with code 2.");
-        CHECK(startup_failure("warning\r\nconjure_runtime: scene missing\r\ntrace", 2)
-          == "conjure_runtime: scene missing");
-        CHECK(startup_failure("conjure_runtime: failed\n", 1) == "conjure_runtime: failed");
-        CHECK(startup_failure("conjure_runtime: failed\ntrace conjure_runtime: earlier\n", 1)
-          == "conjure_runtime: failed");
+        CHECK(startup_failure("warning\r\nconjure_runtime: scene missing\r\ntrace", 2) == "scene missing");
+        CHECK(startup_failure("conjure_runtime: failed\n", 1) == "failed");
+        CHECK(startup_failure("conjure_runtime: failed\ntrace conjure_runtime: earlier\n", 1) == "failed");
     }
 
     TEST_CASE("startup_check - exit zero still needs a final report for this scene and script setting") {

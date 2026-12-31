@@ -403,7 +403,8 @@ int main(int argc, char **argv) {
     if (!startupPath.empty()) {
         const auto checked = startup.finish();
         if (!checked.has_value()) {
-            return report.fail(exit_code::RUNTIME_FAILURE, checked.get_error().to_string());
+            // The export window shows this line to a person: the reason without an error code in front.
+            return report.fail(exit_code::RUNTIME_FAILURE, checked.get_error().message());
         }
     }
     return code;

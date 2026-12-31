@@ -85,7 +85,7 @@ std::string conjure::engine::startup_failure(std::string_view text, i32 code) {
         const auto end = text.find_last_of("\r\n");
         const auto line = end == std::string_view::npos ? text : text.substr(end + 1);
         if (line.starts_with(PREFIX) && line.size() > PREFIX.size() && core::str::is_valid_utf8(line)) {
-            return std::string(line);
+            return std::string(line.substr(PREFIX.size()));
         }
         if (end == std::string_view::npos) {
             break;

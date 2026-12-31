@@ -1053,6 +1053,7 @@ TEST_SUITE("runtime/runtime_boot") {
         const auto last = result.standardError.rfind("conjure_runtime: ");
         REQUIRE(last != std::string::npos);
         CHECK(contains(std::string_view(result.standardError).substr(last), cause));
+        CHECK_FALSE(contains(std::string_view(result.standardError).substr(last), "BACKEND_FAILURE"));
         const auto report = core::json::document::parse_file(receipt);
         CONJURE_REQUIRE_OK(report);
         CHECK_FALSE(report->root()["complete"].as_bool(true));
