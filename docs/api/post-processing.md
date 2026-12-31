@@ -50,8 +50,14 @@ the Inspector.
    one area. [Change the Picture in One Area](#change-the-picture-in-one-area) shows how.
 4. **Camera.** Select the camera. If it has no **Post process** component, choose
    **Add Component > Rendering > Post process**. Tick **Override post process**, **Override SSAO**,
-   or both. Each takes precedence over the scene and every volume for this camera alone. Cameras
-   can't choose their own shadow or anti-aliasing settings.
+   or both. Set **Priority** on **Post process** to choose how these overrides compete with volumes.
+   The separate **Priority** on **Camera** chooses which camera shows the game. Cameras can't
+   choose their own shadow or anti-aliasing settings.
+
+When a camera override and a volume change the same setting, the higher number wins. The camera
+wins a tie. For example, an older camera override starts at **0**. A cave volume at **1** can
+brighten the picture inside the cave and fade back to the camera's exposure outside. Set the
+camera's **Post process** priority to **1** to keep its exposure throughout.
 
 The **Post process** switch on **Camera** is separate. Turning it off skips exposure, bloom, tone
 mapping, ambient occlusion, and FXAA for that camera, even with overrides or inside a volume. MSAA
@@ -60,8 +66,8 @@ still applies.
 A script that sets [`Rendering.AntiAliasing`](csharp/Conjure/Rendering.md) takes precedence over
 both project and scene for all views.
 
-<!-- screenshot: post-processing/camera: the Post process switch on Camera and the separate Post process component with Override post process ticked; Simple scene, Camera selected, both sections open in the Inspector, editing, Midnight theme, 100 % scale, 1920x1080 -->
-![A camera's Post process switch, and its Post process component with the override ticked](images/post-processing/camera.jxl)
+<!-- screenshot: post-processing/camera: the Post process switch on Camera and the separate Post process component with Priority visible and Override post process ticked; Simple scene, Camera selected, both sections open in the Inspector, editing, Midnight theme, 100 % scale, 1920x1080 -->
+![A camera's Post process switch, and its Post process component with its priority and the override ticked](images/post-processing/camera.jxl)
 
 ## Change the Picture in One Area
 
@@ -76,8 +82,8 @@ around the cave:
 4. Set **Fade** to **4**.
 5. Under **Exposure**, tick **Compensation** and set it to **2**.
 
-If the scene's exposure compensation is **0**, the camera gets **+1** halfway through the fade and the
-full **+2** at the edge of the box. With **Automatic** exposure, the picture still stays within the
+With camera overrides off and the scene's exposure compensation at **0**, the camera gets **+1**
+halfway through the fade and the full **+2** at the edge of the box. With **Automatic** exposure, the picture still stays within the
 exposure limits.
 
 Only what you tick changes. An unticked value is greyed out and has no effect, but the volume remembers
@@ -88,7 +94,7 @@ it. A new volume starts with nothing ticked and with the values the scene uses.
 | **Shape** | **Box** uses **Size**, and **Sphere** uses **Radius**, both in metres before the entity's scale. A sphere follows the largest of the three scales. |
 | **Offset** | Moves the volume away from its entity, along the entity's own axes. |
 | **Fade** | How many metres outside the shape the change fades out over. **0** gives a hard edge. |
-| **Priority** | Where volumes overlap, they blend one after another and the highest priority comes last. Give them different priorities to choose which one wins. |
+| **Priority** | Where volumes overlap, they blend in order from lowest to highest. A volume needs a higher number than the camera's [Post process override](#choose-which-settings-win) to change a setting the camera overrides. |
 
 You can also [drag the size and the fade in the Scene view](editor-tour.md#handles-of-a-post-process-volume).
 
@@ -136,8 +142,8 @@ public sealed class Brighten : ScriptBehaviour
 Press **F5** to try it. [`RenderSettings.Resolve`](csharp/Conjure/RenderSettings.md) gives you the
 values the camera would use. Copying that group into [`PostProcessData`](csharp/Conjure.Components/PostProcessData.md)
 first keeps the current bloom and tone mapping when the script sets exposure compensation to **1**.
-Those values include the Post Process Volumes around the camera at that moment. From then on the override
-takes precedence, so volumes no longer change this camera's exposure, bloom, or tone mapping.
+Those values include the Post Process Volumes around the camera at that moment. A volume with a higher
+**Priority** than the camera's **Post process** can still change the exposure, bloom, or tone mapping.
 For a scene-wide change, use [`RenderSettingsData`](csharp/Conjure.Components/RenderSettingsData.md).
 
 ## Change a Volume from a Script
