@@ -16,14 +16,15 @@ the player it copies into your game, exporting again into the same folder, and h
 1. Choose **File > Export...**. The **Export** window opens.
 2. Check the **Folder**. It starts as the `exported` folder inside your project. A relative path is inside the project
    folder. **...** at its end opens your system's folder dialog, starting at the folder the field names when it exists.
-3. Change the other fields if you need to. An export works without touching them.
+3. Under **Platform Target**, open **Choose...** and select a target, even if there is only one.
+   **Export** stays grey until you choose a target and give the game a folder.
 4. Press **Export**. If the folder already holds an exported game, the editor asks before it replaces it
    ([Exporting again](getting-conjure.md#exporting-again-into-the-same-folder)).
 
 | Field | What it does |
 |---|---|
 | **Name** | exports the game under this name, into a folder of that name inside **Folder**. Your project keeps its own name. When it is empty, the game has your project's name and goes into **Folder** itself |
-| **Graphics** | the graphics backend of the exported game. It starts as the backend in the project, and a change here leaves the project as it is |
+| **Platform Target** | the system and graphics option for your game, such as **Windows (Direct3D 12)** or **Linux (Vulkan)**. The list depends on the player that comes with your editor. After a successful export, the editor remembers your choice for this project |
 | **Append Current Timecode** | puts each export into a new folder inside **Folder**, named after the game, the date, and the time, such as `MyGame_20261228-143000`. No earlier game is replaced |
 | **Check Game Startup** | runs the finished game before it goes into the folder ([Checking that the game starts](#checking-that-the-game-starts)). It is on at first, and the editor remembers your choice for every project |
 
@@ -40,7 +41,7 @@ For example, you can change the window width or default font and export again st
 **Assets root** or any setting in **Modules**, reopen the project first so the editor loads the new assets
 or modules.
 
-<!-- screenshot: exporting/export-panel: the Export window before an export, showing the Folder, Name and Graphics fields, the Append Current Timecode and Check Game Startup boxes, and the Export button; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: exporting/export-panel: the Export window before an export, showing Folder, Name, and Platform Target set to Choose..., the Append Current Timecode and Check Game Startup boxes, and the grey Export button; feature_test sample project open, editing; Midnight theme, 100 % scale -->
 
 You can keep working and saving while Conjure exports. While it prepares your assets and copies files, a note
 below the steps tells you what it's doing. When it knows the total, you'll see a count such as **Packing assets
@@ -300,13 +301,20 @@ look for the script, line number, and path in the warning. For example, a warnin
 the call. If the path is right, check that the file has been imported.
 
 When a name depends on the game, as in `"assets://scenes/" + level + ".scene.json"`, list each
-possible file in [Always include](project-settings.md#assets). Keep the start of the path together.
+possible file in [Always Export](project-settings.md#assets). Keep the start of the path together.
 Even splitting the mount, as in `"assets" + "://scenes/bonus.scene.json"`, can give you a warning
 that the script builds a path. Write `"assets://scenes/bonus.scene.json"` instead.
 
-### Always Include and Other Content
+### Always Export and Other Content
 
-If a file in **Always include** is missing, the export warns you.
+If the export warns that a script builds a path, choose **Include Files...** under the warning.
+For example, if the script calls `Scene.Load`, the picker shows scenes. Tick the files the script can load,
+or tick a folder and untick any exceptions. Choose **Add to Always Export**.
+
+The window tells you how many files it added to the project list. **Export again** to put them in your
+game. The copy you just exported stays as it was.
+
+If a file in **Always Export** is missing, the export warns you.
 
 ```text
 always_include 'assets://scenes/bonus.scene.json' is not a known asset
@@ -472,7 +480,7 @@ reason at the end of either line is the first one that applies:
 | The line ends with | Without this, the font stays out unless something else uses it |
 |---|---|
 | `node '...' of '...' names it`, or `'...' names it` | the font named in that label or other asset |
-| `MyGame.cnjr assets.always_include names it` | its path in [Always include](project-settings.md#assets) |
+| `MyGame.cnjr assets.always_include names it` | its path in [Always Export](project-settings.md#assets) |
 | `field '...' of script '...' on '...' in '...' names it` | the value of that script field |
 | `node '...' of '...' has no font and MyGame.cnjr ui.default_font names it`, or `it is the default font of node '...' of '...' (MyGame.cnjr ui.default_font)` | the default font, for labels without a font |
 | `it is a fallback of '...'` | its place in that font's `fallback` list, or in the list of one of its fallbacks |
