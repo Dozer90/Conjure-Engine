@@ -178,15 +178,16 @@ namespace conjure::editor::ui {
             u64 mMarkerVersion = 0;
             u64 mMarkerFrame = 0;
             // The prefab banner's override count, counted for the instance root, its asset's version, the scene
-            // revision and the simulated frame below (a diff of the instance against its asset is too costly for every
-            // frame: override_count); nullopt: not known (the asset is not loaded). The revision the last draw saw
-            // tells a revision still moving (a drag) from one that held for a frame.
+            // revision, whether the game plays, and the simulated frame below (a diff of the instance against its
+            // asset is too costly for every frame: override_count); nullopt: not known (the asset is not loaded). The
+            // revision the last draw saw tells a revision still moving (a drag) from one that held for a frame.
             std::optional<u32> mOverrides = std::nullopt;
             core::uuid mOverridesEntity = {};
             u32 mOverridesAssetVersion = 0;
             u64 mOverridesRevision = 0;
             u64 mOverridesSeenRevision = 0;
             u64 mOverridesFrame = 0;
+            bool mOverridesPlaying = false;
             u32 mOverrideCounts = 0;
             // Apply's prefab.apply while its answer is on the way (it waits for a prefab that still loads), the
             // instance it was pressed for, and why it was refused, with the scene revision that answer is about.

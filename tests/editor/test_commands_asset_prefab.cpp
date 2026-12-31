@@ -11918,6 +11918,51 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor_test::read_text_file(level.file) == without);
     }
 
+    TEST_CASE("prefab.apply - an Apply while playing works beside the objects a game's scripts create (#395)") {
+        editor_test::headless_editor editor = {};
+        const played_level level(editor);
+        const std::string without = editor_test::read_text_file(level.file);
+        const std::string arm = played_level::one(editor, level.first, "Arm");
+        const auto width = [&editor](const std::string &entity) {
+            return editor.ok("component.get", core::json::object({{"entity", entity}, {"path", "sprite.size"}}))
+              .root()["value"][0].as_f64();
+        };
+        // The way an object comes that a script creates in its update: placed in the scene without a guid.
+        std::vector<ecs::entity> made = {};
+        const auto create = [&](u32 count, const ecs::entity below) {
+            scene::scene &scene = editor.scene();
+            for (u32 index = 0; index < count; ++index) {
+                made.push_back(scene.world().create_entity().value());
+                CONJURE_REQUIRE_OK(scene.world().add<scene::local_transform>(made.back(), scene::local_transform{}));
+                CONJURE_REQUIRE_OK(scene.set_parent(made.back(), below, scene::reparent_mode::KEEP_LOCAL));
+            }
+        };
+        (void) editor.ok("play.start");
+        create(20, ecs::NULL_ENTITY);
+        create(1, made.front());
+        CHECK_FALSE(editor.scene().guid_of(made.front()).has_value());
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", arm}, {"path", "sprite.size"}, {"value", core::json::array({4.0f, 1.0f})},
+        }));
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", level.first}}));
+        const std::string with = editor_test::read_text_file(level.file);
+        CHECK(with != without);
+        for (const ecs::entity entity : made) {
+            CHECK(editor.scene().contains(entity));
+        }
+        (void) editor.ok("play.stop");
+        CHECK(width(arm) == 4.0);
+        CHECK(width(played_level::one(editor, level.second, "Arm")) == 4.0);
+        // What the game created went with Stop, and neither Undo nor Redo brings it back.
+        for (const std::string_view command : {"history.undo", "history.redo"}) {
+            CAPTURE(command);
+            CHECK(editor.scene().roots().size() == 2);
+            CHECK(editor.ok(command).root()["applied"].as_u64() == 1);
+            CHECK(editor_test::read_text_file(level.file) == (command == "history.undo" ? without : with));
+        }
+        CHECK(editor.scene().roots().size() == 2);
+    }
+
     TEST_CASE("prefab.apply - an Apply while playing marks the scene as changed and names what is there twice (#395)") {
         editor_test::headless_editor editor = {};
         const played_level level(editor);

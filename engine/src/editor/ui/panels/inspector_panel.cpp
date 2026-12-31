@@ -2484,7 +2484,8 @@ namespace conjure::editor::ui {
         // counted again for another instance or a new version of its asset (a reload changes it without a command),
         // for a scene revision once that revision has held for a frame (a gizmo drag sends a command every frame),
         // and while playing at most every OVERRIDE_RECOUNT_FRAMES simulated frames (the game moves values without a
-        // command). In between the count shown is the last one.
+        // command). Play and Stop count it again too: Stop brings the scene of before back without a new revision. In
+        // between the count shown is the last one.
         const scene::scene &scene = context.scene();
         const ecs::entity root = scene.find_guid(guid);
         const scene::prefab_instance *instance = root.is_null() ? nullptr :
@@ -2492,7 +2493,9 @@ namespace conjure::editor::ui {
         const u32 assetVersion = instance != nullptr ? instance->prefab.version() : 0;
         const u64 revision = context.revision();
         const u64 frame = context.play().simulation_frame();
-        const bool sameInstance = mOverridesEntity == guid && mOverridesAssetVersion == assetVersion;
+        const bool playing = !context.play().is_editing();
+        const bool sameInstance = mOverridesEntity == guid && mOverridesAssetVersion == assetVersion &&
+          mOverridesPlaying == playing;
         const bool simulationCurrent = frame >= mOverridesFrame && frame - mOverridesFrame < OVERRIDE_RECOUNT_FRAMES;
         const bool settling = revision != mOverridesSeenRevision;
         mOverridesSeenRevision = revision;
@@ -2503,6 +2506,7 @@ namespace conjure::editor::ui {
         mOverridesAssetVersion = assetVersion;
         mOverridesRevision = revision;
         mOverridesFrame = frame;
+        mOverridesPlaying = playing;
         ++mOverrideCounts;
         const core::result<u32> counted = editor::support::prefab_override_count(context, root);
         mOverrides = counted.has_value() ? std::optional<u32>(counted.value()) : std::nullopt;

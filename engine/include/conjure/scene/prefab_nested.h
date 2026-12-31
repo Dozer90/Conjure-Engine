@@ -643,6 +643,14 @@ namespace conjure::scene {
     );
 
     /// <summary>
+    /// Gives a guid to every entity of the scene that has none, which is one a script or the raw ECS created. A
+    /// scene's text names every entity by its guid, so whoever writes the text of a scene that was played calls this
+    /// first. Two entities with one guid stay as they are, and writing the text refuses them: a new guid for either
+    /// could break the references to it.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<void> name_entities(scene &target);
+
+    /// <summary>
     /// The text of 'source' as a file, old text first against 'kept', and what stays with the scene once that text
     /// is its file. A scene that holds no prefab and was not version 2 is written as version 1, byte for byte as
     /// save_scene writes it. A caller that writes a copy beside the file (the automatic copy) drops the returned
@@ -841,8 +849,8 @@ namespace conjure::scene {
     /// the asset references of the entities are bound as at loading.
     ///
     /// 'text' is a version 2 scene text (BAD_FORMAT otherwise). That, an entity the text cannot name, and the
-    /// errors of the join are returned before anything changes. An error after that leaves the scene in between:
-    /// the caller reads the scene again.
+    /// errors of the join are returned before anything changes but the guids that name_entities gives. An error
+    /// after that leaves the scene in between: the caller reads the scene again.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<brought_scene> bring_scene_to_text(
       scene &target,

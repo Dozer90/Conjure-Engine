@@ -786,6 +786,8 @@ namespace conjure::editor {
             }
             return out.finish();
         }
+        // The text names every object, and one a script created in a running game has no guid yet.
+        CONJURE_TRY(scene::name_entities(scene()));
         CONJURE_TRY_ASSIGN(
           scene::written_scene written,
           scene::write_scene_text(scene(), *mSceneText, scene::published_prefabs(assets()))

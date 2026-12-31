@@ -7992,6 +7992,36 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector - Stop takes back the override count of what was changed while playing (#395)") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("component.add", core::json::object({{"entity", root}, {"type", "sprite"}}));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        select(editor, root);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto overrides_shown = [&] {
+            for (int frame = 0; frame < 3; ++frame) {
+                draw(editor, panel, scope);
+            }
+            const kit::record_item &banner = CONJURE_REQUIRE_NOT_NULL(record().find("prefab"));
+            const kit::record_item *count = inside(kit::widget_kind::LABEL, banner.bounds, 2);
+            return count != nullptr ? std::string(text_of(*count)) : std::string();
+        };
+        CHECK(overrides_shown() == "");
+        (void) editor.ok("play.start");
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", root},
+          {"path", "sprite.size"},
+          {"value", core::json::array({3.0f, 3.0f})},
+        }));
+        CHECK(overrides_shown() == "1 override");
+        (void) editor.ok("play.stop");
+        CHECK(overrides_shown() == "");
+    }
+
     TEST_CASE("regression - phase4a data-5 a new version of the prefab asset is counted again without a command") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Cell");

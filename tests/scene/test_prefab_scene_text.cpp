@@ -32,8 +32,10 @@
 #include <array>
 #include <format>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -666,6 +668,90 @@ TEST_SUITE("scene/prefab_scene_text") {
         CONJURE_REQUIRE_OK(fs.write_text_file(LEVEL, saved));
         (void) open_level(fixture, fs);
         check_rims_on_hubs(fixture, 2);
+    }
+
+    TEST_CASE("scene text - the objects a game created are named before the text is written (#395)") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        cook(fixture, asset(2), car());
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level_file());
+        const std::shared_ptr<const scene::scene_text> kept = open_level(fixture, fs);
+        scene::scene &level = fixture.active();
+        std::map<core::uuid, ecs::entity> before = {};
+        for (const ecs::entity entity : entities_of(fixture)) {
+            before.emplace(level.guid_of(entity).value(), entity);
+        }
+        // Three at the top, and one below a part.
+        const ecs::entity car = root_named(fixture, "car");
+        std::array<ecs::entity, 4> made = {};
+        for (usize index = 0; index < made.size(); ++index) {
+            // The way an object comes that a script creates in its update: placed in the scene without a guid.
+            made[index] = fixture.world.create_entity().value();
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::local_transform>(made[index], scene::local_transform{}));
+            CONJURE_REQUIRE_OK(level.set_parent(
+              made[index], index == 3 ? car : ecs::NULL_ENTITY, scene::reparent_mode::KEEP_LOCAL
+            ));
+            REQUIRE_FALSE(level.guid_of(made[index]).has_value());
+        }
+        const scene::prefab_lookup published = scene::published_prefabs(&fixture.assets);
+        CHECK_FALSE(scene::write_scene_text(level, *kept, published).has_value());
+
+        CONJURE_REQUIRE_OK(scene::name_entities(level));
+
+        std::set<core::uuid> names = {};
+        for (const ecs::entity entity : entities_of(fixture)) {
+            const std::optional<core::uuid> id = level.guid_of(entity);
+            REQUIRE(id.has_value());
+            CHECK(names.insert(*id).second);
+            CHECK(level.find_guid(*id) == entity);
+        }
+        CHECK(names.size() == before.size() + made.size());
+        for (const auto &[id, entity] : before) {
+            CHECK(level.guid_of(entity) == id);
+        }
+        const std::string text = write(fixture, *kept).text;
+        for (const ecs::entity entity : made) {
+            CHECK(text.find(level.guid_of(entity).value().to_string()) != std::string::npos);
+        }
+        // A second time nothing is left to name.
+        CONJURE_REQUIRE_OK(scene::name_entities(level));
+        CHECK(write(fixture, *kept).text == text);
+
+        // Two objects with one guid are not told apart by a new one: the text refuses them, as it did.
+        const core::uuid own = level.guid_of(made[0]).value();
+        const core::uuid other = level.guid_of(car).value();
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::guid>(made[0])).value = other;
+        CONJURE_REQUIRE_OK(scene::name_entities(level));
+        CHECK(level.guid_of(made[0]) == other);
+        CHECK(level.guid_of(car) == other);
+        CHECK_FALSE(scene::write_scene_text(level, *kept, published).has_value());
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::guid>(made[0])).value = own;
+        CHECK(write(fixture, *kept).text == text);
+    }
+
+    TEST_CASE("bring - an object without a guid does not stop it, and goes, since the text does not name it (#395)") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        cook(fixture, asset(2), car());
+        core::vfs::memory_file_system fs = {};
+        const scene::prefab_file level = level_file();
+        (void) put(fs, level);
+        const std::shared_ptr<const scene::scene_text> kept = open_level(fixture, fs);
+        const std::vector<ecs::entity> before = entities_of(fixture);
+        const ecs::entity made = fixture.world.create_entity().value();
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::local_transform>(made, scene::local_transform{}));
+        CONJURE_REQUIRE_OK(fixture.active().set_parent(made, ecs::NULL_ENTITY, scene::reparent_mode::KEEP_LOCAL));
+        REQUIRE(entities_of(fixture).size() == before.size() + 1);
+
+        const scene::brought_scene brought = bring(fixture, *kept, level);
+
+        CHECK(brought.gone == std::vector<ecs::entity>{made});
+        CHECK(brought.destroyed.size() == 1);
+        CHECK_FALSE(fixture.world.is_alive(made));
+        CHECK(entities_of(fixture) == before);
     }
 
     TEST_CASE("bring - a scene brought to the text it shows keeps every entity, and its next text is that text") {

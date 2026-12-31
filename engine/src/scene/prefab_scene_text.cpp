@@ -850,6 +850,22 @@ core::result<scene_text> open_scene_text(
     return std::move(opened.kept);
 }
 
+core::result<void> name_entities(scene &target) {
+    // Collected first: a guid that is added moves its entity to another table.
+    std::vector<ecs::entity> nameless = {};
+    for (const root_entry &entry : target.roots()) {
+        target.tree().for_each_in_subtree(entry.entity, [&](ecs::entity member) {
+            if (!target.guid_of(member).has_value()) {
+                nameless.push_back(member);
+            }
+        });
+    }
+    for (const ecs::entity member : nameless) {
+        CONJURE_TRY(target.set_guid(member, core::uuid::generate()));
+    }
+    return core::result<void>::success();
+}
+
 core::result<written_scene> write_scene_text(
   const scene &source,
   const scene_text &kept,
@@ -1271,7 +1287,9 @@ core::result<brought_scene> bring_scene_to_text(
     const ecs::component_registry &registry = world.registry();
     const scene_component_ids &ids = target.ids();
 
-    // Both sides are read before anything changes: the scene as its text names it, and the text joined.
+    // Both sides are read before anything changes: the scene as its text names it, and the text joined. An entity
+    // the game created since the text was written has no name in it yet.
+    CONJURE_TRY(name_entities(target));
     kept_versions versions = {.joinedWith = kept.joinedWith, .now = &prefabs};
     CONJURE_TRY_ASSIGN(const settled_scene settled, settle_scene(target, kept, versions.lookup()));
     const shown_scene &shown = settled.shown;
